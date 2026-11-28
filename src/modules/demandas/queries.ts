@@ -633,6 +633,7 @@ export async function obterPaginaDaDemanda(
     ticketsDeOrigem: moduloAtivo('tickets')
       ? await db.relato.count({ where: { demandaId: d.id } })
       : null,
+    planejamento: d.motor === 'v2' && moduloAtivo('fabrica-operacao'),
     temTela: d.temTela,
     historico: d.eventos.map((e) => ({
       id: String(e.seq),

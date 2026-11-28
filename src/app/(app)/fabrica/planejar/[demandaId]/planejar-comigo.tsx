@@ -1,0 +1,430 @@
+'use client'
+// Tela "Planejar comigo" (desenho aprovado em docs/superpowers/specs/2026-11-28-planejar-comigo-desenho.html).
+// Estilos em globals.css (classes pc-*); cores só pelos tokens.
+import { useRouter } from 'next/navigation'
+import { useActionState, useEffect, useState, type ReactNode } from 'react'
+import type { TelaDoPlanejamento } from '@/modules/fabrica-operacao/queries-do-planejamento'
+import {
+  PASSOS,
+  type PassoDaTrilha,
+  type Tela,
+} from '@/modules/fabrica-operacao/tela-do-planejamento'
+import { aprovarVersaoAction, responderAction, type EstadoDoPlanejamento } from './actions'
+
+const ROTULO_DO_PASSO: Record<PassoDaTrilha, string> = {
+  entender: 'Entender',
+  decidir: 'Decidir',
+  plano: 'Plano',
+  critica: 'Crítica',
+  aprovar: 'Aprovar',
+}
+const COTA: Record<string, string> = { baixa: 'baixo', media: 'médio', alta: 'alto' }
+/** Enquanto a Fábrica pensa, a tela se atualiza sozinha. */
+const ATUALIZAR_A_CADA_MS = 5_000
+
+function Trilha({ passo }: { passo: Tela['passo'] }) {
+  const atual = passo === 'aprovado' ? PASSOS.length : PASSOS.indexOf(passo)
+  return (
+    <ol className="flex flex-wrap gap-1.5" aria-label="Etapas do planejamento">
+      {PASSOS.map((p, i) => {
+        const estado = i < atual ? 'feito' : i === atual ? 'agora' : 'depois'
+        return (
+          <li
+            key={p}
+            className="pc-passo"
+            data-estado={estado}
+            aria-current={estado === 'agora' ? 'step' : undefined}
+          >
+            <i aria-hidden />
+            {ROTULO_DO_PASSO[p]}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function Mensagem({ estado }: { estado: EstadoDoPlanejamento }) {
+  return (
+    <p role="status" aria-live="polite" className="min-h-5 text-sm">
+      {estado.erro ? <span className="text-erro">{estado.erro}</span> : estado.sucesso}
+    </p>
+  )
+}
+
+function Selos({ respondidas }: { respondidas: Tela['respondidas'] }) {
+  if (respondidas.length === 0) return null
+  return (
+    <ul className="mb-4 flex flex-wrap gap-2" aria-label="Respostas já dadas">
+      {respondidas.map((r) => (
+        <li key={r.pergunta} className="pc-selo" title={r.pergunta}>
+          <b aria-hidden>✓</b> {r.resposta}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Pensando() {
+  return (
+    <p className="pc-pensando mt-4 flex items-center gap-2.5 text-sm text-text-secondary">
+      <i aria-hidden />A Fábrica está pensando…
+    </p>
+  )
+}
+
+function Conversa({ demandaId, tela }: { demandaId: string; tela: Tela }) {
+  const [estado, responder, enviando] = useActionState(responderAction, {})
+  const p = tela.pergunta
+  return (
+    <section className="pc-cartao" aria-label="Conversa">
+      <Selos respondidas={tela.respondidas} />
+      {tela.ultimoAviso && (
+        <div className="pc-preciso mb-4" role="alert">
+          <span className="pc-icone" aria-hidden>
+            !
+          </span>
+          <div>
+            <small>O que preciso de você</small>
+            {tela.ultimoAviso}
+          </div>
+        </div>
+      )}
+      {p ? (
+        <>
+          <h2 className="mb-3.5 text-lg font-semibold leading-snug">{p.texto}</h2>
+          <div className="pc-preciso mb-4">
+            <span className="pc-icone" aria-hidden>
+              ?
+            </span>
+            <div>
+              <small>O que preciso de você</small>
+              Escolher uma opção ou responder com as suas palavras.
+            </div>
+          </div>
+          {p.pergunta.contexto && <p className="mb-4 text-text-secondary">{p.pergunta.contexto}</p>}
+          <form action={responder} className="grid gap-2.5 md:grid-cols-3">
+            <input type="hidden" name="demandaId" value={demandaId} />
+            {p.pergunta.opcoes.map((o) => (
+              <button
+                key={o.rotulo}
+                type="submit"
+                name="opcao"
+                value={o.rotulo}
+                disabled={enviando}
+                className="pc-opcao"
+                data-recomendada={o.recomendada || undefined}
+              >
+                {o.recomendada && <span className="pc-recomendada">Recomendada</span>}
+                <strong>{o.rotulo}</strong>
+                {o.consequencia && <span>{o.consequencia}</span>}
+              </button>
+            ))}
+          </form>
+        </>
+      ) : tela.passo === 'aprovar' ? (
+        <>
+          <h2 className="mb-2 text-lg font-semibold">Está tudo decidido.</h2>
+          <p className="mb-2 text-text-secondary">
+            O plano ao lado é o que a Fábrica vai fazer. Se aprovar, ela começa agora e só volta a
+            chamar você se algo sair do que está aqui.
+          </p>
+        </>
+      ) : tela.passo === 'aprovado' ? (
+        <h2 className="mb-2 text-lg font-semibold">Plano aprovado. A Fábrica está trabalhando.</h2>
+      ) : (
+        !tela.pensando && (
+          <p className="text-text-secondary">A Fábrica vai continuar em instantes.</p>
+        )
+      )}
+      {tela.pensando && <Pensando />}
+      {tela.passo !== 'aprovado' && (
+        <form action={responder} className="mt-3.5 flex gap-2">
+          <input type="hidden" name="demandaId" value={demandaId} />
+          <label className="sr-only" htmlFor="pc-texto">
+            {p ? 'Sua resposta' : 'Pedir ajuste'}
+          </label>
+          <input
+            id="pc-texto"
+            name="texto"
+            required
+            maxLength={4000}
+            className="pc-campo"
+            placeholder={
+              p ? 'Ou responda com as suas palavras' : 'Quer mudar alguma coisa? Escreva aqui'
+            }
+          />
+          <button type="submit" className="pc-botao" disabled={enviando}>
+            {p ? 'Enviar' : 'Pedir ajuste'}
+          </button>
+        </form>
+      )}
+      <Mensagem estado={estado} />
+    </section>
+  )
+}
+
+function Bloco({ titulo, children }: { titulo: string; children: ReactNode }) {
+  return (
+    <div className="mb-3.5">
+      <small className="pc-rotulo">{titulo}</small>
+      {children}
+    </div>
+  )
+}
+
+function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
+  const [estado, aprovar, aprovando] = useActionState(aprovarVersaoAction, {})
+  const plano = tela.plano
+  return (
+    <section className="pc-cartao" aria-label="Plano">
+      <div className="mb-3.5 flex items-center justify-between">
+        <h2 className="text-base font-semibold">
+          {plano?.rascunho !== false ? 'Plano em construção' : 'Plano'}
+        </h2>
+        <span className="text-xs text-text-tertiary">
+          {plano && plano.numero > 0
+            ? plano.rascunho
+              ? `rascunho · versão ${plano.numero}`
+              : `versão ${plano.numero}`
+            : 'rascunho'}
+        </span>
+      </div>
+      {!plano ? (
+        <p className="text-text-tertiary italic">O plano aparece aqui conforme você responde.</p>
+      ) : (
+        <>
+          {plano.objetivo && <p className="mb-4 text-base font-semibold">{plano.objetivo}</p>}
+          {plano.numeros && (
+            <div className="mb-3.5 grid grid-cols-3 gap-2">
+              <div className="pc-numero">
+                <b>{plano.numeros.etapas}</b>
+                <span>etapas</span>
+              </div>
+              <div className="pc-numero">
+                <b>{plano.numeros.horas !== null ? `~${plano.numeros.horas} h` : '—'}</b>
+                <span>de trabalho</span>
+              </div>
+              <div className="pc-numero">
+                <b>{plano.numeros.cota ? (COTA[plano.numeros.cota] ?? plano.numeros.cota) : '—'}</b>
+                <span>uso da cota</span>
+              </div>
+            </div>
+          )}
+          {plano.etapas.length > 0 && (
+            <Bloco titulo="Como vai ser feito">
+              <ol className="flex flex-wrap items-center gap-1.5">
+                {plano.etapas.map((e, i) => (
+                  <li key={e.chave} className="flex items-center gap-1.5">
+                    {i > 0 && (
+                      <span aria-hidden className="text-text-tertiary">
+                        →
+                      </span>
+                    )}
+                    <span className="pc-etapa" data-tela={e.tela || undefined}>
+                      {e.chave}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </Bloco>
+          )}
+          {(plano.entregas.length > 0 || plano.dependeDaResposta) && (
+            <Bloco titulo="O que vai ser entregue">
+              <ul className="list-disc pl-5 text-text-secondary">
+                {plano.entregas.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+                {plano.dependeDaResposta && (
+                  <li className="text-text-tertiary italic">… depende da sua resposta ao lado</li>
+                )}
+              </ul>
+            </Bloco>
+          )}
+          {plano.foraDoEscopo.length > 0 && (
+            <Bloco titulo="Fica de fora">
+              <ul className="list-disc pl-5 text-text-tertiary">
+                {plano.foraDoEscopo.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            </Bloco>
+          )}
+          {plano.riscos.length > 0 && (
+            <Bloco titulo="Riscos">
+              {plano.riscos.map((r) => (
+                <p key={r} className="pc-risco">
+                  <span aria-hidden>⚠</span> {r}
+                </p>
+              ))}
+            </Bloco>
+          )}
+          {plano.problemas.length > 0 && (
+            <Bloco titulo="A conferência automática apontou">
+              {plano.problemas.map((r) => (
+                <p key={r} className="pc-risco">
+                  {r}
+                </p>
+              ))}
+            </Bloco>
+          )}
+          {plano.critica === 'aprovada' ? (
+            <div className="pc-critica" data-estado="ok">
+              <span className="pc-icone" aria-hidden>
+                ✓
+              </span>
+              <div>
+                <b>Crítica independente aprovou</b>
+                {plano.achados.length > 0 && (
+                  <ul className="text-xs text-text-secondary">
+                    {plano.achados.map((a) => (
+                      <li key={a}>{a}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          ) : plano.critica === 'ajustar' ? (
+            <div className="pc-critica" data-estado="ajustar">
+              <div>
+                <b>O crítico pediu ajustes</b>
+                <ul className="text-xs text-text-secondary">
+                  {plano.achados.map((a) => (
+                    <li key={a}>{a}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <div className="pc-critica" data-estado="espera">
+              A crítica independente roda quando o plano estiver completo.
+            </div>
+          )}
+        </>
+      )}
+      {tela.aprovar && (
+        <form action={aprovar}>
+          <input type="hidden" name="demandaId" value={demandaId} />
+          <input type="hidden" name="revisaoId" value={tela.aprovar.revisaoId} />
+          <input type="hidden" name="hash" value={tela.aprovar.hash} />
+          <button type="submit" className="pc-botao w-full" data-principal disabled={aprovando}>
+            {tela.mudou
+              ? `Aprovar a versão ${tela.aprovar.numero}`
+              : 'Aprovar esta versão e começar'}
+          </button>
+          <p className="mt-2 text-xs text-text-tertiary">
+            Aprova exatamente a versão {tela.aprovar.numero}. Sem clique, nada começa.
+          </p>
+        </form>
+      )}
+      <Mensagem estado={estado} />
+    </section>
+  )
+}
+
+function Mudou({
+  demandaId,
+  mudou,
+  aprovarVersao,
+}: {
+  demandaId: string
+  mudou: NonNullable<Tela['mudou']>
+  aprovarVersao: Tela['aprovar']
+}) {
+  const [estado, aprovar, aprovando] = useActionState(aprovarVersaoAction, {})
+  return (
+    <div className="pc-aviso mb-4" role="alert">
+      <span className="pc-icone" aria-hidden>
+        !
+      </span>
+      <div className="min-w-0">
+        <h2 className="text-base font-semibold">
+          O plano mudou: a Fábrica parou até você aprovar a versão {mudou.nova}
+        </h2>
+        <p className="text-text-secondary">
+          Você aprovou a versão {mudou.aprovada}. A mudança mexe no que vai ser entregue.
+        </p>
+        {(mudou.saiu.length > 0 || mudou.entrou.length > 0) && (
+          <ul className="mt-3 grid gap-1.5" aria-label="O que mudou">
+            {mudou.saiu.map((l) => (
+              <li key={`-${l}`} className="pc-diff" data-tipo="saiu">
+                <span className="sr-only">Saiu: </span>
+                {l}
+              </li>
+            ))}
+            {mudou.entrou.map((l) => (
+              <li key={`+${l}`} className="pc-diff" data-tipo="entrou">
+                <span className="sr-only">Entrou: </span>
+                {l}
+              </li>
+            ))}
+          </ul>
+        )}
+        <Mensagem estado={estado} />
+      </div>
+      {aprovarVersao && (
+        <form action={aprovar} className="ml-auto flex-none self-center">
+          <input type="hidden" name="demandaId" value={demandaId} />
+          <input type="hidden" name="revisaoId" value={aprovarVersao.revisaoId} />
+          <input type="hidden" name="hash" value={aprovarVersao.hash} />
+          <button type="submit" className="pc-botao" data-principal disabled={aprovando}>
+            Aprovar a versão {aprovarVersao.numero}
+          </button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+export function PlanejarComigo({ demanda, tela }: TelaDoPlanejamento) {
+  const router = useRouter()
+  const [aba, setAba] = useState<'conversa' | 'plano'>('conversa')
+  useEffect(() => {
+    if (!tela.pensando) return
+    const t = setInterval(() => router.refresh(), ATUALIZAR_A_CADA_MS)
+    return () => clearInterval(t)
+  }, [tela.pensando, router])
+
+  return (
+    <div>
+      <header className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div>
+          <h1 className="text-xl font-semibold">{demanda.titulo}</h1>
+          <span className="text-xs text-text-tertiary">{demanda.projeto} · Planejar comigo</span>
+        </div>
+        <div className="md:ml-auto">
+          <Trilha passo={tela.passo} />
+        </div>
+      </header>
+      {tela.mudou && (
+        <Mudou demandaId={demanda.id} mudou={tela.mudou} aprovarVersao={tela.aprovar} />
+      )}
+      <div className="mb-3.5 flex gap-1.5 md:hidden" role="tablist" aria-label="Conversa ou plano">
+        {(['conversa', 'plano'] as const).map((a) => (
+          <button
+            key={a}
+            type="button"
+            role="tab"
+            aria-selected={aba === a}
+            className="pc-aba"
+            onClick={() => setAba(a)}
+          >
+            {a === 'conversa'
+              ? 'Conversa'
+              : tela.plano?.rascunho === false
+                ? 'Plano'
+                : 'Plano (rascunho)'}
+          </button>
+        ))}
+      </div>
+      <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <div className={aba === 'conversa' ? '' : 'max-md:hidden'}>
+          <Conversa demandaId={demanda.id} tela={tela} />
+        </div>
+        <div className={aba === 'plano' ? '' : 'max-md:hidden'}>
+          <Plano demandaId={demanda.id} tela={tela} />
+        </div>
+      </div>
+    </div>
+  )
+}

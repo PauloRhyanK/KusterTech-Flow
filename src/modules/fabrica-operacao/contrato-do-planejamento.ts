@@ -19,12 +19,20 @@ export const opcaoSchema = z.object({
   recomendada: z.boolean().default(false),
 })
 
+/** O plano como está até aqui, para a tela mostrar se formando enquanto o dono responde. */
+export const rascunhoSchema = z.object({
+  objetivo: texto(0, 500).optional(),
+  entregas: z.array(texto(1, 300)).max(10).optional(),
+  foraDoEscopo: z.array(texto(1, 300)).max(10).optional(),
+})
+
 export const perguntaSchema = z
   .object({
     tipo: z.literal('pergunta'),
     texto: texto(1, 1000),
     contexto: texto(0, 2000).default(''),
     opcoes: z.array(opcaoSchema).min(2).max(3),
+    rascunho: rascunhoSchema.optional(),
   })
   .refine((p) => p.opcoes.filter((o) => o.recomendada).length === 1, {
     message: 'exatamente uma opção recomendada',

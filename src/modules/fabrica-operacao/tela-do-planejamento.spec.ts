@@ -1,0 +1,155 @@
+import { describe, expect, test } from 'vitest'
+import {
+  montarTela,
+  type EntradaDaTela,
+  type MensagemLida,
+  type RevisaoLida,
+} from './tela-do-planejamento'
+
+const pergunta = (texto: string): MensagemLida => ({
+  autor: 'fabrica',
+  tipo: 'pergunta',
+  texto,
+  opcao: null,
+  pergunta: {
+    contexto: 'Porque sim.',
+    opcoes: [
+      { rotulo: 'Os dois', consequencia: '', recomendada: true },
+      { rotulo: 'Só o real', consequencia: '', recomendada: false },
+    ],
+  },
+})
+const resposta = (opcao: string): MensagemLida => ({
+  autor: 'dono',
+  tipo: 'resposta',
+  texto: opcao,
+  opcao,
+  pergunta: null,
+})
+const revisao = (mais: Partial<RevisaoLida> = {}): RevisaoLida => ({
+  id: 'r1',
+  numero: 1,
+  estado: 'validada',
+  hash: 'h1',
+  conteudo: {
+    objetivo: 'Ver o custo.',
+    entregas: ['Página Custos'],
+    foraDoEscopo: ['Enviar ao cliente'],
+    riscos: [],
+    estimativa: { etapas: 2, horas: 2, cota: 'media' },
+  },
+  etapas: [
+    { chave: 'dados', tipo: 'implementacao' },
+    { chave: 'pagina', tipo: 'implementacao' },
+  ],
+  problemas: [],
+  critica: null,
+  aprovadaPelaPolitica: false,
+  ...mais,
+})
+const entrada = (mais: Partial<EntradaDaTela> = {}): EntradaDaTela => ({
+  temTela: false,
+  mensagens: [],
+  turnoEmCurso: null,
+  ultima: null,
+  aprovada: null,
+  ...mais,
+})
+
+describe('montarTela', () => {
+  test('começo: entender, com a Fábrica pensando', () => {
+    expect(montarTela(entrada({ turnoEmCurso: 'planejar' }))).toMatchObject({
+      passo: 'entender',
+      pensando: true,
+      pergunta: null,
+      plano: null,
+    })
+  })
+
+  test('pergunta aberta: decidir; respostas viram selos', () => {
+    const t = montarTela(
+      entrada({ mensagens: [pergunta('Para quem?'), resposta('Só você'), pergunta('Real?')] }),
+    )
+    expect(t.passo).toBe('decidir')
+    expect(t.respondidas).toEqual([{ pergunta: 'Para quem?', resposta: 'Só você' }])
+    expect(t.pergunta?.pergunta.opcoes[0]!.rotulo).toBe('Os dois')
+  })
+
+  test('o rascunho que vem com a pergunta forma o plano ao lado', () => {
+    const p = pergunta('Real?')
+    p.pergunta!.rascunho = { objetivo: 'Ver o custo.', entregas: ['Página Custos'] }
+    const t = montarTela(entrada({ mensagens: [p] }))
+    expect(t.plano).toMatchObject({
+      numero: 0,
+      rascunho: true,
+      dependeDaResposta: true,
+      objetivo: 'Ver o custo.',
+      entregas: ['Página Custos'],
+    })
+    expect(t.pensando).toBe(false)
+  })
+
+  test('sem pergunta nem versão para aprovar, a vez é da Fábrica (pensando)', () => {
+    expect(
+      montarTela(entrada({ mensagens: [pergunta('Real?'), resposta('Os dois')] })).pensando,
+    ).toBe(true)
+  })
+
+  test('plano validado: crítica, rascunho, sem botão de aprovar', () => {
+    const t = montarTela(entrada({ ultima: revisao() }))
+    expect(t).toMatchObject({ passo: 'critica', aprovar: null })
+    expect(t.plano).toMatchObject({
+      rascunho: true,
+      objetivo: 'Ver o custo.',
+      numeros: { etapas: 2, horas: 2, cota: 'media' },
+      critica: 'espera',
+    })
+  })
+
+  test('criticada: aprovar a versão exata; nunca com turno em curso', () => {
+    const r = revisao({
+      estado: 'criticada',
+      critica: { veredito: 'aprovado', achados: [] },
+    })
+    expect(montarTela(entrada({ ultima: r })).aprovar).toEqual({
+      revisaoId: 'r1',
+      hash: 'h1',
+      numero: 1,
+    })
+    expect(montarTela(entrada({ ultima: r, turnoEmCurso: 'planejar' })).aprovar).toBeNull()
+  })
+
+  test('plano aprovado que mudou mostra o que saiu e o que entrou', () => {
+    const aprovada = revisao({ estado: 'substituida' })
+    const nova = revisao({
+      id: 'r2',
+      numero: 2,
+      estado: 'criticada',
+      conteudo: { objetivo: 'Ver o custo.', entregas: ['Página Custos por projeto'] },
+    })
+    expect(montarTela(entrada({ ultima: nova, aprovada })).mudou).toEqual({
+      aprovada: 1,
+      nova: 2,
+      saiu: ['Página Custos'],
+      entrou: ['Página Custos por projeto'],
+    })
+  })
+
+  test('aprovado: passo final; aviso da Fábrica aparece', () => {
+    const t = montarTela(
+      entrada({
+        ultima: revisao({ estado: 'aprovada' }),
+        mensagens: [
+          {
+            autor: 'fabrica',
+            tipo: 'aviso',
+            texto: 'Falhou 3 vezes.',
+            opcao: null,
+            pergunta: null,
+          },
+        ],
+      }),
+    )
+    expect(t).toMatchObject({ passo: 'aprovado', ultimoAviso: 'Falhou 3 vezes.' })
+  })
+})

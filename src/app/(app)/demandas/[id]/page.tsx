@@ -72,6 +72,14 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
         </p>
       )}
 
+      {p.planejamento && (
+        <p className="text-[13px] text-text-secondary">
+          <Link href={`/fabrica/planejar/${p.id}`} className="text-text-link hover:underline">
+            Planejamento com a Fábrica
+          </Link>
+        </p>
+      )}
+
       <TrilhoAteOAr grande pontos={p.trilho} />
 
       {p.ressalva && (

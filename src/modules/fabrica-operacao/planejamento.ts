@@ -417,10 +417,11 @@ async function aplicarDoPlanejador(
         autor: 'fabrica',
         tipo: 'pergunta',
         texto: r.texto,
-        pergunta: { contexto: r.contexto, opcoes: r.opcoes } satisfies Omit<
-          Pergunta,
-          'tipo' | 'texto'
-        >,
+        pergunta: {
+          contexto: r.contexto,
+          opcoes: r.opcoes,
+          ...(r.rascunho ? { rascunho: r.rascunho } : {}),
+        } satisfies Omit<Pergunta, 'tipo' | 'texto'>,
         turnoId: turno.id,
         criadaEm: agora,
       },
