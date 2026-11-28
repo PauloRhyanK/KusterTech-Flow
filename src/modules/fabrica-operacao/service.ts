@@ -14,8 +14,11 @@ import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa } from './agenda'
 import { proximaTarefaDeGate } from './gates-da-etapa'
+import { guardarArquivo } from '@/modules/demandas/service'
 import {
   admitir,
+  LIMITES_PADRAO,
+  aplicarDecisaoDoDesenho,
   aplicarResultado,
   etapasElegiveis,
   type Etapa,
@@ -197,7 +200,7 @@ const travaDoPlano = (planoId: string) =>
 async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
   const demanda = await tx.demanda.findUnique({
     where: { id: demandaId },
-    select: { repositorioId: true, encerrada: true, entregueEm: true },
+    select: { repositorioId: true, encerrada: true, entregueEm: true, temTela: true },
   })
   if (!demanda) throw new ErroDeDominio('Demanda não encontrada.')
   if (demanda.encerrada !== null || demanda.entregueEm !== null) {
@@ -206,7 +209,7 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
     )
   }
   if (demanda.repositorioId === null) throw new ErroDeDominio('A demanda não tem repositório.')
-  return { repositorioId: demanda.repositorioId }
+  return { repositorioId: demanda.repositorioId, temTela: demanda.temTela }
 }
 
 type LinhaDaDefinicao = Pick<
@@ -347,7 +350,11 @@ export async function proporRevisaoNa(
   const hash = hashDoPlano(proposto)
   const demanda = await demandaQueAceitaPlano(tx, e.demandaId)
   const problemas = lidas.success
-    ? validarPlano(proposto, { repositorioDaDemanda: demanda.repositorioId, origem: e.origem })
+    ? validarPlano(proposto, {
+        repositorioDaDemanda: demanda.repositorioId,
+        origem: e.origem,
+        temTela: demanda.temTela,
+      })
     : ['As etapas do plano vieram em formato inválido.']
   // reaproveitamento citado: o item existe, esta demanda pode usá-lo e a versão é a do catálogo (AC05/AC16)
   const citados = reutilizacaoCitada(e.conteudo)
@@ -934,6 +941,120 @@ export async function sinalizar(
   return 'renovado'
 }
 
+// ---------------------------------------------------------------- desenho
+
+/** O HTML do desenho cabe aqui (o limite do corpo do envio é um pouco maior). */
+export const LIMITE_DO_DESENHO = 250_000
+
+export async function ehExecucaoDeDesenho(execucaoId: string): Promise<boolean> {
+  return (
+    (await db.execucaoOperacional.count({
+      where: { id: execucaoId, etapa: { tipo: 'desenho' } },
+    })) > 0
+  )
+}
+
+/**
+ * Guarda o HTML entregue por uma execução de desenho aberta deste worker como arquivo DESENHO da demanda
+ * (o id do arquivo é o da execução: reenviar não duplica). A execução é encerrada depois, pelo resultado.
+ */
+export async function guardarDesenhoDaExecucao(
+  workerId: string,
+  execucaoId: string,
+  html: string,
+): Promise<{ arquivoId: string } | null> {
+  const ex = await db.execucaoOperacional.findUnique({
+    where: { id: execucaoId },
+    select: {
+      workerId: true,
+      encerradaEm: true,
+      etapa: {
+        select: { tipo: true, revisao: { select: { plano: { select: { demandaId: true } } } } },
+      },
+    },
+  })
+  if (!ex || ex.workerId !== workerId || ex.encerradaEm !== null || ex.etapa.tipo !== 'desenho') {
+    return null
+  }
+  const bytes = Buffer.from(html, 'utf8')
+  if (bytes.byteLength === 0 || bytes.byteLength > LIMITE_DO_DESENHO) return null
+  const r = await guardarArquivo({
+    demandaId: ex.etapa.revisao.plano.demandaId,
+    arquivoId: execucaoId,
+    tipo: 'desenho',
+    nome: 'desenho.html',
+    conteudo: 'text/html',
+    tamanhoDeclarado: bytes.byteLength,
+    corpo: new Blob([bytes]).stream(),
+    tela: null,
+    enviadoPor: 'fabrica',
+  })
+  if (r.status !== 200 && r.status !== 201) {
+    throw new ErroDeDominio(`O desenho não foi guardado (${r.status}).`)
+  }
+  return { arquivoId: execucaoId }
+}
+
+/**
+ * O dono decidiu sobre o desenho (na página da demanda; a sincronização traz a decisão): aprova e libera
+ * o código, ou volta para o agente com o pedido de ajuste.
+ */
+export async function decidirDesenhoDaEtapa(
+  revisaoId: string,
+  decisao: { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string },
+): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_ADMISSAO)
+    const linha = await tx.etapaOperacional.findFirst({
+      where: {
+        revisaoId,
+        tipo: 'desenho',
+        estado: {
+          in: decisao.tipo === 'aprovado' ? ['aguardando_dono', 'pendente'] : ['aguardando_dono'],
+        },
+      },
+      include: { repositorio: { select: { nomeCompleto: true } } },
+    })
+    if (!linha) return false
+    const nova = aplicarDecisaoDoDesenho(paraEtapa(linha), decisao)
+    await tx.etapaOperacional.update({
+      where: { id: linha.id },
+      data: {
+        estado: nova.estado,
+        correcoes: nova.correcoes,
+        motivo: nova.motivo,
+        ...(decisao.tipo === 'ajuste' ? { pedidoDeCorrecao: decisao.texto.slice(0, 2000) } : {}),
+      },
+    })
+    return true
+  })
+}
+
+/**
+ * A demanda recusou o `desenho_pronto` (arquivo apagado, versão fora de ordem): o desenho volta para o
+ * agente como falha técnica; na 3ª, a etapa trava e o dono vê.
+ */
+export async function devolverDesenho(revisaoId: string, motivo: string): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_ADMISSAO)
+    const linha = await tx.etapaOperacional.findFirst({
+      where: { revisaoId, tipo: 'desenho', estado: 'aguardando_dono' },
+      select: { id: true, falhasTecnicas: true },
+    })
+    if (!linha) return
+    const falhas = linha.falhasTecnicas + 1
+    await tx.etapaOperacional.update({
+      where: { id: linha.id },
+      data: {
+        falhasTecnicas: falhas,
+        estado: falhas >= LIMITES_PADRAO.maxFalhasTecnicas ? 'bloqueada' : 'pendente',
+        motivo: `a demanda recusou o desenho: ${motivo}`.slice(0, 300),
+        arquivoId: null,
+      },
+    })
+  })
+}
+
 // ---------------------------------------------------------------- resultados
 
 const ehUnicoRepetido = (erro: unknown) =>
@@ -1020,6 +1141,10 @@ export async function receberResultado(
           prUrl: nova.prUrl,
           motivo: nova.motivo,
           proximaTentativaEm: espera,
+          // desenho entregue: o arquivo da demanda que o dono vai aprovar
+          ...(envio.resultado.tipo === 'desenho' && nova.estado === 'aguardando_dono'
+            ? { arquivoId: envio.resultado.arquivoId }
+            : {}),
         },
       })
       if (envio.resultado.tipo !== 'incerto') {

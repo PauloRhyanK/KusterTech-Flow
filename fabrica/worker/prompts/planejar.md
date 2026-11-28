@@ -37,6 +37,9 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
   arquivo), `arquivos` (globs relativos à raiz, sem `..`, sem `./`, sem `/` no início), `dependeDe` (chaves) e
   `prioridade` (0 é o normal).
 - Nunca inclua `.claude/`, `.fabrica/`, `.warren/` nem arquivos `.env` em `arquivos`.
+- Se a demanda tem tela (`demanda.temTela`), a primeira etapa é o desenho: `tipo` `desenho`, `papel`
+  `designer`, `arquivos` vazio, `verificacao` vazia e `instrucoes` dizendo o que a tela mostra e para quem.
+  Toda etapa de código depende dela (direto ou por outra etapa): o dono aprova o desenho antes do código.
 - Para refazer uma etapa que já existia, use uma chave nova.
 
 ## Resposta

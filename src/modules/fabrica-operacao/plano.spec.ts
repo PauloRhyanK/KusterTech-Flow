@@ -112,6 +112,36 @@ describe('validarPlano', () => {
     ).toMatch(/protegid/)
   })
 
+  test('com tela: precisa de desenho, e todo código depende dele (direto ou não)', () => {
+    const comTela = { ...ctx, temTela: true }
+    expect(validarPlano(plano(), comTela).join()).toMatch(/etapa de desenho/)
+    const desenho = etapa('desenho', { tipo: 'desenho', arquivos: [], verificacao: '' })
+    const ok = plano({
+      etapas: [
+        desenho,
+        etapa('dados', { dependeDe: ['desenho'] }),
+        etapa('tela', { dependeDe: ['dados'] }),
+      ],
+    })
+    expect(validarPlano(ok, comTela)).toEqual([])
+    const solto = plano({ etapas: [desenho, etapa('dados')] })
+    expect(validarPlano(solto, comTela).join()).toMatch(/não depende do desenho/)
+  })
+
+  test('só uma etapa de desenho', () => {
+    const d = (chave: string) => etapa(chave, { tipo: 'desenho', arquivos: [], verificacao: '' })
+    expect(validarPlano(plano({ etapas: [d('d1'), d('d2')] }), ctx).join()).toMatch(/só uma etapa/)
+  })
+
+  test('desenho não mexe em arquivos e precisa de instruções', () => {
+    const r = validarPlano(
+      plano({ etapas: [etapa('d', { tipo: 'desenho', instrucoes: ' ', arquivos: ['src/x/**'] })] }),
+      ctx,
+    ).join()
+    expect(r).toMatch(/instruções do desenho/)
+    expect(r).toMatch(/não mexe em arquivos/)
+  })
+
   test('etapa de implementação sem arquivos é recusada', () => {
     expect(validarPlano(plano({ etapas: [etapa('a', { arquivos: [] })] }), ctx).join()).toMatch(
       /arquivos/,

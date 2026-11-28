@@ -84,6 +84,8 @@
 
 ### M4f — Etapa "desenho da tela" com aprovação do dono
 
+> **Decisão técnica (29/11):** em vez de PR com o HTML e de um cartão novo no Decidir, o desenho reaproveita o caminho que o Flow já tem: o agente escreve `_FABRICA_DESENHO.html`, o worker o entrega como arquivo DESENHO da demanda (sem commit), a sincronização manda `desenho_pronto`, e o dono aprova ou pede ajuste na página de desenho da demanda que já existe (com o mesmo limite de 3 recusas). A decisão volta para a etapa: aprovado libera o código; ajuste volta ao agente com o texto do dono.
+
 **Files:** `gates-da-etapa.ts`, `service.ts`, `fabrica/worker/prompts/desenhar.md`, Decidir (cartão "Aprovar desenho"), testes.
 
 - [ ] Etapa `tipo: 'desenho'`: o agente gera um HTML de desenho em `docs/superpowers/specs/` (único caminho permitido) e abre PR; gates de verificação/revisão normais.
@@ -177,4 +179,14 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | Manifesto de forma inesperada derrubava o worker | corrigido: qualquer erro vira `manifesto:ilegivel` (fecha tudo, sem cair) |
 | `in` casava propriedades herdadas; corte do cabeçalho no meio de um item; texto do bloqueio total | corrigido: `Object.hasOwn`; corte entre itens; "nenhum perfil liberado (…)" |
 | Uma escrita a mais por pedido; gate vencido sem worker capaz fica esperando | **aceito**: custo desprezível; esperar é o comportamento certo sem worker capaz |
+
+## Revisão independente do M4f (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| Etapa de desenho presa quando a demanda passa do desenho por outro caminho (artefato, replanejamento, recusas do artefato) | corrigido: demanda depois do desenho com desenho aprovado libera a etapa (pendente ou entregue); no planejamento (3 recusas) o ajuste não volta ao agente |
+| Segunda etapa de desenho nunca sincronizada | corrigido: o plano tem no máximo uma etapa de desenho |
+| `desenho_pronto` recusado repetia sem fim e escondia as travas | corrigido: problemas e travas vêm antes; recusa devolve o desenho ao agente (3 falhas travam a etapa) |
+| Tamanho medido diferente do envio; arquivo lido antes de medir; `motivo` sem limite | corrigido: medido como o envio, tamanho pelo `stat`, motivo cortado |
+| Arquivo órfão se o resultado perder a corrida | **aceito**: não tem versão, não é aprovado; conta na cota da demanda |
 

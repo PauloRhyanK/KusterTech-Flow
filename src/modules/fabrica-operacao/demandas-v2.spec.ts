@@ -278,3 +278,99 @@ describe('proximoPasso', () => {
     expect(proximoPasso(foto({ espera: 'decidir_destino' }))).toBeNull()
   })
 })
+
+describe('desenho (M4f)', () => {
+  const desenho = (mais: Partial<NonNullable<FotoDaDemandaV2['desenho']>> = {}) => ({
+    estado: 'aguardando_dono' as const,
+    arquivoId: 'arq1',
+    enviado: false,
+    ...mais,
+  })
+
+  test('com etapa de desenho, a demanda no desenho não trava; sem ela, trava', () => {
+    expect(
+      proximoPasso(foto({ marco: 'desenho', desenho: desenho({ estado: 'executando' }) })),
+    ).toBeNull()
+    expect(proximoPasso(foto({ marco: 'desenho', desenho: null }))).toMatchObject({
+      evento: { tipo: 'travada' },
+    })
+  })
+
+  test('arquivo entregue vai à demanda como desenho_pronto (só quando ela chegou no desenho)', () => {
+    expect(proximoPasso(foto({ marco: 'desenho', desenho: desenho() }))).toEqual({
+      tipo: 'evento',
+      chave: 'desenho:arq1',
+      evento: { tipo: 'desenho_pronto', dados: { arquivoId: 'arq1' } },
+    })
+    // ainda planejada: espera a demanda chegar
+    expect(proximoPasso(foto({ marco: 'planejada', desenho: desenho() }))).toMatchObject({
+      evento: { tipo: 'plano_criado' },
+    })
+  })
+
+  test('aprovado pelo dono libera a etapa; ajuste desta versão volta com o texto', () => {
+    const enviado = desenho({ enviado: true })
+    expect(
+      proximoPasso(
+        foto({ marco: 'desenvolvida', desenho: enviado, versaoDoDesenho: 1, desenhoAprovado: 1 }),
+      ),
+    ).toEqual({ tipo: 'desenho', decisao: { tipo: 'aprovado' } })
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenho',
+          desenho: enviado,
+          versaoDoDesenho: 1,
+          desenhoAprovado: null,
+          ultimoAjuste: { versao: 1, texto: 'Botão maior' },
+        }),
+      ),
+    ).toEqual({ tipo: 'desenho', decisao: { tipo: 'ajuste', texto: 'Botão maior' } })
+    // esperando o dono decidir: nada
+    expect(
+      proximoPasso(
+        foto({ marco: 'desenho', espera: 'aprovar_desenho', desenho: enviado, versaoDoDesenho: 1 }),
+      ),
+    ).toBeNull()
+  })
+
+  test('demanda que passou do desenho por outro caminho libera a etapa (pendente ou entregue)', () => {
+    for (const estado of ['pendente', 'aguardando_dono'] as const) {
+      expect(
+        proximoPasso(
+          foto({ marco: 'desenvolvida', desenho: desenho({ estado }), desenhoAprovado: 0 }),
+        ),
+      ).toEqual({ tipo: 'desenho', decisao: { tipo: 'aprovado' } })
+    }
+  })
+
+  test('no planejamento (3 recusas) o ajuste não volta ao agente', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenho',
+          espera: 'planejar_comigo',
+          desenho: desenho({ enviado: true }),
+          versaoDoDesenho: 3,
+          ultimoAjuste: { versao: 3, texto: 'x' },
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  test('etapa travada aparece mesmo com o desenho pendente', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenho',
+          desenho: desenho(),
+          etapas: [{ chave: 'a', estado: 'bloqueada', prUrl: null, motivo: 'x', tentativas: 1 }],
+        }),
+      ),
+    ).toMatchObject({ evento: { tipo: 'travada' } })
+  })
+
+  test('teste no navegador continua travando (QA ainda não entrou)', () => {
+    expect(proximoPasso(foto({ marco: 'testada' }))).toMatchObject({ evento: { tipo: 'travada' } })
+  })
+})

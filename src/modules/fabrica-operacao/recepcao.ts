@@ -9,6 +9,9 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
 import { bloqueia, lerToolkit } from './toolkit'
 import {
+  LIMITE_DO_DESENHO,
+  ehExecucaoDeDesenho,
+  guardarDesenhoDaExecucao,
   registrarToolkit,
   autenticarWorker,
   pegarTarefa,
@@ -22,6 +25,8 @@ type Saida<S extends number> = { status: S; corpo: object }
 export const LIMITE_DO_CORPO_DO_WORKER = 16_384
 /** O turno do planejador traz o plano inteiro (conteúdo e etapas). */
 export const LIMITE_DO_CORPO_DO_TURNO = 65_536
+/** O desenho traz o HTML inteiro (escapado no JSON pode crescer). */
+export const LIMITE_DO_CORPO_DO_DESENHO = 2 * LIMITE_DO_DESENHO
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { erro: 'Não autorizado.' }
 const INVALIDO = { status: 422, corpo: { erro: 'Corpo inválido.' } } as const
@@ -48,6 +53,8 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
   z.strictObject({ tipo: z.literal('cancelada') }),
   z.strictObject({ tipo: z.literal('incerto') }),
   z.strictObject({ tipo: z.literal('verificacao'), sha: SHA, codigo: z.number().int() }),
+  // etapa de desenho: o HTML vem no envio e vira arquivo da demanda antes de virar resultado
+  z.strictObject({ tipo: z.literal('desenho'), html: z.string().min(1).max(LIMITE_DO_DESENHO) }),
   z.strictObject({
     tipo: z.literal('revisao'),
     sha: SHA,
@@ -189,9 +196,21 @@ export async function receberResultadoDoWorker(
       if ('erro' in lido) return lido.erro
       r = await receberResultadoDoTurno(worker.id, { ...lido.dados, turnoId: execucaoId }, agora)
     } else {
-      const lido = await lerCorpo(e, envioSchema)
+      const desenho = await ehExecucaoDeDesenho(execucaoId)
+      const lido = await lerCorpo(e, envioSchema, desenho ? LIMITE_DO_CORPO_DO_DESENHO : undefined)
       if ('erro' in lido) return lido.erro
-      r = await receberResultado(worker.id, { ...lido.dados, execucaoId }, agora)
+      const { resultado, ...resto } = lido.dados
+      if (resultado.tipo === 'desenho') {
+        const guardado = await guardarDesenhoDaExecucao(worker.id, execucaoId, resultado.html)
+        if (guardado === null) return { status: 409, corpo: { resultado: 'obsoleto' } }
+        r = await receberResultado(
+          worker.id,
+          { ...resto, execucaoId, resultado: { tipo: 'desenho', arquivoId: guardado.arquivoId } },
+          agora,
+        )
+      } else {
+        r = await receberResultado(worker.id, { ...resto, resultado, execucaoId }, agora)
+      }
     }
     return r === 'conflito'
       ? { status: 409, corpo: { resultado: r } }

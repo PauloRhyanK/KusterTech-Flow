@@ -6,6 +6,7 @@ commit, o push e abre o PR depois que ele termina. Merge não existe aqui (é do
 
     python3 -I -B fabrica/worker/worker.py      # lê a configuração do ambiente (config.py)
 """
+import json
 import os
 import pathlib
 import signal
@@ -33,12 +34,23 @@ REGRAS_DE_ESCRITA = (
     "de terminar e corrija o que falhar."
 )
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
+ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
+LIMITE_DO_DESENHO = 250_000
+REGRAS_DO_DESENHO = (
+    f"Regras da Fábrica: desenhe a tela num único arquivo `{ARQUIVO_DO_DESENHO}` na raiz desta pasta (HTML e CSS "
+    "no próprio arquivo, sem scripts nem imagens de fora), seguindo a identidade visual e os tokens do repositório, "
+    "com a versão de computador e a de celular. Não altere nenhum outro arquivo: o dono aprova o desenho antes "
+    "do código, e nada desta pasta vira commit."
+)
 
 
 def montar_pedido(tarefa: dict) -> str:
-    regras = REGRAS_DE_ESCRITA if tarefa["tipoDaEtapa"] == "implementacao" else REGRAS_DE_LEITURA
+    tipo = tarefa["tipoDaEtapa"]
+    regras = {"implementacao": REGRAS_DE_ESCRITA, "desenho": REGRAS_DO_DESENHO}.get(tipo, REGRAS_DE_LEITURA)
     partes = [tarefa["instrucoes"].strip()]
-    if tarefa.get("correcao"):
+    if tarefa.get("correcao") and tipo == "desenho":
+        partes.append("Ajuste pedido pelo dono no desenho anterior (refaça o desenho com ele):\n" + tarefa["correcao"].strip())
+    elif tarefa.get("correcao"):
         partes.append(
             "Correção pedida pela revisão e pelos testes da Fábrica (o PR desta etapa já existe; corrija nele):\n"
             + tarefa["correcao"].strip()
@@ -166,11 +178,12 @@ class Worker:
         try:
             self.workspace.levar_ao_agente(copia)
             implementacao = tarefa["tipoDaEtapa"] == "implementacao"
+            desenho = tarefa["tipoDaEtapa"] == "desenho"
             comando = adaptador_claude.montar_comando(
                 self.config.claude,
                 montar_pedido(tarefa),
                 self.config.modelo(tarefa["papel"]),
-                "escrita" if implementacao else "leitura",
+                "escrita" if implementacao or desenho else "leitura",
             )
             saida = self._rodar_agente(comando, copia, cancelar)
             falha = gates_do_pr.resultado_de_falha(saida)
@@ -178,6 +191,8 @@ class Worker:
                 if "motivo" in falha:
                     falha["motivo"] = _motivo(falha["motivo"])
                 return falha
+            if desenho:
+                return self._ler_desenho(copia)
             if not implementacao or not self.workspace.tem_mudancas(copia):
                 return {"tipo": "sem_pr"}
             if cancelar.is_set():  # a reserva deixou de ser nossa: outro worker reconcilia
@@ -188,6 +203,25 @@ class Worker:
             return {"tipo": "pr_aberto", "prUrl": self._abrir_pr(tarefa, branch, base)}
         finally:
             self.workspace.limpar(copia)
+
+    def _ler_desenho(self, copia) -> dict:
+        """Traz o que o agente deixou e lê só o HTML do desenho; nada vira commit."""
+        self.workspace.tem_mudancas(copia)
+        arquivo = copia.limpa / ARQUIVO_DO_DESENHO
+        if arquivo.is_symlink() or not arquivo.is_file():
+            return {"tipo": "sem_pr"}
+        grande = {"tipo": "saida_invalida", "motivo": "o desenho está vazio ou passou do tamanho aceito"}
+        tamanho = arquivo.stat().st_size  # antes de ler: o agente não decide quanto o worker carrega
+        if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
+            return grande
+        try:
+            html = arquivo.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            return {"tipo": "saida_invalida", "motivo": "o desenho não está em UTF-8"}
+        # medido como o flow.py envia (json.dumps padrão escapa o que não é ASCII)
+        if len(json.dumps({"html": html})) > 2 * LIMITE_DO_DESENHO:
+            return grande
+        return {"tipo": "desenho", "html": html}
 
     def _rodar_agente(self, comando, copia, cancelar):
         agente = self.workspace.agente

@@ -31,6 +31,9 @@ if "QUEBRA" in pedido:
     sys.exit(3)
 if "ESCREVE" in pedido:
     pathlib.Path("feito.txt").write_text("ok\n")
+if "DESENHA" in pedido:
+    pathlib.Path("_FABRICA_DESENHO.html").write_text("<!doctype html><title>Custos</title><h1>Custos</h1>\n")
+    fim("desenhei")
 if "_FABRICA_PLANEJAMENTO.json" in pedido:
     # turno de planejamento: lê o pacote e responde entre os marcadores, como o prompt pede
     pacote = json.loads(pathlib.Path("_FABRICA_PLANEJAMENTO.json").read_text())

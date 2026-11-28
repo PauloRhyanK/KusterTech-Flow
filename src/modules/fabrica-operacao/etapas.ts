@@ -10,12 +10,15 @@ export type EstadoDaEtapa =
   | 'pendente'
   | 'executando'
   | 'aguardando_gates'
+  /** Etapa de desenho entregue: espera o dono aprovar ou pedir ajuste na página da demanda. */
+  | 'aguardando_dono'
   | 'mergeada'
   | 'concluida'
   | 'bloqueada'
   | 'cancelada'
 
-export type TipoDaEtapa = 'implementacao' | 'leitura'
+/** `desenho`: o agente desenha a tela num HTML; o dono aprova antes do código (sem PR). */
+export type TipoDaEtapa = 'implementacao' | 'leitura' | 'desenho'
 
 export interface Etapa {
   id: string
@@ -41,6 +44,8 @@ export type ResultadoDaExecucao =
   | { tipo: 'saida_invalida'; motivo: string }
   | { tipo: 'cancelada' }
   | { tipo: 'incerto' }
+  /** O HTML do desenho foi guardado como arquivo da demanda. */
+  | { tipo: 'desenho'; arquivoId: string }
 
 export interface Limites {
   maxCorrecoes: number
@@ -88,7 +93,22 @@ export function aplicarResultado(
   limites: Limites = LIMITES_PADRAO,
 ): Etapa {
   if (etapa.estado !== 'executando' || typeof r !== 'object' || r === null) return etapa
+  if (etapa.tipo === 'desenho' && (r.tipo === 'pr_aberto' || r.tipo === 'sem_pr')) {
+    // desenho nunca abre PR; sem o arquivo, é falha da execução
+    return r.tipo === 'pr_aberto'
+      ? { ...etapa, estado: 'bloqueada', motivo: 'etapa de desenho abriu PR' }
+      : falhaTecnica(etapa, 'o desenho não foi escrito', limites)
+  }
   switch (r.tipo) {
+    case 'desenho':
+      if (etapa.tipo !== 'desenho') {
+        return {
+          ...etapa,
+          estado: 'bloqueada',
+          motivo: 'desenho entregue numa etapa que não é de desenho',
+        }
+      }
+      return { ...etapa, estado: 'aguardando_dono', motivo: null }
     case 'pr_aberto':
       if (etapa.tipo === 'leitura') {
         return { ...etapa, estado: 'bloqueada', motivo: 'etapa de leitura abriu PR' }
@@ -124,6 +144,42 @@ export function aplicarResultado(
       return { ...etapa, motivo: 'reconciliar antes de repetir' }
     default:
       return etapa // tipo desconhecido vindo de fora
+  }
+}
+
+/** Recusas do desenho antes de a demanda voltar para o dono planejar (o mesmo limite do Flow). */
+export const MAX_AJUSTES_DO_DESENHO = 3
+
+/**
+ * O dono decidiu sobre o desenho na página da demanda: aprovado libera as etapas de código; ajuste volta
+ * para o agente com o pedido (até 3; depois a etapa trava e a demanda volta para o planejamento).
+ */
+export function aplicarDecisaoDoDesenho(
+  etapa: Etapa,
+  decisao: { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string },
+): Etapa {
+  if (etapa.tipo !== 'desenho') return etapa
+  // aprovado também vale para a etapa ainda pendente quando a demanda já passou do desenho
+  if (decisao.tipo === 'aprovado') {
+    return etapa.estado === 'aguardando_dono' || etapa.estado === 'pendente'
+      ? { ...etapa, estado: 'concluida', motivo: null }
+      : etapa
+  }
+  if (etapa.estado !== 'aguardando_dono') return etapa
+  const correcoes = etapa.correcoes + 1
+  if (correcoes >= MAX_AJUSTES_DO_DESENHO) {
+    return {
+      ...etapa,
+      correcoes,
+      estado: 'bloqueada',
+      motivo: `desenho recusado ${MAX_AJUSTES_DO_DESENHO} vezes`,
+    }
+  }
+  return {
+    ...etapa,
+    correcoes,
+    estado: 'pendente',
+    motivo: `ajuste pedido: ${decisao.texto}`.slice(0, 300),
   }
 }
 
