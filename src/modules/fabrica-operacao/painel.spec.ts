@@ -244,10 +244,10 @@ describe('máquinas', () => {
       AGORA,
     )
     expect(p.maquinas).toEqual([
-      { nome: 'Oficina 1', estado: 'ocupada', texto: 'Revisando a busca' },
-      { nome: 'Oficina 2', estado: 'livre', texto: 'Livre' },
-      { nome: 'Oficina 3', estado: 'sem_sinal', texto: 'Sem sinal há 30 min' },
-      { nome: 'Oficina 4', estado: 'sem_sinal', texto: 'Nunca se conectou' },
+      { nome: 'Oficina 1', estado: 'ocupada', texto: 'Revisando a busca', toolkit: null },
+      { nome: 'Oficina 2', estado: 'livre', texto: 'Livre', toolkit: null },
+      { nome: 'Oficina 3', estado: 'sem_sinal', texto: 'Sem sinal há 30 min', toolkit: null },
+      { nome: 'Oficina 4', estado: 'sem_sinal', texto: 'Nunca se conectou', toolkit: null },
     ])
   })
 })

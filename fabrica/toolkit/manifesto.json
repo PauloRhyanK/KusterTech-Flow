@@ -1,0 +1,78 @@
+{
+  "versao": 1,
+  "perfis": {
+    "planejador": "Planeja com o dono: lê o repositório e o catálogo, pergunta e propõe o plano.",
+    "critico": "Confere o plano sem tê-lo escrito.",
+    "engenheiro": "Implementa uma etapa numa cópia isolada; o worker entrega o PR.",
+    "revisor": "Revisa o diff do PR às cegas, só leitura.",
+    "verificador": "Roda o comando de verificação do repositório num contêiner limpo."
+  },
+  "ferramentas": [
+    {
+      "nome": "git",
+      "versao": ">=2.30",
+      "origem": "pacote do sistema",
+      "perfis": ["planejador", "critico", "engenheiro", "revisor", "verificador"],
+      "permissoes": "só o worker usa (cópia limpa, commit e push); o agente nunca recebe credencial",
+      "requisitos": "nenhum",
+      "verificar": ["git", "--version"]
+    },
+    {
+      "nome": "claude",
+      "versao": "Claude Code CLI",
+      "origem": "instalador oficial, na conta do agente",
+      "perfis": ["planejador", "critico", "engenheiro", "revisor"],
+      "permissoes": "assinatura da conta do agente; sem API paga",
+      "requisitos": "login feito pelo dono (o worker nunca digita credencial)",
+      "verificar": ["{claude}", "--version"]
+    },
+    {
+      "nome": "docker",
+      "versao": ">=24",
+      "origem": "pacote do sistema",
+      "perfis": ["verificador"],
+      "permissoes": "contêiner limpo; só o comando de verificação do plano",
+      "requisitos": "o worker no grupo docker",
+      "verificar": ["docker", "version", "--format", "{{.Server.Version}}"]
+    },
+    {
+      "nome": "python3",
+      "versao": ">=3.11",
+      "origem": "pacote do sistema",
+      "perfis": ["verificador"],
+      "permissoes": "kit de verificação da Fábrica (biblioteca padrão)",
+      "requisitos": "nenhum",
+      "verificar": ["python3", "--version"]
+    },
+    {
+      "nome": "playwright",
+      "versao": "a definir",
+      "origem": "npm",
+      "perfis": ["qa"],
+      "permissoes": "navegador sem credenciais de produção",
+      "requisitos": "QA no navegador ainda não entrou na Fábrica 2.0",
+      "opcional": true,
+      "verificar": null
+    },
+    {
+      "nome": "archify",
+      "versao": "a definir",
+      "origem": "skill",
+      "perfis": ["planejador"],
+      "permissoes": "só leitura",
+      "requisitos": "não instalado na oficina; testar antes de depender",
+      "opcional": true,
+      "verificar": null
+    },
+    {
+      "nome": "floorplan",
+      "versao": "a definir",
+      "origem": "skill",
+      "perfis": ["planejador"],
+      "permissoes": "só leitura",
+      "requisitos": "não instalado na oficina; testar antes de depender",
+      "opcional": true,
+      "verificar": null
+    }
+  ]
+}

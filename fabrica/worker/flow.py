@@ -63,10 +63,12 @@ class ClienteFlow:
             raise FlowIndisponivel(f"POST {caminho}: resposta inesperada")
         return status, resposta
 
-    def pedir_tarefa(self) -> dict | None:
-        _, r = self._post(
-            "/api/fabrica/operacao/tarefas", None, (200,), extras={"X-Fabrica-Capacidades": CAPACIDADES}
-        )
+    def pedir_tarefa(self, toolkit: str | None = None) -> dict | None:
+        """`toolkit`: o que o worker conferiu (`ok` ou perfis com ferramenta faltando); None não manda."""
+        extras = {"X-Fabrica-Capacidades": CAPACIDADES}
+        if toolkit is not None:
+            extras["X-Fabrica-Toolkit"] = toolkit
+        _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)
         tarefa = r.get("tarefa")
         return tarefa if isinstance(tarefa, dict) else None
 

@@ -1621,6 +1621,8 @@ model WorkerDaFabrica {
   criadoEm      DateTime              @default(now())
   ultimoSinalEm DateTime?
   pausado       Boolean               @default(false)
+  /// Perfis com ferramenta faltando, como o worker conferiu no último pedido (`null`: worker sem conferência).
+  toolkit       Json?
   revogadoEm    DateTime?
   criadoPor     Usuario               @relation("WorkerCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
   execucoes     ExecucaoOperacional[]

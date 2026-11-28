@@ -124,6 +124,17 @@ export async function revogarWorker(sujeito: Sujeito, id: string): Promise<void>
   })
 }
 
+/** O que o worker conferiu do toolkit no último pedido (para a Operação). */
+export async function registrarToolkit(
+  workerId: string,
+  faltando: Readonly<Record<string, readonly string[]>> | null,
+): Promise<void> {
+  await db.workerDaFabrica.update({
+    where: { id: workerId },
+    data: { toolkit: faltando === null ? Prisma.DbNull : (faltando as Prisma.InputJsonValue) },
+  })
+}
+
 /** Revogado ou pausado não autentica. */
 export async function autenticarWorker(
   authorization: string | null,
@@ -581,13 +592,24 @@ async function etapasOcupando(tx: Tx): Promise<LinhaDaEtapa[]> {
   })
 }
 
+/** Gates que rodam o agente ou o contêiner: o perfil de cada um. Reconciliar uma execução só lê o GitHub. */
+const PERFIL_DO_GATE = { verificar: 'verificador', revisar: 'revisor' } as const
+
 async function reatribuirVencida(
   tx: Tx,
   workerId: string,
   agora: Date,
+  bloqueado: (perfil: string) => boolean,
 ): Promise<TarefaParaWorker | null> {
+  const semPerfil = (Object.keys(PERFIL_DO_GATE) as (keyof typeof PERFIL_DO_GATE)[]).filter((f) =>
+    bloqueado(PERFIL_DO_GATE[f]),
+  )
   const vencida = await tx.execucaoOperacional.findFirst({
-    where: { encerradaEm: null, reservaExpiraEm: { lte: agora } },
+    where: {
+      encerradaEm: null,
+      reservaExpiraEm: { lte: agora },
+      ...(semPerfil.length > 0 ? { finalidade: { notIn: semPerfil } } : {}),
+    },
     orderBy: { reservaExpiraEm: 'asc' },
     include: { etapa: { include: { repositorio: { select: { nomeCompleto: true } } } } },
   })
@@ -650,6 +672,7 @@ async function oferecerGate(
   tx: Tx,
   workerId: string,
   agora: Date,
+  bloqueado: (perfil: string) => boolean,
 ): Promise<TarefaParaWorker | null> {
   const etapas = await tx.etapaOperacional.findMany({
     where: {
@@ -673,7 +696,7 @@ async function oferecerGate(
       verificacao: verificacao ? (verificacao.dados as { codigo: number }) : null,
       revisao: doHead('revisao') ? {} : null,
     })
-    if (finalidade === null) continue
+    if (finalidade === null || bloqueado(PERFIL_DO_GATE[finalidade])) continue
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -800,7 +823,15 @@ async function aplicarResultadoDeGate(
  * elegível que não colide com nenhuma em curso. A admissão é serializada por trava de transação: dois
  * workers ao mesmo tempo nunca levam a mesma etapa.
  */
-export async function pegarTarefa(workerId: string, agora: Date): Promise<TarefaParaWorker | null> {
+/**
+ * A próxima tarefa para o worker. `bloqueado(perfil)`: o worker não tem as ferramentas daquele perfil
+ * (toolkit do M4e); nenhuma tarefa desse perfil é oferecida a ele.
+ */
+export async function pegarTarefa(
+  workerId: string,
+  agora: Date,
+  bloqueado: (perfil: string) => boolean = () => false,
+): Promise<TarefaParaWorker | null> {
   return db.$transaction(async (tx) => {
     const worker = await tx.workerDaFabrica.findUnique({
       where: { id: workerId },
@@ -810,11 +841,11 @@ export async function pegarTarefa(workerId: string, agora: Date): Promise<Tarefa
     await tx.$executeRaw(TRAVA_DA_ADMISSAO)
     await tx.workerDaFabrica.update({ where: { id: workerId }, data: { ultimoSinalEm: agora } })
 
-    const reconciliar = await reatribuirVencida(tx, workerId, agora)
+    const reconciliar = await reatribuirVencida(tx, workerId, agora, bloqueado)
     if (reconciliar) return reconciliar
 
     // gates primeiro: destravam merges e liberam a vaga das etapas
-    const deGate = await oferecerGate(tx, workerId, agora)
+    const deGate = await oferecerGate(tx, workerId, agora, bloqueado)
     if (deGate) return deGate
 
     const linhas = await etapasVigentes(tx)
@@ -831,7 +862,10 @@ export async function pegarTarefa(workerId: string, agora: Date): Promise<Tarefa
       const elegiveis = new Set(etapasElegiveis(etapas))
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
-        if (elegiveis.has(et.id) && (espera === null || espera <= agora)) candidatas.push(et)
+        const perfilOk = !bloqueado(grupo[i]!.papel)
+        if (elegiveis.has(et.id) && perfilOk && (espera === null || espera <= agora)) {
+          candidatas.push(et)
+        }
       }
     }
     const ativas = (await etapasOcupando(tx)).map(paraEtapa)

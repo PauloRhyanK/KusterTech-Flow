@@ -229,6 +229,14 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
                 <div className="min-w-0">
                   <p className="font-medium text-text-primary">{m.nome}</p>
                   <p className="truncate text-sm text-text-secondary">{m.texto}</p>
+                  {m.toolkit && (
+                    <p
+                      className="text-xs text-atencao"
+                      title="Esses perfis não recebem tarefa aqui"
+                    >
+                      Falta no toolkit: {m.toolkit}
+                    </p>
+                  )}
                 </div>
               </li>
             ))}

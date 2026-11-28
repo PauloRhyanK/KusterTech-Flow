@@ -80,6 +80,15 @@ Sonnet). Os dois rodam só para leitura na branch padrão do repositório da dem
 (prompts em `prompts/`). Nada é entregue no GitHub. Para desligar só o planejamento, volte o worker para uma
 versão sem a capacidade.
 
+## Toolkit por perfil (M4e)
+
+O manifesto `fabrica/toolkit/manifesto.json` lista as ferramentas de cada perfil (planejador, crítico,
+engenheiro, revisor, verificador) com versão, origem, permissões, requisitos e o comando que prova que estão
+instaladas. O worker confere ao iniciar e de hora em hora e manda o resultado em cada pedido
+(`X-Fabrica-Toolkit`); o Flow não oferece tarefa de perfil incompleto e a Operação mostra o que falta.
+Ferramenta opcional (Archify, Floorplan, Playwright) só é registrada: nenhuma tarefa depende dela até ser
+instalada e testada. Mudança no manifesto passa por PR e pelos testes do worker.
+
 ## Exercícios do critério de saída do M2
 
 Num repositório de teste (nunca no Flow nem em cliente), com uma demanda `v2` e um plano registrado por
