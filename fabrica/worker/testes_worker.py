@@ -25,7 +25,8 @@ class FlowFalso:
         self.resposta_do_sinal = sinal
         self.fora = False
 
-    def pedir_tarefa(self):
+    def pedir_tarefa(self, toolkit=None):
+        self.toolkit = toolkit
         if self.fora:
             raise flow.FlowIndisponivel("fora")
         return self.tarefas.pop(0) if self.tarefas else None

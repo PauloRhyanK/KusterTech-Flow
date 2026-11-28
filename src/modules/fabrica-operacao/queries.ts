@@ -3,6 +3,7 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
 import { montarPainel, type DadosDoPainel, type Painel } from './painel'
+import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
 
 const DIA_MS = 24 * 60 * 60 * 1000
 
@@ -57,6 +58,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
       select: {
         nome: true,
         ultimoSinalEm: true,
+        toolkit: true,
         execucoes: {
           where: { encerradaEm: null },
           take: 1,
@@ -103,6 +105,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         nome: w.nome,
         ultimoSinalEm: w.ultimoSinalEm,
         tarefa: ex ? `${ex.etapa.chave} · ${ex.etapa.revisao.plano.demanda.titulo}` : null,
+        toolkit: resumoDoToolkit(lerToolkitGuardado(w.toolkit)),
       }
     }),
     noArHoje: noAr,

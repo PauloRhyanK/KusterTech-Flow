@@ -21,6 +21,7 @@ import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
 import planejamento  # noqa: E402
+import toolkit as toolkit_  # noqa: E402
 import github as github_  # noqa: E402
 import workspace as workspace_  # noqa: E402
 
@@ -58,7 +59,9 @@ def _motivo(texto: str) -> str:
 
 
 class Worker:
-    def __init__(self, flow, caixa, github, workspace, config, rodar=adaptador_claude.rodar, verificador=None):
+    def __init__(
+        self, flow, caixa, github, workspace, config, rodar=adaptador_claude.rodar, verificador=None, toolkit=None
+    ):
         self.flow = flow
         self.caixa = caixa
         self.github = github
@@ -66,6 +69,7 @@ class Worker:
         self.config = config
         self.rodar = rodar
         self.verificador = verificador  # None: o `verificacao.verificar` do kit (Docker)
+        self.toolkit = toolkit  # toolkit_.Conferencia; None: não confere (testes)
         self.parar = threading.Event()
         self._cancelar_atual: threading.Event | None = None
 
@@ -86,7 +90,7 @@ class Worker:
     def ciclo(self) -> str:
         try:
             self._reenviar_caixa()
-            tarefa = self.flow.pedir_tarefa()
+            tarefa = self.flow.pedir_tarefa(self.toolkit.valor() if self.toolkit else None)
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
         if tarefa is None:
@@ -216,6 +220,7 @@ def main() -> int:
             else workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente"),
         ),
         config,
+        toolkit=toolkit_.Conferencia(config.claude),
     )
 
     def encerrar(*_):

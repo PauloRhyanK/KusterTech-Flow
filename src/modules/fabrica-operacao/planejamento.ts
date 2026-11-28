@@ -296,7 +296,11 @@ async function avisar(tx: Tx, demandaId: string, texto: string, agora: Date): Pr
  * O próximo turno de planejamento para o worker, se houver: a mais antiga demanda do motor novo cuja vez é
  * do planejador ou do crítico. Avisos ao dono são gravados no caminho.
  */
-export async function pegarTurno(workerId: string, agora: Date): Promise<TarefaParaWorker | null> {
+export async function pegarTurno(
+  workerId: string,
+  agora: Date,
+  bloqueado: (perfil: string) => boolean = () => false,
+): Promise<TarefaParaWorker | null> {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
@@ -309,6 +313,8 @@ export async function pegarTurno(workerId: string, agora: Date): Promise<TarefaP
         await avisar(tx, id, decisao.texto, agora)
         continue
       }
+      // este worker não tem as ferramentas do perfil: deixa para outro
+      if (bloqueado(decisao.tipo === 'planejar' ? 'planejador' : 'critico')) continue
       const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
       const turno = await tx.turnoDePlanejamento.create({
         data: {

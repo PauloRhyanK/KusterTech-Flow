@@ -12,6 +12,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     request.headers.get('authorization'),
     new Date(),
     request.headers.get('x-fabrica-capacidades'),
+    request.headers.get('x-fabrica-toolkit'),
   )
   return NextResponse.json(corpo, { status })
 }

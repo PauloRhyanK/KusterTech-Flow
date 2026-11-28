@@ -17,7 +17,13 @@ export interface EtapaNoPainel {
 
 export interface DadosDoPainel {
   demandas: { id: string; titulo: string; projeto: string; etapas: EtapaNoPainel[] }[]
-  maquinas: { nome: string; ultimoSinalEm: Date | null; tarefa: string | null }[]
+  maquinas: {
+    nome: string
+    ultimoSinalEm: Date | null
+    tarefa: string | null
+    /** O que falta do toolkit (`engenheiro: claude`), ou null. */
+    toolkit?: string | null
+  }[]
   noArHoje: { titulo: string }[]
 }
 
@@ -43,7 +49,13 @@ export interface Painel {
     agora: { texto: string; desde: string | null; icone: Icone }
     passos: { nome: string; estado: 'feito' | 'atual' | 'futuro' }[]
   }[]
-  maquinas: { nome: string; estado: 'ocupada' | 'livre' | 'sem_sinal'; texto: string }[]
+  maquinas: {
+    nome: string
+    estado: 'ocupada' | 'livre' | 'sem_sinal'
+    texto: string
+    /** Ferramentas faltando: esses perfis não recebem tarefa nesta máquina. */
+    toolkit: string | null
+  }[]
   noArHoje: string[]
 }
 
@@ -132,16 +144,17 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
   })
 
   const maquinas: Painel['maquinas'] = d.maquinas.map((m) => {
+    const toolkit = m.toolkit ?? null
     if (m.ultimoSinalEm === null) {
-      return { nome: m.nome, estado: 'sem_sinal', texto: 'Nunca se conectou' }
+      return { nome: m.nome, estado: 'sem_sinal', texto: 'Nunca se conectou', toolkit }
     }
     if (agora.getTime() - m.ultimoSinalEm.getTime() > DURACAO_DA_RESERVA_MS) {
       const ha = duracao(m.ultimoSinalEm, agora)
-      return { nome: m.nome, estado: 'sem_sinal', texto: `Sem sinal ${ha}` }
+      return { nome: m.nome, estado: 'sem_sinal', texto: `Sem sinal ${ha}`, toolkit }
     }
     return m.tarefa
-      ? { nome: m.nome, estado: 'ocupada', texto: m.tarefa }
-      : { nome: m.nome, estado: 'livre', texto: 'Livre' }
+      ? { nome: m.nome, estado: 'ocupada', texto: m.tarefa, toolkit }
+      : { nome: m.nome, estado: 'livre', texto: 'Livre', toolkit }
   })
 
   const n = new Set(travadas.map((t) => t.demandaId)).size

@@ -7,7 +7,9 @@ import { log } from '@/lib/log'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
+import { bloqueia, lerToolkit } from './toolkit'
 import {
+  registrarToolkit,
   autenticarWorker,
   pegarTarefa,
   receberResultado,
@@ -127,6 +129,7 @@ export async function pedirTarefa(
   authorization: string | null,
   agora: Date,
   capacidades: string | null = null,
+  toolkit: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
@@ -135,8 +138,13 @@ export async function pedirTarefa(
       .split(',')
       .map((c) => c.trim())
       .includes('planejamento')
+    // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
+    const faltando = lerToolkit(toolkit)
+    await registrarToolkit(worker.id, faltando)
+    const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     const tarefa: TarefaParaWorker | null =
-      (planeja ? await pegarTurno(worker.id, agora) : null) ?? (await pegarTarefa(worker.id, agora))
+      (planeja ? await pegarTurno(worker.id, agora, bloqueado) : null) ??
+      (await pegarTarefa(worker.id, agora, bloqueado))
     return { status: 200, corpo: { tarefa } }
   } catch (erro) {
     return falhaInterna(erro, 'tarefa')

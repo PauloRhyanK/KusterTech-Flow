@@ -31,6 +31,12 @@ class ClienteFlowTest(unittest.TestCase):
         self.assertEqual((metodo, url), ("POST", "http://flow.local/api/fabrica/operacao/tarefas"))
         self.assertEqual(headers["Authorization"], "Bearer fw_abc")
         self.assertEqual(headers["X-Fabrica-Capacidades"], "planejamento")
+        self.assertNotIn("X-Fabrica-Toolkit", headers)
+
+    def test_pedir_tarefa_manda_o_toolkit_conferido(self):
+        c, t = cliente((200, {"tarefa": None}))
+        c.pedir_tarefa("verificador:docker")
+        self.assertEqual(t.chamadas[0][2]["X-Fabrica-Toolkit"], "verificador:docker")
 
     def test_sem_tarefa_devolve_none(self):
         c, _ = cliente((200, {"tarefa": None}))
