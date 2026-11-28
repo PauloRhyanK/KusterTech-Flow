@@ -4,7 +4,14 @@ import json
 import os
 import pathlib
 
-MODELOS_PADRAO = {"engenheiro": "sonnet", "revisor": "opus", "qa": "sonnet", "_": "sonnet"}
+MODELOS_PADRAO = {
+    "engenheiro": "sonnet",
+    "revisor": "opus",
+    "qa": "sonnet",
+    "planejador": "opus",
+    "critico": "sonnet",
+    "_": "sonnet",
+}
 
 
 @dataclasses.dataclass

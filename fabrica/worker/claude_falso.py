@@ -31,6 +31,17 @@ if "QUEBRA" in pedido:
     sys.exit(3)
 if "ESCREVE" in pedido:
     pathlib.Path("feito.txt").write_text("ok\n")
+if "_FABRICA_PLANEJAMENTO.json" in pedido:
+    # turno de planejamento: lê o pacote e responde entre os marcadores, como o prompt pede
+    pacote = json.loads(pathlib.Path("_FABRICA_PLANEJAMENTO.json").read_text())
+    if "crítico independente" in pedido:
+        resposta = {"veredito": "aprovado", "achados": []}
+    else:
+        resposta = {
+            "tipo": "pergunta", "texto": f"Sobre {pacote['demanda']['titulo']}: real ou estimado?",
+            "opcoes": [{"rotulo": "Os dois", "recomendada": True}, {"rotulo": "Só o real"}],
+        }
+    fim("investiguei.\nFABRICA_RESPOSTA_INICIO\n```json\n" + json.dumps(resposta) + "\n```\nFABRICA_RESPOSTA_FIM")
 if "AMBIENTE" in pedido:
     fim(json.dumps(sorted(os.environ)))
 fim("pronto " + " ".join(a for a in args if a.startswith("--")))

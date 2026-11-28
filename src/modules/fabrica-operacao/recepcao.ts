@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { log } from '@/lib/log'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
 import {
   autenticarWorker,
   pegarTarefa,
@@ -17,6 +18,8 @@ import {
 type Saida<S extends number> = { status: S; corpo: object }
 
 export const LIMITE_DO_CORPO_DO_WORKER = 16_384
+/** O turno do planejador traz o plano inteiro (conteúdo e etapas). */
+export const LIMITE_DO_CORPO_DO_TURNO = 65_536
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { erro: 'Não autorizado.' }
 const INVALIDO = { status: 422, corpo: { erro: 'Corpo inválido.' } } as const
@@ -60,6 +63,24 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
   }),
 ])
 
+export const resultadoDoTurnoSchema = z.discriminatedUnion('tipo', [
+  z.strictObject({ tipo: z.literal('turno'), modelo: texto(80), saida: z.unknown() }),
+  z.strictObject({ tipo: z.literal('falha_tecnica'), motivo: texto(500) }),
+  z.strictObject({
+    tipo: z.literal('limite_de_uso'),
+    retornoEm: z.string().datetime({ offset: true }).nullable(),
+  }),
+  z.strictObject({ tipo: z.literal('erro_de_configuracao'), motivo: texto(500) }),
+  z.strictObject({ tipo: z.literal('saida_invalida'), motivo: texto(500) }),
+  z.strictObject({ tipo: z.literal('cancelada') }),
+  z.strictObject({ tipo: z.literal('incerto') }),
+])
+const envioDoTurnoSchema = z.strictObject({
+  idExterno: texto(100),
+  geracao,
+  resultado: resultadoDoTurnoSchema,
+})
+
 const envioSchema = z.strictObject({
   idExterno: texto(100),
   geracao,
@@ -76,16 +97,18 @@ function falhaInterna(erro: unknown, o: string): Saida<500> {
 async function lerCorpo<T>(
   e: EntradaDaRecepcao,
   schema: z.ZodType<T>,
+  limite: number = LIMITE_DO_CORPO_DO_WORKER,
 ): Promise<{ erro: Saida<413 | 415 | 422> } | { dados: T }> {
   if (!(e.contentType ?? '').toLowerCase().includes('application/json')) {
     return { erro: { status: 415, corpo: { erro: 'Envie o corpo como application/json.' } } }
   }
-  const grande = { status: 413, corpo: { erro: 'Corpo maior que 16 KB.' } } as const
-  if (e.contentLength !== null && Number(e.contentLength) > LIMITE_DO_CORPO_DO_WORKER) {
-    return { erro: grande }
-  }
+  const grande = {
+    status: 413,
+    corpo: { erro: `Corpo maior que ${Math.round(limite / 1024)} KB.` },
+  } as const
+  if (e.contentLength !== null && Number(e.contentLength) > limite) return { erro: grande }
   const bruto = await e.corpo()
-  if (Buffer.byteLength(bruto, 'utf8') > LIMITE_DO_CORPO_DO_WORKER) return { erro: grande }
+  if (Buffer.byteLength(bruto, 'utf8') > limite) return { erro: grande }
   let json: unknown
   try {
     json = JSON.parse(bruto)
@@ -96,14 +119,24 @@ async function lerCorpo<T>(
   return lido.success ? { dados: lido.data } : { erro: INVALIDO }
 }
 
+/**
+ * `capacidades` vem do cabeçalho `X-Fabrica-Capacidades` (separadas por vírgula): só o worker que declara
+ * `planejamento` recebe turnos do planejador e do crítico, e eles vêm antes das etapas (o dono espera).
+ */
 export async function pedirTarefa(
   authorization: string | null,
   agora: Date,
+  capacidades: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
     if (worker === null) return { status: 401, corpo: NAO_AUTORIZADO }
-    const tarefa: TarefaParaWorker | null = await pegarTarefa(worker.id, agora)
+    const planeja = (capacidades ?? '')
+      .split(',')
+      .map((c) => c.trim())
+      .includes('planejamento')
+    const tarefa: TarefaParaWorker | null =
+      (planeja ? await pegarTurno(worker.id, agora) : null) ?? (await pegarTarefa(worker.id, agora))
     return { status: 200, corpo: { tarefa } }
   } catch (erro) {
     return falhaInterna(erro, 'tarefa')
@@ -121,7 +154,9 @@ export async function receberSinal(
     const lido = await lerCorpo(e, sinalSchema)
     if ('erro' in lido) return lido.erro
     if (!UUID.test(execucaoId)) return { status: 404, corpo: { erro: 'Execução não encontrada.' } }
-    const r = await sinalizar(worker.id, execucaoId, lido.dados.geracao, agora)
+    const r = (await ehTurno(execucaoId))
+      ? await sinalizarTurno(worker.id, execucaoId, lido.dados.geracao, agora)
+      : await sinalizar(worker.id, execucaoId, lido.dados.geracao, agora)
     // obsoleto: a reserva não é mais deste worker; ele deve parar a execução
     return r === 'renovado'
       ? { status: 200, corpo: { resultado: r } }
@@ -139,10 +174,17 @@ export async function receberResultadoDoWorker(
   try {
     const worker = await autenticarWorker(e.authorization)
     if (worker === null) return { status: 401, corpo: NAO_AUTORIZADO }
-    const lido = await lerCorpo(e, envioSchema)
-    if ('erro' in lido) return lido.erro
     if (!UUID.test(execucaoId)) return { status: 404, corpo: { erro: 'Execução não encontrada.' } }
-    const r = await receberResultado(worker.id, { ...lido.dados, execucaoId }, agora)
+    let r: Awaited<ReturnType<typeof receberResultado>>
+    if (await ehTurno(execucaoId)) {
+      const lido = await lerCorpo(e, envioDoTurnoSchema, LIMITE_DO_CORPO_DO_TURNO)
+      if ('erro' in lido) return lido.erro
+      r = await receberResultadoDoTurno(worker.id, { ...lido.dados, turnoId: execucaoId }, agora)
+    } else {
+      const lido = await lerCorpo(e, envioSchema)
+      if ('erro' in lido) return lido.erro
+      r = await receberResultado(worker.id, { ...lido.dados, execucaoId }, agora)
+    }
     return r === 'conflito'
       ? { status: 409, corpo: { resultado: r } }
       : { status: 200, corpo: { resultado: r } }

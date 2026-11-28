@@ -8,6 +8,10 @@ export const dynamic = 'force-dynamic'
 /** O worker pede uma tarefa; `{ tarefa: null }` quando não há trabalho. */
 export async function POST(request: Request): Promise<NextResponse> {
   if (!moduloAtivo('fabrica-operacao')) return respostaDeApiNaoEncontrada()
-  const { status, corpo } = await pedirTarefa(request.headers.get('authorization'), new Date())
+  const { status, corpo } = await pedirTarefa(
+    request.headers.get('authorization'),
+    new Date(),
+    request.headers.get('x-fabrica-capacidades'),
+  )
   return NextResponse.json(corpo, { status })
 }

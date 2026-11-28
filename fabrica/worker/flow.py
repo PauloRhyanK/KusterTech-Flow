@@ -19,6 +19,8 @@ class ResultadoRecusado(Exception):
 
 
 TRANSITORIOS = (401, 408, 429)
+# o worker sabe rodar turnos do planejador e do crítico; worker antigo não declara e não os recebe
+CAPACIDADES = "planejamento"
 
 
 def _transporte_urllib(metodo, url, headers, corpo):
@@ -37,9 +39,10 @@ class ClienteFlow:
         self._transporte = transporte or _transporte_urllib
 
     def _post(
-        self, caminho: str, corpo: dict | None, aceitos: tuple[int, ...], recusa_definitiva: bool = False
+        self, caminho: str, corpo: dict | None, aceitos: tuple[int, ...], recusa_definitiva: bool = False,
+        extras: dict | None = None,
     ) -> tuple[int, dict]:
-        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json", **(extras or {})}
         dados = None
         if corpo is not None:
             headers["Content-Type"] = "application/json"
@@ -61,7 +64,9 @@ class ClienteFlow:
         return status, resposta
 
     def pedir_tarefa(self) -> dict | None:
-        _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,))
+        _, r = self._post(
+            "/api/fabrica/operacao/tarefas", None, (200,), extras={"X-Fabrica-Capacidades": CAPACIDADES}
+        )
         tarefa = r.get("tarefa")
         return tarefa if isinstance(tarefa, dict) else None
 

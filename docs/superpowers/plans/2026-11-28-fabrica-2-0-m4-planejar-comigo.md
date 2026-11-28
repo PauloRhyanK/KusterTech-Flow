@@ -45,6 +45,8 @@
 
 ### M4b — Turnos do planejador e do crítico no worker
 
+> **Decisão técnica (29/11):** a conversa usa tabela própria (`MensagemDoPlanejamento`) em vez de `Conversa`/`Mensagem` do Decidir. As conversas do Decidir têm semântica de itens, cartões e um worker que fecha/escala conversas; misturar o planejamento ali arriscava efeitos colaterais. Anexos (imagem/áudio) entram no M4c reaproveitando o armazenamento do Decidir.
+
 **Files:** schema + migration `fabrica_turnos`; `src/modules/fabrica-operacao/turnos.ts` (puro: `proximoTurno(conversa, revisao)`), `service.ts` (`pegarTarefa` devolve turnos antes de admissão de etapas), `recepcao.ts` (schemas das respostas); `fabrica/worker/{worker,planejamento}.py`, `fabrica/worker/prompts/{planejar,criticar}.md`, testes Python.
 
 - [ ] `TurnoDePlanejamento {id, conversaId, demandaId, finalidade: planejar|criticar, revisaoId?, workerId, geracao, reservaExpiraEm, modelo, resultado, iniciadoEm, encerradoEm}`. Reserva/heartbeat/geração reaproveitam `reserva.ts`.

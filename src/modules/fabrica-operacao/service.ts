@@ -31,6 +31,7 @@ import {
   type DefinicaoDaEtapa,
 } from './plano'
 import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
+import type { PacoteDoTurno } from './planejamento'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
 
 type Tx = Prisma.TransactionClient
@@ -44,7 +45,7 @@ export interface TarefaParaWorker {
   /** `reconciliar`: a reserva anterior venceu; confira sessão, commits e PR antes de repetir qualquer efeito. */
   tipo: 'executar' | 'reconciliar'
   /** `executar` a etapa, ou um gate do PR no `sha`: `verificar` (contêiner) e `revisar` (revisão cega). */
-  finalidade: Finalidade
+  finalidade: Finalidade | 'planejar' | 'criticar'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -56,6 +57,8 @@ export interface TarefaParaWorker {
   repo: string
   prUrl: string | null
   expiraEm: string
+  /** Só nos turnos de planejamento (`planejar`/`criticar`): o que o agente precisa ler. */
+  planejamento?: PacoteDoTurno
 }
 
 export type Finalidade = 'executar' | 'verificar' | 'revisar'
@@ -294,69 +297,77 @@ export async function proporRevisao(
   e: PropostaDeRevisao,
   agora: Date = new Date(),
 ): Promise<RevisaoProposta> {
+  return db.$transaction((tx) => proporRevisaoNa(tx, e, agora))
+}
+
+/** `proporRevisao` dentro de uma transação de quem chama (o turno do planejador). */
+export async function proporRevisaoNa(
+  tx: Tx,
+  e: PropostaDeRevisao,
+  agora: Date,
+): Promise<RevisaoProposta> {
   const lidas = etapasDoPlanoSchema.safeParse(e.etapas)
   const etapas: EtapaDoPlano[] = lidas.success ? lidas.data : []
   const proposto = { conteudo: e.conteudo, etapas }
   const hash = hashDoPlano(proposto)
-  return db.$transaction(async (tx) => {
-    const demanda = await demandaQueAceitaPlano(tx, e.demandaId)
-    const problemas = lidas.success
-      ? validarPlano(proposto, { repositorioDaDemanda: demanda.repositorioId, origem: e.origem })
-      : ['As etapas do plano vieram em formato inválido.']
-    const plano = await tx.planoOperacional.upsert({
-      where: { demandaId: e.demandaId },
-      create: { demandaId: e.demandaId },
-      update: {},
-      select: { id: true },
-    })
-    await tx.$executeRaw(travaDoPlano(plano.id))
-    await tx.revisaoDoPlano.updateMany({
-      where: { planoId: plano.id, estado: { in: [...REVISOES_PENDENTES] } },
-      data: { estado: 'substituida' },
-    })
-    const ultima = await tx.revisaoDoPlano.findFirst({
-      where: { planoId: plano.id },
-      orderBy: { numero: 'desc' },
-      select: { numero: true },
-    })
-    const numero = (ultima?.numero ?? 0) + 1
-    const revisao = await tx.revisaoDoPlano.create({
-      data: {
-        planoId: plano.id,
-        numero,
-        conteudo: e.conteudo as Prisma.InputJsonValue,
-        etapasPropostas: etapas as unknown as Prisma.InputJsonValue,
-        hash,
-        estado: problemas.length > 0 ? 'invalida' : 'validada',
-        problemas: problemas.length > 0 ? problemas : Prisma.DbNull,
-        modeloPlanejador: e.modeloPlanejador ?? null,
-      },
-      select: { id: true },
-    })
-    const base = { revisaoId: revisao.id, numero, hash, problemas }
-    if (problemas.length > 0) return { ...base, estado: 'invalida', mudancas: [] }
-
-    const anterior = await aprovadaVigente(tx, plano.id)
-    if (anterior === null) return { ...base, estado: 'validada', mudancas: [] }
-    const mudancas = mudancaMaterial(
-      { conteudo: anterior.conteudo, etapas: anterior.etapas.map(paraDefinicao) },
-      proposto,
-    )
-    if (mudancas.length > 0) return { ...base, estado: 'validada', mudancas }
-    await materializar(
-      tx,
-      { id: revisao.id, numero, etapas },
-      anterior,
-      {
-        aprovadaPorId: anterior.aprovadaPorId,
-        aprovacaoHerdadaDe: anterior.id,
-        politica: anterior.aprovadaPelaPolitica,
-      },
-      agora,
-    )
-    await tx.demanda.update({ where: { id: e.demandaId }, data: { motor: 'v2' } })
-    return { ...base, estado: 'aprovada', mudancas: [] }
+  const demanda = await demandaQueAceitaPlano(tx, e.demandaId)
+  const problemas = lidas.success
+    ? validarPlano(proposto, { repositorioDaDemanda: demanda.repositorioId, origem: e.origem })
+    : ['As etapas do plano vieram em formato inválido.']
+  const plano = await tx.planoOperacional.upsert({
+    where: { demandaId: e.demandaId },
+    create: { demandaId: e.demandaId },
+    update: {},
+    select: { id: true },
   })
+  await tx.$executeRaw(travaDoPlano(plano.id))
+  await tx.revisaoDoPlano.updateMany({
+    where: { planoId: plano.id, estado: { in: [...REVISOES_PENDENTES] } },
+    data: { estado: 'substituida' },
+  })
+  const ultima = await tx.revisaoDoPlano.findFirst({
+    where: { planoId: plano.id },
+    orderBy: { numero: 'desc' },
+    select: { numero: true },
+  })
+  const numero = (ultima?.numero ?? 0) + 1
+  const revisao = await tx.revisaoDoPlano.create({
+    data: {
+      planoId: plano.id,
+      numero,
+      conteudo: e.conteudo as Prisma.InputJsonValue,
+      etapasPropostas: etapas as unknown as Prisma.InputJsonValue,
+      hash,
+      criadaEm: agora,
+      estado: problemas.length > 0 ? 'invalida' : 'validada',
+      problemas: problemas.length > 0 ? problemas : Prisma.DbNull,
+      modeloPlanejador: e.modeloPlanejador ?? null,
+    },
+    select: { id: true },
+  })
+  const base = { revisaoId: revisao.id, numero, hash, problemas }
+  if (problemas.length > 0) return { ...base, estado: 'invalida', mudancas: [] }
+
+  const anterior = await aprovadaVigente(tx, plano.id)
+  if (anterior === null) return { ...base, estado: 'validada', mudancas: [] }
+  const mudancas = mudancaMaterial(
+    { conteudo: anterior.conteudo, etapas: anterior.etapas.map(paraDefinicao) },
+    proposto,
+  )
+  if (mudancas.length > 0) return { ...base, estado: 'validada', mudancas }
+  await materializar(
+    tx,
+    { id: revisao.id, numero, etapas },
+    anterior,
+    {
+      aprovadaPorId: anterior.aprovadaPorId,
+      aprovacaoHerdadaDe: anterior.id,
+      politica: anterior.aprovadaPelaPolitica,
+    },
+    agora,
+  )
+  await tx.demanda.update({ where: { id: e.demandaId }, data: { motor: 'v2' } })
+  return { ...base, estado: 'aprovada', mudancas: [] }
 }
 
 /**
@@ -369,49 +380,62 @@ export async function aprovarRevisao(
   agora: Date = new Date(),
 ): Promise<void> {
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
-  const alvo = await db.revisaoDoPlano.findUnique({
+  await db.$transaction((tx) =>
+    aprovarRevisaoNa(tx, e, { aprovadaPorId: sujeito.usuarioId, politica: false }, agora),
+  )
+}
+
+/**
+ * Aprovação dentro de uma transação de quem chama: pelo dono (`aprovarRevisao`) ou pela política, no turno
+ * do crítico ("vai sozinho" de baixo risco). As mesmas conferências valem para os dois.
+ */
+export async function aprovarRevisaoNa(
+  tx: Tx,
+  e: { revisaoId: string; hash: string; semCritica?: boolean },
+  aprovacao: { aprovadaPorId: string | null; politica: boolean },
+  agora: Date,
+): Promise<void> {
+  const alvo = await tx.revisaoDoPlano.findUnique({
     where: { id: e.revisaoId },
     select: { planoId: true, plano: { select: { demandaId: true } } },
   })
   if (!alvo) throw new ErroDeDominio('Revisão do plano não encontrada.')
-  await db.$transaction(async (tx) => {
-    await tx.$executeRaw(travaDoPlano(alvo.planoId))
-    await demandaQueAceitaPlano(tx, alvo.plano.demandaId)
-    const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
-      where: { id: e.revisaoId },
-      select: { id: true, numero: true, hash: true, estado: true, etapasPropostas: true },
-    })
-    const ultima = await tx.revisaoDoPlano.findFirstOrThrow({
-      where: { planoId: alvo.planoId },
-      orderBy: { numero: 'desc' },
-      select: { numero: true },
-    })
-    if (ultima.numero !== revisao.numero || revisao.hash !== e.hash) {
-      throw new ErroDeDominio(`O plano mudou: veja a versão ${ultima.numero} antes de aprovar.`)
-    }
-    const aprovavel =
-      revisao.estado === 'criticada' || (e.semCritica === true && revisao.estado === 'validada')
-    if (!aprovavel) {
-      throw new ErroDeDominio(
-        revisao.estado === 'aprovada'
-          ? 'Esta versão já está aprovada.'
-          : `Esta versão ainda não pode ser aprovada (${revisao.estado}).`,
-      )
-    }
-    const anterior = await aprovadaVigente(tx, alvo.planoId)
-    await materializar(
-      tx,
-      {
-        id: revisao.id,
-        numero: revisao.numero,
-        etapas: revisao.etapasPropostas as unknown as EtapaDoPlano[],
-      },
-      anterior,
-      { aprovadaPorId: sujeito.usuarioId, politica: false },
-      agora,
-    )
-    await tx.demanda.update({ where: { id: alvo.plano.demandaId }, data: { motor: 'v2' } })
+  await tx.$executeRaw(travaDoPlano(alvo.planoId))
+  await demandaQueAceitaPlano(tx, alvo.plano.demandaId)
+  const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
+    where: { id: e.revisaoId },
+    select: { id: true, numero: true, hash: true, estado: true, etapasPropostas: true },
   })
+  const ultima = await tx.revisaoDoPlano.findFirstOrThrow({
+    where: { planoId: alvo.planoId },
+    orderBy: { numero: 'desc' },
+    select: { numero: true },
+  })
+  if (ultima.numero !== revisao.numero || revisao.hash !== e.hash) {
+    throw new ErroDeDominio(`O plano mudou: veja a versão ${ultima.numero} antes de aprovar.`)
+  }
+  const aprovavel =
+    revisao.estado === 'criticada' || (e.semCritica === true && revisao.estado === 'validada')
+  if (!aprovavel) {
+    throw new ErroDeDominio(
+      revisao.estado === 'aprovada'
+        ? 'Esta versão já está aprovada.'
+        : `Esta versão ainda não pode ser aprovada (${revisao.estado}).`,
+    )
+  }
+  const anterior = await aprovadaVigente(tx, alvo.planoId)
+  await materializar(
+    tx,
+    {
+      id: revisao.id,
+      numero: revisao.numero,
+      etapas: revisao.etapasPropostas as unknown as EtapaDoPlano[],
+    },
+    anterior,
+    aprovacao,
+    agora,
+  )
+  await tx.demanda.update({ where: { id: alvo.plano.demandaId }, data: { motor: 'v2' } })
 }
 
 /**
