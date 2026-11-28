@@ -99,6 +99,61 @@ O KusterTech Flow lê estes arquivos na página da máquina (formatos em `src/mo
 
 Notas de coleta: o retrato e o disco gravam em `<arquivo>.tmp` e renomeiam. A Fábrica é a unit `fabrica-fila` do `devops`, consultada com `systemctl --user --machine=devops@ is-active`; se a consulta falhar, o retrato diz `parada` e uma linha vai para o stderr (journal). Se `docker` ou `du` falharem (ou passarem de 20 s, 300 s no `du`), o campo fica vazio e os outros coletores seguem; um dono do disco que não foi medido cai em `outros`. Instalação dos timers: copie `scripts/infra/systemd/oficina-disco.*` junto com os demais e rode `systemctl enable --now oficina-disco.timer`; o `oficina-metricas.service` roda `coletar` e depois `retrato`, e a falha de um não impede o outro (`ExecStart=-`).
 
+## Fábrica 2.0 (worker)
+
+O worker da Fábrica 2.0 pega tarefas no Flow, roda o Claude Code numa cópia isolada, entrega o PR e devolve o resultado. Ele também roda os gates: `verificar`, em contêiner limpo, e `revisar`, em modo leitura. Quem mergeia é o Flow. Ele é separado da Fábrica descrita acima: usa outro clone do kit, e o de `~/fabrica/kit` fica intocado. A instalação e os detalhes estão em [`fabrica/worker/README.md`](../../fabrica/worker/README.md).
+
+### O que roda e com qual usuário
+
+| Quem   | Usuário   | Tem acesso a                                                                                    |
+| ------ | --------- | ----------------------------------------------------------------------------------------------- |
+| Worker | `devops`  | arquivos de token do Flow e do GitHub (0600), Docker (verificação), espelhos Git, cópias limpas |
+| Agente | `fabrica` | só a pasta da execução em `/srv/fabrica-agente` (sem `.git`) e o próprio login do Claude        |
+
+O agente roda como `fabrica` **só pelo auxiliar `/usr/local/sbin/fabrica-agente`** (dono root), que o worker chama com `sudo -n -u fabrica`. A regra em `/etc/sudoers.d/fabrica-worker` permite ao `devops` rodar apenas esse auxiliar como `fabrica`. O worker nunca percorre a pasta do agente: recebe o resultado num pacote, confere e copia para uma cópia limpa, de onde faz o commit e o push.
+
+### Onde fica cada coisa
+
+| Caminho                          | Conteúdo                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `~devops/fabrica-2`              | pasta de trabalho do worker                                               |
+| `~devops/fabrica-2/kit`          | clone do kit usado pelo worker                                            |
+| `~devops/fabrica-2/worker.env`   | configuração do worker, com permissão 0600                                |
+| `~devops/.fabrica-worker-token`  | arquivo do token do worker no Flow, com permissão 0600                    |
+| `/usr/local/sbin/fabrica-agente` | auxiliar que roda como o agente                                           |
+| `/srv/fabrica-agente`            | pasta só do agente (dono `fabrica`, 0700), uma subpasta por execução      |
+| `fabrica-worker`                 | unit de usuário do `devops`, em `~devops/.config/systemd/user/`           |
+
+### Ver o estado
+
+Como `devops`:
+
+```bash
+systemctl --user status fabrica-worker
+journalctl --user -u fabrica-worker -n 100
+```
+
+No Flow, a aba **Fábrica → Operação** mostra o andamento. Ela depende do módulo `fabrica-operacao` (abaixo).
+
+### Ligar o módulo no Flow
+
+O módulo `fabrica-operacao` vem desligado. Para ligá-lo, acrescente-o a `FLOW_MODULOS_EXTRAS` no `.env` do Flow (`~devops/flow/.env`; se já houver outros módulos, separe por vírgula):
+
+```bash
+FLOW_MODULOS_EXTRAS=fabrica-operacao
+```
+
+Depois suba a stack de novo, com o comando de subida manual de [KusterTech Flow](#kustertech-flow), para `web` e `worker` lerem a variável.
+
+### Ligar, desligar e desfazer
+
+Resumo; siga o [README do worker](../../fabrica/worker/README.md).
+
+- **Antes de ligar pela primeira vez:** faça a instalação (precisa do OK do dono, porque mexe em usuários, sudoers e no sistema) e os exercícios do README, num repositório de teste.
+- **Ligar:** `systemctl --user enable --now fabrica-worker`.
+- **Desligar:** `systemctl --user disable --now fabrica-worker`. Uma execução em andamento é cancelada.
+- **Desfazer:** desligue, revogue o token no Flow (`worker-revogar oficina-1`), apague `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~devops/fabrica-2`, e tire `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
+
 ## Limpeza diária
 
 O script está em [`scripts/infra/limpar-oficina.sh`](../../scripts/infra/limpar-oficina.sh) e usa a regra de workspaces de [`scripts/infra/workspaces_fabrica.py`](../../scripts/infra/workspaces_fabrica.py). Na máquina, os dois ficam em `/opt/oficina/` e rodam como root pelo `oficina-limpeza.timer` às 04:00.
