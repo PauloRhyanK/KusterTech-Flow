@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import type { EstadoDoPedido } from '@/modules/fila-de-publicacao/model'
+import { CAUDA_DA_PUBLICACAO, EVENTOS_DA_RESSALVA, ressalvaDaDemanda } from './ressalva'
 import { estadoNoFio } from '@/modules/fila-de-publicacao/contrato'
 import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -156,8 +157,13 @@ export const SELECAO_DA_DEMANDA_NA_LISTA = {
   noArEm: true,
   desenhoAprovado: true,
   projeto: { select: { nome: true } },
+  eventos: {
+    where: { tipo: { in: EVENTOS_DA_RESSALVA } },
+    orderBy: { seq: 'asc' },
+    select: { tipo: true, dados: true, em: true },
+  },
   ...COM_AS_PARTES,
-} as const
+} satisfies Prisma.DemandaSelect
 
 type LinhaDaDemandaNaLista = Prisma.DemandaGetPayload<{
   select: typeof SELECAO_DA_DEMANDA_NA_LISTA
@@ -184,6 +190,7 @@ export function paraDemandaNaLista(d: LinhaDaDemandaNaLista): DemandaNaLista {
     naoChegouDesde: d.naoChegouDesde,
     noArEm: d.noArEm,
     desenhoAprovado: d.desenhoAprovado,
+    ressalva: ressalvaDaDemanda(d.eventos),
   }
 }
 
@@ -207,7 +214,22 @@ export async function obterListaDeDemandas(
   const [abertas, noAr, orientadas, recebidas, fonte, opcoes, daTabela] = await Promise.all([
     db.demanda.findMany({ where: { ...ativo, encerrada: null }, select: selecao }),
     db.demanda.findMany({
-      where: { ...ativo, encerrada: 'no_ar', noArEm: { gte: trintaDias } },
+      // As dos últimos 30 dias e as publicadas com aviso (o grupo descarta as já conferidas).
+      where: {
+        ...ativo,
+        encerrada: 'no_ar',
+        OR: [
+          { noArEm: { gte: trintaDias } },
+          {
+            eventos: {
+              some: {
+                tipo: 'travada',
+                dados: { path: ['motivo'], string_ends_with: CAUDA_DA_PUBLICACAO },
+              },
+            },
+          },
+        ],
+      },
       select: selecao,
     }),
     // As encerradas como orientadas, com teto; o corte do dia é `ehDeHoje`.
@@ -482,7 +504,18 @@ export async function obterPaginaDaDemanda(
   const entregue = d.encerrada === 'entregue'
   const fechada = entregue || d.encerrada === 'no_ar'
   const partes = d.partes.map(comoParte)
-  const naLista = paraDemandaNaLista(d)
+  // A ressalva vem do histórico inteiro, não só da página dele.
+  const daRessalva = await db.eventoDaDemanda.findMany({
+    where: { demandaId: d.id, tipo: { in: EVENTOS_DA_RESSALVA } },
+    orderBy: { seq: 'asc' },
+    select: { tipo: true, dados: true, em: true },
+  })
+  const naLista = paraDemandaNaLista({ ...d, eventos: daRessalva })
+  const ressalva = d.encerrada === 'no_ar' ? (naLista.ressalva ?? null) : null
+  const feitaEm = partes
+    .map((p) => p.feitaEm)
+    .filter((data) => data !== null)
+    .sort((a, b) => a.getTime() - b.getTime())[0]
 
   // O último ajuste vem do histórico inteiro, não só da página dele.
   const ajuste =
@@ -574,6 +607,7 @@ export async function obterPaginaDaDemanda(
       : d.encerrada === 'no_ar'
         ? `✓ ${partes.length > 0 ? fraseDaDemanda(partes).texto : 'No ar'}`
         : null,
+    ressalva: ressalva && { ...ressalva, feitaEm: feitaEm ?? null, noArEm: d.noArEm },
     trilho: trilhoDaDemanda(naLista),
     etapaAtual: d.etapaAtual,
     faixa,

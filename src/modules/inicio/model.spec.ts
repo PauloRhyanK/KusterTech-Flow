@@ -792,3 +792,24 @@ describe('esperasComDecidir', () => {
     expect(r.itens.map((i) => i.id)).toEqual(['decidir', 'p'])
   })
 })
+
+describe('trava de publicação no Início', () => {
+  it('o contexto não cita o botão que não existe', () => {
+    const [item] = esperasDasDemandas(
+      [
+        {
+          id: 'd1',
+          titulo: 'Tela',
+          projeto: 'Projeto A',
+          espera: 'travada',
+          esperaMotivo: 'Sem as rotas. Retomar publica mesmo assim; Encerrar não publica.',
+          esperaDesde: new Date('2026-11-20T10:00:00Z'),
+          rotuloDaEtapa: 'Teste',
+        },
+      ],
+      { buscouEm: new Date(), recebidasParadas: 0, recebidaMaisAntigaDesde: null },
+      new Date('2026-11-20T11:00:00Z'),
+    )
+    expect(item!.contexto).toBe('Projeto A · Sem as rotas.')
+  })
+})

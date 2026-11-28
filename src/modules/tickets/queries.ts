@@ -258,7 +258,8 @@ export async function obterTicket(
   ])
 
   const base = semMidias(r)
-  const naListaDaDemanda = d ? paraDemandaNaLista(d) : null
+  // Aqui `eventos` é só o último (a data do encerramento): o ticket não mostra a ressalva.
+  const naListaDaDemanda = d ? paraDemandaNaLista({ ...d, eventos: [] }) : null
   const encerradaEm = d?.eventos[0]?.em ?? null
   return {
     ...base,

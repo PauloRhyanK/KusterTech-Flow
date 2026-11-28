@@ -23,6 +23,7 @@ import {
   type Parte,
   type PontoAteOAr,
 } from './partes'
+import { ehTravaDePublicacao, motivoDaRessalva, type Ressalva } from './ressalva'
 
 export type TomDaDemanda = 'erro' | 'atencao' | 'informacao' | 'execucao' | 'sucesso' | 'neutro'
 
@@ -48,6 +49,8 @@ export interface DemandaNaLista {
   noArEm: Date | null
   /** A versão do desenho aprovada, se houver. */
   desenhoAprovado: number | null
+  /** Publicada apesar de a Fábrica pedir para não publicar. */
+  ressalva?: Ressalva | null
 }
 
 export type TomDaParte = 'ok' | 'andando' | 'nao' | 'neutro'
@@ -67,6 +70,8 @@ export interface LinhaDeDemanda {
   trilho: PontoAteOAr[]
   estado: { texto: string; tom: TomDaDemanda }
   idade: string
+  /** O motivo, só no ar com ressalva ainda não conferida. */
+  ressalva?: string
 }
 
 export interface GrupoDeDemandas {
@@ -81,6 +86,8 @@ export interface QuadroAteOAr {
   numero: number
   rotulo: string
   meta: string
+  /** Só no "No ar", quando há alguma. */
+  comRessalva?: number
 }
 
 export interface TelaDeDemandas {
@@ -310,8 +317,12 @@ function desdeDe(d: DemandaNaLista, grupo: GrupoDeDemandas['chave']): Date {
   return d.atualizadaEm
 }
 
+const ressalvaAberta = (d: DemandaNaLista) =>
+  d.encerrada === 'no_ar' && d.ressalva && !d.ressalva.conferidaEm ? d.ressalva.motivo : undefined
+
 function linhaDe(d: DemandaNaLista, grupo: GrupoDeDemandas['chave'], agora: Date): LinhaDeDemanda {
   const desde = desdeDe(d, grupo)
+  const ressalva = ressalvaAberta(d)
   return {
     id: d.id,
     href: `/demandas/${d.id}`,
@@ -319,7 +330,8 @@ function linhaDe(d: DemandaNaLista, grupo: GrupoDeDemandas['chave'], agora: Date
     projeto: d.projeto,
     partes: chipsDasPartes(d.partes),
     trilho: trilhoDaDemanda(d),
-    estado: fraseDaLinha(d, grupo),
+    estado: ressalva ? { texto: 'No ar com ressalva', tom: 'atencao' } : fraseDaLinha(d, grupo),
+    ...(ressalva ? { ressalva } : {}),
     idade:
       grupo === 'no_ar' && ehDeHoje(desde, agora) ? 'hoje' : semHa(formatarIdade(desde, agora)),
   }
@@ -472,7 +484,14 @@ export function quadrosAteOAr(demandas: readonly DemandaNaLista[], agora: Date):
         .sort((a, b) => a.getTime() - b.getTime())[0]
       meta = maisAntiga ? haQuantosDias(maisAntiga, agora) : 'nada esperando'
     }
-    return { chave: q.chave, numero: doGrupo.length, rotulo: q.rotulo, meta }
+    const comRessalva = doGrupo.filter((d) => ressalvaAberta(d)).length
+    return {
+      chave: q.chave,
+      numero: doGrupo.length,
+      rotulo: q.rotulo,
+      meta,
+      ...(comRessalva > 0 ? { comRessalva } : {}),
+    }
   })
 }
 
@@ -762,8 +781,12 @@ export interface FaixaDaEspera {
   responder?: true
   /** Só na trava com desfecho duplicada: o link para a outra demanda. */
   outraDemanda?: { href: string; rotulo: string }
-  /** Só na trava com desfecho: o rótulo do Encerrar, que entra no lugar do Retomar. */
+  /** O rótulo do Encerrar: no lugar do Retomar (desfecho) ou ao lado dele (publicação). */
   encerrar?: string
+  /** O rótulo do botão de retomar, quando não é "Tentar de novo". */
+  retomar?: string
+  /** O que acontece com cada escolha. */
+  aviso?: string
 }
 
 /** O começo do motivo da trava quando o orquestrador fez uma pergunta (`MOTIVO_PERGUNTA` do kit). */
@@ -863,6 +886,18 @@ export function faixaDaEspera(d: DemandaEmEspera, agora: Date): FaixaDaEspera | 
     case 'travada': {
       const prUrl = linkDoGithub(d.urlDaTrava)
       if (d.desfecho) return faixaDoDesfecho(d.desfecho, prUrl)
+      if (ehTravaDePublicacao(d.esperaMotivo)) {
+        return {
+          titulo: 'A Fábrica pede para não publicar',
+          contexto: motivoDaRessalva(d.esperaMotivo ?? ''),
+          acoes: ['retomar'],
+          ...(prUrl ? { prUrl } : {}),
+          retomar: 'Publicar mesmo assim',
+          encerrar: 'Encerrar sem publicar',
+          aviso:
+            'Sem clicar, continua esperando. Publicada assim, aparece como “No ar com ressalva”.',
+        }
+      }
       const pergunta = d.esperaMotivo?.startsWith(PREFIXO_DA_PERGUNTA) === true
       return {
         titulo: d.esperaMotivo ?? 'A demanda travou',
@@ -973,6 +1008,7 @@ export function chipDoPr(prs: readonly string[]): string | null {
 
 const TEXTO_DO_EVENTO: Record<string, string> = {
   criada: 'Demanda aberta',
+  ressalva_conferida: 'Conferida por você: funciona',
   anexo: 'Anexo recebido',
   triagem: 'Triagem feita',
   triagem_falhou: 'A triagem falhou',
@@ -1083,6 +1119,8 @@ export interface PaginaDaDemanda {
   subtitulo: string
   /** Só na fechada: "✓ No ar · c5c01ba" (ou "✓ Entregue · …" nas antigas). */
   entrega: string | null
+  /** Só na fechada no ar que foi publicada com aviso da Fábrica. */
+  ressalva: (Ressalva & { feitaEm: Date | null; noArEm: Date | null }) | null
   trilho: PontoAteOAr[]
   etapaAtual: string
   faixa: FaixaDaEspera | null

@@ -9,6 +9,7 @@ import {
 } from '@/modules/demandas/model'
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
+import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
 
 export type TipoDeItem =
   | 'trava'
@@ -106,6 +107,8 @@ export type RefDoItem =
       prDaTrava: number | null
       /** Duplicada ou já resolvida: o item só encerra (nunca retoma); `null` nas outras. */
       desfecho: Desfecho | null
+      /** A trava de publicação: os botões publicam mesmo assim ou encerram. */
+      travaDePublicacao?: boolean
     }
   | {
       tipo: 'issue'
@@ -181,6 +184,14 @@ export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rot
   publicacao: [],
 }
 
+const BOTOES_DA_TRAVA_DE_PUBLICACAO =
+  'Publicar mesmo assim: coloca no ar agora, com o aviso acima ainda valendo. Encerrar sem publicar: a demanda é encerrada e nada vai ao ar.'
+
+const RESPOSTAS_DA_TRAVA_DE_PUBLICACAO = [
+  { chave: 'retomar', rotulo: 'Publicar mesmo assim' },
+  { chave: 'encerrar', rotulo: 'Encerrar sem publicar' },
+] as const
+
 /** As respostas que só valem no teste que falhou (a trava comum não as mostra). */
 const SO_NO_TESTE_QUE_FALHOU = ['entregar_parcial']
 
@@ -190,6 +201,9 @@ export function respostasDoItem(
 ): readonly { chave: string; rotulo: string }[] {
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.desfecho) {
     return [{ chave: 'encerrar', rotulo: `Encerrar como ${rotuloDoDesfecho(item.ref.desfecho)}` }]
+  }
+  if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.travaDePublicacao) {
+    return RESPOSTAS_DA_TRAVA_DE_PUBLICACAO
   }
   const testeFalhou = item.ref.tipo === 'demanda' && item.ref.espera === 'teste_falhou'
   return RESPOSTAS_DO_FLOW[item.tipo].filter(
@@ -247,6 +261,9 @@ export function textoDaTrava(
   const limpo = motivo?.trim() ?? ''
   if (espera === 'teste_falhou') {
     return `${limpo || 'O teste no navegador falhou.'}\n\n${BOTOES_DO_TESTE_QUE_FALHOU}`
+  }
+  if (ehTravaDePublicacao(limpo)) {
+    return `${motivoDaRessalva(limpo)}\n\n${BOTOES_DA_TRAVA_DE_PUBLICACAO}`
   }
   return limpo || 'A demanda está travada e espera você.'
 }
@@ -439,6 +456,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
           ? numeroDoPrDaTrava(d.urlDaTrava, d.repositorio)
           : null,
       desfecho: d.espera === 'travada' ? d.desfecho : null,
+      travaDePublicacao: d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo),
     },
   }
 }

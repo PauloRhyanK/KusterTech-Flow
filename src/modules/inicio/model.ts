@@ -1,3 +1,4 @@
+import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
 import type { EstadoComposicao, EstadoItemHomologacao } from '@prisma/client'
 import { autorizar, type Acao, type Sujeito } from '@/lib/auth/autorizar'
 import { formatarDataHora } from '@/lib/data'
@@ -181,6 +182,10 @@ function tituloDaEspera(l: LinhaDeDemanda): string {
   }
 }
 
+/** Na trava de publicação sai a frase dos botões, que têm outros nomes na tela. */
+const motivoNaEspera = (motivo: string | null) =>
+  ehTravaDePublicacao(motivo) ? motivoDaRessalva(motivo!) : motivo
+
 // Uma espera por demanda, mais um aviso quando a Fábrica deixou de buscar demandas com
 // recebidas esperando a triagem.
 export function esperasDasDemandas(
@@ -196,7 +201,7 @@ export function esperasDasDemandas(
     id: `demanda:${l.id}`,
     tipo: 'demanda',
     titulo: tituloDaEspera(l),
-    contexto: `${l.projeto} · ${l.esperaMotivo ?? formatarIdade(l.esperaDesde, agora)}`,
+    contexto: `${l.projeto} · ${motivoNaEspera(l.esperaMotivo) ?? formatarIdade(l.esperaDesde, agora)}`,
     href: `/demandas/${l.id}`,
     externo: false,
     rotuloDoLink: 'Ver a demanda',

@@ -933,3 +933,92 @@ test('histórico: eventos das partes e "conferida pelo Paulo"', () => {
   )
   expect(textoDoEvento('migrada', { texto: 'migrada: no ar' })).toBe('migrada: no ar')
 })
+
+describe('no ar com ressalva', () => {
+  const RESSALVA = {
+    motivo: 'O servidor não tem as rotas.',
+    seguradaEm: new Date('2026-11-18T12:00:00Z'),
+    publicadaEm: new Date('2026-11-19T12:00:00Z'),
+    conferidaEm: null,
+  }
+  const noAr = (parcial: Partial<DemandaNaLista> = {}) =>
+    demanda({ encerrada: 'no_ar', noArEm: AGORA, ...parcial })
+
+  const linhasNoAr = (d: DemandaNaLista) =>
+    montarGrupos([d], AGORA).find((g) => g.chave === 'no_ar')!.linhas
+
+  test('a linha avisa a ressalva e o motivo no lugar do "no ar"', () => {
+    const linha = linhasNoAr(noAr({ ressalva: RESSALVA }))[0]!
+    expect(linha!.estado).toEqual({ texto: 'No ar com ressalva', tom: 'atencao' })
+    expect(linha!.ressalva).toBe('O servidor não tem as rotas.')
+  })
+
+  test('depois de conferida volta a ser no ar comum', () => {
+    const linha = linhasNoAr(noAr({ ressalva: { ...RESSALVA, conferidaEm: AGORA } }))[0]!
+    expect(linha!.estado.texto).not.toBe('No ar com ressalva')
+    expect(linha!.ressalva).toBeUndefined()
+  })
+
+  test('demanda ainda não fechada no ar não mostra ressalva', () => {
+    const linhas = montarGrupos([demanda({ ressalva: RESSALVA })], AGORA).flatMap((g) => g.linhas)
+    expect(linhas[0]!.ressalva).toBeUndefined()
+  })
+
+  test('o quadro No ar conta quantas têm ressalva', () => {
+    const quadro = quadrosAteOAr([noAr({ ressalva: RESSALVA }), noAr({ id: 'd2' })], AGORA).find(
+      (q) => q.chave === 'no_ar',
+    )!
+    expect(quadro).toMatchObject({ numero: 2, comRessalva: 1 })
+  })
+
+  test('a trava de publicação troca os rótulos e não promete tentar de novo', () => {
+    const faixa = faixaDaEspera(
+      {
+        id: 'd1',
+        espera: 'travada',
+        esperaMotivo: `O servidor não tem as rotas. Retomar publica mesmo assim; Encerrar não publica.`,
+        versaoDoDesenho: 0,
+        ultimoAjuste: null,
+        urlDaTrava: null,
+        etapaAtual: 'testada',
+        etapas: [...MODELO_PADRAO],
+      },
+      AGORA,
+    )
+    expect(faixa).toEqual({
+      titulo: 'A Fábrica pede para não publicar',
+      contexto: 'O servidor não tem as rotas.',
+      acoes: ['retomar'],
+      retomar: 'Publicar mesmo assim',
+      encerrar: 'Encerrar sem publicar',
+      aviso: 'Sem clicar, continua esperando. Publicada assim, aparece como “No ar com ressalva”.',
+    })
+  })
+
+  test('o histórico conta a conferência', () => {
+    expect(textoDoEvento('ressalva_conferida', {})).toBe('Conferida por você: funciona')
+  })
+})
+
+describe('ressalva antiga', () => {
+  const antiga = (conferidaEm: Date | null) =>
+    demanda({
+      encerrada: 'no_ar',
+      noArEm: new Date('2026-09-01T12:00:00Z'),
+      ressalva: {
+        motivo: 'Sem as rotas.',
+        seguradaEm: new Date('2026-09-01T10:00:00Z'),
+        publicadaEm: new Date('2026-09-01T11:00:00Z'),
+        conferidaEm,
+      },
+    })
+  const noAr = (d: DemandaNaLista) => quadrosAteOAr([d], AGORA).find((q) => q.chave === 'no_ar')!
+
+  test('sem conferir, continua no grupo No ar depois de 30 dias', () => {
+    expect(noAr(antiga(null))).toMatchObject({ numero: 1, comRessalva: 1 })
+  })
+
+  test('conferida, sai como as outras antigas', () => {
+    expect(noAr(antiga(AGORA)).numero).toBe(0)
+  })
+})

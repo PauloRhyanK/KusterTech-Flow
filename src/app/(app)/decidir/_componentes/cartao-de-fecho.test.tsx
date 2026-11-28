@@ -211,3 +211,38 @@ describe('CartaoDeFecho', () => {
     })
   })
 })
+
+describe('cartão na trava de publicação', () => {
+  const props = {
+    erro: null,
+    pendente: false,
+    podeAgir: true,
+    onConfirmar: vi.fn(),
+    onAjustar: vi.fn(),
+    travaDePublicacao: true,
+  }
+
+  test('a confirmação diz que publica, ou que encerra sem publicar', () => {
+    const { rerender } = render(
+      <CartaoDeFecho {...props} cartao={cartao({ acao: 'retomar', resposta: null })} />,
+    )
+    expect(screen.getByText(linha('Ação: publicar mesmo assim (vai ao ar)'))).toBeInTheDocument()
+    rerender(<CartaoDeFecho {...props} cartao={cartao({ acao: 'encerrar' })} />)
+    expect(screen.getByText(linha('Ação: encerrar sem publicar'))).toBeInTheDocument()
+  })
+
+  test('ao ajustar, as opções têm os mesmos nomes', () => {
+    render(
+      <FormularioDoCartao
+        tipoDoItem="trava"
+        espera="travada"
+        travaDePublicacao
+        inicial={{ acao: 'retomar' }}
+        onSalvar={vi.fn()}
+        onCancelar={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('option', { name: 'Publicar mesmo assim' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Encerrar sem publicar' })).toBeInTheDocument()
+  })
+})
