@@ -89,14 +89,15 @@ model TentativaLogin {
 }
 
 model Cliente {
-  id              String             @id @default(uuid())
+  id              String               @id @default(uuid())
   nome            String
-  nomeNormalizado String             @unique
+  nomeNormalizado String               @unique
   observacoes     String?
   arquivadoEm     DateTime?
-  criadoEm        DateTime           @default(now())
-  atualizadoEm    DateTime           @updatedAt
+  criadoEm        DateTime             @default(now())
+  atualizadoEm    DateTime             @updatedAt
   projetos        ProjetoCliente[]
+  conhecimento    ItemDeConhecimento[]
   papeis          UsuarioPapel[]
   milestones      MilestoneCliente[]
   homologacoes    Homologacao[]
@@ -111,6 +112,7 @@ model Projeto {
   arquivadoEm             DateTime?
   criadoEm                DateTime                 @default(now())
   atualizadoEm            DateTime                 @updatedAt
+  conhecimento            ItemDeConhecimento[]
   clientes                ProjetoCliente[]
   repositorios            RepositorioGitHub[]
   milestones              Milestone[]
@@ -1623,6 +1625,36 @@ model WorkerDaFabrica {
   criadoPor     Usuario               @relation("WorkerCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
   execucoes     ExecucaoOperacional[]
   turnos        TurnoDePlanejamento[]
+}
+
+/// Catálogo de conhecimento da Fábrica (M4d): empresa, biblioteca reutilizável e projeto, com origem,
+/// versão e escopo. Item de cliente só aparece para demandas de projetos desse cliente.
+model ItemDeConhecimento {
+  id            String    @id @default(uuid())
+  /// Identificador estável na importação (`decisoes-do-flow`); único por escopo.
+  chave         String
+  /// `empresa`, `biblioteca` ou `projeto`.
+  camada        String
+  clienteId     String?
+  projetoId     String?
+  titulo        String
+  resumo        String
+  origemUrl     String?
+  /// Commit, tag ou data da versão descrita.
+  versao        String
+  /// `confirmado`, `proposta`, `hipotese` ou `desatualizado`.
+  situacao      String    @default("proposta")
+  validoAte     DateTime?
+  responsavelId String?
+  /// Proposta criada na entrega desta demanda (uma por demanda).
+  demandaId     String?   @unique
+  criadoEm      DateTime  @default(now())
+  atualizadoEm  DateTime  @updatedAt
+  cliente       Cliente?  @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  projeto       Projeto?  @relation(fields: [projetoId], references: [id], onDelete: Cascade)
+
+  @@unique([chave, clienteId, projetoId])
+  @@index([situacao])
 }
 
 /// Conversa de planejamento da Fábrica 2.0 ("Planejar comigo"): dono e Fábrica, uma mensagem por vez.

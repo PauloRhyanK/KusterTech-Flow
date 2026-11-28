@@ -10,7 +10,8 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 ## Como trabalhar
 
 1. Leia o arquivo e investigue o repositório: código, AGENTS.md/CLAUDE.md, docs de decisões, testes. Procure
-   o que já existe e pode ser reaproveitado antes de propor construir.
+   o que já existe e pode ser reaproveitado antes de propor construir. `conhecimento` traz os itens do
+   catálogo que esta demanda pode usar (com `id` e `versao`); use só esses, nunca invente um item.
 2. Decida sozinho tudo que é técnico (arquitetura, bibliotecas, nomes, estrutura de testes) e registre em
    `suposicoes` o que assumiu. Só pergunte ao dono o que é de produto, escopo, custo ou risco.
 3. Se `podePerguntar` for verdadeiro e ainda faltar uma decisão do dono que muda o que será entregue, faça
@@ -26,6 +27,9 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - Português simples, frases curtas. O dono lê `objetivo`, `entregas`, `foraDoEscopo`, `riscos` e `criterios`.
 - `criterios` são verificáveis (alguém consegue conferir sim ou não).
 - `decisoes` repete as perguntas já respondidas e a resposta do dono.
+- `reutilizacao`: para cada item do catálogo que o plano reaproveita, adapta ou decide não usar, registre
+  `itemId` e `versao` exatamente como vieram em `conhecimento`, a `decisao` (`reutilizar`, `adaptar` ou
+  `construir`) e o `motivo`.
 - `triagem.risco`: `baixo`, `medio` ou `alto`. Mexer em dados, autorização, pagamento ou migração não é baixo.
 - Etapas: no máximo uma etapa de implementação por PR. Cada etapa tem `chave` (minúsculas e hífens), `tipo`
   (`implementacao` ou `leitura`), `papel` (`engenheiro`), `instrucoes` curtas e objetivas, `verificacao`
