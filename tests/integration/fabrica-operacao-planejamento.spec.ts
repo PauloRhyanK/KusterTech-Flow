@@ -203,6 +203,29 @@ describe('planejamento (M4b)', () => {
     expect(await pegarTarefa(w1, depois(3))).toMatchObject({ etapaChave: 'custos' })
   })
 
+  test('pergunta no "vai sozinho" é saída inválida, não vira mensagem', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(pergunta))
+    expect(await mensagens()).toEqual([])
+    expect(
+      await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t1!.execucaoId } }),
+    ).toMatchObject({ falhou: true })
+  })
+
+  test('resposta do dono durante o turno do crítico não se perde', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano()))
+    const t2 = await pegarTurno(w1, depois(1))
+    expect(t2).toMatchObject({ finalidade: 'criticar' })
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Inclua por projeto.' }, depois(2))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(3))
+    const t3 = await pegarTurno(w1, depois(4))
+    expect(t3).toMatchObject({ finalidade: 'planejar', planejamento: { motivo: 'resposta' } })
+    expect(t3!.planejamento!.mensagens.at(-1)).toMatchObject({ autor: 'fabrica', tipo: 'plano' })
+    expect(t3!.planejamento!.mensagens.map((m) => m.texto)).toContain('Inclua por projeto.')
+  })
+
   test('"vai sozinho" com risco médio vai ao dono', async () => {
     await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
     const t1 = await pegarTurno(w1, AGORA)

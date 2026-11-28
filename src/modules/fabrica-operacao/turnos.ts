@@ -17,7 +17,13 @@ export type NivelDaDemanda = 'planejar_comigo' | 'aprovar_desenho' | 'vai_sozinh
 export interface FotoDoPlanejamento {
   nivel: NivelDaDemanda
   encerrada: boolean
-  ultimaMensagem: { autor: 'dono' | 'fabrica'; em: Date } | null
+  ultimaMensagem: {
+    autor: 'dono' | 'fabrica'
+    tipo: 'resposta' | 'pergunta' | 'plano' | 'aviso'
+    em: Date
+  } | null
+  /** Há mensagem do dono que nenhum turno do planejador leu ainda (chegou depois do pacote dele). */
+  donoNaoLido: boolean
   /** Perguntas que a Fábrica já fez nesta conversa. */
   perguntasFeitas: number
   /** A última revisão do plano. */
@@ -49,7 +55,6 @@ export type DecisaoDoTurno =
 export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno | null {
   if (f.encerrada || f.turnoEmCurso) return null
   const t = f.ultimoTurno
-  if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
 
   // avisa uma vez: já houve aviso depois do que o motivou (última revisão ou último turno)
   const marco = Math.max(f.revisao?.criadaEm.getTime() ?? 0, t?.em.getTime() ?? 0)
@@ -63,11 +68,14 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
       'Não consegui continuar o planejamento: o agente falhou três vezes seguidas. Responda aqui para eu tentar de novo.',
     )
   }
+  if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
   const podePerguntar = f.nivel === 'planejar_comigo' && f.perguntasFeitas < MAX_PERGUNTAS
   const planejar = (motivo: Extract<DecisaoDoTurno, { tipo: 'planejar' }>['motivo']) =>
     ({ tipo: 'planejar', motivo, podePerguntar }) as const
 
-  if (f.ultimaMensagem?.autor === 'dono') return planejar('resposta')
+  if (f.donoNaoLido) return planejar('resposta')
+  // pergunta sem resposta: a vez é do dono, seja qual for o estado do plano
+  if (f.ultimaMensagem?.autor === 'fabrica' && f.ultimaMensagem.tipo === 'pergunta') return null
   if (f.revisao === null) return f.ultimaMensagem === null ? planejar('inicio') : null
 
   const esgotou = f.revisoesDesdeODono >= MAX_REVISOES_SEM_O_DONO
@@ -91,16 +99,46 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
 }
 
 /**
- * "Vai sozinho" de baixo risco: a política aprova sem o dono quando o crítico aprovou, sem tela e com a
- * triagem do plano em risco baixo. A validação determinística (repositório da demanda, caminhos protegidos)
- * já passou antes do crítico. Qualquer outro caso vai ao dono.
+ * Caminhos que nunca são "baixo risco", diga o planejador o que disser: dados, migrações, autorização,
+ * dependências, automação do repositório e infraestrutura. Comparados sem diferenciar maiúsculas.
+ */
+const SENSIVEIS = [
+  /(^|\/)prisma\//,
+  /(^|\/)migrations?\//,
+  /\.sql$/,
+  /(^|\/)auth(\/|$)/,
+  /(^|\/)\.github\//,
+  /(^|\/)package\.json$/,
+  /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/,
+  /(^|\/)dockerfile/,
+  /(^|\/)docker-compose/,
+  /(^|\/)scripts\//,
+  /^\*\*?$/,
+]
+/** Na aprovação pela política, só comandos de verificação conhecidos (o dono não viu o comando). */
+const VERIFICACAO_DA_POLITICA =
+  /^pnpm (test|lint|typecheck|format:check|exec vitest run|test:integration)( [\w./@:=-]+)*$/
+
+/**
+ * "Vai sozinho" de baixo risco: a política aprova sem o dono quando o crítico aprovou, sem tela, com a
+ * triagem do plano em risco baixo e nenhum arquivo sensível nem comando de verificação fora da lista. A
+ * validação determinística (repositório da demanda, caminhos protegidos) já passou antes do crítico.
+ * Qualquer outro caso vai ao dono.
  */
 export function aprovavelPelaPolitica(e: {
   nivel: NivelDaDemanda
   temTela: boolean
   conteudo: unknown
   critica: 'aprovado' | 'ajustar' | null
+  etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
 }): boolean {
+  const sensivel = e.etapas.some((et) =>
+    et.arquivos.some((a) => SENSIVEIS.some((r) => r.test(a.toLowerCase()))),
+  )
+  const verificacaoConhecida = e.etapas.every(
+    (et) => et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim()),
+  )
+  if (sensivel || !verificacaoConhecida) return false
   const triagem =
     typeof e.conteudo === 'object' && e.conteudo !== null
       ? (e.conteudo as { triagem?: { risco?: unknown } }).triagem

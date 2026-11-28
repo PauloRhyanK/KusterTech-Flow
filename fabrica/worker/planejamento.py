@@ -60,7 +60,8 @@ def turno(tarefa, ws, url, base, cabecalho, rodar_agente, claude, modelo, cancel
         saida = extrair_resposta(s.texto)
         if saida is None:
             return {"tipo": "saida_invalida", "motivo": "o agente não trouxe a resposta entre os marcadores"}
-        if len(json.dumps(saida, ensure_ascii=False).encode("utf-8")) > LIMITE_DA_SAIDA:
+        # medido como o flow.py envia (json.dumps padrão, com escapes ASCII)
+        if len(json.dumps(saida).encode("utf-8")) > LIMITE_DA_SAIDA:
             return {"tipo": "saida_invalida", "motivo": "a resposta do agente passou do tamanho aceito"}
         return {"tipo": "turno", "modelo": modelo, "saida": saida}
     finally:

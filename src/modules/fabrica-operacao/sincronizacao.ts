@@ -32,6 +32,7 @@ async function fotografar(demandaId: string): Promise<{
       espera: true,
       encerrada: true,
       tipo: true,
+      criadaPorId: true,
       partes: {
         orderBy: { ordem: 'asc' },
         take: 1,
@@ -115,7 +116,8 @@ async function fotografar(demandaId: string): Promise<{
   return {
     parteId: parte.id,
     repositorioId: parte.repositorioId,
-    aprovadaPorId: revisao?.aprovadaPorId ?? null,
+    // plano aprovado pela política não tem quem aprovou: quem abriu a demanda responde pela publicação
+    aprovadaPorId: revisao?.aprovadaPorId ?? d.criadaPorId ?? null,
     foto: {
       marco,
       espera: d.espera,
@@ -143,6 +145,7 @@ async function fotografar(demandaId: string): Promise<{
       ultimaTrava: trava?.idExterno.slice(`v2:${demandaId}:`.length) ?? null,
       travasEmitidas,
       replanejando: (d.planoOperacional?._count.revisoes ?? 0) > 0,
+      semResponsavel: (revisao?.aprovadaPorId ?? d.criadaPorId ?? null) === null,
     },
   }
 }

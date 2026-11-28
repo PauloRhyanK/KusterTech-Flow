@@ -1657,6 +1657,8 @@ model TurnoDePlanejamento {
   revisaoId       String?
   motivo          String?
   podePerguntar   Boolean          @default(false)
+  /// Última mensagem (seq) que foi no pacote: o que o dono escrever depois ainda não foi lido.
+  ateSeq          BigInt?
   workerId        String?
   modelo          String?
   reservaExpiraEm DateTime?

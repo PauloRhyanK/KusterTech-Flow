@@ -103,8 +103,18 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
   const ultimaMensagem = await tx.mensagemDoPlanejamento.findFirst({
     where: { demandaId },
     orderBy: { seq: 'desc' },
-    select: { autor: true, criadaEm: true },
+    select: { autor: true, tipo: true, criadaEm: true },
   })
+  // o que o planejador já leu: o pacote do último turno dele que terminou bem
+  const lido = await tx.turnoDePlanejamento.findFirst({
+    where: { demandaId, finalidade: 'planejar', falhou: false, encerradoEm: { not: null } },
+    orderBy: { iniciadoEm: 'desc' },
+    select: { ateSeq: true },
+  })
+  const donoNaoLido =
+    (await tx.mensagemDoPlanejamento.count({
+      where: { demandaId, autor: 'dono', seq: { gt: lido?.ateSeq ?? BigInt(0) } },
+    })) > 0
   const ultimaDoDono = await tx.mensagemDoPlanejamento.findFirst({
     where: { demandaId, autor: 'dono' },
     orderBy: { seq: 'desc' },
@@ -141,8 +151,13 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
     nivel: nivelDe(d.nivel),
     encerrada: d.encerrada !== null || d.entregueEm !== null,
     ultimaMensagem: ultimaMensagem
-      ? { autor: ultimaMensagem.autor as 'dono' | 'fabrica', em: ultimaMensagem.criadaEm }
+      ? {
+          autor: ultimaMensagem.autor as 'dono' | 'fabrica',
+          tipo: ultimaMensagem.tipo as 'resposta' | 'pergunta' | 'plano' | 'aviso',
+          em: ultimaMensagem.criadaEm,
+        }
       : null,
+    donoNaoLido,
     perguntasFeitas,
     revisao: revisao
       ? {
@@ -183,7 +198,7 @@ async function pacote(
   demandaId: string,
   decisao: Extract<DecisaoDoTurno, { tipo: 'planejar' | 'criticar' }>,
   perguntasFeitas: number,
-): Promise<{ pacote: PacoteDoTurno; repo: string }> {
+): Promise<{ pacote: PacoteDoTurno; repo: string; ateSeq: bigint | null }> {
   const d = await tx.demanda.findUniqueOrThrow({
     where: { id: demandaId },
     select: {
@@ -201,7 +216,7 @@ async function pacote(
       where: { demandaId },
       orderBy: { seq: 'desc' },
       take: MENSAGENS_NO_PACOTE,
-      select: { autor: true, tipo: true, texto: true, pergunta: true, opcao: true },
+      select: { seq: true, autor: true, tipo: true, texto: true, pergunta: true, opcao: true },
     })
   ).reverse()
   const revisao = await tx.revisaoDoPlano.findFirst({
@@ -218,6 +233,7 @@ async function pacote(
   })
   return {
     repo: d.repositorio!.nomeCompleto,
+    ateSeq: mensagens.at(-1)?.seq ?? null,
     pacote: {
       motivo: decisao.tipo === 'planejar' ? decisao.motivo : null,
       podePerguntar: decisao.tipo === 'planejar' && decisao.podePerguntar,
@@ -276,7 +292,7 @@ export async function pegarTurno(workerId: string, agora: Date): Promise<TarefaP
         await avisar(tx, id, decisao.texto, agora)
         continue
       }
-      const { pacote: p, repo } = await pacote(tx, id, decisao, foto.perguntasFeitas)
+      const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
           demandaId: id,
@@ -284,6 +300,7 @@ export async function pegarTurno(workerId: string, agora: Date): Promise<TarefaP
           revisaoId: decisao.tipo === 'criticar' ? decisao.revisaoId : null,
           motivo: decisao.tipo === 'planejar' ? decisao.motivo : null,
           podePerguntar: p.podePerguntar,
+          ateSeq,
           workerId,
           reservaExpiraEm: expiracao(agora),
           iniciadoEm: agora,
@@ -347,9 +364,28 @@ async function falhar(
   resultado: Exclude<ResultadoDoTurno, { tipo: 'turno' }>,
   agora: Date,
 ): Promise<void> {
-  const anteriores = await tx.turnoDePlanejamento.count({
-    where: { demandaId: turno.demandaId, falhou: true, id: { not: turno.id } },
+  // recuo pelas falhas seguidas desde a última mensagem do dono (a resposta dele zera a conta)
+  const doDono = await tx.mensagemDoPlanejamento.findFirst({
+    where: { demandaId: turno.demandaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { criadaEm: true },
   })
+  const recentes = await tx.turnoDePlanejamento.findMany({
+    where: {
+      demandaId: turno.demandaId,
+      id: { not: turno.id },
+      encerradoEm: { not: null },
+      iniciadoEm: { gt: doDono?.criadaEm ?? new Date(0) },
+    },
+    orderBy: { iniciadoEm: 'desc' },
+    take: 10,
+    select: { falhou: true },
+  })
+  let anteriores = 0
+  for (const t of recentes) {
+    if (!t.falhou) break
+    anteriores++
+  }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
     data: {
@@ -372,6 +408,8 @@ async function aplicarDoPlanejador(
   const lida = respostaDoPlanejadorSchema.safeParse(saida)
   if (!lida.success) return false
   const r = lida.data
+  // no "vai sozinho" ou depois do limite de perguntas, pergunta é saída fora do pedido
+  if (r.tipo === 'pergunta' && !turno.podePerguntar) return false
   if (r.tipo === 'pergunta') {
     await tx.mensagemDoPlanejamento.create({
       data: {
@@ -441,6 +479,7 @@ async function aplicarDoCritico(
       estado: true,
       hash: true,
       conteudo: true,
+      etapasPropostas: true,
       plano: { select: { demandaId: true, demanda: { select: { nivel: true, temTela: true } } } },
     },
   })
@@ -461,6 +500,11 @@ async function aplicarDoCritico(
       temTela: revisao.plano.demanda.temTela,
       conteudo: revisao.conteudo,
       critica: critica.veredito,
+      etapas: (revisao.etapasPropostas ?? []) as {
+        arquivos: string[]
+        verificacao: string
+        tipo: string
+      }[],
     })
   if (politica) {
     await aprovarRevisaoNa(

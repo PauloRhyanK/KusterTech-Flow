@@ -24,6 +24,7 @@ CREATE TABLE "TurnoDePlanejamento" (
     "revisaoId" TEXT,
     "motivo" TEXT,
     "podePerguntar" BOOLEAN NOT NULL DEFAULT false,
+    "ateSeq" BIGINT,
     "workerId" TEXT,
     "modelo" TEXT,
     "reservaExpiraEm" TIMESTAMP(3),
