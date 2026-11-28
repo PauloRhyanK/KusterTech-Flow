@@ -18,7 +18,12 @@ import {
 } from './contrato-do-planejamento'
 import type { ResultadoDaExecucao } from './etapas'
 import { DURACAO_DA_RESERVA_MS } from './reserva'
-import { aprovarRevisaoNa, proporRevisaoNa, type TarefaParaWorker } from './service'
+import {
+  aprovarRevisaoNa,
+  pedidoNaoLidoPelaVersao,
+  proporRevisaoNa,
+  type TarefaParaWorker,
+} from './service'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -417,10 +422,11 @@ async function aplicarDoPlanejador(
         autor: 'fabrica',
         tipo: 'pergunta',
         texto: r.texto,
-        pergunta: { contexto: r.contexto, opcoes: r.opcoes } satisfies Omit<
-          Pergunta,
-          'tipo' | 'texto'
-        >,
+        pergunta: {
+          contexto: r.contexto,
+          opcoes: r.opcoes,
+          ...(r.rascunho ? { rascunho: r.rascunho } : {}),
+        } satisfies Omit<Pergunta, 'tipo' | 'texto'>,
         turnoId: turno.id,
         criadaEm: agora,
       },
@@ -480,6 +486,7 @@ async function aplicarDoCritico(
       hash: true,
       conteudo: true,
       etapasPropostas: true,
+      criadaEm: true,
       plano: { select: { demandaId: true, demanda: { select: { nivel: true, temTela: true } } } },
     },
   })
@@ -493,8 +500,11 @@ async function aplicarDoCritico(
       estado: critica.veredito === 'aprovado' ? 'criticada' : 'validada',
     },
   })
+  // pedido do dono que esta versão não leu: a política não aprova; o planejador volta com a resposta dele
+  const pedidoPendente = await pedidoNaoLidoPelaVersao(tx, revisao.plano.demandaId, revisao.id)
   const politica =
     critica.veredito === 'aprovado' &&
+    !pedidoPendente &&
     aprovavelPelaPolitica({
       nivel: nivelDe(revisao.plano.demanda.nivel),
       temTela: revisao.plano.demanda.temTela,
@@ -516,9 +526,11 @@ async function aplicarDoCritico(
   }
   const texto = politica
     ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, risco baixo, crítica aprovada) e comecei.`
-    : critica.veredito === 'aprovado'
-      ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
-      : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
+    : pedidoPendente
+      ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
+      : critica.veredito === 'aprovado'
+        ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
+        : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
   await tx.mensagemDoPlanejamento.create({
     data: {
       demandaId: revisao.plano.demandaId,
@@ -634,11 +646,15 @@ export async function responderNoPlanejamento(
       throw new ErroDeDominio('A demanda já foi entregue ou encerrada.')
     }
     if (opcao !== null) {
+      // opção só vale para a pergunta ainda aberta (a última mensagem da conversa)
       const ultima = await tx.mensagemDoPlanejamento.findFirst({
-        where: { demandaId, autor: 'fabrica', tipo: 'pergunta' },
+        where: { demandaId },
         orderBy: { seq: 'desc' },
-        select: { pergunta: true },
+        select: { pergunta: true, tipo: true },
       })
+      if (ultima?.tipo !== 'pergunta') {
+        throw new ErroDeDominio('Essa pergunta já foi respondida.')
+      }
       const opcoes = (
         (ultima?.pergunta as { opcoes?: { rotulo: string }[] } | null)?.opcoes ?? []
       ).map((o) => o.rotulo)

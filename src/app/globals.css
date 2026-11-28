@@ -1601,3 +1601,255 @@ body,
     animation: none;
   }
 }
+
+/* Planejar comigo da Fábrica 2.0 (classes pc-*, ver src/app/(app)/fabrica/planejar/[demandaId]/planejar-comigo.tsx).
+   Desenho aprovado em docs/superpowers/specs/2026-11-28-planejar-comigo-desenho.html. Cores só pelos tokens. */
+.pc-cartao {
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 20px;
+}
+.pc-passo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.pc-passo i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.pc-passo[data-estado='feito'] {
+  color: var(--text-secondary);
+}
+.pc-passo[data-estado='feito'] i {
+  background: var(--text-secondary);
+}
+.pc-passo[data-estado='agora'] {
+  color: var(--text-primary);
+  border-color: var(--marca-tech);
+  background: color-mix(in srgb, var(--marca-tech) 14%, transparent);
+}
+.pc-passo[data-estado='agora'] i {
+  background: var(--marca-tech);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--marca-tech) 25%, transparent);
+}
+.pc-selo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.pc-selo b {
+  color: var(--cor-sucesso);
+}
+.pc-preciso,
+.pc-aviso {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--cor-atencao) 40%, var(--border));
+  background: color-mix(in srgb, var(--cor-atencao) 14%, var(--surface));
+}
+.pc-aviso {
+  padding: 16px 20px;
+  border-radius: 16px;
+}
+.pc-preciso small,
+.pc-rotulo {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin-bottom: 6px;
+}
+.pc-preciso small {
+  color: var(--cor-atencao);
+  margin-bottom: 0;
+}
+.pc-icone {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-weight: 700;
+  color: var(--surface);
+  background: var(--cor-atencao);
+}
+.pc-opcao {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  text-align: left;
+  cursor: pointer;
+}
+.pc-opcao span {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.pc-opcao[data-recomendada] {
+  border-color: var(--marca-tech);
+  box-shadow: 0 0 0 1px var(--marca-tech) inset;
+}
+.pc-opcao:hover:not(:disabled) {
+  border-color: var(--marca-tech);
+}
+.pc-opcao:disabled,
+.pc-botao:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.pc-opcao .pc-recomendada {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--marca-tech);
+}
+.pc-campo {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.pc-botao {
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.pc-botao[data-principal] {
+  padding: 14px;
+  font-size: 15px;
+  border-color: var(--action-primary);
+  background: var(--action-primary);
+  color: var(--action-foreground);
+}
+.pc-pensando i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cor-execucao);
+  animation: pc-pulso 1.4s ease-in-out infinite;
+}
+@keyframes pc-pulso {
+  50% {
+    opacity: 0.3;
+  }
+}
+.pc-numero {
+  text-align: center;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+.pc-numero b {
+  display: block;
+  font-size: 20px;
+}
+.pc-numero span {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.pc-etapa {
+  padding: 6px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+.pc-etapa[data-tela] {
+  border-color: var(--cor-execucao);
+}
+.pc-risco {
+  margin-bottom: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border-left: 3px solid var(--cor-atencao);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.pc-critica {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+.pc-critica[data-estado='ok'] {
+  border: 1px solid color-mix(in srgb, var(--cor-sucesso) 40%, var(--border));
+  background: color-mix(in srgb, var(--cor-sucesso) 14%, var(--surface));
+}
+.pc-critica[data-estado='ok'] .pc-icone {
+  background: var(--cor-sucesso);
+}
+.pc-critica[data-estado='ajustar'] {
+  border: 1px solid color-mix(in srgb, var(--cor-atencao) 40%, var(--border));
+  background: color-mix(in srgb, var(--cor-atencao) 10%, var(--surface));
+}
+.pc-critica[data-estado='espera'] {
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+.pc-diff {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.pc-diff[data-tipo='entrou'] {
+  border-left: 3px solid var(--cor-sucesso);
+  background: color-mix(in srgb, var(--cor-sucesso) 12%, var(--surface-subtle));
+}
+.pc-diff[data-tipo='saiu'] {
+  border-left: 3px solid var(--cor-erro);
+  background: color-mix(in srgb, var(--cor-erro) 12%, var(--surface-subtle));
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+.pc-aba {
+  flex: 1;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.pc-aba[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc-pensando i {
+    animation: none;
+  }
+}

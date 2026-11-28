@@ -386,6 +386,28 @@ export async function aprovarRevisao(
 }
 
 /**
+ * O dono escreveu algo que o planejador não leu quando fez esta versão? Compara com a última mensagem do
+ * pacote do turno que a produziu (`ateSeq`), a mesma regra que chama o planejador de volta. Versão que não
+ * veio de um turno (script do dono) não tem conversa para conferir.
+ */
+export async function pedidoNaoLidoPelaVersao(
+  tx: Tx | typeof db,
+  demandaId: string,
+  revisaoId: string,
+): Promise<boolean> {
+  const turno = await tx.turnoDePlanejamento.findFirst({
+    where: { revisaoId, finalidade: 'planejar' },
+    select: { ateSeq: true },
+  })
+  if (turno === null) return false
+  return (
+    (await tx.mensagemDoPlanejamento.count({
+      where: { demandaId, autor: 'dono', seq: { gt: turno.ateSeq ?? BigInt(0) } },
+    })) > 0
+  )
+}
+
+/**
  * Aprovação dentro de uma transação de quem chama: pelo dono (`aprovarRevisao`) ou pela política, no turno
  * do crítico ("vai sozinho" de baixo risco). As mesmas conferências valem para os dois.
  */
@@ -404,7 +426,14 @@ export async function aprovarRevisaoNa(
   await demandaQueAceitaPlano(tx, alvo.plano.demandaId)
   const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
     where: { id: e.revisaoId },
-    select: { id: true, numero: true, hash: true, estado: true, etapasPropostas: true },
+    select: {
+      id: true,
+      numero: true,
+      hash: true,
+      estado: true,
+      etapasPropostas: true,
+      criadaEm: true,
+    },
   })
   const ultima = await tx.revisaoDoPlano.findFirstOrThrow({
     where: { planoId: alvo.planoId },
@@ -422,6 +451,13 @@ export async function aprovarRevisaoNa(
         ? 'Esta versão já está aprovada.'
         : `Esta versão ainda não pode ser aprovada (${revisao.estado}).`,
     )
+  }
+  // na conversa, o dono pediu ajuste depois desta versão: ela não é mais o que ele quer (o script dispensa)
+  if (
+    e.semCritica !== true &&
+    (await pedidoNaoLidoPelaVersao(tx, alvo.plano.demandaId, revisao.id))
+  ) {
+    throw new ErroDeDominio('Você pediu um ajuste depois desta versão; espere a próxima.')
   }
   const anterior = await aprovadaVigente(tx, alvo.planoId)
   await materializar(

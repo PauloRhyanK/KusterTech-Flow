@@ -1137,6 +1137,8 @@ export interface PaginaDaDemanda {
   capturasApagadasEm: Date | null
   /** Quantos relatos (tickets dos apps) deram origem à demanda; null com o módulo `tickets` desligado. */
   ticketsDeOrigem: number | null
+  /** Demanda do motor novo com a Operação ligada: a página leva à conversa de planejamento. */
+  planejamento: boolean
   temTela: boolean
   historico: EventoNoHistorico[]
   podeAgir: boolean

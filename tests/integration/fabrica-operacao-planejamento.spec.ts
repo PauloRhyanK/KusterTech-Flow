@@ -187,6 +187,52 @@ describe('planejamento (M4b)', () => {
     ])
   })
 
+  test('pedido de ajuste depois da versão criticada: aprovar a versão velha é recusado', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano()))
+    const t2 = await pegarTurno(w1, depois(1))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(2))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev.estado).toBe('criticada')
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Mude o nome da página.' }, depois(3))
+    await expect(
+      aprovarRevisao(admin, { revisaoId: rev.id, hash: rev.hash }, depois(4)),
+    ).rejects.toThrow(/ajuste/)
+  })
+
+  test('mensagem do dono durante o turno do planejador: a versão produzida não a leu e não aprova', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Inclua por projeto.' }, depois(1))
+    await responder(t1!.execucaoId, saida(plano()), depois(2))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    // mesmo que alguém a marcasse criticada, ela não leu o pedido
+    await db.revisaoDoPlano.update({ where: { id: rev.id }, data: { estado: 'criticada' } })
+    await expect(
+      aprovarRevisao(admin, { revisaoId: rev.id, hash: rev.hash }, depois(3)),
+    ).rejects.toThrow(/ajuste/)
+    expect(await pegarTurno(w1, depois(4))).toMatchObject({ planejamento: { motivo: 'resposta' } })
+  })
+
+  test('opção para uma pergunta já respondida é recusada', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(pergunta))
+    await responderNoPlanejamento(admin, demandaId, { opcao: 'Só o real' }, depois(1))
+    await expect(
+      responderNoPlanejamento(admin, demandaId, { opcao: 'Os dois, separados' }, depois(2)),
+    ).rejects.toThrow(/respondida/)
+  })
+
+  test('"vai sozinho": pedido do dono durante a crítica impede a aprovação pela política', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano()))
+    const t2 = await pegarTurno(w1, depois(1))
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Espere, inclua X.' }, depois(2))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(3))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev).toMatchObject({ estado: 'criticada', aprovadaPelaPolitica: false })
+  })
+
   test('"vai sozinho" de baixo risco: a política aprova depois do crítico, sem pergunta', async () => {
     await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
     const t1 = await pegarTurno(w1, AGORA)

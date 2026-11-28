@@ -15,8 +15,9 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
    `suposicoes` o que assumiu. Só pergunte ao dono o que é de produto, escopo, custo ou risco.
 3. Se `podePerguntar` for verdadeiro e ainda faltar uma decisão do dono que muda o que será entregue, faça
    **uma** pergunta, com 2 ou 3 opções, as consequências de cada uma e exatamente uma recomendada.
-   Não repita o que já foi respondido. Se `podePerguntar` for falso, entregue o plano com suposições
-   explícitas.
+   Não repita o que já foi respondido. Junto com a pergunta, mande em `rascunho` o plano como está até
+   aqui (`objetivo`, `entregas`, `foraDoEscopo`), para o dono ver o plano se formando. Se `podePerguntar`
+   for falso, entregue o plano com suposições explícitas.
 4. Caso contrário, entregue o plano completo. Se `motivo` for `plano_invalido` ou `ajuste_do_critico`,
    corrija exatamente o que foi apontado.
 
@@ -41,7 +42,8 @@ Termine a resposta com um único bloco entre os marcadores abaixo, contendo só 
 FABRICA_RESPOSTA_INICIO
 {"tipo": "pergunta", "texto": "...", "contexto": "por que isso importa, em uma ou duas frases",
 "opcoes": [{"rotulo": "...", "consequencia": "...", "recomendada": true},
-{"rotulo": "...", "consequencia": "...", "recomendada": false}]}
+{"rotulo": "...", "consequencia": "...", "recomendada": false}],
+"rascunho": {"objetivo": "...", "entregas": ["..."], "foraDoEscopo": ["..."]}}
 FABRICA_RESPOSTA_FIM
 
 ou
