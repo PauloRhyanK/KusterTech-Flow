@@ -98,6 +98,20 @@ describe('validarPlano', () => {
     )
   })
 
+  test('caminhos com truques são recusados ou pegos como protegidos', () => {
+    for (const a of ['./.claude/x', 'src/../.claude/x', '/.claude/**', 'src\\x']) {
+      expect(validarPlano(plano({ etapas: [etapa('a', { arquivos: [a] })] }), ctx).join()).toMatch(
+        /fora do padrão/,
+      )
+    }
+    expect(
+      validarPlano(plano({ etapas: [etapa('a', { arquivos: ['.Claude/x'] })] }), ctx).join(),
+    ).toMatch(/protegid/)
+    expect(
+      validarPlano(plano({ etapas: [etapa('a', { arquivos: ['.env.local'] })] }), ctx).join(),
+    ).toMatch(/protegid/)
+  })
+
   test('etapa de implementação sem arquivos é recusada', () => {
     expect(validarPlano(plano({ etapas: [etapa('a', { arquivos: [] })] }), ctx).join()).toMatch(
       /arquivos/,
@@ -119,14 +133,21 @@ describe('mudancaMaterial', () => {
     expect(mudancaMaterial(plano(), plano())).toEqual([])
   })
 
-  test('texto de instrução, verificação, prioridade e suposição acrescida não são materiais', () => {
+  test('texto de instrução, prioridade e suposição acrescida não são materiais', () => {
     const depois = plano({
       conteudo: { ...conteudo, suposicoes: [...conteudo.suposicoes, 'Sem filtros'] },
-      etapas: [
-        etapa('dados', { instrucoes: 'Mais claro.', verificacao: 'pnpm test x', prioridade: 3 }),
-      ],
+      etapas: [etapa('dados', { instrucoes: 'Mais claro.', prioridade: 3 })],
     })
     expect(mudancaMaterial(plano(), depois)).toEqual([])
+  })
+
+  test('afrouxar a verificação e campo novo no conteúdo são materiais', () => {
+    expect(
+      mudancaMaterial(plano(), plano({ etapas: [etapa('dados', { verificacao: 'true' })] })),
+    ).toEqual(['etapa dados: verificação'])
+    expect(mudancaMaterial(plano(), plano({ conteudo: { ...conteudo, extra: 1 } }))).toEqual([
+      'extra',
+    ])
   })
 
   test('estreitar os arquivos não é material; ampliar é', () => {
@@ -184,9 +205,17 @@ describe('etapasDaAprovacao', () => {
     ])
   })
 
+  test('mesma chave com ajuste não material (texto, prioridade) é reaproveitada', () => {
+    const r = etapasDaAprovacao(
+      [etapa('dados', { instrucoes: 'Mais claro.', prioridade: 2 })],
+      [anterior('e1', etapa('dados'), 'aguardando_gates')],
+    )
+    expect(r).toEqual([{ chave: 'dados', reaproveita: 'e1' }])
+  })
+
   test('definição diferente, bloqueada ou cancelada começa de novo', () => {
     const r = etapasDaAprovacao(
-      [etapa('dados', { instrucoes: 'Diferente.' }), etapa('tela'), etapa('fila')],
+      [etapa('dados', { tipo: 'leitura' }), etapa('tela'), etapa('fila')],
       [
         anterior('e1', etapa('dados'), 'concluida'),
         anterior('e2', etapa('tela'), 'bloqueada'),

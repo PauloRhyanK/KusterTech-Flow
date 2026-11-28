@@ -69,6 +69,23 @@ export const conteudoDoPlanoSchema = z.object({
 
 export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>
 
+/** Só os campos da definição; qualquer outro (estado, PR…) é descartado antes de gravar. */
+export const etapaDoPlanoSchema = z
+  .object({
+    chave: z.string().max(80),
+    tipo: z.enum(['implementacao', 'leitura']),
+    papel: z.string().max(40),
+    instrucoes: z.string().max(8000),
+    verificacao: z.string().max(500),
+    repositorioId: z.string().max(80),
+    arquivos: z.array(z.string().min(1).max(300)).max(50),
+    dependeDe: z.array(z.string().max(80)).max(50),
+    prioridade: z.number().int().min(-1000).max(1000),
+  })
+  .strip()
+
+export const etapasDoPlanoSchema = z.array(etapaDoPlanoSchema).max(50)
+
 const TIPOS: readonly TipoDaEtapa[] = ['implementacao', 'leitura']
 
 export interface ContextoDaValidacao {
@@ -112,6 +129,12 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
         `Etapa "${e.chave}": nesta fase, todas as etapas precisam ser no repositório da demanda.`,
       )
     }
+    const torto = e.arquivos.find(caminhoTorto)
+    if (torto !== undefined) {
+      problemas.push(
+        `Etapa "${e.chave}": caminho fora do padrão (sem "..", "./" nem "/" no início): "${torto}".`,
+      )
+    }
     const protegido = e.arquivos.find((a) => alcancaProtegido(a))
     if (protegido !== undefined) {
       problemas.push(`Etapa "${e.chave}" alcança caminho protegido: "${protegido}".`)
@@ -133,7 +156,15 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
  * conservadora; os que valem em qualquer pasta (`.env` em subpastas) só quando o declarado casa com eles: o
  * gate do PR confere os arquivos reais de qualquer forma.
  */
-function alcancaProtegido(glob: string): boolean {
+/** `..`, `./`, `/` no início ou barra invertida: o caminho declarado precisa ser relativo e direto. */
+const caminhoTorto = (g: string) =>
+  g.startsWith('/') ||
+  g.includes('\\') ||
+  g.split('/').some((parte) => parte === '..' || parte === '.')
+
+function alcancaProtegido(declarado: string): boolean {
+  // sistemas de arquivos que não diferenciam maiúsculas: `.Claude/x` também é protegido
+  const glob = declarado.toLowerCase()
   return PROTEGIDOS_DA_ETAPA.some((g) =>
     g.startsWith('**/') ? casaGlob(glob, g) || glob === '**' : prefixosSobrepoem(glob, g),
   )
@@ -200,28 +231,22 @@ const objeto = (v: unknown): Obj =>
 const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const igual = (a: unknown, b: unknown) => jsonCanonico(a ?? null) === jsonCanonico(b ?? null)
 
-/** Campos do conteúdo que o dono aprovou e que, mudando, exigem nova aprovação. */
-const CAMPOS_MATERIAIS = [
-  'objetivo',
-  'entregas',
-  'foraDoEscopo',
-  'riscos',
-  'criterios',
-  'triagem',
-  'reutilizacao',
-  'decisoes',
-] as const
+/** Campos do conteúdo com regra própria; qualquer outro campo que mude é material. */
+const CAMPOS_NAO_MATERIAIS: readonly string[] = ['suposicoes', 'estimativa']
 
 /**
  * O que mudou de forma material (nomes dos campos/etapas); vazio = ajuste técnico que herda a aprovação.
- * Não material: texto de instruções e verificação, prioridade, ordem de dependências, estimativa de horas,
- * suposições só acrescidas e arquivos estreitados.
+ * Não material: texto das instruções, prioridade, dependências, estimativa de horas, suposições só
+ * acrescidas e arquivos estreitados. O comando de verificação é material (afrouxar um gate exige o dono).
  */
 export function mudancaMaterial(antes: PlanoProposto, depois: PlanoProposto): string[] {
   const a = objeto(antes.conteudo)
   const d = objeto(depois.conteudo)
   const mudou: string[] = []
-  for (const campo of CAMPOS_MATERIAIS) if (!igual(a[campo], d[campo])) mudou.push(campo)
+  const campos = [...new Set([...Object.keys(a), ...Object.keys(d)])].sort()
+  for (const campo of campos) {
+    if (!CAMPOS_NAO_MATERIAIS.includes(campo) && !igual(a[campo], d[campo])) mudou.push(campo)
+  }
 
   const suposicoesDepois = new Set(lista(d.suposicoes).map((s) => jsonCanonico(s)))
   if (lista(a.suposicoes).some((s) => !suposicoesDepois.has(jsonCanonico(s)))) {
@@ -235,24 +260,29 @@ export function mudancaMaterial(antes: PlanoProposto, depois: PlanoProposto): st
     if (!chavesDepois.has(e.chave)) mudou.push(`etapa ${e.chave} removida`)
   for (const e of depois.etapas) {
     const velha = etapasAntes.get(e.chave)
-    if (velha === undefined) {
-      mudou.push(`etapa ${e.chave} nova`)
-      continue
-    }
-    if (
-      velha.tipo !== e.tipo ||
-      velha.papel !== e.papel ||
-      velha.repositorioId !== e.repositorioId
-    ) {
-      mudou.push(`etapa ${e.chave}`)
-    }
-    // ampliar: algum glob novo que não está coberto por um glob antigo idêntico ou mais amplo
-    const ampliou = e.arquivos.some(
-      (g) =>
-        !velha.arquivos.some((v) => v === g || (v.endsWith('**') && g.startsWith(v.slice(0, -2)))),
-    )
-    if (ampliou) mudou.push(`etapa ${e.chave}: arquivos`)
+    if (velha === undefined) mudou.push(`etapa ${e.chave} nova`)
+    else mudou.push(...mudancaDaEtapa(velha, e))
   }
+  return mudou
+}
+
+/** Mudança material de uma etapa que continua no plano (mesma chave). */
+function mudancaDaEtapa(velha: DefinicaoDaEtapa, nova: DefinicaoDaEtapa): string[] {
+  const mudou: string[] = []
+  if (
+    velha.tipo !== nova.tipo ||
+    velha.papel !== nova.papel ||
+    velha.repositorioId !== nova.repositorioId
+  ) {
+    mudou.push(`etapa ${nova.chave}`)
+  }
+  if (velha.verificacao !== nova.verificacao) mudou.push(`etapa ${nova.chave}: verificação`)
+  // ampliar: algum glob novo que não está coberto por um glob antigo idêntico ou mais amplo
+  const ampliou = nova.arquivos.some(
+    (g) =>
+      !velha.arquivos.some((v) => v === g || (v.endsWith('**') && g.startsWith(v.slice(0, -2)))),
+  )
+  if (ampliou) mudou.push(`etapa ${nova.chave}: arquivos`)
   return mudou
 }
 
@@ -266,20 +296,20 @@ export interface EtapaAnterior {
 const NAO_APROVEITA: readonly EstadoDaEtapa[] = ['bloqueada', 'cancelada']
 
 /**
- * Cada etapa da revisão aprovada aproveita a etapa da revisão anterior com a mesma definição (feita, em
- * curso ou pendente: a mesma linha passa para a nova revisão, com execuções e PR); as demais nascem novas.
+ * Cada etapa da revisão aprovada aproveita a etapa da revisão anterior com a mesma chave quando ela mesma
+ * não mudou de forma material (feita, em curso ou pendente: a mesma linha passa para a nova revisão, com
+ * execuções e PR, e recebe o texto novo). As demais nascem novas. Para refazer, o plano usa outra chave.
  */
 export function etapasDaAprovacao(
   propostas: DefinicaoDaEtapa[],
   anteriores: EtapaAnterior[],
 ): { chave: string; reaproveita: string | null }[] {
-  const porDefinicao = new Map(
-    anteriores
-      .filter((a) => !NAO_APROVEITA.includes(a.estado))
-      .map((a) => [definicaoCanonica(a.definicao), a.id]),
+  const porChave = new Map(
+    anteriores.filter((a) => !NAO_APROVEITA.includes(a.estado)).map((a) => [a.definicao.chave, a]),
   )
-  return propostas.map((p) => ({
-    chave: p.chave,
-    reaproveita: porDefinicao.get(definicaoCanonica(p)) ?? null,
-  }))
+  return propostas.map((p) => {
+    const anterior = porChave.get(p.chave)
+    const aproveita = anterior !== undefined && mudancaDaEtapa(anterior.definicao, p).length === 0
+    return { chave: p.chave, reaproveita: aproveita ? anterior.id : null }
+  })
 }

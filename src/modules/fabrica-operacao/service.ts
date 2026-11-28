@@ -24,6 +24,7 @@ import {
 import {
   REVISOES_PENDENTES,
   etapasDaAprovacao,
+  etapasDoPlanoSchema,
   hashDoPlano,
   mudancaMaterial,
   validarPlano,
@@ -136,7 +137,8 @@ export async function autenticarWorker(
 export interface PropostaDeRevisao {
   demandaId: string
   conteudo: unknown
-  etapas: EtapaDoPlano[]
+  /** Lidas pelo `etapasDoPlanoSchema`: só os campos da definição são gravados. */
+  etapas: unknown
   origem: 'planejador' | 'dono'
   modeloPlanejador?: string | null
 }
@@ -154,8 +156,8 @@ export interface RevisaoProposta {
 const travaDoPlano = (planoId: string) =>
   Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${'fabrica-plano:' + planoId}))`
 
-async function demandaQueAceitaPlano(demandaId: string) {
-  const demanda = await db.demanda.findUnique({
+async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
+  const demanda = await tx.demanda.findUnique({
     where: { id: demandaId },
     select: { repositorioId: true, encerrada: true, entregueEm: true },
   })
@@ -204,6 +206,7 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
       numero: true,
       conteudo: true,
       aprovadaPorId: true,
+      aprovadaPelaPolitica: true,
       etapas: {
         select: {
           id: true,
@@ -231,9 +234,11 @@ async function materializar(
   tx: Tx,
   revisao: { id: string; numero: number; etapas: EtapaDoPlano[] },
   anterior: Awaited<ReturnType<typeof aprovadaVigente>>,
-  aprovacao: { aprovadaPorId: string | null; aprovacaoHerdadaDe?: string; politica?: boolean },
+  aprovacao: { aprovadaPorId: string | null; aprovacaoHerdadaDe?: string; politica: boolean },
   agora: Date,
 ): Promise<void> {
+  // a admissão não pode escolher uma etapa que esta aprovação vai cancelar ou mover
+  await tx.$executeRaw(TRAVA_DA_ADMISSAO)
   const plano = etapasDaAprovacao(
     revisao.etapas,
     (anterior?.etapas ?? []).map((e) => ({
@@ -247,7 +252,17 @@ async function materializar(
     const id = plano[i]!.reaproveita
     if (id !== null) {
       reaproveitadas.add(id)
-      await tx.etapaOperacional.update({ where: { id }, data: { revisaoId: revisao.id } })
+      // ajuste não material: a mesma linha (estado, execuções, PR) recebe o texto novo
+      await tx.etapaOperacional.update({
+        where: { id },
+        data: {
+          revisaoId: revisao.id,
+          instrucoes: et.instrucoes,
+          prioridade: et.prioridade,
+          dependeDe: et.dependeDe,
+          arquivos: et.arquivos,
+        },
+      })
     } else {
       await tx.etapaOperacional.create({ data: { ...et, revisaoId: revisao.id } })
     }
@@ -266,7 +281,7 @@ async function materializar(
       aprovadaEm: agora,
       aprovadaPorId: aprovacao.aprovadaPorId,
       aprovacaoHerdadaDe: aprovacao.aprovacaoHerdadaDe ?? null,
-      aprovadaPelaPolitica: aprovacao.politica ?? false,
+      aprovadaPelaPolitica: aprovacao.politica,
     },
   })
 }
@@ -279,14 +294,15 @@ export async function proporRevisao(
   e: PropostaDeRevisao,
   agora: Date = new Date(),
 ): Promise<RevisaoProposta> {
-  const demanda = await demandaQueAceitaPlano(e.demandaId)
-  const proposto = { conteudo: e.conteudo, etapas: e.etapas }
-  const problemas = validarPlano(proposto, {
-    repositorioDaDemanda: demanda.repositorioId,
-    origem: e.origem,
-  })
+  const lidas = etapasDoPlanoSchema.safeParse(e.etapas)
+  const etapas: EtapaDoPlano[] = lidas.success ? lidas.data : []
+  const proposto = { conteudo: e.conteudo, etapas }
   const hash = hashDoPlano(proposto)
   return db.$transaction(async (tx) => {
+    const demanda = await demandaQueAceitaPlano(tx, e.demandaId)
+    const problemas = lidas.success
+      ? validarPlano(proposto, { repositorioDaDemanda: demanda.repositorioId, origem: e.origem })
+      : ['As etapas do plano vieram em formato inválido.']
     const plano = await tx.planoOperacional.upsert({
       where: { demandaId: e.demandaId },
       create: { demandaId: e.demandaId },
@@ -309,7 +325,7 @@ export async function proporRevisao(
         planoId: plano.id,
         numero,
         conteudo: e.conteudo as Prisma.InputJsonValue,
-        etapasPropostas: e.etapas as unknown as Prisma.InputJsonValue,
+        etapasPropostas: etapas as unknown as Prisma.InputJsonValue,
         hash,
         estado: problemas.length > 0 ? 'invalida' : 'validada',
         problemas: problemas.length > 0 ? problemas : Prisma.DbNull,
@@ -329,9 +345,13 @@ export async function proporRevisao(
     if (mudancas.length > 0) return { ...base, estado: 'validada', mudancas }
     await materializar(
       tx,
-      { id: revisao.id, numero, etapas: e.etapas },
+      { id: revisao.id, numero, etapas },
       anterior,
-      { aprovadaPorId: anterior.aprovadaPorId, aprovacaoHerdadaDe: anterior.id },
+      {
+        aprovadaPorId: anterior.aprovadaPorId,
+        aprovacaoHerdadaDe: anterior.id,
+        politica: anterior.aprovadaPelaPolitica,
+      },
       agora,
     )
     await tx.demanda.update({ where: { id: e.demandaId }, data: { motor: 'v2' } })
@@ -354,9 +374,9 @@ export async function aprovarRevisao(
     select: { planoId: true, plano: { select: { demandaId: true } } },
   })
   if (!alvo) throw new ErroDeDominio('Revisão do plano não encontrada.')
-  await demandaQueAceitaPlano(alvo.plano.demandaId)
   await db.$transaction(async (tx) => {
     await tx.$executeRaw(travaDoPlano(alvo.planoId))
+    await demandaQueAceitaPlano(tx, alvo.plano.demandaId)
     const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
       where: { id: e.revisaoId },
       select: { id: true, numero: true, hash: true, estado: true, etapasPropostas: true },
@@ -387,7 +407,7 @@ export async function aprovarRevisao(
         etapas: revisao.etapasPropostas as unknown as EtapaDoPlano[],
       },
       anterior,
-      { aprovadaPorId: sujeito.usuarioId },
+      { aprovadaPorId: sujeito.usuarioId, politica: false },
       agora,
     )
     await tx.demanda.update({ where: { id: alvo.plano.demandaId }, data: { motor: 'v2' } })
@@ -400,7 +420,7 @@ export async function aprovarRevisao(
  */
 export async function registrarPlanoAprovado(
   sujeito: Sujeito,
-  e: { demandaId: string; conteudo: unknown; etapas: EtapaDoPlano[] },
+  e: { demandaId: string; conteudo: unknown; etapas: unknown },
 ): Promise<{ revisaoId: string }> {
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const r = await proporRevisao({ ...e, origem: 'dono' })
@@ -722,6 +742,12 @@ export async function pegarTarefa(workerId: string, agora: Date): Promise<Tarefa
     if (escolhida === undefined) return null
     const linha = linhas.find((l) => l.id === escolhida)!
 
+    // só uma etapa ainda pendente vira execução (nunca uma cancelada por outra revisão)
+    const tomada = await tx.etapaOperacional.updateMany({
+      where: { id: linha.id, estado: 'pendente' },
+      data: { estado: 'executando', motivo: null, proximaTentativaEm: null },
+    })
+    if (tomada.count === 0) return null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: linha.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -733,10 +759,6 @@ export async function pegarTarefa(workerId: string, agora: Date): Promise<Tarefa
         reservaExpiraEm: expiracao(agora),
         iniciadaEm: agora,
       },
-    })
-    await tx.etapaOperacional.update({
-      where: { id: linha.id },
-      data: { estado: 'executando', motivo: null, proximaTentativaEm: null },
     })
     return {
       execucaoId: execucao.id,

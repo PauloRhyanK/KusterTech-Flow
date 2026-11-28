@@ -164,13 +164,17 @@ describe('revisões do plano (M4a)', () => {
     const t = await pegarTarefa(w1, AGORA)
     const emCurso = await db.etapaOperacional.findUniqueOrThrow({ where: { id: t!.etapaId } })
 
-    const r2 = await propor([etapa('a'), etapa('b', { instrucoes: 'Faça b com cuidado.' })])
+    const r2 = await propor([
+      etapa('a', { instrucoes: 'Faça a com cuidado.' }),
+      etapa('b', { instrucoes: 'Faça b com cuidado.' }),
+    ])
     expect(r2.estado).toBe('aprovada')
     const rev2 = await db.revisaoDoPlano.findUniqueOrThrow({ where: { id: r2.revisaoId } })
     expect(rev2).toMatchObject({ aprovacaoHerdadaDe: r1.revisaoId, aprovadaPorId: admin.usuarioId })
 
     const mesma = await db.etapaOperacional.findUniqueOrThrow({ where: { id: emCurso.id } })
     expect(mesma).toMatchObject({ revisaoId: r2.revisaoId, estado: 'executando' })
+    expect(mesma.instrucoes).toMatch(/com cuidado/)
     expect(
       await receberResultado(
         w1,
@@ -183,6 +187,30 @@ describe('revisões do plano (M4a)', () => {
         AGORA,
       ),
     ).toBe('aplicado')
+  })
+
+  test('campos fora da definição (estado, PR) são descartados antes de gravar', async () => {
+    const r = await proporRevisao(
+      {
+        demandaId,
+        conteudo: conteudo(),
+        etapas: [{ ...etapa('a'), estado: 'concluida', prUrl: 'https://github.com/o/r/pull/9' }],
+        origem: 'planejador',
+      },
+      AGORA,
+    )
+    await criticar(r.revisaoId)
+    await aprovarRevisao(admin, { revisaoId: r.revisaoId, hash: r.hash }, AGORA)
+    const a = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(a).toMatchObject({ estado: 'pendente', prUrl: null })
+  })
+
+  test('etapas malformadas viram plano inválido, sem erro', async () => {
+    const r = await proporRevisao(
+      { demandaId, conteudo: conteudo(), etapas: [{ chave: 1 }], origem: 'planejador' },
+      AGORA,
+    )
+    expect(r).toMatchObject({ estado: 'invalida' })
   })
 
   test('o script do dono continua registrando plano aprovado sem crítica', async () => {
