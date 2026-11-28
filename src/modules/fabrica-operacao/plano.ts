@@ -1,0 +1,285 @@
+/**
+ * O plano da Fábrica 2.0 como contrato de intenção: o conteúdo que o dono lê (objetivo, entregas, fora do
+ * escopo, riscos, critérios…) e as etapas que o motor executa. Regras puras: validação determinística,
+ * hash da versão exata, o que é mudança material (exige nova aprovação) e o que uma etapa aproveita da
+ * revisão anterior.
+ */
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { jsonCanonico } from '@/modules/demandas/transicoes'
+import type { EstadoDaEtapa, TipoDaEtapa } from './etapas'
+import { PROTEGIDOS_DA_ETAPA } from './gates-da-etapa'
+import { casaGlob } from './globs'
+
+/** Revisões que esperam algo (validação, crítica, dono): enquanto houver uma, o plano não admite etapas. */
+export const REVISOES_PENDENTES = ['rascunho', 'invalida', 'validada', 'criticada'] as const
+
+export interface DefinicaoDaEtapa {
+  chave: string
+  tipo: TipoDaEtapa
+  papel: string
+  instrucoes: string
+  verificacao: string
+  repositorioId: string
+  arquivos: string[]
+  dependeDe: string[]
+  prioridade: number
+}
+
+export interface PlanoProposto {
+  conteudo: unknown
+  etapas: DefinicaoDaEtapa[]
+}
+
+const textos = (max: number) => z.array(z.string().trim().min(1).max(500)).max(max)
+
+export const conteudoDoPlanoSchema = z.object({
+  objetivo: z.string().trim().min(1).max(500),
+  entregas: textos(20).min(1),
+  foraDoEscopo: textos(20),
+  riscos: textos(20),
+  criterios: textos(30).min(1),
+  suposicoes: textos(30),
+  estimativa: z.object({
+    etapas: z.number().int().min(1).max(50),
+    horas: z.number().min(0).max(500),
+    cota: z.enum(['baixa', 'media', 'alta']),
+  }),
+  triagem: z
+    .object({
+      risco: z.enum(['baixo', 'medio', 'alto']),
+    })
+    .passthrough(),
+  reutilizacao: z
+    .array(
+      z.object({
+        itemId: z.string().min(1),
+        versao: z.string().min(1).max(100),
+        decisao: z.enum(['reutilizar', 'adaptar', 'construir']),
+        motivo: z.string().trim().min(1).max(500),
+      }),
+    )
+    .max(20),
+  decisoes: z
+    .array(
+      z.object({ pergunta: z.string().min(1).max(500), resposta: z.string().min(1).max(2000) }),
+    )
+    .max(30),
+})
+
+export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>
+
+const TIPOS: readonly TipoDaEtapa[] = ['implementacao', 'leitura']
+
+export interface ContextoDaValidacao {
+  repositorioDaDemanda: string
+  /** O planejador entrega o conteúdo completo; o dono, pelo script, pode registrar só o essencial. */
+  origem: 'planejador' | 'dono'
+}
+
+/** Problemas do plano, em português; vazio = válido. */
+export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string[] {
+  const problemas: string[] = []
+  if (typeof p.conteudo !== 'object' || p.conteudo === null || Array.isArray(p.conteudo)) {
+    problemas.push('O conteúdo do plano precisa ser um objeto.')
+  } else if (ctx.origem === 'planejador') {
+    const r = conteudoDoPlanoSchema.safeParse(p.conteudo)
+    if (!r.success) {
+      for (const erro of r.error.issues.slice(0, 10)) {
+        problemas.push(`Conteúdo: ${erro.path.join('.') || '(raiz)'} — ${erro.message}`)
+      }
+    }
+  }
+  if (p.etapas.length === 0) return [...problemas, 'O plano precisa de pelo menos uma etapa.']
+
+  const chaves = new Set<string>()
+  for (const e of p.etapas) {
+    if (e.chave.trim() === '' || chaves.has(e.chave)) {
+      problemas.push(`Chave de etapa vazia ou repetida: "${e.chave}".`)
+    }
+    chaves.add(e.chave)
+    if (!TIPOS.includes(e.tipo)) problemas.push(`Tipo de etapa inválido: "${e.tipo}".`)
+    if (e.papel.trim() === '') problemas.push(`Etapa "${e.chave}" sem papel.`)
+    if (e.tipo === 'implementacao') {
+      if (e.instrucoes.trim() === '') problemas.push(`Etapa "${e.chave}" sem instruções.`)
+      if (e.verificacao.trim() === '') {
+        problemas.push(`Etapa "${e.chave}" sem comando de verificação.`)
+      }
+      if (e.arquivos.length === 0) problemas.push(`Etapa "${e.chave}" sem arquivos declarados.`)
+    }
+    if (e.repositorioId !== ctx.repositorioDaDemanda) {
+      problemas.push(
+        `Etapa "${e.chave}": nesta fase, todas as etapas precisam ser no repositório da demanda.`,
+      )
+    }
+    const protegido = e.arquivos.find((a) => alcancaProtegido(a))
+    if (protegido !== undefined) {
+      problemas.push(`Etapa "${e.chave}" alcança caminho protegido: "${protegido}".`)
+    }
+  }
+  for (const e of p.etapas) {
+    const falta = e.dependeDe.find((d) => !chaves.has(d) || d === e.chave)
+    if (falta !== undefined) {
+      problemas.push(`Etapa "${e.chave}" depende de "${falta}", que não está no plano.`)
+    }
+  }
+  const ciclo = acharCiclo(p.etapas)
+  if (ciclo !== null) problemas.push(`O plano tem um ciclo de dependências: ${ciclo}.`)
+  return problemas
+}
+
+/**
+ * Um glob declarado alcança caminho protegido? Os protegidos da raiz (pasta `.claude` etc.) por sobreposição
+ * conservadora; os que valem em qualquer pasta (`.env` em subpastas) só quando o declarado casa com eles: o
+ * gate do PR confere os arquivos reais de qualquer forma.
+ */
+function alcancaProtegido(glob: string): boolean {
+  return PROTEGIDOS_DA_ETAPA.some((g) =>
+    g.startsWith('**/') ? casaGlob(glob, g) || glob === '**' : prefixosSobrepoem(glob, g),
+  )
+}
+
+/** Texto literal até o primeiro curinga. */
+const literal = (g: string) => g.slice(0, g.search(/[*?[]|$/))
+const prefixosSobrepoem = (a: string, b: string) =>
+  literal(a).startsWith(literal(b)) || literal(b).startsWith(literal(a))
+
+/** Primeiro ciclo encontrado (`a → b → a`) ou null. */
+function acharCiclo(etapas: DefinicaoDaEtapa[]): string | null {
+  const deps = new Map(etapas.map((e) => [e.chave, e.dependeDe]))
+  const estado = new Map<string, 'visitando' | 'feito'>()
+  const caminho: string[] = []
+  const visitar = (c: string): string | null => {
+    if (estado.get(c) === 'feito') return null
+    if (estado.get(c) === 'visitando') return [...caminho.slice(caminho.indexOf(c)), c].join(' → ')
+    estado.set(c, 'visitando')
+    caminho.push(c)
+    for (const d of deps.get(c) ?? []) {
+      const achado = visitar(d)
+      if (achado !== null) return achado
+    }
+    caminho.pop()
+    estado.set(c, 'feito')
+    return null
+  }
+  for (const e of etapas) {
+    const achado = visitar(e.chave)
+    if (achado !== null) return achado
+  }
+  return null
+}
+
+const definicaoCanonica = (e: DefinicaoDaEtapa) =>
+  jsonCanonico({
+    chave: e.chave,
+    tipo: e.tipo,
+    papel: e.papel,
+    instrucoes: e.instrucoes,
+    verificacao: e.verificacao,
+    repositorioId: e.repositorioId,
+    arquivos: e.arquivos,
+    dependeDe: e.dependeDe,
+    prioridade: e.prioridade,
+  })
+
+/** A versão exata que o dono aprova: conteúdo e etapas. */
+export function hashDoPlano(p: PlanoProposto): string {
+  return createHash('sha256')
+    .update(
+      jsonCanonico({
+        conteudo: p.conteudo,
+        etapas: p.etapas.map((e) => JSON.parse(definicaoCanonica(e))),
+      }),
+    )
+    .digest('hex')
+}
+
+type Obj = Record<string, unknown>
+const objeto = (v: unknown): Obj =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Obj) : {}
+const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+const igual = (a: unknown, b: unknown) => jsonCanonico(a ?? null) === jsonCanonico(b ?? null)
+
+/** Campos do conteúdo que o dono aprovou e que, mudando, exigem nova aprovação. */
+const CAMPOS_MATERIAIS = [
+  'objetivo',
+  'entregas',
+  'foraDoEscopo',
+  'riscos',
+  'criterios',
+  'triagem',
+  'reutilizacao',
+  'decisoes',
+] as const
+
+/**
+ * O que mudou de forma material (nomes dos campos/etapas); vazio = ajuste técnico que herda a aprovação.
+ * Não material: texto de instruções e verificação, prioridade, ordem de dependências, estimativa de horas,
+ * suposições só acrescidas e arquivos estreitados.
+ */
+export function mudancaMaterial(antes: PlanoProposto, depois: PlanoProposto): string[] {
+  const a = objeto(antes.conteudo)
+  const d = objeto(depois.conteudo)
+  const mudou: string[] = []
+  for (const campo of CAMPOS_MATERIAIS) if (!igual(a[campo], d[campo])) mudou.push(campo)
+
+  const suposicoesDepois = new Set(lista(d.suposicoes).map((s) => jsonCanonico(s)))
+  if (lista(a.suposicoes).some((s) => !suposicoesDepois.has(jsonCanonico(s)))) {
+    mudou.push('suposicoes')
+  }
+  if (!igual(objeto(a.estimativa).cota, objeto(d.estimativa).cota)) mudou.push('estimativa.cota')
+
+  const etapasAntes = new Map(antes.etapas.map((e) => [e.chave, e]))
+  const chavesDepois = new Set(depois.etapas.map((e) => e.chave))
+  for (const e of antes.etapas)
+    if (!chavesDepois.has(e.chave)) mudou.push(`etapa ${e.chave} removida`)
+  for (const e of depois.etapas) {
+    const velha = etapasAntes.get(e.chave)
+    if (velha === undefined) {
+      mudou.push(`etapa ${e.chave} nova`)
+      continue
+    }
+    if (
+      velha.tipo !== e.tipo ||
+      velha.papel !== e.papel ||
+      velha.repositorioId !== e.repositorioId
+    ) {
+      mudou.push(`etapa ${e.chave}`)
+    }
+    // ampliar: algum glob novo que não está coberto por um glob antigo idêntico ou mais amplo
+    const ampliou = e.arquivos.some(
+      (g) =>
+        !velha.arquivos.some((v) => v === g || (v.endsWith('**') && g.startsWith(v.slice(0, -2)))),
+    )
+    if (ampliou) mudou.push(`etapa ${e.chave}: arquivos`)
+  }
+  return mudou
+}
+
+export interface EtapaAnterior {
+  id: string
+  definicao: DefinicaoDaEtapa
+  estado: EstadoDaEtapa
+}
+
+/** Bloqueada ou cancelada não é aproveitada: o novo plano é a nova tentativa. */
+const NAO_APROVEITA: readonly EstadoDaEtapa[] = ['bloqueada', 'cancelada']
+
+/**
+ * Cada etapa da revisão aprovada aproveita a etapa da revisão anterior com a mesma definição (feita, em
+ * curso ou pendente: a mesma linha passa para a nova revisão, com execuções e PR); as demais nascem novas.
+ */
+export function etapasDaAprovacao(
+  propostas: DefinicaoDaEtapa[],
+  anteriores: EtapaAnterior[],
+): { chave: string; reaproveita: string | null }[] {
+  const porDefinicao = new Map(
+    anteriores
+      .filter((a) => !NAO_APROVEITA.includes(a.estado))
+      .map((a) => [definicaoCanonica(a.definicao), a.id]),
+  )
+  return propostas.map((p) => ({
+    chave: p.chave,
+    reaproveita: porDefinicao.get(definicaoCanonica(p)) ?? null,
+  }))
+}

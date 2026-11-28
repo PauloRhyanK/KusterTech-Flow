@@ -12,6 +12,7 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
+import { REVISOES_PENDENTES } from './plano'
 import type { EstadoDaEtapa } from './etapas'
 
 const PASSOS_POR_CICLO = 6
@@ -52,6 +53,9 @@ async function fotografar(demandaId: string): Promise<{
       },
       planoOperacional: {
         select: {
+          _count: {
+            select: { revisoes: { where: { estado: { in: [...REVISOES_PENDENTES] } } } },
+          },
           revisoes: {
             where: { aprovadaEm: { not: null } },
             orderBy: { numero: 'desc' },
@@ -138,6 +142,7 @@ async function fotografar(demandaId: string): Promise<{
       },
       ultimaTrava: trava?.idExterno.slice(`v2:${demandaId}:`.length) ?? null,
       travasEmitidas,
+      replanejando: (d.planoOperacional?._count.revisoes ?? 0) > 0,
     },
   }
 }

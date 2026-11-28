@@ -1,0 +1,210 @@
+import { describe, expect, test } from 'vitest'
+import {
+  conteudoDoPlanoSchema,
+  etapasDaAprovacao,
+  hashDoPlano,
+  mudancaMaterial,
+  validarPlano,
+  type DefinicaoDaEtapa,
+  type EtapaAnterior,
+  type PlanoProposto,
+} from './plano'
+
+const etapa = (chave: string, mais: Partial<DefinicaoDaEtapa> = {}): DefinicaoDaEtapa => ({
+  chave,
+  tipo: 'implementacao',
+  papel: 'engenheiro',
+  instrucoes: 'Faça a coisa.',
+  verificacao: 'pnpm test',
+  repositorioId: 'repo-a',
+  arquivos: ['src/x/**'],
+  dependeDe: [],
+  prioridade: 0,
+  ...mais,
+})
+
+const conteudo = {
+  objetivo: 'Ver o custo de cada cliente.',
+  entregas: ['Página Custos'],
+  foraDoEscopo: ['Enviar ao cliente'],
+  riscos: ['Execuções antigas sem custo'],
+  criterios: ['A página mostra um número por cliente'],
+  suposicoes: ['Mês fechado'],
+  estimativa: { etapas: 1, horas: 2, cota: 'media' as const },
+  triagem: { risco: 'baixo' as const },
+  reutilizacao: [],
+  decisoes: [{ pergunta: 'Real ou estimado?', resposta: 'Os dois' }],
+}
+
+const plano = (mais: Partial<PlanoProposto> = {}): PlanoProposto => ({
+  conteudo,
+  etapas: [etapa('dados')],
+  ...mais,
+})
+
+const ctx = { repositorioDaDemanda: 'repo-a', origem: 'planejador' as const }
+
+describe('validarPlano', () => {
+  test('plano completo e coerente não tem problemas', () => {
+    expect(validarPlano(plano(), ctx)).toEqual([])
+  })
+
+  test('o planejador precisa entregar o conteúdo completo; o dono pelo script, não', () => {
+    const solto = plano({ conteudo: { objetivo: 'x' } })
+    expect(validarPlano(solto, ctx).join(' ')).toMatch(/entregas/)
+    expect(validarPlano(solto, { ...ctx, origem: 'dono' })).toEqual([])
+  })
+
+  test('conteúdo que não é objeto é recusado até para o dono', () => {
+    expect(validarPlano(plano({ conteudo: 'x' }), { ...ctx, origem: 'dono' })).not.toEqual([])
+  })
+
+  test('etapas: vazia, chave repetida, sem instruções, dependência ausente e ciclo', () => {
+    expect(validarPlano(plano({ etapas: [] }), ctx)).toEqual([
+      'O plano precisa de pelo menos uma etapa.',
+    ])
+    expect(validarPlano(plano({ etapas: [etapa('a'), etapa('a')] }), ctx).join()).toMatch(
+      /repetida/,
+    )
+    expect(validarPlano(plano({ etapas: [etapa('a', { instrucoes: ' ' })] }), ctx).join()).toMatch(
+      /sem instruções/,
+    )
+    expect(validarPlano(plano({ etapas: [etapa('a', { verificacao: '' })] }), ctx).join()).toMatch(
+      /verificação/,
+    )
+    expect(validarPlano(plano({ etapas: [etapa('a', { dependeDe: ['b'] })] }), ctx).join()).toMatch(
+      /depende de "b"/,
+    )
+    expect(
+      validarPlano(
+        plano({ etapas: [etapa('a', { dependeDe: ['b'] }), etapa('b', { dependeDe: ['a'] })] }),
+        ctx,
+      ).join(),
+    ).toMatch(/ciclo/)
+  })
+
+  test('etapa em outro repositório ou em caminho protegido é recusada', () => {
+    expect(
+      validarPlano(plano({ etapas: [etapa('a', { repositorioId: 'repo-b' })] }), ctx).join(),
+    ).toMatch(/repositório da demanda/)
+    expect(
+      validarPlano(
+        plano({ etapas: [etapa('a', { arquivos: ['.claude/settings.json'] })] }),
+        ctx,
+      ).join(),
+    ).toMatch(/protegid/)
+    expect(validarPlano(plano({ etapas: [etapa('a', { arquivos: ['**'] })] }), ctx).join()).toMatch(
+      /protegid/,
+    )
+  })
+
+  test('etapa de implementação sem arquivos é recusada', () => {
+    expect(validarPlano(plano({ etapas: [etapa('a', { arquivos: [] })] }), ctx).join()).toMatch(
+      /arquivos/,
+    )
+  })
+})
+
+describe('hashDoPlano', () => {
+  test('cobre conteúdo e etapas, sem depender da ordem das chaves', () => {
+    const a = hashDoPlano(plano())
+    expect(hashDoPlano({ etapas: plano().etapas, conteudo: { ...conteudo } })).toBe(a)
+    expect(hashDoPlano(plano({ etapas: [etapa('dados', { instrucoes: 'Outra.' })] }))).not.toBe(a)
+    expect(a).toMatch(/^[0-9a-f]{64}$/)
+  })
+})
+
+describe('mudancaMaterial', () => {
+  test('mesma coisa não é mudança', () => {
+    expect(mudancaMaterial(plano(), plano())).toEqual([])
+  })
+
+  test('texto de instrução, verificação, prioridade e suposição acrescida não são materiais', () => {
+    const depois = plano({
+      conteudo: { ...conteudo, suposicoes: [...conteudo.suposicoes, 'Sem filtros'] },
+      etapas: [
+        etapa('dados', { instrucoes: 'Mais claro.', verificacao: 'pnpm test x', prioridade: 3 }),
+      ],
+    })
+    expect(mudancaMaterial(plano(), depois)).toEqual([])
+  })
+
+  test('estreitar os arquivos não é material; ampliar é', () => {
+    expect(
+      mudancaMaterial(plano(), plano({ etapas: [etapa('dados', { arquivos: ['src/x/a.ts'] })] })),
+    ).toEqual([])
+    expect(
+      mudancaMaterial(
+        plano(),
+        plano({ etapas: [etapa('dados', { arquivos: ['src/x/**', 'src/y/**'] })] }),
+      ).join(),
+    ).toMatch(/arquivos/)
+  })
+
+  test('objetivo, entregas, riscos, triagem, etapa nova e suposição removida são materiais', () => {
+    const casos: PlanoProposto[] = [
+      plano({ conteudo: { ...conteudo, objetivo: 'Outro.' } }),
+      plano({ conteudo: { ...conteudo, entregas: ['Página Custos', 'CSV'] } }),
+      plano({ conteudo: { ...conteudo, riscos: [] } }),
+      plano({ conteudo: { ...conteudo, triagem: { risco: 'medio' } } }),
+      plano({ conteudo: { ...conteudo, suposicoes: [] } }),
+      plano({ etapas: [etapa('dados'), etapa('tela', { dependeDe: ['dados'] })] }),
+      plano({ etapas: [etapa('dados', { tipo: 'leitura' })] }),
+    ]
+    for (const depois of casos) expect(mudancaMaterial(plano(), depois)).not.toEqual([])
+  })
+
+  test('descreve o que mudou em português', () => {
+    const r = mudancaMaterial(plano(), plano({ conteudo: { ...conteudo, objetivo: 'Outro.' } }))
+    expect(r).toEqual(['objetivo'])
+  })
+})
+
+describe('etapasDaAprovacao', () => {
+  const anterior = (id: string, d: DefinicaoDaEtapa, estado: EtapaAnterior['estado']) => ({
+    id,
+    definicao: d,
+    estado,
+  })
+
+  test('etapa idêntica da revisão anterior é reaproveitada (feita, em curso ou pendente)', () => {
+    const r = etapasDaAprovacao(
+      [etapa('dados'), etapa('tela'), etapa('fila')],
+      [
+        anterior('e1', etapa('dados'), 'mergeada'),
+        anterior('e2', etapa('tela'), 'executando'),
+        anterior('e3', etapa('fila'), 'pendente'),
+        anterior('e4', etapa('velha'), 'pendente'),
+      ],
+    )
+    expect(r).toEqual([
+      { chave: 'dados', reaproveita: 'e1' },
+      { chave: 'tela', reaproveita: 'e2' },
+      { chave: 'fila', reaproveita: 'e3' },
+    ])
+  })
+
+  test('definição diferente, bloqueada ou cancelada começa de novo', () => {
+    const r = etapasDaAprovacao(
+      [etapa('dados', { instrucoes: 'Diferente.' }), etapa('tela'), etapa('fila')],
+      [
+        anterior('e1', etapa('dados'), 'concluida'),
+        anterior('e2', etapa('tela'), 'bloqueada'),
+        anterior('e3', etapa('fila'), 'cancelada'),
+      ],
+    )
+    expect(r.map((x) => x.reaproveita)).toEqual([null, null, null])
+  })
+})
+
+describe('conteudoDoPlanoSchema', () => {
+  test('aceita o conteúdo completo e recusa a estimativa com cota inventada', () => {
+    expect(conteudoDoPlanoSchema.safeParse(conteudo).success).toBe(true)
+    expect(
+      conteudoDoPlanoSchema.safeParse({
+        ...conteudo,
+        estimativa: { ...conteudo.estimativa, cota: 'x' },
+      }).success,
+    ).toBe(false)
+  })
+})

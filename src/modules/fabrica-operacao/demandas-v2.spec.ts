@@ -42,6 +42,11 @@ const feitas = {
 }
 
 describe('proximoPasso', () => {
+  test('replanejando (revisão nova esperando o dono): nada, nem com tudo pronto', () => {
+    expect(proximoPasso(foto({ replanejando: true }))).toBeNull()
+    expect(proximoPasso(foto({ ...feitas, marco: 'desenvolvida', replanejando: true }))).toBeNull()
+  })
+
   test('encerrada ou sem plano aprovado: nada', () => {
     expect(proximoPasso(foto({ encerrada: true }))).toBeNull()
     expect(proximoPasso(foto({ revisao: null }))).toBeNull()

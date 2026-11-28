@@ -36,6 +36,8 @@ export interface FotoDaDemandaV2 {
   ultimaTrava: string | null
   /** Quantas travas este motor já emitiu nesta demanda (cada nova trava tem chave nova). */
   travasEmitidas: number
+  /** Há uma revisão nova do plano esperando validação, crítica ou o dono: a demanda espera. */
+  replanejando?: boolean
 }
 
 export type PassoDaDemanda =
@@ -94,7 +96,7 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
 }
 
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
-  if (f.encerrada || f.revisao === null) return null
+  if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
 
   const travar = (motivo: string): PassoDaDemanda => ({

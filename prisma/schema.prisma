@@ -1517,18 +1517,32 @@ model PlanoOperacional {
 }
 
 model RevisaoDoPlano {
-  id            String             @id @default(uuid())
-  planoId       String
-  numero        Int
-  conteudo      Json
+  id                   String             @id @default(uuid())
+  planoId              String
+  numero               Int
+  conteudo             Json
   /// SHA-256 do conteúdo canônico: a aprovação vale para este conteúdo exato.
-  hash          String
-  aprovadaPorId String?
-  aprovadaEm    DateTime?
-  criadaEm      DateTime           @default(now())
-  plano         PlanoOperacional   @relation(fields: [planoId], references: [id], onDelete: Cascade)
-  aprovadaPor   Usuario?           @relation("RevisaoAprovadaPor", fields: [aprovadaPorId], references: [id], onDelete: SetNull)
-  etapas        EtapaOperacional[]
+  hash                 String
+  /// `rascunho` → `invalida` | `validada` → `criticada` → `aprovada`; `substituida` quando outra a supera; `recusada` pelo dono.
+  estado               String             @default("aprovada")
+  /// Etapas propostas (definições); viram `EtapaOperacional` só na aprovação. Entram no hash.
+  etapasPropostas      Json?
+  /// Problemas da validação determinística, em português.
+  problemas            Json?
+  /// Veredito do crítico independente.
+  critica              Json?
+  /// Ajuste não material: herdou a aprovação desta revisão.
+  aprovacaoHerdadaDe   String?
+  /// "Vai sozinho" de baixo risco aprovado pela política, sem o dono.
+  aprovadaPelaPolitica Boolean            @default(false)
+  modeloPlanejador     String?
+  modeloCritico        String?
+  aprovadaPorId        String?
+  aprovadaEm           DateTime?
+  criadaEm             DateTime           @default(now())
+  plano                PlanoOperacional   @relation(fields: [planoId], references: [id], onDelete: Cascade)
+  aprovadaPor          Usuario?           @relation("RevisaoAprovadaPor", fields: [aprovadaPorId], references: [id], onDelete: SetNull)
+  etapas               EtapaOperacional[]
 
   @@unique([planoId, numero])
 }
