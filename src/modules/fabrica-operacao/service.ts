@@ -385,11 +385,24 @@ export async function aprovarRevisao(
   )
 }
 
-/** Há mensagem do dono na conversa de planejamento depois deste instante? */
-export async function pedidoDoDonoDepois(tx: Tx, demandaId: string, desde: Date): Promise<boolean> {
+/**
+ * O dono escreveu algo que o planejador não leu quando fez esta versão? Compara com a última mensagem do
+ * pacote do turno que a produziu (`ateSeq`), a mesma regra que chama o planejador de volta. Versão que não
+ * veio de um turno (script do dono) não tem conversa para conferir.
+ */
+export async function pedidoNaoLidoPelaVersao(
+  tx: Tx | typeof db,
+  demandaId: string,
+  revisaoId: string,
+): Promise<boolean> {
+  const turno = await tx.turnoDePlanejamento.findFirst({
+    where: { revisaoId, finalidade: 'planejar' },
+    select: { ateSeq: true },
+  })
+  if (turno === null) return false
   return (
     (await tx.mensagemDoPlanejamento.count({
-      where: { demandaId, autor: 'dono', criadaEm: { gt: desde } },
+      where: { demandaId, autor: 'dono', seq: { gt: turno.ateSeq ?? BigInt(0) } },
     })) > 0
   )
 }
@@ -442,7 +455,7 @@ export async function aprovarRevisaoNa(
   // na conversa, o dono pediu ajuste depois desta versão: ela não é mais o que ele quer (o script dispensa)
   if (
     e.semCritica !== true &&
-    (await pedidoDoDonoDepois(tx, alvo.plano.demandaId, revisao.criadaEm))
+    (await pedidoNaoLidoPelaVersao(tx, alvo.plano.demandaId, revisao.id))
   ) {
     throw new ErroDeDominio('Você pediu um ajuste depois desta versão; espere a próxima.')
   }

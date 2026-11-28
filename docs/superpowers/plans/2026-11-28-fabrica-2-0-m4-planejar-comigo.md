@@ -152,4 +152,6 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | Aviso "o plano mudou" aparecia sem versão para aprovar | corrigido: só aparece com a versão nova pronta para aprovar |
 | Quem só lê via botões | corrigido: só quem pode decidir vê responder e aprovar |
 | Opção podia responder pergunta já respondida (outra aba) | corrigido: opção só vale para a pergunta aberta |
+| (re-revisão) Tela e servidor com regras diferentes para "versão velha"; comparação pela hora da versão | corrigido: uma regra só (`pedidoNaoLidoPelaVersao`): mensagem do dono depois do que o turno que fez a versão leu (`ateSeq`); a mensagem do crítico diz que vai incluir o pedido |
+| (re-revisão) Celular só abria no plano no primeiro carregamento; turno longo contava como espera | corrigido: abre no plano quando chega a hora de aprovar; turno rodando não conta para o limite de 10 min |
 

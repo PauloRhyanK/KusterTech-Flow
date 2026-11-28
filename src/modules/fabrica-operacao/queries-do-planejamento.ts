@@ -1,6 +1,7 @@
 /** Leitura da conversa de planejamento para a tela "Planejar comigo". */
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { pedidoNaoLidoPelaVersao } from './service'
 import { montarTela, type MensagemLida, type RevisaoLida, type Tela } from './tela-do-planejamento'
 import type { EstadoDaRevisao } from './turnos'
 
@@ -103,6 +104,7 @@ export async function obterTelaDoPlanejamento(
     tela: montarTela({
       temTela: d.temTela,
       encerrada: d.encerrada !== null || d.entregueEm !== null,
+      pedidoNaoLido: ultima ? await pedidoNaoLidoPelaVersao(db, demandaId, ultima.id) : false,
       mensagens: mensagens as MensagemLida[],
       turnoEmCurso: (turno?.finalidade as 'planejar' | 'criticar' | undefined) ?? null,
       ultima: lerRevisao(ultima),

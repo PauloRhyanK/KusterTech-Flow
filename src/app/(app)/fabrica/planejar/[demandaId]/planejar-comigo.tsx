@@ -141,7 +141,7 @@ function Conversa({
                 type="submit"
                 name="opcao"
                 value={o.rotulo}
-                disabled={enviando || !podeAgir}
+                disabled={enviando || !podeAgir || tela.encerrada}
                 className="pc-opcao"
                 data-recomendada={o.recomendada || undefined}
               >
@@ -169,6 +169,7 @@ function Conversa({
       )}
       {tela.pensando && <Pensando parado={parado} atualizar={atualizar} />}
       {podeAgir &&
+        !tela.encerrada &&
         tela.passo !== 'aprovado' &&
         (tela.pensando || p || tela.aprovar || tela.ultimoAviso) && (
           <form action={responder} className="mt-3.5 flex gap-2">
@@ -427,17 +428,20 @@ export function PlanejarComigo({
     const t = setInterval(() => {
       // aba escondida não consome o servidor
       if (document.hidden) return
-      setTentativas((n) => n + 1)
+      // turno rodando é trabalho de verdade (pode passar de 10 min): só conta a espera sem turno
+      if (!tela.trabalhando) setTentativas((n) => n + 1)
       router.refresh()
     }, ATUALIZAR_A_CADA_MS)
     return () => clearInterval(t)
-  }, [tela.pensando, parado, router])
+  }, [tela.pensando, tela.trabalhando, parado, router])
   // cada mudança de estado recomeça a contagem
   const chave = `${tela.passo}:${tela.respondidas.length}:${tela.plano?.numero ?? ''}:${tela.pensando}`
   const [chaveVista, setChaveVista] = useState(chave)
   if (chave !== chaveVista) {
     setChaveVista(chave)
     setTentativas(0)
+    // chegou a hora de aprovar enquanto o dono esperava: no celular, mostra o plano
+    if (tela.passo === 'aprovar') setAba('plano')
   }
   const atualizar = () => {
     setTentativas(0)

@@ -20,7 +20,7 @@ import type { ResultadoDaExecucao } from './etapas'
 import { DURACAO_DA_RESERVA_MS } from './reserva'
 import {
   aprovarRevisaoNa,
-  pedidoDoDonoDepois,
+  pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
   type TarefaParaWorker,
 } from './service'
@@ -500,10 +500,11 @@ async function aplicarDoCritico(
       estado: critica.veredito === 'aprovado' ? 'criticada' : 'validada',
     },
   })
-  // pedido do dono no meio da crítica: a política não aprova; o planejador volta com a resposta dele
+  // pedido do dono que esta versão não leu: a política não aprova; o planejador volta com a resposta dele
+  const pedidoPendente = await pedidoNaoLidoPelaVersao(tx, revisao.plano.demandaId, revisao.id)
   const politica =
     critica.veredito === 'aprovado' &&
-    !(await pedidoDoDonoDepois(tx, revisao.plano.demandaId, revisao.criadaEm)) &&
+    !pedidoPendente &&
     aprovavelPelaPolitica({
       nivel: nivelDe(revisao.plano.demanda.nivel),
       temTela: revisao.plano.demanda.temTela,
@@ -525,9 +526,11 @@ async function aplicarDoCritico(
   }
   const texto = politica
     ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, risco baixo, crítica aprovada) e comecei.`
-    : critica.veredito === 'aprovado'
-      ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
-      : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
+    : pedidoPendente
+      ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
+      : critica.veredito === 'aprovado'
+        ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
+        : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
   await tx.mensagemDoPlanejamento.create({
     data: {
       demandaId: revisao.plano.demandaId,

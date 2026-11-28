@@ -200,6 +200,19 @@ describe('planejamento (M4b)', () => {
     ).rejects.toThrow(/ajuste/)
   })
 
+  test('mensagem do dono durante o turno do planejador: a versão produzida não a leu e não aprova', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Inclua por projeto.' }, depois(1))
+    await responder(t1!.execucaoId, saida(plano()), depois(2))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    // mesmo que alguém a marcasse criticada, ela não leu o pedido
+    await db.revisaoDoPlano.update({ where: { id: rev.id }, data: { estado: 'criticada' } })
+    await expect(
+      aprovarRevisao(admin, { revisaoId: rev.id, hash: rev.hash }, depois(3)),
+    ).rejects.toThrow(/ajuste/)
+    expect(await pegarTurno(w1, depois(4))).toMatchObject({ planejamento: { motivo: 'resposta' } })
+  })
+
   test('opção para uma pergunta já respondida é recusada', async () => {
     const t1 = await pegarTurno(w1, AGORA)
     await responder(t1!.execucaoId, saida(pergunta))

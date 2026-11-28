@@ -45,6 +45,8 @@ export interface EntradaDaTela {
   temTela: boolean
   /** Demanda entregue ou encerrada: só leitura, nada a esperar. */
   encerrada?: boolean
+  /** O dono escreveu algo que a última versão não leu (mesma regra do servidor). */
+  pedidoNaoLido?: boolean
   mensagens: MensagemLida[]
   turnoEmCurso: 'planejar' | 'criticar' | null
   /** A última revisão (de qualquer estado) e a última aprovada, se forem diferentes. */
@@ -71,6 +73,9 @@ export interface PlanoNaTela {
 
 export interface Tela {
   passo: PassoDaTrilha | 'aprovado'
+  encerrada: boolean
+  /** Há um turno do planejador ou do crítico rodando agora. */
+  trabalhando: boolean
   respondidas: { pergunta: string; resposta: string }[]
   pergunta: (MensagemLida & { pergunta: NonNullable<MensagemLida['pergunta']> }) | null
   ultimoAviso: string | null
@@ -157,8 +162,8 @@ export function montarTela(e: EntradaDaTela): Tela {
           problemas: [],
         }
       : null
-  // o dono pediu ajuste depois desta versão: ela não é mais o que ele quer aprovar
-  const donoEsperando = ultimaMensagem?.autor === 'dono'
+  // o dono pediu ajuste que esta versão não leu: ela não é mais o que ele quer aprovar
+  const donoEsperando = ultimaMensagem?.autor === 'dono' || e.pedidoNaoLido === true
   const aprovar =
     ultima?.estado === 'criticada' && e.turnoEmCurso === null && !donoEsperando && !e.encerrada
       ? { revisaoId: ultima.id, hash: ultima.hash, numero: ultima.numero }
@@ -190,6 +195,8 @@ export function montarTela(e: EntradaDaTela): Tela {
       (pergunta === null && aprovar === null && ultimoAviso === null && passo !== 'aprovado'))
   return {
     passo,
+    encerrada: e.encerrada === true,
+    trabalhando: e.turnoEmCurso !== null,
     respondidas,
     pergunta,
     ultimoAviso,

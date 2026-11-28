@@ -132,6 +132,18 @@ describe('montarTela', () => {
     expect(t).toMatchObject({ aprovar: null, pensando: true })
   })
 
+  test('pedido do dono que a versão não leu (mesmo com a mensagem do crítico por último)', () => {
+    const r = revisao({ estado: 'criticada', critica: { veredito: 'aprovado', achados: [] } })
+    const t = montarTela(
+      entrada({
+        ultima: r,
+        pedidoNaoLido: true,
+        mensagens: [{ autor: 'fabrica', tipo: 'plano', texto: 'ok', opcao: null, pergunta: null }],
+      }),
+    )
+    expect(t).toMatchObject({ aprovar: null, pensando: true })
+  })
+
   test('demanda encerrada: nada para aprovar nem esperar', () => {
     const r = revisao({ estado: 'criticada', critica: { veredito: 'aprovado', achados: [] } })
     expect(montarTela(entrada({ ultima: r, encerrada: true }))).toMatchObject({
