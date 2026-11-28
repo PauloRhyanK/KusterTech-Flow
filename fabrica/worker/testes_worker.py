@@ -246,6 +246,26 @@ class WorkerTest(unittest.TestCase):
         self.worker(f).ciclo()
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "saida_invalida")
 
+    def test_desenho_devolve_o_html_e_nunca_entrega(self):
+        f, gh = FlowFalso([tarefa(tipoDaEtapa="desenho", instrucoes="DESENHA a tela de custos")]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "desenho")
+        self.assertIn("<h1>Custos</h1>", r["html"])
+        self.assertEqual(gh.abertos, [])
+        self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
+
+    def test_desenho_sem_arquivo_e_sem_pr(self):
+        f = FlowFalso([tarefa(tipoDaEtapa="desenho", instrucoes="nada")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+
+    def test_ajuste_do_desenho_vai_no_pedido(self):
+        p = worker.montar_pedido(tarefa(tipoDaEtapa="desenho", instrucoes="Desenhe.", correcao="Botão maior"))
+        self.assertIn("Ajuste pedido pelo dono", p)
+        self.assertIn("Botão maior", p)
+        self.assertIn(worker.ARQUIVO_DO_DESENHO, p)
+
     def test_correcao_vai_no_pedido(self):
         p = worker.montar_pedido(tarefa(instrucoes="Faça o rodapé.", correcao="CI vermelho; revisão: falta teste"))
         self.assertIn("CI vermelho; revisão: falta teste", p)

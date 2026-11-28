@@ -84,6 +84,8 @@
 
 ### M4f — Etapa "desenho da tela" com aprovação do dono
 
+> **Decisão técnica (29/11):** em vez de PR com o HTML e de um cartão novo no Decidir, o desenho reaproveita o caminho que o Flow já tem: o agente escreve `_FABRICA_DESENHO.html`, o worker o entrega como arquivo DESENHO da demanda (sem commit), a sincronização manda `desenho_pronto`, e o dono aprova ou pede ajuste na página de desenho da demanda que já existe (com o mesmo limite de 3 recusas). A decisão volta para a etapa: aprovado libera o código; ajuste volta ao agente com o texto do dono.
+
 **Files:** `gates-da-etapa.ts`, `service.ts`, `fabrica/worker/prompts/desenhar.md`, Decidir (cartão "Aprovar desenho"), testes.
 
 - [ ] Etapa `tipo: 'desenho'`: o agente gera um HTML de desenho em `docs/superpowers/specs/` (único caminho permitido) e abre PR; gates de verificação/revisão normais.

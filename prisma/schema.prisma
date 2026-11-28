@@ -1565,6 +1565,8 @@ model EtapaOperacional {
   verificacao        String                @default("")
   /// Motivos do último gate que pediu correção; vão ao executor na próxima execução.
   pedidoDeCorrecao   String?
+  /// Etapa de desenho: o arquivo (DESENHO) da demanda com o HTML entregue pela última execução.
+  arquivoId          String?
   /// Head do PR na última avaliação dos gates.
   headSha            String?
   repositorioId      String

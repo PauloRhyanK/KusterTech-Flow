@@ -3,6 +3,7 @@ import {
   LIMITES_PADRAO,
   admitir,
   aplicarDecisaoDeGate,
+  aplicarDecisaoDoDesenho,
   aplicarResultado,
   colidem,
   confirmarMerge,
@@ -320,5 +321,67 @@ describe('entradas malformadas (revisão independente)', () => {
         etapa('y', { dependeDe: ['x'] }),
       ]),
     ).toEqual([])
+  })
+})
+
+describe('etapa de desenho', () => {
+  const desenho = (mais: Partial<Etapa> = {}): Etapa => ({
+    id: 'd1',
+    tipo: 'desenho',
+    repo: 'o/r',
+    arquivos: [],
+    dependeDe: [],
+    prioridade: 0,
+    criadaEm: '2026-11-29T10:00:00Z',
+    estado: 'executando',
+    falhasTecnicas: 0,
+    correcoes: 0,
+    prUrl: null,
+    motivo: null,
+    ...mais,
+  })
+
+  test('desenho entregue espera o dono; PR ou nada entregue não valem', () => {
+    expect(aplicarResultado(desenho(), { tipo: 'desenho', arquivoId: 'a1' }).estado).toBe(
+      'aguardando_dono',
+    )
+    expect(
+      aplicarResultado(desenho(), { tipo: 'pr_aberto', prUrl: 'https://github.com/o/r/pull/1' }),
+    ).toMatchObject({ estado: 'bloqueada' })
+    expect(aplicarResultado(desenho(), { tipo: 'sem_pr' })).toMatchObject({
+      estado: 'pendente',
+      motivo: 'o desenho não foi escrito',
+    })
+  })
+
+  test('desenho numa etapa de código é recusado', () => {
+    expect(
+      aplicarResultado(desenho({ tipo: 'implementacao' }), { tipo: 'desenho', arquivoId: 'a1' }),
+    ).toMatchObject({ estado: 'bloqueada' })
+  })
+
+  test('aprovado conclui; ajuste volta com o pedido; na 3ª recusa trava', () => {
+    const esperando = desenho({ estado: 'aguardando_dono' })
+    expect(aplicarDecisaoDoDesenho(esperando, { tipo: 'aprovado' }).estado).toBe('concluida')
+    expect(
+      aplicarDecisaoDoDesenho(esperando, { tipo: 'ajuste', texto: 'Botão maior' }),
+    ).toMatchObject({ estado: 'pendente', correcoes: 1, motivo: 'ajuste pedido: Botão maior' })
+    expect(
+      aplicarDecisaoDoDesenho(desenho({ estado: 'aguardando_dono', correcoes: 2 }), {
+        tipo: 'ajuste',
+        texto: 'x',
+      }),
+    ).toMatchObject({ estado: 'bloqueada', correcoes: 3 })
+    // fora da espera do dono, nada muda
+    expect(aplicarDecisaoDoDesenho(desenho(), { tipo: 'aprovado' }).estado).toBe('executando')
+  })
+
+  test('etapa de código que depende do desenho só fica elegível depois da aprovação', () => {
+    const codigo: Etapa = {
+      ...desenho({ id: 'c1', tipo: 'implementacao', estado: 'pendente' }),
+      dependeDe: ['d1'],
+    }
+    expect(etapasElegiveis([desenho({ estado: 'aguardando_dono' }), codigo])).toEqual([])
+    expect(etapasElegiveis([desenho({ estado: 'concluida' }), codigo])).toEqual(['c1'])
   })
 })

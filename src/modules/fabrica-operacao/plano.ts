@@ -73,7 +73,7 @@ export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>
 export const etapaDoPlanoSchema = z
   .object({
     chave: z.string().max(80),
-    tipo: z.enum(['implementacao', 'leitura']),
+    tipo: z.enum(['implementacao', 'leitura', 'desenho']),
     papel: z.string().max(40),
     instrucoes: z.string().max(8000),
     verificacao: z.string().max(500),
@@ -86,12 +86,14 @@ export const etapaDoPlanoSchema = z
 
 export const etapasDoPlanoSchema = z.array(etapaDoPlanoSchema).max(50)
 
-const TIPOS: readonly TipoDaEtapa[] = ['implementacao', 'leitura']
+const TIPOS: readonly TipoDaEtapa[] = ['implementacao', 'leitura', 'desenho']
 
 export interface ContextoDaValidacao {
   repositorioDaDemanda: string
   /** O planejador entrega o conteúdo completo; o dono, pelo script, pode registrar só o essencial. */
   origem: 'planejador' | 'dono'
+  /** A demanda tem tela: o plano desenha antes do código (D74). */
+  temTela?: boolean
 }
 
 /** Problemas do plano, em português; vazio = válido. */
@@ -117,6 +119,12 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
     chaves.add(e.chave)
     if (!TIPOS.includes(e.tipo)) problemas.push(`Tipo de etapa inválido: "${e.tipo}".`)
     if (e.papel.trim() === '') problemas.push(`Etapa "${e.chave}" sem papel.`)
+    if (e.tipo === 'desenho' && e.instrucoes.trim() === '') {
+      problemas.push(`Etapa "${e.chave}" sem instruções do desenho.`)
+    }
+    if (e.tipo === 'desenho' && e.arquivos.length > 0) {
+      problemas.push(`Etapa "${e.chave}": desenho não mexe em arquivos do repositório.`)
+    }
     if (e.tipo === 'implementacao') {
       if (e.instrucoes.trim() === '') problemas.push(`Etapa "${e.chave}" sem instruções.`)
       if (e.verificacao.trim() === '') {
@@ -148,7 +156,29 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
   }
   const ciclo = acharCiclo(p.etapas)
   if (ciclo !== null) problemas.push(`O plano tem um ciclo de dependências: ${ciclo}.`)
+  if (ctx.temTela && ciclo === null) problemas.push(...desenhoAntesDoCodigo(p.etapas))
   return problemas
+}
+
+/** Com tela: há uma etapa de desenho, e toda etapa de código depende (direto ou não) de um desenho. */
+function desenhoAntesDoCodigo(etapas: DefinicaoDaEtapa[]): string[] {
+  const porChave = new Map(etapas.map((e) => [e.chave, e]))
+  if (!etapas.some((e) => e.tipo === 'desenho')) {
+    return ['A demanda tem tela: o plano precisa de uma etapa de desenho antes do código.']
+  }
+  const chegaAoDesenho = (chave: string, vistos = new Set<string>()): boolean => {
+    if (vistos.has(chave)) return false
+    vistos.add(chave)
+    const e = porChave.get(chave)
+    if (!e) return false
+    return e.dependeDe.some((d) => porChave.get(d)?.tipo === 'desenho' || chegaAoDesenho(d, vistos))
+  }
+  return etapas
+    .filter((e) => e.tipo === 'implementacao' && !chegaAoDesenho(e.chave))
+    .map(
+      (e) =>
+        `Etapa "${e.chave}" de código não depende do desenho (a tela é aprovada antes do código).`,
+    )
 }
 
 /**

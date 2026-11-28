@@ -13,6 +13,7 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
+import { decidirDesenhoDaEtapa } from './service'
 import { REVISOES_PENDENTES } from './plano'
 import type { EstadoDaEtapa } from './etapas'
 
@@ -24,6 +25,7 @@ async function fotografar(demandaId: string): Promise<{
   parteId: string
   repositorioId: string
   aprovadaPorId: string | null
+  revisaoId: string | null
   aprendizado: {
     projetoId: string
     titulo: string
@@ -43,6 +45,8 @@ async function fotografar(demandaId: string): Promise<{
       criadaPorId: true,
       titulo: true,
       projetoId: true,
+      versaoDoDesenho: true,
+      desenhoAprovado: true,
       partes: {
         orderBy: { ordem: 'asc' },
         take: 1,
@@ -80,9 +84,12 @@ async function fotografar(demandaId: string): Promise<{
               etapas: {
                 select: {
                   chave: true,
+                  tipo: true,
                   estado: true,
                   prUrl: true,
                   motivo: true,
+                  arquivoId: true,
+                  criadaEm: true,
                   _count: { select: { execucoes: true } },
                 },
               },
@@ -124,6 +131,22 @@ async function fotografar(demandaId: string): Promise<{
     select: { idExterno: true },
   })
   const conteudo = (revisao?.conteudo ?? {}) as Record<string, unknown>
+  // desenho: a primeira etapa de desenho do plano, se o arquivo dela já foi para a demanda, e o último ajuste
+  const etapaDeDesenho =
+    [...(revisao?.etapas ?? [])]
+      .filter((e) => e.tipo === 'desenho')
+      .sort((a, b) => a.criadaEm.getTime() - b.criadaEm.getTime())[0] ?? null
+  const enviado =
+    etapaDeDesenho?.arquivoId != null &&
+    (await db.eventoDaDemanda.count({
+      where: { demandaId, idExterno: `v2:${demandaId}:desenho:${etapaDeDesenho.arquivoId}` },
+    })) > 0
+  const ajuste = await db.eventoDaDemanda.findFirst({
+    where: { demandaId, tipo: 'ajuste_pedido' },
+    orderBy: { seq: 'desc' },
+    select: { dados: true },
+  })
+  const dadosDoAjuste = ajuste?.dados as { versao?: unknown; texto?: unknown } | undefined
   const entregas = Array.isArray(conteudo.entregas)
     ? conteudo.entregas.filter((x): x is string => typeof x === 'string')
     : []
@@ -144,6 +167,7 @@ async function fotografar(demandaId: string): Promise<{
     },
     parteId: parte.id,
     repositorioId: parte.repositorioId,
+    revisaoId: revisao?.id ?? null,
     // plano aprovado pela política não tem quem aprovou: quem abriu a demanda responde pela publicação
     aprovadaPorId: revisao?.aprovadaPorId ?? d.criadaPorId ?? null,
     foto: {
@@ -180,6 +204,19 @@ async function fotografar(demandaId: string): Promise<{
       travasEmitidas,
       replanejando: (d.planoOperacional?._count.revisoes ?? 0) > 0,
       semResponsavel: (revisao?.aprovadaPorId ?? d.criadaPorId ?? null) === null,
+      desenho: etapaDeDesenho
+        ? {
+            estado: etapaDeDesenho.estado as EstadoDaEtapa,
+            arquivoId: etapaDeDesenho.arquivoId,
+            enviado,
+          }
+        : null,
+      versaoDoDesenho: d.versaoDoDesenho,
+      desenhoAprovado: d.desenhoAprovado,
+      ultimoAjuste:
+        typeof dadosDoAjuste?.versao === 'number' && typeof dadosDoAjuste.texto === 'string'
+          ? { versao: dadosDoAjuste.versao, texto: dadosDoAjuste.texto }
+          : null,
     },
   }
 }
@@ -190,6 +227,10 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
   if (!lido) return false
   const passo = proximoPasso(lido.foto)
   if (passo === null) return false
+  if (passo.tipo === 'desenho') {
+    // a decisão do dono sobre o desenho chega à etapa: aprovado libera o código; ajuste volta ao agente
+    return lido.revisaoId !== null && (await decidirDesenhoDaEtapa(lido.revisaoId, passo.decisao))
+  }
   if (passo.tipo === 'publicar') {
     if (lido.aprovadaPorId === null) return false
     const config = await db.configuracaoDePublicacao.findUnique({

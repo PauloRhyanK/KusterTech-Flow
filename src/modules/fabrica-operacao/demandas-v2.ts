@@ -47,9 +47,26 @@ export interface FotoDaDemandaV2 {
   replanejando?: boolean
   /** Ninguém para assinar o pedido de publicação (aprovado pela política e demanda sem autor). */
   semResponsavel?: boolean
+  /** A etapa de desenho do plano (a primeira), quando há. */
+  desenho?: {
+    estado: EstadoDaEtapa
+    /** O arquivo DESENHO da última entrega. */
+    arquivoId: string | null
+    /** O `desenho_pronto` deste arquivo já foi para a demanda. */
+    enviado: boolean
+  } | null
+  /** Contadores do desenho na demanda (a máquina de estados do Flow). */
+  versaoDoDesenho?: number
+  desenhoAprovado?: number | null
+  /** O último ajuste pedido pelo dono: a versão a que se refere e o texto. */
+  ultimoAjuste?: { versao: number; texto: string } | null
 }
 
+export type DecisaoDoDesenho = { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string }
+
 export type PassoDaDemanda =
+  /** O dono decidiu sobre o desenho na página da demanda: leva a decisão à etapa de desenho. */
+  | { tipo: 'desenho'; decisao: DecisaoDoDesenho }
   | {
       tipo: 'evento'
       chave: string
@@ -93,8 +110,11 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada)
     return `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
-  if (f.marco === 'desenho' || f.marco === 'testada') {
-    return 'O motor novo ainda não faz desenho nem teste no navegador; esta demanda precisa do dono.'
+  if (f.marco === 'desenho' && !f.desenho) {
+    return 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
+  }
+  if (f.marco === 'testada') {
+    return 'O motor novo ainda não faz o teste no navegador; esta demanda precisa do dono.'
   }
   if (
     f.semResponsavel === true &&
@@ -132,9 +152,36 @@ function passoDoPlano(
   }
 }
 
+/**
+ * O desenho entre a etapa e a demanda: o arquivo entregue vira `desenho_pronto`; a aprovação (o Flow
+ * avança a demanda para depois do desenho) ou o ajuste pedido pelo dono voltam para a etapa.
+ */
+function passoDoDesenho(f: FotoDaDemandaV2): PassoDaDemanda | null {
+  const d = f.desenho
+  if (!d || d.estado !== 'aguardando_dono' || d.arquivoId === null) return null
+  if (!d.enviado) {
+    if (f.marco !== 'desenho' || f.espera !== null) return null // a demanda ainda não chegou no desenho
+    return {
+      tipo: 'evento',
+      chave: `desenho:${d.arquivoId}`,
+      evento: { tipo: 'desenho_pronto', dados: { arquivoId: d.arquivoId } },
+    }
+  }
+  const versao = f.versaoDoDesenho ?? 0
+  if (versao > 0 && f.desenhoAprovado === versao)
+    return { tipo: 'desenho', decisao: { tipo: 'aprovado' } }
+  // ajuste desta versão: a demanda voltou a esperar a Fábrica (ou o planejamento, na 3ª recusa)
+  if (f.ultimoAjuste && f.ultimoAjuste.versao === versao && f.espera !== 'aprovar_desenho') {
+    return { tipo: 'desenho', decisao: { tipo: 'ajuste', texto: f.ultimoAjuste.texto } }
+  }
+  return null
+}
+
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
+  const doDesenho = passoDoDesenho(f)
+  if (doDesenho !== null) return doDesenho
 
   const travar = (motivo: string): PassoDaDemanda => ({
     tipo: 'evento',
