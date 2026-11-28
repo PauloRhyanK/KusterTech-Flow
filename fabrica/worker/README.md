@@ -71,6 +71,15 @@ Para desfazer: `systemctl --user disable --now fabrica-worker`, revogar o token 
 Limite conhecido: o `matar` derruba todos os processos do `fabrica`, inclusive um login manual do Claude feito
 ao mesmo tempo. Um worker por usuário de agente.
 
+## Turnos de planejamento (M4)
+
+O worker declara `X-Fabrica-Capacidades: planejamento` ao pedir tarefa; só então o Flow manda turnos do
+planejador (`planejar`, modelo `planejador`, Opus por padrão) e do crítico (`criticar`, modelo `critico`,
+Sonnet). Os dois rodam só para leitura na branch padrão do repositório da demanda, com o pacote da conversa em
+`_FABRICA_PLANEJAMENTO.json`, e respondem com JSON entre `FABRICA_RESPOSTA_INICIO` e `FABRICA_RESPOSTA_FIM`
+(prompts em `prompts/`). Nada é entregue no GitHub. Para desligar só o planejamento, volte o worker para uma
+versão sem a capacidade.
+
 ## Exercícios do critério de saída do M2
 
 Num repositório de teste (nunca no Flow nem em cliente), com uma demanda `v2` e um plano registrado por

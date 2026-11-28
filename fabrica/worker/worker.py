@@ -20,6 +20,7 @@ import caixa as caixa_  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
+import planejamento  # noqa: E402
 import github as github_  # noqa: E402
 import workspace as workspace_  # noqa: E402
 
@@ -145,6 +146,11 @@ class Worker:
         url = self.config.url_do_repo.format(repo=repo)
         cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
         finalidade = tarefa.get("finalidade", "executar")
+        if finalidade in planejamento.PAPEL:
+            return planejamento.turno(
+                tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
+                self.config.claude, self.config.modelo(planejamento.PAPEL[finalidade]), cancelar,
+            )
         if finalidade == "verificar":
             return gates_do_pr.verificar(tarefa, self.workspace, url, base, cabecalho, self.verificador)
         if finalidade == "revisar":

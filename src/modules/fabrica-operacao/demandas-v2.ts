@@ -38,6 +38,8 @@ export interface FotoDaDemandaV2 {
   travasEmitidas: number
   /** Há uma revisão nova do plano esperando validação, crítica ou o dono: a demanda espera. */
   replanejando?: boolean
+  /** Ninguém para assinar o pedido de publicação (aprovado pela política e demanda sem autor). */
+  semResponsavel?: boolean
 }
 
 export type PassoDaDemanda =
@@ -80,6 +82,14 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
     return `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
   if (f.marco === 'desenho' || f.marco === 'testada') {
     return 'O motor novo ainda não faz desenho nem teste no navegador; esta demanda precisa do dono.'
+  }
+  if (
+    f.semResponsavel === true &&
+    f.marco === 'entregue' &&
+    f.parte.chegaAoAr === 'PUBLICACAO' &&
+    f.parte.pedidoId === null
+  ) {
+    return 'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.'
   }
   if (f.parte.estado === 'DESCARTADA' || f.parte.estado === 'NAO_CHEGOU') {
     return `A parte de entrega está "${f.parte.estado.toLowerCase()}"; o motor novo não a retoma sozinho.`

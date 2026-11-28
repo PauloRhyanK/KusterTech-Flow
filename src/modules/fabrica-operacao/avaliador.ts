@@ -24,6 +24,7 @@ type Linha = Prisma.EtapaOperacionalGetPayload<{
   include: {
     repositorio: { select: { githubId: true; instalacaoId: true; nomeCompleto: true } }
     evidencias: { select: { tipo: true; sha: true; dados: true } }
+    revisao: { select: { aprovadaPelaPolitica: true } }
   }
 }>
 
@@ -62,6 +63,7 @@ async function aplicar(
       include: {
         repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
         evidencias: { select: { tipo: true, sha: true, dados: true } },
+        revisao: { select: { aprovadaPelaPolitica: true } },
       },
     })
     if (l.estado !== 'aguardando_gates' || l.headSha !== head) return false
@@ -140,6 +142,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     verificacao: doHead('verificacao') as { codigo: number } | null,
     revisao: doHead('revisao') as { resultado: string } | null,
     arquivos: pr.arquivos,
+    aprovadaPelaPolitica: l.revisao.aprovadaPelaPolitica,
   })
   if (r.decisao === 'aguardar') return false
   if (r.decisao === 'corrigir' || r.decisao === 'humano') {
@@ -178,6 +181,7 @@ export async function avaliarEtapasEmGates(
     include: {
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
       evidencias: { select: { tipo: true, sha: true, dados: true } },
+      revisao: { select: { aprovadaPelaPolitica: true } },
     },
   })
   let mergeadas = 0

@@ -1,0 +1,64 @@
+/**
+ * O que o planejador e o crítico podem devolver (JSON lido da saída do agente pelo worker). Texto livre nunca
+ * vira estado: o que não passar aqui é saída inválida.
+ */
+import { z } from 'zod'
+
+const CONTROLE = /[\u0000-\u0008\u000B-\u001F\u007F]/
+const texto = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .refine((v) => !CONTROLE.test(v), 'caractere de controle')
+
+export const opcaoSchema = z.object({
+  rotulo: texto(1, 120),
+  consequencia: texto(0, 400).default(''),
+  recomendada: z.boolean().default(false),
+})
+
+export const perguntaSchema = z
+  .object({
+    tipo: z.literal('pergunta'),
+    texto: texto(1, 1000),
+    contexto: texto(0, 2000).default(''),
+    opcoes: z.array(opcaoSchema).min(2).max(3),
+  })
+  .refine((p) => p.opcoes.filter((o) => o.recomendada).length === 1, {
+    message: 'exatamente uma opção recomendada',
+  })
+  .transform((p) => ({
+    ...p,
+    // a recomendada sempre primeiro, como no desenho
+    opcoes: [...p.opcoes].sort((a, b) => Number(b.recomendada) - Number(a.recomendada)),
+  }))
+
+export const propostaDePlanoSchema = z.object({
+  tipo: z.literal('plano'),
+  /** Uma ou duas frases ao dono sobre o que mudou nesta versão. */
+  resumo: texto(0, 600).default(''),
+  conteudo: z.unknown(),
+  etapas: z.unknown(),
+})
+
+export const respostaDoPlanejadorSchema = z.union([perguntaSchema, propostaDePlanoSchema])
+
+export const respostaDoCriticoSchema = z.object({
+  veredito: z.enum(['aprovado', 'ajustar']),
+  achados: z
+    .array(z.object({ gravidade: z.enum(['alta', 'media', 'baixa']), texto: texto(1, 600) }))
+    .max(20)
+    .default([]),
+  resumo: texto(0, 600).default(''),
+})
+
+export type Pergunta = z.infer<typeof perguntaSchema>
+export type RespostaDoPlanejador = z.infer<typeof respostaDoPlanejadorSchema>
+export type RespostaDoCritico = z.infer<typeof respostaDoCriticoSchema>
+
+/** Resposta do dono na conversa: texto livre e/ou uma das opções da última pergunta. */
+export const respostaDoDonoSchema = z
+  .object({ texto: texto(0, 4000).default(''), opcao: texto(1, 120).nullable().default(null) })
+  .refine((r) => r.texto !== '' || r.opcao !== null, { message: 'resposta vazia' })

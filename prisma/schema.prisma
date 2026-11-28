@@ -1111,58 +1111,60 @@ model EtapaDoModelo {
 }
 
 model Demanda {
-  id                 String                @id @default(uuid())
-  projetoId          String
-  repositorioId      String
-  titulo             String
-  descricao          String?
-  tipo               TipoDeDemanda?
-  destino            DestinoDaDemanda?
-  nivel              NivelDeAcompanhamento
-  planejamentoPesado Boolean               @default(false)
+  id                      String                   @id @default(uuid())
+  projetoId               String
+  repositorioId           String
+  titulo                  String
+  descricao               String?
+  tipo                    TipoDeDemanda?
+  destino                 DestinoDaDemanda?
+  nivel                   NivelDeAcompanhamento
+  planejamentoPesado      Boolean                  @default(false)
   /// Motor responsável pela demanda: `legado` (kit + Warren) ou `v2` (Fábrica 2.0). Nunca os dois.
-  motor              String                @default("legado")
-  temTela            Boolean
-  origem             OrigemDaDemanda
-  fonteId            String?
-  chaveDaFonte       String?
-  criadaPorId        String?
-  modeloId           String?
-  etapas             Json
-  etapaAtual         String
-  concluidas         String[]
-  espera             String?
-  esperaMotivo       String?
-  esperaDesde        DateTime?
-  antesDaTrava       Json?
-  triagem            Json?
-  recusasDoDesenho   Int                   @default(0)
-  falhasDoTeste      Int                   @default(0)
-  versaoDoDesenho    Int                   @default(0)
-  desenhoAprovado    Int?
-  planoCaminho       String?
-  planoPrUrl         String?
-  artefatoUrl        String?
-  prs                String[]
-  encerrada          String?
-  entregueEm         DateTime?
-  naoChegouDesde     DateTime?
-  noArEm             DateTime?
-  criadaEm           DateTime              @default(now())
-  atualizadaEm       DateTime              @updatedAt
-  projeto            Projeto               @relation(fields: [projetoId], references: [id], onDelete: Restrict)
-  repositorio        RepositorioGitHub     @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
-  fonte              FonteDeDemandas?      @relation(fields: [fonteId], references: [id], onDelete: SetNull)
-  criadaPor          Usuario?              @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
-  eventos            EventoDaDemanda[]
-  arquivos           ArquivoDaDemanda[]
-  pedidos            PedidoDePublicacao[]
-  conversas          Conversa[]
-  partes             ParteDaDemanda[]
-  consertos          PedidoDeConserto[]
-  erros              ErroDoGlitchTip[]     @relation("ErroDaDemanda")
-  relatos            Relato[]
-  planoOperacional   PlanoOperacional?
+  motor                   String                   @default("legado")
+  temTela                 Boolean
+  origem                  OrigemDaDemanda
+  fonteId                 String?
+  chaveDaFonte            String?
+  criadaPorId             String?
+  modeloId                String?
+  etapas                  Json
+  etapaAtual              String
+  concluidas              String[]
+  espera                  String?
+  esperaMotivo            String?
+  esperaDesde             DateTime?
+  antesDaTrava            Json?
+  triagem                 Json?
+  recusasDoDesenho        Int                      @default(0)
+  falhasDoTeste           Int                      @default(0)
+  versaoDoDesenho         Int                      @default(0)
+  desenhoAprovado         Int?
+  planoCaminho            String?
+  planoPrUrl              String?
+  artefatoUrl             String?
+  prs                     String[]
+  encerrada               String?
+  entregueEm              DateTime?
+  naoChegouDesde          DateTime?
+  noArEm                  DateTime?
+  criadaEm                DateTime                 @default(now())
+  atualizadaEm            DateTime                 @updatedAt
+  projeto                 Projeto                  @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  repositorio             RepositorioGitHub        @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
+  fonte                   FonteDeDemandas?         @relation(fields: [fonteId], references: [id], onDelete: SetNull)
+  criadaPor               Usuario?                 @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
+  eventos                 EventoDaDemanda[]
+  arquivos                ArquivoDaDemanda[]
+  pedidos                 PedidoDePublicacao[]
+  conversas               Conversa[]
+  partes                  ParteDaDemanda[]
+  consertos               PedidoDeConserto[]
+  erros                   ErroDoGlitchTip[]        @relation("ErroDaDemanda")
+  relatos                 Relato[]
+  planoOperacional        PlanoOperacional?
+  mensagensDoPlanejamento MensagemDoPlanejamento[]
+  turnosDePlanejamento    TurnoDePlanejamento[]
 
   @@unique([fonteId, chaveDaFonte])
   @@index([encerrada, espera])
@@ -1620,6 +1622,56 @@ model WorkerDaFabrica {
   revogadoEm    DateTime?
   criadoPor     Usuario               @relation("WorkerCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
   execucoes     ExecucaoOperacional[]
+  turnos        TurnoDePlanejamento[]
+}
+
+/// Conversa de planejamento da Fábrica 2.0 ("Planejar comigo"): dono e Fábrica, uma mensagem por vez.
+model MensagemDoPlanejamento {
+  seq       BigInt   @id @default(autoincrement())
+  id        String   @unique @default(uuid())
+  demandaId String
+  /// `dono` ou `fabrica`.
+  autor     String
+  /// `resposta` (dono), `pergunta`, `plano` ou `aviso` (Fábrica).
+  tipo      String
+  texto     String
+  /// Pergunta da Fábrica: { contexto, opcoes: [{ rotulo, consequencia, recomendada }] }.
+  pergunta  Json?
+  /// Opção escolhida pelo dono (rótulo), quando respondeu por opção.
+  opcao     String?
+  /// Turno que produziu a mensagem da Fábrica.
+  turnoId   String?  @unique
+  usuarioId String?
+  criadaEm  DateTime @default(now())
+  demanda   Demanda  @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+
+  @@index([demandaId, seq])
+}
+
+/// Uma vez do planejador ou do crítico, rodada pelo worker da oficina com reserva (como as execuções).
+model TurnoDePlanejamento {
+  id              String           @id @default(uuid())
+  demandaId       String
+  /// `planejar` ou `criticar`.
+  finalidade      String
+  revisaoId       String?
+  motivo          String?
+  podePerguntar   Boolean          @default(false)
+  /// Última mensagem (seq) que foi no pacote: o que o dono escrever depois ainda não foi lido.
+  ateSeq          BigInt?
+  workerId        String?
+  modelo          String?
+  reservaExpiraEm DateTime?
+  resultado       Json?
+  falhou          Boolean          @default(false)
+  tentarDepoisDe  DateTime?
+  iniciadoEm      DateTime         @default(now())
+  encerradoEm     DateTime?
+  demanda         Demanda          @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+  worker          WorkerDaFabrica? @relation(fields: [workerId], references: [id], onDelete: SetNull)
+
+  @@index([encerradoEm, reservaExpiraEm])
+  @@index([demandaId, iniciadoEm])
 }
 
 /// Trilha idempotente da operação: o mesmo `idExterno` com o mesmo conteúdo é `repetido`.

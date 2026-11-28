@@ -1,0 +1,662 @@
+/**
+ * Conversa de planejamento da Fábrica 2.0 ("Planejar comigo") no Postgres do Flow: as mensagens do dono e
+ * da Fábrica, e os turnos do planejador e do crítico que o worker da oficina roda (com reserva, como as
+ * execuções). A decisão de quem fala é `turnos.ts`; o plano é gravado e aprovado pelas mesmas funções de
+ * `service.ts` (validação, versão exata, mudança material).
+ */
+import { Prisma } from '@prisma/client'
+import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { ErroDeDominio } from '@/lib/erros'
+import { jsonCanonico } from '@/modules/demandas/transicoes'
+import { proximaTentativa } from './agenda'
+import {
+  respostaDoCriticoSchema,
+  respostaDoDonoSchema,
+  respostaDoPlanejadorSchema,
+  type Pergunta,
+} from './contrato-do-planejamento'
+import type { ResultadoDaExecucao } from './etapas'
+import { DURACAO_DA_RESERVA_MS } from './reserva'
+import { aprovarRevisaoNa, proporRevisaoNa, type TarefaParaWorker } from './service'
+import {
+  MAX_PERGUNTAS,
+  aprovavelPelaPolitica,
+  proximoTurno,
+  type DecisaoDoTurno,
+  type EstadoDaRevisao,
+  type FotoDoPlanejamento,
+  type NivelDaDemanda,
+} from './turnos'
+
+type Tx = Prisma.TransactionClient
+
+const TRAVA_DO_PLANEJAMENTO = Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('fabrica-planejamento'))`
+/** Mensagens mandadas ao agente em cada turno (as mais recentes). */
+const MENSAGENS_NO_PACOTE = 40
+
+export interface PacoteDoTurno {
+  motivo: string | null
+  podePerguntar: boolean
+  perguntasRestantes: number
+  repositorioId: string
+  demanda: {
+    titulo: string
+    descricao: string | null
+    tipo: string | null
+    nivel: NivelDaDemanda
+    temTela: boolean
+  }
+  mensagens: {
+    autor: 'dono' | 'fabrica'
+    tipo: string
+    texto: string
+    opcoes: string[] | null
+    opcao: string | null
+  }[]
+  revisao: {
+    numero: number
+    estado: string
+    conteudo: unknown
+    etapas: unknown
+    problemas: unknown
+    critica: unknown
+  } | null
+}
+
+export type ResultadoDoTurno =
+  | { tipo: 'turno'; modelo: string; saida: unknown }
+  | Exclude<ResultadoDaExecucao, { tipo: 'pr_aberto' } | { tipo: 'sem_pr' }>
+
+const expiracao = (agora: Date) => new Date(agora.getTime() + DURACAO_DA_RESERVA_MS)
+const nivelDe = (n: string) => n.toLowerCase() as NivelDaDemanda
+
+// ---------------------------------------------------------------- foto
+
+async function demandasEmPlanejamento(tx: Tx) {
+  return tx.demanda.findMany({
+    where: { motor: 'v2', encerrada: null, entregueEm: null },
+    orderBy: { criadaEm: 'asc' },
+    select: { id: true },
+  })
+}
+
+async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento | null> {
+  const d = await tx.demanda.findUnique({
+    where: { id: demandaId },
+    select: {
+      nivel: true,
+      encerrada: true,
+      entregueEm: true,
+      planoOperacional: {
+        select: {
+          revisoes: {
+            orderBy: { numero: 'desc' },
+            take: 1,
+            select: { id: true, estado: true, criadaEm: true, critica: true },
+          },
+        },
+      },
+    },
+  })
+  if (!d) return null
+  const ultimaMensagem = await tx.mensagemDoPlanejamento.findFirst({
+    where: { demandaId },
+    orderBy: { seq: 'desc' },
+    select: { autor: true, tipo: true, criadaEm: true },
+  })
+  // o que o planejador já leu: o pacote do último turno dele que terminou bem
+  const lido = await tx.turnoDePlanejamento.findFirst({
+    where: { demandaId, finalidade: 'planejar', falhou: false, encerradoEm: { not: null } },
+    orderBy: { iniciadoEm: 'desc' },
+    select: { ateSeq: true },
+  })
+  const donoNaoLido =
+    (await tx.mensagemDoPlanejamento.count({
+      where: { demandaId, autor: 'dono', seq: { gt: lido?.ateSeq ?? BigInt(0) } },
+    })) > 0
+  const ultimaDoDono = await tx.mensagemDoPlanejamento.findFirst({
+    where: { demandaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { criadaEm: true },
+  })
+  const desde = ultimaDoDono?.criadaEm ?? new Date(0)
+  const [perguntasFeitas, ultimoAviso, revisoesDesdeODono, emCurso, turnos] = await Promise.all([
+    tx.mensagemDoPlanejamento.count({ where: { demandaId, tipo: 'pergunta' } }),
+    tx.mensagemDoPlanejamento.findFirst({
+      where: { demandaId, tipo: 'aviso' },
+      orderBy: { seq: 'desc' },
+      select: { criadaEm: true },
+    }),
+    tx.revisaoDoPlano.count({
+      where: { plano: { demandaId }, criadaEm: { gt: desde } },
+    }),
+    tx.turnoDePlanejamento.count({ where: { demandaId, encerradoEm: null } }),
+    tx.turnoDePlanejamento.findMany({
+      where: { demandaId, encerradoEm: { not: null }, iniciadoEm: { gt: desde } },
+      orderBy: { iniciadoEm: 'desc' },
+      take: 10,
+      select: { falhou: true, encerradoEm: true, tentarDepoisDe: true },
+    }),
+  ])
+  let falhasSeguidas = 0
+  for (const t of turnos) {
+    if (!t.falhou) break
+    falhasSeguidas++
+  }
+  const ultimo = turnos[0]
+  const revisao = d.planoOperacional?.revisoes[0] ?? null
+  const critica = (revisao?.critica as { veredito?: unknown } | null)?.veredito
+  return {
+    nivel: nivelDe(d.nivel),
+    encerrada: d.encerrada !== null || d.entregueEm !== null,
+    ultimaMensagem: ultimaMensagem
+      ? {
+          autor: ultimaMensagem.autor as 'dono' | 'fabrica',
+          tipo: ultimaMensagem.tipo as 'resposta' | 'pergunta' | 'plano' | 'aviso',
+          em: ultimaMensagem.criadaEm,
+        }
+      : null,
+    donoNaoLido,
+    perguntasFeitas,
+    revisao: revisao
+      ? {
+          id: revisao.id,
+          estado: revisao.estado as EstadoDaRevisao,
+          criadaEm: revisao.criadaEm,
+          critica: critica === 'aprovado' || critica === 'ajustar' ? critica : null,
+        }
+      : null,
+    revisoesDesdeODono,
+    turnoEmCurso: emCurso > 0,
+    ultimoTurno: ultimo
+      ? { falhou: ultimo.falhou, em: ultimo.encerradoEm!, tentarDepoisDe: ultimo.tentarDepoisDe }
+      : null,
+    falhasSeguidas,
+    ultimoAvisoEm: ultimoAviso?.criadaEm ?? null,
+  }
+}
+
+// ---------------------------------------------------------------- turnos para o worker
+
+/** Reserva vencida: o turno conta como falha e o próximo pode começar já (turno não tem efeito externo). */
+async function encerrarVencidos(tx: Tx, agora: Date): Promise<void> {
+  await tx.turnoDePlanejamento.updateMany({
+    where: { encerradoEm: null, reservaExpiraEm: { lte: agora } },
+    data: {
+      encerradoEm: agora,
+      reservaExpiraEm: null,
+      falhou: true,
+      tentarDepoisDe: agora,
+      resultado: { tipo: 'reserva_vencida' },
+    },
+  })
+}
+
+async function pacote(
+  tx: Tx,
+  demandaId: string,
+  decisao: Extract<DecisaoDoTurno, { tipo: 'planejar' | 'criticar' }>,
+  perguntasFeitas: number,
+): Promise<{ pacote: PacoteDoTurno; repo: string; ateSeq: bigint | null }> {
+  const d = await tx.demanda.findUniqueOrThrow({
+    where: { id: demandaId },
+    select: {
+      titulo: true,
+      descricao: true,
+      tipo: true,
+      nivel: true,
+      temTela: true,
+      repositorioId: true,
+      repositorio: { select: { nomeCompleto: true } },
+    },
+  })
+  const mensagens = (
+    await tx.mensagemDoPlanejamento.findMany({
+      where: { demandaId },
+      orderBy: { seq: 'desc' },
+      take: MENSAGENS_NO_PACOTE,
+      select: { seq: true, autor: true, tipo: true, texto: true, pergunta: true, opcao: true },
+    })
+  ).reverse()
+  const revisao = await tx.revisaoDoPlano.findFirst({
+    where: decisao.tipo === 'criticar' ? { id: decisao.revisaoId } : { plano: { demandaId } },
+    orderBy: { numero: 'desc' },
+    select: {
+      numero: true,
+      estado: true,
+      conteudo: true,
+      etapasPropostas: true,
+      problemas: true,
+      critica: true,
+    },
+  })
+  return {
+    repo: d.repositorio!.nomeCompleto,
+    ateSeq: mensagens.at(-1)?.seq ?? null,
+    pacote: {
+      motivo: decisao.tipo === 'planejar' ? decisao.motivo : null,
+      podePerguntar: decisao.tipo === 'planejar' && decisao.podePerguntar,
+      perguntasRestantes: Math.max(0, MAX_PERGUNTAS - perguntasFeitas),
+      repositorioId: d.repositorioId!,
+      demanda: {
+        titulo: d.titulo,
+        descricao: d.descricao,
+        tipo: d.tipo?.toLowerCase() ?? null,
+        nivel: nivelDe(d.nivel),
+        temTela: d.temTela,
+      },
+      mensagens: mensagens.map((m) => ({
+        autor: m.autor as 'dono' | 'fabrica',
+        tipo: m.tipo,
+        texto: m.texto,
+        opcoes: m.pergunta
+          ? ((m.pergunta as { opcoes?: { rotulo: string }[] }).opcoes ?? []).map((o) => o.rotulo)
+          : null,
+        opcao: m.opcao,
+      })),
+      revisao: revisao
+        ? {
+            numero: revisao.numero,
+            estado: revisao.estado,
+            conteudo: revisao.conteudo,
+            etapas: revisao.etapasPropostas,
+            problemas: revisao.problemas,
+            critica: revisao.critica,
+          }
+        : null,
+    },
+  }
+}
+
+async function avisar(tx: Tx, demandaId: string, texto: string, agora: Date): Promise<void> {
+  await tx.mensagemDoPlanejamento.create({
+    data: { demandaId, autor: 'fabrica', tipo: 'aviso', texto, criadaEm: agora },
+  })
+}
+
+/**
+ * O próximo turno de planejamento para o worker, se houver: a mais antiga demanda do motor novo cuja vez é
+ * do planejador ou do crítico. Avisos ao dono são gravados no caminho.
+ */
+export async function pegarTurno(workerId: string, agora: Date): Promise<TarefaParaWorker | null> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    await encerrarVencidos(tx, agora)
+    for (const { id } of await demandasEmPlanejamento(tx)) {
+      const foto = await fotografar(tx, id)
+      if (foto === null) continue
+      const decisao = proximoTurno(foto, agora)
+      if (decisao === null) continue
+      if (decisao.tipo === 'avisar_dono') {
+        await avisar(tx, id, decisao.texto, agora)
+        continue
+      }
+      const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas)
+      const turno = await tx.turnoDePlanejamento.create({
+        data: {
+          demandaId: id,
+          finalidade: decisao.tipo,
+          revisaoId: decisao.tipo === 'criticar' ? decisao.revisaoId : null,
+          motivo: decisao.tipo === 'planejar' ? decisao.motivo : null,
+          podePerguntar: p.podePerguntar,
+          ateSeq,
+          workerId,
+          reservaExpiraEm: expiracao(agora),
+          iniciadoEm: agora,
+        },
+        select: { id: true },
+      })
+      return {
+        execucaoId: turno.id,
+        etapaId: turno.id,
+        geracao: 1,
+        tipo: 'executar',
+        finalidade: decisao.tipo,
+        sha: null,
+        verificacao: '',
+        correcao: null,
+        etapaChave: 'planejamento',
+        tipoDaEtapa: 'leitura',
+        instrucoes: '',
+        papel: decisao.tipo === 'planejar' ? 'planejador' : 'critico',
+        repo,
+        prUrl: null,
+        expiraEm: expiracao(agora).toISOString(),
+        planejamento: p,
+      }
+    }
+    return null
+  })
+}
+
+export async function ehTurno(id: string): Promise<boolean> {
+  return (await db.turnoDePlanejamento.count({ where: { id } })) > 0
+}
+
+export async function sinalizarTurno(
+  workerId: string,
+  turnoId: string,
+  geracao: number,
+  agora: Date,
+): Promise<'renovado' | 'obsoleto'> {
+  if (geracao !== 1) return 'obsoleto'
+  const { count } = await db.turnoDePlanejamento.updateMany({
+    where: { id: turnoId, workerId, encerradoEm: null, reservaExpiraEm: { gt: agora } },
+    data: { reservaExpiraEm: expiracao(agora) },
+  })
+  if (count === 0) return 'obsoleto'
+  await db.workerDaFabrica.update({ where: { id: workerId }, data: { ultimoSinalEm: agora } })
+  return 'renovado'
+}
+
+// ---------------------------------------------------------------- resultados
+
+const ehUnicoRepetido = (erro: unknown) =>
+  erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002'
+
+type LinhaDoTurno = Prisma.TurnoDePlanejamentoGetPayload<object>
+
+/** Falha do turno: o planejamento tenta de novo depois do recuo (ou do horário de volta da cota). */
+async function falhar(
+  tx: Tx,
+  turno: LinhaDoTurno,
+  resultado: Exclude<ResultadoDoTurno, { tipo: 'turno' }>,
+  agora: Date,
+): Promise<void> {
+  // recuo pelas falhas seguidas desde a última mensagem do dono (a resposta dele zera a conta)
+  const doDono = await tx.mensagemDoPlanejamento.findFirst({
+    where: { demandaId: turno.demandaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { criadaEm: true },
+  })
+  const recentes = await tx.turnoDePlanejamento.findMany({
+    where: {
+      demandaId: turno.demandaId,
+      id: { not: turno.id },
+      encerradoEm: { not: null },
+      iniciadoEm: { gt: doDono?.criadaEm ?? new Date(0) },
+    },
+    orderBy: { iniciadoEm: 'desc' },
+    take: 10,
+    select: { falhou: true },
+  })
+  let anteriores = 0
+  for (const t of recentes) {
+    if (!t.falhou) break
+    anteriores++
+  }
+  await tx.turnoDePlanejamento.update({
+    where: { id: turno.id },
+    data: {
+      encerradoEm: agora,
+      reservaExpiraEm: null,
+      falhou: true,
+      tentarDepoisDe: proximaTentativa(resultado, anteriores + 1, agora),
+      resultado: resultado as Prisma.InputJsonValue,
+    },
+  })
+}
+
+async function aplicarDoPlanejador(
+  tx: Tx,
+  turno: LinhaDoTurno,
+  modelo: string,
+  saida: unknown,
+  agora: Date,
+): Promise<boolean> {
+  const lida = respostaDoPlanejadorSchema.safeParse(saida)
+  if (!lida.success) return false
+  const r = lida.data
+  // no "vai sozinho" ou depois do limite de perguntas, pergunta é saída fora do pedido
+  if (r.tipo === 'pergunta' && !turno.podePerguntar) return false
+  if (r.tipo === 'pergunta') {
+    await tx.mensagemDoPlanejamento.create({
+      data: {
+        demandaId: turno.demandaId,
+        autor: 'fabrica',
+        tipo: 'pergunta',
+        texto: r.texto,
+        pergunta: { contexto: r.contexto, opcoes: r.opcoes } satisfies Omit<
+          Pergunta,
+          'tipo' | 'texto'
+        >,
+        turnoId: turno.id,
+        criadaEm: agora,
+      },
+    })
+    return true
+  }
+  const revisao = await proporRevisaoNa(
+    tx,
+    {
+      demandaId: turno.demandaId,
+      conteudo: r.conteudo,
+      etapas: r.etapas,
+      origem: 'planejador',
+      modeloPlanejador: modelo,
+    },
+    agora,
+  )
+  const texto =
+    revisao.estado === 'invalida'
+      ? `A versão ${revisao.numero} do plano não passou na conferência automática; estou refazendo.`
+      : revisao.estado === 'aprovada'
+        ? `Ajustei o plano (versão ${revisao.numero}) sem mudar o que você aprovou.`
+        : r.resumo || `Montei a versão ${revisao.numero} do plano; o crítico vai conferir.`
+  await tx.mensagemDoPlanejamento.create({
+    data: {
+      demandaId: turno.demandaId,
+      autor: 'fabrica',
+      tipo: 'plano',
+      texto,
+      turnoId: turno.id,
+      criadaEm: agora,
+    },
+  })
+  await tx.turnoDePlanejamento.update({
+    where: { id: turno.id },
+    data: { revisaoId: revisao.revisaoId },
+  })
+  return true
+}
+
+async function aplicarDoCritico(
+  tx: Tx,
+  turno: LinhaDoTurno,
+  modelo: string,
+  saida: unknown,
+  agora: Date,
+): Promise<boolean> {
+  const lida = respostaDoCriticoSchema.safeParse(saida)
+  if (!lida.success || turno.revisaoId === null) return false
+  const critica = lida.data
+  const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
+    where: { id: turno.revisaoId },
+    select: {
+      id: true,
+      numero: true,
+      estado: true,
+      hash: true,
+      conteudo: true,
+      etapasPropostas: true,
+      plano: { select: { demandaId: true, demanda: { select: { nivel: true, temTela: true } } } },
+    },
+  })
+  // o planejador já mandou outra versão: a crítica desta fica só registrada no turno
+  if (revisao.estado !== 'validada') return true
+  await tx.revisaoDoPlano.update({
+    where: { id: revisao.id },
+    data: {
+      critica: critica as Prisma.InputJsonValue,
+      modeloCritico: modelo,
+      estado: critica.veredito === 'aprovado' ? 'criticada' : 'validada',
+    },
+  })
+  const politica =
+    critica.veredito === 'aprovado' &&
+    aprovavelPelaPolitica({
+      nivel: nivelDe(revisao.plano.demanda.nivel),
+      temTela: revisao.plano.demanda.temTela,
+      conteudo: revisao.conteudo,
+      critica: critica.veredito,
+      etapas: (revisao.etapasPropostas ?? []) as {
+        arquivos: string[]
+        verificacao: string
+        tipo: string
+      }[],
+    })
+  if (politica) {
+    await aprovarRevisaoNa(
+      tx,
+      { revisaoId: revisao.id, hash: revisao.hash },
+      { aprovadaPorId: null, politica: true },
+      agora,
+    )
+  }
+  const texto = politica
+    ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, risco baixo, crítica aprovada) e comecei.`
+    : critica.veredito === 'aprovado'
+      ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
+      : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
+  await tx.mensagemDoPlanejamento.create({
+    data: {
+      demandaId: revisao.plano.demandaId,
+      autor: 'fabrica',
+      tipo: 'plano',
+      texto,
+      turnoId: turno.id,
+      criadaEm: agora,
+    },
+  })
+  return true
+}
+
+/**
+ * Aplica o resultado de um turno uma única vez (mesmo `idExterno` e conteúdo: `repetido`). Saída fora do
+ * formato conta como falha do turno; o planejamento tenta de novo e avisa o dono depois de 3 seguidas.
+ */
+export async function receberResultadoDoTurno(
+  workerId: string,
+  envio: { idExterno: string; turnoId: string; geracao: number; resultado: ResultadoDoTurno },
+  agora: Date,
+): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
+  const dados = { turnoId: envio.turnoId, geracao: envio.geracao, resultado: envio.resultado }
+  const jaRecebido = async (tx: Tx | typeof db) => {
+    const anterior = await tx.eventoOperacional.findUnique({
+      where: { idExterno: envio.idExterno },
+      select: { tipo: true, dados: true, origem: true },
+    })
+    if (!anterior) return null
+    const mesmo =
+      anterior.tipo === 'resultado_do_turno' &&
+      anterior.origem === `worker:${workerId}` &&
+      jsonCanonico(anterior.dados) === jsonCanonico(dados)
+    return mesmo ? 'repetido' : 'conflito'
+  }
+  try {
+    return await db.$transaction(async (tx) => {
+      await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+      const anterior = await jaRecebido(tx)
+      if (anterior !== null) return anterior
+      const turno = await tx.turnoDePlanejamento.findUnique({ where: { id: envio.turnoId } })
+      if (
+        turno === null ||
+        turno.encerradoEm !== null ||
+        turno.workerId !== workerId ||
+        envio.geracao !== 1
+      ) {
+        return 'obsoleto'
+      }
+      let r = envio.resultado
+      if (r.tipo === 'turno') {
+        const aplicar = turno.finalidade === 'planejar' ? aplicarDoPlanejador : aplicarDoCritico
+        const ok = await aplicar(tx, turno, r.modelo, r.saida, agora)
+        if (ok) {
+          await tx.turnoDePlanejamento.update({
+            where: { id: turno.id },
+            data: {
+              encerradoEm: agora,
+              reservaExpiraEm: null,
+              modelo: r.modelo,
+              resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue,
+            },
+          })
+        } else {
+          r = { tipo: 'saida_invalida', motivo: 'a resposta do agente não está no formato pedido' }
+        }
+      }
+      if (r.tipo === 'incerto') r = { tipo: 'falha_tecnica', motivo: 'resultado incerto' }
+      if (r.tipo !== 'turno') await falhar(tx, turno, r, agora)
+      await tx.eventoOperacional.create({
+        data: {
+          idExterno: envio.idExterno,
+          entidade: 'turno',
+          entidadeId: turno.id,
+          tipo: 'resultado_do_turno',
+          origem: `worker:${workerId}`,
+          dados: dados as Prisma.InputJsonValue,
+          em: agora,
+        },
+      })
+      return 'aplicado'
+    })
+  } catch (erro) {
+    if (ehUnicoRepetido(erro)) return (await jaRecebido(db)) ?? 'conflito'
+    throw erro
+  }
+}
+
+// ---------------------------------------------------------------- dono
+
+/**
+ * O dono responde na conversa (texto livre e/ou uma opção da última pergunta). A resposta é a vez do
+ * planejador: o próximo pedido de tarefa do worker leva o turno.
+ */
+export async function responderNoPlanejamento(
+  sujeito: Sujeito,
+  demandaId: string,
+  entrada: unknown,
+  agora: Date = new Date(),
+): Promise<{ mensagemId: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const lida = respostaDoDonoSchema.safeParse(entrada)
+  if (!lida.success) throw new ErroDeDominio('Escreva uma resposta ou escolha uma opção.')
+  const { texto, opcao } = lida.data
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    const d = await tx.demanda.findUnique({
+      where: { id: demandaId },
+      select: { motor: true, encerrada: true, entregueEm: true },
+    })
+    if (!d || d.motor !== 'v2') throw new ErroDeDominio('Demanda não encontrada.')
+    if (d.encerrada !== null || d.entregueEm !== null) {
+      throw new ErroDeDominio('A demanda já foi entregue ou encerrada.')
+    }
+    if (opcao !== null) {
+      const ultima = await tx.mensagemDoPlanejamento.findFirst({
+        where: { demandaId, autor: 'fabrica', tipo: 'pergunta' },
+        orderBy: { seq: 'desc' },
+        select: { pergunta: true },
+      })
+      const opcoes = (
+        (ultima?.pergunta as { opcoes?: { rotulo: string }[] } | null)?.opcoes ?? []
+      ).map((o) => o.rotulo)
+      if (!opcoes.includes(opcao))
+        throw new ErroDeDominio('Essa opção não está na última pergunta.')
+    }
+    const m = await tx.mensagemDoPlanejamento.create({
+      data: {
+        demandaId,
+        autor: 'dono',
+        tipo: 'resposta',
+        texto: texto || opcao!,
+        opcao,
+        usuarioId: sujeito.usuarioId,
+        criadaEm: agora,
+      },
+      select: { id: true },
+    })
+    return { mensagemId: m.id }
+  })
+}

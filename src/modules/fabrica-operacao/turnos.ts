@@ -1,0 +1,158 @@
+/**
+ * A vez de quem, na conversa de planejamento (modo "Planejar comigo"): o planejador pergunta ou propõe o
+ * plano, a validação determinística e o crítico conferem, e o dono responde ou aprova. Regra pura sobre uma
+ * foto da conversa; o service lê, decide aqui e grava.
+ */
+
+export const MAX_PERGUNTAS = 12
+/** Revisões seguidas do planejador sem o dono falar (inválidas ou com ajuste do crítico) antes de avisar. */
+export const MAX_REVISOES_SEM_O_DONO = 3
+export const MAX_FALHAS_SEGUIDAS = 3
+
+export type EstadoDaRevisao =
+  'rascunho' | 'invalida' | 'validada' | 'criticada' | 'aprovada' | 'substituida' | 'recusada'
+
+export type NivelDaDemanda = 'planejar_comigo' | 'aprovar_desenho' | 'vai_sozinho'
+
+export interface FotoDoPlanejamento {
+  nivel: NivelDaDemanda
+  encerrada: boolean
+  ultimaMensagem: {
+    autor: 'dono' | 'fabrica'
+    tipo: 'resposta' | 'pergunta' | 'plano' | 'aviso'
+    em: Date
+  } | null
+  /** Há mensagem do dono que nenhum turno do planejador leu ainda (chegou depois do pacote dele). */
+  donoNaoLido: boolean
+  /** Perguntas que a Fábrica já fez nesta conversa. */
+  perguntasFeitas: number
+  /** A última revisão do plano. */
+  revisao: {
+    id: string
+    estado: EstadoDaRevisao
+    criadaEm: Date
+    critica: 'aprovado' | 'ajustar' | null
+  } | null
+  /** Revisões criadas depois da última mensagem do dono. */
+  revisoesDesdeODono: number
+  turnoEmCurso: boolean
+  ultimoTurno: { falhou: boolean; em: Date; tentarDepoisDe: Date | null } | null
+  /** Turnos que falharam seguidos, desde a última mensagem do dono. */
+  falhasSeguidas: number
+  /** Último aviso da Fábrica ao dono (para avisar uma vez só). */
+  ultimoAvisoEm: Date | null
+}
+
+export type DecisaoDoTurno =
+  | {
+      tipo: 'planejar'
+      motivo: 'inicio' | 'resposta' | 'plano_invalido' | 'ajuste_do_critico'
+      podePerguntar: boolean
+    }
+  | { tipo: 'criticar'; revisaoId: string }
+  | { tipo: 'avisar_dono'; texto: string }
+
+export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno | null {
+  if (f.encerrada || f.turnoEmCurso) return null
+  const t = f.ultimoTurno
+
+  // avisa uma vez: já houve aviso depois do que o motivou (última revisão ou último turno)
+  const marco = Math.max(f.revisao?.criadaEm.getTime() ?? 0, t?.em.getTime() ?? 0)
+  const avisar = (texto: string): DecisaoDoTurno | null =>
+    f.ultimoAvisoEm !== null && f.ultimoAvisoEm.getTime() >= marco
+      ? null
+      : { tipo: 'avisar_dono', texto }
+
+  if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
+    return avisar(
+      'Não consegui continuar o planejamento: o agente falhou três vezes seguidas. Responda aqui para eu tentar de novo.',
+    )
+  }
+  if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
+  const podePerguntar = f.nivel === 'planejar_comigo' && f.perguntasFeitas < MAX_PERGUNTAS
+  const planejar = (motivo: Extract<DecisaoDoTurno, { tipo: 'planejar' }>['motivo']) =>
+    ({ tipo: 'planejar', motivo, podePerguntar }) as const
+
+  if (f.donoNaoLido) return planejar('resposta')
+  // pergunta sem resposta: a vez é do dono, seja qual for o estado do plano
+  if (f.ultimaMensagem?.autor === 'fabrica' && f.ultimaMensagem.tipo === 'pergunta') return null
+  if (f.revisao === null) return f.ultimaMensagem === null ? planejar('inicio') : null
+
+  const esgotou = f.revisoesDesdeODono >= MAX_REVISOES_SEM_O_DONO
+  switch (f.revisao.estado) {
+    case 'invalida':
+      return esgotou
+        ? avisar(
+            'Não consegui fechar um plano válido em três tentativas. Veja os problemas e me diga como seguir.',
+          )
+        : planejar('plano_invalido')
+    case 'validada':
+      if (f.revisao.critica === null) return { tipo: 'criticar', revisaoId: f.revisao.id }
+      return esgotou
+        ? avisar(
+            'O crítico ainda vê problemas depois de três versões. Veja os apontamentos e me diga como seguir.',
+          )
+        : planejar('ajuste_do_critico')
+    default:
+      return null
+  }
+}
+
+/**
+ * Caminhos que nunca são "baixo risco", diga o planejador o que disser: dados, migrações, autorização,
+ * dependências, automação do repositório e infraestrutura. Comparados sem diferenciar maiúsculas.
+ */
+const SENSIVEIS = [
+  /(^|\/)prisma\//,
+  /(^|\/)migrations?\//,
+  /\.sql$/,
+  /(^|\/)auth/,
+  /autoriz/,
+  /(^|\/)[^/]*\.config\.[a-z]+$/,
+  /(^|\/)\.npmrc$/,
+  /(^|\/)\.env/,
+  /(^|\/)\.github\//,
+  /(^|\/)package\.json$/,
+  /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/,
+  /(^|\/)dockerfile/,
+  /(^|\/)docker-compose/,
+  /(^|\/)scripts\//,
+  /^\*\*?$/,
+]
+/** Arquivo (caminho real ou glob declarado) que nunca é de baixo risco. */
+export const ehArquivoSensivel = (caminho: string): boolean =>
+  SENSIVEIS.some((r) => r.test(caminho.toLowerCase()))
+
+/** Na aprovação pela política, só comandos de verificação conhecidos (o dono não viu o comando). */
+const VERIFICACAO_DA_POLITICA =
+  /^pnpm (test|lint|typecheck|format:check|exec vitest run|test:integration)( [\w./@:=-]+)*$/
+
+/**
+ * "Vai sozinho" de baixo risco: a política aprova sem o dono quando o crítico aprovou, sem tela, com a
+ * triagem do plano em risco baixo e nenhum arquivo sensível nem comando de verificação fora da lista. A
+ * validação determinística (repositório da demanda, caminhos protegidos) já passou antes do crítico.
+ * Qualquer outro caso vai ao dono.
+ */
+export function aprovavelPelaPolitica(e: {
+  nivel: NivelDaDemanda
+  temTela: boolean
+  conteudo: unknown
+  critica: 'aprovado' | 'ajustar' | null
+  etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
+}): boolean {
+  const sensivel = e.etapas.some((et) => et.arquivos.some(ehArquivoSensivel))
+  const verificacaoConhecida = e.etapas.every(
+    (et) => et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim()),
+  )
+  if (sensivel || !verificacaoConhecida) return false
+  const triagem =
+    typeof e.conteudo === 'object' && e.conteudo !== null
+      ? (e.conteudo as { triagem?: { risco?: unknown } }).triagem
+      : undefined
+  return (
+    e.nivel === 'vai_sozinho' &&
+    !e.temTela &&
+    e.critica === 'aprovado' &&
+    triagem?.risco === 'baixo'
+  )
+}

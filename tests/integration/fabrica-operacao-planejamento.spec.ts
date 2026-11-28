@@ -1,0 +1,297 @@
+import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
+import {
+  pegarTurno,
+  receberResultadoDoTurno,
+  responderNoPlanejamento,
+  sinalizarTurno,
+  type ResultadoDoTurno,
+} from '@/modules/fabrica-operacao/planejamento'
+import { DURACAO_DA_RESERVA_MS } from '@/modules/fabrica-operacao/reserva'
+import {
+  aprovarRevisao,
+  criarWorker,
+  pegarTarefa,
+  type EtapaDoPlano,
+} from '@/modules/fabrica-operacao/service'
+import { criarUsuario } from '@/modules/usuarios/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-11-29T15:00:00.000Z')
+const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
+
+let admin: Sujeito
+let demandaId: string
+let repositorioId: string
+let w1: string
+
+beforeEach(async () => {
+  await limparBanco()
+  const usuario = await criarUsuario({
+    email: 'admin-operacao@local.test',
+    nome: 'Admin Operação',
+    senha: 'senha-super-segura-123',
+    papeis: [{ papel: 'ADMIN', clienteId: null }],
+  })
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  const projeto = await db.projeto.create({ data: { nome: 'Flow', nomeNormalizado: 'flow' } })
+  repositorioId = (
+    await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9101),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'exemplo/flow',
+        urlHtml: 'https://github.com/exemplo/flow',
+        privado: false,
+        projetoId: projeto.id,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+  ).id
+  demandaId = (
+    await db.demanda.create({
+      data: {
+        projetoId: projeto.id,
+        repositorioId,
+        titulo: 'Relatório de custos',
+        nivel: 'PLANEJAR_COMIGO',
+        motor: 'v2',
+        descricao: 'Quero ver o custo por cliente.',
+        temTela: false,
+        origem: 'FLOW',
+        etapas: MODELO_PADRAO as never,
+        etapaAtual: 'recebida',
+      } as never,
+    })
+  ).id
+  const criado1 = await criarWorker(admin, 'oficina-1')
+  w1 = criado1.id
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+const etapa = (chave: string, extra: Partial<EtapaDoPlano> = {}): EtapaDoPlano => ({
+  chave,
+  tipo: 'implementacao',
+  papel: 'engenheiro',
+  instrucoes: `Faça ${chave}.`,
+  verificacao: 'pnpm test',
+  repositorioId,
+  arquivos: [`src/${chave}/**`],
+  dependeDe: [],
+  prioridade: 0,
+  ...extra,
+})
+
+const pergunta = {
+  tipo: 'pergunta',
+  texto: 'O relatório mostra o custo real ou o estimado?',
+  contexto: 'A assinatura é fixa.',
+  opcoes: [
+    { rotulo: 'Só o real', consequencia: 'Simples.' },
+    { rotulo: 'Os dois, separados', consequencia: 'Completo.', recomendada: true },
+  ],
+}
+
+const plano = (risco = 'baixo') => ({
+  tipo: 'plano',
+  resumo: 'Montei o plano com o que você respondeu.',
+  conteudo: {
+    objetivo: 'Ver o custo de cada cliente.',
+    entregas: ['Página Custos'],
+    foraDoEscopo: [],
+    riscos: [],
+    criterios: ['Um número por cliente'],
+    suposicoes: [],
+    estimativa: { etapas: 1, horas: 1, cota: 'baixa' },
+    triagem: { risco },
+    reutilizacao: [],
+    decisoes: [{ pergunta: 'Real ou estimado?', resposta: 'Os dois' }],
+  },
+  etapas: [etapa('custos')],
+})
+
+let envios = 0
+async function responder(turnoId: string, resultado: ResultadoDoTurno, agora = AGORA) {
+  return receberResultadoDoTurno(
+    w1,
+    { idExterno: `t-${++envios}`, turnoId, geracao: 1, resultado },
+    agora,
+  )
+}
+const saida = (s: unknown): ResultadoDoTurno => ({ tipo: 'turno', modelo: 'opus', saida: s })
+
+const mensagens = async () =>
+  (await db.mensagemDoPlanejamento.findMany({ where: { demandaId }, orderBy: { seq: 'asc' } })).map(
+    (m) => `${m.autor}:${m.tipo}`,
+  )
+
+describe('planejamento (M4b)', () => {
+  test('conversa completa: pergunta, resposta, plano, crítica e aprovação do dono', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    expect(t1).toMatchObject({
+      finalidade: 'planejar',
+      papel: 'planejador',
+      repo: 'exemplo/flow',
+      planejamento: {
+        motivo: 'inicio',
+        podePerguntar: true,
+        demanda: { titulo: 'Relatório de custos', nivel: 'planejar_comigo' },
+      },
+    })
+    expect(await pegarTurno(w1, AGORA)).toBeNull() // um turno por vez
+    expect(await responder(t1!.execucaoId, saida(pergunta))).toBe('aplicado')
+    expect(await pegarTurno(w1, AGORA)).toBeNull() // esperando o dono
+
+    await expect(responderNoPlanejamento(admin, demandaId, { opcao: 'Inventada' })).rejects.toThrow(
+      /opção/,
+    )
+    await responderNoPlanejamento(admin, demandaId, { opcao: 'Os dois, separados' }, depois(1))
+    const t2 = await pegarTurno(w1, depois(2))
+    expect(t2?.planejamento).toMatchObject({
+      motivo: 'resposta',
+      mensagens: [
+        { autor: 'fabrica', tipo: 'pergunta', opcoes: ['Os dois, separados', 'Só o real'] },
+        { autor: 'dono', opcao: 'Os dois, separados' },
+      ],
+    })
+    await responder(t2!.execucaoId, saida(plano('medio')), depois(3))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev).toMatchObject({ estado: 'validada', modeloPlanejador: 'opus' })
+
+    const t3 = await pegarTurno(w1, depois(4))
+    expect(t3).toMatchObject({ finalidade: 'criticar', papel: 'critico' })
+    expect(t3!.planejamento!.revisao).toMatchObject({ numero: 1, estado: 'validada' })
+    await responder(
+      t3!.execucaoId,
+      { tipo: 'turno', modelo: 'sonnet', saida: { veredito: 'aprovado', achados: [] } },
+      depois(5),
+    )
+    const criticada = await db.revisaoDoPlano.findUniqueOrThrow({ where: { id: rev.id } })
+    expect(criticada).toMatchObject({ estado: 'criticada', modeloCritico: 'sonnet' })
+    expect(await pegarTurno(w1, depois(6))).toBeNull()
+    expect(await pegarTarefa(w1, depois(6))).toBeNull() // sem a aprovação do dono, nada começa
+
+    await aprovarRevisao(admin, { revisaoId: rev.id, hash: rev.hash }, depois(7))
+    expect(await pegarTarefa(w1, depois(8))).toMatchObject({ etapaChave: 'custos' })
+    expect(await mensagens()).toEqual([
+      'fabrica:pergunta',
+      'dono:resposta',
+      'fabrica:plano',
+      'fabrica:plano',
+    ])
+  })
+
+  test('"vai sozinho" de baixo risco: a política aprova depois do crítico, sem pergunta', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    expect(t1!.planejamento).toMatchObject({ podePerguntar: false })
+    await responder(t1!.execucaoId, saida(plano()))
+    const t2 = await pegarTurno(w1, depois(1))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(2))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev).toMatchObject({
+      estado: 'aprovada',
+      aprovadaPelaPolitica: true,
+      aprovadaPorId: null,
+    })
+    expect(await pegarTarefa(w1, depois(3))).toMatchObject({ etapaChave: 'custos' })
+  })
+
+  test('pergunta no "vai sozinho" é saída inválida, não vira mensagem', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(pergunta))
+    expect(await mensagens()).toEqual([])
+    expect(
+      await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t1!.execucaoId } }),
+    ).toMatchObject({ falhou: true })
+  })
+
+  test('resposta do dono durante o turno do crítico não se perde', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano()))
+    const t2 = await pegarTurno(w1, depois(1))
+    expect(t2).toMatchObject({ finalidade: 'criticar' })
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Inclua por projeto.' }, depois(2))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(3))
+    const t3 = await pegarTurno(w1, depois(4))
+    expect(t3).toMatchObject({ finalidade: 'planejar', planejamento: { motivo: 'resposta' } })
+    expect(t3!.planejamento!.mensagens.at(-1)).toMatchObject({ autor: 'fabrica', tipo: 'plano' })
+    expect(t3!.planejamento!.mensagens.map((m) => m.texto)).toContain('Inclua por projeto.')
+  })
+
+  test('"vai sozinho" com risco médio vai ao dono', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano('medio')))
+    const t2 = await pegarTurno(w1, depois(1))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(2))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev.estado).toBe('criticada')
+  })
+
+  test('crítico pede ajuste: o planejador refaz; plano inválido também; depois de 3 avisa uma vez', async () => {
+    let agora = AGORA
+    const passo = () => (agora = new Date(agora.getTime() + 60_000))
+    const t1 = await pegarTurno(w1, agora)
+    await responder(t1!.execucaoId, saida({ ...plano(), etapas: [] }), passo())
+    for (let i = 0; i < 2; i++) {
+      const t = await pegarTurno(w1, passo())
+      expect(t).toMatchObject({
+        finalidade: 'planejar',
+        planejamento: { motivo: 'plano_invalido' },
+      })
+      await responder(t!.execucaoId, saida({ ...plano(), etapas: [] }), passo())
+    }
+    expect(await pegarTurno(w1, passo())).toBeNull()
+    expect(await pegarTurno(w1, passo())).toBeNull()
+    const avisos = await db.mensagemDoPlanejamento.count({ where: { demandaId, tipo: 'aviso' } })
+    expect(avisos).toBe(1)
+
+    // o dono responde: volta a planejar
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Pode seguir sem filtros.' }, passo())
+    expect(await pegarTurno(w1, passo())).toMatchObject({ planejamento: { motivo: 'resposta' } })
+  })
+
+  test('saída fora do formato é falha com recuo; reserva vencida libera um turno novo', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida({ tipo: 'sei la' }))
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t1!.execucaoId } })
+    expect(turno).toMatchObject({ falhou: true })
+    expect(await pegarTurno(w1, depois(1))).toBeNull() // recuo de 5 min
+    const t2 = await pegarTurno(w1, depois(6))
+    expect(t2).not.toBeNull()
+    const vencido = new Date(depois(6).getTime() + DURACAO_DA_RESERVA_MS + 1)
+    expect(await sinalizarTurno(w1, t2!.execucaoId, 1, vencido)).toBe('obsoleto')
+    const t3 = await pegarTurno(w1, vencido)
+    expect(t3).not.toBeNull()
+    expect(await responder(t2!.execucaoId, saida(pergunta), vencido)).toBe('obsoleto')
+  })
+
+  test('resultado repetido é idempotente; de outro worker é obsoleto', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    const envio = {
+      idExterno: 'x-1',
+      turnoId: t1!.execucaoId,
+      geracao: 1,
+      resultado: saida(pergunta),
+    }
+    expect(await receberResultadoDoTurno(w1, envio, AGORA)).toBe('aplicado')
+    expect(await receberResultadoDoTurno(w1, envio, AGORA)).toBe('repetido')
+    const w2 = (await criarWorker(admin, 'oficina-2')).id
+    expect(await receberResultadoDoTurno(w2, { ...envio, idExterno: 'x-2' }, AGORA)).toBe(
+      'obsoleto',
+    )
+  })
+
+  test('demanda do motor legado não entra no planejamento', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { motor: 'legado' } })
+    expect(await pegarTurno(w1, AGORA)).toBeNull()
+  })
+})

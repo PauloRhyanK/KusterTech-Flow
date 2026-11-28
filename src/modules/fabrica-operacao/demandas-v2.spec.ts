@@ -42,6 +42,17 @@ const feitas = {
 }
 
 describe('proximoPasso', () => {
+  test('entregue sem ninguém para assinar a publicação: trava com motivo, não some', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        semResponsavel: true,
+        parte: { ...foto().parte, estado: 'FEITA', commitAlvo: SHA1 },
+      }),
+    )
+    expect(p).toMatchObject({ tipo: 'evento', evento: { tipo: 'travada' } })
+  })
+
   test('replanejando (revisão nova esperando o dono): nada, nem com tudo pronto', () => {
     expect(proximoPasso(foto({ replanejando: true }))).toBeNull()
     expect(proximoPasso(foto({ ...feitas, marco: 'desenvolvida', replanejando: true }))).toBeNull()

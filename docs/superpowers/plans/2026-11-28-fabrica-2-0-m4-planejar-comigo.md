@@ -45,6 +45,8 @@
 
 ### M4b — Turnos do planejador e do crítico no worker
 
+> **Decisão técnica (29/11):** a conversa usa tabela própria (`MensagemDoPlanejamento`) em vez de `Conversa`/`Mensagem` do Decidir. As conversas do Decidir têm semântica de itens, cartões e um worker que fecha/escala conversas; misturar o planejamento ali arriscava efeitos colaterais. Anexos (imagem/áudio) entram no M4c reaproveitando o armazenamento do Decidir.
+
 **Files:** schema + migration `fabrica_turnos`; `src/modules/fabrica-operacao/turnos.ts` (puro: `proximoTurno(conversa, revisao)`), `service.ts` (`pegarTarefa` devolve turnos antes de admissão de etapas), `recepcao.ts` (schemas das respostas); `fabrica/worker/{worker,planejamento}.py`, `fabrica/worker/prompts/{planejar,criticar}.md`, testes Python.
 
 - [ ] `TurnoDePlanejamento {id, conversaId, demandaId, finalidade: planejar|criticar, revisaoId?, workerId, geracao, reservaExpiraEm, modelo, resultado, iniciadoEm, encerradoEm}`. Reserva/heartbeat/geração reaproveitam `reserva.ts`.
@@ -124,4 +126,17 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | Estado da demanda conferido fora da transação | corrigido: conferido sob a trava do plano |
 | Aprovação herdada perdia "aprovada pela política" | corrigido: herda também essa marca |
 | Campo desconhecido no conteúdo e troca do comando de verificação passavam como não materiais | corrigido: ambos são materiais |
+
+## Revisão independente do M4b (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| Planejador podia perguntar em loop (no "vai sozinho", depois das 12 perguntas, ou com o crítico pedindo ajuste) | corrigido: pergunta fora da permissão é saída inválida; pergunta sem resposta sempre passa a vez ao dono |
+| Resposta do dono durante um turno se perdia | corrigido: o turno guarda até que mensagem leu (`ateSeq`); mensagem do dono depois disso chama o planejador |
+| Plano aprovado pela política não tinha quem assinasse a publicação | corrigido: quem abriu a demanda assina; sem ninguém, a demanda trava com o motivo |
+| Política confiava só no risco declarado pelos agentes | corrigido: arquivos sensíveis (dados, migrações, autorização, dependências, CI, infraestrutura, scripts, configs) e verificação fora da lista levam ao dono; e, como um glob largo (`src/**`) passa na declaração, o gate confere os arquivos reais do PR e manda ao dono se algum for sensível |
+| Recuo contava todas as falhas da demanda; aviso das 3 falhas esperava o recuo | corrigido: conta só as falhas seguidas desde o dono; o aviso sai na hora |
+| Tamanho da resposta medido diferente do envio | corrigido: medido como o worker envia |
+| Cada pedido de tarefa olha todas as demandas v2 | **aceito na escala do piloto** |
+| Demandas v2 sem plano começam a planejar sozinhas | **intencional**: é o comportamento do M4 para toda demanda nova do Flow |
 

@@ -30,6 +30,7 @@ class ClienteFlowTest(unittest.TestCase):
         metodo, url, headers, corpo = t.chamadas[0]
         self.assertEqual((metodo, url), ("POST", "http://flow.local/api/fabrica/operacao/tarefas"))
         self.assertEqual(headers["Authorization"], "Bearer fw_abc")
+        self.assertEqual(headers["X-Fabrica-Capacidades"], "planejamento")
 
     def test_sem_tarefa_devolve_none(self):
         c, _ = cliente((200, {"tarefa": None}))

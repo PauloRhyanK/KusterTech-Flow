@@ -6,6 +6,24 @@ const ok = { codigo: 0 }
 const aprovado = { resultado: 'aprovado', achados: [] }
 
 describe('decidirGates', () => {
+  test('plano aprovado pela política com arquivo sensível no PR real vai ao dono', () => {
+    const e = {
+      head: 'a'.repeat(40),
+      ci: 'ausente' as const,
+      verificacao: { codigo: 0 },
+      revisao: { resultado: 'aprovado', achados: [] },
+      arquivos: ['src/rodape/x.ts', 'src/lib/auth.ts'],
+    }
+    expect(decidirGates({ ...e, aprovadaPelaPolitica: true })).toMatchObject({ decisao: 'humano' })
+    expect(
+      decidirGates({ ...e, arquivos: ['vitest.config.ts'], aprovadaPelaPolitica: true }).decisao,
+    ).toBe('humano')
+    expect(decidirGates({ ...e, aprovadaPelaPolitica: false }).decisao).toBe('mergear')
+    expect(
+      decidirGates({ ...e, arquivos: ['src/rodape/x.ts'], aprovadaPelaPolitica: true }).decisao,
+    ).toBe('mergear')
+  })
+
   const base = {
     head: H,
     ci: 'ausente' as const,
