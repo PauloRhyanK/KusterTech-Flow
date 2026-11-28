@@ -102,7 +102,11 @@ export function aplicarResultado(
       return { ...etapa, estado: 'aguardando_gates', prUrl: r.prUrl, motivo: null }
     case 'sem_pr':
       if (etapa.tipo === 'leitura') return { ...etapa, estado: 'concluida', motivo: null }
-      return falhaTecnica(etapa, 'execução terminou sem PR', limites)
+      return falhaTecnica(
+        etapa,
+        etapa.prUrl !== null ? 'a correção não mudou nada no PR' : 'execução terminou sem PR',
+        limites,
+      )
     case 'falha_tecnica':
     case 'saida_invalida':
       return falhaTecnica(etapa, r.motivo, limites)

@@ -106,6 +106,17 @@ describe('aplicarResultado', () => {
     })
   })
 
+  test('correção que não muda o PR conta falha técnica com motivo próprio', () => {
+    const e = executando({ prUrl: 'https://x/pull/1', correcoes: 1 })
+    expect(aplicarResultado(e, { tipo: 'sem_pr' })).toMatchObject({
+      estado: 'pendente',
+      falhasTecnicas: 1,
+      correcoes: 1,
+      prUrl: 'https://x/pull/1',
+      motivo: 'a correção não mudou nada no PR',
+    })
+  })
+
   test('falha técnica volta a pendente até o teto, depois bloqueia', () => {
     const r = { tipo: 'falha_tecnica', motivo: 'rede' } as const
     expect(aplicarResultado(executando({ falhasTecnicas: 1 }), r)).toMatchObject({
