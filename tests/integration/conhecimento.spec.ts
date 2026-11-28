@@ -151,6 +151,7 @@ describe('catálogo de conhecimento (M4d)', () => {
     expect(deB.estado).toBe('invalida')
     expect(deB.problemas.join()).toMatch(/não pode usar/)
     expect((await citar(c.empresa.id, 'v9')).problemas.join()).toMatch(/versão/)
+    expect((await citar(c.desatualizado.id, 'v1')).problemas.join()).toMatch(/desatualizado/)
   })
 
   test('importar cria e atualiza pela chave; curadoria confirma ou desatualiza', async () => {
@@ -175,8 +176,27 @@ describe('catálogo de conhecimento (M4d)', () => {
       (await db.itemDeConhecimento.findUniqueOrThrow({ where: { id: item.id } })).situacao,
     ).toBe('desatualizado')
     await expect(
-      importarConhecimento(admin, [{ ...itens[0], cliente: 'Inexistente' }]),
+      importarConhecimento(admin, [{ ...itens[0], camada: 'biblioteca', cliente: 'Inexistente' }]),
     ).rejects.toThrow(/Cliente/)
+  })
+
+  test('proposta da entrega (texto da IA) não chega ao planejador antes da curadoria', async () => {
+    const d = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
+    await proporAprendizadoDaEntrega(db, {
+      demandaId,
+      projetoId: d.projetoId,
+      titulo: 'custos antigos',
+      resumo: 'custos',
+      versao: 'v1',
+      origemUrl: null,
+    })
+    expect(await buscarParaDemanda(db, demandaId, ['custos'], AGORA)).toEqual([])
+  })
+
+  test('item da empresa repetido pela mesma chave é recusado pelo banco', async () => {
+    const dados = { chave: 'unico', camada: 'empresa', titulo: 'U', resumo: 'U.', versao: 'v1' }
+    await db.itemDeConhecimento.create({ data: dados })
+    await expect(db.itemDeConhecimento.create({ data: dados })).rejects.toThrow()
   })
 
   test('a proposta de aprendizado da entrega é uma por demanda', async () => {

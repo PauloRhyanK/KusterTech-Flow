@@ -27,7 +27,8 @@ CREATE UNIQUE INDEX "ItemDeConhecimento_demandaId_key" ON "ItemDeConhecimento"("
 CREATE INDEX "ItemDeConhecimento_situacao_idx" ON "ItemDeConhecimento"("situacao");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ItemDeConhecimento_chave_clienteId_projetoId_key" ON "ItemDeConhecimento"("chave", "clienteId", "projetoId");
+-- NULLS NOT DISTINCT: item da empresa (sem cliente nem projeto) também é único pela chave
+CREATE UNIQUE INDEX "ItemDeConhecimento_chave_clienteId_projetoId_key" ON "ItemDeConhecimento"("chave", "clienteId", "projetoId") NULLS NOT DISTINCT;
 
 -- AddForeignKey
 ALTER TABLE "ItemDeConhecimento" ADD CONSTRAINT "ItemDeConhecimento_clienteId_fkey" FOREIGN KEY ("clienteId") REFERENCES "Cliente"("id") ON DELETE CASCADE ON UPDATE CASCADE;

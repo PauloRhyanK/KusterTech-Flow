@@ -34,9 +34,17 @@ describe('termosDaBusca', () => {
 })
 
 describe('conferirReutilizacao', () => {
-  const visiveis = new Map([['i1', { versao: 'abc123' }]])
+  const visiveis = new Map([
+    ['i1', { versao: 'abc123', util: true }],
+    ['i2', { versao: 'v1', util: false }],
+  ])
   test('item visível na versão certa passa', () => {
     expect(conferirReutilizacao([{ itemId: 'i1', versao: 'abc123' }], visiveis)).toEqual([])
+  })
+  test('item desatualizado, vencido ou ainda proposta é problema', () => {
+    expect(conferirReutilizacao([{ itemId: 'i2', versao: 'v1' }], visiveis).join()).toMatch(
+      /desatualizado/,
+    )
   })
   test('item invisível (de outro cliente) ou versão errada é problema', () => {
     expect(conferirReutilizacao([{ itemId: 'i9', versao: 'x' }], visiveis).join()).toMatch(
@@ -60,5 +68,13 @@ describe('itemParaImportarSchema', () => {
     })
     expect(r).toMatchObject({ situacao: 'confirmado', cliente: null, origemUrl: null })
     expect(itemParaImportarSchema.safeParse({ ...r, camada: 'outra' }).success).toBe(false)
+  })
+  test('camada combina com o escopo', () => {
+    const base = { chave: 'x', titulo: 'X', resumo: 'X.', versao: 'v1' }
+    expect(
+      itemParaImportarSchema.safeParse({ ...base, camada: 'empresa', projeto: 'Flow' }).success,
+    ).toBe(false)
+    expect(itemParaImportarSchema.safeParse({ ...base, camada: 'projeto' }).success).toBe(false)
+    expect(itemParaImportarSchema.safeParse({ ...base, camada: 'biblioteca' }).success).toBe(true)
   })
 })

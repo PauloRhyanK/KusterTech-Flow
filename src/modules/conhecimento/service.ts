@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import { normalizarNome } from '@/modules/clientes/model'
 import { itemParaImportarSchema, visivelPara, type EscopoDaDemanda } from './model'
 
 type Cliente = Prisma.TransactionClient | typeof db
@@ -21,7 +22,16 @@ export interface ItemParaOPlanejador {
   situacao: string
 }
 
-const SITUACOES_UTEIS = ['confirmado', 'proposta', 'hipotese'] as const
+/** O planejador lê o que foi confirmado ou marcado como hipótese; proposta (texto da IA) só depois da curadoria. */
+const SITUACOES_UTEIS = ['confirmado', 'hipotese'] as const
+/** Antes de pontuar, quantos itens trazer (confirmados primeiro, depois os mais recentes). */
+const CANDIDATOS = 500
+
+/** Situação útil e dentro da validade: o que o planejador pode ler e citar. */
+const ondeUtil = (agora: Date): Prisma.ItemDeConhecimentoWhereInput => ({
+  situacao: { in: [...SITUACOES_UTEIS] },
+  OR: [{ validoAte: null }, { validoAte: { gt: agora } }],
+})
 const LIMITE_PADRAO = 10
 
 async function escopoDaDemanda(c: Cliente, demandaId: string): Promise<EscopoDaDemanda | null> {
@@ -58,15 +68,10 @@ export async function buscarParaDemanda(
   const escopo = await escopoDaDemanda(c, demandaId)
   if (escopo === null) return []
   const linhas = await c.itemDeConhecimento.findMany({
-    where: {
-      AND: [
-        ondeVisivel(escopo),
-        { situacao: { in: [...SITUACOES_UTEIS] } },
-        { OR: [{ validoAte: null }, { validoAte: { gt: agora } }] },
-      ],
-    },
-    orderBy: { atualizadoEm: 'desc' },
-    take: 200,
+    where: { AND: [ondeVisivel(escopo), ondeUtil(agora)] },
+    // 'confirmado' vem antes de 'hipotese' na ordem alfabética
+    orderBy: [{ situacao: 'asc' }, { atualizadoEm: 'desc' }],
+    take: CANDIDATOS,
     select: {
       id: true,
       camada: true,
@@ -101,20 +106,34 @@ export async function buscarParaDemanda(
     }))
 }
 
-/** Versão de cada item citado que a demanda pode usar (os demais ficam de fora do mapa). */
+/**
+ * Versão de cada item citado que a demanda pode ver (os demais ficam de fora do mapa), e se ele ainda é
+ * útil (situação e validade, as mesmas regras da busca do planejador).
+ */
 export async function itensVisiveis(
   c: Cliente,
   demandaId: string,
   ids: string[],
-): Promise<Map<string, { versao: string }>> {
+  agora: Date,
+): Promise<Map<string, { versao: string; util: boolean }>> {
   const escopo = await escopoDaDemanda(c, demandaId)
   if (escopo === null || ids.length === 0) return new Map()
-  const linhas = await c.itemDeConhecimento.findMany({
-    where: { id: { in: ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id)) } },
-    select: { id: true, versao: true, clienteId: true, projetoId: true },
-  })
+  const validos = ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+  const [linhas, uteis] = await Promise.all([
+    c.itemDeConhecimento.findMany({
+      where: { id: { in: validos } },
+      select: { id: true, versao: true, clienteId: true, projetoId: true },
+    }),
+    c.itemDeConhecimento.findMany({
+      where: { AND: [{ id: { in: validos } }, ondeUtil(agora)] },
+      select: { id: true },
+    }),
+  ])
+  const ehUtil = new Set(uteis.map((u) => u.id))
   return new Map(
-    linhas.filter((l) => visivelPara(l, escopo)).map((l) => [l.id, { versao: l.versao }]),
+    linhas
+      .filter((l) => visivelPara(l, escopo))
+      .map((l) => [l.id, { versao: l.versao, util: ehUtil.has(l.id) }]),
   )
 }
 
@@ -131,11 +150,18 @@ export async function importarConhecimento(
     if (!lido.success)
       throw new ErroDeDominio(`Item ${i + 1} inválido: ${lido.error.issues[0]?.message}`)
     const it = lido.data
+    // pelo nome normalizado (único); arquivados não recebem conhecimento novo
     const cliente = it.cliente
-      ? await db.cliente.findFirst({ where: { nome: it.cliente }, select: { id: true } })
+      ? await db.cliente.findFirst({
+          where: { nomeNormalizado: normalizarNome(it.cliente), arquivadoEm: null },
+          select: { id: true },
+        })
       : null
     const projeto = it.projeto
-      ? await db.projeto.findFirst({ where: { nome: it.projeto }, select: { id: true } })
+      ? await db.projeto.findFirst({
+          where: { nomeNormalizado: normalizarNome(it.projeto), arquivadoEm: null },
+          select: { id: true },
+        })
       : null
     if (it.cliente && !cliente) throw new ErroDeDominio(`Cliente não encontrado: ${it.cliente}.`)
     if (it.projeto && !projeto) throw new ErroDeDominio(`Projeto não encontrado: ${it.projeto}.`)

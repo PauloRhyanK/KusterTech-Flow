@@ -158,6 +158,12 @@ export interface RevisaoProposta {
   mudancas: string[]
 }
 
+/** Entradas de `conteudo.reutilizacao` sem `itemId`/`versao` em texto (o script do dono não passa pelo schema). */
+function malformadas(conteudo: unknown): number {
+  const lista = (conteudo as { reutilizacao?: unknown } | null)?.reutilizacao
+  return Array.isArray(lista) ? lista.length - reutilizacaoCitada(conteudo).length : 0
+}
+
 /** `conteudo.reutilizacao` como lista de `{ itemId, versao }` (o resto da validação é do schema). */
 function reutilizacaoCitada(conteudo: unknown): { itemId: string; versao: string }[] {
   const lista = (conteudo as { reutilizacao?: unknown } | null)?.reutilizacao
@@ -338,8 +344,12 @@ export async function proporRevisaoNa(
       tx,
       e.demandaId,
       citados.map((c) => c.itemId),
+      agora,
     )
     problemas.push(...conferirReutilizacao(citados, visiveis))
+  }
+  if (malformadas(e.conteudo) > 0) {
+    problemas.push('Reaproveitamento com item sem `itemId` ou `versao` em texto.')
   }
   const plano = await tx.planoOperacional.upsert({
     where: { demandaId: e.demandaId },

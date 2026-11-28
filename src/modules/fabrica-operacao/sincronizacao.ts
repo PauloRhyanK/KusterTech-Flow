@@ -218,8 +218,16 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     contrato: 2,
   })
   if (r.resultado === 'aplicado' && passo.chave.startsWith('entregue:')) {
-    // o que foi entregue vira proposta de conhecimento do projeto (curadoria confirma depois)
-    await proporAprendizadoDaEntrega(db, { demandaId, ...lido.aprendizado })
+    // o que foi entregue vira proposta de conhecimento do projeto (curadoria confirma depois); uma falha
+    // aqui não pode parar a demanda, que já avançou
+    try {
+      await proporAprendizadoDaEntrega(db, { demandaId, ...lido.aprendizado })
+    } catch (erro) {
+      log.warn(
+        { demandaId, erro: resumirErroParaLog(erro) },
+        'fábrica 2.0: proposta de conhecimento da entrega não gravada',
+      )
+    }
   }
   if (r.resultado !== 'aplicado') {
     log.warn(

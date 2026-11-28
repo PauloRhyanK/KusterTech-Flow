@@ -69,12 +69,16 @@ export function termosDaBusca(texto: string): string[] {
 /** Problemas do reaproveitamento citado no plano: item que não existe, não é visível ou com outra versão. */
 export function conferirReutilizacao(
   citados: { itemId: string; versao: string }[],
-  visiveis: ReadonlyMap<string, { versao: string }>,
+  visiveis: ReadonlyMap<string, { versao: string; util: boolean }>,
 ): string[] {
   const problemas: string[] = []
   for (const c of citados) {
     const item = visiveis.get(c.itemId)
-    if (item === undefined) {
+    if (item !== undefined && !item.util) {
+      problemas.push(
+        `Reaproveitamento cita um item do catálogo desatualizado, vencido ou ainda não revisado: "${c.itemId}".`,
+      )
+    } else if (item === undefined) {
       problemas.push(
         `Reaproveitamento cita um item do catálogo que esta demanda não pode usar: "${c.itemId}".`,
       )
@@ -89,21 +93,30 @@ export function conferirReutilizacao(
 
 const texto = (max: number) => z.string().trim().min(1).max(max)
 
-/** Um item na importação pelo script. */
-export const itemParaImportarSchema = z.strictObject({
-  chave: z
-    .string()
-    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
-    .max(80),
-  camada: z.enum(CAMADAS),
-  titulo: texto(200),
-  resumo: texto(2000),
-  origemUrl: z.string().url().max(500).nullable().default(null),
-  versao: texto(100),
-  situacao: z.enum(SITUACOES).default('confirmado'),
-  validoAte: z.string().datetime({ offset: true }).nullable().default(null),
-  cliente: texto(200).nullable().default(null),
-  projeto: texto(200).nullable().default(null),
-})
+/** Um item na importação pelo script; a camada combina com o escopo (empresa sem cliente nem projeto). */
+export const itemParaImportarSchema = z
+  .strictObject({
+    chave: z
+      .string()
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+      .max(80),
+    camada: z.enum(CAMADAS),
+    titulo: texto(200),
+    resumo: texto(2000),
+    origemUrl: z.string().url().max(500).nullable().default(null),
+    versao: texto(100),
+    situacao: z.enum(SITUACOES).default('confirmado'),
+    validoAte: z.string().datetime({ offset: true }).nullable().default(null),
+    cliente: texto(200).nullable().default(null),
+    projeto: texto(200).nullable().default(null),
+  })
+  .superRefine((it, ctx) => {
+    if (it.camada === 'empresa' && (it.cliente !== null || it.projeto !== null)) {
+      ctx.addIssue({ code: 'custom', message: 'item da empresa não tem cliente nem projeto' })
+    }
+    if (it.camada === 'projeto' && it.projeto === null) {
+      ctx.addIssue({ code: 'custom', message: 'item de projeto precisa do projeto' })
+    }
+  })
 
 export type ItemParaImportar = z.infer<typeof itemParaImportarSchema>
