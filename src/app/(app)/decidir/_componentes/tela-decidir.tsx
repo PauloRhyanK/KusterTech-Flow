@@ -537,6 +537,7 @@ function ItemAberto({
           <FormularioDoCartao
             key={JSON.stringify(ajuste.inicial)}
             tipoDoItem={item.tipo}
+            travaDePublicacao={item.ref.tipo === 'demanda' && item.ref.travaDePublicacao}
             espera={item.ref.tipo === 'demanda' ? item.ref.espera : null}
             desfecho={item.ref.tipo === 'demanda' ? item.ref.desfecho : null}
             inicial={ajuste.inicial}
@@ -548,6 +549,7 @@ function ItemAberto({
         ) : (
           cartao && (
             <CartaoDeFecho
+              travaDePublicacao={item.ref.tipo === 'demanda' && item.ref.travaDePublicacao}
               cartao={cartao}
               erro={erroDoCartao}
               pendente={pendente}

@@ -220,10 +220,13 @@ export function grupoAteOAr(
     naoChegouDesde: Date | null
     encerrada: string | null
     noArEm: Date | null
+    ressalva?: { conferidaEm: Date | null } | null
   },
   agora: Date,
 ): GrupoAteOAr | null {
   if (d.encerrada === 'no_ar') {
+    // Ressalva sem conferir não sai da tela com o tempo.
+    if (d.ressalva && !d.ressalva.conferidaEm) return 'no_ar'
     return d.noArEm && agora.getTime() - d.noArEm.getTime() <= TRINTA_DIAS_MS ? 'no_ar' : null
   }
   if (d.encerrada) return null

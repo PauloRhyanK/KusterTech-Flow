@@ -3,6 +3,8 @@ import { afterAll, beforeEach, expect, test } from 'vitest'
 import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
+import { buscarDemandasParaAFabrica } from '@/modules/demandas/recepcao-fabrica'
+import { criarFonteDaFabrica } from '@/modules/fabrica/service'
 import { obterListaDeDemandas, obterPaginaDaDemanda } from '@/modules/demandas/queries'
 import { conferirRessalvaPeloPaulo } from '@/modules/demandas/ressalva-service'
 import { criarUsuario } from '@/modules/usuarios/service'
@@ -106,4 +108,19 @@ test('sem permissão → ErroDeAutorizacao e nada é gravado', async () => {
     ErroDeAutorizacao,
   )
   expect(await db.eventoDaDemanda.count({ where: { tipo: 'ressalva_conferida' } })).toBe(0)
+})
+
+test('sem conferir, a ressalva antiga continua na tela Demandas', async () => {
+  const ha60 = new Date(Date.now() - 60 * 24 * 60 * 60_000)
+  await db.demanda.update({ where: { id }, data: { noArEm: ha60 } })
+  expect((await linhaNoAr()).estado.texto).toBe('No ar com ressalva')
+})
+
+test('a conferência não volta para a Fábrica', async () => {
+  const { token } = await criarFonteDaFabrica(admin, 'kit')
+  const antes = await buscarDemandasParaAFabrica(`Bearer ${token}`, '0', new Date())
+  const cursor = (antes.corpo as { cursor: string }).cursor
+  await conferirRessalvaPeloPaulo(admin, id)
+  const depois = await buscarDemandasParaAFabrica(`Bearer ${token}`, cursor, new Date())
+  expect((depois.corpo as { demandas: unknown[] }).demandas).toEqual([])
 })

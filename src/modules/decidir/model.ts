@@ -184,6 +184,9 @@ export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rot
   publicacao: [],
 }
 
+const BOTOES_DA_TRAVA_DE_PUBLICACAO =
+  'Publicar mesmo assim: coloca no ar agora, com o aviso acima ainda valendo. Encerrar sem publicar: a demanda é encerrada e nada vai ao ar.'
+
 const RESPOSTAS_DA_TRAVA_DE_PUBLICACAO = [
   { chave: 'retomar', rotulo: 'Publicar mesmo assim' },
   { chave: 'encerrar', rotulo: 'Encerrar sem publicar' },
@@ -259,7 +262,9 @@ export function textoDaTrava(
   if (espera === 'teste_falhou') {
     return `${limpo || 'O teste no navegador falhou.'}\n\n${BOTOES_DO_TESTE_QUE_FALHOU}`
   }
-  if (ehTravaDePublicacao(limpo)) return motivoDaRessalva(limpo)
+  if (ehTravaDePublicacao(limpo)) {
+    return `${motivoDaRessalva(limpo)}\n\n${BOTOES_DA_TRAVA_DE_PUBLICACAO}`
+  }
   return limpo || 'A demanda está travada e espera você.'
 }
 

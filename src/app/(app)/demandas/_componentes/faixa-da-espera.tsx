@@ -264,11 +264,6 @@ export function FaixaDaEspera({
             </p>
           )}
         </div>
-        {podeAgir && faixa.encerrar && (
-          <div className="w-full sm:w-auto">
-            <EncerrarDemanda demandaId={demandaId} rotulo={faixa.encerrar} />
-          </div>
-        )}
         {podeAgir && faixa.acoes.length > 0 && (
           <BotoesDaDecisao
             ctx={{ demandaId, versao, etapaAtual }}
@@ -279,6 +274,11 @@ export function FaixaDaEspera({
             responder={faixa.responder === true}
             retomar={faixa.retomar}
           />
+        )}
+        {podeAgir && faixa.encerrar && (
+          <div className="w-full sm:w-auto">
+            <EncerrarDemanda demandaId={demandaId} rotulo={faixa.encerrar} />
+          </div>
         )}
         {faixa.aviso && <p className="basis-full text-xs text-text-secondary">{faixa.aviso}</p>}
       </section>

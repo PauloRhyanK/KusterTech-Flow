@@ -49,8 +49,20 @@ export const ROTULO_DA_ACAO: Record<Acao, string> = {
 const resposta = (r: string | null): Linha[] =>
   r ? [{ rotulo: 'Resposta a quem pediu', valor: r }] : []
 
+const ROTULO_NA_TRAVA_DE_PUBLICACAO: Partial<Record<Acao, string>> = {
+  retomar: 'Publicar mesmo assim',
+  encerrar: 'Encerrar sem publicar',
+}
+
 /** Uma linha por campo do cartão, no texto que o Paulo confirma. */
-export function linhasDoCartao(c: Cartao): Linha[] {
+export function linhasDoCartao(c: Cartao, travaDePublicacao = false): Linha[] {
+  // Publicar não tem volta: a confirmação diz com todas as letras.
+  if (travaDePublicacao && c.acao === 'retomar') {
+    return [{ rotulo: 'Ação', valor: 'publicar mesmo assim (vai ao ar)' }, ...resposta(c.resposta)]
+  }
+  if (travaDePublicacao && c.acao === 'encerrar') {
+    return [{ rotulo: 'Ação', valor: 'encerrar sem publicar' }]
+  }
   switch (c.acao) {
     case 'destino':
       return [
@@ -124,6 +136,7 @@ export function linhasDoCartao(c: Cartao): Linha[] {
 
 /** "Pronto para registrar": confirmar envia o id deste cartão (um trocado depois é recusado). */
 export function CartaoDeFecho({
+  travaDePublicacao = false,
   cartao,
   erro,
   pendente,
@@ -131,6 +144,7 @@ export function CartaoDeFecho({
   onConfirmar,
   onAjustar,
 }: {
+  travaDePublicacao?: boolean
   cartao: CartaoNaTela
   erro: string | null
   pendente: boolean
@@ -148,7 +162,7 @@ export function CartaoDeFecho({
     >
       <p className="text-[11px] font-bold tracking-[0.08em] text-sucesso">PRONTO PARA REGISTRAR</p>
       <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed">
-        {linhasDoCartao(cartao.conteudo).map((l) => (
+        {linhasDoCartao(cartao.conteudo, travaDePublicacao).map((l) => (
           <li
             key={l.rotulo}
             className={cn('break-words', l.atencao ? 'text-atencao' : 'text-text-primary')}
@@ -256,6 +270,7 @@ const LIMITE: Record<'escopo' | 'resposta' | 'ajuste' | 'comentario', number> = 
 
 /** "Ajustar": os campos editáveis do cartão; o Flow valida de novo ao salvar. */
 export function FormularioDoCartao({
+  travaDePublicacao = false,
   tipoDoItem,
   espera = null,
   desfecho = null,
@@ -265,6 +280,7 @@ export function FormularioDoCartao({
   onSalvar,
   onCancelar,
 }: {
+  travaDePublicacao?: boolean
   tipoDoItem: TipoDeItem
   /** A espera da demanda do item: algumas ações só cabem nela (entregar o que funciona). */
   espera?: Espera | null
@@ -366,7 +382,7 @@ export function FormularioDoCartao({
           >
             {acoes.map((a) => (
               <option key={a} value={a}>
-                {ROTULO_DA_ACAO[a]}
+                {(travaDePublicacao && ROTULO_NA_TRAVA_DE_PUBLICACAO[a]) || ROTULO_DA_ACAO[a]}
               </option>
             ))}
           </select>

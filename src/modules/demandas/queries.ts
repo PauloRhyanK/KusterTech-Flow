@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import type { EstadoDoPedido } from '@/modules/fila-de-publicacao/model'
-import { EVENTOS_DA_RESSALVA, ressalvaDaDemanda } from './ressalva'
+import { CAUDA_DA_PUBLICACAO, EVENTOS_DA_RESSALVA, ressalvaDaDemanda } from './ressalva'
 import { estadoNoFio } from '@/modules/fila-de-publicacao/contrato'
 import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -214,7 +214,22 @@ export async function obterListaDeDemandas(
   const [abertas, noAr, orientadas, recebidas, fonte, opcoes, daTabela] = await Promise.all([
     db.demanda.findMany({ where: { ...ativo, encerrada: null }, select: selecao }),
     db.demanda.findMany({
-      where: { ...ativo, encerrada: 'no_ar', noArEm: { gte: trintaDias } },
+      // As dos últimos 30 dias e as publicadas com aviso (o grupo descarta as já conferidas).
+      where: {
+        ...ativo,
+        encerrada: 'no_ar',
+        OR: [
+          { noArEm: { gte: trintaDias } },
+          {
+            eventos: {
+              some: {
+                tipo: 'travada',
+                dados: { path: ['motivo'], string_ends_with: CAUDA_DA_PUBLICACAO },
+              },
+            },
+          },
+        ],
+      },
       select: selecao,
     }),
     // As encerradas como orientadas, com teto; o corte do dia é `ehDeHoje`.

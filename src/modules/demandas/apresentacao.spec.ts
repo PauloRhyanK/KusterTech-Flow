@@ -999,3 +999,26 @@ describe('no ar com ressalva', () => {
     expect(textoDoEvento('ressalva_conferida', {})).toBe('Conferida por você: funciona')
   })
 })
+
+describe('ressalva antiga', () => {
+  const antiga = (conferidaEm: Date | null) =>
+    demanda({
+      encerrada: 'no_ar',
+      noArEm: new Date('2026-09-01T12:00:00Z'),
+      ressalva: {
+        motivo: 'Sem as rotas.',
+        seguradaEm: new Date('2026-09-01T10:00:00Z'),
+        publicadaEm: new Date('2026-09-01T11:00:00Z'),
+        conferidaEm,
+      },
+    })
+  const noAr = (d: DemandaNaLista) => quadrosAteOAr([d], AGORA).find((q) => q.chave === 'no_ar')!
+
+  test('sem conferir, continua no grupo No ar depois de 30 dias', () => {
+    expect(noAr(antiga(null))).toMatchObject({ numero: 1, comRessalva: 1 })
+  })
+
+  test('conferida, sai como as outras antigas', () => {
+    expect(noAr(antiga(AGORA)).numero).toBe(0)
+  })
+})

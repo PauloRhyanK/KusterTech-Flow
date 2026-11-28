@@ -633,9 +633,11 @@ describe('trava de publicação no Decidir', () => {
 })
 
 describe('texto da trava de publicação', () => {
-  it('não cita "Retomar", que não é o nome do botão', () => {
+  it('diz o que cada botão faz, com os nomes dos botões', () => {
     expect(
       textoDaTrava('travada', 'Sem as rotas. Retomar publica mesmo assim; Encerrar não publica.'),
-    ).toBe('Sem as rotas.')
+    ).toBe(
+      'Sem as rotas.\n\nPublicar mesmo assim: coloca no ar agora, com o aviso acima ainda valendo. Encerrar sem publicar: a demanda é encerrada e nada vai ao ar.',
+    )
   })
 })

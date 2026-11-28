@@ -198,3 +198,28 @@ describe('trava de publicação', () => {
     expect(screen.getByText('Sem clicar, continua esperando.')).toBeInTheDocument()
   })
 })
+
+describe('ordem dos botões da trava de publicação', () => {
+  test('como no desenho: publicar antes de encerrar', () => {
+    render(
+      <FaixaDaEspera
+        demandaId={ID}
+        versao={0}
+        etapaAtual="testada"
+        podeAgir
+        faixa={{
+          titulo: 'A Fábrica pede para não publicar',
+          contexto: '',
+          acoes: ['retomar'],
+          retomar: 'Publicar mesmo assim',
+          encerrar: 'Encerrar sem publicar',
+          aviso: 'x',
+        }}
+      />,
+    )
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Publicar mesmo assim',
+      'Encerrar sem publicar',
+    ])
+  })
+})
