@@ -76,6 +76,7 @@ async function fotografar(demandaId: string): Promise<{
               numero: true,
               conteudo: true,
               aprovadaPorId: true,
+              aprovadaPelaPolitica: true,
               etapas: {
                 select: {
                   chave: true,
@@ -151,7 +152,13 @@ async function fotografar(demandaId: string): Promise<{
       encerrada: d.encerrada !== null,
       tipo: d.tipo?.toLowerCase() ?? null,
       revisao: revisao
-        ? { id: revisao.id, numero: revisao.numero, triagem: conteudo.triagem ?? null }
+        ? {
+            id: revisao.id,
+            numero: revisao.numero,
+            triagem: conteudo.triagem ?? null,
+            aprovadaPorId: revisao.aprovadaPorId,
+            aprovadaPelaPolitica: revisao.aprovadaPelaPolitica,
+          }
         : null,
       etapas: (revisao?.etapas ?? []).map((e) => ({
         chave: e.chave,
@@ -209,11 +216,15 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     }
     return true
   }
+  // a decisão do dono (aprovou o plano na conversa) é registrada como dele, com quem aprovou
   const r = await registrarEvento({
     demandaId,
     idExterno: `v2:${demandaId}:${passo.chave}`,
-    evento: { ...passo.evento, ator: 'fabrica' } as EventoAplicavel & { ator: 'fabrica' },
-    origem: 'fabrica',
+    evento: { ...passo.evento, ator: passo.peloDono ? 'paulo' : 'fabrica' } as EventoAplicavel & {
+      ator: 'fabrica' | 'paulo'
+    },
+    origem: passo.peloDono ? 'paulo' : 'fabrica',
+    ...(passo.peloDono ? { usuarioId: passo.peloDono } : {}),
     em: agora,
     contrato: 2,
   })
