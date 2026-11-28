@@ -155,3 +155,16 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | (re-revisão) Tela e servidor com regras diferentes para "versão velha"; comparação pela hora da versão | corrigido: uma regra só (`pedidoNaoLidoPelaVersao`): mensagem do dono depois do que o turno que fez a versão leu (`ateSeq`); a mensagem do crítico diz que vai incluir o pedido |
 | (re-revisão) Celular só abria no plano no primeiro carregamento; turno longo contava como espera | corrigido: abre no plano quando chega a hora de aprovar; turno rodando não conta para o limite de 10 min |
 
+## Revisão independente do M4d (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| A conferência do reaproveitamento aceitava item desatualizado ou vencido | corrigido: mesma regra de situação e validade da busca; mensagem própria |
+| Proposta da entrega (texto da IA) chegava ao planejador sem curadoria | corrigido: o planejador lê só `confirmado` e `hipotese` |
+| Falha ao gravar a proposta da entrega parava o ciclo e se perdia | corrigido: falha registrada no log, sem parar a demanda |
+| Índice único não barrava item da empresa repetido (NULL) | corrigido: `NULLS NOT DISTINCT` |
+| Importação pelo nome exato, com arquivados | corrigido: pelo nome normalizado, sem arquivados |
+| Camada sem combinar com o escopo | corrigido: empresa sem cliente nem projeto; projeto exige projeto |
+| Limite de 200 antes de pontuar | corrigido: confirmados primeiro, 500 candidatos |
+| Reaproveitamento malformado do script do dono ignorado | corrigido: vira problema do plano |
+

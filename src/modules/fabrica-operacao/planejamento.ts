@@ -9,6 +9,8 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
+import { termosDaBusca } from '@/modules/conhecimento/model'
+import { buscarParaDemanda, type ItemParaOPlanejador } from '@/modules/conhecimento/service'
 import { proximaTentativa } from './agenda'
 import {
   respostaDoCriticoSchema,
@@ -67,6 +69,8 @@ export interface PacoteDoTurno {
     problemas: unknown
     critica: unknown
   } | null
+  /** Itens do catálogo que esta demanda pode usar (escopo do cliente), os mais próximos do pedido. */
+  conhecimento: ItemParaOPlanejador[]
 }
 
 export type ResultadoDoTurno =
@@ -203,6 +207,7 @@ async function pacote(
   demandaId: string,
   decisao: Extract<DecisaoDoTurno, { tipo: 'planejar' | 'criticar' }>,
   perguntasFeitas: number,
+  agora: Date,
 ): Promise<{ pacote: PacoteDoTurno; repo: string; ateSeq: bigint | null }> {
   const d = await tx.demanda.findUniqueOrThrow({
     where: { id: demandaId },
@@ -236,6 +241,12 @@ async function pacote(
       critica: true,
     },
   })
+  const conhecimento = await buscarParaDemanda(
+    tx,
+    demandaId,
+    termosDaBusca(`${d.titulo} ${d.descricao ?? ''}`),
+    agora,
+  )
   return {
     repo: d.repositorio!.nomeCompleto,
     ateSeq: mensagens.at(-1)?.seq ?? null,
@@ -270,6 +281,7 @@ async function pacote(
             critica: revisao.critica,
           }
         : null,
+      conhecimento,
     },
   }
 }
@@ -297,7 +309,7 @@ export async function pegarTurno(workerId: string, agora: Date): Promise<TarefaP
         await avisar(tx, id, decisao.texto, agora)
         continue
       }
-      const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas)
+      const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
           demandaId: id,

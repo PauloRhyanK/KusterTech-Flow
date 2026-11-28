@@ -9,6 +9,8 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
+import { conferirReutilizacao } from '@/modules/conhecimento/model'
+import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa } from './agenda'
 import { proximaTarefaDeGate } from './gates-da-etapa'
@@ -154,6 +156,27 @@ export interface RevisaoProposta {
   problemas: string[]
   /** O que mudou de forma material em relação à revisão aprovada (vazio se não havia ou se herdou). */
   mudancas: string[]
+}
+
+/** Entradas de `conteudo.reutilizacao` sem `itemId`/`versao` em texto (o script do dono não passa pelo schema). */
+function malformadas(conteudo: unknown): number {
+  const lista = (conteudo as { reutilizacao?: unknown } | null)?.reutilizacao
+  return Array.isArray(lista) ? lista.length - reutilizacaoCitada(conteudo).length : 0
+}
+
+/** `conteudo.reutilizacao` como lista de `{ itemId, versao }` (o resto da validação é do schema). */
+function reutilizacaoCitada(conteudo: unknown): { itemId: string; versao: string }[] {
+  const lista = (conteudo as { reutilizacao?: unknown } | null)?.reutilizacao
+  if (!Array.isArray(lista)) return []
+  return lista
+    .filter(
+      (r): r is { itemId: string; versao: string } =>
+        typeof r === 'object' &&
+        r !== null &&
+        typeof (r as { itemId?: unknown }).itemId === 'string' &&
+        typeof (r as { versao?: unknown }).versao === 'string',
+    )
+    .map((r) => ({ itemId: r.itemId, versao: r.versao }))
 }
 
 const travaDoPlano = (planoId: string) =>
@@ -314,6 +337,20 @@ export async function proporRevisaoNa(
   const problemas = lidas.success
     ? validarPlano(proposto, { repositorioDaDemanda: demanda.repositorioId, origem: e.origem })
     : ['As etapas do plano vieram em formato inválido.']
+  // reaproveitamento citado: o item existe, esta demanda pode usá-lo e a versão é a do catálogo (AC05/AC16)
+  const citados = reutilizacaoCitada(e.conteudo)
+  if (citados.length > 0) {
+    const visiveis = await itensVisiveis(
+      tx,
+      e.demandaId,
+      citados.map((c) => c.itemId),
+      agora,
+    )
+    problemas.push(...conferirReutilizacao(citados, visiveis))
+  }
+  if (malformadas(e.conteudo) > 0) {
+    problemas.push('Reaproveitamento com item sem `itemId` ou `versao` em texto.')
+  }
   const plano = await tx.planoOperacional.upsert({
     where: { demandaId: e.demandaId },
     create: { demandaId: e.demandaId },

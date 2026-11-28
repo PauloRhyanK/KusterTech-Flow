@@ -80,7 +80,8 @@ export async function obterTelaDoPlanejamento(
       select: { autor: true, tipo: true, texto: true, opcao: true, pergunta: true },
     }),
     db.turnoDePlanejamento.findFirst({
-      where: { demandaId, encerradoEm: null },
+      // reserva vencida (worker caiu) não conta como trabalho em curso
+      where: { demandaId, encerradoEm: null, reservaExpiraEm: { gt: new Date() } },
       select: { finalidade: true },
     }),
     db.revisaoDoPlano.findFirst({

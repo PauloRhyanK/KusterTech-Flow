@@ -150,6 +150,11 @@ describe('sincronizarDemandasV2', () => {
     const d = await demanda(id)
     expect(await eventos(id)).toEqual(expect.arrayContaining(['parte_feita', 'etapa_concluida']))
     expect(d.etapaAtual).toBe('no_ar')
+    // o que foi entregue vira proposta de conhecimento do projeto, uma vez
+    await sincronizarDemandasV2(AGORA)
+    expect(
+      await db.itemDeConhecimento.count({ where: { demandaId: id, situacao: 'proposta' } }),
+    ).toBe(1)
     expect(d.partes[0]).toMatchObject({ estado: 'PUBLICANDO', commitAlvo: SHA })
 
     const buscar = (async () =>

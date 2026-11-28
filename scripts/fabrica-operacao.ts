@@ -2,11 +2,17 @@
 //   worker-criar <nome> --email <admin>        mostra o token uma única vez (guarde num arquivo 0600)
 //   worker-revogar <nome> --email <admin>
 //   plano <arquivo.json> --email <admin>       { demandaId, conteudo, etapas[] } já aprovado pelo dono
+//   conhecimento-importar <arquivo.json> --email <admin>   lista de itens do catálogo (cria ou atualiza)
+//   conhecimento-listar <projeto|todos> --email <admin>     id, camada, situação, versão e título
+//   conhecimento-confirmar <id> --email <admin>             proposta vira conhecimento confirmado
+//   conhecimento-desatualizar <id> --email <admin>
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 
 const USO =
-  'Uso: fabrica-operacao worker-criar <nome> | worker-revogar <nome> | plano <arquivo.json> --email <admin>'
+  'Uso: fabrica-operacao worker-criar <nome> | worker-revogar <nome> | plano <arquivo.json> | ' +
+  'conhecimento-importar <arquivo.json> | conhecimento-listar <projeto|todos> | ' +
+  'conhecimento-confirmar <id> | conhecimento-desatualizar <id> --email <admin>'
 
 async function principal(): Promise<void> {
   if (!process.env.DATABASE_URL && typeof process.loadEnvFile === 'function') {
@@ -59,6 +65,26 @@ async function principal(): Promise<void> {
       const dados = JSON.parse(readFileSync(argumento, 'utf8'))
       const { revisaoId } = await servico.registrarPlanoAprovado(sujeito, dados)
       console.error(`Plano registrado: revisão ${revisaoId}.`)
+    } else if (comando === 'conhecimento-importar') {
+      const conhecimento = await import('@/modules/conhecimento/service')
+      const itens = JSON.parse(readFileSync(argumento, 'utf8'))
+      if (!Array.isArray(itens)) throw new Error('O arquivo precisa ter uma lista de itens.')
+      const r = await conhecimento.importarConhecimento(sujeito, itens)
+      console.error(`Catálogo: ${r.criados} criados, ${r.atualizados} atualizados.`)
+    } else if (comando === 'conhecimento-listar') {
+      const itens = await db.itemDeConhecimento.findMany({
+        where: argumento === 'todos' ? {} : { projeto: { nome: argumento } },
+        orderBy: [{ camada: 'asc' }, { titulo: 'asc' }],
+        select: { id: true, camada: true, situacao: true, versao: true, titulo: true },
+      })
+      for (const i of itens) {
+        process.stdout.write(`${i.id}\t${i.camada}\t${i.situacao}\t${i.versao}\t${i.titulo}\n`)
+      }
+    } else if (comando === 'conhecimento-confirmar' || comando === 'conhecimento-desatualizar') {
+      const conhecimento = await import('@/modules/conhecimento/service')
+      const situacao = comando === 'conhecimento-confirmar' ? 'confirmado' : 'desatualizado'
+      await conhecimento.marcarConhecimento(sujeito, argumento, situacao)
+      console.error(`Item ${argumento}: ${situacao}.`)
     } else {
       console.error(USO)
       process.exitCode = 1

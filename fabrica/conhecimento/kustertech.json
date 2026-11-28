@@ -1,0 +1,72 @@
+[
+  {
+    "chave": "decisoes-aprovadas",
+    "camada": "projeto",
+    "titulo": "Decisões aprovadas do Flow (D13–D69, invariantes, aceites)",
+    "resumo": "Decisões de produto e técnicas que prevalecem sobre tudo: invariantes 1–10 e aceites A01–A16. Ler antes de propor mudança de comportamento.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/decisoes-aprovadas.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": "KusterTech Flow"
+  },
+  {
+    "chave": "blueprint-ux-ui",
+    "camada": "projeto",
+    "titulo": "Blueprint de UX/UI do Flow",
+    "resumo": "Telas, jornadas, estados e padrões de interface. Tela nova segue estes padrões e tem desenho aprovado antes do código.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/blueprint-ux-ui.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": "KusterTech Flow"
+  },
+  {
+    "chave": "identidade-visual",
+    "camada": "empresa",
+    "titulo": "Identidade visual KusterTech",
+    "resumo": "Tokens de cor, temas, tipografia, componentes e tom de voz. Cores só pelos tokens semânticos.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/identidade-visual.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": null
+  },
+  {
+    "chave": "plano-tecnico-mvp",
+    "camada": "projeto",
+    "titulo": "Plano técnico do Flow (MVP)",
+    "resumo": "Arquitetura do Flow: Next.js, Prisma, Postgres, worker, módulos por catálogo (D71), autorização no servidor (A16), regras puras em model.ts com teste antes.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/superpowers/specs/2026-10-23-central-de-operacoes-plano-tecnico-mvp.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": "KusterTech Flow"
+  },
+  {
+    "chave": "demanda-ate-o-ar",
+    "camada": "projeto",
+    "titulo": "Demanda até o ar",
+    "resumo": "Ciclo da demanda (recebida → planejada → desenvolvida → entregue → no ar), partes, publicação pela fila e conferência da versão.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/superpowers/specs/2026-11-25-demanda-ate-o-ar-design.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": "KusterTech Flow"
+  },
+  {
+    "chave": "decidir",
+    "camada": "projeto",
+    "titulo": "Decidir (conversas com o dono)",
+    "resumo": "Como a Fábrica pede decisões ao dono: itens, cartões e conversa.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/superpowers/specs/2026-11-19-decidir-design.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": "KusterTech Flow"
+  },
+  {
+    "chave": "fabrica-2-0-plano",
+    "camada": "empresa",
+    "titulo": "Fábrica 2.0: plano de implementação",
+    "resumo": "Motor da Fábrica no Flow: etapas, execuções com reserva, gates por SHA, planejamento com o dono e aprovação da versão exata.",
+    "origemUrl": "https://github.com/PauloRhyanK/KusterTech-Flow/blob/91dabf42068ee6b98cf318f6432312099328aa2e/docs/superpowers/plans/2026-11-27-fabrica-2-0-plano-de-implementacao.md",
+    "versao": "91dabf42068e",
+    "situacao": "confirmado",
+    "projeto": null
+  }
+]

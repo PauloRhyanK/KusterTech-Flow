@@ -8,6 +8,7 @@ import type { EventoAplicavel } from '@/modules/demandas/transicoes'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
+import { proporAprendizadoDaEntrega } from '@/modules/conhecimento/service'
 import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
@@ -23,6 +24,13 @@ async function fotografar(demandaId: string): Promise<{
   parteId: string
   repositorioId: string
   aprovadaPorId: string | null
+  aprendizado: {
+    projetoId: string
+    titulo: string
+    resumo: string
+    versao: string
+    origemUrl: string | null
+  }
 } | null> {
   const d = await db.demanda.findUnique({
     where: { id: demandaId },
@@ -33,6 +41,8 @@ async function fotografar(demandaId: string): Promise<{
       encerrada: true,
       tipo: true,
       criadaPorId: true,
+      titulo: true,
+      projetoId: true,
       partes: {
         orderBy: { ordem: 'asc' },
         take: 1,
@@ -113,7 +123,24 @@ async function fotografar(demandaId: string): Promise<{
     select: { idExterno: true },
   })
   const conteudo = (revisao?.conteudo ?? {}) as Record<string, unknown>
+  const entregas = Array.isArray(conteudo.entregas)
+    ? conteudo.entregas.filter((x): x is string => typeof x === 'string')
+    : []
+  const prs = (revisao?.etapas ?? []).map((e) => e.prUrl).filter((u): u is string => u !== null)
   return {
+    aprendizado: {
+      projetoId: d.projetoId,
+      titulo: d.titulo,
+      resumo: [
+        typeof conteudo.objetivo === 'string' ? conteudo.objetivo : null,
+        ...entregas.map((e) => `- ${e}`),
+        ...(prs.length > 0 ? [`PRs: ${prs.join(', ')}`] : []),
+      ]
+        .filter((x) => x !== null)
+        .join('\n'),
+      versao: parte.commitAlvo ?? 'sem commit',
+      origemUrl: prs[0] ?? null,
+    },
     parteId: parte.id,
     repositorioId: parte.repositorioId,
     // plano aprovado pela política não tem quem aprovou: quem abriu a demanda responde pela publicação
@@ -190,6 +217,18 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     em: agora,
     contrato: 2,
   })
+  if (r.resultado === 'aplicado' && passo.chave.startsWith('entregue:')) {
+    // o que foi entregue vira proposta de conhecimento do projeto (curadoria confirma depois); uma falha
+    // aqui não pode parar a demanda, que já avançou
+    try {
+      await proporAprendizadoDaEntrega(db, { demandaId, ...lido.aprendizado })
+    } catch (erro) {
+      log.warn(
+        { demandaId, erro: resumirErroParaLog(erro) },
+        'fábrica 2.0: proposta de conhecimento da entrega não gravada',
+      )
+    }
+  }
   if (r.resultado !== 'aplicado') {
     log.warn(
       {

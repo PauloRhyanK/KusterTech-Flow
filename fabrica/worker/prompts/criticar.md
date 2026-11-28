@@ -12,7 +12,8 @@ Confira, investigando o repositório quando precisar:
 3. **Verificação:** cada critério dá para conferir? Cada etapa tem um comando que prova o que ela faz?
 4. **Riscos:** o risco da triagem condiz com o que o plano mexe (dados, autorização, migração, pagamento)?
    Falta algum risco importante?
-5. **Reaproveitamento:** existe no repositório algo pronto que o plano ignorou?
+5. **Reaproveitamento:** existe no repositório ou em `conhecimento` (o catálogo que veio no arquivo) algo
+   pronto que o plano ignorou? O que o plano cita em `reutilizacao` faz sentido?
 
 Aprove só se não houver problema de gravidade alta ou média. Apontamentos curtos, concretos, em português.
 
