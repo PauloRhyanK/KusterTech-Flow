@@ -38,7 +38,7 @@
 - [ ] `conteudoDoPlanoSchema` (zod): `objetivo`, `entregas[]`, `foraDoEscopo[]`, `riscos[]`, `criterios[]` (verificáveis), `suposicoes[]`, `estimativa {etapas, horas, cota: baixa|media|alta}`, `triagem` (o do M3), `reutilizacao[] {itemId, versao, decisao: reutilizar|adaptar|construir, motivo}`, `decisoes[] {pergunta, resposta}`.
 - [ ] `validarPlano(conteudo, etapas, contexto)` puro: estrutura, ciclos, repositório da demanda, caminhos protegidos, toda implementação com `instrucoes` e `verificacao`, `temTela` ⇒ existe etapa `desenho` antes das de código, `reutilizacao.itemId` visível para o cliente da demanda. Devolve lista de problemas em português.
 - [ ] `hashDoPlano` = SHA-256 do JSON canônico `{conteudo, etapas}`.
-- [ ] `mudancaMaterial(aprovada, nova)`: material = qualquer diferença em objetivo, entregas, foraDoEscopo, riscos, criterios, repositórios, conjunto/tipo de etapas, ampliação de `arquivos`. Não material = texto de `instrucoes`, `verificacao`, prioridade, `suposicoes` só acrescidas. Revisão não material herda a aprovação (`aprovacaoHerdadaDe`); material nasce sem aprovação e marca a anterior `substituida`.
+- [ ] `mudancaMaterial(aprovada, nova)`: material = qualquer diferença em objetivo, entregas, foraDoEscopo, riscos, criterios, repositórios, conjunto/tipo de etapas, ampliação de `arquivos`. Não material = texto de `instrucoes`, prioridade, dependências, `suposicoes` só acrescidas (a `verificacao` é material: afrouxar um gate exige o dono; qualquer campo novo no conteúdo também). Revisão não material herda a aprovação (`aprovacaoHerdadaDe`); material nasce sem aprovação e marca a anterior `substituida`.
 - [ ] Migration aditiva: `RevisaoDoPlano.estado`, `criticaJson`, `aprovacaoHerdadaDe`, `aprovadaPelaPolitica Boolean @default(false)`, `modeloPlanejador`, `modeloCritico`.
 - [ ] Service: `proporRevisao` (rascunho), `aprovarRevisao(sujeito, revisaoId, hash)` (só a última, só `criticada` ou `validada` sem crítico exigido, hash igual, `demandas.decidir`), `registrarPlanoAprovado` passa a ser propor + aprovar (o script do M3 continua funcionando).
 - [ ] Admissão (`pegarTarefa`): só etapas da última revisão, e só se ela está aprovada; revisão substituída cancela suas etapas `pendente` e deixa terminar as que estão em execução (resultado não avança). Testes de integração dos 2 primeiros pontos do Review Focus.
@@ -112,3 +112,16 @@
 ## Ordem
 
 M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4f. Cada PR com revisão independente e CI verde; merge depois do CI (autonomia do plano 0a). Exercícios de aceite ao fim, com o dono.
+
+## Revisão independente do M4a (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| Admissão concorrente com a aprovação podia ressuscitar uma etapa cancelada e rodá-la duas vezes | corrigido: a aprovação toma a trava da admissão, e a admissão só toma etapa ainda `pendente` |
+| Ajuste não material numa etapa em curso ou feita a fazia rodar de novo (comparava a definição inteira) | corrigido: aproveita pela chave quando a própria etapa não mudou de forma material; a linha recebe o texto novo |
+| Campos extras nas etapas (estado, PR) eram gravados fora do hash | corrigido: `etapasDoPlanoSchema` lê só a definição; formato inválido vira plano inválido |
+| Caminhos com `..`, `./`, `/` ou maiúsculas escapavam da checagem de protegidos | corrigido: recusados; comparação sem diferenciar maiúsculas |
+| Estado da demanda conferido fora da transação | corrigido: conferido sob a trava do plano |
+| Aprovação herdada perdia "aprovada pela política" | corrigido: herda também essa marca |
+| Campo desconhecido no conteúdo e troca do comando de verificação passavam como não materiais | corrigido: ambos são materiais |
+
