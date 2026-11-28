@@ -106,7 +106,11 @@ const SENSIVEIS = [
   /(^|\/)prisma\//,
   /(^|\/)migrations?\//,
   /\.sql$/,
-  /(^|\/)auth(\/|$)/,
+  /(^|\/)auth/,
+  /autoriz/,
+  /(^|\/)[^/]*\.config\.[a-z]+$/,
+  /(^|\/)\.npmrc$/,
+  /(^|\/)\.env/,
   /(^|\/)\.github\//,
   /(^|\/)package\.json$/,
   /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/,
@@ -115,6 +119,10 @@ const SENSIVEIS = [
   /(^|\/)scripts\//,
   /^\*\*?$/,
 ]
+/** Arquivo (caminho real ou glob declarado) que nunca é de baixo risco. */
+export const ehArquivoSensivel = (caminho: string): boolean =>
+  SENSIVEIS.some((r) => r.test(caminho.toLowerCase()))
+
 /** Na aprovação pela política, só comandos de verificação conhecidos (o dono não viu o comando). */
 const VERIFICACAO_DA_POLITICA =
   /^pnpm (test|lint|typecheck|format:check|exec vitest run|test:integration)( [\w./@:=-]+)*$/
@@ -132,9 +140,7 @@ export function aprovavelPelaPolitica(e: {
   critica: 'aprovado' | 'ajustar' | null
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
 }): boolean {
-  const sensivel = e.etapas.some((et) =>
-    et.arquivos.some((a) => SENSIVEIS.some((r) => r.test(a.toLowerCase()))),
-  )
+  const sensivel = e.etapas.some((et) => et.arquivos.some(ehArquivoSensivel))
   const verificacaoConhecida = e.etapas.every(
     (et) => et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim()),
   )

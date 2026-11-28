@@ -4,6 +4,7 @@
  * a revisão (LLM) num código que nem passa nos testes.
  */
 import { avaliarMerge, type EstadoDoCi, type ResultadoDoGate } from './gates'
+import { ehArquivoSensivel } from './turnos'
 
 /** Sempre protegidos nas etapas (config por repositório fica para depois). */
 export const PROTEGIDOS_DA_ETAPA: readonly string[] = [
@@ -20,9 +21,21 @@ export interface EntradaDosGates {
   verificacao: { codigo: number } | null
   revisao: { resultado: string; achados?: unknown; criterios?: unknown } | null
   arquivos: string[]
+  /** Plano aprovado pela política: arquivo sensível no PR real exige o dono, diga o plano o que disser. */
+  aprovadaPelaPolitica?: boolean
 }
 
 export function decidirGates(e: EntradaDosGates): ResultadoDoGate {
+  const sensiveis = e.aprovadaPelaPolitica ? e.arquivos.filter(ehArquivoSensivel) : []
+  if (sensiveis.length > 0) {
+    return {
+      decisao: 'humano',
+      faltando: [],
+      motivos: [
+        `plano aprovado pela política, mas o PR mexe em arquivo sensível (${sensiveis.slice(0, 3).join(', ')}); precisa do dono`,
+      ],
+    }
+  }
   if (e.verificacao !== null && e.verificacao.codigo !== 0) {
     return {
       decisao: 'corrigir',

@@ -134,7 +134,7 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | Planejador podia perguntar em loop (no "vai sozinho", depois das 12 perguntas, ou com o crítico pedindo ajuste) | corrigido: pergunta fora da permissão é saída inválida; pergunta sem resposta sempre passa a vez ao dono |
 | Resposta do dono durante um turno se perdia | corrigido: o turno guarda até que mensagem leu (`ateSeq`); mensagem do dono depois disso chama o planejador |
 | Plano aprovado pela política não tinha quem assinasse a publicação | corrigido: quem abriu a demanda assina; sem ninguém, a demanda trava com o motivo |
-| Política confiava só no risco declarado pelos agentes | corrigido: arquivos sensíveis (dados, migrações, autorização, dependências, CI, infraestrutura, scripts) e verificação fora da lista levam ao dono |
+| Política confiava só no risco declarado pelos agentes | corrigido: arquivos sensíveis (dados, migrações, autorização, dependências, CI, infraestrutura, scripts, configs) e verificação fora da lista levam ao dono; e, como um glob largo (`src/**`) passa na declaração, o gate confere os arquivos reais do PR e manda ao dono se algum for sensível |
 | Recuo contava todas as falhas da demanda; aviso das 3 falhas esperava o recuo | corrigido: conta só as falhas seguidas desde o dono; o aviso sai na hora |
 | Tamanho da resposta medido diferente do envio | corrigido: medido como o worker envia |
 | Cada pedido de tarefa olha todas as demandas v2 | **aceito na escala do piloto** |
