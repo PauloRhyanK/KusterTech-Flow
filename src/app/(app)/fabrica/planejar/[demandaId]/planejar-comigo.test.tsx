@@ -57,7 +57,7 @@ describe('PlanejarComigo', () => {
       ultima: null,
       aprovada: null,
     })
-    render(<PlanejarComigo demanda={demanda} tela={tela} />)
+    render(<PlanejarComigo demanda={demanda} tela={tela} podeAgir />)
     expect(screen.getByRole('heading', { name: 'Real ou estimado?' })).toBeInTheDocument()
     const opcoes = screen.getAllByRole('button', { name: /Os dois|Só o real/ })
     expect(opcoes[0]).toHaveAccessibleName(/Recomendada/)
@@ -78,7 +78,7 @@ describe('PlanejarComigo', () => {
       ultima: revisao({ numero: 1 }),
       aprovada: null,
     })
-    const { container } = render(<PlanejarComigo demanda={demanda} tela={tela} />)
+    const { container } = render(<PlanejarComigo demanda={demanda} tela={tela} podeAgir />)
     expect(screen.getByRole('button', { name: 'Aprovar esta versão e começar' })).toBeEnabled()
     expect(container.querySelector('input[name="hash"]')).toHaveValue('a'.repeat(64))
     expect(screen.getByText('Crítica independente aprovou')).toBeInTheDocument()
@@ -97,11 +97,23 @@ describe('PlanejarComigo', () => {
         conteudo: { objetivo: 'Ver o custo.', entregas: ['Página Custos'] },
       }),
     })
-    render(<PlanejarComigo demanda={demanda} tela={tela} />)
-    const aviso = screen.getByRole('alert')
+    render(<PlanejarComigo demanda={demanda} tela={tela} podeAgir />)
+    const aviso = screen.getByRole('region', { name: 'O plano mudou' })
     expect(aviso).toHaveTextContent('a Fábrica parou até você aprovar a versão 2')
     expect(within(aviso).getByText('Saiu:', { exact: false })).toBeInTheDocument()
     expect(within(aviso).getByRole('button', { name: 'Aprovar a versão 2' })).toBeInTheDocument()
+  })
+
+  test('quem só lê não vê responder nem aprovar', () => {
+    const tela = montarTela({
+      temTela: false,
+      mensagens: [],
+      turnoEmCurso: null,
+      ultima: revisao({ numero: 1 }),
+      aprovada: null,
+    })
+    render(<PlanejarComigo demanda={demanda} tela={tela} podeAgir={false} />)
+    expect(screen.queryByRole('button', { name: /Aprovar|Pedir ajuste/ })).toBeNull()
   })
 
   test('a Fábrica pensando: sem botões de opção nem de aprovar', () => {
@@ -112,7 +124,7 @@ describe('PlanejarComigo', () => {
       ultima: null,
       aprovada: null,
     })
-    render(<PlanejarComigo demanda={demanda} tela={tela} />)
+    render(<PlanejarComigo demanda={demanda} tela={tela} podeAgir />)
     expect(screen.getByText('A Fábrica está pensando…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Aprovar/ })).toBeNull()
   })

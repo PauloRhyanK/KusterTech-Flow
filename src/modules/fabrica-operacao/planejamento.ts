@@ -18,7 +18,12 @@ import {
 } from './contrato-do-planejamento'
 import type { ResultadoDaExecucao } from './etapas'
 import { DURACAO_DA_RESERVA_MS } from './reserva'
-import { aprovarRevisaoNa, proporRevisaoNa, type TarefaParaWorker } from './service'
+import {
+  aprovarRevisaoNa,
+  pedidoDoDonoDepois,
+  proporRevisaoNa,
+  type TarefaParaWorker,
+} from './service'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -481,6 +486,7 @@ async function aplicarDoCritico(
       hash: true,
       conteudo: true,
       etapasPropostas: true,
+      criadaEm: true,
       plano: { select: { demandaId: true, demanda: { select: { nivel: true, temTela: true } } } },
     },
   })
@@ -494,8 +500,10 @@ async function aplicarDoCritico(
       estado: critica.veredito === 'aprovado' ? 'criticada' : 'validada',
     },
   })
+  // pedido do dono no meio da crítica: a política não aprova; o planejador volta com a resposta dele
   const politica =
     critica.veredito === 'aprovado' &&
+    !(await pedidoDoDonoDepois(tx, revisao.plano.demandaId, revisao.criadaEm)) &&
     aprovavelPelaPolitica({
       nivel: nivelDe(revisao.plano.demanda.nivel),
       temTela: revisao.plano.demanda.temTela,
@@ -635,11 +643,15 @@ export async function responderNoPlanejamento(
       throw new ErroDeDominio('A demanda já foi entregue ou encerrada.')
     }
     if (opcao !== null) {
+      // opção só vale para a pergunta ainda aberta (a última mensagem da conversa)
       const ultima = await tx.mensagemDoPlanejamento.findFirst({
-        where: { demandaId, autor: 'fabrica', tipo: 'pergunta' },
+        where: { demandaId },
         orderBy: { seq: 'desc' },
-        select: { pergunta: true },
+        select: { pergunta: true, tipo: true },
       })
+      if (ultima?.tipo !== 'pergunta') {
+        throw new ErroDeDominio('Essa pergunta já foi respondida.')
+      }
       const opcoes = (
         (ultima?.pergunta as { opcoes?: { rotulo: string }[] } | null)?.opcoes ?? []
       ).map((o) => o.rotulo)

@@ -21,6 +21,8 @@ const ROTULO_DO_PASSO: Record<PassoDaTrilha, string> = {
 const COTA: Record<string, string> = { baixa: 'baixo', media: 'médio', alta: 'alto' }
 /** Enquanto a Fábrica pensa, a tela se atualiza sozinha. */
 const ATUALIZAR_A_CADA_MS = 5_000
+/** Depois de 10 min sem mudança, para de atualizar e oferece o botão. */
+const MAX_ATUALIZACOES = 120
 
 function Trilha({ passo }: { passo: Tela['passo'] }) {
   const atual = passo === 'aprovado' ? PASSOS.length : PASSOS.indexOf(passo)
@@ -56,8 +58,8 @@ function Selos({ respondidas }: { respondidas: Tela['respondidas'] }) {
   if (respondidas.length === 0) return null
   return (
     <ul className="mb-4 flex flex-wrap gap-2" aria-label="Respostas já dadas">
-      {respondidas.map((r) => (
-        <li key={r.pergunta} className="pc-selo" title={r.pergunta}>
+      {respondidas.map((r, i) => (
+        <li key={i} className="pc-selo" title={r.pergunta}>
           <b aria-hidden>✓</b> {r.resposta}
         </li>
       ))}
@@ -65,22 +67,49 @@ function Selos({ respondidas }: { respondidas: Tela['respondidas'] }) {
   )
 }
 
-function Pensando() {
+function Pensando({ parado, atualizar }: { parado: boolean; atualizar: () => void }) {
   return (
-    <p className="pc-pensando mt-4 flex items-center gap-2.5 text-sm text-text-secondary">
-      <i aria-hidden />A Fábrica está pensando…
+    <p
+      role="status"
+      className="pc-pensando mt-4 flex items-center gap-2.5 text-sm text-text-secondary"
+    >
+      {parado ? (
+        <>
+          A Fábrica ainda não respondeu.{' '}
+          <button type="button" className="text-text-link hover:underline" onClick={atualizar}>
+            Atualizar
+          </button>
+        </>
+      ) : (
+        <>
+          <i aria-hidden />A Fábrica está pensando…
+        </>
+      )}
     </p>
   )
 }
 
-function Conversa({ demandaId, tela }: { demandaId: string; tela: Tela }) {
+interface PropsDaParte {
+  demandaId: string
+  tela: Tela
+  /** Quem só lê não vê botões de responder nem de aprovar. */
+  podeAgir: boolean
+}
+
+function Conversa({
+  demandaId,
+  tela,
+  podeAgir,
+  parado,
+  atualizar,
+}: PropsDaParte & { parado: boolean; atualizar: () => void }) {
   const [estado, responder, enviando] = useActionState(responderAction, {})
   const p = tela.pergunta
   return (
     <section className="pc-cartao" aria-label="Conversa">
       <Selos respondidas={tela.respondidas} />
       {tela.ultimoAviso && (
-        <div className="pc-preciso mb-4" role="alert">
+        <div className="pc-preciso mb-4" role="status">
           <span className="pc-icone" aria-hidden>
             !
           </span>
@@ -105,13 +134,14 @@ function Conversa({ demandaId, tela }: { demandaId: string; tela: Tela }) {
           {p.pergunta.contexto && <p className="mb-4 text-text-secondary">{p.pergunta.contexto}</p>}
           <form action={responder} className="grid gap-2.5 md:grid-cols-3">
             <input type="hidden" name="demandaId" value={demandaId} />
-            {p.pergunta.opcoes.map((o) => (
+            {/* quem só lê vê as opções, sem poder escolher */}
+            {p.pergunta.opcoes.map((o, i) => (
               <button
-                key={o.rotulo}
+                key={i}
                 type="submit"
                 name="opcao"
                 value={o.rotulo}
-                disabled={enviando}
+                disabled={enviando || !podeAgir}
                 className="pc-opcao"
                 data-recomendada={o.recomendada || undefined}
               >
@@ -137,28 +167,30 @@ function Conversa({ demandaId, tela }: { demandaId: string; tela: Tela }) {
           <p className="text-text-secondary">A Fábrica vai continuar em instantes.</p>
         )
       )}
-      {tela.pensando && <Pensando />}
-      {tela.passo !== 'aprovado' && (
-        <form action={responder} className="mt-3.5 flex gap-2">
-          <input type="hidden" name="demandaId" value={demandaId} />
-          <label className="sr-only" htmlFor="pc-texto">
-            {p ? 'Sua resposta' : 'Pedir ajuste'}
-          </label>
-          <input
-            id="pc-texto"
-            name="texto"
-            required
-            maxLength={4000}
-            className="pc-campo"
-            placeholder={
-              p ? 'Ou responda com as suas palavras' : 'Quer mudar alguma coisa? Escreva aqui'
-            }
-          />
-          <button type="submit" className="pc-botao" disabled={enviando}>
-            {p ? 'Enviar' : 'Pedir ajuste'}
-          </button>
-        </form>
-      )}
+      {tela.pensando && <Pensando parado={parado} atualizar={atualizar} />}
+      {podeAgir &&
+        tela.passo !== 'aprovado' &&
+        (tela.pensando || p || tela.aprovar || tela.ultimoAviso) && (
+          <form action={responder} className="mt-3.5 flex gap-2">
+            <input type="hidden" name="demandaId" value={demandaId} />
+            <label className="sr-only" htmlFor="pc-texto">
+              {p ? 'Sua resposta' : 'Pedir ajuste'}
+            </label>
+            <input
+              id="pc-texto"
+              name="texto"
+              required
+              maxLength={4000}
+              className="pc-campo"
+              placeholder={
+                p ? 'Ou responda com as suas palavras' : 'Quer mudar alguma coisa? Escreva aqui'
+              }
+            />
+            <button type="submit" className="pc-botao" disabled={enviando}>
+              {p ? 'Enviar' : 'Pedir ajuste'}
+            </button>
+          </form>
+        )}
       <Mensagem estado={estado} />
     </section>
   )
@@ -173,7 +205,7 @@ function Bloco({ titulo, children }: { titulo: string; children: ReactNode }) {
   )
 }
 
-function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
+function Plano({ demandaId, tela, podeAgir }: PropsDaParte) {
   const [estado, aprovar, aprovando] = useActionState(aprovarVersaoAction, {})
   const plano = tela.plano
   return (
@@ -215,7 +247,7 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
             <Bloco titulo="Como vai ser feito">
               <ol className="flex flex-wrap items-center gap-1.5">
                 {plano.etapas.map((e, i) => (
-                  <li key={e.chave} className="flex items-center gap-1.5">
+                  <li key={i} className="flex items-center gap-1.5">
                     {i > 0 && (
                       <span aria-hidden className="text-text-tertiary">
                         →
@@ -232,8 +264,8 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
           {(plano.entregas.length > 0 || plano.dependeDaResposta) && (
             <Bloco titulo="O que vai ser entregue">
               <ul className="list-disc pl-5 text-text-secondary">
-                {plano.entregas.map((e) => (
-                  <li key={e}>{e}</li>
+                {plano.entregas.map((e, i) => (
+                  <li key={i}>{e}</li>
                 ))}
                 {plano.dependeDaResposta && (
                   <li className="text-text-tertiary italic">… depende da sua resposta ao lado</li>
@@ -244,16 +276,16 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
           {plano.foraDoEscopo.length > 0 && (
             <Bloco titulo="Fica de fora">
               <ul className="list-disc pl-5 text-text-tertiary">
-                {plano.foraDoEscopo.map((e) => (
-                  <li key={e}>{e}</li>
+                {plano.foraDoEscopo.map((e, i) => (
+                  <li key={i}>{e}</li>
                 ))}
               </ul>
             </Bloco>
           )}
           {plano.riscos.length > 0 && (
             <Bloco titulo="Riscos">
-              {plano.riscos.map((r) => (
-                <p key={r} className="pc-risco">
+              {plano.riscos.map((r, i) => (
+                <p key={i} className="pc-risco">
                   <span aria-hidden>⚠</span> {r}
                 </p>
               ))}
@@ -261,8 +293,8 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
           )}
           {plano.problemas.length > 0 && (
             <Bloco titulo="A conferência automática apontou">
-              {plano.problemas.map((r) => (
-                <p key={r} className="pc-risco">
+              {plano.problemas.map((r, i) => (
+                <p key={i} className="pc-risco">
                   {r}
                 </p>
               ))}
@@ -277,8 +309,8 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
                 <b>Crítica independente aprovou</b>
                 {plano.achados.length > 0 && (
                   <ul className="text-xs text-text-secondary">
-                    {plano.achados.map((a) => (
-                      <li key={a}>{a}</li>
+                    {plano.achados.map((a, i) => (
+                      <li key={i}>{a}</li>
                     ))}
                   </ul>
                 )}
@@ -289,8 +321,8 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
               <div>
                 <b>O crítico pediu ajustes</b>
                 <ul className="text-xs text-text-secondary">
-                  {plano.achados.map((a) => (
-                    <li key={a}>{a}</li>
+                  {plano.achados.map((a, i) => (
+                    <li key={i}>{a}</li>
                   ))}
                 </ul>
               </div>
@@ -302,7 +334,7 @@ function Plano({ demandaId, tela }: { demandaId: string; tela: Tela }) {
           )}
         </>
       )}
-      {tela.aprovar && (
+      {podeAgir && tela.aprovar && (
         <form action={aprovar}>
           <input type="hidden" name="demandaId" value={demandaId} />
           <input type="hidden" name="revisaoId" value={tela.aprovar.revisaoId} />
@@ -326,14 +358,16 @@ function Mudou({
   demandaId,
   mudou,
   aprovarVersao,
+  podeAgir,
 }: {
   demandaId: string
   mudou: NonNullable<Tela['mudou']>
   aprovarVersao: Tela['aprovar']
+  podeAgir: boolean
 }) {
   const [estado, aprovar, aprovando] = useActionState(aprovarVersaoAction, {})
   return (
-    <div className="pc-aviso mb-4" role="alert">
+    <section className="pc-aviso mb-4" aria-label="O plano mudou">
       <span className="pc-icone" aria-hidden>
         !
       </span>
@@ -342,18 +376,18 @@ function Mudou({
           O plano mudou: a Fábrica parou até você aprovar a versão {mudou.nova}
         </h2>
         <p className="text-text-secondary">
-          Você aprovou a versão {mudou.aprovada}. A mudança mexe no que vai ser entregue.
+          Você aprovou a versão {mudou.aprovada}. A mudança mexe no que você aprovou.
         </p>
         {(mudou.saiu.length > 0 || mudou.entrou.length > 0) && (
           <ul className="mt-3 grid gap-1.5" aria-label="O que mudou">
-            {mudou.saiu.map((l) => (
-              <li key={`-${l}`} className="pc-diff" data-tipo="saiu">
+            {mudou.saiu.map((l, i) => (
+              <li key={`saiu-${i}`} className="pc-diff" data-tipo="saiu">
                 <span className="sr-only">Saiu: </span>
                 {l}
               </li>
             ))}
-            {mudou.entrou.map((l) => (
-              <li key={`+${l}`} className="pc-diff" data-tipo="entrou">
+            {mudou.entrou.map((l, i) => (
+              <li key={`entrou-${i}`} className="pc-diff" data-tipo="entrou">
                 <span className="sr-only">Entrou: </span>
                 {l}
               </li>
@@ -362,7 +396,7 @@ function Mudou({
         )}
         <Mensagem estado={estado} />
       </div>
-      {aprovarVersao && (
+      {podeAgir && aprovarVersao && (
         <form action={aprovar} className="ml-auto flex-none self-center">
           <input type="hidden" name="demandaId" value={demandaId} />
           <input type="hidden" name="revisaoId" value={aprovarVersao.revisaoId} />
@@ -372,18 +406,43 @@ function Mudou({
           </button>
         </form>
       )}
-    </div>
+    </section>
   )
 }
 
-export function PlanejarComigo({ demanda, tela }: TelaDoPlanejamento) {
+export function PlanejarComigo({
+  demanda,
+  tela,
+  podeAgir,
+}: TelaDoPlanejamento & { podeAgir: boolean }) {
   const router = useRouter()
-  const [aba, setAba] = useState<'conversa' | 'plano'>('conversa')
+  // no celular, quando é hora de aprovar, abre direto no plano (onde fica o botão)
+  const [aba, setAba] = useState<'conversa' | 'plano'>(
+    tela.passo === 'aprovar' ? 'plano' : 'conversa',
+  )
+  const [tentativas, setTentativas] = useState(0)
+  const parado = tentativas >= MAX_ATUALIZACOES
   useEffect(() => {
-    if (!tela.pensando) return
-    const t = setInterval(() => router.refresh(), ATUALIZAR_A_CADA_MS)
+    if (!tela.pensando || parado) return
+    const t = setInterval(() => {
+      // aba escondida não consome o servidor
+      if (document.hidden) return
+      setTentativas((n) => n + 1)
+      router.refresh()
+    }, ATUALIZAR_A_CADA_MS)
     return () => clearInterval(t)
-  }, [tela.pensando, router])
+  }, [tela.pensando, parado, router])
+  // cada mudança de estado recomeça a contagem
+  const chave = `${tela.passo}:${tela.respondidas.length}:${tela.plano?.numero ?? ''}:${tela.pensando}`
+  const [chaveVista, setChaveVista] = useState(chave)
+  if (chave !== chaveVista) {
+    setChaveVista(chave)
+    setTentativas(0)
+  }
+  const atualizar = () => {
+    setTentativas(0)
+    router.refresh()
+  }
 
   return (
     <div>
@@ -397,15 +456,19 @@ export function PlanejarComigo({ demanda, tela }: TelaDoPlanejamento) {
         </div>
       </header>
       {tela.mudou && (
-        <Mudou demandaId={demanda.id} mudou={tela.mudou} aprovarVersao={tela.aprovar} />
+        <Mudou
+          demandaId={demanda.id}
+          mudou={tela.mudou}
+          aprovarVersao={tela.aprovar}
+          podeAgir={podeAgir}
+        />
       )}
-      <div className="mb-3.5 flex gap-1.5 md:hidden" role="tablist" aria-label="Conversa ou plano">
+      <div className="mb-3.5 flex gap-1.5 md:hidden" role="group" aria-label="Mostrar">
         {(['conversa', 'plano'] as const).map((a) => (
           <button
             key={a}
             type="button"
-            role="tab"
-            aria-selected={aba === a}
+            aria-pressed={aba === a}
             className="pc-aba"
             onClick={() => setAba(a)}
           >
@@ -419,10 +482,16 @@ export function PlanejarComigo({ demanda, tela }: TelaDoPlanejamento) {
       </div>
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <div className={aba === 'conversa' ? '' : 'max-md:hidden'}>
-          <Conversa demandaId={demanda.id} tela={tela} />
+          <Conversa
+            demandaId={demanda.id}
+            tela={tela}
+            podeAgir={podeAgir}
+            parado={parado}
+            atualizar={atualizar}
+          />
         </div>
         <div className={aba === 'plano' ? '' : 'max-md:hidden'}>
-          <Plano demandaId={demanda.id} tela={tela} />
+          <Plano demandaId={demanda.id} tela={tela} podeAgir={podeAgir} />
         </div>
       </div>
     </div>

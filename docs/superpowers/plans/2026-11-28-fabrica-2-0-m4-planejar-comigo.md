@@ -140,3 +140,16 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | Cada pedido de tarefa olha todas as demandas v2 | **aceito na escala do piloto** |
 | Demandas v2 sem plano começam a planejar sozinhas | **intencional**: é o comportamento do M4 para toda demanda nova do Flow |
 
+## Revisão independente do M4c (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| Botão de aprovar continuava depois de "Pedir ajuste" (e o servidor aceitava a versão velha) | corrigido: a tela tira o botão; o servidor recusa aprovar uma versão anterior a um pedido do dono; a política também não aprova nesse caso |
+| Atualização a cada 5 s sem fim (Fábrica parada, demanda encerrada, aba escondida) | corrigido: não atualiza em demanda encerrada nem com a aba escondida; para depois de 10 min sem mudança e oferece "Atualizar" |
+| No celular, o botão de aprovar ficava na aba escondida | corrigido: na hora de aprovar, a tela abre no plano |
+| Chaves de lista pelo texto do agente | corrigido: por posição |
+| `role="alert"` em faixas fixas; abas sem semântica completa | corrigido: `status`/região com nome; botões com `aria-pressed` |
+| Aviso "o plano mudou" aparecia sem versão para aprovar | corrigido: só aparece com a versão nova pronta para aprovar |
+| Quem só lê via botões | corrigido: só quem pode decidir vê responder e aprovar |
+| Opção podia responder pergunta já respondida (outra aba) | corrigido: opção só vale para a pergunta aberta |
+

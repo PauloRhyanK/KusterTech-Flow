@@ -1843,7 +1843,7 @@ body,
   font-size: 13px;
   color: var(--text-secondary);
 }
-.pc-aba[aria-selected='true'] {
+.pc-aba[aria-pressed='true'] {
   border-color: var(--border-strong);
   background: var(--surface-elevated);
   color: var(--text-primary);

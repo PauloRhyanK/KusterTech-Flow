@@ -385,6 +385,15 @@ export async function aprovarRevisao(
   )
 }
 
+/** Há mensagem do dono na conversa de planejamento depois deste instante? */
+export async function pedidoDoDonoDepois(tx: Tx, demandaId: string, desde: Date): Promise<boolean> {
+  return (
+    (await tx.mensagemDoPlanejamento.count({
+      where: { demandaId, autor: 'dono', criadaEm: { gt: desde } },
+    })) > 0
+  )
+}
+
 /**
  * Aprovação dentro de uma transação de quem chama: pelo dono (`aprovarRevisao`) ou pela política, no turno
  * do crítico ("vai sozinho" de baixo risco). As mesmas conferências valem para os dois.
@@ -404,7 +413,14 @@ export async function aprovarRevisaoNa(
   await demandaQueAceitaPlano(tx, alvo.plano.demandaId)
   const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
     where: { id: e.revisaoId },
-    select: { id: true, numero: true, hash: true, estado: true, etapasPropostas: true },
+    select: {
+      id: true,
+      numero: true,
+      hash: true,
+      estado: true,
+      etapasPropostas: true,
+      criadaEm: true,
+    },
   })
   const ultima = await tx.revisaoDoPlano.findFirstOrThrow({
     where: { planoId: alvo.planoId },
@@ -422,6 +438,13 @@ export async function aprovarRevisaoNa(
         ? 'Esta versão já está aprovada.'
         : `Esta versão ainda não pode ser aprovada (${revisao.estado}).`,
     )
+  }
+  // na conversa, o dono pediu ajuste depois desta versão: ela não é mais o que ele quer (o script dispensa)
+  if (
+    e.semCritica !== true &&
+    (await pedidoDoDonoDepois(tx, alvo.plano.demandaId, revisao.criadaEm))
+  ) {
+    throw new ErroDeDominio('Você pediu um ajuste depois desta versão; espere a próxima.')
   }
   const anterior = await aprovadaVigente(tx, alvo.planoId)
   await materializar(

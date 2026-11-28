@@ -21,5 +21,7 @@ export default async function PaginaDoPlanejamento({
   if (!/^[0-9a-f-]{36}$/i.test(demandaId)) notFound()
   const dados = await obterTelaDoPlanejamento(sessao.sujeito, demandaId)
   if (dados === null) notFound()
-  return <PlanejarComigo {...dados} />
+  return (
+    <PlanejarComigo {...dados} podeAgir={autorizar(sessao.sujeito, 'configuracoes.gerenciar')} />
+  )
 }

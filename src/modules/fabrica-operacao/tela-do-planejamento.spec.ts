@@ -119,6 +119,27 @@ describe('montarTela', () => {
     expect(montarTela(entrada({ ultima: r, turnoEmCurso: 'planejar' })).aprovar).toBeNull()
   })
 
+  test('pedido de ajuste depois da versão: some o aprovar e a Fábrica pensa', () => {
+    const r = revisao({ estado: 'criticada', critica: { veredito: 'aprovado', achados: [] } })
+    const t = montarTela(
+      entrada({
+        ultima: r,
+        mensagens: [
+          { autor: 'dono', tipo: 'resposta', texto: 'Mude X', opcao: null, pergunta: null },
+        ],
+      }),
+    )
+    expect(t).toMatchObject({ aprovar: null, pensando: true })
+  })
+
+  test('demanda encerrada: nada para aprovar nem esperar', () => {
+    const r = revisao({ estado: 'criticada', critica: { veredito: 'aprovado', achados: [] } })
+    expect(montarTela(entrada({ ultima: r, encerrada: true }))).toMatchObject({
+      aprovar: null,
+      pensando: false,
+    })
+  })
+
   test('plano aprovado que mudou mostra o que saiu e o que entrou', () => {
     const aprovada = revisao({ estado: 'substituida' })
     const nova = revisao({

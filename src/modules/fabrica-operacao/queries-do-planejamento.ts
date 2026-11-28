@@ -102,6 +102,7 @@ export async function obterTelaDoPlanejamento(
     },
     tela: montarTela({
       temTela: d.temTela,
+      encerrada: d.encerrada !== null || d.entregueEm !== null,
       mensagens: mensagens as MensagemLida[],
       turnoEmCurso: (turno?.finalidade as 'planejar' | 'criticar' | undefined) ?? null,
       ultima: lerRevisao(ultima),

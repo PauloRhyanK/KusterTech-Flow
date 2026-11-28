@@ -43,6 +43,8 @@ export interface RevisaoLida {
 
 export interface EntradaDaTela {
   temTela: boolean
+  /** Demanda entregue ou encerrada: só leitura, nada a esperar. */
+  encerrada?: boolean
   mensagens: MensagemLida[]
   turnoEmCurso: 'planejar' | 'criticar' | null
   /** A última revisão (de qualquer estado) e a última aprovada, se forem diferentes. */
@@ -155,13 +157,16 @@ export function montarTela(e: EntradaDaTela): Tela {
           problemas: [],
         }
       : null
+  // o dono pediu ajuste depois desta versão: ela não é mais o que ele quer aprovar
+  const donoEsperando = ultimaMensagem?.autor === 'dono'
   const aprovar =
-    ultima?.estado === 'criticada' && e.turnoEmCurso === null
+    ultima?.estado === 'criticada' && e.turnoEmCurso === null && !donoEsperando && !e.encerrada
       ? { revisaoId: ultima.id, hash: ultima.hash, numero: ultima.numero }
       : null
 
+  // o aviso de mudança só aparece quando há uma versão nova para aprovar
   const mudou =
-    e.aprovada && ultima && ultima.id !== e.aprovada.id && ultima.estado !== 'invalida'
+    e.aprovada && ultima && aprovar !== null && ultima.id !== e.aprovada.id
       ? {
           aprovada: e.aprovada.numero,
           nova: ultima.numero,
@@ -180,8 +185,9 @@ export function montarTela(e: EntradaDaTela): Tela {
 
   // a vez é da Fábrica sempre que não há pergunta, aviso nem versão esperando o dono
   const pensando =
-    e.turnoEmCurso !== null ||
-    (pergunta === null && aprovar === null && ultimoAviso === null && passo !== 'aprovado')
+    !e.encerrada &&
+    (e.turnoEmCurso !== null ||
+      (pergunta === null && aprovar === null && ultimoAviso === null && passo !== 'aprovado'))
   return {
     passo,
     respondidas,
