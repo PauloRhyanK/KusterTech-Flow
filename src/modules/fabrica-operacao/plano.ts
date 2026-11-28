@@ -148,6 +148,9 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
       problemas.push(`Etapa "${e.chave}" alcança caminho protegido: "${protegido}".`)
     }
   }
+  if (p.etapas.filter((e) => e.tipo === 'desenho').length > 1) {
+    problemas.push('O plano pode ter só uma etapa de desenho (todas as telas no mesmo desenho).')
+  }
   for (const e of p.etapas) {
     const falta = e.dependeDe.find((d) => !chaves.has(d) || d === e.chave)
     if (falta !== undefined) {

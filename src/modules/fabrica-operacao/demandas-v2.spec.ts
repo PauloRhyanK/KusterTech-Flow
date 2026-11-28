@@ -334,6 +334,42 @@ describe('desenho (M4f)', () => {
     ).toBeNull()
   })
 
+  test('demanda que passou do desenho por outro caminho libera a etapa (pendente ou entregue)', () => {
+    for (const estado of ['pendente', 'aguardando_dono'] as const) {
+      expect(
+        proximoPasso(
+          foto({ marco: 'desenvolvida', desenho: desenho({ estado }), desenhoAprovado: 0 }),
+        ),
+      ).toEqual({ tipo: 'desenho', decisao: { tipo: 'aprovado' } })
+    }
+  })
+
+  test('no planejamento (3 recusas) o ajuste não volta ao agente', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenho',
+          espera: 'planejar_comigo',
+          desenho: desenho({ enviado: true }),
+          versaoDoDesenho: 3,
+          ultimoAjuste: { versao: 3, texto: 'x' },
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  test('etapa travada aparece mesmo com o desenho pendente', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenho',
+          desenho: desenho(),
+          etapas: [{ chave: 'a', estado: 'bloqueada', prUrl: null, motivo: 'x', tentativas: 1 }],
+        }),
+      ),
+    ).toMatchObject({ evento: { tipo: 'travada' } })
+  })
+
   test('teste no navegador continua travando (QA ainda não entrou)', () => {
     expect(proximoPasso(foto({ marco: 'testada' }))).toMatchObject({ evento: { tipo: 'travada' } })
   })

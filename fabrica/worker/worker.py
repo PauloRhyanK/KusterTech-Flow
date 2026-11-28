@@ -6,6 +6,7 @@ commit, o push e abre o PR depois que ele termina. Merge não existe aqui (é do
 
     python3 -I -B fabrica/worker/worker.py      # lê a configuração do ambiente (config.py)
 """
+import json
 import os
 import pathlib
 import signal
@@ -209,13 +210,18 @@ class Worker:
         arquivo = copia.limpa / ARQUIVO_DO_DESENHO
         if arquivo.is_symlink() or not arquivo.is_file():
             return {"tipo": "sem_pr"}
-        dados = arquivo.read_bytes()
-        if not dados or len(dados) > LIMITE_DO_DESENHO:
-            return {"tipo": "saida_invalida", "motivo": "o desenho está vazio ou passou do tamanho aceito"}
+        grande = {"tipo": "saida_invalida", "motivo": "o desenho está vazio ou passou do tamanho aceito"}
+        tamanho = arquivo.stat().st_size  # antes de ler: o agente não decide quanto o worker carrega
+        if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
+            return grande
         try:
-            return {"tipo": "desenho", "html": dados.decode("utf-8")}
+            html = arquivo.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             return {"tipo": "saida_invalida", "motivo": "o desenho não está em UTF-8"}
+        # medido como o flow.py envia (json.dumps padrão escapa o que não é ASCII)
+        if len(json.dumps({"html": html})) > 2 * LIMITE_DO_DESENHO:
+            return grande
+        return {"tipo": "desenho", "html": html}
 
     def _rodar_agente(self, comando, copia, cancelar):
         agente = self.workspace.agente

@@ -180,3 +180,13 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | `in` casava propriedades herdadas; corte do cabeçalho no meio de um item; texto do bloqueio total | corrigido: `Object.hasOwn`; corte entre itens; "nenhum perfil liberado (…)" |
 | Uma escrita a mais por pedido; gate vencido sem worker capaz fica esperando | **aceito**: custo desprezível; esperar é o comportamento certo sem worker capaz |
 
+## Revisão independente do M4f (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| Etapa de desenho presa quando a demanda passa do desenho por outro caminho (artefato, replanejamento, recusas do artefato) | corrigido: demanda depois do desenho com desenho aprovado libera a etapa (pendente ou entregue); no planejamento (3 recusas) o ajuste não volta ao agente |
+| Segunda etapa de desenho nunca sincronizada | corrigido: o plano tem no máximo uma etapa de desenho |
+| `desenho_pronto` recusado repetia sem fim e escondia as travas | corrigido: problemas e travas vêm antes; recusa devolve o desenho ao agente (3 falhas travam a etapa) |
+| Tamanho medido diferente do envio; arquivo lido antes de medir; `motivo` sem limite | corrigido: medido como o envio, tamanho pelo `stat`, motivo cortado |
+| Arquivo órfão se o resultado perder a corrida | **aceito**: não tem versão, não é aprovado; conta na cota da demanda |
+

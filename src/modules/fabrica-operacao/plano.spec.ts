@@ -128,6 +128,11 @@ describe('validarPlano', () => {
     expect(validarPlano(solto, comTela).join()).toMatch(/não depende do desenho/)
   })
 
+  test('só uma etapa de desenho', () => {
+    const d = (chave: string) => etapa(chave, { tipo: 'desenho', arquivos: [], verificacao: '' })
+    expect(validarPlano(plano({ etapas: [d('d1'), d('d2')] }), ctx).join()).toMatch(/só uma etapa/)
+  })
+
   test('desenho não mexe em arquivos e precisa de instruções', () => {
     const r = validarPlano(
       plano({ etapas: [etapa('d', { tipo: 'desenho', instrucoes: ' ', arquivos: ['src/x/**'] })] }),

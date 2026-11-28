@@ -158,7 +158,14 @@ function passoDoPlano(
  */
 function passoDoDesenho(f: FotoDaDemandaV2): PassoDaDemanda | null {
   const d = f.desenho
-  if (!d || d.estado !== 'aguardando_dono' || d.arquivoId === null) return null
+  if (!d) return null
+  // a demanda já passou do desenho por outro caminho (artefato aprovado, replanejamento depois da
+  // aprovação): a etapa não tem mais o que esperar
+  const passou = f.marco !== 'desenho' && f.desenhoAprovado != null
+  if (passou && (d.estado === 'pendente' || d.estado === 'aguardando_dono')) {
+    return { tipo: 'desenho', decisao: { tipo: 'aprovado' } }
+  }
+  if (d.estado !== 'aguardando_dono' || d.arquivoId === null) return null
   if (!d.enviado) {
     if (f.marco !== 'desenho' || f.espera !== null) return null // a demanda ainda não chegou no desenho
     return {
@@ -168,10 +175,11 @@ function passoDoDesenho(f: FotoDaDemandaV2): PassoDaDemanda | null {
     }
   }
   const versao = f.versaoDoDesenho ?? 0
-  if (versao > 0 && f.desenhoAprovado === versao)
+  if (versao > 0 && f.desenhoAprovado === versao) {
     return { tipo: 'desenho', decisao: { tipo: 'aprovado' } }
-  // ajuste desta versão: a demanda voltou a esperar a Fábrica (ou o planejamento, na 3ª recusa)
-  if (f.ultimoAjuste && f.ultimoAjuste.versao === versao && f.espera !== 'aprovar_desenho') {
+  }
+  // ajuste desta versão com a demanda de volta à Fábrica; no planejamento (3 recusas), quem decide é o dono
+  if (f.ultimoAjuste && f.ultimoAjuste.versao === versao && f.espera === null) {
     return { tipo: 'desenho', decisao: { tipo: 'ajuste', texto: f.ultimoAjuste.texto } }
   }
   return null
@@ -180,9 +188,6 @@ function passoDoDesenho(f: FotoDaDemandaV2): PassoDaDemanda | null {
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
-  const doDesenho = passoDoDesenho(f)
-  if (doDesenho !== null) return doDesenho
-
   const travar = (motivo: string): PassoDaDemanda => ({
     tipo: 'evento',
     chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
@@ -190,6 +195,9 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   })
   const problema = problemaDaDemanda(f)
   if (problema !== null) return f.espera === 'travada' ? null : travar(problema)
+  // o desenho depois dos problemas: uma etapa travada aparece para o dono mesmo com desenho pendente
+  const doDesenho = passoDoDesenho(f)
+  if (doDesenho !== null) return doDesenho
   if (f.espera === 'travada') {
     // só destrava o que este motor travou
     if (f.ultimaTrava === null) return null

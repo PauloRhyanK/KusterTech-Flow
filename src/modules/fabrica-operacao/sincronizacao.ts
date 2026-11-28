@@ -13,7 +13,7 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
-import { decidirDesenhoDaEtapa } from './service'
+import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
 import type { EstadoDaEtapa } from './etapas'
 
@@ -280,6 +280,10 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
         'fábrica 2.0: proposta de conhecimento da entrega não gravada',
       )
     }
+  }
+  if (r.resultado === 'recusado' && passo.evento.tipo === 'desenho_pronto' && lido.revisaoId) {
+    // recusado sempre do mesmo jeito: o desenho volta para o agente em vez de parar a sincronização
+    await devolverDesenho(lido.revisaoId, 'motivo' in r ? String(r.motivo) : 'recusado')
   }
   if (r.resultado !== 'aplicado') {
     log.warn(

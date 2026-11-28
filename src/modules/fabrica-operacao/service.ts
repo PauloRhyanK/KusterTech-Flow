@@ -17,6 +17,7 @@ import { proximaTarefaDeGate } from './gates-da-etapa'
 import { guardarArquivo } from '@/modules/demandas/service'
 import {
   admitir,
+  LIMITES_PADRAO,
   aplicarDecisaoDoDesenho,
   aplicarResultado,
   etapasElegiveis,
@@ -1005,7 +1006,13 @@ export async function decidirDesenhoDaEtapa(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DA_ADMISSAO)
     const linha = await tx.etapaOperacional.findFirst({
-      where: { revisaoId, tipo: 'desenho', estado: 'aguardando_dono' },
+      where: {
+        revisaoId,
+        tipo: 'desenho',
+        estado: {
+          in: decisao.tipo === 'aprovado' ? ['aguardando_dono', 'pendente'] : ['aguardando_dono'],
+        },
+      },
       include: { repositorio: { select: { nomeCompleto: true } } },
     })
     if (!linha) return false
@@ -1020,6 +1027,31 @@ export async function decidirDesenhoDaEtapa(
       },
     })
     return true
+  })
+}
+
+/**
+ * A demanda recusou o `desenho_pronto` (arquivo apagado, versão fora de ordem): o desenho volta para o
+ * agente como falha técnica; na 3ª, a etapa trava e o dono vê.
+ */
+export async function devolverDesenho(revisaoId: string, motivo: string): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_ADMISSAO)
+    const linha = await tx.etapaOperacional.findFirst({
+      where: { revisaoId, tipo: 'desenho', estado: 'aguardando_dono' },
+      select: { id: true, falhasTecnicas: true },
+    })
+    if (!linha) return
+    const falhas = linha.falhasTecnicas + 1
+    await tx.etapaOperacional.update({
+      where: { id: linha.id },
+      data: {
+        falhasTecnicas: falhas,
+        estado: falhas >= LIMITES_PADRAO.maxFalhasTecnicas ? 'bloqueada' : 'pendente',
+        motivo: `a demanda recusou o desenho: ${motivo}`.slice(0, 300),
+        arquivoId: null,
+      },
+    })
   })
 }
 

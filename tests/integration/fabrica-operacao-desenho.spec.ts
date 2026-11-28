@@ -172,6 +172,17 @@ describe('etapa de desenho (M4f)', () => {
     expect(t).toMatchObject({ tipoDaEtapa: 'desenho', correcao: 'Botão maior' })
   })
 
+  test('desenho recusado pela demanda (arquivo apagado) volta ao agente, sem parar a sincronização', async () => {
+    await demandaComTela()
+    await sincronizarDemandasV2(AGORA)
+    const t = await entregarDesenho()
+    await db.arquivoDaDemanda.update({ where: { id: t.execucaoId }, data: { apagadoEm: AGORA } })
+    await sincronizarDemandasV2(AGORA)
+    const etapa = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'desenho' } })
+    expect(etapa).toMatchObject({ estado: 'pendente', arquivoId: null, falhasTecnicas: 1 })
+    expect(etapa.motivo).toMatch(/recusou o desenho/)
+  })
+
   test('desenho de outra execução ou de etapa de código não é guardado', async () => {
     await demandaComTela()
     await sincronizarDemandasV2(AGORA)

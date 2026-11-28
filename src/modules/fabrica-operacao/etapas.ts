@@ -158,8 +158,14 @@ export function aplicarDecisaoDoDesenho(
   etapa: Etapa,
   decisao: { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string },
 ): Etapa {
-  if (etapa.tipo !== 'desenho' || etapa.estado !== 'aguardando_dono') return etapa
-  if (decisao.tipo === 'aprovado') return { ...etapa, estado: 'concluida', motivo: null }
+  if (etapa.tipo !== 'desenho') return etapa
+  // aprovado também vale para a etapa ainda pendente quando a demanda já passou do desenho
+  if (decisao.tipo === 'aprovado') {
+    return etapa.estado === 'aguardando_dono' || etapa.estado === 'pendente'
+      ? { ...etapa, estado: 'concluida', motivo: null }
+      : etapa
+  }
+  if (etapa.estado !== 'aguardando_dono') return etapa
   const correcoes = etapa.correcoes + 1
   if (correcoes >= MAX_AJUSTES_DO_DESENHO) {
     return {
@@ -169,7 +175,12 @@ export function aplicarDecisaoDoDesenho(
       motivo: `desenho recusado ${MAX_AJUSTES_DO_DESENHO} vezes`,
     }
   }
-  return { ...etapa, correcoes, estado: 'pendente', motivo: `ajuste pedido: ${decisao.texto}` }
+  return {
+    ...etapa,
+    correcoes,
+    estado: 'pendente',
+    motivo: `ajuste pedido: ${decisao.texto}`.slice(0, 300),
+  }
 }
 
 export function aplicarDecisaoDeGate(
