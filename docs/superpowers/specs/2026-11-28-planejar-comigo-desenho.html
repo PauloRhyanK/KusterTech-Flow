@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Planejar comigo (desenho)</title>
+    <style>
+      /* Tokens do tema escuro, copiados de src/app/globals.css. Este arquivo é só o desenho. */
+      :root {
+        --background: #0b1120;
+        --surface: #121a2c;
+        --surface-subtle: #0f1728;
+        --surface-elevated: #1a2338;
+        --text-primary: #e8efff;
+        --text-secondary: #a7b4c9;
+        --text-tertiary: #7e8da6;
+        --border: #26334a;
+        --border-strong: #34445f;
+        --marca-tech: #5b8ff9;
+        --marca-flow: #72d9c3;
+        --sucesso: #72d9a2;
+        --atencao: #f2b85b;
+        --execucao: #b49ae8;
+        --r: 16px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--text-primary);
+        font: 14px/1.5 Inter, system-ui, sans-serif;
+        padding: 28px 16px 64px;
+      }
+      .quadro {
+        max-width: 1180px;
+        margin: 0 auto 64px;
+      }
+      .rotulo {
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        margin: 0 0 12px;
+      }
+      .nota {
+        color: var(--text-secondary);
+        font-size: 13px;
+        margin-top: 12px;
+      }
+      .topo {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 24px;
+        margin-bottom: 20px;
+      }
+      .topo h1 {
+        margin: 0;
+        font-size: 22px;
+      }
+      .projeto {
+        font-size: 12px;
+        color: var(--text-tertiary);
+      }
+      /* trilha do planejamento */
+      .trilha {
+        display: flex;
+        gap: 6px;
+        margin-left: auto;
+      }
+      .passo {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 99px;
+        border: 1px solid var(--border);
+        font-size: 12px;
+        color: var(--text-tertiary);
+      }
+      .passo i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--border-strong);
+      }
+      .passo.feito {
+        color: var(--text-secondary);
+      }
+      .passo.feito i {
+        background: var(--text-secondary);
+      }
+      .passo.agora {
+        color: var(--text-primary);
+        border-color: var(--marca-tech);
+        background: color-mix(in srgb, var(--marca-tech) 14%, transparent);
+      }
+      .passo.agora i {
+        background: var(--marca-tech);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--marca-tech) 25%, transparent);
+      }
+      .grade {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+      }
+      .cartao {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--r);
+        padding: 20px;
+      }
+      /* conversa */
+      .respondidas {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 16px;
+      }
+      .respondida {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 99px;
+        background: var(--surface-subtle);
+        border: 1px solid var(--border);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+      .respondida b {
+        color: var(--sucesso);
+      }
+      .pergunta h2 {
+        margin: 0 0 14px;
+        font-size: 19px;
+        line-height: 1.3;
+      }
+      .preciso {
+        display: flex;
+        gap: 12px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: color-mix(in srgb, var(--atencao) 14%, var(--surface));
+        border: 1px solid color-mix(in srgb, var(--atencao) 40%, var(--border));
+        margin-bottom: 16px;
+      }
+      .preciso .ic {
+        width: 28px;
+        height: 28px;
+        flex: none;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--atencao);
+        color: var(--background);
+        font-weight: 700;
+      }
+      .preciso small {
+        display: block;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--atencao);
+      }
+      .contexto {
+        color: var(--text-secondary);
+        margin: 0 0 16px;
+      }
+      .opcoes {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+      .opcao {
+        padding: 14px;
+        border-radius: 12px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-subtle);
+        cursor: pointer;
+      }
+      .opcao strong {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .opcao span {
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+      .opcao.recomendada {
+        border-color: var(--marca-tech);
+        box-shadow: 0 0 0 1px var(--marca-tech) inset;
+      }
+      .selo {
+        display: inline-block;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--marca-tech);
+        margin-bottom: 6px;
+      }
+      .resposta {
+        display: flex;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .resposta input {
+        flex: 1;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--surface-subtle);
+        color: var(--text-primary);
+        font: inherit;
+      }
+      .botao {
+        padding: 10px 16px;
+        border-radius: 10px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-elevated);
+        color: var(--text-primary);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .botao.principal {
+        background: var(--marca-tech);
+        border-color: var(--marca-tech);
+        color: #fff;
+      }
+      .botao.grande {
+        width: 100%;
+        padding: 14px;
+        font-size: 15px;
+      }
+      .pensando {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        margin-top: 16px;
+      }
+      .pensando i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--execucao);
+        animation: pulso 1.4s ease-in-out infinite;
+      }
+      @keyframes pulso {
+        50% {
+          opacity: 0.3;
+        }
+      }
+      /* plano */
+      .plano h3 {
+        margin: 0;
+        font-size: 15px;
+      }
+      .cab-plano {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+      }
+      .versao {
+        font-size: 12px;
+        color: var(--text-tertiary);
+      }
+      .objetivo {
+        font-size: 16px;
+        font-weight: 600;
+        margin: 0 0 16px;
+      }
+      .bloco {
+        margin-bottom: 14px;
+      }
+      .bloco small {
+        display: block;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        margin-bottom: 6px;
+      }
+      .bloco ul {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--text-secondary);
+      }
+      .bloco ul.fora li {
+        color: var(--text-tertiary);
+      }
+      .etapas {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .etapa {
+        padding: 6px 10px;
+        border-radius: 99px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-subtle);
+        font-size: 12px;
+      }
+      .etapa.tela {
+        border-color: var(--execucao);
+      }
+      .seta {
+        color: var(--text-tertiary);
+      }
+      .numeros {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .numero {
+        text-align: center;
+        padding: 10px 6px;
+        border-radius: 12px;
+        background: var(--surface-subtle);
+        border: 1px solid var(--border);
+      }
+      .numero b {
+        display: block;
+        font-size: 20px;
+      }
+      .numero span {
+        font-size: 11px;
+        color: var(--text-tertiary);
+      }
+      .risco {
+        display: flex;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border-left: 3px solid var(--atencao);
+        background: var(--surface-subtle);
+        color: var(--text-secondary);
+        font-size: 13px;
+        margin-bottom: 6px;
+      }
+      .critico {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        margin: 16px 0 12px;
+      }
+      .critico.ok {
+        background: color-mix(in srgb, var(--sucesso) 14%, var(--surface));
+        border: 1px solid color-mix(in srgb, var(--sucesso) 40%, var(--border));
+      }
+      .critico.espera {
+        background: var(--surface-subtle);
+        border: 1px dashed var(--border-strong);
+        color: var(--text-secondary);
+      }
+      .critico .ic {
+        width: 26px;
+        height: 26px;
+        flex: none;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--sucesso);
+        color: var(--background);
+        font-weight: 700;
+      }
+      .fantasma {
+        color: var(--text-tertiary);
+        font-style: italic;
+      }
+      .aviso {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        padding: 16px 20px;
+        border-radius: var(--r);
+        background: color-mix(in srgb, var(--atencao) 14%, var(--surface));
+        border: 1px solid color-mix(in srgb, var(--atencao) 45%, var(--border));
+        margin-bottom: 16px;
+      }
+      .aviso h3 {
+        margin: 0 0 2px;
+        font-size: 16px;
+      }
+      .aviso p {
+        margin: 0;
+        color: var(--text-secondary);
+      }
+      .diff {
+        display: grid;
+        gap: 6px;
+        margin-top: 12px;
+      }
+      .diff div {
+        padding: 8px 12px;
+        border-radius: 8px;
+        font-size: 13px;
+      }
+      .diff .mais {
+        background: color-mix(in srgb, var(--sucesso) 12%, var(--surface-subtle));
+        border-left: 3px solid var(--sucesso);
+      }
+      .diff .menos {
+        background: color-mix(in srgb, #f28b82 12%, var(--surface-subtle));
+        border-left: 3px solid #f28b82;
+        text-decoration: line-through;
+        color: var(--text-secondary);
+      }
+      .celular {
+        max-width: 390px;
+        border: 1px solid var(--border-strong);
+        border-radius: 28px;
+        padding: 18px 14px;
+      }
+      .celular .opcoes {
+        grid-template-columns: 1fr;
+      }
+      .aba {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 14px;
+      }
+      .aba span {
+        flex: 1;
+        text-align: center;
+        padding: 8px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+      .aba span.sel {
+        background: var(--surface-elevated);
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+      @media (max-width: 860px) {
+        .grade {
+          grid-template-columns: 1fr;
+        }
+        .opcoes {
+          grid-template-columns: 1fr;
+        }
+        .trilha {
+          margin-left: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- QUADRO 1 -->
+    <section class="quadro">
+      <p class="rotulo">1 · Computador — a conversa (uma pergunta por vez, o plano se forma ao lado)</p>
+      <div class="topo">
+        <div>
+          <h1>Relatório mensal de custos por cliente</h1>
+          <span class="projeto">KusterTech Flow · Planejar comigo</span>
+        </div>
+        <div class="trilha">
+          <span class="passo feito"><i></i>Entender</span>
+          <span class="passo agora"><i></i>Decidir</span>
+          <span class="passo"><i></i>Plano</span>
+          <span class="passo"><i></i>Crítica</span>
+          <span class="passo"><i></i>Aprovar</span>
+        </div>
+      </div>
+
+      <div class="grade">
+        <div class="cartao pergunta">
+          <div class="respondidas">
+            <span class="respondida"><b>✓</b> Para quem: só para você</span>
+            <span class="respondida"><b>✓</b> Período: mês fechado</span>
+          </div>
+          <h2>O relatório mostra o custo real cobrado ou o consumo estimado da IA?</h2>
+          <div class="preciso">
+            <div class="ic">?</div>
+            <div>
+              <small>O que preciso de você</small>
+              Escolher o que o número do relatório representa.
+            </div>
+          </div>
+          <p class="contexto">
+            As assinaturas cobram um valor fixo por mês; o consumo de cada demanda é só uma estimativa
+            de quanto custaria por API. Misturar os dois engana.
+          </p>
+          <div class="opcoes">
+            <div class="opcao recomendada">
+              <span class="selo">Recomendada</span>
+              <strong>Os dois, separados</strong>
+              <span>Mensalidade real no topo; consumo estimado por demanda embaixo.</span>
+            </div>
+            <div class="opcao">
+              <strong>Só o real</strong>
+              <span>Mais simples, mas não mostra qual cliente pesa mais.</span>
+            </div>
+            <div class="opcao">
+              <strong>Só o estimado</strong>
+              <span>Compara clientes, mas não bate com a fatura.</span>
+            </div>
+          </div>
+          <div class="resposta">
+            <input placeholder="Ou responda com as suas palavras, cole uma imagem ou grave um áudio" />
+            <button class="botao">Enviar</button>
+          </div>
+        </div>
+
+        <div class="cartao plano">
+          <div class="cab-plano">
+            <h3>Plano em construção</h3>
+            <span class="versao">rascunho</span>
+          </div>
+          <p class="objetivo">Ver, todo mês, quanto cada cliente custa em IA e infraestrutura.</p>
+          <div class="bloco">
+            <small>O que vai ser entregue</small>
+            <ul>
+              <li>Página "Custos" com o mês fechado</li>
+              <li>Um número por cliente, do maior para o menor</li>
+              <li class="fantasma">… depende da sua resposta ao lado</li>
+            </ul>
+          </div>
+          <div class="bloco">
+            <small>Fica de fora</small>
+            <ul class="fora">
+              <li>Enviar o relatório ao cliente</li>
+            </ul>
+          </div>
+          <div class="critico espera">A crítica independente roda quando o plano estiver completo.</div>
+        </div>
+      </div>
+      <p class="nota">
+        Uma pergunta por vez, sempre com uma opção recomendada; perguntas técnicas a Fábrica resolve sozinha.
+        As respostas já dadas viram selos no topo (clicar reabre). O plano à direita se preenche a cada resposta.
+      </p>
+    </section>
+
+    <!-- QUADRO 2 -->
+    <section class="quadro">
+      <p class="rotulo">2 · Computador — plano pronto, crítico aprovou: aprovar esta versão</p>
+      <div class="topo">
+        <div>
+          <h1>Relatório mensal de custos por cliente</h1>
+          <span class="projeto">KusterTech Flow · Planejar comigo</span>
+        </div>
+        <div class="trilha">
+          <span class="passo feito"><i></i>Entender</span>
+          <span class="passo feito"><i></i>Decidir</span>
+          <span class="passo feito"><i></i>Plano</span>
+          <span class="passo feito"><i></i>Crítica</span>
+          <span class="passo agora"><i></i>Aprovar</span>
+        </div>
+      </div>
+      <div class="grade">
+        <div class="cartao">
+          <div class="respondidas">
+            <span class="respondida"><b>✓</b> Para quem: só você</span>
+            <span class="respondida"><b>✓</b> Período: mês fechado</span>
+            <span class="respondida"><b>✓</b> Número: real e estimado, separados</span>
+            <span class="respondida"><b>✓</b> Tela: desenho antes</span>
+          </div>
+          <h2 style="margin: 4px 0 8px; font-size: 19px">Está tudo decidido.</h2>
+          <p class="contexto">
+            O plano ao lado é o que a Fábrica vai fazer. Se aprovar, ela começa agora e só volta a chamar
+            você se algo sair do que está aqui.
+          </p>
+          <div class="resposta">
+            <input placeholder="Quer mudar alguma coisa? Escreva aqui" />
+            <button class="botao">Pedir ajuste</button>
+          </div>
+        </div>
+
+        <div class="cartao plano">
+          <div class="cab-plano">
+            <h3>Plano</h3>
+            <span class="versao">versão 3</span>
+          </div>
+          <p class="objetivo">Ver, todo mês, quanto cada cliente custa em IA e infraestrutura.</p>
+          <div class="numeros">
+            <div class="numero"><b>4</b><span>etapas</span></div>
+            <div class="numero"><b>~2 h</b><span>de trabalho</span></div>
+            <div class="numero"><b>médio</b><span>uso da cota</span></div>
+          </div>
+          <div class="bloco">
+            <small>Como vai ser feito</small>
+            <div class="etapas">
+              <span class="etapa">Dados</span><span class="seta">→</span>
+              <span class="etapa tela">Desenho da tela</span><span class="seta">→</span>
+              <span class="etapa tela">Página Custos</span><span class="seta">→</span>
+              <span class="etapa">Teste no navegador</span>
+            </div>
+          </div>
+          <div class="bloco">
+            <small>O que vai ser entregue</small>
+            <ul>
+              <li>Página "Custos": mensalidade real no topo</li>
+              <li>Consumo estimado por cliente, do maior ao menor</li>
+            </ul>
+          </div>
+          <div class="bloco">
+            <small>Fica de fora</small>
+            <ul class="fora">
+              <li>Enviar o relatório ao cliente</li>
+            </ul>
+          </div>
+          <div class="bloco">
+            <small>Riscos</small>
+            <div class="risco">⚠ Execuções antigas não têm custo registrado: aparecem como "sem dado".</div>
+          </div>
+          <div class="critico ok">
+            <div class="ic">✓</div>
+            <div><b>Crítica independente aprovou</b><br /><span class="versao">confere com as suas respostas e cabe no prazo</span></div>
+          </div>
+          <button class="botao principal grande">Aprovar esta versão e começar</button>
+        </div>
+      </div>
+      <p class="nota">
+        O botão aprova exatamente a versão 3. Silêncio não é aprovação. Tela nova no plano entra com
+        "desenho da tela" como etapa: você aprova o desenho antes do código, como hoje.
+      </p>
+    </section>
+
+    <!-- QUADRO 3 -->
+    <section class="quadro">
+      <p class="rotulo">3 · Computador — o plano mudou depois da aprovação</p>
+      <div class="aviso">
+        <div class="preciso" style="margin: 0; padding: 0; background: none; border: 0">
+          <div class="ic">!</div>
+        </div>
+        <div>
+          <h3>O plano mudou: a Fábrica parou até você aprovar a versão 4</h3>
+          <p>Você aprovou a versão 3. A mudança abaixo mexe no que vai ser entregue.</p>
+        </div>
+        <button class="botao principal" style="margin-left: auto">Aprovar a versão 4</button>
+      </div>
+      <div class="cartao" style="max-width: 640px">
+        <small class="rotulo" style="display: block">O que mudou</small>
+        <div class="diff">
+          <div class="menos">Consumo estimado por cliente, do maior ao menor</div>
+          <div class="mais">Consumo estimado por cliente e por projeto (o cliente tem 3 projetos)</div>
+        </div>
+        <p class="nota">Ajustes técnicos que não mudam o que você aprovou seguem sem perguntar.</p>
+      </div>
+    </section>
+
+    <!-- QUADRO 4 -->
+    <section class="quadro">
+      <p class="rotulo">4 · Celular — conversa e plano em duas abas</p>
+      <div class="celular">
+        <h1 style="font-size: 18px; margin: 0">Relatório de custos</h1>
+        <span class="projeto">Planejar comigo · Decidir</span>
+        <div class="aba" style="margin-top: 12px">
+          <span class="sel">Conversa</span><span>Plano (rascunho)</span>
+        </div>
+        <div class="respondidas">
+          <span class="respondida"><b>✓</b> Só você</span>
+          <span class="respondida"><b>✓</b> Mês fechado</span>
+        </div>
+        <h2 style="font-size: 17px; margin: 0 0 12px">Custo real ou consumo estimado?</h2>
+        <div class="preciso">
+          <div class="ic">?</div>
+          <div><small>O que preciso de você</small>O que o número representa.</div>
+        </div>
+        <div class="opcoes">
+          <div class="opcao recomendada"><span class="selo">Recomendada</span><strong>Os dois, separados</strong></div>
+          <div class="opcao"><strong>Só o real</strong></div>
+          <div class="opcao"><strong>Só o estimado</strong></div>
+        </div>
+        <div class="pensando"><i></i>A Fábrica está pensando na próxima pergunta…</div>
+      </div>
+    </section>
+  </body>
+</html>
