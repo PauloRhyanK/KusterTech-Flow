@@ -42,6 +42,26 @@ const feitas = {
 }
 
 describe('proximoPasso', () => {
+  test('planejar comigo: a etapa planejada espera o dono; o plano aprovado por ele a conclui em nome dele', () => {
+    const f = foto({
+      marco: 'planejada',
+      espera: 'planejar_comigo',
+      revisao: { id: 'rev1', numero: 2, triagem: null, aprovadaPorId: 'u1' },
+    })
+    expect(proximoPasso(f)).toMatchObject({
+      tipo: 'evento',
+      peloDono: 'u1',
+      evento: { tipo: 'plano_entregue', dados: { artefato: null } },
+    })
+    // aprovação pela política nunca conclui o que espera o dono
+    expect(
+      proximoPasso({
+        ...f,
+        revisao: { ...f.revisao!, aprovadaPorId: null, aprovadaPelaPolitica: true },
+      }),
+    ).toBeNull()
+  })
+
   test('entregue sem ninguém para assinar a publicação: trava com motivo, não some', () => {
     const p = proximoPasso(
       foto({

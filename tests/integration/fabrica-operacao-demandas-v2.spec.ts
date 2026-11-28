@@ -60,7 +60,7 @@ afterAll(async () => {
   await db.$disconnect()
 })
 
-async function demandaComPlano() {
+async function demandaComPlano(nivel: 'vai_sozinho' | 'planejar_comigo' = 'vai_sozinho') {
   const { id } = await db.$transaction((tx) =>
     abrirDemanda(
       tx,
@@ -70,7 +70,7 @@ async function demandaComPlano() {
         titulo: 'Ajuste pequeno',
         descricao: null,
         tipo: 'ajuste',
-        nivel: 'vai_sozinho',
+        nivel,
         temTela: false,
         origem: 'flow',
         usuarioId: admin.usuarioId,
@@ -164,6 +164,17 @@ describe('sincronizarDemandasV2', () => {
       (await db.configuracaoDePublicacao.findUniqueOrThrow({ where: { repositorioId } }))
         .versaoNoAr,
     ).toBe(SHA)
+  })
+
+  test('planejar comigo: o plano aprovado pelo dono conclui a etapa planejada em nome dele', async () => {
+    const id = await demandaComPlano('planejar_comigo')
+    await sincronizarDemandasV2(AGORA)
+    const d = await demanda(id)
+    expect(d).toMatchObject({ etapaAtual: 'desenvolvida', espera: null })
+    const plano = await db.eventoDaDemanda.findFirstOrThrow({
+      where: { demandaId: id, tipo: 'plano_entregue' },
+    })
+    expect(plano).toMatchObject({ origem: 'paulo', usuarioId: admin.usuarioId })
   })
 
   test('etapa bloqueada trava a demanda para o dono e destrava quando volta', async () => {

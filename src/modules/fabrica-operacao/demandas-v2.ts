@@ -13,7 +13,14 @@ export interface FotoDaDemandaV2 {
   encerrada: boolean
   tipo: string | null
   /** A última revisão aprovada do plano operacional; `triagem` vem do conteúdo aprovado. */
-  revisao: { id: string; numero: number; triagem: unknown } | null
+  revisao: {
+    id: string
+    numero: number
+    triagem: unknown
+    /** Quem aprovou (null na aprovação pela política) e se foi a política. */
+    aprovadaPorId?: string | null
+    aprovadaPelaPolitica?: boolean
+  } | null
   etapas: {
     chave: string
     estado: EstadoDaEtapa
@@ -43,7 +50,13 @@ export interface FotoDaDemandaV2 {
 }
 
 export type PassoDaDemanda =
-  | { tipo: 'evento'; chave: string; evento: { tipo: string; dados: Record<string, unknown> } }
+  | {
+      tipo: 'evento'
+      chave: string
+      evento: { tipo: string; dados: Record<string, unknown> }
+      /** Quem conclui: o dono, quando a etapa da demanda espera por ele (padrão: a Fábrica). */
+      peloDono?: string
+    }
   | { tipo: 'publicar'; commit: string }
 
 const FINAIS_OK: readonly EstadoDaEtapa[] = ['mergeada', 'concluida']
@@ -105,6 +118,20 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   return null
 }
 
+function passoDoPlano(
+  r: NonNullable<FotoDaDemandaV2['revisao']>,
+): Extract<PassoDaDemanda, { tipo: 'evento' }> {
+  return {
+    tipo: 'evento',
+    chave: `plano:${r.id}`,
+    // o plano vive no Flow; o contrato pede um caminho, que aqui identifica a revisão aprovada
+    evento: {
+      tipo: 'plano_criado',
+      dados: { plano: `.fabrica/planos/fabrica-2-${r.id}-r${r.numero}.json`, prUrl: null },
+    },
+  }
+}
+
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
@@ -125,6 +152,25 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       evento: { tipo: 'destravada', dados: {} },
     }
   }
+  if (f.espera === 'planejar_comigo' && f.marco === 'planejada') {
+    // no "planejar comigo", aprovar a versão exata do plano na conversa é a sessão de planejamento: a etapa
+    // espera o dono, então o evento é dele (quem aprovou). Política nunca conclui o que espera o dono.
+    if (!r.aprovadaPorId || r.aprovadaPelaPolitica) return null
+    // `plano_entregue` é o evento do dono que fecha a sessão de planejamento (o `plano_criado` é da Fábrica)
+    return {
+      tipo: 'evento',
+      chave: `plano:${r.id}`,
+      peloDono: r.aprovadaPorId,
+      evento: {
+        tipo: 'plano_entregue',
+        dados: {
+          plano: `.fabrica/planos/fabrica-2-${r.id}-r${r.numero}.json`,
+          resumo: null,
+          artefato: null,
+        },
+      },
+    }
+  }
   if (f.espera !== null) return null
 
   switch (f.marco) {
@@ -135,15 +181,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
         evento: { tipo: 'triagem', dados: triagem(f, r) },
       }
     case 'planejada':
-      return {
-        tipo: 'evento',
-        chave: `plano:${r.id}`,
-        // o plano vive no Flow; o contrato pede um caminho, que aqui identifica a revisão aprovada
-        evento: {
-          tipo: 'plano_criado',
-          dados: { plano: `.fabrica/planos/fabrica-2-${r.id}-r${r.numero}.json`, prUrl: null },
-        },
-      }
+      return passoDoPlano(r)
     case 'desenvolvida': {
       if (f.etapas.length === 0 || !f.etapas.every((e) => FINAIS_OK.includes(e.estado))) return null
       const mergeadas = f.etapas.filter((e) => e.estado === 'mergeada' && e.prUrl !== null)
