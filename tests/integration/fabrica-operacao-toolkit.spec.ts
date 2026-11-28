@@ -70,7 +70,8 @@ afterAll(async () => {
 const etapa = (chave: string): EtapaDoPlano => ({
   chave,
   tipo: 'implementacao',
-  papel: 'engenheiro',
+  // papel livre, como nos planos reais: o perfil é o engenheiro
+  papel: 'backend',
   instrucoes: `Faça ${chave}.`,
   verificacao: 'pnpm test',
   repositorioId,

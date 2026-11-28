@@ -40,10 +40,9 @@ def carregar(caminho: pathlib.Path = MANIFESTO) -> dict:
 def _instalada(comando: list[str], claude: str, rodar) -> bool:
     argv = [claude if x == "{claude}" else x for x in comando]
     try:
-        r = rodar(
-            argv, capture_output=True, timeout=PRAZO_DO_COMANDO_S, check=False,
-            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8"},
-        )
+        # ambiente do próprio worker (HOME, DOCKER_*): o mesmo em que a tarefa vai rodar; o comando vem do
+        # manifesto versionado, nunca de fora
+        r = rodar(argv, capture_output=True, timeout=PRAZO_DO_COMANDO_S, check=False, env=dict(os.environ))
     except (OSError, subprocess.SubprocessError):
         return False
     return r.returncode == 0
@@ -70,7 +69,14 @@ def cabecalho(faltando: dict[str, list[str]]) -> str:
     """`ok` ou `engenheiro:claude+git,revisor:claude` (curto, sem espaço, só nomes do manifesto)."""
     if not faltando:
         return "ok"
-    return ",".join(f"{p}:{'+'.join(sorted(fs))}" for p, fs in sorted(faltando.items()))[:500]
+    partes, tamanho = [], 0
+    for p, fs in sorted(faltando.items()):
+        item = f"{p}:{'+'.join(sorted(fs))}"
+        if tamanho + len(item) + 1 > 500:  # corta entre itens, nunca no meio de um
+            break
+        partes.append(item)
+        tamanho += len(item) + 1
+    return ",".join(partes)
 
 
 class Conferencia:
@@ -89,7 +95,7 @@ class Conferencia:
         if self._quando is None or agora - self._quando >= INTERVALO_S:
             try:
                 self._valor = cabecalho(conferir(carregar(self.caminho), self.claude, self.rodar))
-            except (OSError, ValueError) as erro:
+            except Exception as erro:  # noqa: BLE001 - manifesto de forma inesperada fecha tudo, sem derrubar o worker
                 print(f"toolkit: manifesto ilegível ({type(erro).__name__}); nenhum perfil liberado", flush=True)
                 self._valor = "manifesto:ilegivel"
             self._quando = agora

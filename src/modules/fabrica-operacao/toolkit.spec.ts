@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { TODOS, bloqueia, lerToolkit, resumoDoToolkit } from './toolkit'
+import { TODOS, bloqueia, lerToolkit, perfilDaEtapa, resumoDoToolkit } from './toolkit'
 
 describe('lerToolkit', () => {
   test('worker antigo (sem cabeçalho) não conferiu; ok é tudo instalado', () => {
@@ -36,6 +36,16 @@ describe('bloqueia', () => {
     expect(bloqueia(f, 'engenheiro')).toBe(false)
     expect(bloqueia(lerToolkit('manifesto:ilegivel'), 'engenheiro')).toBe(true)
     expect(bloqueia(null, 'engenheiro')).toBe(false)
+    expect(bloqueia({}, 'constructor')).toBe(false)
+  })
+})
+
+describe('perfilDaEtapa', () => {
+  test('papel livre do plano cai no engenheiro; perfil do manifesto vale como é', () => {
+    expect(perfilDaEtapa('backend')).toBe('engenheiro')
+    expect(perfilDaEtapa('frontend')).toBe('engenheiro')
+    expect(perfilDaEtapa('revisor')).toBe('revisor')
+    expect(perfilDaEtapa('constructor')).toBe('engenheiro')
   })
 })
 
@@ -45,6 +55,9 @@ describe('resumoDoToolkit', () => {
       'engenheiro: claude · verificador: docker',
     )
     expect(resumoDoToolkit({})).toBeNull()
+    expect(resumoDoToolkit(lerToolkit('manifesto:ilegivel'))).toBe(
+      'nenhum perfil liberado (manifesto ilegível)',
+    )
     expect(resumoDoToolkit(null)).toBeNull()
   })
 })

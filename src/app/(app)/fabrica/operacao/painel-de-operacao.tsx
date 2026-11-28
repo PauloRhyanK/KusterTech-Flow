@@ -234,7 +234,9 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
                       className="text-xs text-atencao"
                       title="Esses perfis não recebem tarefa aqui"
                     >
-                      Falta no toolkit: {m.toolkit}
+                      {m.toolkit.startsWith('nenhum perfil')
+                        ? m.toolkit
+                        : `Falta no toolkit: ${m.toolkit}`}
                     </p>
                   )}
                 </div>

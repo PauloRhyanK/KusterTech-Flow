@@ -65,6 +65,18 @@ class ToolkitTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 toolkit.carregar(pathlib.Path(f.name))
 
+    def test_manifesto_de_forma_inesperada_nao_derruba_o_worker(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"perfis": {}, "ferramentas": ["nao-e-objeto"]}, f)
+        c = toolkit.Conferencia("claude", caminho=pathlib.Path(f.name), rodar=Rodar())
+        self.assertEqual(c.valor(), "manifesto:ilegivel")
+
+    def test_cabecalho_longo_corta_entre_itens(self):
+        faltando = {f"perfil{chr(97 + i)}": ["ferramenta-com-nome-longo"] * 5 for i in range(20)}
+        v = toolkit.cabecalho(faltando)
+        self.assertLessEqual(len(v), 500)
+        self.assertTrue(all(":" in item for item in v.split(",")))
+
     def test_confere_de_hora_em_hora_e_manifesto_ilegivel_bloqueia(self):
         agora = [0.0]
         r = Rodar()

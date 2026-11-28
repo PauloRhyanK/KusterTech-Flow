@@ -168,3 +168,13 @@ M4a → M4b → M4c (a tela precisa dos turnos) → M4d e M4e em paralelo → M4
 | Limite de 200 antes de pontuar | corrigido: confirmados primeiro, 500 candidatos |
 | Reaproveitamento malformado do script do dono ignorado | corrigido: vira problema do plano |
 
+## Revisão independente do M4e (29/11) — o que foi feito com cada achado
+
+| Achado | Decisão |
+|---|---|
+| Etapa de implementação nunca era bloqueada (o `papel` do plano é texto livre: `backend`, `frontend`) | corrigido: o perfil vem do tipo de tarefa; papel fora do manifesto é o engenheiro |
+| Conferência rodava só com PATH e LANG (falso "falta docker/claude") | corrigido: ambiente do próprio worker; o comando vem do manifesto versionado |
+| Manifesto de forma inesperada derrubava o worker | corrigido: qualquer erro vira `manifesto:ilegivel` (fecha tudo, sem cair) |
+| `in` casava propriedades herdadas; corte do cabeçalho no meio de um item; texto do bloqueio total | corrigido: `Object.hasOwn`; corte entre itens; "nenhum perfil liberado (…)" |
+| Uma escrita a mais por pedido; gate vencido sem worker capaz fica esperando | **aceito**: custo desprezível; esperar é o comportamento certo sem worker capaz |
+

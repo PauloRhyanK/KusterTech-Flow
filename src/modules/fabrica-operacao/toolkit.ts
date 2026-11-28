@@ -40,14 +40,25 @@ export function lerToolkitGuardado(v: unknown): Faltando | null {
 /** O perfil está sem ferramenta neste worker? */
 export function bloqueia(faltando: Faltando | null, perfil: string): boolean {
   if (faltando === null) return false
-  return TODOS in faltando || perfil in faltando
+  return Object.hasOwn(faltando, TODOS) || Object.hasOwn(faltando, perfil)
+}
+
+/** Perfis do manifesto (`fabrica/toolkit/manifesto.json`). */
+const PERFIS = new Set(['planejador', 'critico', 'engenheiro', 'revisor', 'verificador'])
+
+/**
+ * O perfil que executa uma etapa: o `papel` do plano é texto livre (`backend`, `frontend`…); só vale quando
+ * é um perfil do manifesto, senão é o engenheiro (quem roda o agente na cópia isolada).
+ */
+export function perfilDaEtapa(papel: string): string {
+  return PERFIS.has(papel) ? papel : 'engenheiro'
 }
 
 /** Texto curto para a Operação: `engenheiro: claude · verificador: docker`. */
 export function resumoDoToolkit(faltando: Faltando | null): string | null {
   if (faltando === null) return null
-  const partes = Object.entries(faltando).map(([perfil, fs]) =>
-    perfil === TODOS ? fs.join(', ') : `${perfil}: ${fs.join(', ')}`,
-  )
+  if (Object.hasOwn(faltando, TODOS))
+    return `nenhum perfil liberado (${faltando[TODOS]!.join(', ')})`
+  const partes = Object.entries(faltando).map(([perfil, fs]) => `${perfil}: ${fs.join(', ')}`)
   return partes.length > 0 ? partes.join(' · ') : null
 }

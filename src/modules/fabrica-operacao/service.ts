@@ -35,6 +35,7 @@ import {
 import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
+import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
 
@@ -862,7 +863,7 @@ export async function pegarTarefa(
       const elegiveis = new Set(etapasElegiveis(etapas))
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
-        const perfilOk = !bloqueado(grupo[i]!.papel)
+        const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel))
         if (elegiveis.has(et.id) && perfilOk && (espera === null || espera <= agora)) {
           candidatas.push(et)
         }
