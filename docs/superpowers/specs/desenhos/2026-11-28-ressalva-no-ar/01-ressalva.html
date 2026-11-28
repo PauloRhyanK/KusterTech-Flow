@@ -1,0 +1,108 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KusterTech Flow — No ar com ressalva (desenho 28/11)</title><style>
+  :root{--background:#f5f7fa;--surface:#fff;--text-primary:#172033;--text-secondary:#607083;--text-tertiary:#8290a1;--text-link:#2d6be4;
+    --border:#dce4ea;--border-strong:#c6d2dc;--action:#2d6be4;--sucesso:#287a50;--atencao:#a96011;--erro:#b34343;--execucao:#7157a6;--r:12px;--rc:8px}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Inter Variable',Inter,system-ui,-apple-system,sans-serif;background:#dfe5ec;color:var(--text-primary);font-size:14px;line-height:1.4}
+  .barra{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;z-index:2}
+  button{font:inherit;cursor:pointer}
+  .barra button{border:1px solid var(--border-strong);background:#fff;border-radius:999px;padding:6px 14px;color:var(--text-secondary)}
+  .barra button.on{background:#0b1120;color:#fff;border-color:#0b1120}
+  .tela{display:none;max-width:960px;margin:20px auto;background:var(--background);border-radius:16px;padding:24px 16px 32px;box-shadow:0 10px 40px rgba(11,17,32,.18)}
+  .tela.on{display:block}
+  h1{font-size:22px;margin:0 0 16px;letter-spacing:-.02em}
+  .cartao{background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+  .resumo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:22px}
+  .q{background:#fff;border:1px solid var(--border);border-top:4px solid var(--border-strong);border-radius:var(--r);padding:14px}
+  .q .n{font-size:32px;font-weight:650;line-height:1}.q .r{font-weight:600;font-size:13px;margin-top:6px}
+  .q.ar{border-top-color:var(--sucesso)}.q.ar .n{color:var(--sucesso)}
+  .q.cam{border-top-color:var(--execucao)}.q.nao{border-top-color:var(--erro)}.q.voce{border-top-color:var(--atencao)}
+  .selo{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap;border:1px solid}
+  .selo.res{color:var(--atencao);background:#fbf5ee;border-color:#ecd6bc}
+  .selo.ok{color:var(--sucesso);background:#eef7f1;border-color:#c5e3d1}
+  .q .selo{margin-top:8px}
+  .linha{display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--border)}.linha:first-child{border-top:0}
+  .linha.res{box-shadow:inset 4px 0 0 var(--atencao)}
+  .cresce{flex:1;min-width:0}.tit{font-weight:550}.sub{font-size:12px;color:var(--text-secondary);margin-top:2px}
+  .voltar{color:var(--text-link);font-size:13px;display:block;margin-bottom:8px}
+  .faixa{display:flex;flex-wrap:wrap;gap:14px;align-items:center;background:#fbf5ee;border:1px solid #ecd6bc;border-left:6px solid var(--atencao);border-radius:var(--r);padding:16px;margin:14px 0 18px}
+  .ic{width:36px;height:36px;border-radius:50%;background:var(--atencao);color:#fff;display:grid;place-items:center;font-weight:700;font-size:18px;flex:none}
+  .faixa .txt{flex:1;min-width:220px}.faixa b{display:block;font-size:18px}.faixa span{color:var(--text-secondary)}
+  .btn{border:1px solid var(--border-strong);background:#fff;border-radius:var(--rc);padding:9px 16px;font-weight:550}
+  .btn.p{background:var(--action);border-color:var(--action);color:#fff}
+  .passos{display:flex;gap:10px;padding:16px;flex-wrap:wrap}
+  .passo{flex:1;min-width:140px;border-top:3px solid var(--border-strong);padding-top:8px}
+  .passo.f{border-color:var(--sucesso)}.passo.a{border-color:var(--atencao)}
+  .passo small{display:block;color:var(--text-secondary)}
+  details{padding:12px 16px;border-top:1px solid var(--border);color:var(--text-secondary)}summary{cursor:pointer;color:var(--text-link)}
+  .acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+  @media(max-width:600px){.resumo{grid-template-columns:repeat(2,minmax(0,1fr))}.tela{margin:0;border-radius:0}.linha{flex-wrap:wrap}.linha .cresce{flex-basis:100%}}
+</style></head><body>
+<div class="barra">
+  <button class="on" data-t="lista">1 · Lista</button>
+  <button data-t="detalhe">2 · Detalhe</button>
+  <button data-t="trava">3 · Antes de publicar</button>
+  <button data-t="conferida">4 · Depois de conferir</button>
+</div>
+
+<section class="tela on" id="lista">
+  <h1>Demandas</h1>
+  <div class="resumo">
+    <div class="q ar"><div class="n">12</div><div class="r">No ar</div><span class="selo res">2 com ressalva</span></div>
+    <div class="q cam"><div class="n">3</div><div class="r">A caminho</div></div>
+    <div class="q nao"><div class="n">1</div><div class="r">Não chegou ao ar</div></div>
+    <div class="q voce"><div class="n">1</div><div class="r">Espera você</div></div>
+  </div>
+  <div class="cartao">
+    <div class="linha res"><div class="cresce"><div class="tit">Editor de telas conectado</div><div class="sub">Alfa · o servidor ainda não tem as rotas</div></div><span class="selo res">⚠ No ar com ressalva</span></div>
+    <div class="linha res"><div class="cresce"><div class="tit">Envio de comprovante</div><div class="sub">Beta · testado só contra simulação</div></div><span class="selo res">⚠ No ar com ressalva</span></div>
+    <div class="linha"><div class="cresce"><div class="tit">Filtro por período</div><div class="sub">Alfa</div></div><span class="selo ok">✓ No ar</span></div>
+  </div>
+</section>
+
+<section class="tela" id="detalhe">
+  <span class="voltar">← Demandas</span>
+  <h1>Editor de telas conectado</h1>
+  <div class="faixa">
+    <div class="ic">!</div>
+    <div class="txt"><b>No ar com ressalva</b><span>O servidor ainda não publicou as rotas. A aba não aparece.</span></div>
+    <button class="btn p">Conferi, funciona</button>
+  </div>
+  <div class="cartao">
+    <div class="passos">
+      <div class="passo f"><b>Feita</b><small>26/11</small></div>
+      <div class="passo a"><b>Fábrica segurou</b><small>26/11</small></div>
+      <div class="passo a"><b>Você publicou mesmo assim</b><small>27/11 · 14:36</small></div>
+      <div class="passo f"><b>Código no ar</b><small>27/11</small></div>
+    </div>
+    <details><summary>Motivo completo</summary><p>O relatório final pede para não publicar: o servidor ainda não publicou o módulo, o grupo, o agente nem as rotas.</p></details>
+  </div>
+</section>
+
+<section class="tela" id="trava">
+  <span class="voltar">← Demandas</span>
+  <h1>Editor de telas conectado</h1>
+  <div class="faixa">
+    <div class="ic">!</div>
+    <div class="txt"><b>A Fábrica pede para não publicar</b><span>O servidor ainda não publicou as rotas. A aba não aparece.</span></div>
+  </div>
+  <div class="acoes">
+    <button class="btn">Publicar mesmo assim</button>
+    <button class="btn">Encerrar sem publicar</button>
+  </div>
+  <div class="sub">Sem clicar, continua esperando. Publicada assim, aparece como “No ar com ressalva”.</div>
+</section>
+
+<section class="tela" id="conferida">
+  <span class="voltar">← Demandas</span>
+  <h1>Editor de telas conectado</h1>
+  <span class="selo ok">✓ No ar · conferida por você em 02/12</span>
+  <div class="cartao" style="margin-top:16px"><details><summary>Teve ressalva</summary><p>Publicada com aviso da Fábrica em 27/11.</p></details></div>
+</section>
+
+<script>
+  document.querySelectorAll('.barra button').forEach(b=>b.onclick=()=>{
+    document.querySelectorAll('.barra button').forEach(x=>x.classList.toggle('on',x===b));
+    document.querySelectorAll('.tela').forEach(t=>t.classList.toggle('on',t.id===b.dataset.t));
+  });
+</script>
+</body></html>

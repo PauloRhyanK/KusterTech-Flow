@@ -4,11 +4,13 @@ import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
 import { SemPermissao } from '@/lib/ui/sem-permissao'
+import { diaEMes } from '@/modules/demandas/apresentacao'
 import { obterPaginaDaDemanda } from '@/modules/demandas/queries'
 import { CanvasDoDesenho } from '../_componentes/canvas-do-desenho'
 import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
 import { FaixaDaEspera } from '../_componentes/faixa-da-espera'
+import { FaixaDaRessalva } from '../_componentes/faixa-da-ressalva'
 import { FaixaDoQueFalta } from '../_componentes/faixa-do-que-falta'
 import { HistoricoDaDemanda } from '../_componentes/historico-da-demanda'
 import { PartesDaDemanda } from '../_componentes/partes-da-demanda'
@@ -48,9 +50,12 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
             {p.titulo}
           </h1>
           <span className="text-[13px] text-text-tertiary">{p.subtitulo}</span>
-          {p.entrega && (
+          {/* Com ressalva aberta não há selo verde: quem fala é a faixa. */}
+          {p.entrega && (!p.ressalva || p.ressalva.conferidaEm) && (
             <span className="ml-auto inline-flex items-center rounded-[6px] border border-sucesso/30 bg-tonal-sucesso px-2.5 py-0.5 text-[12.5px] font-[600] text-sucesso">
-              {p.entrega}
+              {p.ressalva?.conferidaEm
+                ? `✓ No ar · conferida por você em ${diaEMes(p.ressalva.conferidaEm)}`
+                : p.entrega}
             </span>
           )}
         </div>
@@ -68,6 +73,10 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       )}
 
       <TrilhoAteOAr grande pontos={p.trilho} />
+
+      {p.ressalva && (
+        <FaixaDaRessalva demandaId={p.id} ressalva={p.ressalva} podeAgir={p.podeAgir} />
+      )}
 
       {p.descartada && (
         <p

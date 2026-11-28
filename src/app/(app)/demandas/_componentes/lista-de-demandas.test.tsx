@@ -143,3 +143,35 @@ describe('ListaDeDemandas', () => {
     expect(quadros[2]).toHaveAttribute('href', '#grupo-nao_chegou')
   })
 })
+
+describe('ressalva na lista', () => {
+  test('a linha mostra o motivo ao lado do projeto', () => {
+    render(
+      <ListaDeDemandas
+        grupos={[
+          {
+            chave: 'no_ar',
+            titulo: 'No ar',
+            contagem: '1',
+            linhas: [
+              linha('r', {
+                estado: { texto: 'No ar com ressalva', tom: 'atencao' },
+                ressalva: 'O servidor não tem as rotas.',
+              }),
+            ],
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByText('Projeto Alfa · O servidor não tem as rotas.')).toBeInTheDocument()
+  })
+
+  test('o quadro diz quantas têm ressalva', () => {
+    render(
+      <QuadrosAteOAr
+        quadros={[{ chave: 'no_ar', numero: 12, rotulo: 'No ar', meta: '', comRessalva: 2 }]}
+      />,
+    )
+    expect(screen.getByText('2 com ressalva')).toBeInTheDocument()
+  })
+})

@@ -618,3 +618,24 @@ describe('trechosComLink', () => {
     ])
   })
 })
+
+describe('trava de publicação no Decidir', () => {
+  it('os botões dizem que publica ou encerra sem publicar', () => {
+    const respostas = respostasDoItem({
+      tipo: 'trava',
+      ref: { tipo: 'demanda', espera: 'travada', desfecho: null, travaDePublicacao: true },
+    } as unknown as Parameters<typeof respostasDoItem>[0])
+    expect(respostas).toEqual([
+      { chave: 'retomar', rotulo: 'Publicar mesmo assim' },
+      { chave: 'encerrar', rotulo: 'Encerrar sem publicar' },
+    ])
+  })
+})
+
+describe('texto da trava de publicação', () => {
+  it('não cita "Retomar", que não é o nome do botão', () => {
+    expect(
+      textoDaTrava('travada', 'Sem as rotas. Retomar publica mesmo assim; Encerrar não publica.'),
+    ).toBe('Sem as rotas.')
+  })
+})

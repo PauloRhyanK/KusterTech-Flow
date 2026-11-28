@@ -136,7 +136,12 @@ export function TabelaDeDemandas({
           <tbody className="divide-y divide-border">
             {tabela.linhas.map((l) => (
               <tr key={l.id} className="relative hover:bg-surface-subtle">
-                <td className="min-w-0 py-2.5 pl-4 pr-3">
+                <td
+                  className={cn(
+                    'min-w-0 py-2.5 pl-4 pr-3',
+                    l.ressalva && 'border-l-4 border-l-atencao',
+                  )}
+                >
                   <Link
                     href={l.href}
                     className="block truncate font-[550] text-text-primary after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus-ring"
@@ -144,7 +149,7 @@ export function TabelaDeDemandas({
                     {l.titulo}
                   </Link>
                   <span className="mt-0.5 block truncate text-xs text-text-tertiary">
-                    {l.projeto}
+                    {l.ressalva ? `${l.projeto} · ${l.ressalva}` : l.projeto}
                   </span>
                 </td>
                 <td className="truncate px-3 text-[12.5px] text-text-secondary">{l.cliente}</td>

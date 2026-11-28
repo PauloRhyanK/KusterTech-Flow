@@ -17,6 +17,7 @@ import {
   retomarDemanda,
 } from '@/modules/demandas/service'
 import { conferirNoArPeloPaulo } from '@/modules/demandas/partes-service'
+import { conferirRessalvaPeloPaulo } from '@/modules/demandas/ressalva-service'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDaDecisao {
@@ -167,5 +168,19 @@ export async function conferirNoArAction(
     return { sucesso: 'Parte no ar.' }
   } catch (erro) {
     return traduzirErro(erro, 'conferir a parte no ar')
+  }
+}
+
+/** "Conferi, funciona": tira a ressalva da demanda publicada com aviso da Fábrica. */
+export async function conferirRessalvaAction(demandaIdBruto: string): Promise<EstadoDaDecisao> {
+  const sessao = await exigirSessao()
+  const parse = demandaId.safeParse(demandaIdBruto)
+  if (!parse.success) return { erro: 'Demanda inválida.' }
+  try {
+    await conferirRessalvaPeloPaulo(sessao.sujeito, parse.data)
+    revalidar(parse.data)
+    return { sucesso: 'Conferida.' }
+  } catch (erro) {
+    return traduzirErro(erro, 'conferir a ressalva')
   }
 }

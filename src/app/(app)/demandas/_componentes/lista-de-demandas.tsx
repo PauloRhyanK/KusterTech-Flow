@@ -57,6 +57,11 @@ export function QuadrosAteOAr({ quadros }: { quadros: readonly QuadroAteOAr[] })
             {q.rotulo}
           </span>
           <span className="mt-0.5 block truncate text-[11.5px] text-text-tertiary">{q.meta}</span>
+          {q.comRessalva && (
+            <span className="mt-1.5 inline-block rounded-full border border-atencao/30 bg-tonal-atencao px-2.5 py-0.5 text-xs font-[600] text-atencao">
+              {q.comRessalva} com ressalva
+            </span>
+          )}
         </a>
       ))}
     </section>
@@ -68,13 +73,24 @@ export function Linha({ linha }: { linha: LinhaDeDemanda }) {
     <li>
       <Link
         href={linha.href}
-        className="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-4 py-3 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring md:flex-nowrap"
+        className={cn(
+          'flex flex-wrap items-center gap-x-3.5 gap-y-2 px-4 py-3 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring md:flex-nowrap',
+          linha.ressalva && 'border-l-4 border-l-atencao',
+        )}
       >
         <span className="min-w-0 flex-1 basis-full md:basis-auto">
           <span className="block truncate text-sm font-[550] text-text-primary">
             {linha.titulo}
           </span>
-          <span className="mt-0.5 block truncate text-xs text-text-tertiary">{linha.projeto}</span>
+          <span
+            className={cn(
+              'mt-0.5 text-xs text-text-tertiary',
+              // O motivo é longo: quebra em até duas linhas em vez de alargar a página.
+              linha.ressalva ? 'line-clamp-2 break-words' : 'block truncate',
+            )}
+          >
+            {linha.ressalva ? `${linha.projeto} · ${linha.ressalva}` : linha.projeto}
+          </span>
         </span>
         <ChipsDasPartes
           partes={linha.partes}

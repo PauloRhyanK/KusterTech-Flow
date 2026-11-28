@@ -76,6 +76,7 @@ export function BotoesDaDecisao({
   pendente,
   className,
   responder = false,
+  retomar,
 }: {
   ctx: Contexto
   acoes: readonly AcaoDaFaixa[]
@@ -84,6 +85,8 @@ export function BotoesDaDecisao({
   className?: string
   /** Mostra o campo de resposta no "Tentar de novo" (só a pergunta do orquestrador o lê). */
   responder?: boolean
+  /** O rótulo próprio do botão de retomar (a trava de publicação, sem destaque). */
+  retomar?: string
 }) {
   const [ajustando, setAjustando] = useState(false)
   const [texto, setTexto] = useState('')
@@ -118,8 +121,14 @@ export function BotoesDaDecisao({
         {acoes.includes('retomar') && !responder && (
           <form action={enviar}>
             <Campos ctx={ctx} acao="retomar" />
-            <Button type="submit" size="lg" disabled={pendente} aria-busy={pendente}>
-              Tentar de novo
+            <Button
+              type="submit"
+              size="lg"
+              variant={retomar ? 'outline' : 'default'}
+              disabled={pendente}
+              aria-busy={pendente}
+            >
+              {retomar ?? 'Tentar de novo'}
             </Button>
           </form>
         )}
@@ -201,7 +210,8 @@ export function FaixaDaEspera({
   faixa,
 }: Contexto & { podeAgir: boolean; faixa: Faixa }) {
   const [estado, enviar, pendente] = useDecisao()
-  const parada = faixa.acoes.includes('retomar')
+  // A trava de publicação é um aviso a decidir, não uma parada com erro.
+  const parada = faixa.acoes.includes('retomar') && !faixa.aviso
   return (
     <div className="space-y-2">
       <MensagensDeEstado estado={{ erro: estado.erro }} />
@@ -219,7 +229,7 @@ export function FaixaDaEspera({
             parada ? 'bg-erro' : 'bg-atencao',
           )}
         >
-          {parada ? '!' : '?'}
+          {parada || faixa.aviso ? '!' : '?'}
         </span>
         <div className="min-w-48 flex-1">
           <p className="text-base font-[650] leading-snug text-text-primary">{faixa.titulo}</p>
@@ -267,8 +277,10 @@ export function FaixaDaEspera({
             pendente={pendente}
             className="w-full sm:w-auto"
             responder={faixa.responder === true}
+            retomar={faixa.retomar}
           />
         )}
+        {faixa.aviso && <p className="basis-full text-xs text-text-secondary">{faixa.aviso}</p>}
       </section>
     </div>
   )

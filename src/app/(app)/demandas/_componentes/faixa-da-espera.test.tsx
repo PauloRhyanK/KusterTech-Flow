@@ -173,3 +173,28 @@ describe('FaixaDaEspera', () => {
     expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeEnabled()
   })
 })
+
+describe('trava de publicação', () => {
+  test('oferece publicar mesmo assim ou encerrar, e diz o que acontece', () => {
+    render(
+      <FaixaDaEspera
+        demandaId={ID}
+        versao={0}
+        etapaAtual="testada"
+        podeAgir
+        faixa={{
+          titulo: 'A Fábrica pede para não publicar',
+          contexto: 'O servidor não tem as rotas.',
+          acoes: ['retomar'],
+          retomar: 'Publicar mesmo assim',
+          encerrar: 'Encerrar sem publicar',
+          aviso: 'Sem clicar, continua esperando.',
+        }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Publicar mesmo assim' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Encerrar sem publicar' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull()
+    expect(screen.getByText('Sem clicar, continua esperando.')).toBeInTheDocument()
+  })
+})
