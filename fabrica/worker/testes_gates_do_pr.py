@@ -71,6 +71,17 @@ class VerificarTest(Base):
         self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0})
         self.assertEqual(chamadas, [(self.sha, "pnpm test", {"imagem": "node:22"}, True)])
 
+    def test_preparo_da_config_roda_antes_do_comando_e_nao_vai_ao_conteiner(self):
+        chamadas = []
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            chamadas.append((comando, conteiner))
+            return {"sha": sha, "codigo": 0, "saida": "ok"}
+
+        config = {"verificacao": {"imagem": "node:22", "preparo": "pnpm install"}}
+        gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador, config_do_repo=lambda p: config)
+        self.assertEqual(chamadas, [("pnpm install || exit $?\npnpm test", {"imagem": "node:22"})])
+
     def test_codigo_do_comando_vai_como_evidencia(self):
         r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"sha": self.sha, "codigo": 3})
         self.assertEqual(r["codigo"], 3)

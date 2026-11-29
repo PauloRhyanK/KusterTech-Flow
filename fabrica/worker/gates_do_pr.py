@@ -56,7 +56,14 @@ def verificar(tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo
         conteiner = config_do_repo(copia.limpa).get("verificacao")
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}
-        r = verificador(str(copia.limpa), tarefa["sha"], tarefa["verificacao"], conteiner=conteiner)
+        conteiner = dict(conteiner)
+        comando = tarefa["verificacao"]
+        # o preparo do repositório (instalar dependências, gerar cliente) roda antes de toda verificação;
+        # se falhar, o código dele é a evidência
+        preparo = conteiner.pop("preparo", None)
+        if isinstance(preparo, str) and preparo.strip():
+            comando = f"{preparo.strip()} || exit $?\n{comando}"
+        r = verificador(str(copia.limpa), tarefa["sha"], comando, conteiner=conteiner)
         if r.get("interno") or r.get("imagemIndisponivel"):
             # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código
             return {"tipo": "falha_tecnica", "motivo": f"verificador: {str(r.get('saida') or '')[:300]}".strip()}

@@ -34,7 +34,9 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - `triagem.risco`: `baixo`, `medio` ou `alto`. Mexer em dados, autorização, pagamento ou migração não é baixo.
 - Etapas: no máximo uma etapa de implementação por PR. Cada etapa tem `chave` (minúsculas e hífens), `tipo`
   (`implementacao` ou `leitura`), `papel` (`engenheiro`), `instrucoes` curtas e objetivas, `verificacao`
-  (o comando que prova a etapa, por exemplo `pnpm test` ou um teste específico), `repositorioId` (o id do
+  (o comando que prova a etapa, por exemplo `pnpm test` ou um teste específico; roda num contêiner limpo
+  onde o repositório já instalou as dependências e o banco de teste, sem navegador: não use `pnpm build` nem
+  `pnpm e2e`, a tela é conferida no teste no navegador depois que a versão vai ao ar), `repositorioId` (o id do
   repositório da etapa, um dos de `repositorios`; na dúvida, o da demanda), `arquivos` (globs relativos à raiz, sem `..`, sem `./`, sem `/` no início), `dependeDe` (chaves) e
   `prioridade` (0 é o normal).
 - Nunca inclua `.claude/`, `.fabrica/`, `.warren/` nem arquivos `.env` em `arquivos`.
