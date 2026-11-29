@@ -107,10 +107,22 @@
     "imagem": "node:22-bookworm",
     "shell": "bash",
     "rede": "internet",
-    "memoria": "3g",
+    "memoria": "4g",
     "cpus": "2",
     "pids": 512,
-    "env": {},
-    "servicos": []
+    "env": {
+      "DATABASE_URL": "postgresql://postgres:teste@postgres:5432/flow_teste",
+      "DATABASE_URL_TEST": "postgresql://postgres:teste@postgres:5432/flow_teste"
+    },
+    "servicos": [
+      {
+        "nome": "postgres",
+        "imagem": "postgres:16-alpine",
+        "env": {
+          "POSTGRES_PASSWORD": "teste"
+        }
+      }
+    ],
+    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate"
   }
 }

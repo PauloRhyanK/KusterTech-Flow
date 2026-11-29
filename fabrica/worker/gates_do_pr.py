@@ -56,6 +56,7 @@ def verificar(tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo
         conteiner = config_do_repo(copia.limpa).get("verificacao")
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}
+        # o `preparo` da config (instalar dependências) é aplicado pelo verificador do kit
         r = verificador(str(copia.limpa), tarefa["sha"], tarefa["verificacao"], conteiner=conteiner)
         if r.get("interno") or r.get("imagemIndisponivel"):
             # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código
