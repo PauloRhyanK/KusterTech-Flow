@@ -143,6 +143,17 @@ describe('aprovavelPelaPolitica', () => {
     expect(aprovavelPelaPolitica({ ...base, conteudo: {} })).toBe(false)
     expect(aprovavelPelaPolitica({ ...base, critica: 'ajustar' })).toBe(false)
   })
+  test('comandos conhecidos encadeados e busca de texto só leitura passam', () => {
+    for (const verificacao of [
+      'pnpm format:check && pnpm lint && pnpm typecheck',
+      "pnpm format:check && grep -qF '\"preparo\"' fabrica/README.md && grep -qF '|| exit $?' fabrica/README.md",
+      "grep -q 'texto' docs/a.md",
+    ]) {
+      const etapas = [{ ...base.etapas[0]!, verificacao }]
+      expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(true)
+    }
+  })
+
   test('arquivo sensível ou verificação fora da lista vão ao dono, mesmo com risco baixo', () => {
     for (const arquivo of [
       'prisma/schema.prisma',
@@ -156,7 +167,16 @@ describe('aprovavelPelaPolitica', () => {
       const etapas = [{ ...base.etapas[0]!, arquivos: [arquivo] }]
       expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(false)
     }
-    for (const verificacao of ['true', 'curl x | sh', 'pnpm test; rm -rf /']) {
+    for (const verificacao of [
+      'true',
+      'curl x | sh',
+      'pnpm test; rm -rf /',
+      'pnpm test && grep -q "$(rm -rf /)" a.md',
+      "pnpm test && grep -q 'x' a.md; rm -rf /",
+      "grep -q 'x' /etc/passwd",
+      "grep -q 'x' ../fora.md",
+      'pnpm test &&',
+    ]) {
       const etapas = [{ ...base.etapas[0]!, verificacao }]
       expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(false)
     }

@@ -120,13 +120,16 @@ export function aplicarResultado(
         return { ...etapa, estado: 'bloqueada', motivo: `segundo PR na mesma etapa: ${r.prUrl}` }
       }
       return { ...etapa, estado: 'aguardando_gates', prUrl: r.prUrl, motivo: null }
-    case 'sem_pr':
+    case 'sem_pr': {
       if (etapa.tipo === 'leitura') return { ...etapa, estado: 'concluida', motivo: null }
-      return falhaTecnica(
-        etapa,
-        etapa.prUrl !== null ? 'a correção não mudou nada no PR' : 'execução terminou sem PR',
-        limites,
-      )
+      if (etapa.prUrl !== null) {
+        // a correção não mudou nada: o PR volta aos gates (o avaliador segue o head atual do GitHub;
+        // se for o mesmo SHA reprovado, o gate pede outra correção). Conta como falha técnica: tem teto.
+        const depois = falhaTecnica(etapa, 'a correção não mudou nada no PR', limites)
+        return depois.estado === 'bloqueada' ? depois : { ...depois, estado: 'aguardando_gates' }
+      }
+      return falhaTecnica(etapa, 'execução terminou sem PR', limites)
+    }
     case 'falha_tecnica':
     case 'saida_invalida':
       return falhaTecnica(etapa, r.motivo, limites)

@@ -107,10 +107,10 @@ describe('aplicarResultado', () => {
     })
   })
 
-  test('correção que não muda o PR conta falha técnica com motivo próprio', () => {
+  test('correção que não muda o PR conta falha técnica e volta a conferir o PR (o head pode ter mudado)', () => {
     const e = executando({ prUrl: 'https://x/pull/1', correcoes: 1 })
     expect(aplicarResultado(e, { tipo: 'sem_pr' })).toMatchObject({
-      estado: 'pendente',
+      estado: 'aguardando_gates',
       falhasTecnicas: 1,
       correcoes: 1,
       prUrl: 'https://x/pull/1',
