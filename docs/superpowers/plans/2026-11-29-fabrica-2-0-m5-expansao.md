@@ -77,4 +77,9 @@ M5a → M5b (o dono testa demandas com tela) → M5d (desenho antes) → M5c →
 | M5b | O papel LEITOR podia pedir busca à IA (gasta cota) | corrigido: a busca exige `projetos.gerenciar` |
 | M5b | Docker permissivo para site novo (root, `--ipc host`, pasta inteira gravável) | corrigido: sem root, `--shm-size`, só a saída gravável; rede do host mantida porque o site responde só em 127.0.0.1 |
 | M5b | Erro de recurso no console e "Sem permissão" reprovavam o produto | corrigido: recurso ignorado; tela fora do alcance do leitor é erro de configuração |
+| M5d | Espera usava a última alteração da dependência (saía 0) | corrigido: da última execução encerrada da dependência |
+| M5d | Nota contradizia a conta; pausas por cota contavam contra o modelo | corrigido: nota fiel; limite de uso, cancelada e incerto ficam fora |
+| M5d | Barras por dia em janelas de 24 h com rótulo de dia | corrigido: dias do calendário em Brasília |
+| M5d | Tarefas ainda esperando não entravam na espera | corrigido: etapas prontas sem execução contam até agora |
+| M5d | Tokens com leitura de cache inflavam; turno com falha perdia os tokens | corrigido |
 

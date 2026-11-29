@@ -86,16 +86,21 @@ export const resultadoDoTurnoSchema = z.discriminatedUnion('tipo', [
   z.strictObject({ tipo: z.literal('cancelada') }),
   z.strictObject({ tipo: z.literal('incerto') }),
 ])
+/** Tokens que o agente usou na execução (opcional; painel de Desempenho). */
+const tokens = z.number().int().min(0).max(1e9).optional()
+
 const envioDoTurnoSchema = z.strictObject({
   idExterno: texto(100),
   geracao,
   resultado: resultadoDoTurnoSchema,
+  tokens,
 })
 
 const envioSchema = z.strictObject({
   idExterno: texto(100),
   geracao,
   resultado: resultadoSchema,
+  tokens,
 })
 const sinalSchema = z.strictObject({ geracao })
 

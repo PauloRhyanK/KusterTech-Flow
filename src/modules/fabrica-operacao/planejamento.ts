@@ -742,7 +742,13 @@ async function aplicarDoTeste(
  */
 export async function receberResultadoDoTurno(
   workerId: string,
-  envio: { idExterno: string; turnoId: string; geracao: number; resultado: ResultadoDoTurno },
+  envio: {
+    idExterno: string
+    turnoId: string
+    geracao: number
+    resultado: ResultadoDoTurno
+    tokens?: number
+  },
   agora: Date,
 ): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
   const dados = { turnoId: envio.turnoId, geracao: envio.geracao, resultado: envio.resultado }
@@ -797,6 +803,13 @@ export async function receberResultadoDoTurno(
       }
       if (r.tipo === 'incerto') r = { tipo: 'falha_tecnica', motivo: 'resultado incerto' }
       if (r.tipo !== 'turno') await falhar(tx, turno, r, agora)
+      // tokens gastos contam mesmo quando o turno falhou
+      if (envio.tokens) {
+        await tx.turnoDePlanejamento.update({
+          where: { id: turno.id },
+          data: { tokens: envio.tokens },
+        })
+      }
       await tx.eventoOperacional.create({
         data: {
           idExterno: envio.idExterno,

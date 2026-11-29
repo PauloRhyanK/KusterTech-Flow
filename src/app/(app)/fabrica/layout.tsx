@@ -41,7 +41,10 @@ export default async function LayoutDaFabrica({ children }: { children: ReactNod
         abas={[
           { rotulo: 'Escritório', href: '/fabrica', disponivel: true },
           ...(moduloAtivo('fabrica-operacao')
-            ? [{ rotulo: 'Operação', href: '/fabrica/operacao', disponivel: true }]
+            ? [
+                { rotulo: 'Operação', href: '/fabrica/operacao', disponivel: true },
+                { rotulo: 'Desempenho', href: '/fabrica/desempenho', disponivel: true },
+              ]
             : []),
           {
             rotulo: 'Avisos',
