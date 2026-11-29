@@ -105,7 +105,7 @@ class Worker:
         try:
             self._reenviar_caixa()
             tarefa = self.flow.pedir_tarefa(
-                self.toolkit.valor() if self.toolkit else None, testa=qa.disponivel(self.config)
+                self.toolkit.valor() if self.toolkit else None, teste=qa.capacidade(self.config)
             )
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"

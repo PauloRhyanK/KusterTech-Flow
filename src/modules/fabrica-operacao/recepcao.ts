@@ -145,15 +145,25 @@ export async function pedirTarefa(
     if (worker === null) return { status: 401, corpo: NAO_AUTORIZADO }
     const declaradas = (capacidades ?? '').split(',').map((c) => c.trim())
     const planeja = declaradas.includes('planejamento')
-    // `teste`: o worker tem o Playwright e o usuário só de leitura configurados (M5b)
-    const testa = declaradas.includes('teste')
+    // `teste` ou `teste=dono/repo;dono/outro`: o worker tem o Playwright, o usuário só de leitura e o
+    // endereço desses repositórios (M5b); sem a lista, vale para todos
+    const teste = declaradas.find((c) => c === 'teste' || c.startsWith('teste='))
+    const testa = teste !== undefined
+    const reposDoTeste = teste?.startsWith('teste=')
+      ? teste
+          .slice('teste='.length)
+          .split(';')
+          .map((r) => r.trim())
+          .filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r))
+      : null
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     const tarefa: TarefaParaWorker | null =
-      (planeja || testa ? await pegarTurno(worker.id, agora, bloqueado, testa, planeja) : null) ??
-      (await pegarTarefa(worker.id, agora, bloqueado))
+      (planeja || testa
+        ? await pegarTurno(worker.id, agora, bloqueado, testa, planeja, reposDoTeste)
+        : null) ?? (await pegarTarefa(worker.id, agora, bloqueado))
     return { status: 200, corpo: { tarefa } }
   } catch (erro) {
     return falhaInterna(erro, 'tarefa')

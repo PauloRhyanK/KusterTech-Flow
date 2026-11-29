@@ -23,6 +23,7 @@ class QaTest(unittest.TestCase):
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp())
         (self.dir / "node_modules" / "playwright").mkdir(parents=True)
+        (self.dir / "node_modules" / "playwright" / "package.json").write_text('{"version": "1.64.1"}')
         self.cred = self.dir / "cred"
         self.cred.write_text("qa@local.test\nsenha-forte\n")
         self.config = cfg.Config(
@@ -50,10 +51,39 @@ class QaTest(unittest.TestCase):
 
         return rodar
 
-    def test_disponivel_so_com_tudo_configurado(self):
+    def test_disponivel_so_com_tudo_configurado_e_a_versao_certa(self):
         self.assertTrue(qa.disponivel(self.config))
-        self.config.qa_sites = None
+        self.assertEqual(qa.capacidade(self.config), "teste=dono/flow")
+        (self.dir / "node_modules" / "playwright" / "package.json").write_text('{"version": "1.50.0"}')
         self.assertFalse(qa.disponivel(self.config))
+        self.config.qa_sites = None
+        self.assertIsNone(qa.capacidade(self.config))
+
+    def test_sem_root_e_so_a_saida_gravavel(self):
+        qa.testar(self.tarefa, self.config, FlowFalso(), rodar=self.rodar_com(None))
+        c = " ".join(self.comando)
+        self.assertIn("--user", c)
+        self.assertNotIn("--ipc", c)
+        self.assertIn("node_modules:/qa/node_modules:ro", c)
+        self.assertIn("qa_navegador.mjs:ro", c)
+
+    def test_tela_que_o_leitor_nao_abre_e_configuracao_nao_falha_do_produto(self):
+        dados = {
+            "login": True,
+            "rotas": [
+                {"rota": "/configuracoes", "tela": "desktop", "status": 200, "erros": [],
+                 "configuracao": ["o usuário só de leitura não pode abrir"], "arquivo": "/qa/saida/desktop-0.png"}
+            ],
+        }
+        r = qa.testar(self.tarefa, self.config, FlowFalso(), rodar=self.rodar_com(dados))
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("/configuracoes", r["motivo"])
+
+    def test_erro_do_navegador_vira_falha_tecnica_legivel(self):
+        dados = {"login": True, "rotas": [], "erro": "chromium não abriu"}
+        r = qa.testar(self.tarefa, self.config, FlowFalso(), rodar=self.rodar_com(dados))
+        self.assertEqual(r["tipo"], "falha_tecnica")
+        self.assertIn("chromium não abriu", r["motivo"])
 
     def test_passou_envia_capturas_e_a_senha_vai_pela_entrada(self):
         f = FlowFalso()

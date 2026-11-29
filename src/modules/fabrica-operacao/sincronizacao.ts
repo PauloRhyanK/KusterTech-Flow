@@ -13,7 +13,7 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
-import { MAX_FALHAS_DO_TESTE } from './planejamento'
+import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
 import type { EstadoDaEtapa } from './etapas'
@@ -228,6 +228,7 @@ async function fotografar(demandaId: string): Promise<{
               finalidade: 'testar',
               motivo: `commit:${parte.commitAlvo}`,
               falhou: true,
+              iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
             },
           })) >= MAX_FALHAS_DO_TESTE,
       },

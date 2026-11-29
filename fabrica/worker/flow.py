@@ -79,10 +79,10 @@ class ClienteFlow:
         if status not in (200, 201):
             raise FlowIndisponivel(f"POST captura: HTTP {status}")
 
-    def pedir_tarefa(self, toolkit: str | None = None, testa: bool = False) -> dict | None:
+    def pedir_tarefa(self, toolkit: str | None = None, teste: str | None = None) -> dict | None:
         """`toolkit`: o que o worker conferiu (`ok` ou perfis com ferramenta faltando); None não manda.
-        `testa`: o worker tem o teste no navegador configurado (capacidade `teste`)."""
-        extras = {"X-Fabrica-Capacidades": CAPACIDADES + (",teste" if testa else "")}
+        `teste`: a capacidade do teste no navegador (`teste=dono/repo;...`), se configurado."""
+        extras = {"X-Fabrica-Capacidades": CAPACIDADES + (f",{teste}" if teste else "")}
         if toolkit is not None:
             extras["X-Fabrica-Toolkit"] = toolkit
         _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)

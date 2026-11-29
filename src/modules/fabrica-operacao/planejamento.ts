@@ -318,6 +318,8 @@ export async function pegarTurno(
   bloqueado: (perfil: string) => boolean = () => false,
   testa = false,
   planeja = true,
+  /** Repositórios que este worker sabe testar (null: todos). */
+  reposDoTeste: readonly string[] | null = null,
 ): Promise<TarefaParaWorker | null> {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
@@ -376,7 +378,7 @@ export async function pegarTurno(
         modelo: escolha.modelo,
       }
     }
-    return testa ? oferecerTeste(tx, workerId, agora) : null
+    return testa ? oferecerTeste(tx, workerId, agora, reposDoTeste) : null
   })
 }
 
@@ -384,10 +386,24 @@ export async function pegarTurno(
  * Teste no navegador (M5b): a demanda chegou em "testada", o repositório se publica sozinho e a versão
  * conferida no ar já é a do merge. Um turno por commit; falha técnica tenta de novo com recuo (até 3).
  */
+/** Desde quando contam as tentativas do teste: a última vez que o dono retomou ou destravou a demanda. */
+export async function inicioDasTentativas(tx: Tx | typeof db, demandaId: string): Promise<Date> {
+  const e = await tx.eventoDaDemanda.findFirst({
+    where: { demandaId, tipo: { in: ['retomada', 'destravada'] } },
+    orderBy: { seq: 'desc' },
+    select: { em: true },
+  })
+  return e?.em ?? new Date(0)
+}
+
+/** Erro de configuração do teste (login, endereço, site subindo) espera antes de gastar outra tentativa. */
+const ESPERA_DA_CONFIGURACAO_DO_TESTE_MS = 15 * 60_000
+
 async function oferecerTeste(
   tx: Tx,
   workerId: string,
   agora: Date,
+  repos: readonly string[] | null,
 ): Promise<TarefaParaWorker | null> {
   const candidatas = await tx.demanda.findMany({
     where: { motor: 'v2', encerrada: null, entregueEm: null, etapaAtual: 'testada', espera: null },
@@ -433,9 +449,13 @@ async function oferecerTeste(
     ) {
       continue
     }
+    if (parte.chegaAoAr !== 'VERSAO') continue
+    if (repos !== null && !repos.includes(parte.repositorio.nomeCompleto)) continue // outro worker testa
     const motivo = `commit:${parte.commitAlvo}`
+    // retomar ou destravar a demanda recomeça as tentativas no mesmo commit
+    const desde = await inicioDasTentativas(tx, d.id)
     const anteriores = await tx.turnoDePlanejamento.findMany({
-      where: { demandaId: d.id, finalidade: 'testar', motivo },
+      where: { demandaId: d.id, finalidade: 'testar', motivo, iniciadoEm: { gt: desde } },
       orderBy: { iniciadoEm: 'desc' },
       select: { encerradoEm: true, falhou: true, tentarDepoisDe: true },
     })
@@ -541,7 +561,10 @@ async function falhar(
       encerradoEm: agora,
       reservaExpiraEm: null,
       falhou: true,
-      tentarDepoisDe: proximaTentativa(resultado, anteriores + 1, agora),
+      tentarDepoisDe:
+        turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
+          ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
+          : proximaTentativa(resultado, anteriores + 1, agora),
       resultado: resultado as Prisma.InputJsonValue,
     },
   })

@@ -92,7 +92,8 @@ instalada e testada. Mudança no manifesto passa por PR e pelos testes do worker
 ## Teste no navegador (M5b)
 
 O worker abre as telas do plano no site no ar, depois do merge e da versão conferida, com o Playwright na
-imagem oficial (`mcr.microsoft.com/playwright:v1.64.1-noble`, sem instalar nada no sistema). Só declara a
+imagem oficial (sem root, só a pasta de saída gravável; declara `teste=` só com os repositórios de
+`FABRICA_QA_SITES`) (`mcr.microsoft.com/playwright:v1.64.1-noble`, sem instalar nada no sistema). Só declara a
 capacidade `teste` com tudo configurado:
 
 ```bash

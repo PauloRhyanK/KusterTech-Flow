@@ -7,11 +7,14 @@ import { chromium, devices } from 'playwright'
 
 const entrada = JSON.parse(readFileSync(0, 'utf8'))
 const TELAS = { desktop: { viewport: { width: 1280, height: 800 } }, celular: devices['iPhone 13'] }
-const PROBLEMAS_NO_TEXTO = ['Algo deu errado', 'Sem permissão', 'Application error']
+const PROBLEMAS_NO_TEXTO = ['Algo deu errado', 'Application error']
+// recurso que não carregou (favicon, terceiro) não reprova a tela; erro do código da página, sim
+const RECURSO = /Failed to load resource|net::ERR_/
 
-const navegador = await chromium.launch()
 const resultado = { login: true, rotas: [] }
+let navegador
 try {
+  navegador = await chromium.launch()
   for (const [tela, opcoes] of Object.entries(TELAS)) {
     const contexto = await navegador.newContext({ ...opcoes, locale: 'pt-BR' })
     const pagina = await contexto.newPage()
@@ -28,11 +31,14 @@ try {
     }
     for (const [i, { rota, conferir }] of entrada.rotas.entries()) {
       const erros = []
+      // tela que o usuário só de leitura não abre é problema do plano ou da configuração, não do produto
+      const configuracao = []
       const p = await contexto.newPage()
-      p.on(
-        'console',
-        (m) => m.type() === 'error' && erros.push(`console: ${m.text()}`.slice(0, 300)),
-      )
+      p.on('console', (m) => {
+        if (m.type() === 'error' && !RECURSO.test(m.text())) {
+          erros.push(`console: ${m.text()}`.slice(0, 300))
+        }
+      })
       p.on('pageerror', (e) => erros.push(`página: ${String(e.message)}`.slice(0, 300)))
       let status = 0
       try {
@@ -45,20 +51,33 @@ try {
         erros.push(`não carregou: ${String(e.message).slice(0, 200)}`)
       }
       if (status >= 400) erros.push(`HTTP ${status}`)
-      if (new URL(p.url()).pathname.startsWith('/entrar')) erros.push('a tela pediu login de novo')
+      if (new URL(p.url()).pathname.startsWith('/entrar')) {
+        configuracao.push('a tela pediu login de novo')
+      }
       const texto = await p
         .locator('body')
         .innerText()
         .catch(() => '')
+      if (texto.includes('Sem permissão'))
+        configuracao.push('o usuário só de leitura não pode abrir')
       for (const t of PROBLEMAS_NO_TEXTO) if (texto.includes(t)) erros.push(`a tela mostra "${t}"`)
       const arquivo = `/qa/saida/${tela}-${i}.png`
-      await p.screenshot({ path: arquivo, fullPage: true }).catch(() => null)
-      resultado.rotas.push({ rota, conferir, tela, status, erros, arquivo })
+      const capturou = await p
+        .screenshot({ path: arquivo, fullPage: true })
+        .then(() => true)
+        .catch(() => false)
+      if (!capturou) erros.push('não deu para capturar a tela')
+      resultado.rotas.push({ rota, conferir, tela, status, erros, configuracao, arquivo })
       await p.close()
     }
     await contexto.close()
   }
+} catch (e) {
+  // uma linha legível para o worker (o stderr do Node termina no banner da versão)
+  resultado.erro = String(e && e.message ? e.message : e)
+    .split('\n')[0]
+    .slice(0, 300)
 } finally {
-  await navegador.close()
+  await navegador?.close()
 }
 process.stdout.write(JSON.stringify(resultado))

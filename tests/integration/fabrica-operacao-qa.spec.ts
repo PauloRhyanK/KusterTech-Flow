@@ -189,6 +189,14 @@ describe('teste no navegador (M5b)', () => {
     expect(turno.falhou).toBe(true)
   })
 
+  test('worker que só testa outro repositório não recebe o teste', async () => {
+    await demandaEmTeste()
+    expect(await pegarTurno(w1, AGORA, () => false, true, false, ['outro/repositorio'])).toBeNull()
+    expect(
+      await pegarTurno(w1, AGORA, () => false, true, false, ['PauloRhyanK/KusterTech-Flow']),
+    ).toMatchObject({ finalidade: 'testar' })
+  })
+
   test('sem telas de QA no plano (ou versão no ar diferente) não há teste', async () => {
     await demandaEmTeste(false)
     expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()

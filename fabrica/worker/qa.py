@@ -6,6 +6,7 @@ celular; erro HTTP, erro no console, "Algo deu errado" ou volta ao login reprova
 antes do resultado, que segue o contrato do evento `teste` da demanda.
 """
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -14,16 +15,32 @@ import uuid
 SCRIPT = pathlib.Path(__file__).resolve().parent / "qa_navegador.mjs"
 PRAZO_S = 600
 LIMITE_DA_CAPTURA = 4 * 1024 * 1024
+VERSAO_DO_PLAYWRIGHT = "1.64.1"  # a mesma da imagem; outra versão não acha o navegador
+
+
+def _versao_instalada(qa_dir) -> str | None:
+    try:
+        pacote = pathlib.Path(qa_dir) / "node_modules" / "playwright" / "package.json"
+        return json.loads(pacote.read_text()).get("version")
+    except (OSError, ValueError):
+        return None
 
 
 def disponivel(config) -> bool:
-    """O worker só declara a capacidade `teste` com tudo no lugar."""
+    """O worker só declara a capacidade `teste` com tudo no lugar (e a versão certa do Playwright)."""
     return bool(
         config.qa_sites
         and config.qa_credenciais
         and pathlib.Path(config.qa_credenciais).is_file()
-        and (pathlib.Path(config.qa_dir) / "node_modules" / "playwright").is_dir()
+        and _versao_instalada(config.qa_dir) == VERSAO_DO_PLAYWRIGHT
     )
+
+
+def capacidade(config) -> str | None:
+    """`teste=dono/repo;dono/outro`: só os repositórios que este worker sabe testar."""
+    if not disponivel(config):
+        return None
+    return "teste=" + ";".join(sorted(config.qa_sites))
 
 
 def _credenciais(caminho) -> tuple[str, str]:
@@ -44,12 +61,17 @@ def testar(tarefa: dict, config, flow, rodar=subprocess.run) -> dict:
     qa_dir = pathlib.Path(config.qa_dir)
     saida = qa_dir / "saida"
     shutil.rmtree(saida, ignore_errors=True)
-    saida.mkdir(parents=True)
-    shutil.copyfile(SCRIPT, qa_dir / "qa_navegador.mjs")
+    saida.mkdir(parents=True, exist_ok=True)
     entrada = json.dumps({"base": base, "email": email, "senha": senha, "rotas": tarefa["qa"]["rotas"]})
+    # o site testado é código novo: navegador sem root (com o sandbox do Chromium ligado), só a pasta de
+    # saída gravável; a rede do host é porque o site responde só em 127.0.0.1
     comando = [
-        "docker", "run", "--rm", "-i", "--network", "host", "--ipc", "host",
-        "-v", f"{qa_dir}:/qa", "-w", "/qa", config.qa_imagem, "node", "/qa/qa_navegador.mjs",
+        "docker", "run", "--rm", "-i", "--network", "host", "--shm-size", "1g",
+        "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
+        "-v", f"{qa_dir / 'node_modules'}:/qa/node_modules:ro",
+        "-v", f"{SCRIPT}:/qa/qa_navegador.mjs:ro",
+        "-v", f"{saida}:/qa/saida",
+        "-w", "/qa", config.qa_imagem, "node", "/qa/qa_navegador.mjs",
     ]
     try:
         r = rodar(comando, input=entrada.encode(), capture_output=True, timeout=PRAZO_S, check=False)
@@ -62,8 +84,16 @@ def testar(tarefa: dict, config, flow, rodar=subprocess.run) -> dict:
         dados = json.loads(r.stdout)
     except ValueError:
         return {"tipo": "falha_tecnica", "motivo": "o teste no navegador não devolveu o resultado"}
+    if dados.get("erro"):
+        return {"tipo": "falha_tecnica", "motivo": f"o navegador falhou: {dados['erro'][:300]}"}
     if not dados.get("login"):
         return {"tipo": "erro_de_configuracao", "motivo": "o usuário de QA não conseguiu entrar no site"}
+    configuracao = [
+        f"{i['rota']} ({i['tela']}): {c}" for i in dados.get("rotas", []) for c in i.get("configuracao", [])
+    ]
+    if configuracao:
+        # tela fora do alcance do leitor: o plano (ou o usuário de QA) precisa mudar, não o código
+        return {"tipo": "erro_de_configuracao", "motivo": ("; ".join(configuracao))[:500]}
 
     capturas, problemas = [], []
     for item in dados.get("rotas", []):
