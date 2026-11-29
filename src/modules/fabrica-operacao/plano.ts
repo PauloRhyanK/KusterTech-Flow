@@ -104,6 +104,8 @@ const TIPOS: readonly TipoDaEtapa[] = ['implementacao', 'leitura', 'desenho']
 
 export interface ContextoDaValidacao {
   repositorioDaDemanda: string
+  /** Repositórios do projeto da demanda (M5c): etapas podem ir para qualquer um deles. */
+  repositoriosDoProjeto?: readonly string[]
   /** O planejador entrega o conteúdo completo; o dono, pelo script, pode registrar só o essencial. */
   origem: 'planejador' | 'dono'
   /** A demanda tem tela: o plano desenha antes do código (D74). */
@@ -146,10 +148,9 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
       }
       if (e.arquivos.length === 0) problemas.push(`Etapa "${e.chave}" sem arquivos declarados.`)
     }
-    if (e.repositorioId !== ctx.repositorioDaDemanda) {
-      problemas.push(
-        `Etapa "${e.chave}": nesta fase, todas as etapas precisam ser no repositório da demanda.`,
-      )
+    const permitidos = ctx.repositoriosDoProjeto ?? [ctx.repositorioDaDemanda]
+    if (!permitidos.includes(e.repositorioId)) {
+      problemas.push(`Etapa "${e.chave}": o repositório não é do projeto da demanda.`)
     }
     const torto = e.arquivos.find(caminhoTorto)
     if (torto !== undefined) {
@@ -161,6 +162,15 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
     if (protegido !== undefined) {
       problemas.push(`Etapa "${e.chave}" alcança caminho protegido: "${protegido}".`)
     }
+  }
+  const codigo = p.etapas.filter((e) => e.tipo === 'implementacao')
+  if (
+    codigo.some((e) => e.repositorioId !== ctx.repositorioDaDemanda) &&
+    !codigo.some((e) => e.repositorioId === ctx.repositorioDaDemanda)
+  ) {
+    problemas.push(
+      'Com código em outro repositório, o plano precisa de pelo menos uma etapa de código no repositório da demanda.',
+    )
   }
   if (p.etapas.filter((e) => e.tipo === 'desenho').length > 1) {
     problemas.push('O plano pode ter só uma etapa de desenho (todas as telas no mesmo desenho).')

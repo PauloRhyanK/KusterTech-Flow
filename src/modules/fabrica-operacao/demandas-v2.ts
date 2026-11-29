@@ -6,6 +6,18 @@
 import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
 
+export interface ParteNaFoto {
+  chave: string
+  repositorio: string
+  estado: 'PLANEJANDO' | 'EM_CURSO' | 'FEITA' | 'PUBLICANDO' | 'NO_AR' | 'NAO_CHEGOU' | 'DESCARTADA'
+  chegaAoAr: 'PUBLICACAO' | 'VERSAO'
+  pedidoId: string | null
+  commitAlvo: string | null
+  objetivo?: string
+  ordem?: number
+  dependeDe?: string[]
+}
+
 export interface FotoDaDemandaV2 {
   /** Marco da etapa atual da demanda (recebida, planejada, desenvolvida, entregue, no_ar…). */
   marco: string | null
@@ -27,6 +39,10 @@ export interface FotoDaDemandaV2 {
     prUrl: string | null
     motivo: string | null
     tentativas: number
+    /** Repositório da etapa (sem ele, o da parte de entrada). */
+    repositorio?: string
+    /** `implementacao`, `leitura` ou `desenho` (sem ele, implementação). */
+    tipo?: string
   }[]
   /** Merge de cada PR (por URL), como o Flow sincronizou do GitHub. */
   merges: Record<string, { numero: number; sha: string | null; em: string | null }>
@@ -39,6 +55,12 @@ export interface FotoDaDemandaV2 {
     pedidoId: string | null
     commitAlvo: string | null
   }
+  /** Todas as partes da demanda (M5c: uma por repositório do plano); sem a lista, só a de entrada. */
+  partes?: ParteNaFoto[]
+  /** Como cada repositório do plano chega ao ar (repositório que se publica sozinho chega por versão). */
+  /** Repositórios com etapa mergeada em qualquer versão do plano: a parte deles nunca sai. */
+  reposComMerge?: readonly string[]
+  chegadaPorRepositorio?: Record<string, 'versao' | 'publicacao'>
   /** Chave (sem prefixo) da última trava emitida por este motor, para destravar. */
   ultimaTrava: string | null
   /** Quantas travas este motor já emitiu nesta demanda (cada nova trava tem chave nova). */
@@ -77,7 +99,7 @@ export type PassoDaDemanda =
       /** Quem conclui: o dono, quando a etapa da demanda espera por ele (padrão: a Fábrica). */
       peloDono?: string
     }
-  | { tipo: 'publicar'; commit: string }
+  | { tipo: 'publicar'; commit: string; parte?: string }
 
 const FINAIS_OK: readonly EstadoDaEtapa[] = ['mergeada', 'concluida']
 
@@ -109,6 +131,83 @@ function triagem(f: FotoDaDemandaV2, revisao: NonNullable<FotoDaDemandaV2['revis
 }
 
 /** Algo que o motor novo não resolve sozinho: a demanda fica travada para o dono, com o motivo. */
+const partesDa = (f: FotoDaDemandaV2): ParteNaFoto[] => f.partes ?? [f.parte]
+const repositorioDa = (f: FotoDaDemandaV2, e: FotoDaDemandaV2['etapas'][number]) =>
+  (e.repositorio ?? f.parte.repositorio).toLowerCase()
+
+/** Chave de parte a partir do nome do repositório (`dono/Meu-Repo` → `meu-repo`). */
+export function chaveDaParte(repositorio: string): string {
+  const nome = repositorio.split('/').pop() ?? repositorio
+  return (
+    nome
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 60)
+      .replace(/^-+|-+$/g, '') || 'parte'
+  )
+}
+
+/**
+ * Partes que faltam para os repositórios do plano (M5c): declara todas (as que existem, iguais, e as
+ * novas) num `partes_planejadas`, o contrato 2 que o Flow já entende.
+ */
+function passoDasPartes(f: FotoDaDemandaV2, revisaoId: string): PassoDaDemanda | null {
+  const vivas = partesDa(f).filter((p) => p.estado !== 'DESCARTADA')
+  // repositórios com código no plano atual (leitura e desenho não viram parte)
+  const comCodigo = new Map(
+    f.etapas
+      .filter((e) => (e.tipo ?? 'implementacao') === 'implementacao')
+      .map((e) => [repositorioDa(f, e), e.repositorio ?? f.parte.repositorio]),
+  )
+  // ficam: a de entrada, as do plano com código e as que já entregaram código (essas não saem)
+  const ficam = vivas.filter(
+    (p) =>
+      p.chave === f.parte.chave ||
+      comCodigo.has(p.repositorio.toLowerCase()) ||
+      (f.reposComMerge ?? []).some((r) => r.toLowerCase() === p.repositorio.toLowerCase()) ||
+      (p.estado !== 'PLANEJANDO' && p.estado !== 'EM_CURSO'),
+  )
+  const comParte = new Set(ficam.map((p) => p.repositorio.toLowerCase()))
+  const faltam = [...comCodigo].filter(([chave]) => !comParte.has(chave))
+  if (faltam.length === 0 && ficam.length === vivas.length) return null
+  const usadas = new Set(vivas.map((p) => p.chave))
+  let ordem = Math.max(0, ...vivas.map((p) => p.ordem ?? 0))
+  const novas = faltam.map(([, nome]) => {
+    const base = chaveDaParte(nome).slice(0, 56).replace(/-+$/g, '') || 'parte'
+    let chave = base
+    for (let i = 2; usadas.has(chave); i++) chave = `${base}-${i}`
+    usadas.add(chave)
+    return {
+      chave,
+      repositorio: nome,
+      objetivo: `Parte do plano em ${nome}`.slice(0, 300),
+      ordem: ++ordem,
+      dependeDe: [] as string[],
+      chegaAoAr: f.chegadaPorRepositorio?.[nome] ?? 'publicacao',
+    }
+  })
+  const declaradas = [
+    ...ficam.map((p) => ({
+      chave: p.chave,
+      repositorio: p.repositorio,
+      objetivo: (p.objetivo ?? `Parte em ${p.repositorio}`).slice(0, 300),
+      ordem: p.ordem ?? 0,
+      dependeDe: (p.dependeDe ?? []).filter((d) => ficam.some((x) => x.chave === d)),
+      chegaAoAr: p.chegaAoAr === 'VERSAO' ? 'versao' : 'publicacao',
+    })),
+    ...novas,
+  ]
+  return {
+    tipo: 'evento',
+    // uma chave por conjunto de partes: um replanejamento que muda os repositórios declara de novo
+    chave: `partes:${revisaoId}:${declaradas
+      .map((d) => d.chave)
+      .sort()
+      .join(',')}`.slice(0, 180),
+    evento: { tipo: 'partes_planejadas', dados: { partes: declaradas } },
+  }
+}
+
 function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada)
@@ -125,13 +224,15 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   if (
     f.semResponsavel === true &&
     f.marco === 'entregue' &&
-    f.parte.chegaAoAr === 'PUBLICACAO' &&
-    f.parte.pedidoId === null
+    partesDa(f).some(
+      (p) => p.chegaAoAr === 'PUBLICACAO' && p.pedidoId === null && p.estado === 'FEITA',
+    )
   ) {
     return 'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.'
   }
-  if (f.parte.estado === 'DESCARTADA' || f.parte.estado === 'NAO_CHEGOU') {
-    return `A parte de entrega está "${f.parte.estado.toLowerCase()}"; o motor novo não a retoma sozinho.`
+  const perdida = partesDa(f).find((p) => p.estado === 'DESCARTADA' || p.estado === 'NAO_CHEGOU')
+  if (perdida) {
+    return `A parte "${perdida.chave}" está "${perdida.estado.toLowerCase()}"; o motor novo não a retoma sozinho.`
   }
   if (
     f.marco === 'desenvolvida' &&
@@ -204,6 +305,30 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   // o desenho depois dos problemas: uma etapa travada aparece para o dono mesmo com desenho pendente
   const doDesenho = passoDoDesenho(f)
   if (doDesenho !== null) return doDesenho
+  // uma parte por repositório com código no plano atual (M5c), antes da entrega; o contrato 2 só aceita
+  // o evento da Fábrica sem espera
+  if (f.espera === null && ['planejada', 'desenho', 'desenvolvida'].includes(f.marco ?? '')) {
+    const partes = passoDasPartes(f, r.id)
+    if (partes !== null) return partes
+  }
+  // M5c: depois do plano, as outras partes (além da de entrada) entram em curso
+  if (f.marco !== 'recebida' && f.marco !== 'planejada' && f.espera === null) {
+    const parada = partesDa(f).find((p) => p.chave !== f.parte.chave && p.estado === 'PLANEJANDO')
+    if (parada) {
+      return {
+        tipo: 'evento',
+        chave: `parte_planejada:${r.id}:${parada.chave}`,
+        evento: {
+          tipo: 'parte_planejada',
+          dados: {
+            parte: parada.chave,
+            plano: `.fabrica/planos/fabrica-2-${r.id}-r${r.numero}.json`,
+            prUrl: null,
+          },
+        },
+      }
+    }
+  }
   if (f.espera === 'travada') {
     // só destrava o que este motor travou
     if (f.ultimaTrava === null) return null
@@ -213,6 +338,8 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       evento: { tipo: 'destravada', dados: {} },
     }
   }
+  // antes de fechar o plano, uma parte por repositório do plano (o contrato 2 aceita em qualquer espera)
+
   if (f.espera === 'planejar_comigo' && f.marco === 'planejada') {
     // no "planejar comigo", aprovar a versão exata do plano na conversa é a sessão de planejamento: a etapa
     // espera o dono, então o evento é dele (quem aprovou). Política nunca conclui o que espera o dono.
@@ -247,17 +374,23 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       if (f.etapas.length === 0 || !f.etapas.every((e) => FINAIS_OK.includes(e.estado))) return null
       const mergeadas = f.etapas.filter((e) => e.estado === 'mergeada' && e.prUrl !== null)
       if (mergeadas.length === 0) return null
-      const merges = mergeadas.map((e) => ({ url: e.prUrl!, ...f.merges[e.prUrl!] }))
-      if (merges.some((m) => !m.sha || !m.numero)) return null // o merge ainda não foi sincronizado
-      if (f.parte.estado === 'PLANEJANDO' || f.parte.estado === 'EM_CURSO') {
+      // uma parte feita por repositório, com os PRs dele (M5c)
+      for (const parte of partesDa(f)) {
+        if (parte.estado !== 'PLANEJANDO' && parte.estado !== 'EM_CURSO') continue
+        const doRepo = mergeadas.filter(
+          (e) => repositorioDa(f, e) === parte.repositorio.toLowerCase(),
+        )
+        if (doRepo.length === 0) continue // parte sem código neste plano: segue sem ela
+        const merges = doRepo.map((e) => ({ url: e.prUrl!, ...f.merges[e.prUrl!] }))
+        if (merges.some((m) => !m.sha || !m.numero)) return null // o merge ainda não foi sincronizado
         const ultimo = [...merges].sort((a, b) => (a.em ?? '').localeCompare(b.em ?? '')).at(-1)!
         return {
           tipo: 'evento',
-          chave: `parte_feita:${r.id}`,
+          chave: `parte_feita:${r.id}:${parte.chave}`,
           evento: {
             tipo: 'parte_feita',
             dados: {
-              parte: f.parte.chave,
+              parte: parte.chave,
               prs: merges.map((m) => ({ url: m.url, numero: m.numero!, mergeCommit: m.sha! })),
               commit: ultimo.sha!,
               pendencias: [],
@@ -271,15 +404,23 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
         evento: { tipo: 'etapa_concluida', dados: { marco: 'desenvolvida' } },
       }
     }
-    case 'entregue':
-      if (f.parte.chegaAoAr === 'PUBLICACAO' && f.parte.pedidoId === null) {
-        return f.parte.commitAlvo ? { tipo: 'publicar', commit: f.parte.commitAlvo } : null
-      }
+    case 'entregue': {
+      // cada parte que chega por publicação pede a sua (M5c); as que chegam por versão esperam a versão
+      const semPedido = partesDa(f).filter(
+        (p) =>
+          p.chegaAoAr === 'PUBLICACAO' &&
+          p.pedidoId === null &&
+          (p.estado === 'FEITA' || p.estado === 'PUBLICANDO'),
+      )
+      const proxima = semPedido.find((p) => p.commitAlvo)
+      if (proxima) return { tipo: 'publicar', commit: proxima.commitAlvo!, parte: proxima.chave }
+      if (semPedido.length > 0) return null
       return {
         tipo: 'evento',
         chave: `entregue:${r.id}`,
         evento: { tipo: 'etapa_concluida', dados: { marco: 'entregue' } },
       }
+    }
     default:
       return null
   }

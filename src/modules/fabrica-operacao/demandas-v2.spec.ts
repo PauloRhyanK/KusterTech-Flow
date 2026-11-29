@@ -150,7 +150,7 @@ describe('proximoPasso', () => {
   test('desenvolvida: parte feita com o commit do último merge, depois conclui a etapa', () => {
     expect(proximoPasso(foto({ marco: 'desenvolvida', ...feitas }))).toEqual({
       tipo: 'evento',
-      chave: 'parte_feita:rev1',
+      chave: 'parte_feita:rev1:kustertech-flow',
       evento: {
         tipo: 'parte_feita',
         dados: {
@@ -192,6 +192,7 @@ describe('proximoPasso', () => {
     expect(proximoPasso(foto({ marco: 'entregue', parte }))).toEqual({
       tipo: 'publicar',
       commit: SHA2,
+      parte: 'kustertech-flow',
     })
     expect(
       proximoPasso(foto({ marco: 'entregue', parte: { ...parte, pedidoId: 'p1' } })),
@@ -378,5 +379,156 @@ describe('desenho (M4f)', () => {
     expect(
       proximoPasso(foto({ marco: 'testada', teste: { possivel: true, esgotado: true } })),
     ).toMatchObject({ evento: { tipo: 'travada' } })
+  })
+})
+
+describe('mais de um repositório (M5c)', () => {
+  const API = 'PauloRhyanK/flow-api'
+  const entrada = foto().parte
+  const outra = {
+    chave: 'flow-api',
+    repositorio: API,
+    estado: 'PLANEJANDO' as const,
+    chegaAoAr: 'PUBLICACAO' as const,
+    pedidoId: null,
+    commitAlvo: null,
+  }
+  const etapasEmDois = [
+    { chave: 'a', estado: 'pendente' as const, prUrl: null, motivo: null, tentativas: 0 },
+    {
+      chave: 'b',
+      estado: 'pendente' as const,
+      prUrl: null,
+      motivo: null,
+      tentativas: 0,
+      repositorio: API,
+    },
+  ]
+
+  test('plano com etapa em outro repositório declara as partes antes de fechar o plano', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'planejada',
+        etapas: etapasEmDois,
+        chegadaPorRepositorio: { [API]: 'versao' },
+      }),
+    )
+    expect(p).toMatchObject({
+      tipo: 'evento',
+      chave: 'partes:rev1:flow-api,kustertech-flow',
+      evento: { tipo: 'partes_planejadas' },
+    })
+    const partes = (
+      p as unknown as { evento: { dados: { partes: { chave: string; chegaAoAr: string }[] } } }
+    ).evento.dados.partes
+    expect(partes.map((x) => x.chave)).toEqual(['kustertech-flow', 'flow-api'])
+    expect(partes[1]!.chegaAoAr).toBe('versao')
+    // com as duas partes, segue para o plano
+    expect(
+      proximoPasso(foto({ marco: 'planejada', etapas: etapasEmDois, partes: [entrada, outra] })),
+    ).toMatchObject({ evento: { tipo: 'plano_criado' } })
+  })
+
+  test('replanejar sem o outro repositório tira a parte que ainda não começou', () => {
+    const p = proximoPasso(
+      foto({ marco: 'desenvolvida', etapas: [etapasEmDois[0]!], partes: [entrada, outra] }),
+    )
+    expect(p).toMatchObject({
+      chave: 'partes:rev1:kustertech-flow',
+      evento: { tipo: 'partes_planejadas' },
+    })
+    const partes = (p as unknown as { evento: { dados: { partes: { chave: string }[] } } }).evento
+      .dados.partes
+    expect(partes.map((x) => x.chave)).toEqual(['kustertech-flow'])
+  })
+
+  test('replanejar sem o repositório não tira a parte que já tem código mergeado', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenvolvida',
+          etapas: [etapasEmDois[0]!],
+          partes: [entrada, { ...outra, estado: 'EM_CURSO' }],
+          reposComMerge: [API],
+        }),
+      ),
+    ).not.toMatchObject({ evento: { tipo: 'partes_planejadas' } })
+  })
+
+  test('etapa de leitura em outro repositório não vira parte', () => {
+    const leitura = [etapasEmDois[0]!, { ...etapasEmDois[1]!, tipo: 'leitura' }]
+    expect(proximoPasso(foto({ marco: 'planejada', etapas: leitura }))).toMatchObject({
+      evento: { tipo: 'plano_criado' },
+    })
+  })
+
+  test('depois do plano, a outra parte entra em curso', () => {
+    expect(
+      proximoPasso(foto({ marco: 'desenvolvida', etapas: etapasEmDois, partes: [entrada, outra] })),
+    ).toMatchObject({ evento: { tipo: 'parte_planejada', dados: { parte: 'flow-api' } } })
+  })
+
+  test('cada parte é feita com os PRs do seu repositório; depois, desenvolvida', () => {
+    const PR_API = 'https://github.com/PauloRhyanK/flow-api/pull/3'
+    const etapas = [
+      { chave: 'a', estado: 'mergeada' as const, prUrl: PR1, motivo: null, tentativas: 1 },
+      {
+        chave: 'b',
+        estado: 'mergeada' as const,
+        prUrl: PR_API,
+        motivo: null,
+        tentativas: 1,
+        repositorio: API,
+      },
+    ]
+    const merges = {
+      [PR1]: { numero: 11, sha: SHA1, em: '2026-11-30T10:00:00Z' },
+      [PR_API]: { numero: 3, sha: SHA2, em: '2026-11-30T11:00:00Z' },
+    }
+    const emCurso = { ...outra, estado: 'EM_CURSO' as const }
+    const p1 = proximoPasso(
+      foto({ marco: 'desenvolvida', etapas, merges, partes: [entrada, emCurso] }),
+    )
+    expect(p1).toMatchObject({
+      evento: { tipo: 'parte_feita', dados: { parte: 'kustertech-flow', commit: SHA1 } },
+    })
+    const p2 = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas,
+        merges,
+        partes: [{ ...entrada, estado: 'FEITA' }, emCurso],
+      }),
+    )
+    expect(p2).toMatchObject({
+      evento: { tipo: 'parte_feita', dados: { parte: 'flow-api', commit: SHA2 } },
+    })
+    const p3 = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas,
+        merges,
+        partes: [
+          { ...entrada, estado: 'FEITA' },
+          { ...emCurso, estado: 'FEITA' },
+        ],
+      }),
+    )
+    expect(p3).toMatchObject({
+      evento: { tipo: 'etapa_concluida', dados: { marco: 'desenvolvida' } },
+    })
+  })
+
+  test('na entrega, cada parte por publicação pede a sua', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        partes: [
+          { ...entrada, estado: 'FEITA', chegaAoAr: 'VERSAO', commitAlvo: SHA1 },
+          { ...outra, estado: 'FEITA', commitAlvo: SHA2 },
+        ],
+      }),
+    )
+    expect(p).toEqual({ tipo: 'publicar', commit: SHA2, parte: 'flow-api' })
   })
 })

@@ -58,7 +58,7 @@ _CPUS = re.compile(r"[0-9]{1,2}(\.[0-9]{1,2})?")
 # Qualquer posição da chave conta (substring), não só o começo.
 _PROIBIDAS_SEMPRE = ("GH_", "GITHUB_", "WARREN", "ANTHROPIC")
 _PROIBIDAS_FORA_DE_SERVICO = ("TOKEN", "SECRET", "PASSWORD")
-_CHAVES_DO_CONTEINER = {"imagem", "env", "servicos", "memoria", "cpus", "pids", "shell", "rede"}
+_CHAVES_DO_CONTEINER = {"imagem", "env", "servicos", "memoria", "cpus", "pids", "shell", "rede", "preparo"}
 
 
 class _ConfigInvalida(Exception):
@@ -113,6 +113,10 @@ def _validar_conteiner(conteiner) -> dict:
     if rede not in ("internet", "isolada"):
         raise _ConfigInvalida("rede")
     env = _env_valido(conteiner.get("env", {}), "env", False)
+    # preparo do repositório (instalar dependências etc.), roda antes de todo comando de verificação
+    preparo = conteiner.get("preparo", "")
+    if not isinstance(preparo, str) or "\0" in preparo:
+        raise _ConfigInvalida("preparo")
     servicos = conteiner.get("servicos", [])
     if not isinstance(servicos, list):
         raise _ConfigInvalida("servicos")
@@ -147,6 +151,7 @@ def _validar_conteiner(conteiner) -> dict:
         "pids": pids,
         "shell": shell,
         "rede": rede,
+        "preparo": preparo.strip(),
     }
 
 
@@ -377,7 +382,7 @@ def verificar(
                 + ["--tmpfs", "/tmp:rw,exec", "-e", "CI=1", "-e", "HOME=/tmp/home", "-e", "LANG=C.UTF-8", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"]
                 + _env_flags(config["env"])
                 + ["-v", "%s:/w" % src, "-w", "/w", config["imagem"], config["shell"], "-lc"]
-                + ['mkdir -p "$HOME" && ' + comando]
+                + ['mkdir -p "$HOME" && ' + (config["preparo"] + " || exit $?\n" if config["preparo"] else "") + comando]
             )
             try:
                 resultado = _rodar_limitado(["docker"] + argumentos, timeout_s, popen=popen)
