@@ -344,8 +344,9 @@ function comDecidir(
   // Só o que a pilha conta sai do Início; adiado, guardado e descartado continuam na lista.
   const daPilha = { demandas: new Set<string>(), decisoes: new Set<string>() }
   for (const i of pilha.itens) {
-    if (i.ref.tipo === 'demanda') daPilha.demandas.add(i.ref.demandaId)
-    else if (i.ref.tipo === 'issue') daPilha.decisoes.add(i.ref.url)
+    if (i.ref.tipo === 'demanda' || i.ref.tipo === 'planejamento') {
+      daPilha.demandas.add(i.ref.demandaId)
+    } else if (i.ref.tipo === 'issue') daPilha.decisoes.add(i.ref.url)
   }
   const resultado: FonteDeEspera[] = fontes.map((f) =>
     'falha' in f

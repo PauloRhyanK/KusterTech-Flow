@@ -20,6 +20,10 @@ import {
   responderConversa,
   retratoComDecisoes,
 } from './support/fabrica'
+import {
+  criarPlanejamentoComPerguntaNoBanco,
+  criarPlanejamentoCriticadoNoBanco,
+} from './support/planejamento'
 
 // O Decidir de ponta a ponta, com o atendente da Fábrica simulado pela API (Task 12).
 
@@ -161,6 +165,7 @@ async function conversaNaBusca(
 
 const tituloDoItem = (page: Page) => page.getByRole('heading', { level: 2 })
 const cartao = (page: Page) => page.getByRole('region', { name: 'Pronto para registrar' })
+const oQuePreciso = (page: Page) => page.getByRole('region', { name: 'O que preciso de você' })
 
 test.describe('Decidir', () => {
   let c: Cenario
@@ -426,6 +431,54 @@ test.describe('Decidir', () => {
     await cartao(page).getByRole('button', { name: 'Confirmar e ir para a próxima' }).click()
     await expect(page.getByText('Nada esperando por você.')).toBeVisible()
     expect((await esperaDaDemandaNoBanco(id)).encerrada).not.toBeNull()
+  })
+
+  // O item do planejamento só mostra; quem responde é a conversa "Planejar comigo".
+  async function conferirItemDoPlanejamento(page: Page, demandaId: string): Promise<void> {
+    const principal = page.getByRole('main')
+    await expect(principal.getByRole('textbox')).toHaveCount(0)
+    await semRolagemHorizontal(page)
+    await principal.getByRole('link', { name: 'Abrir a conversa' }).click()
+    await expect(page).toHaveURL(new RegExp(`/fabrica/planejar/${demandaId}$`))
+  }
+
+  test('planejamento com pergunta pendente: o item aparece sem caixa de texto e "Abrir a conversa" leva a Planejar comigo', async ({
+    page,
+  }) => {
+    const { id } = await criarPlanejamentoComPerguntaNoBanco(c.alfaId, REPO, {
+      titulo: 'Relatório de custos',
+      pergunta: 'Custo real ou estimado?',
+      contexto: 'A assinatura é fixa.',
+      opcoes: [
+        { rotulo: 'Só o real', consequencia: 'Simples.', recomendada: false },
+        { rotulo: 'Os dois', consequencia: 'Completo.', recomendada: true },
+      ],
+    })
+    await entrar(page)
+    await page.goto('/decidir')
+
+    await expect(tituloDoItem(page)).toHaveText('Relatório de custos')
+    await expect(oQuePreciso(page)).toContainText('Custo real ou estimado?')
+    await expect(page.getByRole('list', { name: 'Opções da pergunta' })).toContainText('Os dois')
+    await conferirItemDoPlanejamento(page, id)
+  })
+
+  test('planejamento com plano criticado: o item pede a aprovação sem caixa de texto e "Abrir a conversa" leva a Planejar comigo', async ({
+    page,
+  }) => {
+    const { id } = await criarPlanejamentoCriticadoNoBanco(c.alfaId, REPO, {
+      titulo: 'Custo por cliente',
+      objetivo: 'Ver o custo de cada cliente.',
+    })
+    await entrar(page)
+    await page.goto('/decidir')
+
+    await expect(tituloDoItem(page)).toHaveText('Custo por cliente')
+    await expect(oQuePreciso(page)).toContainText('Aprovo a versão 1 do plano?')
+    await expect(page.getByRole('region', { name: 'Objetivo do plano' })).toContainText(
+      'Ver o custo de cada cliente.',
+    )
+    await conferirItemDoPlanejamento(page, id)
   })
 
   test('Início mostra "N itens esperam sua resposta" com link para Decidir e o menu mostra o contador; ↓ troca de item no desktop', async ({

@@ -37,7 +37,12 @@ import {
   type EstadoDoCi,
 } from './cartao'
 import { montarPilha, type ItemDaPilha } from './model'
-import { decisoesDoRetrato, demandasEsperando, localizarItem } from './queries'
+import {
+  decisoesDoRetrato,
+  demandasEsperando,
+  localizarItem,
+  planejamentosNaPilha,
+} from './queries'
 
 export type ResultadoDaConfirmacao =
   { resultado: 'confirmado'; proximaChave: string | null } | { resultado: 'recusado'; erro: string }
@@ -488,7 +493,11 @@ async function depoisRecuperado(
 // Pilha
 
 async function proximaChave(chave: string, agora: Date): Promise<string | null> {
-  const [demandas, retrato] = await Promise.all([demandasEsperando(), lerRetratoMaisRecente()])
+  const [demandas, retrato, planejamentos] = await Promise.all([
+    demandasEsperando(),
+    lerRetratoMaisRecente(),
+    planejamentosNaPilha(agora),
+  ])
   const decisoes = decisoesDoRetrato(retrato?.retrato ?? null)
   const linhas = await db.conversa.findMany({
     select: { chave: true, encerradaEm: true, guardadaEm: true, adiadaAte: true, puladaEm: true },
@@ -496,6 +505,7 @@ async function proximaChave(chave: string, agora: Date): Promise<string | null> 
   const { itens } = montarPilha({
     demandas,
     decisoes,
+    planejamentos: planejamentos ?? [],
     marcas: linhas.map((c) => ({
       chave: c.chave,
       encerrada: c.encerradaEm !== null,

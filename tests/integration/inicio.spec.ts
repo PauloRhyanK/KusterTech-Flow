@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, test } from 'vitest'
+import { afterAll, beforeEach, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import exemplo from '@/modules/fabrica/retrato-exemplo.json'
@@ -10,6 +10,18 @@ import { obterInicio } from '@/modules/inicio/queries'
 import { criarProjeto } from '@/modules/projetos/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+import { criarDemandaV2, levarAteODono } from './cenario-de-planejamento'
+
+const { moduloAtivoMock } = vi.hoisted(() => ({ moduloAtivoMock: vi.fn() }))
+
+vi.mock('@/lib/modulos', async (importarOriginal) => {
+  const original = await importarOriginal<typeof import('@/lib/modulos')>()
+  moduloAtivoMock.mockImplementation(
+    (id: Parameters<typeof original.moduloAtivo>[0]) =>
+      id === 'fabrica-operacao' || original.moduloAtivo(id),
+  )
+  return { ...original, moduloAtivo: moduloAtivoMock }
+})
 
 // O retrato de exemplo foi gerado às 21:40; um minuto depois ele ainda está em dia.
 const AGORA = new Date('2026-11-03T21:41:00Z')
@@ -266,4 +278,31 @@ test('demanda esperando aprovação aparece em "Espera você" como item do Decid
   const semLeitura = await obterInicio(aprovador, AGORA)
   expect(semLeitura.espera.itens.some((i) => i.tipo === 'demanda')).toBe(false)
   expect(semLeitura.espera.fontesComFalha).toEqual([])
+})
+
+test('demanda com item do planejamento não aparece repetida no Início', async () => {
+  await sincronizarCatalogo(criarFonteFixtures(), AGORA)
+  const projeto = await criarProjeto(admin, { nome: 'Projeto Portal' })
+  const repositorio = await db.repositorioGitHub.findFirstOrThrow({
+    where: { nomeCompleto: 'kustertech-exemplo/portal' },
+  })
+  await db.repositorioGitHub.update({
+    where: { id: repositorio.id },
+    data: { projetoId: projeto.id, vinculadoEm: AGORA },
+  })
+  const demandaId = await criarDemandaV2(projeto.id, repositorio.id)
+  await levarAteODono(admin, repositorio.id, 'pergunta')
+  // A demanda também espera o dono por si só: sem o Decidir, estaria na lista.
+  await db.demanda.update({
+    where: { id: demandaId },
+    data: { espera: 'planejar_comigo', esperaDesde: new Date(AGORA.getTime() - 30 * 60_000) },
+  })
+
+  const inicio = await obterInicio(admin, AGORA)
+
+  expect(inicio.espera.fontesComFalha).toEqual([])
+  expect(inicio.espera.itens.map((i) => i.id)).not.toContain(`demanda:${demandaId}`)
+  expect(inicio.espera.itens.filter((i) => i.tipo === 'decidir')).toEqual([
+    expect.objectContaining({ titulo: '1 item espera sua resposta' }),
+  ])
 })

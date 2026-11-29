@@ -64,6 +64,10 @@ export default defineConfig({
       FLOW_ARQUIVOS_DIR: PASTA_DOS_ARQUIVOS_E2E,
       // O servidor fala com o GitHub de exemplo (como o worker do E2E), nunca com a App real do `.env`.
       GITHUB_FONTE: 'fixtures',
+      // O mesmo catálogo do worker do E2E (`e2e/support/worker.ts`).
+      FLOW_MODULOS_EXTRAS: [process.env.FLOW_MODULOS_EXTRAS, 'fabrica-operacao']
+        .filter(Boolean)
+        .join(','),
     },
   },
 })

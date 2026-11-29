@@ -3,7 +3,12 @@ import { limparParciais } from '@/modules/demandas/worker'
 import { lerRetratoMaisRecente } from '@/modules/fabrica/queries'
 import { encerrarConversa } from './confirmacao'
 import { montarPilha } from './model'
-import { decisoesDoRetrato, demandasEsperando, publicacoesNaPilha } from './queries'
+import {
+  decisoesDoRetrato,
+  demandasEsperando,
+  planejamentosNaPilha,
+  publicacoesNaPilha,
+} from './queries'
 
 const RESOLVIDO_FORA = 'Resolvido por outro caminho.'
 const LOTE = 200
@@ -11,24 +16,26 @@ const LOTE = 200
 /**
  * Encerra como `resolvida_fora` toda conversa aberta cujo item saiu da pilha (a demanda saiu da
  * espera, a decisão saiu do retrato): o cartão `PROPOSTO` vira `SUBSTITUIDO` e o histórico ganha
- * "Resolvido por outro caminho.". Adiado e guardado continuam na pilha. Sem retrato válido não se
- * conclui nada sobre as issues da Fábrica; só as demandas são conferidas.
+ * "Resolvido por outro caminho.". Adiado, guardado e oculto continuam na pilha. Sem retrato válido
+ * não se conclui nada sobre as issues da Fábrica, nem sobre uma fonte cuja leitura falhou.
  */
 export async function arquivarConversasResolvidas(agora: Date): Promise<number> {
-  const [demandas, recebido, publicacoes] = await Promise.all([
+  const [demandas, recebido, publicacoes, planejamentos] = await Promise.all([
     demandasEsperando(),
     lerRetratoMaisRecente(),
     publicacoesNaPilha(agora),
+    planejamentosNaPilha(agora),
   ])
-  const { itens, guardados } = montarPilha({
+  const { itens, guardados, ocultos } = montarPilha({
     demandas,
     decisoes: decisoesDoRetrato(recebido?.retrato ?? null),
     publicacoes: publicacoes ?? [],
+    planejamentos: planejamentos ?? [],
     marcas: [],
     agora,
     nomeDoProjeto: () => null,
   })
-  const naPilha = new Set([...itens, ...guardados].map((i) => i.chave))
+  const naPilha = new Set([...itens, ...guardados, ...ocultos].map((i) => i.chave))
 
   let encerradas = 0
   // Em páginas, por id: conversas novas não ficam atrás das mais antigas.
@@ -45,6 +52,7 @@ export async function arquivarConversasResolvidas(agora: Date): Promise<number> 
       if (naPilha.has(chave)) continue
       if (recebido === null && chave.startsWith('issue:')) continue
       if (publicacoes === null && chave.startsWith('publicacao:')) continue
+      if (planejamentos === null && chave.startsWith('planejamento:')) continue
       const encerrou = await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT 1 FROM "Conversa" WHERE id = ${id} FOR UPDATE`
         const c = await tx.conversa.findUnique({ where: { id }, select: { encerradaEm: true } })

@@ -12,6 +12,10 @@ export function rodarWorkerUmaVez(): void {
       ...process.env,
       GITHUB_FONTE: 'fixtures',
       DATABASE_URL: urlTeste,
+      // O mesmo catálogo do servidor do E2E (`playwright.config.ts`).
+      FLOW_MODULOS_EXTRAS: [process.env.FLOW_MODULOS_EXTRAS, 'fabrica-operacao']
+        .filter(Boolean)
+        .join(','),
     },
   })
 }
