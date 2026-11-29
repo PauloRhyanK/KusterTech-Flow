@@ -182,4 +182,21 @@ describe('autorizar', () => {
     expect(PERMISSOES.TESTADOR).not.toContain('desenvolvimento.ler')
     expect(ACOES_COM_CLIENTE_OBRIGATORIO).not.toContain('desenvolvimento.ler')
   })
+
+  test('conhecimento: admin tudo; aprovador e testador só ler, no próprio cliente; leitor nada', () => {
+    for (const acao of [
+      'conhecimento.ler',
+      'conhecimento.curar',
+      'conhecimento.importar',
+    ] as const) {
+      expect(autorizar(admin, acao)).toBe(true)
+      expect(PERMISSOES.LEITOR).not.toContain(acao)
+    }
+    expect(autorizar(aprovadorAcme, 'conhecimento.ler', { clienteId: 'acme' })).toBe(true)
+    expect(autorizar(aprovadorAcme, 'conhecimento.ler', { clienteId: 'outro' })).toBe(false)
+    expect(autorizar(aprovadorAcme, 'conhecimento.ler')).toBe(true)
+    expect(autorizar(aprovadorAcme, 'conhecimento.curar', { clienteId: 'acme' })).toBe(false)
+    expect(autorizar(testadorGlobal, 'conhecimento.ler')).toBe(true)
+    expect(autorizar(testadorGlobal, 'conhecimento.importar')).toBe(false)
+  })
 })

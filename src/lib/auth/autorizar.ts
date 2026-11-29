@@ -16,6 +16,9 @@ export type Acao =
   | 'infraestrutura.ler'
   | 'infraestrutura.gerenciar'
   | 'desenvolvimento.ler'
+  | 'conhecimento.ler'
+  | 'conhecimento.curar'
+  | 'conhecimento.importar'
 
 export interface PapelAtribuido {
   papel: Papel
@@ -47,6 +50,9 @@ export const TODAS_AS_ACOES: readonly Acao[] = [
   'infraestrutura.ler',
   'infraestrutura.gerenciar',
   'desenvolvimento.ler',
+  'conhecimento.ler',
+  'conhecimento.curar',
+  'conhecimento.importar',
 ]
 
 export const ACOES_COM_CLIENTE_OBRIGATORIO: readonly Acao[] = [
@@ -64,12 +70,14 @@ export const PERMISSOES: Record<Papel, readonly Acao[]> = {
     'homologacao.comentar',
     'homologacao.solicitar_correcao',
     'homologacao.aprovar',
+    'conhecimento.ler',
   ],
   TESTADOR: [
     'clientes.ler',
     'projetos.ler',
     'homologacao.comentar',
     'homologacao.solicitar_correcao',
+    'conhecimento.ler',
   ],
   // só leitura: o QA da Fábrica abre as telas sem poder mudar nada
   LEITOR: ['clientes.ler', 'projetos.ler', 'infraestrutura.ler', 'desenvolvimento.ler'],
