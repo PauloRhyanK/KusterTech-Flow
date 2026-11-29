@@ -111,9 +111,15 @@ export async function buscarConhecimento(
     },
   })
   return {
-    itens: itensOk.map(({ clienteId: _c, ...i }) => ({
-      ...i,
+    itens: itensOk.map((i) => ({
+      id: i.id,
+      titulo: i.titulo,
+      tipo: i.tipo,
+      situacao: i.situacao,
       vigente: i.situacao === 'confirmado',
+      versao: i.versao,
+      projetoId: i.projetoId,
+      trecho: i.trecho,
     })),
     trechos: trechosOk.map((t) => ({
       fonteId: t.fonteId,
