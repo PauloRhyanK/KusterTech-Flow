@@ -124,8 +124,11 @@ export const ehArquivoSensivel = (caminho: string): boolean =>
   SENSIVEIS.some((r) => r.test(caminho.toLowerCase()))
 
 /** Na aprovação pela política, só comandos de verificação conhecidos (o dono não viu o comando). */
-const VERIFICACAO_DA_POLITICA =
-  /^pnpm (test|lint|typecheck|format:check|exec vitest run|test:integration)( [\w./@:=-]+)*$/
+const PNPM_CONHECIDO = String.raw`pnpm (?:test|lint|typecheck|format:check|exec vitest run|test:integration)(?: [\w./@:=-]+)*`
+/** Busca de texto só leitura num arquivo do repositório: padrão entre aspas simples, caminho relativo. */
+const BUSCA_DE_TEXTO = String.raw`grep -q[FE]? '(?!-)[^'\n]*' (?![/-])(?![^ ]*\.\.)[\w./@-]+`
+const PARTE = `(?:${PNPM_CONHECIDO}|${BUSCA_DE_TEXTO})`
+const VERIFICACAO_DA_POLITICA = new RegExp(`^${PARTE}(?: && ${PARTE})*$`)
 
 /**
  * "Vai sozinho" de baixo risco: a política aprova sem o dono quando o crítico aprovou, sem tela, com a
