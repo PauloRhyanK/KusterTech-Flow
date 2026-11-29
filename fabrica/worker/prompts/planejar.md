@@ -48,7 +48,8 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - Com tela, `conteudo.qa` lista as telas que o teste no navegador abre depois do merge: `[{"rota":
 "/caminho/da/tela", "conferir": "o que precisa aparecer"}]` (até 10, só rotas do próprio site, que um
   usuário só de leitura consegue abrir).
-- Para refazer uma etapa que já existia, use uma chave nova.
+- Etapa que continua com o mesmo objetivo mantém a chave, mesmo que mudem as instruções ou a verificação
+  (o trabalho e o PR dela seguem). Chave nova só para refazer do zero uma etapa já concluída ou mergeada.
 
 ## Resposta
 
