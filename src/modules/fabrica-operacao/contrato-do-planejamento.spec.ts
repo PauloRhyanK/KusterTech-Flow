@@ -59,6 +59,22 @@ describe('respostaDoCriticoSchema', () => {
     ).toHaveLength(1)
     expect(respostaDoCriticoSchema.safeParse({ veredito: 'talvez' }).success).toBe(false)
   })
+
+  test('achado longo ou achados demais são cortados, não recusados (a crítica boa não se perde)', () => {
+    const r = respostaDoCriticoSchema.parse({
+      veredito: 'ajustar',
+      resumo: 'r'.repeat(900),
+      achados: Array.from({ length: 25 }, () => ({ gravidade: 'alta', texto: 'x'.repeat(906) })),
+    })
+    expect(r.achados).toHaveLength(20)
+    expect(r.achados[0]!.texto).toHaveLength(906)
+    expect(r.resumo.length).toBeLessThanOrEqual(600)
+    const muito = respostaDoCriticoSchema.parse({
+      veredito: 'ajustar',
+      achados: [{ gravidade: 'media', texto: 'y'.repeat(3000) }],
+    })
+    expect(muito.achados[0]!.texto.length).toBeLessThanOrEqual(1500)
+  })
 })
 
 describe('respostaDoDonoSchema', () => {
