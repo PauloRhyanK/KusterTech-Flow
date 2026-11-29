@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Conhecimento (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120;
+        --surface: #121a2c;
+        --surface-subtle: #0f1728;
+        --surface-elevated: #1a2338;
+        --text-primary: #e8efff;
+        --text-secondary: #a7b4c9;
+        --text-tertiary: #7e8da6;
+        --border: #26334a;
+        --border-strong: #34445f;
+        --tech: #5b8ff9;
+        --sucesso: #72d9a2;
+        --atencao: #f2b85b;
+        --erro: #f28b82;
+        --execucao: #b49ae8;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--text-primary); font: 14px/1.5 Inter, system-ui, sans-serif; padding: 28px 16px 64px; }
+      .quadro { max-width: 1180px; margin: 0 auto 64px; }
+      .rotulo { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+      .abas { display: flex; gap: 18px; border-bottom: 1px solid var(--border); margin-bottom: 20px; font-size: 13px; color: var(--text-secondary); flex-wrap: wrap; }
+      .abas span { padding: 8px 2px; }
+      .abas .sel { color: var(--text-primary); border-bottom: 2px solid var(--tech); }
+      .topo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+      .topo h1 { margin: 0; font-size: 20px; }
+      .seletor { margin-left: auto; padding: 7px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text-primary); font-size: 13px; }
+      .botao { padding: 8px 14px; border-radius: 10px; background: var(--tech); color: #0b1120; font-weight: 600; font-size: 13px; border: 0; }
+      .botao.fantasma { background: transparent; color: var(--text-primary); border: 1px solid var(--border-strong); }
+      .resumo { border-radius: 16px; border: 1px solid var(--border); padding: 18px; margin-bottom: 18px;
+        background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tech) 14%, transparent), transparent 55%), var(--surface); }
+      .resumo p { margin: 6px 0 0; color: var(--text-secondary); max-width: 760px; }
+      .tres { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+      .coluna { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 14px; }
+      .coluna h2 { margin: 0 0 10px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+      .coluna h2 b { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--surface-elevated); color: var(--text-secondary); font-weight: 500; }
+      .item { padding: 10px 0; border-top: 1px solid var(--border); }
+      .item:first-of-type { border-top: 0; }
+      .item strong { display: block; font-weight: 600; }
+      .meta { font-size: 12px; color: var(--text-tertiary); }
+      .selo { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid; margin-right: 6px; }
+      .ok { color: var(--sucesso); border-color: color-mix(in srgb, var(--sucesso) 45%, transparent); }
+      .aviso { color: var(--atencao); border-color: color-mix(in srgb, var(--atencao) 45%, transparent); }
+      .ruim { color: var(--erro); border-color: color-mix(in srgb, var(--erro) 45%, transparent); }
+      .neutro { color: var(--text-secondary); border-color: var(--border-strong); }
+      .busca { display: flex; gap: 8px; margin-bottom: 16px; }
+      .busca input { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-primary); font-size: 15px; }
+      .dois { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .cartao { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 14px; }
+      mark { background: color-mix(in srgb, var(--atencao) 30%, transparent); color: var(--text-primary); border-radius: 3px; padding: 0 2px; }
+      .fonte { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+      .curar { display: flex; gap: 8px; margin-top: 10px; }
+      .form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .campo { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+      .campo div { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--text-primary); font-size: 13px; }
+      .largo { grid-column: 1 / -1; }
+      .solta { border-style: dashed !important; text-align: center; color: var(--text-tertiary) !important; padding: 22px !important; }
+      @media (max-width: 760px) { .tres, .dois, .form { grid-template-columns: 1fr; } .seletor { margin-left: 0; } }
+    </style>
+  </head>
+  <body>
+    <!-- 1. Visão do projeto -->
+    <section class="quadro">
+      <p class="rotulo">1 · Conhecimento — visão do projeto (entrada do módulo)</p>
+      <div class="abas"><span class="sel">Visão</span><span>Busca</span><span>Fontes</span><span>Curadoria · 3</span></div>
+      <div class="topo">
+        <h1>KusterTech Flow</h1>
+        <span class="seletor">Projeto: KusterTech Flow ▾</span>
+      </div>
+      <div class="resumo">
+        <span class="meta">Resumo do projeto · confirmado em 28/11</span>
+        <p>Painel da KusterTech para clientes, projetos, entregas e a Fábrica de agentes. O dono decide no Decidir; a Fábrica planeja, executa e publica sozinha o que for simples.</p>
+      </div>
+      <div class="tres">
+        <div class="coluna">
+          <h2>Regras vigentes <b>12</b></h2>
+          <div class="item"><strong>Repositório público: nada de cliente no Git</strong><span class="meta"><span class="selo ok">confirmada</span>fonte: decisões aprovadas · D13</span></div>
+          <div class="item"><strong>Tela nova só com desenho aprovado</strong><span class="meta"><span class="selo ok">confirmada</span>fonte: D74</span></div>
+          <div class="item"><strong>Merge só depois da revisão independente</strong><span class="meta"><span class="selo ok">confirmada</span>fonte: plano da Fábrica 2.0</span></div>
+        </div>
+        <div class="coluna">
+          <h2>Decisões <b>8</b></h2>
+          <div class="item"><strong>Grafo dedicado adiado</strong><span class="meta"><span class="selo ok">29/11</span>aprovada por Paulo · plano F2-11</span></div>
+          <div class="item"><strong>Conta reserva e outras IAs liberadas</strong><span class="meta"><span class="selo ok">29/11</span>aprovada por Paulo · P3</span></div>
+        </div>
+        <div class="coluna">
+          <h2>Lacunas e divergências <b>3</b></h2>
+          <div class="item"><strong>Retenção dos áudios</strong><span class="meta"><span class="selo aviso">proposta</span>12 meses, falta confirmar</span></div>
+          <div class="item"><strong>Quem pode ver reuniões de cliente</strong><span class="meta"><span class="selo ruim">contestada</span>duas fontes discordam</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Busca -->
+    <section class="quadro">
+      <p class="rotulo">2 · Busca — itens primeiro, trechos das fontes depois</p>
+      <div class="abas"><span>Visão</span><span class="sel">Busca</span><span>Fontes</span><span>Curadoria · 3</span></div>
+      <div class="busca"><input value="quem aprova a publicação" /><button class="botao">Buscar</button></div>
+      <div class="dois">
+        <div class="cartao">
+          <p class="rotulo">Itens</p>
+          <div class="item"><strong>Publicação automática só com deploy configurado</strong><span class="meta"><span class="selo ok">regra vigente</span>versão 3 · KusterTech Flow</span></div>
+          <div class="item"><strong>Fila de publicação por repositório</strong><span class="meta"><span class="selo neutro">proposta</span>ainda não vale como regra</span></div>
+        </div>
+        <div class="cartao">
+          <p class="rotulo">Trechos das fontes</p>
+          <div class="item"><span class="meta">Decisões aprovadas · p. 4</span><br />… a <mark>publicação</mark> em produção é <mark>aprovada</mark> pelo dono quando o repositório não se publica sozinho …</div>
+          <div class="item"><span class="meta">Reunião de 18/11 · 12:40</span><br />… combinamos que quem <mark>aprova</mark> é sempre o responsável pelo cliente …</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Fontes -->
+    <section class="quadro">
+      <p class="rotulo">3 · Fontes — lista e adicionar</p>
+      <div class="abas"><span>Visão</span><span>Busca</span><span class="sel">Fontes</span><span>Curadoria · 3</span></div>
+      <div class="topo"><h1 style="font-size:18px">Fontes</h1><button class="botao" style="margin-left:auto">Adicionar fonte</button></div>
+      <div class="cartao">
+        <div class="fonte" style="border-top:0"><div><strong>Decisões aprovadas</strong><br /><span class="meta">documento · 27/11 · 14 trechos</span></div><span class="selo ok">disponível</span><span class="meta">interna</span></div>
+        <div class="fonte"><div><strong>Reunião de planejamento</strong><br /><span class="meta">áudio · 18/11 · 52 min</span></div><span class="selo aviso">aguardando transcrição</span><span class="meta">confidencial</span></div>
+        <div class="fonte"><div><strong>Rascunho antigo de regras</strong><br /><span class="meta">removida em 29/11 por Paulo · "substituído pela versão nova"</span></div><span class="selo ruim">removida</span><span class="meta">—</span></div>
+      </div>
+      <p class="rotulo" style="margin-top:24px">Adicionar fonte</p>
+      <div class="cartao form">
+        <label class="campo largo">Título<div>Reunião com o cliente sobre o portal</div></label>
+        <label class="campo">Projeto<div>Selecione ▾</div></label>
+        <label class="campo">Data do documento ou da reunião<div>18/11/2026</div></label>
+        <label class="campo">Classificação<div>Confidencial ▾</div></label>
+        <label class="campo">Pode ser usada?<div>☑ Tenho autorização para gravar e usar este material</div></label>
+        <label class="campo largo">Arquivo ou texto<div class="solta">Arraste áudio, vídeo, PDF ou texto · ou cole o texto aqui</div></label>
+        <div class="largo" style="display:flex;justify-content:flex-end;gap:8px"><button class="botao fantasma">Cancelar</button><button class="botao">Adicionar</button></div>
+      </div>
+    </section>
+
+    <!-- 4. Curadoria -->
+    <section class="quadro">
+      <p class="rotulo">4 · Curadoria — o que precisa de alguém</p>
+      <div class="abas"><span>Visão</span><span>Busca</span><span>Fontes</span><span class="sel">Curadoria · 3</span></div>
+      <div class="dois">
+        <div class="cartao">
+          <span class="selo ruim">contestado</span><span class="meta">fonte removida em 29/11</span>
+          <strong style="display:block;margin-top:8px">Quem pode ver reuniões de cliente</strong>
+          <p class="meta" style="margin:6px 0 0">A evidência dele saiu. Confirme com outra fonte ou arquive.</p>
+          <div class="curar"><button class="botao">Confirmar</button><button class="botao fantasma">Arquivar</button></div>
+        </div>
+        <div class="cartao">
+          <span class="selo aviso">proposta</span><span class="meta">da entrega da demanda "Guia da oficina"</span>
+          <strong style="display:block;margin-top:8px">"Tentar de novo" zera as falhas técnicas da etapa</strong>
+          <p class="meta" style="margin:6px 0 0">Evidência: PR #301 · docs/infra/oficina.md</p>
+          <div class="curar"><button class="botao">Confirmar</button><button class="botao fantasma">Rejeitar</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Celular -->
+    <section class="quadro" style="max-width: 390px">
+      <p class="rotulo">Celular — abas roláveis; as três colunas viram uma lista</p>
+      <div class="abas"><span class="sel">Visão</span><span>Busca</span><span>Fontes</span><span>Curadoria · 3</span></div>
+      <div class="topo"><h1 style="font-size:18px">KusterTech Flow</h1><span class="seletor">Projeto ▾</span></div>
+      <div class="resumo"><span class="meta">Resumo · confirmado</span><p>Painel da KusterTech para clientes, projetos, entregas e a Fábrica de agentes.</p></div>
+      <div class="tres">
+        <div class="coluna"><h2>Regras vigentes <b>12</b></h2><div class="item"><strong>Nada de cliente no Git</strong><span class="meta"><span class="selo ok">confirmada</span>D13</span></div></div>
+        <div class="coluna"><h2>Lacunas <b>3</b></h2><div class="item"><strong>Retenção dos áudios</strong><span class="meta"><span class="selo aviso">proposta</span></span></div></div>
+      </div>
+    </section>
+  </body>
+</html>
