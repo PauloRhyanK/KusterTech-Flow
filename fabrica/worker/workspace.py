@@ -143,12 +143,15 @@ class AgenteIsolado:
         try:
             p = subprocess.run(
                 [*self._prefixo(), *args], input=entrada or b"", stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, timeout=PRAZO_DO_GIT_S, env=_ambiente(None),
+                stderr=subprocess.PIPE, timeout=PRAZO_DO_GIT_S, env=_ambiente(None),
             )
         except subprocess.TimeoutExpired:
             raise ErroDoAgente(f"fabrica-agente {args[0]} passou do prazo") from None
         if p.returncode != 0:
-            raise ErroDoAgente(f"fabrica-agente {args[0]} falhou (código {p.returncode})")
+            # só a linha do próprio auxiliar ("fabrica-agente: ..."), nunca o que o agente escreveu
+            linhas = [l for l in p.stderr.decode(errors="replace").splitlines() if l.startswith("fabrica-agente:")]
+            motivo = f": {linhas[-1][len('fabrica-agente:'):].strip()[:200]}" if linhas else ""
+            raise ErroDoAgente(f"fabrica-agente {args[0]} falhou (código {p.returncode}){motivo}")
         if len(p.stdout) > fabrica_agente.LIMITE_DO_PACOTE:
             raise ErroDoAgente("pacote do agente acima do limite")
         return p.stdout

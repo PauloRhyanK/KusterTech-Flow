@@ -34,6 +34,9 @@ PREFIXO_DO_CLAUDE = "/opt/claude/claude-"
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITE_DO_PACOTE = 512 * 1024 * 1024
 MAX_ARQUIVOS = 50_000
+# dependências e restos de build que o agente gera ao rodar os testes: o Git os ignora e o worker não
+# precisa deles de volta (sem isso, um `pnpm install` estoura o limite de arquivos)
+DESCARTADAS = frozenset({"node_modules", ".next", ".pnpm-store", ".turbo", "test-results", "playwright-report", "coverage"})
 MAX_PROCESSOS = 256
 MAX_ARQUIVO_GRAVADO = 2 * 1024 * 1024 * 1024
 PASTAS_TEMPORARIAS = ("/tmp", "/var/tmp", "/dev/shm")
@@ -57,7 +60,7 @@ def _listar(pasta: str, extras: dict) -> list[str]:
     """Os caminhos que vão ao pacote, já conferidos: sem `.git`, sem especiais, dentro dos limites."""
     caminhos, total = [], 0
     for raiz, pastas, arquivos in os.walk(pasta, followlinks=False):
-        pastas[:] = sorted(p for p in pastas if p.lower() != ".git")
+        pastas[:] = sorted(p for p in pastas if p.lower() != ".git" and p not in DESCARTADAS)
         for nome in sorted(pastas) + sorted(arquivos):
             if nome.lower() == ".git":
                 continue
