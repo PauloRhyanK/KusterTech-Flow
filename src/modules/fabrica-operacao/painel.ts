@@ -24,6 +24,8 @@ export interface DadosDoPainel {
     /** O que falta do toolkit (`engenheiro: claude`), ou null. */
     toolkit?: string | null
   }[]
+  /** Até quando a conta da assinatura está sem cota (M5a): as tarefas esperam. */
+  cotaVoltaEm?: Date | null
   noArHoje: { titulo: string }[]
 }
 
@@ -152,9 +154,14 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
       const ha = duracao(m.ultimoSinalEm, agora)
       return { nome: m.nome, estado: 'sem_sinal', texto: `Sem sinal ${ha}`, toolkit }
     }
-    return m.tarefa
-      ? { nome: m.nome, estado: 'ocupada', texto: m.tarefa, toolkit }
-      : { nome: m.nome, estado: 'livre', texto: 'Livre', toolkit }
+    if (m.tarefa) return { nome: m.nome, estado: 'ocupada', texto: m.tarefa, toolkit }
+    const cota = d.cotaVoltaEm && d.cotaVoltaEm > agora ? d.cotaVoltaEm : null
+    return {
+      nome: m.nome,
+      estado: 'livre',
+      texto: cota ? `Esperando a cota (volta às ${hora(cota)})` : 'Livre',
+      toolkit,
+    }
   })
 
   const n = new Set(travadas.map((t) => t.demandaId)).size

@@ -162,17 +162,23 @@ class Worker:
         url = self.config.url_do_repo.format(repo=repo)
         cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
         finalidade = tarefa.get("finalidade", "executar")
+        papel_padrao = (
+            planejamento.PAPEL.get(finalidade) or ("revisor" if finalidade == "revisar" else tarefa["papel"])
+        )
+        modelo = self._modelo(tarefa, papel_padrao)
+        if modelo is None:
+            return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
         if finalidade in planejamento.PAPEL:
             return planejamento.turno(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
-                self.config.claude, self.config.modelo(planejamento.PAPEL[finalidade]), cancelar,
+                self.config.claude, modelo, cancelar,
             )
         if finalidade == "verificar":
             return gates_do_pr.verificar(tarefa, self.workspace, url, base, cabecalho, self.verificador)
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
-                self.config.claude, self.config.modelo("revisor"), cancelar,
+                self.config.claude, modelo, cancelar,
             )
         copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho)
         try:
@@ -182,7 +188,7 @@ class Worker:
             comando = adaptador_claude.montar_comando(
                 self.config.claude,
                 montar_pedido(tarefa),
-                self.config.modelo(tarefa["papel"]),
+                modelo,
                 "escrita" if implementacao or desenho else "leitura",
             )
             saida = self._rodar_agente(comando, copia, cancelar)
@@ -203,6 +209,14 @@ class Worker:
             return {"tipo": "pr_aberto", "prUrl": self._abrir_pr(tarefa, branch, base)}
         finally:
             self.workspace.limpar(copia)
+
+    def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:
+        """O modelo escolhido pela regra do Flow (M5a), se for um que este worker conhece; sem escolha, o da
+        config do papel. Modelo desconhecido nunca é trocado por outro em silêncio: vira erro de configuração."""
+        escolhido = tarefa.get("modelo")
+        if not escolhido:
+            return self.config.modelo(papel_padrao)
+        return escolhido if escolhido in set(self.config.modelos.values()) else None
 
     def _ler_desenho(self, copia) -> dict:
         """Traz o que o agente deixou e lê só o HTML do desenho; nada vira commit."""

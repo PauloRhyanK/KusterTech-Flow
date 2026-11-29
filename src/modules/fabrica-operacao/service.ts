@@ -38,6 +38,7 @@ import {
 import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
+import { disponivel, escolher, lerRisco, type Escolha, type TipoDeTarefa } from './roteamento'
 import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
@@ -65,7 +66,51 @@ export interface TarefaParaWorker {
   expiraEm: string
   /** Só nos turnos de planejamento (`planejar`/`criticar`): o que o agente precisa ler. */
   planejamento?: PacoteDoTurno
+  /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
+  modelo?: string | null
 }
+
+/** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */
+export async function semCotaAte(tx: Tx | typeof db, agora: Date): Promise<Map<string, Date>> {
+  const desde = new Date(agora.getTime() - 6 * 60 * 60_000)
+  const [execucoes, turnos] = await Promise.all([
+    tx.execucaoOperacional.findMany({
+      where: {
+        encerradaEm: { gte: desde },
+        resultado: { path: ['tipo'], equals: 'limite_de_uso' },
+      },
+      select: { conta: true, encerradaEm: true, resultado: true },
+    }),
+    tx.turnoDePlanejamento.findMany({
+      where: {
+        encerradoEm: { gte: desde },
+        resultado: { path: ['tipo'], equals: 'limite_de_uso' },
+      },
+      select: { conta: true, encerradoEm: true, resultado: true },
+    }),
+  ])
+  const mapa = new Map<string, Date>()
+  for (const l of [
+    ...execucoes.map((e) => ({ conta: e.conta, em: e.encerradaEm!, resultado: e.resultado })),
+    ...turnos.map((t) => ({ conta: t.conta, em: t.encerradoEm!, resultado: t.resultado })),
+  ]) {
+    const ate = proximaTentativa(l.resultado as ResultadoDaExecucao, 1, l.em)
+    const conta = l.conta ?? 'fabrica'
+    if (ate !== null && ate > agora && (mapa.get(conta)?.getTime() ?? 0) < ate.getTime()) {
+      mapa.set(conta, ate)
+    }
+  }
+  return mapa
+}
+
+/** A escolha da regra para a tarefa, se a conta dela tem cota agora (senão a tarefa espera). */
+type Rota = (tarefa: TipoDeTarefa, triagem: unknown) => Escolha | null
+
+function rotaCom(semCota: ReadonlyMap<string, Date>, agora: Date): Rota {
+  return (tarefa, triagem) => disponivel(escolher(tarefa, lerRisco(triagem)), semCota, agora)
+}
+
+const triagemDe = (conteudo: unknown) => (conteudo as { triagem?: unknown } | null)?.triagem
 
 export type Finalidade = 'executar' | 'verificar' | 'revisar'
 
@@ -608,6 +653,7 @@ async function reatribuirVencida(
   workerId: string,
   agora: Date,
   bloqueado: (perfil: string) => boolean,
+  semCota: ReadonlyMap<string, Date>,
 ): Promise<TarefaParaWorker | null> {
   const semPerfil = (Object.keys(PERFIL_DO_GATE) as (keyof typeof PERFIL_DO_GATE)[]).filter((f) =>
     bloqueado(PERFIL_DO_GATE[f]),
@@ -641,6 +687,11 @@ async function reatribuirVencida(
     })
     return null
   }
+  // revisão repetida usa a mesma conta: sem cota, espera (reconciliar uma execução não roda o agente)
+  if (vencida.finalidade === 'revisar') {
+    const ate = semCota.get(vencida.conta ?? 'fabrica')
+    if (ate !== undefined && ate > agora) return null
+  }
   // condicional: um resultado gravado entre a leitura e aqui encerra a execução e ela não reabre
   const { count } = await tx.execucaoOperacional.updateMany({
     where: {
@@ -673,6 +724,7 @@ async function reatribuirVencida(
     repo: vencida.etapa.repositorio.nomeCompleto,
     prUrl: vencida.etapa.prUrl,
     expiraEm: atualizada.reservaExpiraEm!.toISOString(),
+    modelo: vencida.modelo,
   }
 }
 
@@ -681,6 +733,7 @@ async function oferecerGate(
   workerId: string,
   agora: Date,
   bloqueado: (perfil: string) => boolean,
+  rota: Rota,
 ): Promise<TarefaParaWorker | null> {
   const etapas = await tx.etapaOperacional.findMany({
     where: {
@@ -693,6 +746,7 @@ async function oferecerGate(
     include: {
       repositorio: { select: { nomeCompleto: true } },
       evidencias: { select: { tipo: true, sha: true, dados: true } },
+      revisao: { select: { conteudo: true } },
     },
   })
   for (const etapa of etapas) {
@@ -705,6 +759,8 @@ async function oferecerGate(
       revisao: doHead('revisao') ? {} : null,
     })
     if (finalidade === null || bloqueado(PERFIL_DO_GATE[finalidade])) continue
+    const escolha = rota(finalidade, triagemDe(etapa.revisao.conteudo))
+    if (escolha === null) continue // a conta está sem cota: espera
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -712,6 +768,9 @@ async function oferecerGate(
         tentativa: tentativas + 1,
         papel: finalidade === 'verificar' ? 'verificador' : 'revisor',
         finalidade,
+        executor: escolha.executor,
+        conta: escolha.conta,
+        modelo: escolha.modelo,
         sha: head,
         workerId,
         geracao: 1,
@@ -735,6 +794,7 @@ async function oferecerGate(
       repo: etapa.repositorio.nomeCompleto,
       prUrl: etapa.prUrl,
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
+      modelo: escolha.modelo,
     }
   }
   return null
@@ -849,14 +909,26 @@ export async function pegarTarefa(
     await tx.$executeRaw(TRAVA_DA_ADMISSAO)
     await tx.workerDaFabrica.update({ where: { id: workerId }, data: { ultimoSinalEm: agora } })
 
-    const reconciliar = await reatribuirVencida(tx, workerId, agora, bloqueado)
+    const semCota = await semCotaAte(tx, agora)
+    const rota = rotaCom(semCota, agora)
+    const reconciliar = await reatribuirVencida(tx, workerId, agora, bloqueado, semCota)
     if (reconciliar) return reconciliar
 
     // gates primeiro: destravam merges e liberam a vaga das etapas
-    const deGate = await oferecerGate(tx, workerId, agora, bloqueado)
+    const deGate = await oferecerGate(tx, workerId, agora, bloqueado, rota)
     if (deGate) return deGate
 
     const linhas = await etapasVigentes(tx)
+    const conteudos = new Map(
+      (
+        await tx.revisaoDoPlano.findMany({
+          where: { id: { in: [...new Set(linhas.map((l) => l.revisaoId))] } },
+          select: { id: true, conteudo: true },
+        })
+      ).map((r) => [r.id, r.conteudo]),
+    )
+    const escolhaDa = (l: LinhaDaEtapa) =>
+      rota(l.tipo as TipoDaEtapa, triagemDe(conteudos.get(l.revisaoId)))
     const porRevisao = new Map<string, LinhaDaEtapa[]>()
     for (const l of linhas) porRevisao.set(l.revisaoId, [...(porRevisao.get(l.revisaoId) ?? []), l])
     const candidatas: Etapa[] = []
@@ -870,7 +942,7 @@ export async function pegarTarefa(
       const elegiveis = new Set(etapasElegiveis(etapas))
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
-        const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel))
+        const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel)) && escolhaDa(grupo[i]!) !== null
         if (elegiveis.has(et.id) && perfilOk && (espera === null || espera <= agora)) {
           candidatas.push(et)
         }
@@ -887,12 +959,16 @@ export async function pegarTarefa(
       data: { estado: 'executando', motivo: null, proximaTentativaEm: null },
     })
     if (tomada.count === 0) return null
+    const escolha = escolhaDa(linha)!
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: linha.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
         etapaId: linha.id,
         tentativa: tentativas + 1,
         papel: linha.papel,
+        executor: escolha.executor,
+        conta: escolha.conta,
+        modelo: escolha.modelo,
         workerId,
         geracao: 1,
         reservaExpiraEm: expiracao(agora),
@@ -915,6 +991,7 @@ export async function pegarTarefa(
       repo: linha.repositorio.nomeCompleto,
       prUrl: linha.prUrl,
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
+      modelo: escolha.modelo,
     }
   })
 }

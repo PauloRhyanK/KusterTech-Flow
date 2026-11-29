@@ -24,8 +24,10 @@ import {
   aprovarRevisaoNa,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
+  semCotaAte,
   type TarefaParaWorker,
 } from './service'
+import { disponivel, escolher } from './roteamento'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -304,6 +306,8 @@ export async function pegarTurno(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
+    let cota: Map<string, Date> | null = null
+    const semCota = async () => (cota ??= await semCotaAte(tx, agora))
     for (const { id } of await demandasEmPlanejamento(tx)) {
       const foto = await fotografar(tx, id)
       if (foto === null) continue
@@ -315,6 +319,9 @@ export async function pegarTurno(
       }
       // este worker não tem as ferramentas do perfil: deixa para outro
       if (bloqueado(decisao.tipo === 'planejar' ? 'planejador' : 'critico')) continue
+      // quem pensa é escolhido pela regra; sem cota na conta, a vez espera (nada troca sozinho)
+      const escolha = disponivel(escolher(decisao.tipo, 'medio'), await semCota(), agora)
+      if (escolha === null) continue
       const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
@@ -324,6 +331,8 @@ export async function pegarTurno(
           motivo: decisao.tipo === 'planejar' ? decisao.motivo : null,
           podePerguntar: p.podePerguntar,
           ateSeq,
+          modelo: escolha.modelo,
+          conta: escolha.conta,
           workerId,
           reservaExpiraEm: expiracao(agora),
           iniciadoEm: agora,
@@ -347,6 +356,7 @@ export async function pegarTurno(
         prUrl: null,
         expiraEm: expiracao(agora).toISOString(),
         planejamento: p,
+        modelo: escolha.modelo,
       }
     }
     return null
