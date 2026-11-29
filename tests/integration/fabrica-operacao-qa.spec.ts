@@ -206,6 +206,18 @@ describe('teste no navegador (M5b)', () => {
     expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()
   })
 
+  test('versão no ar mais nova que o commit (outras demandas entraram depois): a parte no ar é testada', async () => {
+    const id = await demandaEmTeste()
+    await db.configuracaoDePublicacao.updateMany({ data: { versaoNoAr: 'b'.repeat(40) } })
+    expect(await pegarTurno(w1, AGORA, () => false, true, false)).toMatchObject({
+      finalidade: 'testar',
+    })
+    // parte ainda não confirmada no ar, com outra versão: sem teste
+    await db.turnoDePlanejamento.deleteMany({ where: { demandaId: id } })
+    await db.parteDaDemanda.updateMany({ data: { estado: 'PUBLICANDO' } })
+    expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()
+  })
+
   test('captura de outro worker ou de turno encerrado é recusada', async () => {
     await demandaEmTeste()
     const t = await pegarTurno(w1, AGORA, () => false, true, false)
