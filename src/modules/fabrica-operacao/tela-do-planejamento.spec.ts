@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  esperaDoDono,
   montarTela,
   type EntradaDaTela,
   type MensagemLida,
@@ -184,5 +185,63 @@ describe('montarTela', () => {
       }),
     )
     expect(t).toMatchObject({ passo: 'aprovado', ultimoAviso: 'Falhou 3 vezes.' })
+  })
+})
+
+describe('esperaDoDono', () => {
+  const datas = {
+    pergunta: new Date('2026-11-29T10:00:00.000Z'),
+    revisao: new Date('2026-11-29T11:00:00.000Z'),
+  }
+  const criticada = revisao({
+    numero: 3,
+    estado: 'criticada',
+    critica: { veredito: 'aprovado', achados: [] },
+  })
+
+  test('pergunta pendente: texto, contexto, opções e desde quando', () => {
+    const p = pergunta('Real?')
+    expect(esperaDoDono(montarTela(entrada({ mensagens: [p] })), datas)).toEqual({
+      momento: 'pergunta',
+      texto: 'Real?',
+      contexto: 'Porque sim.',
+      opcoes: p.pergunta!.opcoes,
+      desde: datas.pergunta,
+    })
+  })
+
+  test('versão para aprovar: número, objetivo e desde quando', () => {
+    expect(esperaDoDono(montarTela(entrada({ ultima: criticada })), datas)).toEqual({
+      momento: 'aprovar',
+      numero: 3,
+      objetivo: 'Ver o custo.',
+      desde: datas.revisao,
+    })
+  })
+
+  test('na vez da Fábrica não há espera', () => {
+    expect(esperaDoDono(montarTela(entrada()), datas)).toBeNull()
+    expect(
+      esperaDoDono(
+        montarTela(entrada({ mensagens: [pergunta('Real?')], turnoEmCurso: 'planejar' })),
+        datas,
+      ),
+    ).toBeNull()
+    expect(
+      esperaDoDono(montarTela(entrada({ ultima: criticada, pedidoNaoLido: true })), datas),
+    ).toBeNull()
+  })
+
+  test('demanda encerrada não espera o dono, nem com pergunta aberta', () => {
+    for (const mais of [{ mensagens: [pergunta('Real?')] }, { ultima: criticada }]) {
+      expect(esperaDoDono(montarTela(entrada({ ...mais, encerrada: true })), datas)).toBeNull()
+    }
+  })
+
+  test('sem a data do momento não há espera', () => {
+    const comPergunta = montarTela(entrada({ mensagens: [pergunta('Real?')] }))
+    expect(esperaDoDono(comPergunta, { ...datas, pergunta: null })).toBeNull()
+    const paraAprovar = montarTela(entrada({ ultima: criticada }))
+    expect(esperaDoDono(paraAprovar, { ...datas, revisao: null })).toBeNull()
   })
 })
