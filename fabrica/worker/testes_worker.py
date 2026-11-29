@@ -266,6 +266,16 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("Botão maior", p)
         self.assertIn(worker.ARQUIVO_DO_DESENHO, p)
 
+    def test_modelo_da_regra_vai_ao_claude_e_modelo_desconhecido_e_recusado(self):
+        f = FlowFalso([tarefa(modelo="opus", instrucoes="nada")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+        f = FlowFalso([tarefa(modelo="gpt-qualquer", instrucoes="nada")])
+        self.worker(f).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("gpt-qualquer", r["motivo"])
+
     def test_correcao_vai_no_pedido(self):
         p = worker.montar_pedido(tarefa(instrucoes="Faça o rodapé.", correcao="CI vermelho; revisão: falta teste"))
         self.assertIn("CI vermelho; revisão: falta teste", p)

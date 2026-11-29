@@ -251,3 +251,20 @@ describe('máquinas', () => {
     ])
   })
 })
+
+describe('cota (M5a)', () => {
+  test('máquina livre com a conta sem cota mostra quando a cota volta', () => {
+    const p = montarPainel(
+      {
+        demandas: [],
+        maquinas: [{ nome: 'Oficina 1', ultimoSinalEm: AGORA, tarefa: null }],
+        noArHoje: [],
+        cotaVoltaEm: new Date(AGORA.getTime() + 90 * 60_000),
+      },
+      AGORA,
+    )
+    expect(p.maquinas[0]!.texto).toMatch(
+      /^Livre · agentes esperando a cota \(volta às \d\d:\d\d\)$/,
+    )
+  })
+})

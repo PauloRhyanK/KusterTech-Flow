@@ -4,6 +4,9 @@ import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
 import { montarPainel, type DadosDoPainel, type Painel } from './painel'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
+import { semCotaAte } from './service'
+
+const NOME_DO_MODELO: Record<string, string> = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
 
 const DIA_MS = 24 * 60 * 60 * 1000
 
@@ -63,6 +66,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
           where: { encerradaEm: null },
           take: 1,
           select: {
+            modelo: true,
             etapa: {
               select: {
                 chave: true,
@@ -104,11 +108,16 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
       return {
         nome: w.nome,
         ultimoSinalEm: w.ultimoSinalEm,
-        tarefa: ex ? `${ex.etapa.chave} · ${ex.etapa.revisao.plano.demanda.titulo}` : null,
+        tarefa: ex
+          ? [ex.etapa.chave, ex.etapa.revisao.plano.demanda.titulo, NOME_DO_MODELO[ex.modelo ?? '']]
+              .filter(Boolean)
+              .join(' · ')
+          : null,
         toolkit: resumoDoToolkit(lerToolkitGuardado(w.toolkit)),
       }
     }),
     noArHoje: noAr,
+    cotaVoltaEm: (await semCotaAte(db, agora)).get('fabrica') ?? null,
   }
   return montarPainel(dados, agora)
 }
