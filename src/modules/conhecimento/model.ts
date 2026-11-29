@@ -6,9 +6,10 @@
 import { z } from 'zod'
 
 export const CAMADAS = ['empresa', 'biblioteca', 'projeto'] as const
-export const SITUACOES = ['confirmado', 'proposta', 'hipotese', 'desatualizado'] as const
+// as situações moram em `estados.ts` (K1); o catálogo do M4 usa as mesmas
+import { SITUACOES, type Situacao } from './estados'
+export { SITUACOES, type Situacao }
 export type Camada = (typeof CAMADAS)[number]
-export type Situacao = (typeof SITUACOES)[number]
 
 export interface EscopoDoItem {
   clienteId: string | null
