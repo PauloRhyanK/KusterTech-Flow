@@ -11,6 +11,10 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
 import { triagemSchema } from '@/modules/demandas/contrato'
 import {
+  planejamentosEsperandoODono,
+  type PlanejamentoEsperandoODono,
+} from '@/modules/fabrica-operacao/queries-do-planejamento'
+import {
   desfechoDaTrava,
   type EtapaDefinida,
   type Espera,
@@ -164,6 +168,23 @@ export async function publicacoesNaPilha(agora: Date): Promise<AvisoDaPublicacao
   }
 }
 
+/**
+ * As conversas de planejamento na vez do dono entram na pilha com o módulo ativo. `null` quando a
+ * leitura falhou: a pilha segue sem elas, e o arquivamento não encerra nenhuma por isso.
+ */
+export async function planejamentosNaPilha(
+  agora: Date,
+): Promise<PlanejamentoEsperandoODono[] | null> {
+  if (!moduloAtivo('fabrica-operacao')) return []
+  void agora // a espera sai do estado atual da conversa, sem janela de tempo
+  try {
+    return await planejamentosEsperandoODono()
+  } catch (erro) {
+    log.error({ erro: resumirErroParaLog(erro) }, 'decidir: planejamentos não lidos')
+    return null
+  }
+}
+
 export interface ItemLocalizado {
   item: ItemDaPilha
   demanda: DemandaEsperando | null
@@ -197,17 +218,22 @@ export async function localizarItem(
   const publicacoes = chave.startsWith('publicacao:')
     ? ((await publicacoesNaPilha(agora)) ?? [])
     : []
+  const planejamentos = chave.startsWith('planejamento:')
+    ? ((await planejamentosNaPilha(agora)) ?? [])
+    : []
   const nomes = await nomesDosProjetos([...new Set(decisoes.map((d) => d.repo))])
   // Só a marca de encerrada tira o item; ela já foi conferida acima.
-  const { itens } = montarPilha({
+  const { itens, ocultos } = montarPilha({
     demandas,
     decisoes,
     publicacoes,
+    planejamentos,
     marcas: [],
     agora,
     nomeDoProjeto: (repo) => nomes.get(repo.toLowerCase()) ?? null,
   })
-  const item = itens.find((i) => i.chave === chave)
+  // O oculto (a demanda tem item próprio) continua valendo, como o adiado.
+  const item = [...itens, ...ocultos].find((i) => i.chave === chave)
   if (!item) return null
   const ref = item.ref
   return {
@@ -247,15 +273,17 @@ export interface PilhaDoDecidir {
   resolvidasSemVoce: number
 }
 
-/** A pilha do Paulo: o que espera resposta (demandas e decisões do último retrato), na ordem do model. */
+/** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
-  const [demandas, recebido, lidas] = await Promise.all([
+  const [demandas, recebido, lidas, planejamentosLidos] = await Promise.all([
     demandasEsperando(),
     obterRetratoMaisRecente(sujeito),
     publicacoesNaPilha(agora),
+    planejamentosNaPilha(agora),
   ])
   const publicacoes = lidas ?? []
+  const planejamentos = planejamentosLidos ?? []
   const decisoes = decisoesDoRetrato(recebido?.retrato ?? null)
   const nomes = await nomesDosProjetos([...new Set(decisoes.map((d) => d.repo))])
   const nomeDoProjeto = (repo: string) => nomes.get(repo.toLowerCase()) ?? null
@@ -265,11 +293,15 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     demandas,
     decisoes,
     publicacoes,
+    planejamentos,
     marcas: [],
     agora,
     nomeDoProjeto,
   })
-  const chaves = [...candidatos.itens, ...candidatos.guardados].map((i) => i.chave)
+  // Os ocultos também: encerrado o item da demanda, a marca do planejamento volta a valer.
+  const chaves = [...candidatos.itens, ...candidatos.guardados, ...candidatos.ocultos].map(
+    (i) => i.chave,
+  )
   const linhas =
     chaves.length === 0
       ? []
@@ -288,6 +320,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     demandas,
     decisoes,
     publicacoes,
+    planejamentos,
     marcas: linhas.map((c) => ({
       chave: c.chave,
       encerrada: c.encerradaEm !== null,

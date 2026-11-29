@@ -2,23 +2,47 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { confirmarCartao } from '@/modules/decidir/confirmacao'
 import { chaveDaDemanda } from '@/modules/decidir/model'
 import {
   contarPilha,
   obterAnexoParaExibir,
   obterConversaDaTela,
+  obterItem,
   obterPilha,
 } from '@/modules/decidir/queries'
-import { abrirItem, ajustarCartao } from '@/modules/decidir/service'
+import { abrirItem, ajustarCartao, deixarParaAmanha, pularItem } from '@/modules/decidir/service'
 import { arquivarConversasResolvidas, limparParciaisDeConversas } from '@/modules/decidir/worker'
 import { criarDemanda, guardarArquivo, registrarEvento } from '@/modules/demandas/service'
 import type { Espera } from '@/modules/demandas/model'
 import { criarFonteFixtures } from '@/modules/github/fonte-fixtures'
+import { responderNoPlanejamento } from '@/modules/fabrica-operacao/planejamento'
+import { planejamentosEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import { obterInicio } from '@/modules/inicio/queries'
 import { limparBanco } from './banco-de-teste'
+import { criarDemandaV2, levarAteODono } from './cenario-de-planejamento'
+
+// `fabrica-operacao` ligado por padrão; o caso do módulo desligado troca o retorno.
+const { moduloAtivoMock } = vi.hoisted(() => ({ moduloAtivoMock: vi.fn() }))
+
+vi.mock('@/lib/modulos', async (importarOriginal) => {
+  const original = await importarOriginal<typeof import('@/lib/modulos')>()
+  moduloAtivoMock.mockImplementation(
+    (id: Parameters<typeof original.moduloAtivo>[0]) =>
+      id === 'fabrica-operacao' || original.moduloAtivo(id),
+  )
+  return { ...original, moduloAtivo: moduloAtivoMock }
+})
+
+// A leitura de verdade, com um ponto para simular a falha dela.
+vi.mock('@/modules/fabrica-operacao/queries-do-planejamento', async (importarOriginal) => {
+  const original =
+    await importarOriginal<typeof import('@/modules/fabrica-operacao/queries-do-planejamento')>()
+  return { ...original, planejamentosEsperandoODono: vi.fn(original.planejamentosEsperandoODono) }
+})
 
 const admin: Sujeito = { usuarioId: 'u-admin', papeis: [{ papel: 'ADMIN', clienteId: null }] }
 const AGORA = new Date('2026-11-21T15:00:00Z')
@@ -444,5 +468,164 @@ describe('Início com o Decidir', () => {
     const decisoes = itens.filter((i) => i.tipo === 'decisao').map((i) => i.href)
     expect(decisoes).toEqual(expect.arrayContaining([ISSUE_42, descartada.url]))
     expect(decisoes).not.toContain(ISSUE_41)
+  })
+})
+
+describe('planejamento na pilha', () => {
+  const moduloPadrao = moduloAtivoMock.getMockImplementation()!
+  let demandaId: string
+
+  beforeEach(async () => {
+    moduloAtivoMock.mockImplementation(moduloPadrao)
+    await db.retratoDaFabrica.deleteMany({})
+    demandaId = await criarDemandaV2(projetoId, repositorioId)
+  })
+
+  const itensDoPlanejamento = async () =>
+    (await obterPilha(admin, AGORA)).itens.filter((i) => i.tipo === 'planejamento')
+
+  async function chaveNaPilha(): Promise<string> {
+    const [item] = await itensDoPlanejamento()
+    expect(item).toBeDefined()
+    return item!.chave
+  }
+
+  const travar = (espera: 'travada' | null) =>
+    db.demanda.update({
+      where: { id: demandaId },
+      data: {
+        espera,
+        esperaMotivo: espera ? 'Falta uma decisão.' : null,
+        esperaDesde: espera ? AGORA : null,
+      },
+    })
+
+  const conversaDa = (chave: string) => db.conversa.findUniqueOrThrow({ where: { chave } })
+
+  test('a pergunta aparece, com o link da conversa, e some depois da resposta', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const [item] = await itensDoPlanejamento()
+    expect(item).toMatchObject({
+      pergunta: 'Custo real ou estimado?',
+      projeto: 'Projeto Alfa',
+      ref: {
+        tipo: 'planejamento',
+        demandaId,
+        momento: 'pergunta',
+        href: `/fabrica/planejar/${demandaId}`,
+      },
+    })
+    expect(await obterItem(admin, item!.chave, AGORA)).toMatchObject({ chave: item!.chave })
+
+    await responderNoPlanejamento(admin, demandaId, { opcao: 'Os dois' }, new Date())
+    expect(await itensDoPlanejamento()).toEqual([])
+    expect(await obterItem(admin, item!.chave, AGORA)).toBeNull()
+  })
+
+  test('o plano criticado aparece e some depois da resposta', async () => {
+    await levarAteODono(admin, repositorioId, 'aprovar')
+    const [item] = await itensDoPlanejamento()
+    expect(item).toMatchObject({
+      pergunta: 'Aprovo a versão 1 do plano?',
+      ref: { tipo: 'planejamento', demandaId, momento: 'aprovar' },
+    })
+
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Inclua o total.' }, new Date())
+    expect(await itensDoPlanejamento()).toEqual([])
+  })
+
+  test('a vez da Fábrica não gera item', async () => {
+    expect(await itensDoPlanejamento()).toEqual([])
+    expect(await contarPilha(admin, AGORA)).toBe(0)
+  })
+
+  test('demanda entregue não gera item', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    await db.demanda.update({ where: { id: demandaId }, data: { entregueEm: new Date() } })
+    expect(await itensDoPlanejamento()).toEqual([])
+  })
+
+  test('módulo desligado não gera item', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    moduloAtivoMock.mockReturnValue(false)
+    expect(await itensDoPlanejamento()).toEqual([])
+  })
+
+  test('demanda travada com pergunta aparece uma vez', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const chave = await chaveNaPilha()
+    await travar('travada')
+    const pilha = await obterPilha(admin, AGORA)
+    expect(pilha.itens.map((i) => i.tipo)).toEqual(['trava'])
+    // Oculto, o item do planejamento continua valendo.
+    expect(await obterItem(admin, chave, AGORA)).toMatchObject({ chave })
+  })
+
+  test('contarPilha conta os itens do planejamento', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    expect(await contarPilha(admin, AGORA)).toBe(1)
+  })
+
+  test('"Deixar para amanhã" seguido do arquivamento mantém a conversa aberta', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const chave = await chaveNaPilha()
+    await deixarParaAmanha(admin, chave, AGORA)
+    expect(await itensDoPlanejamento()).toEqual([])
+    expect(await arquivarConversasResolvidas(AGORA)).toBe(0)
+    expect((await conversaDa(chave)).encerradaEm).toBeNull()
+  })
+
+  test('pular, travar, rodar o worker e destravar: a conversa segue aberta e o item volta', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const chave = await chaveNaPilha()
+    await pularItem(admin, chave, AGORA)
+    await travar('travada')
+    expect(await arquivarConversasResolvidas(AGORA)).toBe(0)
+    await travar(null)
+    const conversa = await conversaDa(chave)
+    expect(conversa.encerradaEm).toBeNull()
+    const pilha = await obterPilha(admin, AGORA)
+    expect(pilha.itens.map((i) => i.chave)).toEqual([chave])
+    expect(pilha.conversas).toEqual({ [chave]: conversa.id })
+  })
+
+  test('respondida a pergunta, o arquivamento encerra a conversa', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const chave = await chaveNaPilha()
+    await pularItem(admin, chave, AGORA)
+    await responderNoPlanejamento(admin, demandaId, { opcao: 'Os dois' }, new Date())
+    expect(await arquivarConversasResolvidas(AGORA)).toBe(1)
+    expect((await conversaDa(chave)).encerramento).toBe('resolvida_fora')
+  })
+
+  test('leitura com falha não encerra nada e a pilha segue sem o planejamento', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const chave = await chaveNaPilha()
+    await pularItem(admin, chave, AGORA)
+    const falha = new Error('banco indisponível')
+
+    vi.mocked(planejamentosEsperandoODono).mockRejectedValueOnce(falha)
+    expect(await arquivarConversasResolvidas(AGORA)).toBe(0)
+    expect((await conversaDa(chave)).encerradaEm).toBeNull()
+
+    vi.mocked(planejamentosEsperandoODono).mockRejectedValueOnce(falha)
+    expect((await obterPilha(admin, AGORA)).itens).toEqual([])
+  })
+
+  test('depois de confirmar um cartão, o próximo pode ser o item do planejamento', async () => {
+    await levarAteODono(admin, repositorioId, 'pergunta')
+    const chave = await chaveNaPilha()
+    const pedido = await novaDemanda('Botão de sair no menu')
+    expect((await daFabrica(pedido, triagem('decisao_do_paulo'))).resultado).toBe('aplicado')
+    const { conversaId } = await abrirItem(admin, await chaveAtual(pedido), AGORA, noGitHub())
+    const { cartaoId } = await ajustarCartao(
+      admin,
+      { conversaId, campos: { acao: 'guardar' } },
+      AGORA,
+    )
+    expect(await confirmarCartao(admin, cartaoId, AGORA)).toEqual({
+      resultado: 'confirmado',
+      proximaChave: chave,
+    })
   })
 })
