@@ -136,6 +136,21 @@ describe('busca do conhecimento (K1)', () => {
     expect((await buscarConhecimento(admin, 'trimestral', {}, AGORA)).trechos).toEqual([])
   })
 
+  test('revisão nova da fonte tira a antiga da busca', async () => {
+    const base = {
+      titulo: 'Ata viva',
+      tipo: 'texto' as const,
+      projetoId: projetoA,
+      classificacao: 'interna' as const,
+    }
+    await adicionarFonte(admin, { ...base, texto: 'Valor antigo: girafa.' }, AGORA)
+    await adicionarFonte(admin, { ...base, texto: 'Valor novo: elefante.' }, AGORA)
+    expect((await buscarConhecimento(admin, 'girafa', {}, AGORA)).trechos).toEqual([])
+    expect((await buscarConhecimento(admin, 'elefante', {}, AGORA)).trechos).toMatchObject([
+      { revisao: 2 },
+    ])
+  })
+
   test('leitor sem permissão de conhecimento não busca', async () => {
     const leitor: Sujeito = {
       usuarioId: admin.usuarioId,

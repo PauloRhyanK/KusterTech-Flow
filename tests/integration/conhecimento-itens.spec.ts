@@ -156,6 +156,53 @@ describe('itens do conhecimento (K1)', () => {
     ).rejects.toThrow()
   })
 
+  test('item da empresa não aponta para conteúdo de cliente; trecho de outra revisão é recusado', async () => {
+    const daEmpresa = await criarItem(
+      admin,
+      { titulo: 'Da empresa', resumo: 'x', tipo: 'regra', dimensao: 'negocio' },
+      AGORA,
+    )
+    const deA = await novo('Do A')
+    const fA = await adicionarFonte(
+      admin,
+      { titulo: 'Ata A', tipo: 'texto', projetoId: projetoA, classificacao: 'interna', texto: 'a' },
+      AGORA,
+    )
+    await expect(
+      mudarSituacao(
+        admin,
+        daEmpresa,
+        'confirmado',
+        { motivo: 'x', evidencias: [{ revisaoId: fA.revisaoId }] },
+        AGORA,
+      ),
+    ).rejects.toThrow(/não encontrada/)
+    await expect(
+      proporRelacao(admin, { origemId: daEmpresa, destinoId: deA, tipo: 'afeta' }, AGORA),
+    ).rejects.toThrow(/não encontrado/)
+    const outra = await adicionarFonte(
+      admin,
+      {
+        titulo: 'Outra A',
+        tipo: 'texto',
+        projetoId: projetoA,
+        classificacao: 'interna',
+        texto: 'b',
+      },
+      AGORA,
+    )
+    const fragOutra = await db.fragmento.findFirstOrThrow({ where: { revisaoId: outra.revisaoId } })
+    await expect(
+      mudarSituacao(
+        admin,
+        deA,
+        'confirmado',
+        { motivo: 'x', evidencias: [{ revisaoId: fA.revisaoId, fragmentoId: fragOutra.id }] },
+        AGORA,
+      ),
+    ).rejects.toThrow(/não encontrada/)
+  })
+
   test('reimportar o catálogo sem mudança não cria versão; com mudança cria', async () => {
     const item = {
       chave: 'padrao',

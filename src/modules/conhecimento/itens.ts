@@ -3,7 +3,7 @@
  * Toda mudança guarda a versão anterior. Relação e evidência só entre escopos compatíveis: um item nunca
  * aponta para conteúdo de outro cliente (o erro não revela se o outro existe).
  */
-import { exigirPermissao, autorizar, type Sujeito } from '@/lib/auth/autorizar'
+import { autorizar, ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { podeMudar, SITUACOES, type Situacao } from './estados'
@@ -44,15 +44,24 @@ async function clientesDe(e: Escopo): Promise<string[]> {
   return p.map((x) => x.clienteId)
 }
 
-/** Dois escopos só se ligam se não forem de clientes diferentes. */
+/**
+ * Dois escopos só se ligam sem cliente nenhum dos dois lados, ou com um cliente em comum: um item da
+ * empresa (que todos leem) nunca aponta para conteúdo de um cliente.
+ */
 async function compativeis(a: Escopo, b: Escopo): Promise<boolean> {
   const [ca, cb] = await Promise.all([clientesDe(a), clientesDe(b)])
-  if (ca.length === 0 || cb.length === 0) return true
+  if (ca.length === 0 && cb.length === 0) return true
   return ca.some((c) => cb.includes(c))
 }
 
-function exigirCurar(s: Sujeito, e: Escopo) {
-  exigirPermissao(s, 'conhecimento.curar', e.clienteId ? { clienteId: e.clienteId } : undefined)
+/** Curar exige a permissão em cada cliente do escopo (o do item ou os do projeto dele). */
+async function exigirCurar(s: Sujeito, e: Escopo) {
+  exigirPermissao(s, 'conhecimento.curar')
+  for (const clienteId of await clientesDe(e)) {
+    // a recusa não diz o cliente: não revela a quem é o conteúdo
+    if (!autorizar(s, 'conhecimento.curar', { clienteId }))
+      throw new ErroDeAutorizacao('conhecimento.curar')
+  }
 }
 
 export interface NovoItem {
@@ -81,7 +90,7 @@ export async function criarItem(
   agora: Date = new Date(),
 ): Promise<string> {
   const escopo = { clienteId: e.clienteId ?? null, projetoId: e.projetoId ?? null }
-  exigirCurar(s, escopo)
+  await exigirCurar(s, escopo)
   const titulo = e.titulo.trim()
   const resumo = e.resumo.trim()
   if (titulo === '' || titulo.length > 200) throw new ErroDeDominio('Dê um título curto ao item.')
@@ -135,7 +144,7 @@ export async function editarItem(
   agora: Date = new Date(),
 ): Promise<void> {
   const item = await carregar(itemId)
-  exigirCurar(s, item)
+  await exigirCurar(s, item)
   if (motivo.trim() === '') throw new ErroDeDominio('Diga o motivo da mudança.')
   await db.$transaction(async (tx) => {
     await guardarVersao(tx, itemId, { autorId: s.usuarioId, motivo: motivo.trim() })
@@ -160,7 +169,7 @@ export async function mudarSituacao(
 ): Promise<void> {
   if (!SITUACOES.includes(para)) throw new ErroDeDominio('Situação inválida.')
   const item = await carregar(itemId)
-  exigirCurar(s, item)
+  await exigirCurar(s, item)
   const novas = e.evidencias ?? []
   for (const ev of novas) {
     const rev = await db.revisaoDaFonte.findUnique({
@@ -168,6 +177,13 @@ export async function mudarSituacao(
       select: { fonte: { select: { clienteId: true, projetoId: true, estado: true } } },
     })
     if (!rev || rev.fonte.estado === 'removida' || !(await compativeis(item, rev.fonte))) {
+      throw new ErroDeDominio('Fonte não encontrada.')
+    }
+    // o trecho citado precisa ser dessa revisão (e, portanto, dessa fonte)
+    if (
+      ev.fragmentoId &&
+      (await db.fragmento.count({ where: { id: ev.fragmentoId, revisaoId: ev.revisaoId } })) === 0
+    ) {
       throw new ErroDeDominio('Fonte não encontrada.')
     }
   }
@@ -217,9 +233,18 @@ export async function proporRelacao(
   if (!TIPOS_DE_RELACAO.includes(e.tipo)) throw new ErroDeDominio('Tipo de relação inválido.')
   if (e.origemId === e.destinoId) throw new ErroDeDominio('Um item não se relaciona consigo mesmo.')
   const origem = await carregar(e.origemId)
-  exigirCurar(s, origem)
+  await exigirCurar(s, origem)
   const destino = await carregar(e.destinoId)
   if (!(await compativeis(origem, destino))) throw new ErroDeDominio('Item não encontrado.')
+  if (e.fonteId) {
+    const fonte = await db.fonteDeConhecimento.findUnique({
+      where: { id: e.fonteId },
+      select: { clienteId: true, projetoId: true, estado: true },
+    })
+    if (!fonte || fonte.estado === 'removida' || !(await compativeis(origem, fonte))) {
+      throw new ErroDeDominio('Fonte não encontrada.')
+    }
+  }
   const r = await db.relacaoDeConhecimento.upsert({
     where: {
       origemId_destinoId_tipo: { origemId: e.origemId, destinoId: e.destinoId, tipo: e.tipo },
@@ -254,7 +279,7 @@ export async function decidirRelacao(
     },
   })
   if (!r) throw new ErroDeDominio('Relação não encontrada.')
-  exigirCurar(s, r.origem)
+  await exigirCurar(s, r.origem)
   if (r.estado !== 'proposta') throw new ErroDeDominio('Essa relação já foi decidida.')
   await db.$transaction(async (tx) => {
     await tx.relacaoDeConhecimento.update({

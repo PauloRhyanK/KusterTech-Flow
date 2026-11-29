@@ -4,9 +4,10 @@
  * Remover apaga conteúdo e original, guarda a trilha e contesta os itens que a fonte sustentava (AC27).
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { autorizar, ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import {
@@ -37,6 +38,8 @@ export const MIMES_DA_FONTE: Record<string, 'texto' | 'pdf' | 'audio' | 'video'>
   'video/quicktime': 'video',
 }
 export const LIMITE_DA_FONTE = 200 * 1024 * 1024
+/** Texto vira fragmentos em memória: limite menor. */
+export const LIMITE_DO_TEXTO = 10 * 1024 * 1024
 const PASTA = 'conhecimento' as const
 
 export interface NovaFonte {
@@ -73,6 +76,28 @@ async function conferirEscopo(
   return { clienteId, projetoId }
 }
 
+/** A permissão vale em cada cliente do escopo (o da fonte ou os do projeto); a recusa não diz o cliente. */
+async function exigirNoEscopo(
+  s: Sujeito,
+  acao: 'conhecimento.importar' | 'conhecimento.curar',
+  e: { clienteId: string | null; projetoId: string | null },
+): Promise<void> {
+  exigirPermissao(s, acao)
+  const clientes = e.clienteId
+    ? [e.clienteId]
+    : e.projetoId
+      ? (
+          await db.projetoCliente.findMany({
+            where: { projetoId: e.projetoId },
+            select: { clienteId: true },
+          })
+        ).map((c) => c.clienteId)
+      : []
+  for (const clienteId of clientes) {
+    if (!autorizar(s, acao, { clienteId })) throw new ErroDeAutorizacao(acao)
+  }
+}
+
 export async function adicionarFonte(
   s: Sujeito,
   e: NovaFonte,
@@ -90,82 +115,79 @@ export async function adicionarFonte(
     throw new ErroDeDominio('Gravação precisa da autorização de uso registrada.')
   }
   const escopo = await conferirEscopo(e)
-  exigirPermissao(
-    s,
-    'conhecimento.importar',
-    escopo.clienteId ? { clienteId: escopo.clienteId } : undefined,
-  )
+  await exigirNoEscopo(s, 'conhecimento.importar', escopo)
 
-  // 1. o conteúdo vai para um parcial fora da transação (pode ser grande)
+  // 1. o conteúdo vai para um parcial fora da transação (pode ser grande); a pasta provisória sai sempre
   const fonteProvisoria = randomUUID()
   const tempId = randomUUID()
+  const parcial = caminhoParcial(fonteProvisoria, tempId, PASTA)
   let mime: string
   let texto: string | null = null
   let tamanho: number
   let hash: string
-  if (e.texto !== undefined) {
-    texto = e.texto
-    if (texto.trim() === '') throw new ErroDeDominio('O texto está vazio.')
-    const bytes = new TextEncoder().encode(texto)
-    mime = 'text/plain'
-    const r = await gravarParcial(
-      fonteProvisoria,
-      tempId,
-      new Blob([bytes]).stream(),
-      LIMITE_DA_FONTE,
-      PASTA,
-    )
-    if (!r.ok) throw new ErroDeDominio('O texto passou do tamanho aceito.')
-    tamanho = r.tamanho
-    hash = hashDe(bytes)
-  } else {
-    mime = e.arquivo!.mime.split(';')[0]!.trim().toLowerCase()
-    const genero = MIMES_DA_FONTE[mime]
-    if (genero === undefined)
-      throw new ErroDeDominio('Esse tipo de arquivo não é aceito como fonte.')
-    const r = await gravarParcial(
-      fonteProvisoria,
-      tempId,
-      e.arquivo!.stream,
-      LIMITE_DA_FONTE,
-      PASTA,
-    )
-    if (!r.ok) throw new ErroDeDominio('O arquivo passou de 200 MB.')
-    tamanho = r.tamanho
-    const conteudo = await readFile(caminhoParcial(fonteProvisoria, tempId, PASTA))
-    hash = hashDe(conteudo)
-    if (genero === 'texto') texto = conteudo.toString('utf8')
-  }
+  let existente: {
+    id: string
+    revisoes: { id: string; numero: number; hash: string }[]
+  } | null
+  let fonteId: string
+  let revisaoId: string
+  try {
+    if (e.texto !== undefined) {
+      texto = e.texto
+      if (texto.trim() === '') throw new ErroDeDominio('O texto está vazio.')
+      const bytes = new TextEncoder().encode(texto)
+      mime = 'text/plain'
+      const r = await gravarParcial(
+        fonteProvisoria,
+        tempId,
+        new Blob([bytes]).stream(),
+        LIMITE_DO_TEXTO,
+        PASTA,
+      )
+      if (!r.ok) throw new ErroDeDominio('O texto passou do tamanho aceito.')
+      tamanho = r.tamanho
+      hash = hashDe(bytes)
+    } else {
+      mime = e.arquivo!.mime.split(';')[0]!.trim().toLowerCase()
+      const genero = MIMES_DA_FONTE[mime]
+      if (genero === undefined)
+        throw new ErroDeDominio('Esse tipo de arquivo não é aceito como fonte.')
+      const limite = genero === 'texto' ? LIMITE_DO_TEXTO : LIMITE_DA_FONTE
+      const r = await gravarParcial(fonteProvisoria, tempId, e.arquivo!.stream, limite, PASTA)
+      if (!r.ok) throw new ErroDeDominio('O arquivo passou do tamanho aceito.')
+      tamanho = r.tamanho
+      // hash lendo em partes (até 200 MB não cabem na memória do Flow)
+      const h = createHash('sha256')
+      for await (const pedaco of createReadStream(parcial)) h.update(pedaco as Buffer)
+      hash = h.digest('hex')
+      if (genero === 'texto') texto = (await readFile(parcial)).toString('utf8')
+    }
 
-  // 2. mesma fonte (título e escopo) e mesmo conteúdo: nada novo
-  const existente = await db.fonteDeConhecimento.findFirst({
-    where: {
-      titulo,
-      projetoId: escopo.projetoId,
-      clienteId: escopo.clienteId,
-      estado: { not: 'removida' },
-    },
-    select: {
-      id: true,
-      revisoes: { select: { id: true, numero: true, hash: true }, orderBy: { numero: 'desc' } },
-    },
-  })
-  const igual = existente?.revisoes.find((r) => r.hash === hash)
-  if (existente && igual) {
-    await apagarArquivo(fonteProvisoria, tempId, PASTA)
-    return { fonteId: existente.id, revisaoId: igual.id, nova: false }
-  }
+    // 2. mesma fonte (título e escopo) e mesmo conteúdo: nada novo
+    existente = await db.fonteDeConhecimento.findFirst({
+      where: {
+        titulo,
+        projetoId: escopo.projetoId,
+        clienteId: escopo.clienteId,
+        estado: { not: 'removida' },
+      },
+      select: {
+        id: true,
+        revisoes: { select: { id: true, numero: true, hash: true }, orderBy: { numero: 'desc' } },
+      },
+    })
+    const igual = existente?.revisoes.find((r) => r.hash === hash)
+    if (existente && igual) return { fonteId: existente.id, revisaoId: igual.id, nova: false }
 
-  const fonteId = existente?.id ?? randomUUID()
-  const revisaoId = randomUUID()
-  // o parcial foi gravado sob um id provisório; o original final mora em conhecimento/<fonte>/<revisão>
-  const destino = caminhoDoArquivo(fonteId, revisaoId, PASTA)
-  await mkdir(dirname(destino), { recursive: true })
-  await rename(caminhoParcial(fonteProvisoria, tempId, PASTA), destino)
-  await rm(dirname(caminhoParcial(fonteProvisoria, tempId, PASTA)), {
-    recursive: true,
-    force: true,
-  })
+    // 3. o original final mora em conhecimento/<fonte>/<revisão>
+    fonteId = existente?.id ?? randomUUID()
+    revisaoId = randomUUID()
+    const destino = caminhoDoArquivo(fonteId, revisaoId, PASTA)
+    await mkdir(dirname(destino), { recursive: true })
+    await rename(parcial, destino)
+  } finally {
+    await rm(dirname(parcial), { recursive: true, force: true })
+  }
 
   try {
     await db.$transaction(async (tx) => {
@@ -192,6 +214,8 @@ export async function adicionarFonte(
           data: { estado: texto !== null ? 'disponivel' : 'aguardando_processamento' },
         })
       }
+      // a busca lê só a revisão nova; as antigas ficam com hash e original (trilha)
+      if (existente) await tx.fragmento.deleteMany({ where: { revisao: { fonteId } } })
       await tx.revisaoDaFonte.create({
         data: {
           id: revisaoId,
@@ -225,15 +249,17 @@ export async function removerFonte(
 ): Promise<{ itensAfetados: string[] }> {
   const fonte = await db.fonteDeConhecimento.findUnique({
     where: { id: fonteId },
-    select: { clienteId: true, estado: true, revisoes: { select: { id: true } } },
+    select: {
+      clienteId: true,
+      projetoId: true,
+      estado: true,
+      revisoes: { select: { id: true } },
+    },
   })
-  // sem revelar a existência a quem não pode curar
-  exigirPermissao(
-    s,
-    'conhecimento.curar',
-    fonte?.clienteId ? { clienteId: fonte.clienteId } : undefined,
-  )
+  // a permissão geral antes; a do escopo sem dizer de quem é a fonte
+  exigirPermissao(s, 'conhecimento.curar')
   if (!fonte) throw new ErroDeDominio('Fonte não encontrada.')
+  await exigirNoEscopo(s, 'conhecimento.curar', fonte)
   if (fonte.estado === 'removida') return { itensAfetados: [] }
   const texto = motivo.trim()
   if (texto === '') throw new ErroDeDominio('Diga por que a fonte sai.')

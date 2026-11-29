@@ -368,6 +368,8 @@ export async function pegarTurno(
           motivo: decisao.tipo === 'planejar' ? decisao.motivo : null,
           podePerguntar: p.podePerguntar,
           ateSeq,
+          // o que o pacote leva do catálogo: a versão do plano grava exatamente isto (K1)
+          conhecimento: p.conhecimento.map((c) => ({ itemId: c.id, versao: c.versao })),
           modelo: escolha.modelo,
           conta: escolha.conta,
           workerId,
@@ -624,17 +626,14 @@ async function aplicarDoPlanejador(
     })
     return true
   }
-  // o que o pacote deste pedido traz do catálogo fica gravado na versão (K1)
-  const pedido = await tx.demanda.findUniqueOrThrow({
-    where: { id: turno.demandaId },
-    select: { titulo: true, descricao: true },
+  // o que o pacote deste turno levou do catálogo fica gravado na versão (K1)
+  const doTurno = await tx.turnoDePlanejamento.findUniqueOrThrow({
+    where: { id: turno.id },
+    select: { conhecimento: true },
   })
-  const consultados = await buscarParaDemanda(
-    tx,
-    turno.demandaId,
-    termosDaBusca(`${pedido.titulo} ${pedido.descricao ?? ''}`),
-    agora,
-  )
+  const consultados = Array.isArray(doTurno.conhecimento)
+    ? (doTurno.conhecimento as { itemId: string; versao: string }[])
+    : []
   const revisao = await proporRevisaoNa(
     tx,
     {
@@ -643,7 +642,7 @@ async function aplicarDoPlanejador(
       etapas: r.etapas,
       origem: 'planejador',
       modeloPlanejador: modelo,
-      conhecimentoConsultado: consultados.map((c) => ({ itemId: c.id, versao: c.versao })),
+      conhecimentoConsultado: consultados,
     },
     agora,
   )

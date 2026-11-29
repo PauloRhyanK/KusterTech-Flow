@@ -67,6 +67,7 @@ export async function buscarParaDemanda(
     SELECT i.id, i.camada, i.titulo, i.resumo, i."origemUrl", i.versao, i.situacao, i."clienteId", i."projetoId"
     FROM "ItemDeConhecimento" i
     WHERE i.situacao IN (${Prisma.join([...SITUACOES_UTEIS])})
+      AND i.sensibilidade <> 'restrita'
       AND (i."validoAte" IS NULL OR i."validoAte" > ${agora})
       AND (i."clienteId" IS NULL OR i."clienteId" IN (${Prisma.join(clientes)}))
       AND (i."projetoId" IS NULL OR i."projetoId" = ${escopo.projetoId})
