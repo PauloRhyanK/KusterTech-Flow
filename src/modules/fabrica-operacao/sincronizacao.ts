@@ -403,6 +403,27 @@ export async function conferirVersoesAutomaticas(
   return conferidas
 }
 
+/**
+ * "Tentar de novo" do dono vale para as etapas: as que bloquearam antes da última retomada voltam a
+ * pendente, com as falhas técnicas zeradas (as correções continuam contando). Bloqueio depois dela trava.
+ */
+async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
+  const retomada = await db.eventoDaDemanda.findFirst({
+    where: { demandaId, tipo: 'retomada' },
+    orderBy: { seq: 'desc' },
+    select: { em: true },
+  })
+  if (!retomada) return
+  await db.etapaOperacional.updateMany({
+    where: {
+      estado: 'bloqueada',
+      atualizadaEm: { lt: retomada.em },
+      revisao: { estado: 'aprovada', plano: { demandaId } },
+    },
+    data: { estado: 'pendente', falhasTecnicas: 0, motivo: null, proximaTentativaEm: null },
+  })
+}
+
 export async function sincronizarDemandasV2(
   agora: Date,
 ): Promise<{ demandas: number; passos: number }> {
@@ -413,6 +434,7 @@ export async function sincronizarDemandasV2(
   let passos = 0
   for (const { id } of demandas) {
     try {
+      await destravarEtapasRetomadas(id)
       for (let i = 0; i < PASSOS_POR_CICLO && (await aplicarPasso(id, agora)); i++) passos++
     } catch (erro) {
       log.warn(

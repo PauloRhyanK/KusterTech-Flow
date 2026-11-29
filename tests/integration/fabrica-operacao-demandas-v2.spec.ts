@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { abrirDemanda } from '@/modules/demandas/service'
+import { abrirDemanda, retomarDemanda } from '@/modules/demandas/service'
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import type { FonteGitHub } from '@/modules/github/fonte'
@@ -188,6 +188,33 @@ describe('sincronizarDemandasV2', () => {
     await db.etapaOperacional.updateMany({ data: { estado: 'pendente', motivo: null } })
     await sincronizarDemandasV2(AGORA)
     expect((await demanda(id)).espera).toBeNull()
+  })
+
+  test('"tentar de novo" do dono destrava a etapa bloqueada antes dele e zera as falhas técnicas', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: {
+        estado: 'bloqueada',
+        motivo: 'a correção não mudou nada no PR',
+        falhasTecnicas: 3,
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    expect(await demanda(id)).toMatchObject({ espera: 'travada' })
+    await retomarDemanda(admin, id)
+    await sincronizarDemandasV2(AGORA)
+    expect(await db.etapaOperacional.findFirstOrThrow()).toMatchObject({
+      estado: 'pendente',
+      falhasTecnicas: 0,
+      motivo: null,
+    })
+    expect((await demanda(id)).espera).toBeNull()
+    // bloqueio depois da retomada continua travando
+    await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada', motivo: 'de novo' } })
+    await sincronizarDemandasV2(AGORA)
+    expect(await demanda(id)).toMatchObject({ espera: 'travada' })
   })
 
   test('versão ilegível não é gravada', async () => {
