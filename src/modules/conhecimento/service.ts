@@ -4,6 +4,7 @@
  * aprendizado criada na entrega.
  */
 import { Prisma } from '@prisma/client'
+import { guardarVersao } from './versoes'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
@@ -178,10 +179,32 @@ export async function importarConhecimento(
     }
     const existente = await db.itemDeConhecimento.findFirst({
       where: { chave: it.chave, ...escopo },
-      select: { id: true },
+      select: {
+        id: true,
+        camada: true,
+        titulo: true,
+        resumo: true,
+        origemUrl: true,
+        versao: true,
+        situacao: true,
+        validoAte: true,
+      },
     })
     if (existente) {
-      await db.itemDeConhecimento.update({ where: { id: existente.id }, data: dados })
+      const mudou =
+        existente.camada !== dados.camada ||
+        existente.titulo !== dados.titulo ||
+        existente.resumo !== dados.resumo ||
+        existente.origemUrl !== (dados.origemUrl ?? null) ||
+        existente.versao !== dados.versao ||
+        existente.situacao !== dados.situacao ||
+        (existente.validoAte?.getTime() ?? null) !== (dados.validoAte?.getTime() ?? null)
+      if (!mudou) continue
+      // reimportar não apaga o histórico: a versão anterior fica guardada (K1)
+      await db.$transaction(async (tx) => {
+        await guardarVersao(tx, existente.id, { autorId: sujeito.usuarioId, motivo: 'importação' })
+        await tx.itemDeConhecimento.update({ where: { id: existente.id }, data: dados })
+      })
       atualizados++
     } else {
       await db.itemDeConhecimento.create({ data: { chave: it.chave, ...escopo, ...dados } })
