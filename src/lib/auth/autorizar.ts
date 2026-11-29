@@ -1,4 +1,4 @@
-export type Papel = 'ADMIN' | 'APROVADOR' | 'TESTADOR'
+export type Papel = 'ADMIN' | 'APROVADOR' | 'TESTADOR' | 'LEITOR'
 
 export type Acao =
   | 'usuarios.gerenciar'
@@ -71,6 +71,8 @@ export const PERMISSOES: Record<Papel, readonly Acao[]> = {
     'homologacao.comentar',
     'homologacao.solicitar_correcao',
   ],
+  // só leitura: o QA da Fábrica abre as telas sem poder mudar nada
+  LEITOR: ['clientes.ler', 'projetos.ler', 'infraestrutura.ler', 'desenvolvimento.ler'],
 }
 
 export function autorizar(sujeito: Sujeito, acao: Acao, escopo?: Escopo): boolean {

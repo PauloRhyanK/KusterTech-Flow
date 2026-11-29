@@ -12,7 +12,9 @@ import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { termosDaBusca } from '@/modules/conhecimento/model'
 import { buscarParaDemanda, type ItemParaOPlanejador } from '@/modules/conhecimento/service'
 import { proximaTentativa } from './agenda'
+import { registrarEventoNa } from '@/modules/demandas/service'
 import {
+  resultadoDoTesteSchema,
   respostaDoCriticoSchema,
   respostaDoDonoSchema,
   respostaDoPlanejadorSchema,
@@ -39,6 +41,11 @@ import {
 } from './turnos'
 
 type Tx = Prisma.TransactionClient
+
+/** Turnos da conversa de planejamento; `testar` (o QA no navegador, M5b) corre à parte. */
+const DO_PLANEJAMENTO = ['planejar', 'criticar'] as const
+/** Falhas técnicas do teste no mesmo commit antes de a demanda travar para o dono. */
+export const MAX_FALHAS_DO_TESTE = 3
 
 const TRAVA_DO_PLANEJAMENTO = Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('fabrica-planejamento'))`
 /** Mensagens mandadas ao agente em cada turno (as mais recentes). */
@@ -142,9 +149,16 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
     tx.revisaoDoPlano.count({
       where: { plano: { demandaId }, criadaEm: { gt: desde } },
     }),
-    tx.turnoDePlanejamento.count({ where: { demandaId, encerradoEm: null } }),
+    tx.turnoDePlanejamento.count({
+      where: { demandaId, encerradoEm: null, finalidade: { in: [...DO_PLANEJAMENTO] } },
+    }),
     tx.turnoDePlanejamento.findMany({
-      where: { demandaId, encerradoEm: { not: null }, iniciadoEm: { gt: desde } },
+      where: {
+        demandaId,
+        encerradoEm: { not: null },
+        iniciadoEm: { gt: desde },
+        finalidade: { in: [...DO_PLANEJAMENTO] },
+      },
       orderBy: { iniciadoEm: 'desc' },
       take: 10,
       select: { falhou: true, encerradoEm: true, tentarDepoisDe: true },
@@ -302,13 +316,15 @@ export async function pegarTurno(
   workerId: string,
   agora: Date,
   bloqueado: (perfil: string) => boolean = () => false,
+  testa = false,
+  planeja = true,
 ): Promise<TarefaParaWorker | null> {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
     let cota: Map<string, Date> | null = null
     const semCota = async () => (cota ??= await semCotaAte(tx, agora))
-    for (const { id } of await demandasEmPlanejamento(tx)) {
+    for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
       if (foto === null) continue
       const decisao = proximoTurno(foto, agora)
@@ -360,8 +376,106 @@ export async function pegarTurno(
         modelo: escolha.modelo,
       }
     }
-    return null
+    return testa ? oferecerTeste(tx, workerId, agora) : null
   })
+}
+
+/**
+ * Teste no navegador (M5b): a demanda chegou em "testada", o repositório se publica sozinho e a versão
+ * conferida no ar já é a do merge. Um turno por commit; falha técnica tenta de novo com recuo (até 3).
+ */
+async function oferecerTeste(
+  tx: Tx,
+  workerId: string,
+  agora: Date,
+): Promise<TarefaParaWorker | null> {
+  const candidatas = await tx.demanda.findMany({
+    where: { motor: 'v2', encerrada: null, entregueEm: null, etapaAtual: 'testada', espera: null },
+    orderBy: { atualizadaEm: 'asc' },
+    select: {
+      id: true,
+      partes: {
+        orderBy: { ordem: 'asc' },
+        take: 1,
+        select: {
+          chegaAoAr: true,
+          commitAlvo: true,
+          repositorio: {
+            select: {
+              nomeCompleto: true,
+              configuracaoDePublicacao: { select: { deployAutomatico: true, versaoNoAr: true } },
+            },
+          },
+        },
+      },
+      planoOperacional: {
+        select: {
+          revisoes: {
+            where: { aprovadaEm: { not: null } },
+            orderBy: { numero: 'desc' },
+            take: 1,
+            select: { conteudo: true },
+          },
+        },
+      },
+    },
+  })
+  for (const d of candidatas) {
+    const parte = d.partes[0]
+    const config = parte?.repositorio.configuracaoDePublicacao
+    const rotas = (d.planoOperacional?.revisoes[0]?.conteudo as { qa?: unknown } | null)?.qa
+    if (
+      !parte?.commitAlvo ||
+      !config?.deployAutomatico ||
+      config.versaoNoAr !== parte.commitAlvo ||
+      !Array.isArray(rotas) ||
+      rotas.length === 0
+    ) {
+      continue
+    }
+    const motivo = `commit:${parte.commitAlvo}`
+    const anteriores = await tx.turnoDePlanejamento.findMany({
+      where: { demandaId: d.id, finalidade: 'testar', motivo },
+      orderBy: { iniciadoEm: 'desc' },
+      select: { encerradoEm: true, falhou: true, tentarDepoisDe: true },
+    })
+    if (anteriores.some((t) => t.encerradoEm === null || !t.falhou)) continue // em curso ou já testado
+    if (anteriores.length >= MAX_FALHAS_DO_TESTE) continue // a sincronização trava para o dono
+    const ultimo = anteriores[0]
+    if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
+    const turno = await tx.turnoDePlanejamento.create({
+      data: {
+        demandaId: d.id,
+        finalidade: 'testar',
+        motivo,
+        modelo: 'playwright',
+        workerId,
+        reservaExpiraEm: expiracao(agora),
+        iniciadoEm: agora,
+      },
+      select: { id: true },
+    })
+    return {
+      execucaoId: turno.id,
+      etapaId: turno.id,
+      geracao: 1,
+      tipo: 'executar',
+      finalidade: 'testar',
+      sha: parte.commitAlvo,
+      verificacao: '',
+      correcao: null,
+      etapaChave: 'teste-no-navegador',
+      tipoDaEtapa: 'leitura',
+      instrucoes: '',
+      papel: 'qa',
+      repo: parte.repositorio.nomeCompleto,
+      prUrl: null,
+      expiraEm: expiracao(agora).toISOString(),
+      qa: { rotas: rotas as { rota: string; conferir: string }[] },
+      modelo: null,
+    }
+  }
+  return null
 }
 
 export async function ehTurno(id: string): Promise<boolean> {
@@ -407,6 +521,7 @@ async function falhar(
   const recentes = await tx.turnoDePlanejamento.findMany({
     where: {
       demandaId: turno.demandaId,
+      finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
       id: { not: turno.id },
       encerradoEm: { not: null },
       iniciadoEm: { gt: doDono?.criadaEm ?? new Date(0) },
@@ -574,6 +689,31 @@ async function aplicarDoCritico(
 }
 
 /**
+ * O teste no navegador terminou: vira o evento `teste` da demanda (passou com capturas de computador e
+ * celular conclui "testada"; falhou volta para "desenvolvida" pela regra do Flow). Evento recusado (por
+ * exemplo, sem as duas capturas) conta como falha do turno.
+ */
+async function aplicarDoTeste(
+  tx: Tx,
+  turno: LinhaDoTurno,
+  _modelo: string,
+  saida: unknown,
+  agora: Date,
+): Promise<boolean> {
+  const lida = resultadoDoTesteSchema.safeParse(saida)
+  if (!lida.success) return false
+  const r = await registrarEventoNa(tx, {
+    demandaId: turno.demandaId,
+    idExterno: `v2:${turno.demandaId}:teste:${turno.id}`,
+    evento: { tipo: 'teste', ator: 'fabrica', dados: lida.data },
+    origem: 'fabrica',
+    em: agora,
+    contrato: 2,
+  })
+  return r.resultado === 'aplicado' || r.resultado === 'repetido'
+}
+
+/**
  * Aplica o resultado de um turno uma única vez (mesmo `idExterno` e conteúdo: `repetido`). Saída fora do
  * formato conta como falha do turno; o planejamento tenta de novo e avisa o dono depois de 3 seguidas.
  */
@@ -611,7 +751,12 @@ export async function receberResultadoDoTurno(
       }
       let r = envio.resultado
       if (r.tipo === 'turno') {
-        const aplicar = turno.finalidade === 'planejar' ? aplicarDoPlanejador : aplicarDoCritico
+        const aplicar =
+          turno.finalidade === 'planejar'
+            ? aplicarDoPlanejador
+            : turno.finalidade === 'testar'
+              ? aplicarDoTeste
+              : aplicarDoCritico
         const ok = await aplicar(tx, turno, r.modelo, r.saida, agora)
         if (ok) {
           await tx.turnoDePlanejamento.update({

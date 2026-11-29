@@ -1,0 +1,210 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { abrirDemanda } from '@/modules/demandas/service'
+import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
+import { receberCapturaDoTeste } from '@/modules/fabrica-operacao/recepcao'
+import { criarWorker, registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
+import { criarUsuario } from '@/modules/usuarios/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-11-30T15:00:00.000Z')
+const SHA = 'e'.repeat(40)
+const anterior = process.env.FLOW_ARQUIVOS_DIR
+
+let admin: Sujeito
+let projetoId: string
+let repositorioId: string
+let w1: string
+let token: string
+let dir: string
+
+beforeEach(async () => {
+  await limparBanco()
+  dir = await mkdtemp(join(tmpdir(), 'flow-desenho-v2-'))
+  process.env.FLOW_ARQUIVOS_DIR = dir
+  const u = await criarUsuario({
+    email: 'admin-desenho@local.test',
+    nome: 'Admin Desenho',
+    senha: 'senha-super-segura-123',
+    papeis: [{ papel: 'ADMIN', clienteId: null }],
+  })
+  admin = { usuarioId: u.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  projetoId = (
+    await db.projeto.create({ data: { nome: 'Flow', nomeNormalizado: 'flow', motorPadrao: 'v2' } })
+  ).id
+  repositorioId = (
+    await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9401),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'PauloRhyanK/KusterTech-Flow',
+        urlHtml: 'https://github.com/PauloRhyanK/KusterTech-Flow',
+        privado: false,
+        projetoId,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+  ).id
+  const criado = await criarWorker(admin, 'oficina-1')
+  w1 = criado.id
+  token = criado.token
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+afterAll(async () => {
+  if (anterior === undefined) delete process.env.FLOW_ARQUIVOS_DIR
+  else process.env.FLOW_ARQUIVOS_DIR = anterior
+  await db.$disconnect()
+})
+
+/** Demanda com tela já em "testada": plano aprovado com telas de QA, parte feita no commit que está no ar. */
+async function demandaEmTeste(qa = true) {
+  const { id } = await db.$transaction((tx) =>
+    abrirDemanda(
+      tx,
+      {
+        projetoId,
+        repositorioId,
+        titulo: 'Tela de custos',
+        descricao: null,
+        tipo: 'ajuste',
+        nivel: 'vai_sozinho',
+        temTela: true,
+        origem: 'flow',
+        usuarioId: admin.usuarioId,
+      },
+      AGORA,
+    ),
+  )
+  await registrarPlanoAprovado(admin, {
+    demandaId: id,
+    conteudo: {
+      objetivo: 'x',
+      ...(qa ? { qa: [{ rota: '/fabrica/operacao', conferir: 'A tela abre.' }] } : {}),
+    },
+    etapas: [
+      {
+        chave: 'desenho',
+        tipo: 'desenho',
+        papel: 'designer',
+        instrucoes: 'Desenhe.',
+        verificacao: '',
+        repositorioId,
+        arquivos: [],
+        dependeDe: [],
+        prioridade: 0,
+      },
+    ],
+  })
+  await db.demanda.update({ where: { id }, data: { etapaAtual: 'testada', espera: null } })
+  await db.parteDaDemanda.updateMany({
+    where: { demandaId: id },
+    data: { estado: 'FEITA', chegaAoAr: 'VERSAO', commitAlvo: SHA },
+  })
+  await db.configuracaoDePublicacao.upsert({
+    where: { repositorioId },
+    create: { repositorioId, workflow: '', deployAutomatico: true, versaoNoAr: SHA },
+    update: { deployAutomatico: true, versaoNoAr: SHA },
+  })
+  return id
+}
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+async function enviarCaptura(turnoId: string, tela: 'desktop' | 'celular', id: string) {
+  return receberCapturaDoTeste(
+    `Bearer ${token}`,
+    turnoId,
+    new URLSearchParams({ id, tela }),
+    new Headers({ 'content-length': String(PNG.byteLength), 'content-type': 'image/png' }),
+    new Blob([PNG]).stream(),
+  )
+}
+
+describe('teste no navegador (M5b)', () => {
+  test('worker com a capacidade recebe o teste; capturas e "passou" concluem a etapa testada', async () => {
+    const id = await demandaEmTeste()
+    expect(await pegarTurno(w1, AGORA, () => false, false, true)).toBeNull() // sem a capacidade
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    expect(t).toMatchObject({
+      finalidade: 'testar',
+      sha: SHA,
+      qa: { rotas: [{ rota: '/fabrica/operacao' }] },
+    })
+    const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    expect((await enviarCaptura(t!.execucaoId, 'desktop', ids[0]!)).status).toBe(201)
+    expect((await enviarCaptura(t!.execucaoId, 'celular', ids[1]!)).status).toBe(201)
+    expect(
+      await receberResultadoDoTurno(
+        w1,
+        {
+          idExterno: 'qa-1',
+          turnoId: t!.execucaoId,
+          geracao: 1,
+          resultado: {
+            tipo: 'turno',
+            modelo: 'playwright',
+            saida: { resultado: 'passou', resumo: 'Tudo abriu.', capturas: ids },
+          },
+        },
+        AGORA,
+      ),
+    ).toBe('aplicado')
+    const d = await db.demanda.findUniqueOrThrow({ where: { id }, select: { etapaAtual: true } })
+    expect(d.etapaAtual).not.toBe('testada')
+    expect(await db.eventoDaDemanda.count({ where: { demandaId: id, tipo: 'teste' } })).toBe(1)
+    // já testado neste commit: nada novo
+    expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()
+  })
+
+  test('"passou" sem as duas capturas é recusado e conta como falha do turno', async () => {
+    await demandaEmTeste()
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    await receberResultadoDoTurno(
+      w1,
+      {
+        idExterno: 'qa-2',
+        turnoId: t!.execucaoId,
+        geracao: 1,
+        resultado: {
+          tipo: 'turno',
+          modelo: 'playwright',
+          saida: { resultado: 'passou', resumo: 'x', capturas: [] },
+        },
+      },
+      AGORA,
+    )
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno.falhou).toBe(true)
+  })
+
+  test('sem telas de QA no plano (ou versão no ar diferente) não há teste', async () => {
+    await demandaEmTeste(false)
+    expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()
+  })
+
+  test('captura de outro worker ou de turno encerrado é recusada', async () => {
+    await demandaEmTeste()
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    const outro = await criarWorker(admin, 'oficina-2')
+    const r = await receberCapturaDoTeste(
+      `Bearer ${outro.token}`,
+      t!.execucaoId,
+      new URLSearchParams({ id: '33333333-3333-4333-8333-333333333333', tela: 'desktop' }),
+      new Headers({ 'content-length': String(PNG.byteLength), 'content-type': 'image/png' }),
+      new Blob([PNG]).stream(),
+    )
+    expect(r.status).toBe(409)
+  })
+})

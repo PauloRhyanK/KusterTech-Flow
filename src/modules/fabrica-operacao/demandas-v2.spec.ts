@@ -370,7 +370,13 @@ describe('desenho (M4f)', () => {
     ).toMatchObject({ evento: { tipo: 'travada' } })
   })
 
-  test('teste no navegador continua travando (QA ainda não entrou)', () => {
+  test('teste no navegador: espera o QA quando dá; trava sem como testar ou depois de 3 falhas', () => {
     expect(proximoPasso(foto({ marco: 'testada' }))).toMatchObject({ evento: { tipo: 'travada' } })
+    expect(
+      proximoPasso(foto({ marco: 'testada', teste: { possivel: true, esgotado: false } })),
+    ).toBeNull()
+    expect(
+      proximoPasso(foto({ marco: 'testada', teste: { possivel: true, esgotado: true } })),
+    ).toMatchObject({ evento: { tipo: 'travada' } })
   })
 })

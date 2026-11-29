@@ -6,13 +6,15 @@
 //   conhecimento-listar <projeto|todos> --email <admin>     id, camada, situação, versão e título
 //   conhecimento-confirmar <id> --email <admin>             proposta vira conhecimento confirmado
 //   conhecimento-desatualizar <id> --email <admin>
+//   qa-usuario-criar <email-do-qa> --email <admin>        usuário só de leitura do teste no navegador;
+//                                                         mostra a senha uma única vez (arquivo 0600 do worker)
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 
 const USO =
   'Uso: fabrica-operacao worker-criar <nome> | worker-revogar <nome> | plano <arquivo.json> | ' +
   'conhecimento-importar <arquivo.json> | conhecimento-listar <projeto|todos> | ' +
-  'conhecimento-confirmar <id> | conhecimento-desatualizar <id> --email <admin>'
+  'conhecimento-confirmar <id> | conhecimento-desatualizar <id> | qa-usuario-criar <email> --email <admin>'
 
 async function principal(): Promise<void> {
   if (!process.env.DATABASE_URL && typeof process.loadEnvFile === 'function') {
@@ -65,6 +67,21 @@ async function principal(): Promise<void> {
       const dados = JSON.parse(readFileSync(argumento, 'utf8'))
       const { revisaoId } = await servico.registrarPlanoAprovado(sujeito, dados)
       console.error(`Plano registrado: revisão ${revisaoId}.`)
+    } else if (comando === 'qa-usuario-criar') {
+      const { randomBytes } = await import('node:crypto')
+      const { criarUsuario } = await import('@/modules/usuarios/service')
+      const senha = randomBytes(24).toString('base64url')
+      await criarUsuario({
+        email: argumento,
+        nome: 'QA da Fábrica',
+        senha,
+        papeis: [{ papel: 'LEITOR', clienteId: null }],
+      })
+      // só a senha vai para a saída padrão, para redirecionar direto para o arquivo do worker
+      process.stdout.write(`${senha}\n`)
+      console.error(
+        `Usuário de QA "${argumento}" criado (só leitura). A senha não será mostrada de novo.`,
+      )
     } else if (comando === 'conhecimento-importar') {
       const conhecimento = await import('@/modules/conhecimento/service')
       const itens = JSON.parse(readFileSync(argumento, 'utf8'))
