@@ -176,6 +176,10 @@ describe('aprovavelPelaPolitica', () => {
       "grep -q 'x' /etc/passwd",
       "grep -q 'x' ../fora.md",
       'pnpm test &&',
+      "grep -q '-r' src",
+      "grep -q '' -",
+      "grep -q 'x' -f.env",
+      "grep -q 'a\nb' x.md",
     ]) {
       const etapas = [{ ...base.etapas[0]!, verificacao }]
       expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(false)
