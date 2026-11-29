@@ -156,6 +156,35 @@ Resumo; siga o [README do worker](../../fabrica/worker/README.md).
 - **Desligar:** `systemctl --user disable --now fabrica-worker`. Uma execução em andamento é cancelada.
 - **Desfazer:** desligue, revogue o token no Flow (`worker-revogar oficina-1`), apague `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~devops/fabrica-2`, e tire `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
 
+## Problemas comuns da Fábrica 2.0
+
+Esta seção trata só da Fábrica 2.0 (worker). Os problemas da Fábrica antiga (Warren, despachante) estão em [`fabrica/README.md`](../../fabrica/README.md).
+
+**Como destravar uma etapa.** O `.fabrica/config.json` é arquivo protegido (`.fabrica/**` em [`gates-da-etapa.ts`](../../src/modules/fabrica-operacao/gates-da-etapa.ts)). Um agente não muda esse arquivo; uma pessoa o corrige num PR na `main`. O gate lê a config do head da branch `fabrica/<8 primeiros caracteres do id da etapa>`. O worker reaproveita essa branch sem trazer a `main`. Por isso, a pessoa leva a correção à branch com um commit novo, por exemplo mergeando a `main` nela. Só então use "Tentar de novo" (ver [Ver o estado](#ver-o-estado)). Atenção: sem commit novo (mesmo SHA), as falhas de gate daquele SHA continuam contando. Com qualquer código de verificação diferente de zero, a evidência antiga é reaproveitada, e a etapa pode ficar parada em `aguardando_gates`.
+
+### Problemas da verificação
+
+1. **Código 127**
+   - Sintoma: `verificação falhou (código 127)`, mensagem de `gates-da-etapa.ts`; a etapa volta para correção e, no limite de correções, trava com `escalar: ...`.
+   - Causa: `pnpm` fora do PATH. O contêiner recebe o commit sem `node_modules` e roda sem root.
+   - O que fazer: ponha em `verificacao.preparo` o preparo do exemplo de [`fabrica/README.md`](../../fabrica/README.md) (`corepack enable` em `$HOME/bin`, `export` do PATH, `pnpm install --frozen-lockfile`, `pnpm db:generate`) e destrave como acima. A "decisão da raia", citada nesse README, é comportamento da Fábrica antiga e não vale na 2.0.
+2. **Sem preparo**
+   - Sintoma: código 127, ou a etapa só passa com um comando que instala antes.
+   - Causa: o preparo é opcional. Sem ele, o comando teria de ser `corepack pnpm install --frozen-lockfile && corepack pnpm test`.
+   - O que fazer: não use esse comando, pois ele não passa na política e leva o plano ao dono. Ponha o preparo completo.
+3. **Preparo que falha**
+   - Sintoma: aparece só como `verificação falhou (código N)`, porque o worker devolve ao Flow só o código.
+   - Causa: o código do preparo vira o resultado e o comando da etapa não roda (ligue os passos com `&&`, pois com `;` ou várias linhas uma falha no meio pode passar).
+   - O que fazer: para separar de um teste que falha, rode o preparo sozinho na mesma imagem, sem root, e corrija o passo que falha.
+4. **Sem `verificacao`**
+   - Sintoma: o gate devolve `erro_de_configuracao` ("o repositório não tem `verificacao` em .fabrica/config.json").
+   - Causa: falta a chave `verificacao` na config.
+   - O que fazer: uma pessoa acrescenta a chave, sabendo que na terceira falha de gate do mesmo SHA a etapa trava.
+5. **Banco de teste**
+   - Sintoma: (a) teste que falha, com código diferente de zero, e a etapa vai para correção; ou (b) falha do próprio verificador, com mensagem que começa com `verificador:`, e a etapa trava na terceira falha.
+   - Causa: (a) inclui um Postgres que ainda não aceita conexão ou que cai depois de subir, porque o serviço sobe com `docker run -d` e o verificador não espera ele ficar pronto. Inclui também o `docker run` principal recusado: o código dele (ex.: 125) volta como resultado. (b) Exemplos: config de contêiner inválida (chave desconhecida, ou `TOKEN`, `SECRET` ou `PASSWORD` em `verificacao.env`), export inválido do commit, `git` ou `docker` que não executa, imagem que não baixa, serviço que o Docker recusa subir.
+   - O que fazer: confira o Postgres em `servicos`, com nome `postgres`, e `DATABASE_URL` e `DATABASE_URL_TEST` em `verificacao.env`, apontando para `postgres:5432/flow_teste`. No caso (b), leia o texto depois de `verificador:` e corrija a causa: a config num PR, como em "Como destravar uma etapa", ou o Docker e a imagem na oficina.
+
 ## Limpeza diária
 
 O script está em [`scripts/infra/limpar-oficina.sh`](../../scripts/infra/limpar-oficina.sh) e usa a regra de workspaces de [`scripts/infra/workspaces_fabrica.py`](../../scripts/infra/workspaces_fabrica.py). Na máquina, os dois ficam em `/opt/oficina/` e rodam como root pelo `oficina-limpeza.timer` às 04:00.
