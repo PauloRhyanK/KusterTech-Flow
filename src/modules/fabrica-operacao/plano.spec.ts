@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  lerEtapasDoPlano,
   conteudoDoPlanoSchema,
   etapasDaAprovacao,
   hashDoPlano,
@@ -292,5 +293,30 @@ describe('conteudoDoPlanoSchema', () => {
         estimativa: { ...conteudo.estimativa, cota: 'x' },
       }).success,
     ).toBe(false)
+  })
+})
+
+describe('lerEtapasDoPlano', () => {
+  const boa = {
+    chave: 'a',
+    tipo: 'implementacao',
+    papel: 'engenheiro',
+    instrucoes: 'x',
+    verificacao: 'pnpm test',
+    repositorioId: 'r',
+    arquivos: ['a.md'],
+    dependeDe: [],
+    prioridade: 0,
+  }
+  test('formato certo: as etapas', () => {
+    expect(lerEtapasDoPlano([boa])).toMatchObject({ ok: true, etapas: [{ chave: 'a' }] })
+  })
+  test('formato errado: diz a etapa, o campo e o limite, para o planejador corrigir', () => {
+    const r = lerEtapasDoPlano([boa, { ...boa, chave: 'b', verificacao: 'x'.repeat(1001) }])
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.problemas.join()).toMatch(/Etapa 2 \(b\).*verificacao.*1000/)
+  })
+  test('verificação de até 1000 caracteres passa', () => {
+    expect(lerEtapasDoPlano([{ ...boa, verificacao: 'x'.repeat(1000) }]).ok).toBe(true)
   })
 })
