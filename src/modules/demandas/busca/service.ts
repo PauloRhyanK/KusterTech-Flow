@@ -112,7 +112,8 @@ export async function pedirBusca(
   agora: Date,
   env: Record<string, string | undefined> = process.env,
 ): Promise<{ id: string; reaproveitada: boolean }> {
-  exigirPermissao(sujeito, 'desenvolvimento.ler')
+  // pede uma busca à IA (gasta a cota diária): só quem gerencia projetos, não o leitor (QA)
+  exigirPermissao(sujeito, 'projetos.gerenciar')
   const pergunta = entrada.pergunta.trim()
   if (pergunta.length < 3 || pergunta.length > 500) {
     throw new ErroDeDominio('Descreva o que procura em 3 a 500 caracteres.')

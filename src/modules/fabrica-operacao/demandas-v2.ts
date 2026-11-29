@@ -60,6 +60,9 @@ export interface FotoDaDemandaV2 {
   desenhoAprovado?: number | null
   /** O último ajuste pedido pelo dono: a versão a que se refere e o texto. */
   ultimoAjuste?: { versao: number; texto: string } | null
+  /** Teste no navegador (M5b): dá para fazer aqui (repositório que se publica sozinho e plano com telas)
+   *  e se já falhou tecnicamente o limite de vezes neste commit. */
+  teste?: { possivel: boolean; esgotado: boolean }
 }
 
 export type DecisaoDoDesenho = { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string }
@@ -113,8 +116,11 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   if (f.marco === 'desenho' && !f.desenho) {
     return 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
   }
-  if (f.marco === 'testada') {
-    return 'O motor novo ainda não faz o teste no navegador; esta demanda precisa do dono.'
+  if (f.marco === 'testada' && !f.teste?.possivel) {
+    return 'O teste no navegador só roda em repositório que se publica sozinho e com as telas no plano; esta demanda precisa do dono.'
+  }
+  if (f.marco === 'testada' && f.teste?.esgotado) {
+    return 'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.'
   }
   if (
     f.semResponsavel === true &&

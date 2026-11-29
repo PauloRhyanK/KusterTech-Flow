@@ -22,6 +22,7 @@ import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
 import planejamento  # noqa: E402
+import qa  # noqa: E402
 import toolkit as toolkit_  # noqa: E402
 import github as github_  # noqa: E402
 import workspace as workspace_  # noqa: E402
@@ -103,7 +104,9 @@ class Worker:
     def ciclo(self) -> str:
         try:
             self._reenviar_caixa()
-            tarefa = self.flow.pedir_tarefa(self.toolkit.valor() if self.toolkit else None)
+            tarefa = self.flow.pedir_tarefa(
+                self.toolkit.valor() if self.toolkit else None, teste=qa.capacidade(self.config)
+            )
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
         if tarefa is None:
@@ -159,10 +162,13 @@ class Worker:
                 return {"tipo": "pr_aberto", "prUrl": self._abrir_pr(tarefa, branch, base)}
             return {"tipo": "falha_tecnica", "motivo": "reconciliação: nada entregue pela execução anterior"}
 
+        finalidade = tarefa.get("finalidade", "executar")
+        if finalidade == "testar":
+            # teste no navegador: o worker abre o site no ar; não mexe no repositório nem roda o agente
+            return qa.testar(tarefa, self.config, self.flow)
         base = self.github.branch_padrao(repo)
         url = self.config.url_do_repo.format(repo=repo)
         cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
-        finalidade = tarefa.get("finalidade", "executar")
         papel_padrao = (
             planejamento.PAPEL.get(finalidade) or ("revisor" if finalidade == "revisar" else tarefa["papel"])
         )

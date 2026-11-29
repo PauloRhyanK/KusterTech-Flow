@@ -40,6 +40,9 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - Se a demanda tem tela (`demanda.temTela`), a primeira etapa é o desenho: `tipo` `desenho`, `papel`
   `designer`, `arquivos` vazio, `verificacao` vazia e `instrucoes` dizendo o que a tela mostra e para quem.
   Toda etapa de código depende dela (direto ou por outra etapa): o dono aprova o desenho antes do código.
+- Com tela, `conteudo.qa` lista as telas que o teste no navegador abre depois do merge: `[{"rota":
+"/caminho/da/tela", "conferir": "o que precisa aparecer"}]` (até 10, só rotas do próprio site, que um
+  usuário só de leitura consegue abrir).
 - Para refazer uma etapa que já existia, use uma chave nova.
 
 ## Resposta

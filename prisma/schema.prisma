@@ -10,6 +10,8 @@ enum Papel {
   ADMIN
   APROVADOR
   TESTADOR
+  /// Só leitura das telas internas (o QA da Fábrica no navegador entra com ele).
+  LEITOR
 }
 
 enum Tema {

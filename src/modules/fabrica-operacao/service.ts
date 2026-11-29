@@ -52,7 +52,7 @@ export interface TarefaParaWorker {
   /** `reconciliar`: a reserva anterior venceu; confira sessão, commits e PR antes de repetir qualquer efeito. */
   tipo: 'executar' | 'reconciliar'
   /** `executar` a etapa, ou um gate do PR no `sha`: `verificar` (contêiner) e `revisar` (revisão cega). */
-  finalidade: Finalidade | 'planejar' | 'criticar'
+  finalidade: Finalidade | 'planejar' | 'criticar' | 'testar'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -68,6 +68,8 @@ export interface TarefaParaWorker {
   planejamento?: PacoteDoTurno
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
   modelo?: string | null
+  /** Só no teste no navegador (M5b): as telas que o worker abre. */
+  qa?: { rotas: { rota: string; conferir: string }[] }
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */

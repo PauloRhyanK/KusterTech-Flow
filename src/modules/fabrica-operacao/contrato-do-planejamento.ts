@@ -74,6 +74,13 @@ export const respostaDoCriticoSchema = z.object({
   resumo: z.union([cortado(600), z.literal('')]).default(''),
 })
 
+/** O que o worker devolve do teste no navegador (M5b): o mesmo contrato do evento `teste` da demanda. */
+export const resultadoDoTesteSchema = z.object({
+  resultado: z.enum(['passou', 'falhou']),
+  resumo: cortado(2000),
+  capturas: z.array(z.uuid()).max(20),
+})
+
 export type Pergunta = z.infer<typeof perguntaSchema>
 export type RespostaDoPlanejador = z.infer<typeof respostaDoPlanejadorSchema>
 export type RespostaDoCritico = z.infer<typeof respostaDoCriticoSchema>

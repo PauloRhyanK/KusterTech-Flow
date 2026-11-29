@@ -3,7 +3,9 @@
  * Sem sessão de usuário: o token é a autorização.
  */
 import { z } from 'zod'
+import { db } from '@/lib/db'
 import { log } from '@/lib/log'
+import { guardarArquivo } from '@/modules/demandas/service'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
@@ -141,17 +143,27 @@ export async function pedirTarefa(
   try {
     const worker = await autenticarWorker(authorization)
     if (worker === null) return { status: 401, corpo: NAO_AUTORIZADO }
-    const planeja = (capacidades ?? '')
-      .split(',')
-      .map((c) => c.trim())
-      .includes('planejamento')
+    const declaradas = (capacidades ?? '').split(',').map((c) => c.trim())
+    const planeja = declaradas.includes('planejamento')
+    // `teste` ou `teste=dono/repo;dono/outro`: o worker tem o Playwright, o usuário só de leitura e o
+    // endereço desses repositórios (M5b); sem a lista, vale para todos
+    const teste = declaradas.find((c) => c === 'teste' || c.startsWith('teste='))
+    const testa = teste !== undefined
+    const reposDoTeste = teste?.startsWith('teste=')
+      ? teste
+          .slice('teste='.length)
+          .split(';')
+          .map((r) => r.trim())
+          .filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r))
+      : null
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     const tarefa: TarefaParaWorker | null =
-      (planeja ? await pegarTurno(worker.id, agora, bloqueado) : null) ??
-      (await pegarTarefa(worker.id, agora, bloqueado))
+      (planeja || testa
+        ? await pegarTurno(worker.id, agora, bloqueado, testa, planeja, reposDoTeste)
+        : null) ?? (await pegarTarefa(worker.id, agora, bloqueado))
     return { status: 200, corpo: { tarefa } }
   } catch (erro) {
     return falhaInterna(erro, 'tarefa')
@@ -217,5 +229,59 @@ export async function receberResultadoDoWorker(
       : { status: 200, corpo: { resultado: r } }
   } catch (erro) {
     return falhaInterna(erro, 'resultado')
+  }
+}
+
+/**
+ * Uma captura do teste no navegador (M5b): PNG de computador ou celular, do turno de teste aberto deste
+ * worker. Vira arquivo CAPTURA da demanda (o id vem do worker: reenviar não duplica).
+ */
+export async function receberCapturaDoTeste(
+  authorization: string | null,
+  turnoId: string,
+  query: URLSearchParams,
+  headers: Headers,
+  corpo: ReadableStream<Uint8Array> | null,
+): Promise<Saida<200 | 201 | 401 | 404 | 409 | 411 | 413 | 415 | 422 | 500>> {
+  try {
+    const worker = await autenticarWorker(authorization)
+    if (worker === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    if (!UUID.test(turnoId)) return { status: 404, corpo: { erro: 'Turno não encontrado.' } }
+    const id = query.get('id') ?? ''
+    const tela = query.get('tela')
+    if (!UUID.test(id) || (tela !== 'desktop' && tela !== 'celular')) {
+      return { status: 422, corpo: { erro: 'Parâmetros inválidos.' } }
+    }
+    const comprimento = headers.get('content-length')
+    if (comprimento === null || !/^\d{1,9}$/.test(comprimento)) {
+      return { status: 411, corpo: { erro: 'Informe o Content-Length.' } }
+    }
+    if (corpo === null) return { status: 422, corpo: { erro: 'Corpo inválido.' } }
+    const turno = await db.turnoDePlanejamento.findUnique({
+      where: { id: turnoId },
+      select: { demandaId: true, workerId: true, encerradoEm: true, finalidade: true },
+    })
+    if (
+      !turno ||
+      turno.workerId !== worker.id ||
+      turno.encerradoEm !== null ||
+      turno.finalidade !== 'testar'
+    ) {
+      return { status: 409, corpo: { resultado: 'obsoleto' } }
+    }
+    const r = await guardarArquivo({
+      demandaId: turno.demandaId,
+      arquivoId: id,
+      tipo: 'captura',
+      nome: `${tela}.png`,
+      conteudo: (headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase(),
+      tamanhoDeclarado: Number(comprimento),
+      corpo,
+      tela,
+      enviadoPor: 'fabrica',
+    })
+    return { status: r.status, corpo: r.corpo }
+  } catch (erro) {
+    return falhaInterna(erro, 'captura')
   }
 }

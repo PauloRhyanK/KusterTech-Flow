@@ -89,6 +89,27 @@ instaladas. O worker confere ao iniciar e de hora em hora e manda o resultado em
 Ferramenta opcional (Archify, Floorplan, Playwright) só é registrada: nenhuma tarefa depende dela até ser
 instalada e testada. Mudança no manifesto passa por PR e pelos testes do worker.
 
+## Teste no navegador (M5b)
+
+O worker abre as telas do plano no site no ar, depois do merge e da versão conferida, com o Playwright na
+imagem oficial (sem root, só a pasta de saída gravável; declara `teste=` só com os repositórios de
+`FABRICA_QA_SITES`) (`mcr.microsoft.com/playwright:v1.64.1-noble`, sem instalar nada no sistema). Só declara a
+capacidade `teste` com tudo configurado:
+
+```bash
+mkdir -p ~/fabrica-2/qa && cd ~/fabrica-2/qa && npm init -y >/dev/null
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install playwright@1.64.1
+docker pull mcr.microsoft.com/playwright:v1.64.1-noble
+# usuário só de leitura (papel LEITOR); a senha vai direto para o arquivo, nunca para a tela
+cd ~/flow && docker compose -f docker-compose.yml -f docker-compose.oficina.yml run --rm --no-deps -T \
+  web node scripts/fabrica-operacao.mjs qa-usuario-criar <email-do-qa> --email <admin> > /tmp/senha-qa
+(echo '<email-do-qa>'; cat /tmp/senha-qa) > ~/.fabrica-qa && chmod 600 ~/.fabrica-qa && rm /tmp/senha-qa
+cat >> ~/fabrica-2/worker.env <<'ENV'
+FABRICA_QA_SITES={"PauloRhyanK/KusterTech-Flow":"http://127.0.0.1:13000"}
+FABRICA_QA_CREDENCIAIS_ARQUIVO=/home/devops/.fabrica-qa
+ENV
+```
+
 ## Exercícios do critério de saída do M2
 
 Num repositório de teste (nunca no Flow nem em cliente), com uma demanda `v2` e um plano registrado por

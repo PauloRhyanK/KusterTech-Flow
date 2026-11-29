@@ -33,6 +33,18 @@ export interface PlanoProposto {
 
 const textos = (max: number) => z.array(z.string().trim().min(1).max(500)).max(max)
 
+/** Rota do próprio site (`/fabrica/operacao`): nada de outro host, `..` ou `//`. */
+export const ROTA_DE_QA = /^\/(?!\/)[A-Za-z0-9\-._~/[\]?=&%]*$/
+
+export const rotaDeQaSchema = z.object({
+  rota: z
+    .string()
+    .max(200)
+    .regex(ROTA_DE_QA)
+    .refine((r) => !r.split(/[/?]/).includes('..'), 'rota com ..'),
+  conferir: z.string().trim().min(1).max(300),
+})
+
 export const conteudoDoPlanoSchema = z.object({
   objetivo: z.string().trim().min(1).max(500),
   entregas: textos(20).min(1),
@@ -65,6 +77,8 @@ export const conteudoDoPlanoSchema = z.object({
       z.object({ pergunta: z.string().min(1).max(500), resposta: z.string().min(1).max(2000) }),
     )
     .max(30),
+  /** Telas que o teste no navegador abre (M5b): obrigatório quando a demanda tem tela. */
+  qa: z.array(rotaDeQaSchema).max(10).optional(),
 })
 
 export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>
@@ -160,6 +174,12 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
   const ciclo = acharCiclo(p.etapas)
   if (ciclo !== null) problemas.push(`O plano tem um ciclo de dependências: ${ciclo}.`)
   if (ctx.temTela && ciclo === null) problemas.push(...desenhoAntesDoCodigo(p.etapas))
+  if (ctx.temTela && ctx.origem === 'planejador') {
+    const qa = (p.conteudo as { qa?: unknown } | null)?.qa
+    if (!Array.isArray(qa) || qa.length === 0) {
+      problemas.push('A demanda tem tela: o plano precisa das telas do teste no navegador (`qa`).')
+    }
+  }
   return problemas
 }
 

@@ -117,6 +117,7 @@ describe('validarPlano', () => {
     expect(validarPlano(plano(), comTela).join()).toMatch(/etapa de desenho/)
     const desenho = etapa('desenho', { tipo: 'desenho', arquivos: [], verificacao: '' })
     const ok = plano({
+      conteudo: { ...conteudo, qa: [{ rota: '/custos', conferir: 'A página abre.' }] },
       etapas: [
         desenho,
         etapa('dados', { dependeDe: ['desenho'] }),
@@ -126,6 +127,22 @@ describe('validarPlano', () => {
     expect(validarPlano(ok, comTela)).toEqual([])
     const solto = plano({ etapas: [desenho, etapa('dados')] })
     expect(validarPlano(solto, comTela).join()).toMatch(/não depende do desenho/)
+  })
+
+  test('com tela, o planejador lista as telas do teste no navegador; rota só do próprio site', () => {
+    const desenho = etapa('desenho', { tipo: 'desenho', arquivos: [], verificacao: '' })
+    const etapas = [desenho, etapa('dados', { dependeDe: ['desenho'] })]
+    const comTela = { ...ctx, temTela: true }
+    expect(validarPlano(plano({ etapas }), comTela).join()).toMatch(/teste no navegador/)
+    const comQa = {
+      ...conteudo,
+      qa: [{ rota: '/fabrica/operacao?aba=1', conferir: 'A tabela aparece.' }],
+    }
+    expect(validarPlano(plano({ etapas, conteudo: comQa }), comTela)).toEqual([])
+    for (const rota of ['https://outro.site/x', '//outro.site', '/a/../b', 'sem-barra']) {
+      const ruim = { ...conteudo, qa: [{ rota, conferir: 'x' }] }
+      expect(validarPlano(plano({ etapas, conteudo: ruim }), comTela).join()).toMatch(/qa/)
+    }
   })
 
   test('só uma etapa de desenho', () => {

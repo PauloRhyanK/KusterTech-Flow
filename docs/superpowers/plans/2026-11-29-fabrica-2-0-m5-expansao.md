@@ -65,3 +65,16 @@
 ## Ordem
 
 M5a → M5b (o dono testa demandas com tela) → M5d (desenho antes) → M5c → M5e (medição). Cada PR com revisão independente e verificação local completa.
+
+## Revisões independentes (30/11)
+
+| Parte | Achado | Decisão |
+|---|---|---|
+| M5a | Revisão esperando a cota segurava as outras tarefas vencidas | corrigido: pula para a próxima vencida |
+| M5a | Worker só aceitava nomes de modelo da própria config | corrigido: aceita os nomes curtos que o Flow manda |
+| M5b | Retomar a demanda não refazia o teste; 3 falhas técnicas valiam para sempre | corrigido: as tentativas contam desde a última retomada ou destrava |
+| M5b | Erro de configuração gastava as 3 tentativas em segundos; worker testava repositório que não conhece | corrigido: espera 15 min; o worker declara os repositórios que testa |
+| M5b | O papel LEITOR podia pedir busca à IA (gasta cota) | corrigido: a busca exige `projetos.gerenciar` |
+| M5b | Docker permissivo para site novo (root, `--ipc host`, pasta inteira gravável) | corrigido: sem root, `--shm-size`, só a saída gravável; rede do host mantida porque o site responde só em 127.0.0.1 |
+| M5b | Erro de recurso no console e "Sem permissão" reprovavam o produto | corrigido: recurso ignorado; tela fora do alcance do leitor é erro de configuração |
+

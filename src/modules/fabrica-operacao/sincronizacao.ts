@@ -13,6 +13,7 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
+import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
 import type { EstadoDaEtapa } from './etapas'
@@ -213,6 +214,24 @@ async function fotografar(demandaId: string): Promise<{
         : null,
       versaoDoDesenho: d.versaoDoDesenho,
       desenhoAprovado: d.desenhoAprovado,
+      teste: {
+        possivel:
+          parte.chegaAoAr === 'VERSAO' &&
+          parte.repositorio.configuracaoDePublicacao?.deployAutomatico === true &&
+          Array.isArray(conteudo.qa) &&
+          conteudo.qa.length > 0,
+        esgotado:
+          parte.commitAlvo !== null &&
+          (await db.turnoDePlanejamento.count({
+            where: {
+              demandaId,
+              finalidade: 'testar',
+              motivo: `commit:${parte.commitAlvo}`,
+              falhou: true,
+              iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
+            },
+          })) >= MAX_FALHAS_DO_TESTE,
+      },
       ultimoAjuste:
         typeof dadosDoAjuste?.versao === 'number' && typeof dadosDoAjuste.texto === 'string'
           ? { versao: dadosDoAjuste.versao, texto: dadosDoAjuste.texto }

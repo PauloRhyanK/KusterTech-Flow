@@ -29,6 +29,11 @@ class Config:
     # isolamento (M2c): o agente roda como este usuário, via sudo, numa pasta fora da home do worker
     usuario_do_agente: str | None = None
     pasta_do_agente: pathlib.Path | None = None
+    # teste no navegador (M5b): repositório → endereço do site, credenciais 0600, pasta com o Playwright
+    qa_sites: dict | None = None
+    qa_credenciais: str | None = None
+    qa_dir: str = str(pathlib.Path("~/fabrica-2/qa").expanduser())
+    qa_imagem: str = "mcr.microsoft.com/playwright:v1.64.1-noble"
 
     def modelo(self, papel: str) -> str:
         return self.modelos.get(papel) or self.modelos["_"]
@@ -52,4 +57,7 @@ def do_ambiente(env=os.environ) -> Config:
         prazo_s=int(env.get("FABRICA_PRAZO_S", "3600")),
         usuario_do_agente=env.get("FABRICA_USUARIO_DO_AGENTE") or None,
         pasta_do_agente=pathlib.Path(env["FABRICA_PASTA_DO_AGENTE"]) if env.get("FABRICA_PASTA_DO_AGENTE") else None,
+        qa_sites=json.loads(env["FABRICA_QA_SITES"]) if env.get("FABRICA_QA_SITES") else None,
+        qa_credenciais=env.get("FABRICA_QA_CREDENCIAIS_ARQUIVO") or None,
+        qa_dir=str(pathlib.Path(env.get("FABRICA_QA_DIR", "~/fabrica-2/qa")).expanduser()),
     )

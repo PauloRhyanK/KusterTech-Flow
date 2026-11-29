@@ -81,7 +81,12 @@ export async function obterTelaDoPlanejamento(
     }),
     db.turnoDePlanejamento.findFirst({
       // reserva vencida (worker caiu) não conta como trabalho em curso
-      where: { demandaId, encerradoEm: null, reservaExpiraEm: { gt: new Date() } },
+      where: {
+        demandaId,
+        encerradoEm: null,
+        reservaExpiraEm: { gt: new Date() },
+        finalidade: { in: ['planejar', 'criticar'] },
+      },
       select: { finalidade: true },
     }),
     db.revisaoDoPlano.findFirst({

@@ -63,9 +63,26 @@ class ClienteFlow:
             raise FlowIndisponivel(f"POST {caminho}: resposta inesperada")
         return status, resposta
 
-    def pedir_tarefa(self, toolkit: str | None = None) -> dict | None:
-        """`toolkit`: o que o worker conferiu (`ok` ou perfis com ferramenta faltando); None não manda."""
-        extras = {"X-Fabrica-Capacidades": CAPACIDADES}
+    def enviar_captura(self, turno_id: str, captura_id: str, tela: str, png: bytes) -> None:
+        """Uma captura do teste no navegador (M5b), antes do resultado do turno."""
+        caminho = f"/api/fabrica/operacao/turnos/{turno_id}/capturas?id={captura_id}&tela={tela}"
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "application/json",
+            "Content-Type": "image/png",
+            "Content-Length": str(len(png)),
+        }
+        try:
+            status, _, _ = self._transporte("POST", self.base + caminho, headers, png)
+        except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe
+            raise FlowIndisponivel(f"POST captura: {type(erro).__name__}") from None
+        if status not in (200, 201):
+            raise FlowIndisponivel(f"POST captura: HTTP {status}")
+
+    def pedir_tarefa(self, toolkit: str | None = None, teste: str | None = None) -> dict | None:
+        """`toolkit`: o que o worker conferiu (`ok` ou perfis com ferramenta faltando); None não manda.
+        `teste`: a capacidade do teste no navegador (`teste=dono/repo;...`), se configurado."""
+        extras = {"X-Fabrica-Capacidades": CAPACIDADES + (f",{teste}" if teste else "")}
         if toolkit is not None:
             extras["X-Fabrica-Toolkit"] = toolkit
         _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)
