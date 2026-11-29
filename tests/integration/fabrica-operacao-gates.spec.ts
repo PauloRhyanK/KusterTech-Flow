@@ -157,6 +157,43 @@ describe('avaliarEtapasEmGates', () => {
     expect(await db.eventoOperacional.count({ where: { tipo: 'gate_mergeado' } })).toBe(1)
   })
 
+  test('mudança pendente que redefine a etapa segura o merge até a nova aprovação', async () => {
+    const f = fonte()
+    await evidencias(0, 'aprovado')
+    const aprovada = await db.revisaoDoPlano.findFirstOrThrow()
+    const etapaA = await etapa()
+    const definicao = (instrucoes: string) => ({
+      chave: 'a',
+      tipo: 'implementacao',
+      papel: 'engenheiro',
+      instrucoes,
+      verificacao: 'pnpm test',
+      repositorioId: etapaA.repositorioId,
+      arquivos: ['src/**'],
+      dependeDe: [],
+      prioridade: 0,
+    })
+    const pendente = await db.revisaoDoPlano.create({
+      data: {
+        planoId: aprovada.planoId,
+        numero: 2,
+        conteudo: { o: 2 },
+        hash: 'h2',
+        estado: 'criticada',
+        etapasPropostas: [definicao('Faça a, agora com PDF.')],
+      },
+    })
+    expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 0 })
+    expect(f.merges).toEqual([])
+    expect((await etapa()).estado).toBe('aguardando_gates')
+    // a versão pendente que não mexe na etapa não segura
+    await db.revisaoDoPlano.update({
+      where: { id: pendente.id },
+      data: { etapasPropostas: [definicao('Faça a.')] },
+    })
+    expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
+  })
+
   test('head novo grava o SHA e não usa evidência antiga', async () => {
     const f = fonte()
     f.pr!.head = NOVO

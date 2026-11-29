@@ -17,6 +17,8 @@ import {
   type TipoDaEtapa,
 } from './etapas'
 import { decidirGates } from './gates-da-etapa'
+import { afetadasPelaPendente } from './mudanca'
+import type { DefinicaoDaEtapa } from './plano'
 
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
 
@@ -155,6 +157,8 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     )
     return false
   }
+  // mudança no meio do caminho: a versão pendente redefine esta etapa; o merge espera a nova aprovação
+  if (await seguradaPelaMudanca(l.revisaoId, l.chave)) return false
   const merge = await fonte.mergearPullRequest(ref, numero, pr.head)
   if (merge.resultado === 'mergeado')
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora)
@@ -168,6 +172,45 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     )
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+/** A versão pendente mais nova do plano (validada ou criticada) tira ou redefine esta etapa? */
+async function seguradaPelaMudanca(revisaoId: string, chave: string): Promise<boolean> {
+  const revisao = await db.revisaoDoPlano.findUniqueOrThrow({
+    where: { id: revisaoId },
+    select: {
+      planoId: true,
+      numero: true,
+      etapas: {
+        select: {
+          chave: true,
+          tipo: true,
+          papel: true,
+          instrucoes: true,
+          verificacao: true,
+          repositorioId: true,
+          arquivos: true,
+          dependeDe: true,
+          prioridade: true,
+        },
+      },
+    },
+  })
+  const pendente = await db.revisaoDoPlano.findFirst({
+    where: {
+      planoId: revisao.planoId,
+      numero: { gt: revisao.numero },
+      estado: { in: ['validada', 'criticada'] },
+    },
+    orderBy: { numero: 'desc' },
+    select: { etapasPropostas: true },
+  })
+  if (!pendente || !Array.isArray(pendente.etapasPropostas)) return false
+  const aprovadas = revisao.etapas.map((e) => ({ ...e, tipo: e.tipo as TipoDaEtapa }))
+  return afetadasPelaPendente(
+    aprovadas,
+    pendente.etapasPropostas as unknown as DefinicaoDaEtapa[],
+  ).has(chave)
 }
 
 export async function avaliarEtapasEmGates(
