@@ -104,10 +104,14 @@ async function demandaEmTeste(qa = true) {
       },
     ],
   })
-  await db.demanda.update({ where: { id }, data: { etapaAtual: 'testada', espera: null } })
+  // como em produção: com todas as partes feitas e a versão no ar, a demanda já tem `entregueEm`
+  await db.demanda.update({
+    where: { id },
+    data: { etapaAtual: 'testada', espera: null, entregueEm: new Date() },
+  })
   await db.parteDaDemanda.updateMany({
     where: { demandaId: id },
-    data: { estado: 'FEITA', chegaAoAr: 'VERSAO', commitAlvo: SHA },
+    data: { estado: 'NO_AR', chegaAoAr: 'VERSAO', commitAlvo: SHA },
   })
   await db.configuracaoDePublicacao.upsert({
     where: { repositorioId },

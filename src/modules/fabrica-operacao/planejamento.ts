@@ -410,7 +410,8 @@ async function oferecerTeste(
   repos: readonly string[] | null,
 ): Promise<TarefaParaWorker | null> {
   const candidatas = await tx.demanda.findMany({
-    where: { motor: 'v2', encerrada: null, entregueEm: null, etapaAtual: 'testada', espera: null },
+    // `entregueEm` já existe aqui: todas as partes feitas e a versão no ar vêm antes do teste
+    where: { motor: 'v2', encerrada: null, etapaAtual: 'testada', espera: null },
     orderBy: { atualizadaEm: 'asc' },
     select: {
       id: true,
