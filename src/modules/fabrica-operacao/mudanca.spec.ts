@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { afetadasPelaPendente, conferirMudanca, situacaoDaEtapa, type Andamento } from './mudanca'
+import {
+  afetadasPelaPendente,
+  conferirMudanca,
+  quadroDaMudanca,
+  situacaoDaEtapa,
+  type Andamento,
+} from './mudanca'
 import type { DefinicaoDaEtapa } from './plano'
 
 const def = (chave: string, extra: Partial<DefinicaoDaEtapa> = {}): DefinicaoDaEtapa => ({
@@ -88,5 +94,39 @@ describe('afetadasPelaPendente', () => {
   })
   test('sem versão pendente com etapas, nada é afetado', () => {
     expect(afetadasPelaPendente([def('a')], null).size).toBe(0)
+  })
+})
+
+describe('quadroDaMudanca', () => {
+  test('marca cada etapa como o dono entende, com a segurada por cima do que o planejador disse', () => {
+    const q = quadroDaMudanca({
+      mudanca: {
+        resumo: 'Entra na etapa envio e cria a pdf.',
+        etapas: [
+          { chave: 'dados-do-relatorio', efeito: 'sem_mudanca' },
+          { chave: 'envio', efeito: 'muda' },
+          { chave: 'pdf', efeito: 'nova' },
+          { chave: 'cabecalho', efeito: 'muda' },
+          { chave: 'tela-v2', efeito: 'refaz' },
+          { chave: 'velha', efeito: 'sai' },
+        ],
+      },
+      andamento: [
+        { chave: 'dados-do-relatorio', situacao: 'pronta' },
+        { chave: 'envio', situacao: 'nao_comecou' },
+        { chave: 'cabecalho', situacao: 'em_andamento' },
+        { chave: 'velha', situacao: 'nao_comecou' },
+      ],
+      seguradas: new Set(['cabecalho']),
+    })
+    expect(q.resumo).toBe('Entra na etapa envio e cria a pdf.')
+    expect(q.etapas.map((e) => [e.nome, e.marca])).toEqual([
+      ['Dados do relatorio', 'pronta'],
+      ['Envio', 'muda'],
+      ['Pdf', 'nova'],
+      ['Cabecalho', 'segurada'],
+      ['Tela v2', 'refaz'],
+      ['Velha', 'sai'],
+    ])
   })
 })
