@@ -67,6 +67,12 @@ describe('montarDesempenho', () => {
     expect(d).toMatchObject({ deuCerto: null, esperaMs: null, ocupacao: null, linhas: [] })
   })
 
+  test('etapa pronta ainda esperando entra na espera de hoje', () => {
+    const d = montarDesempenho([], [], 7, AGORA, [new Date(AGORA.getTime() - 40 * MIN)])
+    expect(d.esperaMs).toBe(40 * MIN)
+    expect(d.esperaPorDia.at(-1)!.esperaMs).toBe(40 * MIN)
+  })
+
   test('espera acima de 15 min em cada um dos últimos 3 dias sugere segundo worker', () => {
     const longa = LIMITE_DA_ESPERA_MS + MIN
     const porDia = [0, 1, 2].map((dia) =>

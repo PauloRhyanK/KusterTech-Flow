@@ -794,7 +794,6 @@ export async function receberResultadoDoTurno(
               encerradoEm: agora,
               reservaExpiraEm: null,
               modelo: r.modelo,
-              tokens: envio.tokens ?? null,
               resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue,
             },
           })
@@ -804,6 +803,13 @@ export async function receberResultadoDoTurno(
       }
       if (r.tipo === 'incerto') r = { tipo: 'falha_tecnica', motivo: 'resultado incerto' }
       if (r.tipo !== 'turno') await falhar(tx, turno, r, agora)
+      // tokens gastos contam mesmo quando o turno falhou
+      if (envio.tokens) {
+        await tx.turnoDePlanejamento.update({
+          where: { id: turno.id },
+          data: { tokens: envio.tokens },
+        })
+      }
       await tx.eventoOperacional.create({
         data: {
           idExterno: envio.idExterno,

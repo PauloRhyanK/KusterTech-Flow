@@ -263,7 +263,8 @@ class Worker:
         uso = getattr(saida, "uso", None) or {}
         tokens = sum(
             int(uso.get(k) or 0)
-            for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+            # leitura do cache fica de fora: repete o mesmo contexto e inflaria o total
+            for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens")
         )
         if tokens > 0:
             self._tokens = (self._tokens or 0) + tokens

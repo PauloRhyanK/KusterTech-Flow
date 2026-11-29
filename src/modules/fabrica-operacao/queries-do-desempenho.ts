@@ -10,6 +10,8 @@ import {
 
 const DIA_MS = 24 * 60 * 60_000
 const FALHAS = ['falha_tecnica', 'saida_invalida', 'erro_de_configuracao']
+/** Pausas que não dizem nada sobre o modelo: ficam fora da conta. */
+const PAUSAS = ['limite_de_uso', 'cancelada', 'incerto']
 
 type Resultado = {
   tipo?: string
@@ -68,12 +70,7 @@ export async function obterDesempenho(
             chave: true,
             correcoes: true,
             dependeDe: true,
-            revisao: {
-              select: {
-                aprovadaEm: true,
-                etapas: { select: { chave: true, estado: true, atualizadaEm: true } },
-              },
-            },
+            revisao: { select: { id: true, aprovadaEm: true } },
           },
         },
       },
@@ -95,32 +92,92 @@ export async function obterDesempenho(
     }),
   ])
 
-  const tarefas: TarefaMedida[] = [
-    ...execucoes.map((e): TarefaMedida => {
-      const r = e.resultado as Resultado
-      const executar = e.finalidade === 'executar'
-      // espera na fila: da etapa ficar pronta (plano aprovado e dependências feitas) até a 1ª execução
-      let esperaMs: number | null = null
-      if (executar && e.tentativa === 1 && e.etapa.revisao.aprovadaEm) {
-        const deps = e.etapa.revisao.etapas.filter((x) => e.etapa.dependeDe.includes(x.chave))
-        const pronta = Math.max(
-          e.etapa.revisao.aprovadaEm.getTime(),
-          ...deps.map((x) => x.atualizadaEm.getTime()),
-        )
-        esperaMs = Math.max(0, e.iniciadaEm.getTime() - pronta)
-      }
-      return {
-        tipo: tipoDaExecucao(e.finalidade, e.etapa.tipo),
-        modelo: e.modelo ?? (e.finalidade === 'verificar' ? 'conteiner' : null),
-        iniciadaEm: e.iniciadaEm,
-        encerradaEm: e.encerradaEm!,
-        deuCerto: deuCertoDaExecucao(e.finalidade, e.etapa.tipo, r),
-        falhaTecnica: FALHAS.includes(r?.tipo ?? ''),
-        correcoes: executar && e.etapa.tipo === 'implementacao' ? e.etapa.correcoes : null,
-        tokens: e.tokens,
-        esperaMs,
-      }
+  // quando cada etapa terminou de fato (última execução encerrada), por revisão e chave
+  const revisoes = [...new Set(execucoes.map((e) => e.etapa.revisao.id))]
+  const [etapasDasRevisoes, pendentes] = await Promise.all([
+    db.etapaOperacional.findMany({
+      where: { revisaoId: { in: revisoes } },
+      select: {
+        revisaoId: true,
+        chave: true,
+        execucoes: {
+          where: { encerradaEm: { not: null } },
+          orderBy: { encerradaEm: 'desc' },
+          take: 1,
+          select: { encerradaEm: true },
+        },
+      },
     }),
+    // etapas prontas que ainda não começaram (revisão aprovada vigente, nenhuma execução)
+    db.etapaOperacional.findMany({
+      where: { estado: 'pendente', execucoes: { none: {} }, revisao: { estado: 'aprovada' } },
+      select: {
+        dependeDe: true,
+        revisao: {
+          select: {
+            aprovadaEm: true,
+            etapas: {
+              select: {
+                chave: true,
+                estado: true,
+                execucoes: {
+                  where: { encerradaEm: { not: null } },
+                  orderBy: { encerradaEm: 'desc' },
+                  take: 1,
+                  select: { encerradaEm: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
+  ])
+  const fimDa = new Map(
+    etapasDasRevisoes.map((x) => [
+      `${x.revisaoId}|${x.chave}`,
+      x.execucoes[0]?.encerradaEm?.getTime() ?? 0,
+    ]),
+  )
+  const FEITAS = ['mergeada', 'concluida']
+  const esperandoDesde = pendentes.flatMap((p) => {
+    if (!p.revisao.aprovadaEm) return []
+    const deps = p.revisao.etapas.filter((x) => p.dependeDe.includes(x.chave))
+    if (!deps.every((x) => FEITAS.includes(x.estado))) return [] // ainda não está pronta
+    const pronta = Math.max(
+      p.revisao.aprovadaEm.getTime(),
+      ...deps.map((x) => x.execucoes[0]?.encerradaEm?.getTime() ?? 0),
+    )
+    return [new Date(pronta)]
+  })
+
+  const tarefas: TarefaMedida[] = [
+    ...execucoes
+      .filter((e) => !PAUSAS.includes((e.resultado as Resultado)?.tipo ?? ''))
+      .map((e): TarefaMedida => {
+        const r = e.resultado as Resultado
+        const executar = e.finalidade === 'executar'
+        // espera na fila: da etapa ficar pronta (plano aprovado e dependências terminadas) à 1ª execução
+        let esperaMs: number | null = null
+        if (executar && e.tentativa === 1 && e.etapa.revisao.aprovadaEm) {
+          const pronta = Math.max(
+            e.etapa.revisao.aprovadaEm.getTime(),
+            ...e.etapa.dependeDe.map((c) => fimDa.get(`${e.etapa.revisao.id}|${c}`) ?? 0),
+          )
+          esperaMs = Math.max(0, e.iniciadaEm.getTime() - pronta)
+        }
+        return {
+          tipo: tipoDaExecucao(e.finalidade, e.etapa.tipo),
+          modelo: e.modelo ?? (e.finalidade === 'verificar' ? 'conteiner' : null),
+          iniciadaEm: e.iniciadaEm,
+          encerradaEm: e.encerradaEm!,
+          deuCerto: deuCertoDaExecucao(e.finalidade, e.etapa.tipo, r),
+          falhaTecnica: FALHAS.includes(r?.tipo ?? ''),
+          correcoes: executar && e.etapa.tipo === 'implementacao' ? e.etapa.correcoes : null,
+          tokens: e.tokens,
+          esperaMs,
+        }
+      }),
     ...turnos.map((t): TarefaMedida => ({
       tipo: TIPO_DO_TURNO[t.finalidade] ?? 'planejamento',
       modelo: t.modelo,
@@ -138,5 +195,6 @@ export async function obterDesempenho(
     noAr.map((d) => ({ criadaEm: d.criadaEm, noArEm: d.noArEm! })),
     dias,
     agora,
+    esperandoDesde,
   )
 }

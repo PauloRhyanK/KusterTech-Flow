@@ -85,14 +85,22 @@ const diaEmBrasilia = (d: Date) =>
     .toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short' })
     .replace('.', '')
 
+/** Meia-noite de hoje em Brasília (UTC−3, sem horário de verão desde 2019). */
+const FUSO_MS = 3 * 60 * 60_000
+const inicioDoDia = (agora: Date) =>
+  Math.floor((agora.getTime() - FUSO_MS) / DIA_MS) * DIA_MS + FUSO_MS
+
 export function montarDesempenho(
   tarefas: readonly TarefaMedida[],
   demandasNoAr: readonly { criadaEm: Date; noArEm: Date }[],
   dias: number,
   agora: Date,
+  /** Etapas prontas que ainda esperam (sem execução): desde quando esperam. */
+  esperandoDesde: readonly Date[] = [],
 ): Desempenho {
   const inicio = agora.getTime() - dias * DIA_MS
   const doPeriodo = tarefas.filter((t) => t.encerradaEm.getTime() >= inicio)
+  const abertas = esperandoDesde.map((d) => Math.max(0, agora.getTime() - d.getTime()))
   const proporcao = (ts: readonly TarefaMedida[]) =>
     ts.length === 0 ? null : ts.filter((t) => t.deuCerto).length / ts.length
 
@@ -107,7 +115,7 @@ export function montarDesempenho(
       const comCorrecao = ts.filter((t) => t.correcoes !== null)
       const tokens = ts.filter((t) => t.tokens !== null)
       return {
-        modelo: NOME_DO_MODELO[modelo] ?? 'Sem registro',
+        modelo: modelo === '' ? 'Sem registro' : (NOME_DO_MODELO[modelo] ?? modelo),
         tipo: ROTULO_DO_TIPO[tipo],
         quantas: ts.length,
         deuCerto: proporcao(ts)!,
@@ -125,16 +133,19 @@ export function montarDesempenho(
   // ocupação: tempo com alguma tarefa de agente ou navegador rodando, sobre o período
   const trabalhado = doPeriodo
     .filter((t) => t.tipo !== 'verificacao')
-    .reduce((s, t) => s + (t.encerradaEm.getTime() - t.iniciadaEm.getTime()), 0)
+    .reduce((s, t) => s + (t.encerradaEm.getTime() - Math.max(inicio, t.iniciadaEm.getTime())), 0)
 
   const esperas = (ts: readonly TarefaMedida[]) =>
     ts.flatMap((t) => (t.esperaMs !== null ? [t.esperaMs] : []))
+  // dias do calendário em Brasília; hoje inclui o que ainda está esperando
+  const hoje = inicioDoDia(agora)
   const esperaPorDia = Array.from({ length: 7 }, (_, i) => {
-    const fim = agora.getTime() - (6 - i) * DIA_MS
+    const comeco = hoje - (6 - i) * DIA_MS
     const doDia = tarefas.filter(
-      (t) => t.iniciadaEm.getTime() > fim - DIA_MS && t.iniciadaEm.getTime() <= fim,
+      (t) => t.iniciadaEm.getTime() >= comeco && t.iniciadaEm.getTime() < comeco + DIA_MS,
     )
-    return { dia: diaEmBrasilia(new Date(fim)), esperaMs: mediana(esperas(doDia)) }
+    const valores = [...esperas(doDia), ...(i === 6 ? abertas : [])]
+    return { dia: diaEmBrasilia(new Date(comeco + DIA_MS / 2)), esperaMs: mediana(valores) }
   })
   const ultimos3 = esperaPorDia.slice(-3)
   const noAr = demandasNoAr.filter((d) => d.noArEm.getTime() >= inicio)
@@ -143,7 +154,7 @@ export function montarDesempenho(
     dias,
     deuCerto: proporcao(doPeriodo),
     pedidoAoArMs: mediana(noAr.map((d) => d.noArEm.getTime() - d.criadaEm.getTime())),
-    esperaMs: mediana(esperas(doPeriodo)),
+    esperaMs: mediana([...esperas(doPeriodo), ...abertas]),
     ocupacao: doPeriodo.length > 0 ? Math.min(1, trabalhado / (dias * DIA_MS)) : null,
     linhas,
     esperaPorDia,

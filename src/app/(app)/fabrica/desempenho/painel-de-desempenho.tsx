@@ -118,8 +118,9 @@ export function PainelDeDesempenho({ d }: { d: Desempenho }) {
           </div>
         )}
         <p className="mt-2.5 text-[13px] text-text-secondary">
-          &quot;Deu certo&quot;: a tarefa terminou bem (PR aberto, revisão aprovada, verificação
-          verde, plano ou teste aceitos), sem contar as que precisaram de nova tentativa.
+          &quot;Deu certo&quot;: a execução terminou bem (PR aberto, revisão aprovada, verificação
+          verde, plano ou teste aceitos). Cada tentativa conta; pausa por limite de uso ou
+          cancelamento não entra.
         </p>
       </section>
 
