@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Desempenho da Fábrica (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120;
+        --surface: #121a2c;
+        --surface-subtle: #0f1728;
+        --surface-elevated: #1a2338;
+        --text-primary: #e8efff;
+        --text-secondary: #a7b4c9;
+        --text-tertiary: #7e8da6;
+        --border: #26334a;
+        --border-strong: #34445f;
+        --tech: #5b8ff9;
+        --sucesso: #72d9a2;
+        --atencao: #f2b85b;
+        --erro: #f28b82;
+        --execucao: #b49ae8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--text-primary);
+        font: 14px/1.5 Inter, system-ui, sans-serif;
+        padding: 28px 16px 64px;
+      }
+      .quadro {
+        max-width: 1180px;
+        margin: 0 auto 56px;
+      }
+      .rotulo {
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-tertiary);
+        margin: 0 0 12px;
+      }
+      .abas {
+        display: flex;
+        gap: 18px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 20px;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+      .abas span {
+        padding: 8px 2px;
+      }
+      .abas .sel {
+        color: var(--text-primary);
+        border-bottom: 2px solid var(--tech);
+      }
+      .topo {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .topo h1 {
+        margin: 0;
+        font-size: 20px;
+      }
+      .periodo {
+        margin-left: auto;
+        display: flex;
+        gap: 6px;
+      }
+      .periodo span {
+        padding: 6px 12px;
+        border-radius: 99px;
+        border: 1px solid var(--border);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+      .periodo .sel {
+        border-color: var(--tech);
+        color: var(--text-primary);
+        background: color-mix(in srgb, var(--tech) 14%, transparent);
+      }
+      .grade {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-bottom: 20px;
+      }
+      .numero {
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        padding: 16px;
+        background:
+          radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--cor) 18%, transparent), transparent 55%),
+          var(--surface);
+      }
+      .numero b {
+        display: block;
+        font-size: 28px;
+        color: var(--cor);
+      }
+      .numero span {
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+      .cartao {
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        padding: 18px;
+        margin-bottom: 20px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th {
+        text-align: left;
+        font-weight: 500;
+        color: var(--text-tertiary);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 8px 10px;
+      }
+      td {
+        padding: 10px;
+        border-top: 1px solid var(--border);
+      }
+      .modelo {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 600;
+      }
+      .modelo i {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        background: var(--cor);
+      }
+      .barra {
+        position: relative;
+        height: 8px;
+        width: 120px;
+        border-radius: 99px;
+        background: var(--border);
+        display: inline-block;
+        vertical-align: middle;
+        margin-right: 8px;
+      }
+      .barra i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        border-radius: 99px;
+        background: var(--cor);
+      }
+      .mudo {
+        color: var(--text-tertiary);
+      }
+      .fila {
+        display: flex;
+        gap: 24px;
+        align-items: flex-end;
+        height: 120px;
+        padding-top: 8px;
+      }
+      .dia {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--text-tertiary);
+      }
+      .dia i {
+        width: 100%;
+        max-width: 36px;
+        border-radius: 6px 6px 2px 2px;
+        background: var(--tech);
+      }
+      .dica {
+        display: flex;
+        gap: 12px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        border: 1px solid color-mix(in srgb, var(--sucesso) 35%, var(--border));
+        background: color-mix(in srgb, var(--sucesso) 10%, var(--surface));
+        color: var(--text-secondary);
+      }
+      .nota {
+        color: var(--text-secondary);
+        font-size: 13px;
+        margin-top: 10px;
+      }
+      @media (max-width: 760px) {
+        .grade {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .ocultar {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <section class="quadro">
+      <p class="rotulo">Computador — aba Desempenho, ao lado de Operação</p>
+      <div class="abas"><span>Escritório</span><span>Operação</span><span class="sel">Desempenho</span><span>Avisos</span><span>Erros</span></div>
+      <div class="topo">
+        <h1>Como a Fábrica está trabalhando</h1>
+        <div class="periodo"><span class="sel">7 dias</span><span>30 dias</span></div>
+      </div>
+
+      <div class="grade">
+        <div class="numero" style="--cor: var(--sucesso)"><b>78%</b><span>etapas que passaram de primeira</span></div>
+        <div class="numero" style="--cor: var(--tech)"><b>24 min</b><span>do pedido ao ar (mediana)</span></div>
+        <div class="numero" style="--cor: var(--atencao)"><b>3 min</b><span>de espera na fila (mediana)</span></div>
+        <div class="numero" style="--cor: var(--execucao)"><b>41%</b><span>do tempo com o worker ocupado</span></div>
+      </div>
+
+      <div class="cartao">
+        <p class="rotulo">Por modelo e tipo de tarefa</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Modelo</th><th>Tarefa</th><th>Quantas</th><th>Passou de primeira</th><th class="ocultar">Correções por etapa</th><th class="ocultar">Falhas técnicas</th><th>Tempo (mediana)</th><th class="ocultar">Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><span class="modelo" style="--cor: var(--execucao)"><i></i>Sonnet</span></td><td>Implementação</td><td>12</td><td><span class="barra" style="--cor: var(--sucesso)"><i style="width: 75%"></i></span>75%</td><td class="ocultar">0,3</td><td class="ocultar">1</td><td>6 min</td><td class="ocultar">1,2 mi</td></tr>
+            <tr><td><span class="modelo" style="--cor: var(--tech)"><i></i>Opus</span></td><td>Revisão</td><td>14</td><td><span class="barra" style="--cor: var(--sucesso)"><i style="width: 86%"></i></span>86%</td><td class="ocultar">—</td><td class="ocultar">0</td><td>3 min</td><td class="ocultar">0,9 mi</td></tr>
+            <tr><td><span class="modelo" style="--cor: var(--tech)"><i></i>Opus</span></td><td>Planejamento</td><td>6</td><td><span class="barra" style="--cor: var(--atencao)"><i style="width: 67%"></i></span>67%</td><td class="ocultar">—</td><td class="ocultar">1</td><td>2 min</td><td class="ocultar">0,4 mi</td></tr>
+            <tr><td><span class="modelo" style="--cor: var(--execucao)"><i></i>Sonnet</span></td><td>Crítica</td><td>4</td><td><span class="barra" style="--cor: var(--atencao)"><i style="width: 50%"></i></span>50%</td><td class="ocultar">—</td><td class="ocultar">1</td><td>2 min</td><td class="ocultar">0,2 mi</td></tr>
+            <tr><td><span class="modelo mudo"><i style="background: var(--border-strong)"></i>Contêiner</span></td><td>Verificação</td><td>15</td><td><span class="barra" style="--cor: var(--sucesso)"><i style="width: 93%"></i></span>93%</td><td class="ocultar">—</td><td class="ocultar">0</td><td>4 min</td><td class="ocultar mudo">—</td></tr>
+          </tbody>
+        </table>
+        <p class="nota">"Passou de primeira": a tarefa terminou bem sem correção nem nova tentativa. Clique numa linha para ver as execuções.</p>
+      </div>
+
+      <div class="cartao">
+        <p class="rotulo">Espera na fila por dia</p>
+        <div class="fila">
+          <div class="dia"><i style="height: 30px"></i>seg</div>
+          <div class="dia"><i style="height: 18px"></i>ter</div>
+          <div class="dia"><i style="height: 52px"></i>qua</div>
+          <div class="dia"><i style="height: 24px"></i>qui</div>
+          <div class="dia"><i style="height: 70px"></i>sex</div>
+          <div class="dia"><i style="height: 12px"></i>sáb</div>
+          <div class="dia"><i style="height: 20px"></i>dom</div>
+        </div>
+      </div>
+
+      <div class="dica">✓ Um worker dá conta: a espera mediana ficou abaixo de 15 min. Se passar disso por 3 dias, aparece aqui a sugestão de um segundo worker.</div>
+    </section>
+
+    <section class="quadro" style="max-width: 390px">
+      <p class="rotulo">Celular — números em duas colunas; tabela com Modelo, Tarefa, Quantas, Passou e Tempo</p>
+      <div class="topo"><h1 style="font-size: 18px">Como a Fábrica está trabalhando</h1></div>
+      <div class="grade">
+        <div class="numero" style="--cor: var(--sucesso)"><b>78%</b><span>de primeira</span></div>
+        <div class="numero" style="--cor: var(--tech)"><b>24 min</b><span>pedido → ar</span></div>
+        <div class="numero" style="--cor: var(--atencao)"><b>3 min</b><span>na fila</span></div>
+        <div class="numero" style="--cor: var(--execucao)"><b>41%</b><span>worker ocupado</span></div>
+      </div>
+    </section>
+  </body>
+</html>
