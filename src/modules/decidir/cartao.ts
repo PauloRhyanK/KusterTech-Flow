@@ -25,6 +25,7 @@ export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   nao_classificada: ACOES_DE_PEDIDO,
   desenho: ['aprovar_desenho', 'ajustar_desenho'],
   decisao_da_fabrica: ['responder'],
+  planejamento: [],
   fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
   trava: ['retomar', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
   concluir_etapa: ['concluir'],

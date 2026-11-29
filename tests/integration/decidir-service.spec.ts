@@ -1015,4 +1015,29 @@ describe('decidir / service (integração)', () => {
     expect(await db.mensagem.count({ where: { conversaId } })).toBe(1)
     await expect(obterItem(aprovador, chave, AGORA)).rejects.toThrow(ErroDeAutorizacao)
   })
+
+  test('conversa de planejamento: abrir, mensagem e resposta rápida são recusadas', async () => {
+    const chave = `planejamento:${randomUUID()}:pergunta:${AGORA.getTime()}`
+    const { id: conversaId } = await db.conversa.create({
+      data: {
+        chave,
+        tipo: 'planejamento',
+        repositorio: REPO,
+        titulo: 'Planejar o portal',
+        contexto: { pr: null, relato: null },
+      },
+    })
+    const chamadas: (() => Promise<unknown>)[] = [
+      () => abrirItem(admin, chave, AGORA, comFixtures),
+      () =>
+        enviarMensagem(admin, { conversaId, id: randomUUID(), texto: 'oi', imagens: [] }, AGORA),
+      () => responderRapido(admin, { conversaId, id: randomUUID(), chave: 'urgente' }, AGORA),
+    ]
+    for (const chamada of chamadas) {
+      const erro = await chamada().catch((e: unknown) => e)
+      expect(erro).toBeInstanceOf(ErroDeDominio)
+      expect((erro as Error).message).toBe('Responda na conversa de planejamento.')
+    }
+    expect(await db.mensagem.count({ where: { conversaId } })).toBe(0)
+  })
 })

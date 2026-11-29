@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import {
@@ -337,6 +337,94 @@ describe('TelaDecidir', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(abrirItemAcao).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  function doPlanejamento(
+    momento: 'pergunta' | 'aprovar',
+    extra: Partial<ItemDaPilha>,
+  ): ItemDaPilha {
+    return {
+      chave: `planejamento:d7:${momento}:1795600000000`,
+      tipo: 'planejamento',
+      titulo: 'Planejar o portal',
+      pergunta: 'Por onde começamos?',
+      projeto: 'Projeto Alfa',
+      repositorio: 'kustertech-exemplo/alfa',
+      linha: 'Planejamento · há 2 h',
+      desde: new Date('2026-11-21T13:00:00Z'),
+      fatos: [],
+      relato: null,
+      ref: { tipo: 'planejamento', demandaId: 'd7', momento, href: '/fabrica/planejar/d7' },
+      ...extra,
+    }
+  }
+
+  async function mostrar(alvo: ItemDaPilha, podeAgir = true) {
+    vi.mocked(abrirItemAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[alvo, item(1)]}
+        guardados={[]}
+        conversas={{}}
+        inicial={null}
+        podeAgir={podeAgir}
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+  }
+
+  function semConversaNemCompositor() {
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(abrirItemAcao).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Abrir a conversa' })).toHaveAttribute(
+      'href',
+      '/fabrica/planejar/d7',
+    )
+  }
+
+  test('planejamento com pergunta: contexto, opções só para leitura com a recomendada marcada e o link; sem compositor', async () => {
+    await mostrar(
+      doPlanejamento('pergunta', {
+        planejamento: {
+          contexto: 'Há duas telas candidatas.',
+          opcoes: [
+            { rotulo: 'Cadastro', consequencia: 'Pronto antes.', recomendada: true },
+            { rotulo: 'Relatório', consequencia: 'Demora mais.', recomendada: false },
+          ],
+        },
+      }),
+    )
+    expect(screen.getByText('Por onde começamos?')).toBeVisible()
+    expect(screen.getByText('Há duas telas candidatas.')).toBeVisible()
+    const opcoes = within(screen.getByRole('list', { name: 'Opções' })).getAllByRole('listitem')
+    expect(opcoes).toHaveLength(2)
+    expect(opcoes[0]).toHaveTextContent('Cadastro')
+    expect(opcoes[0]).toHaveTextContent('Recomendada')
+    expect(opcoes[0]).toHaveTextContent('Pronto antes.')
+    expect(opcoes[1]).not.toHaveTextContent('Recomendada')
+    expect(screen.queryByRole('button', { name: /Cadastro|Relatório/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Pular esta' })).toBeEnabled()
+    semConversaNemCompositor()
+  })
+
+  test('planejamento para aprovar: o objetivo, sem lista de opções, e o link; só leitura não tem rodapé', async () => {
+    await mostrar(
+      doPlanejamento('aprovar', {
+        pergunta: 'Aprovo a versão 3 do plano e começo?',
+        planejamento: { contexto: 'Cadastrar sem retrabalho.', opcoes: [] },
+      }),
+      false,
+    )
+    expect(screen.getByText('Aprovo a versão 3 do plano e começo?')).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Objetivo do plano' })).toHaveTextContent(
+      'Cadastrar sem retrabalho.',
+    )
+    expect(screen.queryByRole('list', { name: 'Opções' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pular esta' })).toBeNull()
+    semConversaNemCompositor()
   })
 
   test('decisão da Fábrica: o cabeçalho usa a frase do corpo; o toque numa opção envia a resposta e pede o cartão, uma vez só', async () => {

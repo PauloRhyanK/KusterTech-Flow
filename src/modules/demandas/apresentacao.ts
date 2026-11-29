@@ -119,7 +119,7 @@ const ICONE: Record<TipoDeDemanda, { letra: 'B' | 'I' | 'A' | 'F'; tom: TomDaDem
 }
 
 export function iconeDoTipo(tipo: TipoDeDemanda | null): {
-  /** `P` só no Decidir, para os avisos da publicação. */
+  /** `P` só no Decidir: avisos da publicação e conversas de planejamento. */
   letra: 'B' | 'I' | 'A' | 'F' | '?' | 'P'
   tom: TomDaDemanda
 } {

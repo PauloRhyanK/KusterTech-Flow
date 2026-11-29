@@ -216,6 +216,14 @@ export function TelaDecidir({
             podeAgir={podeAgir}
             aposSair={aposSair}
           />
+        ) : item.ref.tipo === 'planejamento' ? (
+          <AvisoDoPlanejamento
+            key={item.chave}
+            item={item}
+            href={item.ref.href}
+            podeAgir={podeAgir}
+            aposSair={aposSair}
+          />
         ) : (
           <ItemAberto
             key={item.chave}
@@ -264,6 +272,71 @@ function AvisoDaPublicacao({
         </p>
         <Link href={`/publicacao#${repositorioId}`} className={buttonVariants({ size: 'lg' })}>
           Abrir a Publicação
+        </Link>
+        {erro && (
+          <p role="alert" className="break-words text-sm font-[550] text-erro">
+            {erro}
+          </p>
+        )}
+      </div>
+      {podeAgir && (
+        <div className="border-t border-border bg-surface p-4 md:px-6">
+          <Rodape
+            chave={item.chave}
+            aoTerminar={(r) => (r.erro ? setErro(r.erro) : aposSair(null))}
+          />
+        </div>
+      )}
+    </article>
+  )
+}
+
+/**
+ * A conversa de planejamento que espera o dono: as opções são só para leitura, porque a resposta e
+ * a aprovação acontecem na tela "Planejar comigo".
+ */
+function AvisoDoPlanejamento({
+  item,
+  href,
+  podeAgir,
+  aposSair,
+}: {
+  item: ItemDaPilha
+  href: string
+  podeAgir: boolean
+  aposSair: (proxima: string | null) => void
+}) {
+  const [erro, setErro] = useState<string | null>(null)
+  const opcoes = item.planejamento?.opcoes ?? []
+  return (
+    <article className="min-w-0 overflow-hidden rounded-amplo border border-border bg-surface">
+      <CabecalhoDoItem item={item} />
+      <div className="space-y-3 bg-background p-4 md:p-6">
+        {opcoes.length > 0 && (
+          <ul aria-label="Opções" className="space-y-2">
+            {opcoes.map((o) => (
+              <li
+                key={o.rotulo}
+                className="break-words rounded-padrao border border-border bg-surface px-4 py-3 text-sm"
+              >
+                <span className="font-[600] text-text-primary">{o.rotulo}</span>
+                {o.recomendada && (
+                  <span className="ml-2 rounded-compacto bg-tonal-informacao px-1.5 py-px text-[12px] font-[600] text-informacao">
+                    Recomendada
+                  </span>
+                )}
+                {o.consequencia && (
+                  <span className="block text-text-secondary">{o.consequencia}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-sm text-text-secondary">
+          A resposta é dada na conversa de planejamento.
+        </p>
+        <Link href={href} className={buttonVariants({ size: 'lg' })}>
+          Abrir a conversa
         </Link>
         {erro && (
           <p role="alert" className="break-words text-sm font-[550] text-erro">

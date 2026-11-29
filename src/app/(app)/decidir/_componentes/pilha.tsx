@@ -22,6 +22,9 @@ export function iconeDoItem(item: ItemDaPilha): {
   if (item.ref.tipo === 'publicacao') {
     return { icone: { letra: 'P', tom: item.ref.tom }, nome: 'Publicação' }
   }
+  if (item.ref.tipo === 'planejamento') {
+    return { icone: { letra: 'P', tom: 'informacao' }, nome: 'Planejamento' }
+  }
   return { icone: iconeDoTipo(item.ref.tipoDeDemanda) }
 }
 

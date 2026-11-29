@@ -61,6 +61,7 @@ const RESOLVIDO = 'Este item já foi resolvido.'
 const CONVERSA_NAO_ENCONTRADA = 'Conversa não encontrada.'
 const REPETIDA = 'Mensagem repetida com outro conteúdo.'
 const CARTAO_EM_CONFIRMACAO = 'O cartão está sendo confirmado. Espere um instante.'
+const NA_CONVERSA_DE_PLANEJAMENTO = 'Responda na conversa de planejamento.'
 const LIMITE_DO_RELATO = 4000
 const LIMITE_DA_DECISAO = LIMITE_DO_RELATO
 /** O corte antigo da abertura da decisão da Fábrica: a mensagem com esse tamanho é regravada inteira. */
@@ -85,6 +86,11 @@ function ehUnicoRepetido(erro: unknown): boolean {
 
 function json(v: unknown): Prisma.InputJsonValue {
   return v as Prisma.InputJsonValue
+}
+
+/** O item de planejamento só se responde na conversa própria dele, nunca pelo Decidir. */
+function recusarPlanejamento(chave: string): void {
+  if (chave.startsWith('planejamento:')) throw new ErroDeDominio(NA_CONVERSA_DE_PLANEJAMENTO)
 }
 
 function exigirId(id: string): void {
@@ -310,6 +316,14 @@ async function lerContexto(l: ItemLocalizado, fonte: FonteGitHub | null): Promis
     if (ref.espera === 'travada') return lerPrDaTrava(l, ref, fonte)
     return { contexto: contextoSemGitHub(l), corpo: null, aviso: null }
   }
+  // O planejamento já traz o contexto no item; nada a ler no GitHub.
+  if (ref.tipo === 'planejamento') {
+    return {
+      contexto: { pr: null, relato: l.item.planejamento?.contexto || null },
+      corpo: null,
+      aviso: null,
+    }
+  }
   // O aviso da publicação já traz o que importa; o run está no relato do item.
   if (ref.tipo === 'publicacao') {
     return {
@@ -466,6 +480,8 @@ ${leitura.prDaTrava}`
         `As raias da fase entraram (${raias.concluidas} de ${raias.total}) e ${ci}. ${fim}${porque}`,
       )
     }
+    case 'planejamento':
+      return flow(item.pergunta)
     case 'publicacao':
       return flow(`${item.relato?.resumo ?? item.titulo}. ${item.pergunta}`)
     case 'decisao_da_fabrica': {
@@ -560,7 +576,10 @@ async function criarOuCompletar(
         data: {
           chave: item.chave,
           tipo: item.tipo,
-          demandaId: item.ref.tipo === 'demanda' ? item.ref.demandaId : null,
+          demandaId:
+            item.ref.tipo === 'demanda' || item.ref.tipo === 'planejamento'
+              ? item.ref.demandaId
+              : null,
           issueUrl: item.ref.tipo === 'issue' ? item.ref.url : null,
           repositorio: repositorioDoItem(item),
           titulo: item.titulo,
@@ -640,6 +659,7 @@ export async function abrirItem(
   deps: Dependencias = PADRAO,
 ): Promise<{ conversaId: string }> {
   exigirPermissao(sujeito, 'projetos.gerenciar')
+  recusarPlanejamento(chave)
   const l = await localizarOuResolvido(chave, agora)
   const existente = await db.conversa.findUnique({
     where: { chave },
@@ -739,9 +759,10 @@ export async function enviarMensagem(
   if (anterior) return repetida(anterior)
   const conversa = await db.conversa.findUnique({
     where: { id: e.conversaId },
-    select: { encerradaEm: true },
+    select: { chave: true, encerradaEm: true },
   })
   if (!conversa) throw new ErroDeDominio(CONVERSA_NAO_ENCONTRADA)
+  recusarPlanejamento(conversa.chave)
   if (conversa.encerradaEm) throw new ErroDeDominio(RESOLVIDO)
   const declarado = imagens.reduce((s, i) => s + i.tamanho, 0)
   if ((await usadoNaConversa(db, e.conversaId)) + declarado > LIMITE_POR_DEMANDA) {
@@ -837,6 +858,7 @@ export async function responderRapido(
     select: { chave: true, encerradaEm: true },
   })
   if (!conversa) throw new ErroDeDominio(CONVERSA_NAO_ENCONTRADA)
+  recusarPlanejamento(conversa.chave)
   if (conversa.encerradaEm) throw new ErroDeDominio(RESOLVIDO)
   const { item } = await localizarOuResolvido(conversa.chave, agora)
   const especial = item.tipo === 'decisao_da_fabrica' && e.chave === RESPONDER_COM_MENSAGEM

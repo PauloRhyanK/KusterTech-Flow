@@ -4,9 +4,13 @@ import {
   amanhaAsSeis,
   chaveDaDemanda,
   chaveDaIssue,
+  chaveDoPlanejamento,
   chaveDaPublicacao,
   chaveValida,
   montarPilha,
+  ORDEM_DOS_ITENS,
+  PERGUNTAS,
+  RESPOSTAS_DO_FLOW,
   numeroDoPrDaTrava,
   travaDeCorrecao,
   motivosDaIssue,
@@ -19,6 +23,7 @@ import {
   type AvisoDaPublicacaoNaPilha,
   type DemandaEsperando,
   type MarcaDaConversa,
+  type PlanejamentoEsperando,
 } from './model'
 
 const AGORA = new Date('2026-11-21T15:00:00Z')
@@ -639,5 +644,148 @@ describe('texto da trava de publicação', () => {
     ).toBe(
       'Sem as rotas.\n\nPublicar mesmo assim: coloca no ar agora, com o aviso acima ainda valendo. Encerrar sem publicar: a demanda é encerrada e nada vai ao ar.',
     )
+  })
+})
+
+function planejamento(o: Partial<PlanejamentoEsperando> = {}): PlanejamentoEsperando {
+  return {
+    demandaId: 'd9',
+    titulo: 'Planejar o portal',
+    projeto: 'Projeto Alfa',
+    repositorio: 'kustertech-exemplo/alfa',
+    espera: {
+      momento: 'pergunta',
+      texto: 'Por onde começamos?',
+      contexto: 'Há duas telas candidatas.',
+      opcoes: [
+        { rotulo: 'Cadastro', consequencia: 'Pronto antes.', recomendada: true },
+        { rotulo: 'Relatório', consequencia: 'Demora mais.', recomendada: false },
+      ],
+      desde: new Date('2026-11-21T13:00:00Z'),
+    },
+    ...o,
+  }
+}
+
+const paraAprovar = (objetivo: string | null) =>
+  planejamento({
+    espera: {
+      momento: 'aprovar',
+      numero: 3,
+      objetivo,
+      desde: new Date('2026-11-21T14:00:00Z'),
+    },
+  })
+
+describe('planejamento na pilha', () => {
+  const MS = new Date('2026-11-21T13:00:00Z').getTime()
+
+  it('entra logo depois da decisão da Fábrica', () => {
+    expect(ORDEM_DOS_ITENS.indexOf('planejamento')).toBe(
+      ORDEM_DOS_ITENS.indexOf('decisao_da_fabrica') + 1,
+    )
+    const { itens } = pilha({
+      demandas: [demanda({ id: 'd2', espera: 'aprovar_desenho' })],
+      decisoes: [decisao()],
+      planejamentos: [planejamento()],
+    })
+    expect(itens.map((i) => i.tipo)).toEqual(['decisao_da_fabrica', 'planejamento', 'desenho'])
+  })
+
+  it('a chave leva a demanda, o momento e o instante, e é válida', () => {
+    const chave = chaveDoPlanejamento('d9', 'pergunta', new Date(MS))
+    expect(chave).toBe(`planejamento:d9:pergunta:${MS}`)
+    expect(chaveValida(chave)).toBe(true)
+    expect(chaveValida(`planejamento:d9:aprovar:${MS}`)).toBe(true)
+    expect(chaveValida(`planejamento:d9:outro:${MS}`)).toBe(false)
+    expect(chaveValida('planejamento:d9:pergunta:')).toBe(false)
+    expect(chaveValida(`planejamento::pergunta:${MS}`)).toBe(false)
+  })
+
+  it('o item da pergunta leva a pergunta, o contexto e as opções', () => {
+    const [item] = pilha({ planejamentos: [planejamento()] }).itens
+    expect(item).toMatchObject({
+      chave: `planejamento:d9:pergunta:${MS}`,
+      tipo: 'planejamento',
+      titulo: 'Planejar o portal',
+      pergunta: 'Por onde começamos?',
+      projeto: 'Projeto Alfa',
+      repositorio: 'kustertech-exemplo/alfa',
+      linha: 'Planejamento · há 2 h',
+      planejamento: {
+        contexto: 'Há duas telas candidatas.',
+        opcoes: [
+          { rotulo: 'Cadastro', consequencia: 'Pronto antes.', recomendada: true },
+          { rotulo: 'Relatório', consequencia: 'Demora mais.', recomendada: false },
+        ],
+      },
+      ref: {
+        tipo: 'planejamento',
+        demandaId: 'd9',
+        momento: 'pergunta',
+        href: '/fabrica/planejar/d9',
+      },
+    })
+  })
+
+  it('o item da aprovação pergunta pela versão e usa o objetivo como contexto', () => {
+    const [item] = pilha({ planejamentos: [paraAprovar('Cadastrar sem retrabalho.')] }).itens
+    expect(item).toMatchObject({
+      pergunta: 'Aprovo a versão 3 do plano e começo?',
+      planejamento: { contexto: 'Cadastrar sem retrabalho.', opcoes: [] },
+      ref: { tipo: 'planejamento', momento: 'aprovar' },
+    })
+    expect(pilha({ planejamentos: [paraAprovar(null)] }).itens[0]!.planejamento!.contexto).toBe('')
+  })
+
+  it('não tem respostas rápidas e tem uma pergunta padrão', () => {
+    expect(RESPOSTAS_DO_FLOW.planejamento).toEqual([])
+    expect(PERGUNTAS.planejamento).not.toBe('')
+    const [item] = pilha({ planejamentos: [planejamento()] }).itens
+    expect(respostasDoItem(item!)).toEqual([])
+  })
+
+  it('com item de demanda da mesma demanda, o planejamento fica só em ocultos', () => {
+    const d = demanda({ id: 'd9', espera: 'travada' })
+    const r = pilha({ demandas: [d], planejamentos: [planejamento()] })
+    expect(r.itens.map((i) => i.tipo)).toEqual(['trava'])
+    expect(r.guardados).toEqual([])
+    expect(r.ocultos.map((i) => i.chave)).toEqual([`planejamento:d9:pergunta:${MS}`])
+  })
+
+  it('continua oculto com a marca de guardado, e com a demanda adiada', () => {
+    const d = demanda({ id: 'd9', espera: 'travada' })
+    const chaveDoItem = `planejamento:d9:pergunta:${MS}`
+    const r = pilha({
+      demandas: [d],
+      planejamentos: [planejamento()],
+      marcas: [
+        marca(chaveDoItem, { guardadaEm: AGORA }),
+        marca(chaveDaDemanda(d.id, d.espera, d.esperaDesde), {
+          adiadaAte: new Date('2026-11-22T09:00:00Z'),
+        }),
+      ],
+    })
+    expect(r.itens).toEqual([])
+    expect(r.guardados).toEqual([])
+    expect(r.ocultos.map((i) => i.chave)).toEqual([chaveDoItem])
+  })
+
+  it('demanda sem item (planejar_comigo ou conversa encerrada) não oculta o planejamento', () => {
+    const semItem = pilha({
+      demandas: [demanda({ id: 'd9', espera: 'planejar_comigo' })],
+      planejamentos: [planejamento()],
+    })
+    expect(semItem.itens.map((i) => i.tipo)).toEqual(['planejamento'])
+    expect(semItem.ocultos).toEqual([])
+
+    const d = demanda({ id: 'd9', espera: 'travada' })
+    const encerrada = pilha({
+      demandas: [d],
+      planejamentos: [planejamento()],
+      marcas: [marca(chaveDaDemanda(d.id, d.espera, d.esperaDesde), { encerrada: true })],
+    })
+    expect(encerrada.itens.map((i) => i.tipo)).toEqual(['planejamento'])
+    expect(encerrada.ocultos).toEqual([])
   })
 })
