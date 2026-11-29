@@ -162,12 +162,12 @@ describe('avaliarEtapasEmGates', () => {
     await evidencias(0, 'aprovado')
     const aprovada = await db.revisaoDoPlano.findFirstOrThrow()
     const etapaA = await etapa()
-    const definicao = (instrucoes: string) => ({
+    const definicao = (verificacao: string) => ({
       chave: 'a',
       tipo: 'implementacao',
       papel: 'engenheiro',
-      instrucoes,
-      verificacao: 'pnpm test',
+      instrucoes: 'Faça a.',
+      verificacao,
       repositorioId: etapaA.repositorioId,
       arquivos: ['src/**'],
       dependeDe: [],
@@ -180,7 +180,7 @@ describe('avaliarEtapasEmGates', () => {
         conteudo: { o: 2 },
         hash: 'h2',
         estado: 'criticada',
-        etapasPropostas: [definicao('Faça a, agora com PDF.')],
+        etapasPropostas: [definicao('pnpm test:integration')],
       },
     })
     expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 0 })
@@ -189,9 +189,32 @@ describe('avaliarEtapasEmGates', () => {
     // a versão pendente que não mexe na etapa não segura
     await db.revisaoDoPlano.update({
       where: { id: pendente.id },
-      data: { etapasPropostas: [definicao('Faça a.')] },
+      data: { etapasPropostas: [definicao('pnpm test')] },
     })
     expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
+  })
+
+  test('versão aprovada depois que tirou ou refez a etapa: o PR antigo não entra e a etapa trava', async () => {
+    const f = fonte()
+    await evidencias(0, 'aprovado')
+    const v1 = await db.revisaoDoPlano.findFirstOrThrow()
+    await db.revisaoDoPlano.create({
+      data: {
+        planoId: v1.planoId,
+        numero: 2,
+        conteudo: { o: 2 },
+        hash: 'h2',
+        estado: 'aprovada',
+        aprovadaEm: AGORA,
+        etapasPropostas: [],
+      },
+    })
+    expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 0 })
+    expect(f.merges).toEqual([])
+    expect(await etapa()).toMatchObject({
+      estado: 'bloqueada',
+      motivo: expect.stringMatching(/versão 2/),
+    })
   })
 
   test('head novo grava o SHA e não usa evidência antiga', async () => {

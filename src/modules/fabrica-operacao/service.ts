@@ -32,6 +32,7 @@ import {
   etapasDaAprovacao,
   lerEtapasDoPlano,
   hashDoPlano,
+  mudancaDaEtapa,
   mudancaMaterial,
   validarPlano,
   type DefinicaoDaEtapa,
@@ -399,6 +400,30 @@ export async function proporRevisao(
 }
 
 /** `proporRevisao` dentro de uma transação de quem chama (o turno do planejador). */
+/** Etapa pronta que o plano novo muda de forma material (sem uma etapa nova que refaz). */
+async function prontasRedefinidas(
+  tx: Tx,
+  demandaId: string,
+  novas: readonly DefinicaoDaEtapa[],
+): Promise<string[]> {
+  const aprovada = await tx.revisaoDoPlano.findFirst({
+    where: { plano: { demandaId }, aprovadaEm: { not: null } },
+    orderBy: { numero: 'desc' },
+    select: { etapas: true },
+  })
+  const porChave = new Map(novas.map((n) => [n.chave, n]))
+  return (aprovada?.etapas ?? [])
+    .filter((x) => situacaoDaEtapa(x.estado as EstadoDaEtapa) === 'pronta')
+    .filter((x) => {
+      const nova = porChave.get(x.chave)
+      return nova !== undefined && mudancaDaEtapa(paraDefinicao(x), nova).length > 0
+    })
+    .map(
+      (x) =>
+        `Mudança: "${x.chave}" já está pronta e o plano a redefine; mantenha-a e crie uma etapa nova que refaz.`,
+    )
+}
+
 /** Situação de cada etapa da versão aprovada vigente; `null` sem plano aprovado. */
 export async function andamentoDaDemanda(tx: Tx, demandaId: string): Promise<Andamento[] | null> {
   const aprovada = await tx.revisaoDoPlano.findFirst({
@@ -462,6 +487,7 @@ export async function proporRevisaoNa(
             andamento,
           ),
         )
+        problemas.push(...(await prontasRedefinidas(tx, e.demandaId, etapas)))
       }
     }
   }

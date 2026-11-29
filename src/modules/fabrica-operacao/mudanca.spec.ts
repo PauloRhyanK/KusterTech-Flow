@@ -76,14 +76,15 @@ describe('conferirMudanca', () => {
 })
 
 describe('afetadasPelaPendente', () => {
-  test('etapas que saem ou mudam de definição na versão pendente; prioridade e ordem não contam', () => {
-    const aprovadas = [def('a'), def('b'), def('c')]
+  test('etapas que saem ou mudam de forma material (a mesma regra da aprovação)', () => {
+    const aprovadas = [def('a'), def('b'), def('c'), def('e')]
     const propostas = [
-      def('a', { prioridade: 5 }),
-      def('b', { instrucoes: 'outra coisa' }),
+      def('a', { prioridade: 5, instrucoes: 'texto melhor' }), // não material: o PR serve
+      def('b', { verificacao: 'pnpm test:integration' }),
+      def('e', { papel: 'revisor' }),
       def('d'),
     ]
-    expect([...afetadasPelaPendente(aprovadas, propostas)].sort()).toEqual(['b', 'c'])
+    expect([...afetadasPelaPendente(aprovadas, propostas)].sort()).toEqual(['b', 'c', 'e'])
   })
   test('sem versão pendente com etapas, nada é afetado', () => {
     expect(afetadasPelaPendente([def('a')], null).size).toBe(0)

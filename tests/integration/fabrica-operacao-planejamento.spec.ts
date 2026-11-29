@@ -242,9 +242,39 @@ describe('planejamento (M4b)', () => {
       orderBy: { numero: 'desc' },
     })
     expect(v3.estado).toBe('validada')
+
+    // etapa pronta redefinida de forma material sem avisar: recusada mesmo marcada "sem_mudanca"
+    await responderNoPlanejamento(admin, demandaId, { texto: 'E mude o teste.' }, depois(10))
+    const t5 = await pegarTurno(w1, depois(11))
+    await responder(
+      t5!.execucaoId,
+      saida({
+        ...comPdf,
+        etapas: [
+          etapa('custos', { verificacao: 'pnpm test:integration' }),
+          etapa('pdf', { dependeDe: ['custos'] }),
+        ],
+        conteudo: {
+          ...comPdf.conteudo,
+          mudanca: {
+            resumo: 'Só o teste.',
+            etapas: [
+              { chave: 'custos', efeito: 'sem_mudanca' },
+              { chave: 'pdf', efeito: 'nova' },
+            ],
+          },
+        },
+      }),
+      depois(12),
+    )
+    const v4 = await db.revisaoDoPlano.findFirstOrThrow({
+      where: { plano: { demandaId } },
+      orderBy: { numero: 'desc' },
+    })
+    expect(v4.estado).toBe('invalida')
+    expect(JSON.stringify(v4.problemas)).toMatch(/custos.*já está pronta/)
     const ultima = await db.mensagemDoPlanejamento.findFirstOrThrow({
-      where: { demandaId, tipo: 'plano' },
-      orderBy: { seq: 'desc' },
+      where: { demandaId, tipo: 'plano', texto: { startsWith: 'Versão 3' } },
     })
     expect(ultima.texto).toMatch(/Cria a etapa pdf depois de custos/)
   })

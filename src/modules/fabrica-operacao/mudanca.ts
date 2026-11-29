@@ -2,9 +2,8 @@
  * Mudança no meio do caminho: o dono acrescenta ou muda algo com a demanda em andamento. O planejador lê o
  * plano e a situação de cada etapa e diz onde a mudança entra; o trabalho afetado espera a nova aprovação.
  */
-import { z } from 'zod'
 import type { EstadoDaEtapa } from './etapas'
-import type { DefinicaoDaEtapa } from './plano'
+import { mudancaDaEtapa, type DefinicaoDaEtapa, type Mudanca } from './plano'
 
 export type SituacaoParaODono = 'pronta' | 'em_andamento' | 'nao_comecou' | 'travada'
 
@@ -20,14 +19,7 @@ export function situacaoDaEtapa(estado: EstadoDaEtapa): SituacaoParaODono {
   return 'em_andamento'
 }
 
-export const EFEITOS = ['sem_mudanca', 'muda', 'nova', 'refaz', 'sai'] as const
-
-/** O "onde entra" que o planejador escreve em `conteudo.mudanca` quando o plano já estava em andamento. */
-export const mudancaSchema = z.object({
-  resumo: z.string().trim().min(1).max(300),
-  etapas: z.array(z.object({ chave: z.string().min(1).max(80), efeito: z.enum(EFEITOS) })).max(50),
-})
-export type Mudanca = z.infer<typeof mudancaSchema>
+export { EFEITOS, mudancaSchema, type Mudanca } from './plano'
 
 /** Problemas da mudança, em português: coerência com o plano novo e com o que já foi feito. */
 export function conferirMudanca(
@@ -66,25 +58,22 @@ export function conferirMudanca(
   return problemas
 }
 
-const definicaoDe = (d: DefinicaoDaEtapa) =>
-  JSON.stringify([
-    d.tipo,
-    d.instrucoes,
-    d.verificacao,
-    d.repositorioId,
-    [...d.arquivos].sort(),
-    [...d.dependeDe].sort(),
-  ])
-
 /**
- * Etapas da versão aprovada que a versão pendente tira ou redefine: o trabalho delas (PR aberto) não entra
- * até a nova aprovação. Prioridade e papel não contam.
+ * Etapas da versão aprovada que a versão pendente tira ou muda de forma material (a mesma regra da
+ * aprovação: o que muda assim ganha linha nova e o trabalho antigo não serve): o PR delas espera.
  */
 export function afetadasPelaPendente(
   aprovadas: readonly DefinicaoDaEtapa[],
   propostas: readonly DefinicaoDaEtapa[] | null,
 ): Set<string> {
   if (propostas === null) return new Set()
-  const novas = new Map(propostas.map((p) => [p.chave, definicaoDe(p)]))
-  return new Set(aprovadas.filter((a) => novas.get(a.chave) !== definicaoDe(a)).map((a) => a.chave))
+  const novas = new Map(propostas.map((p) => [p.chave, p]))
+  return new Set(
+    aprovadas
+      .filter((a) => {
+        const nova = novas.get(a.chave)
+        return nova === undefined || mudancaDaEtapa(a, nova).length > 0
+      })
+      .map((a) => a.chave),
+  )
 }

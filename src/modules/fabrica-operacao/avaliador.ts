@@ -157,8 +157,20 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     )
     return false
   }
-  // mudança no meio do caminho: a versão pendente redefine esta etapa; o merge espera a nova aprovação
-  if (await seguradaPelaMudanca(l.revisaoId, l.chave)) return false
+  // mudança no meio do caminho: versão aprovada depois que tirou ou refez a etapa (a linha não foi
+  // aproveitada) não deixa o PR entrar; versão pendente que a redefine segura o merge até a aprovação
+  const mudanca = await seguradaPelaMudanca(l.revisaoId, l.chave)
+  if (mudanca === 'segurada') return false
+  if (mudanca !== null) {
+    await aplicar(
+      l.id,
+      pr.head,
+      'superada',
+      bloquear(`a versão ${mudanca.numero} do plano tirou ou refez esta etapa; o PR não entra`),
+      agora,
+    )
+    return false
+  }
   const merge = await fonte.mergearPullRequest(ref, numero, pr.head)
   if (merge.resultado === 'mergeado')
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora)
@@ -174,8 +186,14 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   return false // head_mudou: o próximo ciclo avalia o SHA novo
 }
 
-/** A versão pendente mais nova do plano (validada ou criticada) tira ou redefine esta etapa? */
-async function seguradaPelaMudanca(revisaoId: string, chave: string): Promise<boolean> {
+/**
+ * `{ numero }`: uma versão aprovada depois da desta etapa a deixou de fora (tirou ou refez).
+ * `'segurada'`: a versão pendente mais nova (validada ou criticada) a tira ou redefine. `null`: pode seguir.
+ */
+async function seguradaPelaMudanca(
+  revisaoId: string,
+  chave: string,
+): Promise<{ numero: number } | 'segurada' | null> {
   const revisao = await db.revisaoDoPlano.findUniqueOrThrow({
     where: { id: revisaoId },
     select: {
@@ -196,6 +214,13 @@ async function seguradaPelaMudanca(revisaoId: string, chave: string): Promise<bo
       },
     },
   })
+  // aprovação mais nova: a etapa aproveitada teria passado para ela; continuar aqui é ter ficado de fora
+  const superada = await db.revisaoDoPlano.findFirst({
+    where: { planoId: revisao.planoId, numero: { gt: revisao.numero }, aprovadaEm: { not: null } },
+    orderBy: { numero: 'desc' },
+    select: { numero: true },
+  })
+  if (superada) return { numero: superada.numero }
   const pendente = await db.revisaoDoPlano.findFirst({
     where: {
       planoId: revisao.planoId,
@@ -205,12 +230,14 @@ async function seguradaPelaMudanca(revisaoId: string, chave: string): Promise<bo
     orderBy: { numero: 'desc' },
     select: { etapasPropostas: true },
   })
-  if (!pendente || !Array.isArray(pendente.etapasPropostas)) return false
+  if (!pendente || !Array.isArray(pendente.etapasPropostas)) return null
   const aprovadas = revisao.etapas.map((e) => ({ ...e, tipo: e.tipo as TipoDaEtapa }))
   return afetadasPelaPendente(
     aprovadas,
     pendente.etapasPropostas as unknown as DefinicaoDaEtapa[],
   ).has(chave)
+    ? 'segurada'
+    : null
 }
 
 export async function avaliarEtapasEmGates(

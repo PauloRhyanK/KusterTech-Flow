@@ -5,7 +5,6 @@
  * revisão anterior.
  */
 import { createHash } from 'node:crypto'
-import { mudancaSchema } from './mudanca'
 import { z } from 'zod'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { EstadoDaEtapa, TipoDaEtapa } from './etapas'
@@ -45,6 +44,15 @@ export const rotaDeQaSchema = z.object({
     .refine((r) => !r.split(/[/?]/).includes('..'), 'rota com ..'),
   conferir: z.string().trim().min(1).max(300),
 })
+
+export const EFEITOS = ['sem_mudanca', 'muda', 'nova', 'refaz', 'sai'] as const
+
+/** O "onde entra" que o planejador escreve em `conteudo.mudanca` quando o plano já estava em andamento. */
+export const mudancaSchema = z.object({
+  resumo: z.string().trim().min(1).max(300),
+  etapas: z.array(z.object({ chave: z.string().min(1).max(80), efeito: z.enum(EFEITOS) })).max(50),
+})
+export type Mudanca = z.infer<typeof mudancaSchema>
 
 export const conteudoDoPlanoSchema = z.object({
   objetivo: z.string().trim().min(1).max(500),
@@ -352,7 +360,7 @@ export function mudancaMaterial(antes: PlanoProposto, depois: PlanoProposto): st
 }
 
 /** Mudança material de uma etapa que continua no plano (mesma chave). */
-function mudancaDaEtapa(velha: DefinicaoDaEtapa, nova: DefinicaoDaEtapa): string[] {
+export function mudancaDaEtapa(velha: DefinicaoDaEtapa, nova: DefinicaoDaEtapa): string[] {
   const mudou: string[] = []
   if (
     velha.tipo !== nova.tipo ||
