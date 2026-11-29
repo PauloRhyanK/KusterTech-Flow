@@ -85,6 +85,7 @@ class Worker:
         self.verificador = verificador  # None: o `verificacao.verificar` do kit (Docker)
         self.toolkit = toolkit  # toolkit_.Conferencia; None: não confere (testes)
         self.parar = threading.Event()
+        self._tokens: int | None = None
         self._cancelar_atual: threading.Event | None = None
 
     # ------------------------------------------------------------ ciclo
@@ -117,6 +118,7 @@ class Worker:
         fim_do_sinal = threading.Event()
         batimento = threading.Thread(target=self._sinalizar, args=(tarefa, cancelar, fim_do_sinal), daemon=True)
         batimento.start()
+        self._tokens = None
         try:
             resultado = self.executar(tarefa, cancelar)
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira falha técnica, sem detalhe sensível
@@ -127,6 +129,8 @@ class Worker:
             self._cancelar_atual = None
 
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
+        if self._tokens:
+            envio["tokens"] = self._tokens
         try:
             self.caixa.guardar(tarefa["execucaoId"], envio)
         except OSError as erro:  # disco cheio: segue para o envio direto; a reconciliação cobre a perda
@@ -252,9 +256,18 @@ class Worker:
             agente.matar()  # nada de execução anterior fica rodando junto
             extra["ao_encerrar"] = agente.matar  # o killpg não alcança processos de outro usuário
         cmd, cwd = agente.comando(copia.execucao_id, comando)
-        return self.rodar(
+        saida = self.rodar(
             cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar, **extra
         )
+        # tokens da execução, para o painel de Desempenho (M5d)
+        uso = getattr(saida, "uso", None) or {}
+        tokens = sum(
+            int(uso.get(k) or 0)
+            for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        )
+        if tokens > 0:
+            self._tokens = (self._tokens or 0) + tokens
+        return saida
 
     def _abrir_pr(self, tarefa: dict, branch: str, base: str) -> str:
         return self.github.abrir_pr(

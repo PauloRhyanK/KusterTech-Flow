@@ -1606,6 +1606,8 @@ model ExecucaoOperacional {
   executor        String?
   conta           String?
   modelo          String?
+  /// Tokens que o agente usou (o worker informa; painel de Desempenho).
+  tokens          Int?
   sha             String?
   workerId        String?
   geracao         Int              @default(0)
@@ -1701,6 +1703,7 @@ model TurnoDePlanejamento {
   podePerguntar   Boolean          @default(false)
   /// Conta da assinatura escolhida pela regra (M5a).
   conta           String?
+  tokens          Int?
   /// Última mensagem (seq) que foi no pacote: o que o dono escrever depois ainda não foi lido.
   ateSeq          BigInt?
   workerId        String?

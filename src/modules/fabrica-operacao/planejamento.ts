@@ -742,7 +742,13 @@ async function aplicarDoTeste(
  */
 export async function receberResultadoDoTurno(
   workerId: string,
-  envio: { idExterno: string; turnoId: string; geracao: number; resultado: ResultadoDoTurno },
+  envio: {
+    idExterno: string
+    turnoId: string
+    geracao: number
+    resultado: ResultadoDoTurno
+    tokens?: number
+  },
   agora: Date,
 ): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
   const dados = { turnoId: envio.turnoId, geracao: envio.geracao, resultado: envio.resultado }
@@ -788,6 +794,7 @@ export async function receberResultadoDoTurno(
               encerradoEm: agora,
               reservaExpiraEm: null,
               modelo: r.modelo,
+              tokens: envio.tokens ?? null,
               resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue,
             },
           })

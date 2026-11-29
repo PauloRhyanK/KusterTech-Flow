@@ -132,6 +132,8 @@ export interface EnvioDeResultado {
   execucaoId: string
   geracao: number
   resultado: ResultadoDoWorker
+  /** Tokens que o agente usou (painel de Desempenho). */
+  tokens?: number
 }
 
 const EVIDENCIA_DA_FINALIDADE: Record<Exclude<Finalidade, 'executar'>, ResultadoDeGate['tipo']> = {
@@ -1185,6 +1187,12 @@ export async function receberResultado(
         return 'obsoleto'
       }
       await tx.$queryRaw`SELECT "id" FROM "EtapaOperacional" WHERE "id" = ${execucao.etapaId} FOR UPDATE`
+      if (envio.tokens) {
+        await tx.execucaoOperacional.update({
+          where: { id: execucao.id },
+          data: { tokens: envio.tokens },
+        })
+      }
       const registrar = () =>
         tx.eventoOperacional.create({
           data: {

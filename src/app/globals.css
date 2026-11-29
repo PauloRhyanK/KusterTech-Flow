@@ -1853,3 +1853,151 @@ body,
     animation: none;
   }
 }
+
+/* Desempenho da Fábrica 2.0 (classes de-*, ver src/app/(app)/fabrica/desempenho/painel-de-desempenho.tsx).
+   Desenho aprovado em docs/superpowers/specs/2026-11-29-fabrica-desempenho-desenho.html. */
+.de-periodo {
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.de-periodo[aria-current='page'] {
+  border-color: var(--marca-tech);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--marca-tech) 14%, transparent);
+}
+.de-numero {
+  --de-cor: var(--cor-informacao);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  padding: 16px;
+  background:
+    radial-gradient(
+      120% 140% at 0% 0%,
+      color-mix(in srgb, var(--de-cor) 18%, transparent),
+      transparent 55%
+    ),
+    var(--surface);
+}
+.de-numero[data-cor='sucesso'] {
+  --de-cor: var(--cor-sucesso);
+}
+.de-numero[data-cor='atencao'] {
+  --de-cor: var(--cor-atencao);
+}
+.de-numero[data-cor='execucao'] {
+  --de-cor: var(--cor-execucao);
+}
+.de-numero b {
+  display: block;
+  font-size: 28px;
+  color: var(--de-cor);
+}
+.de-numero span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.de-cartao {
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 18px;
+}
+.de-tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.de-tabela th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 8px 10px;
+}
+.de-tabela td {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+.de-modelo {
+  --de-cor: var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.de-modelo[data-modelo='Opus'] {
+  --de-cor: var(--marca-tech);
+}
+.de-modelo[data-modelo='Sonnet'] {
+  --de-cor: var(--cor-execucao);
+}
+.de-modelo[data-modelo='Navegador'] {
+  --de-cor: var(--cor-sucesso);
+}
+.de-modelo i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--de-cor);
+}
+.de-barra {
+  position: relative;
+  display: inline-block;
+  width: 120px;
+  height: 8px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-radius: 99px;
+  background: var(--border);
+}
+.de-barra i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 99px;
+  background: var(--cor-atencao);
+}
+.de-barra[data-bom] i {
+  background: var(--cor-sucesso);
+}
+.de-fila {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  height: 130px;
+  padding-top: 8px;
+}
+.de-fila li {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.de-fila i {
+  width: 100%;
+  max-width: 36px;
+  border-radius: 6px 6px 2px 2px;
+  background: var(--marca-tech);
+}
+.de-fila i[data-vazio] {
+  background: var(--border);
+}
+.de-dica {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--cor-sucesso) 35%, var(--border));
+  background: color-mix(in srgb, var(--cor-sucesso) 10%, var(--surface));
+  color: var(--text-secondary);
+}
+.de-dica[data-alerta] {
+  border-color: color-mix(in srgb, var(--cor-atencao) 45%, var(--border));
+  background: color-mix(in srgb, var(--cor-atencao) 12%, var(--surface));
+  color: var(--text-primary);
+}
