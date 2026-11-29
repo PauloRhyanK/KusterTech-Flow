@@ -25,6 +25,10 @@ describe('catálogo de módulos', () => {
       'tickets',
     ])
   })
+  it('conhecimento começa desligado e liga pelos extras', () => {
+    expect(resolverModulosAtivos(undefined).has('conhecimento')).toBe(false)
+    expect(resolverModulosAtivos('conhecimento').has('conhecimento')).toBe(true)
+  })
   it('FLOW_MODULOS_EXTRAS sem fabrica não desliga demandas porque fabrica é ativo', () => {
     expect(resolverModulosAtivos('entregas').has('demandas')).toBe(true)
   })

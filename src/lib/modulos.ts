@@ -17,6 +17,7 @@ export type ModuloId =
   | 'relatos'
   | 'tickets'
   | 'fabrica-operacao'
+  | 'conhecimento'
 
 export const CATALOGO_DE_MODULOS: Record<
   ModuloId,
@@ -40,6 +41,7 @@ export const CATALOGO_DE_MODULOS: Record<
   relatos: { ativo: true, dependeDe: ['demandas', 'decidir'] },
   tickets: { ativo: true, dependeDe: ['relatos'] },
   'fabrica-operacao': { ativo: false, dependeDe: ['fabrica', 'demandas'] },
+  conhecimento: { ativo: false, dependeDe: ['projetos'] },
 }
 
 export class ErroDeConfiguracaoDeModulos extends Error {}
