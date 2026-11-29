@@ -135,6 +135,8 @@ journalctl --user -u fabrica-worker -n 100
 
 No Flow, a aba **Fábrica → Operação** mostra o andamento. Ela depende do módulo `fabrica-operacao` (abaixo).
 
+Quando uma demanda do motor novo trava porque uma etapa bloqueou, o botão "Tentar de novo" na página da demanda manda a etapa de volta. No próximo ciclo, o worker do Flow (não o fabrica-worker da oficina) volta a etapa para a fila e zera as falhas técnicas dela; as correções continuam contando. Se a etapa bloquear de novo, a demanda trava outra vez.
+
 ### Ligar o módulo no Flow
 
 O módulo `fabrica-operacao` vem desligado. Para ligá-lo, acrescente-o a `FLOW_MODULOS_EXTRAS` no `.env` do Flow (`~devops/flow/.env`; se já houver outros módulos, separe por vírgula):
