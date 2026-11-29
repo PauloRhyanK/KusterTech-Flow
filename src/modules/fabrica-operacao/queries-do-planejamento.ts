@@ -1,8 +1,15 @@
-/** Leitura da conversa de planejamento para a tela "Planejar comigo". */
+/** Leituras da conversa de planejamento: a tela "Planejar comigo" e o que espera o dono. */
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { pedidoNaoLidoPelaVersao } from './service'
-import { montarTela, type MensagemLida, type RevisaoLida, type Tela } from './tela-do-planejamento'
+import {
+  esperaDoDono,
+  montarTela,
+  type EsperaDoDono,
+  type MensagemLida,
+  type RevisaoLida,
+  type Tela,
+} from './tela-do-planejamento'
 import type { EstadoDaRevisao } from './turnos'
 
 export interface TelaDoPlanejamento {
@@ -73,6 +80,15 @@ export async function obterTelaDoPlanejamento(
     },
   })
   if (!d || d.motor !== 'v2') return null
+  const encerrada = d.encerrada !== null || d.entregueEm !== null
+  return {
+    demanda: { id: d.id, titulo: d.titulo, projeto: d.projeto.nome, encerrada },
+    tela: await lerTela(demandaId, d.temTela, encerrada),
+  }
+}
+
+/** Lê o estado atual da conversa (mensagens, turno em curso e revisões) e monta a tela. */
+async function lerTela(demandaId: string, temTela: boolean, encerrada: boolean): Promise<Tela> {
   const [mensagens, turno, ultima, aprovada] = await Promise.all([
     db.mensagemDoPlanejamento.findMany({
       where: { demandaId },
@@ -100,21 +116,73 @@ export async function obterTelaDoPlanejamento(
       select: selecaoDaRevisao,
     }),
   ])
-  return {
-    demanda: {
-      id: d.id,
+  return montarTela({
+    temTela,
+    encerrada,
+    pedidoNaoLido: ultima ? await pedidoNaoLidoPelaVersao(db, demandaId, ultima.id) : false,
+    mensagens: mensagens as MensagemLida[],
+    turnoEmCurso: (turno?.finalidade as 'planejar' | 'criticar' | undefined) ?? null,
+    ultima: lerRevisao(ultima),
+    aprovada: lerRevisao(aprovada),
+  })
+}
+
+export interface PlanejamentoEsperandoODono {
+  demandaId: string
+  titulo: string
+  projeto: string
+  repositorio: string
+  espera: EsperaDoDono
+}
+
+/**
+ * Conversas de planejamento paradas na vez do dono. Não recebe sujeito: é leitura interna do servidor,
+ * de todos os projetos; quem a expuser a um usuário precisa autorizar antes.
+ */
+export async function planejamentosEsperandoODono(): Promise<PlanejamentoEsperandoODono[]> {
+  // a última mensagem e a última revisão de todas as demandas vêm em lote, para o pré-filtro
+  const demandas = await db.demanda.findMany({
+    where: { motor: 'v2', encerrada: null, entregueEm: null, projeto: { arquivadoEm: null } },
+    orderBy: { criadaEm: 'asc' },
+    select: {
+      id: true,
+      titulo: true,
+      temTela: true,
+      projeto: { select: { nome: true } },
+      repositorio: { select: { nomeCompleto: true } },
+      mensagensDoPlanejamento: {
+        orderBy: { seq: 'desc' },
+        take: 1,
+        select: { tipo: true, criadaEm: true },
+      },
+      planoOperacional: {
+        select: {
+          revisoes: {
+            orderBy: { numero: 'desc' },
+            take: 1,
+            select: { estado: true, criadaEm: true },
+          },
+        },
+      },
+    },
+  })
+  const esperando: PlanejamentoEsperandoODono[] = []
+  for (const d of demandas) {
+    const mensagem = d.mensagensDoPlanejamento[0]
+    const revisao = d.planoOperacional?.revisoes[0]
+    if (mensagem?.tipo !== 'pergunta' && revisao?.estado !== 'criticada') continue
+    const espera = esperaDoDono(await lerTela(d.id, d.temTela, false), {
+      pergunta: mensagem?.criadaEm ?? null,
+      revisao: revisao?.criadaEm ?? null,
+    })
+    if (espera === null) continue
+    esperando.push({
+      demandaId: d.id,
       titulo: d.titulo,
       projeto: d.projeto.nome,
-      encerrada: d.encerrada !== null || d.entregueEm !== null,
-    },
-    tela: montarTela({
-      temTela: d.temTela,
-      encerrada: d.encerrada !== null || d.entregueEm !== null,
-      pedidoNaoLido: ultima ? await pedidoNaoLidoPelaVersao(db, demandaId, ultima.id) : false,
-      mensagens: mensagens as MensagemLida[],
-      turnoEmCurso: (turno?.finalidade as 'planejar' | 'criticar' | undefined) ?? null,
-      ultima: lerRevisao(ultima),
-      aprovada: lerRevisao(aprovada),
-    }),
+      repositorio: d.repositorio.nomeCompleto,
+      espera,
+    })
   }
+  return esperando
 }

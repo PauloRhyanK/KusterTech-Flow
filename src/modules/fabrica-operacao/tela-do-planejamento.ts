@@ -206,3 +206,40 @@ export function montarTela(e: EntradaDaTela): Tela {
     mudou,
   }
 }
+
+export type EsperaDoDono =
+  | {
+      momento: 'pergunta'
+      texto: string
+      contexto: string
+      opcoes: NonNullable<MensagemLida['pergunta']>['opcoes']
+      desde: Date
+    }
+  | { momento: 'aprovar'; numero: number; objetivo: string | null | undefined; desde: Date }
+
+/** O que a conversa espera do dono agora e desde quando; null quando não espera nada dele. */
+export function esperaDoDono(
+  tela: Tela,
+  datas: { pergunta: Date | null; revisao: Date | null },
+): EsperaDoDono | null {
+  // `pensando` é a vez da Fábrica (inclui o turno em curso, quando a pergunta ainda está na tela)
+  if (tela.encerrada || tela.pensando) return null
+  if (tela.pergunta) {
+    if (datas.pergunta === null) return null
+    const { contexto, opcoes } = tela.pergunta.pergunta
+    return {
+      momento: 'pergunta',
+      texto: tela.pergunta.texto,
+      contexto,
+      opcoes,
+      desde: datas.pergunta,
+    }
+  }
+  if (tela.aprovar === null || datas.revisao === null) return null
+  return {
+    momento: 'aprovar',
+    numero: tela.aprovar.numero,
+    objetivo: tela.plano?.objetivo,
+    desde: datas.revisao,
+  }
+}
