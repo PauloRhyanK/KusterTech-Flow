@@ -4,6 +4,10 @@ import {
   amanhaAsSeis,
   chaveDaDemanda,
   chaveDaIssue,
+  chaveDoPlanejamento,
+  ORDEM_DOS_ITENS,
+  PERGUNTAS,
+  RESPOSTAS_DO_FLOW,
   chaveDaPublicacao,
   chaveValida,
   montarPilha,
@@ -20,6 +24,7 @@ import {
   type DemandaEsperando,
   type MarcaDaConversa,
 } from './model'
+import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 
 const AGORA = new Date('2026-11-21T15:00:00Z')
 
@@ -639,5 +644,132 @@ describe('texto da trava de publicação', () => {
     ).toBe(
       'Sem as rotas.\n\nPublicar mesmo assim: coloca no ar agora, com o aviso acima ainda valendo. Encerrar sem publicar: a demanda é encerrada e nada vai ao ar.',
     )
+  })
+})
+
+describe('planejamento na pilha', () => {
+  const DESDE = new Date('2026-11-21T13:00:00Z')
+  const opcoes = [
+    { rotulo: 'Só e-mail', consequencia: 'Sai mais rápido.', recomendada: true },
+    { rotulo: 'E-mail e SMS', consequencia: 'Custa mais.', recomendada: false },
+  ]
+  const naPergunta: PlanejamentoEsperandoODono = {
+    demandaId: 'd1',
+    titulo: 'Avisos do cadastro',
+    projeto: 'Projeto Alfa',
+    repositorio: 'kustertech-exemplo/alfa',
+    espera: {
+      momento: 'pergunta',
+      texto: 'Por onde avisamos?',
+      contexto: 'O cadastro não avisa ninguém.',
+      opcoes,
+      desde: DESDE,
+    },
+  }
+  const naAprovacao: PlanejamentoEsperandoODono = {
+    ...naPergunta,
+    demandaId: 'd2',
+    espera: { momento: 'aprovar', numero: 3, objetivo: 'Avisar por e-mail.', desde: DESDE },
+  }
+  const chave = chaveDoPlanejamento('d1', 'pergunta', DESDE)
+
+  it('entra logo depois da decisão da Fábrica, sem respostas rápidas', () => {
+    expect(ORDEM_DOS_ITENS.indexOf('planejamento')).toBe(
+      ORDEM_DOS_ITENS.indexOf('decisao_da_fabrica') + 1,
+    )
+    const { itens } = pilha({
+      demandas: [demanda({ id: 'z', espera: 'aprovar_desenho' })],
+      decisoes: [decisao()],
+      planejamentos: [naPergunta],
+    })
+    expect(itens.map((i) => i.tipo)).toEqual(['decisao_da_fabrica', 'planejamento', 'desenho'])
+    expect(RESPOSTAS_DO_FLOW.planejamento).toEqual([])
+    expect(respostasDoItem(itens[1]!)).toEqual([])
+  })
+
+  it('a chave leva a demanda, o momento e o instante, e é válida', () => {
+    expect(chave).toBe(`planejamento:d1:pergunta:${DESDE.getTime()}`)
+    expect(chaveValida(chave)).toBe(true)
+    expect(chaveValida(chaveDoPlanejamento('d2', 'aprovar', DESDE))).toBe(true)
+    expect(chaveValida('planejamento:d1:outro:5')).toBe(false)
+    expect(chaveValida('planejamento:d1:pergunta')).toBe(false)
+    expect(chaveValida('planejamento:d 1:pergunta:5')).toBe(false)
+  })
+
+  it('na pergunta, o item traz a pergunta, o contexto, as opções e o link da conversa', () => {
+    const { itens } = pilha({ planejamentos: [naPergunta] })
+    expect(itens).toEqual([
+      {
+        chave,
+        tipo: 'planejamento',
+        titulo: 'Avisos do cadastro',
+        pergunta: 'Por onde avisamos?',
+        projeto: 'Projeto Alfa',
+        repositorio: 'kustertech-exemplo/alfa',
+        linha: 'Planejamento · há 2 h',
+        desde: DESDE,
+        fatos: [],
+        relato: null,
+        planejamento: { contexto: 'O cadastro não avisa ninguém.', opcoes },
+        ref: {
+          tipo: 'planejamento',
+          demandaId: 'd1',
+          momento: 'pergunta',
+          href: '/fabrica/planejar/d1',
+        },
+      },
+    ])
+  })
+
+  it('na aprovação, pergunta pela versão e usa o objetivo como contexto, sem opções', () => {
+    const { itens } = pilha({ planejamentos: [naAprovacao] })
+    expect(itens[0]).toMatchObject({
+      pergunta: 'Aprovo a versão 3 do plano?',
+      planejamento: { contexto: 'Avisar por e-mail.', opcoes: [] },
+      ref: { momento: 'aprovar', href: '/fabrica/planejar/d2' },
+    })
+    expect(PERGUNTAS.planejamento).not.toBe('')
+  })
+
+  it.each([
+    ['visível', {}, 'itens'],
+    ['adiado', { adiadaAte: new Date('2026-11-22T09:00:00Z') }, null],
+    ['guardado', { guardadaEm: AGORA }, 'guardados'],
+  ] as const)('com o item da demanda %s, o planejamento fica oculto', (_, extra, onde) => {
+    const d = demanda()
+    const r = pilha({
+      demandas: [d],
+      planejamentos: [naPergunta],
+      marcas: [marca(chaveDaDemanda(d.id, d.espera, d.esperaDesde), extra)],
+    })
+    expect(r.ocultos.map((i) => i.chave)).toEqual([chave])
+    expect([...r.itens, ...r.guardados].map((i) => i.tipo)).not.toContain('planejamento')
+    if (onde) expect(r[onde].map((i) => i.tipo)).toEqual(['pedido'])
+  })
+
+  it('o planejamento guardado com o item da demanda não entra nos guardados', () => {
+    const r = pilha({
+      demandas: [demanda()],
+      planejamentos: [naPergunta],
+      marcas: [marca(chave, { guardadaEm: AGORA })],
+    })
+    expect(r.guardados).toEqual([])
+    expect(r.ocultos.map((i) => i.chave)).toEqual([chave])
+  })
+
+  it('sem item da demanda (encerrado, outra demanda ou espera sem item), não oculta', () => {
+    const d = demanda()
+    for (const e of [
+      {
+        demandas: [d],
+        marcas: [marca(chaveDaDemanda(d.id, d.espera, d.esperaDesde), { encerrada: true })],
+      },
+      { demandas: [demanda({ id: 'outra' })] },
+      { demandas: [demanda({ espera: 'planejar_comigo' })] },
+    ]) {
+      const r = pilha({ ...e, planejamentos: [naPergunta] })
+      expect(r.itens.map((i) => i.chave)).toContain(chave)
+      expect(r.ocultos).toEqual([])
+    }
   })
 })

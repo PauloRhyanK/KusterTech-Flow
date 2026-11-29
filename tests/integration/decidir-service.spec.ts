@@ -7,7 +7,7 @@ import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { respostaDoAtendenteSchema } from '@/modules/decidir/contrato'
-import { chaveDaDemanda, chaveDaIssue } from '@/modules/decidir/model'
+import { chaveDaDemanda, chaveDaIssue, chaveDoPlanejamento } from '@/modules/decidir/model'
 import { obterItem } from '@/modules/decidir/queries'
 import {
   abrirItem,
@@ -262,6 +262,32 @@ async function abrirPedido() {
 }
 
 describe('decidir / service (integração)', () => {
+  test('planejamento: abrirItem, enviarMensagem e responderRapido recusam a chave, mesmo com a Conversa no banco', async () => {
+    const { id: demandaId } = await criarPedido()
+    const chave = chaveDoPlanejamento(demandaId, 'pergunta', AGORA)
+    const { id: conversaId } = await db.conversa.create({
+      data: {
+        chave,
+        tipo: 'planejamento',
+        demandaId,
+        repositorio: REPO,
+        titulo: 'Botão de sair no menu',
+        contexto: { pr: null, relato: null },
+      },
+    })
+    const recusa = new ErroDeDominio('Este item se responde na conversa de planejamento.')
+
+    await expect(abrirItem(admin, chave, AGORA, comFixtures)).rejects.toThrow(recusa)
+    await expect(
+      enviarMensagem(admin, { conversaId, id: randomUUID(), texto: 'oi', imagens: [] }, AGORA),
+    ).rejects.toThrow(recusa)
+    await expect(
+      responderRapido(admin, { conversaId, id: randomUUID(), chave: 'retomar' }, AGORA),
+    ).rejects.toThrow(recusa)
+    expect(await mensagens(conversaId)).toEqual([])
+    expect(await cartoes(conversaId)).toEqual([])
+  })
+
   test('abrirItem de um pedido triado: conversa com mensagem FLOW "<motivo> Eu colocaria em Fila de agentes." e as cinco respostas rápidas; chamar de novo devolve a mesma conversa', async () => {
     const { chave } = await criarPedido()
     const { conversaId } = await abrirItem(admin, chave, AGORA, comFixtures)
