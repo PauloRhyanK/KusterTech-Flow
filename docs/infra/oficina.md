@@ -185,6 +185,21 @@ Esta seção trata só da Fábrica 2.0 (worker). Os problemas da Fábrica antiga
    - Causa: (a) inclui um Postgres que ainda não aceita conexão ou que cai depois de subir, porque o serviço sobe com `docker run -d` e o verificador não espera ele ficar pronto. Inclui também o `docker run` principal recusado: o código dele (ex.: 125) volta como resultado. (b) Exemplos: config de contêiner inválida (chave desconhecida, ou `TOKEN`, `SECRET` ou `PASSWORD` em `verificacao.env`), export inválido do commit, `git` ou `docker` que não executa, imagem que não baixa, serviço que o Docker recusa subir.
    - O que fazer: confira o Postgres em `servicos`, com nome `postgres`, e `DATABASE_URL` e `DATABASE_URL_TEST` em `verificacao.env`, apontando para `postgres:5432/flow_teste`. No caso (b), leia o texto depois de `verificador:` e corrija a causa: a config num PR, como em "Como destravar uma etapa", ou o Docker e a imagem na oficina.
 
+### Problemas do planejamento
+
+1. **Plano que vai ao dono pelo formato da verificação**
+   - Sintoma: o plano de uma demanda "vai sozinho" para e espera a aprovação do dono.
+   - Causa: a política (`aprovavelPelaPolitica`) só aceita `pnpm <script conhecido>` e `grep -q`, `-qF` ou `-qE`, com o texto entre aspas simples e caminho relativo, ligados por `&&`. Pipe, `;`, aspas duplas, `awk`, `sed`, `corepack` ou outro comando levam o plano ao dono.
+   - O que fazer: o dono aprova ou pede ajuste. Para as próximas demandas, ajuste o preparo do repositório (ver o item Sem preparo). Assim a verificação fica só com `pnpm` e `grep`.
+2. **Crítico que pede ajuste**
+   - Sintoma: aparece a mensagem "O crítico pediu ajustes".
+   - Causa: o plano volta ao planejador (`ajuste_do_critico`), e o dono só recebe aviso depois de três versões sem aprovação.
+   - O que fazer: espere e, quando vier o aviso, responda como seguir.
+3. **Cota esgotada** (`limite_de_uso`)
+   - Sintoma: um turno ou uma tarefa para por limite de uso.
+   - Causa: no planejamento, o turno com `limite_de_uso` conta para as três falhas seguidas. Na terceira seguida, o dono recebe aviso. Nas etapas e nos gates, não conta como falha. A tarefa espera o horário de retorno (no máximo 6 h), ou 60 min quando não há horário.
+   - O que fazer: espere a cota voltar. No planejamento, se veio o aviso, responda pedindo nova tentativa.
+
 ## Limpeza diária
 
 O script está em [`scripts/infra/limpar-oficina.sh`](../../scripts/infra/limpar-oficina.sh) e usa a regra de workspaces de [`scripts/infra/workspaces_fabrica.py`](../../scripts/infra/workspaces_fabrica.py). Na máquina, os dois ficam em `/opt/oficina/` e rodam como root pelo `oficina-limpeza.timer` às 04:00.
