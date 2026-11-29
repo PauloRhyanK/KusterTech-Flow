@@ -252,6 +252,13 @@ class TestesVerificarComFalso(unittest.TestCase):
         self.assertEqual(argv[argv.index("--pids-limit") + 1], "64")
         self.assertEqual(argv[-4:], ["node:20-alpine", "sh", "-lc", 'mkdir -p "$HOME" && npm test'])
 
+    def test_preparo_da_config_roda_antes_do_comando(self):
+        cfg = {"imagem": "node:22", "preparo": "pnpm install"}
+        _, fake = self.verificar(conteiner=cfg, comando="pnpm test")
+        self.assertEqual(
+            fake.argv("principal")[-1], 'mkdir -p "$HOME" && pnpm install || exit $?\npnpm test'
+        )
+
     def test_container_nao_recebe_nenhuma_variavel_do_pai(self):
         sujo = {
             "GH_TOKEN": "ghp_valor_secreto",
