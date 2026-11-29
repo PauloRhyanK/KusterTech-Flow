@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import {
@@ -338,6 +338,74 @@ describe('TelaDecidir', () => {
     expect(abrirItemAcao).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  test.each([
+    {
+      momento: 'pergunta' as const,
+      pergunta: 'Por onde avisamos?',
+      contexto: 'O cadastro não avisa ninguém.',
+      opcoes: [
+        { rotulo: 'Só e-mail', consequencia: 'Sai mais rápido.', recomendada: true },
+        { rotulo: 'E-mail e SMS', consequencia: 'Custa mais.', recomendada: false },
+      ],
+    },
+    {
+      momento: 'aprovar' as const,
+      pergunta: 'Aprovo a versão 3 do plano?',
+      contexto: 'Avisar quem se cadastra.',
+      opcoes: [],
+    },
+  ])(
+    'planejamento ($momento): opções só para leitura, link da conversa, sem conversa nem compositor',
+    async ({ momento, pergunta, contexto, opcoes }) => {
+      const planejamento: ItemDaPilha = {
+        ...item(7),
+        chave: `planejamento:d7:${momento}:1795600000000`,
+        tipo: 'planejamento',
+        titulo: 'Avisos do cadastro',
+        pergunta,
+        linha: 'Planejamento · há 2 h',
+        planejamento: { contexto, opcoes },
+        ref: { tipo: 'planejamento', demandaId: 'd7', momento, href: '/fabrica/planejar/d7' },
+      }
+      vi.mocked(abrirItemAcao).mockClear()
+      render(
+        <TelaDecidir
+          itens={[planejamento, item(1)]}
+          guardados={[]}
+          conversas={{}}
+          inicial={null}
+          podeAgir
+        />,
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2500)
+      })
+
+      expect(screen.getByRole('heading', { level: 2, name: 'Avisos do cadastro' })).toBeVisible()
+      expect(screen.getByText(pergunta)).toBeVisible()
+      expect(screen.getByText(contexto)).toBeVisible()
+      const lista = screen.queryByRole('list', { name: 'Opções da pergunta' })
+      if (opcoes.length === 0) expect(lista).toBeNull()
+      else {
+        const linhas = within(lista!).getAllByRole('listitem')
+        expect(linhas).toHaveLength(2)
+        expect(linhas[0]).toHaveTextContent('Só e-mail')
+        expect(linhas[0]).toHaveTextContent('Recomendada')
+        expect(linhas[0]).toHaveTextContent('Sai mais rápido.')
+        expect(linhas[1]).not.toHaveTextContent('Recomendada')
+        expect(within(lista!).queryByRole('button')).toBeNull()
+      }
+      expect(screen.getByRole('link', { name: 'Abrir a conversa' })).toHaveAttribute(
+        'href',
+        '/fabrica/planejar/d7',
+      )
+      expect(screen.getByRole('button', { name: 'Pular esta' })).toBeEnabled()
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(abrirItemAcao).not.toHaveBeenCalled()
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
 
   test('decisão da Fábrica: o cabeçalho usa a frase do corpo; o toque numa opção envia a resposta e pede o cartão, uma vez só', async () => {
     const decisao: ItemDaPilha = {

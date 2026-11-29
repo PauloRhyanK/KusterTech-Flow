@@ -7,6 +7,8 @@ import {
   type Origem,
   type TipoDeDemanda,
 } from '@/modules/demandas/model'
+import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
+import type { EsperaDoDono } from '@/modules/fabrica-operacao/tela-do-planejamento'
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
@@ -20,12 +22,14 @@ export type TipoDeItem =
   | 'pedido'
   | 'concluir_etapa'
   | 'publicacao'
+  | 'planejamento'
 
 export const ORDEM_DOS_ITENS: readonly TipoDeItem[] = [
   'trava',
   'publicacao',
   'fim_de_fase',
   'decisao_da_fabrica',
+  'planejamento',
   'desenho',
   'nao_classificada',
   'pedido',
@@ -124,6 +128,13 @@ export type RefDoItem =
       avisoId: string
       tom: 'erro' | 'atencao'
     }
+  | {
+      tipo: 'planejamento'
+      demandaId: string
+      momento: EsperaDoDono['momento']
+      /** A conversa "Planejar comigo", onde o item é respondido. */
+      href: string
+    }
 
 export interface ItemDaPilha {
   chave: string
@@ -140,6 +151,11 @@ export interface ItemDaPilha {
   pedido?: string | null
   /** O plano curto da triagem para uma decisão de produto. */
   plano?: PlanoDaTriagem | null
+  /** O contexto e as opções do planejamento; na aprovação, o objetivo do plano e nenhuma opção. */
+  planejamento?: {
+    contexto: string
+    opcoes: Extract<EsperaDoDono, { momento: 'pergunta' }>['opcoes']
+  }
   ref: RefDoItem
 }
 
@@ -152,6 +168,7 @@ export const PERGUNTAS: Record<TipoDeItem, string> = {
   pedido: 'Fazemos isso agora, depois, ou não fazemos?',
   concluir_etapa: 'Posso marcar esta etapa como concluída?',
   publicacao: 'Confira o que aconteceu na tela Publicação.',
+  planejamento: 'A Fábrica espera você na conversa de planejamento.',
 }
 
 const RESPOSTAS_DE_PEDIDO = [
@@ -182,6 +199,8 @@ export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rot
   decisao_da_fabrica: [],
   // O aviso da publicação não fecha por aqui: some quando a fila volta a andar (ou em 24 h).
   publicacao: [],
+  // Responde-se na própria conversa de planejamento.
+  planejamento: [],
 }
 
 const BOTOES_DA_TRAVA_DE_PUBLICACAO =
@@ -280,6 +299,15 @@ export function chaveDaPublicacao(avisoId: string, desde: Date): string {
   return `publicacao:${avisoId}:${desde.getTime()}`
 }
 
+export function chaveDoPlanejamento(
+  demandaId: string,
+  momento: EsperaDoDono['momento'],
+  desde: Date,
+): string {
+  return `planejamento:${demandaId}:${momento}:${desde.getTime()}`
+}
+
+const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar):\d+$/
 const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
@@ -289,6 +317,7 @@ const CHAVE_DE_DEMANDA =
 export function chaveValida(chave: string): boolean {
   if (chave.startsWith('issue:')) return URL_DE_ISSUE.test(chave.slice('issue:'.length))
   if (chave.startsWith('publicacao:')) return CHAVE_DA_PUBLICACAO.test(chave)
+  if (chave.startsWith('planejamento:')) return CHAVE_DO_PLANEJAMENTO.test(chave)
   return CHAVE_DE_DEMANDA.test(chave)
 }
 
@@ -529,6 +558,32 @@ function itemDaPublicacao(a: AvisoDaPublicacaoNaPilha, agora: Date): ItemDaPilha
   }
 }
 
+function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaPilha {
+  const { espera } = p
+  const naPergunta = espera.momento === 'pergunta'
+  return {
+    chave: chaveDoPlanejamento(p.demandaId, espera.momento, espera.desde),
+    tipo: 'planejamento',
+    titulo: p.titulo,
+    pergunta: naPergunta ? espera.texto : `Aprovo a versão ${espera.numero} do plano?`,
+    projeto: p.projeto,
+    repositorio: p.repositorio,
+    linha: `Planejamento · ${formatarIdade(espera.desde, agora)}`,
+    desde: espera.desde,
+    fatos: [],
+    relato: null,
+    planejamento: naPergunta
+      ? { contexto: espera.contexto, opcoes: espera.opcoes }
+      : { contexto: espera.objetivo ?? '', opcoes: [] },
+    ref: {
+      tipo: 'planejamento',
+      demandaId: p.demandaId,
+      momento: espera.momento,
+      href: `/fabrica/planejar/${p.demandaId}`,
+    },
+  }
+}
+
 function pesoDoTom(item: ItemDaPilha): number {
   return item.ref.tipo === 'publicacao' && item.ref.tom === 'atencao' ? 1 : 0
 }
@@ -538,10 +593,12 @@ export function montarPilha(e: {
   decisoes: readonly DecisaoDoRetrato[]
   /** Os avisos da fila de publicação; sem o módulo, nenhum. */
   publicacoes?: readonly AvisoDaPublicacaoNaPilha[]
+  /** As conversas de planejamento paradas na vez do dono. */
+  planejamentos?: readonly PlanejamentoEsperandoODono[]
   marcas: readonly MarcaDaConversa[]
   agora: Date
   nomeDoProjeto: (repo: string) => string | null
-}): { itens: ItemDaPilha[]; guardados: ItemDaPilha[] } {
+}): { itens: ItemDaPilha[]; guardados: ItemDaPilha[]; ocultos: ItemDaPilha[] } {
   const todos: ItemDaPilha[] = []
   for (const d of e.demandas) {
     const tipo = tipoDaDemanda(d)
@@ -555,13 +612,25 @@ export function montarPilha(e: {
     todos.push(itemDaDecisao(d, Number(m[3]), e.nomeDoProjeto))
   }
   for (const a of e.publicacoes ?? []) todos.push(itemDaPublicacao(a, e.agora))
+  for (const p of e.planejamentos ?? []) todos.push(itemDoPlanejamento(p, e.agora))
 
   const marcas = new Map(e.marcas.map((m) => [m.chave, m]))
   const itens: ItemDaPilha[] = []
   const guardados: ItemDaPilha[] = []
+  const ocultos: ItemDaPilha[] = []
+  // A demanda que já tem item aberto (visível, adiado ou guardado) não aparece duas vezes.
+  const comItemDaDemanda = new Set(
+    todos.flatMap((i) =>
+      i.ref.tipo === 'demanda' && !marcas.get(i.chave)?.encerrada ? [i.ref.demandaId] : [],
+    ),
+  )
   for (const item of todos) {
     const marca = marcas.get(item.chave)
     if (marca?.encerrada) continue
+    if (item.ref.tipo === 'planejamento' && comItemDaDemanda.has(item.ref.demandaId)) {
+      ocultos.push(item)
+      continue
+    }
     if (marca?.adiadaAte && marca.adiadaAte.getTime() > e.agora.getTime()) continue
     if (marca?.guardadaEm) guardados.push(item)
     else itens.push(item)
@@ -589,7 +658,8 @@ export function montarPilha(e: {
   }
   itens.sort(comparar)
   guardados.sort(comparar)
-  return { itens, guardados }
+  ocultos.sort(comparar)
+  return { itens, guardados, ocultos }
 }
 
 const DIA_DE_SP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' })

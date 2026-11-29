@@ -93,6 +93,7 @@ describe('ACOES_POR_TIPO', () => {
       concluir_etapa: ['concluir'],
       // O aviso da publicação não fecha por cartão: resolve-se na tela Publicação.
       publicacao: [],
+      planejamento: [],
     })
   })
 })
