@@ -5,7 +5,8 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - a conversa com o dono até aqui (as respostas dele são decisões);
 - a versão atual do plano, quando já existe, com os problemas da conferência automática ou os apontamentos
   do crítico;
-- `motivo` (por que é a sua vez), `podePerguntar` e `repositorioId` (o id que vai em toda etapa).
+- `motivo` (por que é a sua vez), `podePerguntar`, `repositorioId` (o repositório da demanda) e
+  `repositorios` (os do projeto: uma etapa pode ir para qualquer um deles, pelo `id`).
 
 ## Como trabalhar
 
@@ -33,8 +34,8 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - `triagem.risco`: `baixo`, `medio` ou `alto`. Mexer em dados, autorização, pagamento ou migração não é baixo.
 - Etapas: no máximo uma etapa de implementação por PR. Cada etapa tem `chave` (minúsculas e hífens), `tipo`
   (`implementacao` ou `leitura`), `papel` (`engenheiro`), `instrucoes` curtas e objetivas, `verificacao`
-  (o comando que prova a etapa, por exemplo `pnpm test` ou um teste específico), `repositorioId` (o do
-  arquivo), `arquivos` (globs relativos à raiz, sem `..`, sem `./`, sem `/` no início), `dependeDe` (chaves) e
+  (o comando que prova a etapa, por exemplo `pnpm test` ou um teste específico), `repositorioId` (o id do
+  repositório da etapa, um dos de `repositorios`; na dúvida, o da demanda), `arquivos` (globs relativos à raiz, sem `..`, sem `./`, sem `/` no início), `dependeDe` (chaves) e
   `prioridade` (0 é o normal).
 - Nunca inclua `.claude/`, `.fabrica/`, `.warren/` nem arquivos `.env` em `arquivos`.
 - Se a demanda tem tela (`demanda.temTela`), a primeira etapa é o desenho: `tipo` `desenho`, `papel`

@@ -249,7 +249,13 @@ const travaDoPlano = (planoId: string) =>
 async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
   const demanda = await tx.demanda.findUnique({
     where: { id: demandaId },
-    select: { repositorioId: true, encerrada: true, entregueEm: true, temTela: true },
+    select: {
+      repositorioId: true,
+      encerrada: true,
+      entregueEm: true,
+      temTela: true,
+      projeto: { select: { repositorios: { select: { id: true } } } },
+    },
   })
   if (!demanda) throw new ErroDeDominio('Demanda não encontrada.')
   if (demanda.encerrada !== null || demanda.entregueEm !== null) {
@@ -258,7 +264,11 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
     )
   }
   if (demanda.repositorioId === null) throw new ErroDeDominio('A demanda não tem repositório.')
-  return { repositorioId: demanda.repositorioId, temTela: demanda.temTela }
+  return {
+    repositorioId: demanda.repositorioId,
+    temTela: demanda.temTela,
+    repositoriosDoProjeto: demanda.projeto.repositorios.map((r) => r.id),
+  }
 }
 
 type LinhaDaDefinicao = Pick<
@@ -401,6 +411,7 @@ export async function proporRevisaoNa(
   const problemas = lidas.success
     ? validarPlano(proposto, {
         repositorioDaDemanda: demanda.repositorioId,
+        repositoriosDoProjeto: demanda.repositoriosDoProjeto,
         origem: e.origem,
         temTela: demanda.temTela,
       })

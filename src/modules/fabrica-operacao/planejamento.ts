@@ -56,6 +56,8 @@ export interface PacoteDoTurno {
   podePerguntar: boolean
   perguntasRestantes: number
   repositorioId: string
+  /** Repositórios do projeto (M5c): as etapas podem ir para qualquer um. */
+  repositorios: { id: string; nome: string }[]
   demanda: {
     titulo: string
     descricao: string | null
@@ -235,6 +237,7 @@ async function pacote(
       temTela: true,
       repositorioId: true,
       repositorio: { select: { nomeCompleto: true } },
+      projeto: { select: { repositorios: { select: { id: true, nomeCompleto: true } } } },
     },
   })
   const mensagens = (
@@ -271,6 +274,7 @@ async function pacote(
       podePerguntar: decisao.tipo === 'planejar' && decisao.podePerguntar,
       perguntasRestantes: Math.max(0, MAX_PERGUNTAS - perguntasFeitas),
       repositorioId: d.repositorioId!,
+      repositorios: d.projeto.repositorios.map((r) => ({ id: r.id, nome: r.nomeCompleto })),
       demanda: {
         titulo: d.titulo,
         descricao: d.descricao,

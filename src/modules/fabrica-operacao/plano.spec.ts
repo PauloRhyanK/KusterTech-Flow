@@ -86,7 +86,7 @@ describe('validarPlano', () => {
   test('etapa em outro repositório ou em caminho protegido é recusada', () => {
     expect(
       validarPlano(plano({ etapas: [etapa('a', { repositorioId: 'repo-b' })] }), ctx).join(),
-    ).toMatch(/repositório da demanda/)
+    ).toMatch(/projeto da demanda/)
     expect(
       validarPlano(
         plano({ etapas: [etapa('a', { arquivos: ['.claude/settings.json'] })] }),
