@@ -466,10 +466,13 @@ Limitações:
     "cpus": "2",
     "pids": 512,
     "env": {},
-    "servicos": [{ "nome": "postgres", "imagem": "postgres:17", "env": { "POSTGRES_PASSWORD": "teste" } }]
+    "servicos": [{ "nome": "postgres", "imagem": "postgres:17", "env": { "POSTGRES_PASSWORD": "teste" } }],
+    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate"
   }
   ```
 
+  Esse `preparo` é de um repositório com pnpm e Prisma. Cada repositório ajusta os passos. O `preparo` é opcional. Ele roda antes de todo comando de verificação, no mesmo contêiner e no mesmo shell. Por isso, um `export` feito nele vale para o comando. Se ele falhar, o código de saída dele vira o resultado e o comando não roda. Encadeie os passos com `&&`: o código só acrescenta `|| exit $?` no fim do texto, então com `;` ou várias linhas uma falha no meio pode passar.
+
   Banco e outros serviços de que a verificação precisa entram em `servicos`, acessíveis pelo `nome`.
 
-- **Contrato do comando de verificação:** o contêiner recebe um export novo do commit, **sem `node_modules`** nem nada fora do Git, roda com um usuário não root (o uid do despachante), com `HOME=/tmp/home`, e com a rede da config (`internet` ou `isolada`). O comando precisa instalar as dependências, por exemplo `corepack pnpm install --frozen-lockfile && corepack pnpm test` (`corepack enable` falha: o usuário não root não escreve em `/usr/local/bin`). Um `pnpm test` puro sai com 127 (comando não encontrado) e vira uma decisão da raia. As skills `fabrica-*` precisam gerar comandos nesse formato.
+- **Contrato do comando de verificação:** o contêiner recebe um export novo do commit, **sem `node_modules`** nem nada fora do Git, roda com um usuário não root (o uid do despachante), com `HOME=/tmp/home`, e com a rede da config (`internet` ou `isolada`). O comando pode ser só o teste (ex.: `pnpm test`) apenas quando o `preparo` instala as dependências **e** põe o `pnpm` no PATH (`--install-directory` + `export PATH`). Em qualquer outro caso (sem `preparo` ou com um `preparo` parcial, como só `corepack pnpm install`), o comando chama o pnpm via `corepack` e instala o que o `preparo` não instalou (ex.: `corepack pnpm install --frozen-lockfile && corepack pnpm test`). Sem `--install-directory`, `corepack enable` falha: o usuário não root não escreve em `/usr/local/bin`. Quando o `preparo` não pôs o `pnpm` no PATH, um `pnpm test` puro sai com 127 (comando não encontrado) e vira uma decisão da raia. As skills `fabrica-*` geram o comando curto só no caso do `preparo` completo. Nos outros casos, geram o comando longo.
