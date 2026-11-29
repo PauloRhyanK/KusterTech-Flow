@@ -163,6 +163,8 @@ describe('planejamento (M4b)', () => {
     await responder(t2!.execucaoId, saida(plano('medio')), depois(3))
     const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
     expect(rev).toMatchObject({ estado: 'validada', modeloPlanejador: 'opus' })
+    // K1: a versão guarda os itens do catálogo que o pacote trouxe (aqui, nenhum)
+    expect(rev.conhecimentoConsultado).toEqual([])
 
     const t3 = await pegarTurno(w1, depois(4))
     expect(t3).toMatchObject({ finalidade: 'criticar', papel: 'critico' })

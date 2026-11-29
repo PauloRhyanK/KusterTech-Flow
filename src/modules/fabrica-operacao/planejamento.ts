@@ -11,7 +11,12 @@ import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { termosDaBusca } from '@/modules/conhecimento/model'
-import { buscarParaDemanda, type ItemParaOPlanejador } from '@/modules/conhecimento/service'
+import {
+  buscarParaDemanda,
+  trechosParaDemanda,
+  type ItemParaOPlanejador,
+  type TrechoParaOPlanejador,
+} from '@/modules/conhecimento/service'
 import { proximaTentativa } from './agenda'
 import { registrarEventoNa } from '@/modules/demandas/service'
 import {
@@ -84,6 +89,8 @@ export interface PacoteDoTurno {
   } | null
   /** Itens do catálogo que esta demanda pode usar (escopo do cliente), os mais próximos do pedido. */
   conhecimento: ItemParaOPlanejador[]
+  /** Trechos das fontes do conhecimento (K1) que casam com o pedido, no escopo da demanda. */
+  fontes: TrechoParaOPlanejador[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
 }
@@ -264,12 +271,8 @@ async function pacote(
       critica: true,
     },
   })
-  const conhecimento = await buscarParaDemanda(
-    tx,
-    demandaId,
-    termosDaBusca(`${d.titulo} ${d.descricao ?? ''}`),
-    agora,
-  )
+  const termos = termosDaBusca(`${d.titulo} ${d.descricao ?? ''}`)
+  const conhecimento = await buscarParaDemanda(tx, demandaId, termos, agora)
   return {
     repo: d.repositorio!.nomeCompleto,
     ateSeq: mensagens.at(-1)?.seq ?? null,
@@ -306,6 +309,7 @@ async function pacote(
           }
         : null,
       conhecimento,
+      fontes: await trechosParaDemanda(tx, demandaId, termos),
       andamento: await andamentoDaDemanda(tx, demandaId),
     },
   }
@@ -620,6 +624,17 @@ async function aplicarDoPlanejador(
     })
     return true
   }
+  // o que o pacote deste pedido traz do catálogo fica gravado na versão (K1)
+  const pedido = await tx.demanda.findUniqueOrThrow({
+    where: { id: turno.demandaId },
+    select: { titulo: true, descricao: true },
+  })
+  const consultados = await buscarParaDemanda(
+    tx,
+    turno.demandaId,
+    termosDaBusca(`${pedido.titulo} ${pedido.descricao ?? ''}`),
+    agora,
+  )
   const revisao = await proporRevisaoNa(
     tx,
     {
@@ -628,6 +643,7 @@ async function aplicarDoPlanejador(
       etapas: r.etapas,
       origem: 'planejador',
       modeloPlanejador: modelo,
+      conhecimentoConsultado: consultados.map((c) => ({ itemId: c.id, versao: c.versao })),
     },
     agora,
   )
