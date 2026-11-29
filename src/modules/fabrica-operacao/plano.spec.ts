@@ -83,10 +83,20 @@ describe('validarPlano', () => {
     ).toMatch(/ciclo/)
   })
 
+  test('com código em outro repositório do projeto, o da demanda precisa ter código também', () => {
+    const multi = { ...ctx, repositoriosDoProjeto: ['repo-a', 'repo-b'] }
+    expect(
+      validarPlano(plano({ etapas: [etapa('a', { repositorioId: 'repo-b' })] }), multi).join(),
+    ).toMatch(/repositório da demanda/)
+    expect(
+      validarPlano(plano({ etapas: [etapa('a'), etapa('b', { repositorioId: 'repo-b' })] }), multi),
+    ).toEqual([])
+  })
+
   test('etapa em outro repositório ou em caminho protegido é recusada', () => {
     expect(
       validarPlano(plano({ etapas: [etapa('a', { repositorioId: 'repo-b' })] }), ctx).join(),
-    ).toMatch(/repositório da demanda/)
+    ).toMatch(/projeto da demanda/)
     expect(
       validarPlano(
         plano({ etapas: [etapa('a', { arquivos: ['.claude/settings.json'] })] }),

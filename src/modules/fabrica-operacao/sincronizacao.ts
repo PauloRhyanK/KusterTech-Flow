@@ -27,6 +27,8 @@ async function fotografar(demandaId: string): Promise<{
   repositorioId: string
   aprovadaPorId: string | null
   revisaoId: string | null
+  /** Todas as partes, pela chave (M5c). */
+  partes: Map<string, { id: string; repositorioId: string }>
   aprendizado: {
     projetoId: string
     titulo: string
@@ -50,10 +52,12 @@ async function fotografar(demandaId: string): Promise<{
       desenhoAprovado: true,
       partes: {
         orderBy: { ordem: 'asc' },
-        take: 1,
         select: {
           id: true,
           chave: true,
+          objetivo: true,
+          ordem: true,
+          dependeDe: true,
           estado: true,
           chegaAoAr: true,
           pedidoId: true,
@@ -91,6 +95,12 @@ async function fotografar(demandaId: string): Promise<{
                   motivo: true,
                   arquivoId: true,
                   criadaEm: true,
+                  repositorio: {
+                    select: {
+                      nomeCompleto: true,
+                      configuracaoDePublicacao: { select: { deployAutomatico: true } },
+                    },
+                  },
                   _count: { select: { execucoes: true } },
                 },
               },
@@ -100,8 +110,17 @@ async function fotografar(demandaId: string): Promise<{
       },
     },
   })
-  const parte = d?.partes[0]
+  // a de entrada é a primeira viva; as descartadas ficam na foto para o problema da demanda
+  const parte = d?.partes.find((p) => p.estado !== 'DESCARTADA')
   if (!d || !parte) return null
+  // o teste no navegador roda na parte que chega ao ar sozinha (versão com deploy automático)
+  const testavel =
+    d.partes.find(
+      (p) =>
+        p.estado !== 'DESCARTADA' &&
+        p.chegaAoAr === 'VERSAO' &&
+        p.repositorio.configuracaoDePublicacao?.deployAutomatico === true,
+    ) ?? parte
   const revisao = d.planoOperacional?.revisoes[0] ?? null
   const marco =
     (d.etapas as unknown as EtapaDefinida[]).find((e) => e.chave === d.etapaAtual)?.marco ?? null
@@ -168,6 +187,7 @@ async function fotografar(demandaId: string): Promise<{
     },
     parteId: parte.id,
     repositorioId: parte.repositorioId,
+    partes: new Map(d.partes.map((p) => [p.chave, { id: p.id, repositorioId: p.repositorioId }])),
     revisaoId: revisao?.id ?? null,
     // plano aprovado pela política não tem quem aprovou: quem abriu a demanda responde pela publicação
     aprovadaPorId: revisao?.aprovadaPorId ?? d.criadaPorId ?? null,
@@ -191,7 +211,36 @@ async function fotografar(demandaId: string): Promise<{
         prUrl: e.prUrl,
         motivo: e.motivo,
         tentativas: e._count.execucoes,
+        repositorio: e.repositorio.nomeCompleto,
+        tipo: e.tipo,
       })),
+      partes: d.partes.map((p) => ({
+        chave: p.chave,
+        repositorio: p.repositorio.nomeCompleto,
+        estado: p.estado,
+        chegaAoAr: p.chegaAoAr,
+        pedidoId: p.pedidoId,
+        commitAlvo: p.commitAlvo,
+        objetivo: p.objetivo ?? undefined,
+        ordem: p.ordem,
+        dependeDe: p.dependeDe,
+      })),
+      reposComMerge: [
+        ...new Set(
+          (
+            await db.etapaOperacional.findMany({
+              where: { estado: 'mergeada', revisao: { plano: { demandaId } } },
+              select: { repositorio: { select: { nomeCompleto: true } } },
+            })
+          ).map((e) => e.repositorio.nomeCompleto),
+        ),
+      ],
+      chegadaPorRepositorio: Object.fromEntries(
+        (revisao?.etapas ?? []).map((e) => [
+          e.repositorio.nomeCompleto,
+          e.repositorio.configuracaoDePublicacao?.deployAutomatico ? 'versao' : 'publicacao',
+        ]),
+      ),
       merges,
       parte: {
         chave: parte.chave,
@@ -216,17 +265,17 @@ async function fotografar(demandaId: string): Promise<{
       desenhoAprovado: d.desenhoAprovado,
       teste: {
         possivel:
-          parte.chegaAoAr === 'VERSAO' &&
-          parte.repositorio.configuracaoDePublicacao?.deployAutomatico === true &&
+          testavel.chegaAoAr === 'VERSAO' &&
+          testavel.repositorio.configuracaoDePublicacao?.deployAutomatico === true &&
           Array.isArray(conteudo.qa) &&
           conteudo.qa.length > 0,
         esgotado:
-          parte.commitAlvo !== null &&
+          testavel.commitAlvo !== null &&
           (await db.turnoDePlanejamento.count({
             where: {
               demandaId,
               finalidade: 'testar',
-              motivo: `commit:${parte.commitAlvo}`,
+              motivo: `commit:${testavel.commitAlvo}`,
               falhou: true,
               iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
             },
@@ -252,22 +301,26 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
   }
   if (passo.tipo === 'publicar') {
     if (lido.aprovadaPorId === null) return false
+    // a parte que publica (M5c: cada repositório a sua); sem nome, a de entrada
+    const alvo = passo.parte ? lido.partes.get(passo.parte) : undefined
+    const parteId = alvo?.id ?? lido.parteId
+    const repositorioId = alvo?.repositorioId ?? lido.repositorioId
     const config = await db.configuracaoDePublicacao.findUnique({
-      where: { repositorioId: lido.repositorioId },
+      where: { repositorioId },
       select: { modoPadrao: true, baseRedefinidaEm: true },
     })
     await registrarChegada(
-      lido.repositorioId,
+      repositorioId,
       { usuarioId: lido.aprovadaPorId },
       { commit: passo.commit, descricao: 'Entrega da Fábrica 2.0' },
       demandaId,
       config,
       agora,
-      lido.parteId,
+      parteId,
     )
     // só segue se o pedido ficou ligado à parte; senão o próximo ciclo pediria de novo
     const parte = await db.parteDaDemanda.findUnique({
-      where: { id: lido.parteId },
+      where: { id: parteId },
       select: { pedidoId: true },
     })
     if (parte?.pedidoId === null || parte?.pedidoId === undefined) {

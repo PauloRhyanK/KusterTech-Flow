@@ -270,3 +270,160 @@ describe('fila de publicação com deploy automático', () => {
     expect(chamadas).not.toContain('dispararWorkflow')
   })
 })
+
+describe('mais de um repositório (M5c)', () => {
+  test('etapas em dois repositórios do projeto: uma parte por repositório, cada uma feita e publicada', async () => {
+    const api = await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9302),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'PauloRhyanK/flow-api',
+        urlHtml: 'https://github.com/PauloRhyanK/flow-api',
+        privado: false,
+        projetoId,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+    await db.configuracaoDePublicacao.create({
+      data: { repositorioId: api.id, workflow: 'deploy.yml' },
+    })
+    const { id } = await db.$transaction((tx) =>
+      abrirDemanda(
+        tx,
+        {
+          projetoId,
+          repositorioId,
+          titulo: 'Em dois repositórios',
+          descricao: null,
+          tipo: 'ajuste',
+          nivel: 'vai_sozinho',
+          temTela: false,
+          origem: 'flow',
+          usuarioId: admin.usuarioId,
+        },
+        AGORA,
+      ),
+    )
+    const etapa = (chave: string, repo: string) => ({
+      chave,
+      tipo: 'implementacao' as const,
+      papel: 'engenheiro',
+      instrucoes: 'x',
+      verificacao: 'pnpm test',
+      repositorioId: repo,
+      arquivos: [`src/${chave}/**`],
+      dependeDe: [],
+      prioridade: 0,
+    })
+    await registrarPlanoAprovado(admin, {
+      demandaId: id,
+      conteudo: { objetivo: 'x', triagem: { risco: 'baixo' } },
+      etapas: [etapa('web', repositorioId), etapa('api', api.id)],
+    })
+    await sincronizarDemandasV2(AGORA)
+    const partes = await db.parteDaDemanda.findMany({
+      where: { demandaId: id },
+      orderBy: { ordem: 'asc' },
+      select: { chave: true, estado: true, chegaAoAr: true },
+    })
+    expect(partes).toEqual([
+      expect.objectContaining({ chegaAoAr: 'VERSAO' }),
+      { chave: 'flow-api', estado: 'EM_CURSO', chegaAoAr: 'PUBLICACAO' },
+    ])
+
+    const PR_API = 'https://github.com/PauloRhyanK/flow-api/pull/5'
+    await db.etapaOperacional.updateMany({
+      where: { chave: 'web' },
+      data: { estado: 'mergeada', prUrl: PR },
+    })
+    await db.etapaOperacional.updateMany({
+      where: { chave: 'api' },
+      data: { estado: 'mergeada', prUrl: PR_API },
+    })
+    for (const [repo, numero, url, sha] of [
+      [repositorioId, 301, PR, SHA],
+      [api.id, 5, PR_API, 'f'.repeat(40)],
+    ] as const) {
+      await db.pullRequestGitHub.create({
+        data: {
+          repositorioId: repo,
+          githubId: BigInt(numero + 1000),
+          numero,
+          titulo: 'x',
+          estado: 'MERGEADO',
+          rascunho: false,
+          urlHtml: url,
+          branch: 'fabrica/x',
+          shaHead: 'd'.repeat(40),
+          shaMerge: sha,
+          issuesReferenciadas: [],
+          mergeadoNoGitHub: AGORA,
+          atualizadoNoGitHub: AGORA,
+          sincronizadoEm: AGORA,
+        } as never,
+      })
+    }
+    await sincronizarDemandasV2(AGORA)
+    const depois = await db.parteDaDemanda.findMany({
+      where: { demandaId: id },
+      orderBy: { ordem: 'asc' },
+      select: { chave: true, estado: true, commitAlvo: true, pedidoId: true },
+    })
+    expect(depois[1]).toMatchObject({ chave: 'flow-api', commitAlvo: 'f'.repeat(40) })
+    expect(depois[1]!.pedidoId).not.toBeNull() // a parte por publicação pediu a sua
+    expect(depois[0]).toMatchObject({ commitAlvo: SHA, pedidoId: null }) // a de versão espera a versão
+  })
+
+  test('repositório de outro projeto continua recusado no plano', async () => {
+    const outro = await db.projeto.create({ data: { nome: 'Outro', nomeNormalizado: 'outro' } })
+    const alheio = await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9303),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'PauloRhyanK/alheio',
+        urlHtml: 'https://github.com/PauloRhyanK/alheio',
+        privado: false,
+        projetoId: outro.id,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+    const { id } = await db.$transaction((tx) =>
+      abrirDemanda(
+        tx,
+        {
+          projetoId,
+          repositorioId,
+          titulo: 'x',
+          descricao: null,
+          tipo: 'ajuste',
+          nivel: 'vai_sozinho',
+          temTela: false,
+          origem: 'flow',
+          usuarioId: admin.usuarioId,
+        },
+        AGORA,
+      ),
+    )
+    await expect(
+      registrarPlanoAprovado(admin, {
+        demandaId: id,
+        conteudo: { objetivo: 'x' },
+        etapas: [
+          {
+            chave: 'a',
+            tipo: 'implementacao',
+            papel: 'engenheiro',
+            instrucoes: 'x',
+            verificacao: 'pnpm test',
+            repositorioId: alheio.id,
+            arquivos: ['src/**'],
+            dependeDe: [],
+            prioridade: 0,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/projeto da demanda/)
+  })
+})
