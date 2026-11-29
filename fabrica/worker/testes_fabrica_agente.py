@@ -33,6 +33,20 @@ class PacoteTest(unittest.TestCase):
         self.assertFalse((destino / "sub" / ".git").exists())
         self.assertFalse((destino / "fifo").exists())
 
+    def test_dependencias_e_restos_de_build_nao_voltam_no_pacote(self):
+        origem = self.base / "o"
+        for pasta in ("node_modules/x", "app/node_modules/y", ".next/cache", "test-results"):
+            (origem / pasta).mkdir(parents=True)
+            (origem / pasta / "f").write_text("x")
+        (origem / "src").mkdir()
+        (origem / "src" / "a.ts").write_text("a")
+        destino = self.base / "d"
+        destino.mkdir()
+        fa.desempacotar(fa.empacotar(str(origem)), str(destino))
+        self.assertTrue((destino / "src" / "a.ts").exists())
+        for pasta in ("node_modules", "app/node_modules", ".next", "test-results"):
+            self.assertFalse((destino / pasta).exists(), pasta)
+
     def test_atalho_para_fora_e_recusado_na_extracao(self):
         for alvo in ("/home/devops/.warren-gh-token", "../../fora"):
             with self.subTest(alvo=alvo):
