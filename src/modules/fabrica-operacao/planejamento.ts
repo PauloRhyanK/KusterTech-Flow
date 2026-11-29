@@ -419,6 +419,7 @@ async function oferecerTeste(
         where: { estado: { not: 'DESCARTADA' } },
         orderBy: { ordem: 'asc' },
         select: {
+          estado: true,
           chegaAoAr: true,
           commitAlvo: true,
           repositorio: {
@@ -451,7 +452,8 @@ async function oferecerTeste(
     if (
       !parte?.commitAlvo ||
       !config?.deployAutomatico ||
-      config.versaoNoAr !== parte.commitAlvo ||
+      // no ar: a versão conferida contém o commit (pode ser mais nova, com outras demandas depois)
+      (parte.estado !== 'NO_AR' && config.versaoNoAr !== parte.commitAlvo) ||
       !Array.isArray(rotas) ||
       rotas.length === 0
     ) {
