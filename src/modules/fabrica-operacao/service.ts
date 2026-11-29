@@ -29,7 +29,7 @@ import {
 import {
   REVISOES_PENDENTES,
   etapasDaAprovacao,
-  etapasDoPlanoSchema,
+  lerEtapasDoPlano,
   hashDoPlano,
   mudancaMaterial,
   validarPlano,
@@ -403,19 +403,19 @@ export async function proporRevisaoNa(
   e: PropostaDeRevisao,
   agora: Date,
 ): Promise<RevisaoProposta> {
-  const lidas = etapasDoPlanoSchema.safeParse(e.etapas)
-  const etapas: EtapaDoPlano[] = lidas.success ? lidas.data : []
+  const lidas = lerEtapasDoPlano(e.etapas)
+  const etapas: EtapaDoPlano[] = lidas.ok ? lidas.etapas : []
   const proposto = { conteudo: e.conteudo, etapas }
   const hash = hashDoPlano(proposto)
   const demanda = await demandaQueAceitaPlano(tx, e.demandaId)
-  const problemas = lidas.success
+  const problemas = lidas.ok
     ? validarPlano(proposto, {
         repositorioDaDemanda: demanda.repositorioId,
         repositoriosDoProjeto: demanda.repositoriosDoProjeto,
         origem: e.origem,
         temTela: demanda.temTela,
       })
-    : ['As etapas do plano vieram em formato inválido.']
+    : lidas.problemas
   // reaproveitamento citado: o item existe, esta demanda pode usá-lo e a versão é a do catálogo (AC05/AC16)
   const citados = reutilizacaoCitada(e.conteudo)
   if (citados.length > 0) {

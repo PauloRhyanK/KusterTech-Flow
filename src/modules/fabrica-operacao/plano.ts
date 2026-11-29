@@ -90,7 +90,7 @@ export const etapaDoPlanoSchema = z
     tipo: z.enum(['implementacao', 'leitura', 'desenho']),
     papel: z.string().max(40),
     instrucoes: z.string().max(8000),
-    verificacao: z.string().max(500),
+    verificacao: z.string().max(1000),
     repositorioId: z.string().max(80),
     arquivos: z.array(z.string().min(1).max(300)).max(50),
     dependeDe: z.array(z.string().max(80)).max(50),
@@ -99,6 +99,25 @@ export const etapaDoPlanoSchema = z
   .strip()
 
 export const etapasDoPlanoSchema = z.array(etapaDoPlanoSchema).max(50)
+
+/** Lê as etapas do planejador; no erro, diz etapa, campo e motivo (o planejador precisa saber o que corrigir). */
+export function lerEtapasDoPlano(
+  bruto: unknown,
+): { ok: true; etapas: z.infer<typeof etapaDoPlanoSchema>[] } | { ok: false; problemas: string[] } {
+  const r = etapasDoPlanoSchema.safeParse(bruto)
+  if (r.success) return { ok: true, etapas: r.data }
+  const lista = Array.isArray(bruto) ? bruto : []
+  return {
+    ok: false,
+    problemas: r.error.issues.slice(0, 10).map((i) => {
+      const [indice, ...campo] = i.path
+      if (typeof indice !== 'number') return `Etapas: ${i.message}`
+      const chave = (lista[indice] as { chave?: unknown } | undefined)?.chave
+      const nome = typeof chave === 'string' ? ` (${chave.slice(0, 80)})` : ''
+      return `Etapa ${indice + 1}${nome}, campo ${campo.join('.') || '(etapa)'}: ${i.message}`
+    }),
+  }
+}
 
 const TIPOS: readonly TipoDaEtapa[] = ['implementacao', 'leitura', 'desenho']
 
