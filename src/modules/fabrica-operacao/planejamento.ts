@@ -415,8 +415,8 @@ async function oferecerTeste(
     select: {
       id: true,
       partes: {
+        where: { estado: { not: 'DESCARTADA' } },
         orderBy: { ordem: 'asc' },
-        take: 1,
         select: {
           chegaAoAr: true,
           commitAlvo: true,
@@ -441,7 +441,10 @@ async function oferecerTeste(
     },
   })
   for (const d of candidatas) {
-    const parte = d.partes[0]
+    // a parte que chega ao ar sozinha (com várias partes, não é necessariamente a de entrada)
+    const parte = d.partes.find(
+      (p) => p.chegaAoAr === 'VERSAO' && p.repositorio.configuracaoDePublicacao?.deployAutomatico,
+    )
     const config = parte?.repositorio.configuracaoDePublicacao
     const rotas = (d.planoOperacional?.revisoes[0]?.conteudo as { qa?: unknown } | null)?.qa
     if (

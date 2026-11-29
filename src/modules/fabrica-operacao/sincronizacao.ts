@@ -51,7 +51,6 @@ async function fotografar(demandaId: string): Promise<{
       versaoDoDesenho: true,
       desenhoAprovado: true,
       partes: {
-        where: { estado: { not: 'DESCARTADA' } },
         orderBy: { ordem: 'asc' },
         select: {
           id: true,
@@ -111,8 +110,17 @@ async function fotografar(demandaId: string): Promise<{
       },
     },
   })
-  const parte = d?.partes[0]
+  // a de entrada é a primeira viva; as descartadas ficam na foto para o problema da demanda
+  const parte = d?.partes.find((p) => p.estado !== 'DESCARTADA')
   if (!d || !parte) return null
+  // o teste no navegador roda na parte que chega ao ar sozinha (versão com deploy automático)
+  const testavel =
+    d.partes.find(
+      (p) =>
+        p.estado !== 'DESCARTADA' &&
+        p.chegaAoAr === 'VERSAO' &&
+        p.repositorio.configuracaoDePublicacao?.deployAutomatico === true,
+    ) ?? parte
   const revisao = d.planoOperacional?.revisoes[0] ?? null
   const marco =
     (d.etapas as unknown as EtapaDefinida[]).find((e) => e.chave === d.etapaAtual)?.marco ?? null
@@ -204,6 +212,7 @@ async function fotografar(demandaId: string): Promise<{
         motivo: e.motivo,
         tentativas: e._count.execucoes,
         repositorio: e.repositorio.nomeCompleto,
+        tipo: e.tipo,
       })),
       partes: d.partes.map((p) => ({
         chave: p.chave,
@@ -216,6 +225,16 @@ async function fotografar(demandaId: string): Promise<{
         ordem: p.ordem,
         dependeDe: p.dependeDe,
       })),
+      reposComMerge: [
+        ...new Set(
+          (
+            await db.etapaOperacional.findMany({
+              where: { estado: 'mergeada', revisao: { plano: { demandaId } } },
+              select: { repositorio: { select: { nomeCompleto: true } } },
+            })
+          ).map((e) => e.repositorio.nomeCompleto),
+        ),
+      ],
       chegadaPorRepositorio: Object.fromEntries(
         (revisao?.etapas ?? []).map((e) => [
           e.repositorio.nomeCompleto,
@@ -246,17 +265,17 @@ async function fotografar(demandaId: string): Promise<{
       desenhoAprovado: d.desenhoAprovado,
       teste: {
         possivel:
-          parte.chegaAoAr === 'VERSAO' &&
-          parte.repositorio.configuracaoDePublicacao?.deployAutomatico === true &&
+          testavel.chegaAoAr === 'VERSAO' &&
+          testavel.repositorio.configuracaoDePublicacao?.deployAutomatico === true &&
           Array.isArray(conteudo.qa) &&
           conteudo.qa.length > 0,
         esgotado:
-          parte.commitAlvo !== null &&
+          testavel.commitAlvo !== null &&
           (await db.turnoDePlanejamento.count({
             where: {
               demandaId,
               finalidade: 'testar',
-              motivo: `commit:${parte.commitAlvo}`,
+              motivo: `commit:${testavel.commitAlvo}`,
               falhou: true,
               iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
             },

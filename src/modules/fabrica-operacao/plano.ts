@@ -163,6 +163,15 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
       problemas.push(`Etapa "${e.chave}" alcança caminho protegido: "${protegido}".`)
     }
   }
+  const codigo = p.etapas.filter((e) => e.tipo === 'implementacao')
+  if (
+    codigo.some((e) => e.repositorioId !== ctx.repositorioDaDemanda) &&
+    !codigo.some((e) => e.repositorioId === ctx.repositorioDaDemanda)
+  ) {
+    problemas.push(
+      'Com código em outro repositório, o plano precisa de pelo menos uma etapa de código no repositório da demanda.',
+    )
+  }
   if (p.etapas.filter((e) => e.tipo === 'desenho').length > 1) {
     problemas.push('O plano pode ter só uma etapa de desenho (todas as telas no mesmo desenho).')
   }

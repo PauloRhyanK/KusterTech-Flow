@@ -150,7 +150,7 @@ describe('proximoPasso', () => {
   test('desenvolvida: parte feita com o commit do último merge, depois conclui a etapa', () => {
     expect(proximoPasso(foto({ marco: 'desenvolvida', ...feitas }))).toEqual({
       tipo: 'evento',
-      chave: 'parte_feita:rev1',
+      chave: 'parte_feita:rev1:kustertech-flow',
       evento: {
         tipo: 'parte_feita',
         dados: {
@@ -415,7 +415,7 @@ describe('mais de um repositório (M5c)', () => {
     )
     expect(p).toMatchObject({
       tipo: 'evento',
-      chave: 'partes:rev1',
+      chave: 'partes:rev1:flow-api,kustertech-flow',
       evento: { tipo: 'partes_planejadas' },
     })
     const partes = (
@@ -427,6 +427,39 @@ describe('mais de um repositório (M5c)', () => {
     expect(
       proximoPasso(foto({ marco: 'planejada', etapas: etapasEmDois, partes: [entrada, outra] })),
     ).toMatchObject({ evento: { tipo: 'plano_criado' } })
+  })
+
+  test('replanejar sem o outro repositório tira a parte que ainda não começou', () => {
+    const p = proximoPasso(
+      foto({ marco: 'desenvolvida', etapas: [etapasEmDois[0]!], partes: [entrada, outra] }),
+    )
+    expect(p).toMatchObject({
+      chave: 'partes:rev1:kustertech-flow',
+      evento: { tipo: 'partes_planejadas' },
+    })
+    const partes = (p as unknown as { evento: { dados: { partes: { chave: string }[] } } }).evento
+      .dados.partes
+    expect(partes.map((x) => x.chave)).toEqual(['kustertech-flow'])
+  })
+
+  test('replanejar sem o repositório não tira a parte que já tem código mergeado', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenvolvida',
+          etapas: [etapasEmDois[0]!],
+          partes: [entrada, { ...outra, estado: 'EM_CURSO' }],
+          reposComMerge: [API],
+        }),
+      ),
+    ).not.toMatchObject({ evento: { tipo: 'partes_planejadas' } })
+  })
+
+  test('etapa de leitura em outro repositório não vira parte', () => {
+    const leitura = [etapasEmDois[0]!, { ...etapasEmDois[1]!, tipo: 'leitura' }]
+    expect(proximoPasso(foto({ marco: 'planejada', etapas: leitura }))).toMatchObject({
+      evento: { tipo: 'plano_criado' },
+    })
   })
 
   test('depois do plano, a outra parte entra em curso', () => {

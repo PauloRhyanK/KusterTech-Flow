@@ -83,3 +83,9 @@ M5a → M5b (o dono testa demandas com tela) → M5d (desenho antes) → M5c →
 | M5d | Tarefas ainda esperando não entravam na espera | corrigido: etapas prontas sem execução contam até agora |
 | M5d | Tokens com leitura de cache inflavam; turno com falha perdia os tokens | corrigido |
 
+| M5c | Partes só eram declaradas em "planejada"; replanejar que mudava os repositórios não atualizava | corrigido: a lista acompanha o plano atual até a entrega (chave por conjunto de partes); parte sem código que saiu do plano é retirada |
+| M5c | Etapa de leitura ou desenho em outro repositório virava parte | corrigido: só etapa de código cria parte |
+| M5c | Código só em outro repositório deixava a parte de entrada vazia | corrigido: o plano precisa de código no repositório da demanda |
+| M5c | Teste no navegador olhava só a parte de entrada; parte sem responsável só a de entrada | corrigido: o teste usa a parte que chega por versão; o aviso olha todas as partes feitas sem pedido |
+| M5c | Parte descartada sumia da foto (o problema da demanda não a via); chave da parte podia terminar em hífen | corrigido |
+| M5c (2ª revisão) | Replanejar antes de "desenvolvida" apagava a parte com código já mergeado | corrigido: parte de repositório com etapa mergeada em qualquer versão nunca sai (fica em curso, visível ao dono; fechar sozinha fica para depois) |
