@@ -170,8 +170,7 @@ function Conversa({
       {tela.pensando && <Pensando parado={parado} atualizar={atualizar} />}
       {podeAgir &&
         !tela.encerrada &&
-        tela.passo !== 'aprovado' &&
-        (tela.pensando || p || tela.aprovar || tela.ultimoAviso) && (
+        (tela.passo === 'aprovado' || tela.pensando || p || tela.aprovar || tela.ultimoAviso) && (
           <form action={responder} className="mt-3.5 flex gap-2">
             <input type="hidden" name="demandaId" value={demandaId} />
             <label className="sr-only" htmlFor="pc-texto">

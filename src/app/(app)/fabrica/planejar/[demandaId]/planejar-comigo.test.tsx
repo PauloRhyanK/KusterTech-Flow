@@ -104,6 +104,19 @@ describe('PlanejarComigo', () => {
     expect(within(aviso).getByRole('button', { name: 'Aprovar a versão 2' })).toBeInTheDocument()
   })
 
+  test('plano aprovado: o dono ainda pode pedir ajuste (a Fábrica replaneja e para se mudar o objetivo)', () => {
+    const aprovada = revisao({ numero: 1, estado: 'aprovada' })
+    const tela = montarTela({
+      temTela: false,
+      mensagens: [],
+      turnoEmCurso: null,
+      ultima: aprovada,
+      aprovada,
+    })
+    render(<PlanejarComigo demanda={demanda} tela={tela} podeAgir />)
+    expect(screen.getByRole('button', { name: 'Pedir ajuste' })).toBeInTheDocument()
+  })
+
   test('quem só lê não vê responder nem aprovar', () => {
     const tela = montarTela({
       temTela: false,
