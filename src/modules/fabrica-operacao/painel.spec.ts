@@ -263,6 +263,8 @@ describe('cota (M5a)', () => {
       },
       AGORA,
     )
-    expect(p.maquinas[0]!.texto).toMatch(/^Esperando a cota \(volta às \d\d:\d\d\)$/)
+    expect(p.maquinas[0]!.texto).toMatch(
+      /^Livre · agentes esperando a cota \(volta às \d\d:\d\d\)$/,
+    )
   })
 })

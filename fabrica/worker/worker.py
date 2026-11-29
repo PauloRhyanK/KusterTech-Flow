@@ -34,6 +34,7 @@ REGRAS_DE_ESCRITA = (
     "de terminar e corrija o que falhar."
 )
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
+MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 LIMITE_DO_DESENHO = 250_000
 REGRAS_DO_DESENHO = (
@@ -216,7 +217,8 @@ class Worker:
         escolhido = tarefa.get("modelo")
         if not escolhido:
             return self.config.modelo(papel_padrao)
-        return escolhido if escolhido in set(self.config.modelos.values()) else None
+        # nomes curtos que o Flow manda, mais o que a config deste worker usa
+        return escolhido if escolhido in MODELOS_ACEITOS | set(self.config.modelos.values()) else None
 
     def _ler_desenho(self, copia) -> dict:
         """Traz o que o agente deixou e lê só o HTML do desenho; nada vira commit."""

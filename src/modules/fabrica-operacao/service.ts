@@ -655,8 +655,11 @@ async function reatribuirVencida(
   bloqueado: (perfil: string) => boolean,
   semCota: ReadonlyMap<string, Date>,
 ): Promise<TarefaParaWorker | null> {
-  const semPerfil = (Object.keys(PERFIL_DO_GATE) as (keyof typeof PERFIL_DO_GATE)[]).filter((f) =>
-    bloqueado(PERFIL_DO_GATE[f]),
+  const fabricaSemCota = (semCota.get('fabrica')?.getTime() ?? 0) > agora.getTime()
+  // perfil sem ferramenta, ou revisão com a conta sem cota: pula para a próxima vencida (verificar e
+  // reconciliar não usam cota)
+  const semPerfil = (Object.keys(PERFIL_DO_GATE) as (keyof typeof PERFIL_DO_GATE)[]).filter(
+    (f) => bloqueado(PERFIL_DO_GATE[f]) || (f === 'revisar' && fabricaSemCota),
   )
   const vencida = await tx.execucaoOperacional.findFirst({
     where: {

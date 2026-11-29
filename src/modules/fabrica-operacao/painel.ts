@@ -159,7 +159,7 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
     return {
       nome: m.nome,
       estado: 'livre',
-      texto: cota ? `Esperando a cota (volta às ${hora(cota)})` : 'Livre',
+      texto: cota ? `Livre · agentes esperando a cota (volta às ${hora(cota)})` : 'Livre',
       toolkit,
     }
   })

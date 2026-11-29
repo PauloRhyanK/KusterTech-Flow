@@ -320,6 +320,7 @@ export async function pegarTurno(
       // este worker não tem as ferramentas do perfil: deixa para outro
       if (bloqueado(decisao.tipo === 'planejar' ? 'planejador' : 'critico')) continue
       // quem pensa é escolhido pela regra; sem cota na conta, a vez espera (nada troca sozinho)
+      // planejar e criticar não dependem do risco na matriz de hoje (o risco só sai do plano que vai nascer)
       const escolha = disponivel(escolher(decisao.tipo, 'medio'), await semCota(), agora)
       if (escolha === null) continue
       const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
