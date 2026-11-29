@@ -1677,7 +1677,7 @@ model ItemDeConhecimento {
   aprovadoPorId String?
   aprovadoEm    DateTime?
   /// Projeção da busca textual (coluna gerada no banco: título A, resumo B).
-  busca         Unsupported("tsvector")?
+  busca         Unsupported("tsvector")? @default(dbgenerated())
   cliente       Cliente?                 @relation(fields: [clienteId], references: [id], onDelete: Cascade)
   projeto       Projeto?                 @relation(fields: [projetoId], references: [id], onDelete: Cascade)
   versoes       VersaoDoItem[]
@@ -1765,7 +1765,7 @@ model Fragmento {
   inicioSeg  Int?
   fimSeg     Int?
   /// Projeção da busca textual (coluna gerada no banco).
-  busca      Unsupported("tsvector")?
+  busca      Unsupported("tsvector")? @default(dbgenerated())
   revisao    RevisaoDaFonte           @relation(fields: [revisaoId], references: [id], onDelete: Cascade)
   evidencias EvidenciaDoItem[]
 
