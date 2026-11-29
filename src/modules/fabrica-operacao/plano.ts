@@ -5,6 +5,7 @@
  * revisão anterior.
  */
 import { createHash } from 'node:crypto'
+import { mudancaSchema } from './mudanca'
 import { z } from 'zod'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { EstadoDaEtapa, TipoDaEtapa } from './etapas'
@@ -79,6 +80,8 @@ export const conteudoDoPlanoSchema = z.object({
     .max(30),
   /** Telas que o teste no navegador abre (M5b): obrigatório quando a demanda tem tela. */
   qa: z.array(rotaDeQaSchema).max(10).optional(),
+  /** Onde a mudança entra, quando o plano já estava aprovado e em andamento. */
+  mudanca: mudancaSchema.optional(),
 })
 
 export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>

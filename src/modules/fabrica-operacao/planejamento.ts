@@ -5,6 +5,7 @@
  * `service.ts` (validação, versão exata, mudança material).
  */
 import { Prisma } from '@prisma/client'
+import type { Andamento } from './mudanca'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
@@ -23,6 +24,7 @@ import {
 import type { ResultadoDaExecucao } from './etapas'
 import { DURACAO_DA_RESERVA_MS } from './reserva'
 import {
+  andamentoDaDemanda,
   aprovarRevisaoNa,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
@@ -82,6 +84,8 @@ export interface PacoteDoTurno {
   } | null
   /** Itens do catálogo que esta demanda pode usar (escopo do cliente), os mais próximos do pedido. */
   conhecimento: ItemParaOPlanejador[]
+  /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
+  andamento: Andamento[] | null
 }
 
 export type ResultadoDoTurno =
@@ -302,8 +306,14 @@ async function pacote(
           }
         : null,
       conhecimento,
+      andamento: await andamentoDaDemanda(tx, demandaId),
     },
   }
+}
+
+const resumoDaMudanca = (conteudo: unknown): string | null => {
+  const r = (conteudo as { mudanca?: { resumo?: unknown } } | null)?.mudanca?.resumo
+  return typeof r === 'string' && r.trim() !== '' ? r.trim().slice(0, 300) : null
 }
 
 async function avisar(tx: Tx, demandaId: string, texto: string, agora: Date): Promise<void> {
@@ -626,7 +636,9 @@ async function aplicarDoPlanejador(
       ? `A versão ${revisao.numero} do plano não passou na conferência automática; estou refazendo.`
       : revisao.estado === 'aprovada'
         ? `Ajustei o plano (versão ${revisao.numero}) sem mudar o que você aprovou.`
-        : r.resumo || `Montei a versão ${revisao.numero} do plano; o crítico vai conferir.`
+        : resumoDaMudanca(r.conteudo)
+          ? `Versão ${revisao.numero}: ${resumoDaMudanca(r.conteudo)}`
+          : r.resumo || `Montei a versão ${revisao.numero} do plano; o crítico vai conferir.`
   await tx.mensagemDoPlanejamento.create({
     data: {
       demandaId: turno.demandaId,

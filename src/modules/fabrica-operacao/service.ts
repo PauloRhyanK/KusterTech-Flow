@@ -4,6 +4,7 @@
  * se lê, trava e grava.
  */
 import { randomBytes } from 'node:crypto'
+import { conferirMudanca, mudancaSchema, situacaoDaEtapa, type Andamento } from './mudanca'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -398,6 +399,20 @@ export async function proporRevisao(
 }
 
 /** `proporRevisao` dentro de uma transação de quem chama (o turno do planejador). */
+/** Situação de cada etapa da versão aprovada vigente; `null` sem plano aprovado. */
+export async function andamentoDaDemanda(tx: Tx, demandaId: string): Promise<Andamento[] | null> {
+  const aprovada = await tx.revisaoDoPlano.findFirst({
+    where: { plano: { demandaId }, aprovadaEm: { not: null } },
+    orderBy: { numero: 'desc' },
+    select: { etapas: { select: { chave: true, estado: true }, orderBy: { criadaEm: 'asc' } } },
+  })
+  if (!aprovada) return null
+  return aprovada.etapas.map((x) => ({
+    chave: x.chave,
+    situacao: situacaoDaEtapa(x.estado as EstadoDaEtapa),
+  }))
+}
+
 export async function proporRevisaoNa(
   tx: Tx,
   e: PropostaDeRevisao,
@@ -429,6 +444,26 @@ export async function proporRevisaoNa(
   }
   if (malformadas(e.conteudo) > 0) {
     problemas.push('Reaproveitamento com item sem `itemId` ou `versao` em texto.')
+  }
+  // mudança no meio do caminho: com um plano aprovado, o planejador diz onde a mudança entra
+  if (e.origem === 'planejador' && lidas.ok) {
+    const andamento = await andamentoDaDemanda(tx, e.demandaId)
+    if (andamento !== null) {
+      const m = mudancaSchema.safeParse((e.conteudo as { mudanca?: unknown } | null)?.mudanca)
+      if (!m.success) {
+        problemas.push(
+          'Com o plano já aprovado e em andamento, diga em `mudanca` onde a mudança entra (resumo e o efeito em cada etapa).',
+        )
+      } else {
+        problemas.push(
+          ...conferirMudanca(
+            m.data,
+            etapas.map((x) => x.chave),
+            andamento,
+          ),
+        )
+      }
+    }
   }
   const plano = await tx.planoOperacional.upsert({
     where: { demandaId: e.demandaId },

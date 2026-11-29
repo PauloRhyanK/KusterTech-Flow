@@ -14,6 +14,9 @@ Confira, investigando o repositório quando precisar:
    Falta algum risco importante?
 5. **Reaproveitamento:** existe no repositório ou em `conhecimento` (o catálogo que veio no arquivo) algo
    pronto que o plano ignorou? O que o plano cita em `reutilizacao` faz sentido?
+6. **Mudança no meio do caminho** (quando veio `andamento`): o `conteudo.mudanca` diz a verdade sobre o que
+   muda? Trabalho pronto não é mexido sem uma etapa nova que refaz? O resumo para o dono é claro e honesto
+   sobre o custo a mais?
 
 Aprove só se não houver problema de gravidade alta ou média. Apontamentos curtos, concretos, em português.
 

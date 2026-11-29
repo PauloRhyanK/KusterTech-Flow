@@ -91,6 +91,8 @@ const conteudo = (objetivo = 'Ver o custo de cada cliente.') => ({
   triagem: { risco: 'baixo' },
   reutilizacao: [],
   decisoes: [],
+  // com o plano aprovado, o planejador diz onde a mudança entra (aqui sem etapa saindo)
+  mudanca: { resumo: 'Ajuste do plano.', etapas: [] },
 })
 
 const propor = (etapas: EtapaDoPlano[], objetivo?: string) =>
@@ -147,7 +149,24 @@ describe('revisões do plano (M4a)', () => {
 
   test('mudança material depois da aprovação para a admissão até a nova aprovação', async () => {
     await aprovado([etapa('a'), etapa('b', { dependeDe: ['a'] })])
-    const r2 = await propor([etapa('a'), etapa('c')], 'Outro objetivo.')
+    const r2 = await proporRevisao(
+      {
+        demandaId,
+        conteudo: {
+          ...conteudo('Outro objetivo.'),
+          mudanca: {
+            resumo: 'Troca b por c.',
+            etapas: [
+              { chave: 'b', efeito: 'sai' },
+              { chave: 'c', efeito: 'nova' },
+            ],
+          },
+        },
+        etapas: [etapa('a'), etapa('c')],
+        origem: 'planejador',
+      },
+      AGORA,
+    )
     expect(r2.estado).toBe('validada')
     expect(r2.mudancas).toEqual(expect.arrayContaining(['objetivo', 'etapa c nova']))
     expect(await pegarTarefa(w1, AGORA)).toBeNull()
