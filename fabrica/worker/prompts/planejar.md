@@ -5,6 +5,8 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - a conversa com o dono até aqui (as respostas dele são decisões);
 - a versão atual do plano, quando já existe, com os problemas da conferência automática ou os apontamentos
   do crítico;
+- `andamento`, quando o plano já foi aprovado: a situação de cada etapa (`pronta`, `em_andamento`,
+  `nao_comecou`, `travada`);
 - `motivo` (por que é a sua vez), `podePerguntar`, `repositorioId` (o repositório da demanda) e
   `repositorios` (os do projeto: uma etapa pode ir para qualquer um deles, pelo `id`).
 
@@ -48,6 +50,12 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - Com tela, `conteudo.qa` lista as telas que o teste no navegador abre depois do merge: `[{"rota":
 "/caminho/da/tela", "conferir": "o que precisa aparecer"}]` (até 10, só rotas do próprio site, que um
   usuário só de leitura consegue abrir).
+- **Mudança com o plano em andamento** (`andamento` presente): leia o plano aprovado e o andamento e encaixe
+  o pedido novo onde ele cabe. Etapa `nao_comecou` pode mudar; etapa `pronta` não muda — crie uma etapa nova
+  que refaz por cima, dependendo dela; etapa `em_andamento` só muda se o pedido exigir (o trabalho dela
+  espera a nova aprovação). Escreva em `conteudo.mudanca` o `resumo` (uma ou duas frases para o dono: onde
+  entra, o que fica igual e o custo a mais) e `etapas`: `[{"chave": "...", "efeito": "sem_mudanca" | "muda"
+| "nova" | "refaz" | "sai"}]`, cobrindo as etapas do andamento e as novas.
 - Etapa que continua com o mesmo objetivo mantém a chave, mesmo que mudem as instruções ou a verificação
   (o trabalho e o PR dela seguem). Chave nova só para refazer do zero uma etapa já concluída ou mergeada.
 

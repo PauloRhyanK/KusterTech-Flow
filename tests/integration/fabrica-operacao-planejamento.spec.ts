@@ -187,6 +187,98 @@ describe('planejamento (M4b)', () => {
     ])
   })
 
+  test('mudança com o plano em andamento: o planejador vê cada etapa e diz onde a mudança entra', async () => {
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano('medio')), depois(1))
+    const t2 = await pegarTurno(w1, depois(2))
+    await responder(
+      t2!.execucaoId,
+      { tipo: 'turno', modelo: 'sonnet', saida: { veredito: 'aprovado', achados: [] } },
+      depois(3),
+    )
+    const v1 = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    await aprovarRevisao(admin, { revisaoId: v1.id, hash: v1.hash }, depois(4))
+    await db.etapaOperacional.updateMany({ data: { estado: 'mergeada' } })
+
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Também em PDF.' }, depois(5))
+    const t3 = await pegarTurno(w1, depois(6))
+    expect(t3!.planejamento).toMatchObject({
+      motivo: 'resposta',
+      andamento: [{ chave: 'custos', situacao: 'pronta' }],
+    })
+    const comPdf = {
+      ...plano('medio'),
+      etapas: [etapa('custos'), etapa('pdf', { dependeDe: ['custos'] })],
+    }
+    // sem dizer onde a mudança entra, a versão não passa
+    await responder(t3!.execucaoId, saida(comPdf), depois(7))
+    const v2 = await db.revisaoDoPlano.findFirstOrThrow({
+      where: { plano: { demandaId } },
+      orderBy: { numero: 'desc' },
+    })
+    expect(v2.estado).toBe('invalida')
+    expect(JSON.stringify(v2.problemas)).toMatch(/onde a mudança entra/)
+
+    const t4 = await pegarTurno(w1, depois(8))
+    await responder(
+      t4!.execucaoId,
+      saida({
+        ...comPdf,
+        conteudo: {
+          ...comPdf.conteudo,
+          mudanca: {
+            resumo: 'Cria a etapa pdf depois de custos; custos já está pronta e não muda.',
+            etapas: [
+              { chave: 'custos', efeito: 'sem_mudanca' },
+              { chave: 'pdf', efeito: 'nova' },
+            ],
+          },
+        },
+      }),
+      depois(9),
+    )
+    const v3 = await db.revisaoDoPlano.findFirstOrThrow({
+      where: { plano: { demandaId } },
+      orderBy: { numero: 'desc' },
+    })
+    expect(v3.estado).toBe('validada')
+
+    // etapa pronta redefinida de forma material sem avisar: recusada mesmo marcada "sem_mudanca"
+    await responderNoPlanejamento(admin, demandaId, { texto: 'E mude o teste.' }, depois(10))
+    const t5 = await pegarTurno(w1, depois(11))
+    await responder(
+      t5!.execucaoId,
+      saida({
+        ...comPdf,
+        etapas: [
+          etapa('custos', { verificacao: 'pnpm test:integration' }),
+          etapa('pdf', { dependeDe: ['custos'] }),
+        ],
+        conteudo: {
+          ...comPdf.conteudo,
+          mudanca: {
+            resumo: 'Só o teste.',
+            etapas: [
+              { chave: 'custos', efeito: 'sem_mudanca' },
+              { chave: 'pdf', efeito: 'nova' },
+            ],
+          },
+        },
+      }),
+      depois(12),
+    )
+    const v4 = await db.revisaoDoPlano.findFirstOrThrow({
+      where: { plano: { demandaId } },
+      orderBy: { numero: 'desc' },
+    })
+    expect(v4.estado).toBe('invalida')
+    expect(JSON.stringify(v4.problemas)).toMatch(/custos.*já está pronta/)
+    const ultima = await db.mensagemDoPlanejamento.findFirstOrThrow({
+      where: { demandaId, tipo: 'plano', texto: { startsWith: 'Versão 3' } },
+    })
+    expect(ultima.texto).toMatch(/Cria a etapa pdf depois de custos/)
+  })
+
   test('pedido de ajuste depois da versão criticada: aprovar a versão velha é recusado', async () => {
     const t1 = await pegarTurno(w1, AGORA)
     await responder(t1!.execucaoId, saida(plano()))
