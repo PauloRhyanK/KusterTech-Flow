@@ -13,6 +13,18 @@ const texto = (min: number, max: number) =>
     .max(max)
     .refine((v) => !CONTROLE.test(v), 'caractere de controle')
 
+/**
+ * Texto longo do agente é cortado, não recusado: recusar joga fora uma resposta boa e gasta outro turno.
+ * O limite só evita que o texto cresça sem fim.
+ */
+const cortado = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((v) => !CONTROLE.test(v), 'caractere de controle')
+    .transform((v) => (v.length > max ? `${v.slice(0, max - 1)}…` : v))
+
 export const opcaoSchema = z.object({
   rotulo: texto(1, 120),
   consequencia: texto(0, 400).default(''),
@@ -56,10 +68,10 @@ export const respostaDoPlanejadorSchema = z.union([perguntaSchema, propostaDePla
 export const respostaDoCriticoSchema = z.object({
   veredito: z.enum(['aprovado', 'ajustar']),
   achados: z
-    .array(z.object({ gravidade: z.enum(['alta', 'media', 'baixa']), texto: texto(1, 600) }))
-    .max(20)
+    .array(z.object({ gravidade: z.enum(['alta', 'media', 'baixa']), texto: cortado(1500) }))
+    .transform((a) => a.slice(0, 20))
     .default([]),
-  resumo: texto(0, 600).default(''),
+  resumo: z.union([cortado(600), z.literal('')]).default(''),
 })
 
 export type Pergunta = z.infer<typeof perguntaSchema>
