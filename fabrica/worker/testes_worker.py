@@ -374,12 +374,38 @@ class WorkerTest(unittest.TestCase):
         f.conserto_fora = 1
         w = self.worker(f, gh)
         self.assertEqual(w.ciclo(), "flow_indisponivel")
-        self.assertEqual(w.ciclo(), "consertou")
+        self.assertEqual(w.ciclo(), "sem_tarefa")  # o reenvio vai no começo do ciclo, sem rodar de novo
         self.assertEqual(len(gh.abertos), 1)
         self.assertEqual(f.consertos_enviados[0][1]["estado"], "com_pr")
 
     def test_sem_tarefa_e_sem_conserto_continua_sem_tarefa(self):
         self.assertEqual(self.worker(FlowFalso([])).ciclo(), "sem_tarefa")
+
+
+    def test_motivo_do_conserto_cabe_em_300_unidades_utf16(self):
+        motivo = worker._desistiu("😀" * 400)["motivo"]
+        self.assertLessEqual(len(motivo.encode("utf-16-le")) // 2, 300)
+
+    def test_resultado_pendente_do_conserto_vai_antes_da_proxima_tarefa(self):
+        f, gh = FlowFalso([], consertos=[conserto("ESCREVE")]), GitHubFalso()
+        f.conserto_fora = 1
+        w = self.worker(f, gh)
+        self.assertEqual(w.ciclo(), "flow_indisponivel")
+        f.tarefas.append(tarefa(instrucoes="só lê"))
+        w.ciclo()
+        self.assertEqual(f.consertos_enviados[0][1]["estado"], "com_pr")
+
+    def test_conserto_cancelado_pelo_encerramento_nao_e_contado(self):
+        f = FlowFalso([], consertos=[conserto("DEMORA")])
+        w = self.worker(f)
+        threading.Timer(0.5, lambda: w._cancelar_atual and w._cancelar_atual.set()).start()
+        self.assertEqual(w.ciclo(), "sem_tarefa")
+        self.assertEqual(f.consertos_enviados, [])
+
+    def test_limite_de_uso_desiste_dizendo_o_motivo(self):
+        f = FlowFalso([], consertos=[conserto("LIMITE")])
+        self.worker(f).ciclo()
+        self.assertIn("limite de uso", f.consertos_enviados[0][1]["motivo"])
 
 
 if __name__ == "__main__":

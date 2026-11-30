@@ -63,7 +63,7 @@ def montar_pedido(tarefa: dict) -> str:
 
 
 def _desistiu(motivo: str) -> dict:
-    return {"estado": "desistiu", "prUrl": None, "motivo": (motivo.strip() or "sem motivo")[:300]}
+    return {"estado": "desistiu", "prUrl": None, "motivo": _motivo(motivo.strip() or "sem motivo", 300)}
 
 
 def pedido_do_conserto(c: dict) -> str:
@@ -77,13 +77,13 @@ def pedido_do_conserto(c: dict) -> str:
     ) + "\n\n" + REGRAS_DE_ESCRITA
 
 
-def _motivo(texto: str) -> str:
+def _motivo(texto: str, limite: int = LIMITE_DO_MOTIVO) -> str:
     """Cabe no limite do Flow, que conta unidades UTF-16 (um emoji vale 2)."""
     texto = texto or "falha sem descrição"
     saida, unidades = [], 0
     for c in texto:
         unidades += 2 if ord(c) > 0xFFFF else 1
-        if unidades > LIMITE_DO_MOTIVO:
+        if unidades > limite:
             break
         saida.append(c)
     return "".join(saida)
@@ -123,6 +123,7 @@ class Worker:
     def ciclo(self) -> str:
         try:
             self._reenviar_caixa()
+            self._reenviar_conserto()
             tarefa = self.flow.pedir_tarefa(
                 self.toolkit.valor() if self.toolkit else None, teste=qa.capacidade(self.config)
             )
@@ -242,25 +243,38 @@ class Worker:
 
     # ------------------------------------------------------------ consertos de publicação (M6)
 
+    def _reenviar_conserto(self) -> None:
+        """O resultado que não chegou vai antes de qualquer trabalho novo (o Flow tem prazo para ele)."""
+        if self._conserto_pendente is None:
+            return
+        conserto_id, resultado = self._conserto_pendente
+        try:
+            self.flow.enviar_conserto(conserto_id, resultado)
+        except flow_.ResultadoRecusado as erro:
+            print(f"resultado do conserto {conserto_id} recusado pelo Flow: {erro}", file=sys.stderr)
+        self._conserto_pendente = None
+
     def _ciclo_do_conserto(self) -> str:
         """Sem tarefa, o worker atende a publicação que falhou: um conserto por vez, entre as tarefas."""
         try:
-            if self._conserto_pendente is None:
-                c = self.flow.pegar_conserto()
-                if c is None:
-                    return "sem_tarefa"
-                self._conserto_pendente = (c["id"], self.consertar(c))
-            conserto_id, resultado = self._conserto_pendente
+            c = self.flow.pegar_conserto()
+            if c is None:
+                return "sem_tarefa"
+            cancelar = threading.Event()
+            self._cancelar_atual = cancelar
             try:
-                self.flow.enviar_conserto(conserto_id, resultado)
-            except flow_.ResultadoRecusado as erro:
-                print(f"resultado do conserto {conserto_id} recusado pelo Flow: {erro}", file=sys.stderr)
-            self._conserto_pendente = None
+                resultado = self.consertar(c, cancelar)
+            finally:
+                self._cancelar_atual = None
+            if resultado is None:  # encerrado no meio: o prazo do Flow decide, sem resultado inventado
+                return "sem_tarefa"
+            self._conserto_pendente = (c["id"], resultado)
+            self._reenviar_conserto()
             return "consertou"
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
 
-    def consertar(self, c: dict) -> dict:
+    def consertar(self, c: dict, cancelar: threading.Event | None = None) -> dict | None:
         """Roda o agente numa cópia da branch padrão; com mudança, entrega a branch e abre o PR."""
         repo = c["repositorio"]
         branch = f"fabrica/conserto-{c['id'][:8]}"
@@ -277,8 +291,13 @@ class Worker:
             comando = adaptador_claude.montar_comando(
                 self.config.claude, pedido_do_conserto(c), self.config.modelo("engenheiro"), "escrita"
             )
-            saida = self._rodar_agente(comando, copia, threading.Event())
+            cancelar = cancelar or threading.Event()
+            saida = self._rodar_agente(comando, copia, cancelar)
             falha = gates_do_pr.resultado_de_falha(saida)
+            if cancelar.is_set() or (falha is not None and falha["tipo"] == "cancelada"):
+                return None
+            if falha is not None and falha["tipo"] == "limite_de_uso":
+                return _desistiu("a conta do agente bateu o limite de uso; peça o conserto de novo depois")
             if falha is not None:
                 return _desistiu(falha.get("motivo") or f"o agente terminou com {falha['tipo']}")
             if not self.workspace.tem_mudancas(copia):
