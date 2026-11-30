@@ -34,7 +34,13 @@ vi.mock('@/modules/decidir/worker', () => ({
   limparParciaisDeConversas: vi.fn(async () => 0),
 }))
 
+vi.mock('@/modules/estudio/canvas-sincronia', () => ({
+  INTERVALO_DA_SINCRONIA_MS: 20_000,
+  sincronizarCanvases: vi.fn(async () => ({ canvases: 0, acoes: 0, falhas: 0 })),
+}))
+
 import { log } from '@/lib/log'
+import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { resolverModulosAtivos } from '@/lib/modulos'
 import { reterOriginais } from '@/modules/conhecimento/worker'
 import { limparArquivosDeDemandas } from '@/modules/demandas/worker'
@@ -43,6 +49,49 @@ import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
 import { criarTarefasDoCiclo, executarTarefas } from './tarefas'
 
 const fonte = { obterFonte: () => null, intervaloMs: 1 }
+
+const DOOP = { DOOP_URL_INTERNA: 'http://doop:4400', DOOP_CHAVE: 'chave-de-mentira' }
+const comEstudio = () => resolverModulosAtivos('fabrica-operacao,conhecimento,estudio')
+
+describe('tarefa sincronizar-canvas-doop', () => {
+  test('sem DOOP_CHAVE a tarefa não existe', () => {
+    const nomes = criarTarefasDoCiclo({
+      ...fonte,
+      ativos: comEstudio(),
+      env: { DOOP_URL_INTERNA: 'http://doop:4400' } as unknown as NodeJS.ProcessEnv,
+    }).map((t) => t.nome)
+    expect(nomes).not.toContain('sincronizar-canvas-doop')
+  })
+
+  test('com o módulo estudio desligado a tarefa não existe', () => {
+    const nomes = criarTarefasDoCiclo({
+      ...fonte,
+      ativos: resolverModulosAtivos(undefined),
+      env: DOOP as unknown as NodeJS.ProcessEnv,
+    }).map((t) => t.nome)
+    expect(nomes).not.toContain('sincronizar-canvas-doop')
+  })
+
+  test('com o Doop configurado e o estudio ligado, roda no máximo a cada 20 s', async () => {
+    const sincronizar = vi.mocked(sincronizarCanvases)
+    sincronizar.mockClear()
+    const tarefa = criarTarefasDoCiclo({
+      ...fonte,
+      ativos: comEstudio(),
+      env: DOOP as unknown as NodeJS.ProcessEnv,
+    }).find((t) => t.nome === 'sincronizar-canvas-doop')!
+    expect(tarefa.modulo).toBe('estudio')
+    const t0 = new Date('2026-11-30T12:00:00.000Z')
+    await tarefa.executar(t0)
+    await tarefa.executar(new Date(t0.getTime() + 19_000))
+    await tarefa.executar(new Date(t0.getTime() + 20_000))
+    expect(sincronizar).toHaveBeenCalledTimes(2)
+    expect(log.info).not.toHaveBeenCalledWith(
+      expect.objectContaining({ tarefa: 'sincronizar-canvas-doop' }),
+      expect.anything(),
+    )
+  })
+})
 
 describe('tarefas do worker', () => {
   test('com os módulos padrão o ciclo tem onze tarefas, nesta ordem', () => {

@@ -31,6 +31,8 @@ export class ClienteDoopFalso implements ClienteDoop {
   erro: TipoDeErroDoDoop | null = null
   /** Frames cuja próxima gravação responde 409 (como se o dono tivesse editado no meio). */
   readonly conflitoNaProxima = new Set<string>()
+  /** O dono edita o frame no Doop logo antes da próxima gravação do Flow chegar (corrida que gera o 409). */
+  readonly edicaoAntesDaGravacao = new Map<string, string>()
   /** Frames cuja próxima aprovação o Doop recusa ("the design is still streaming"). */
   readonly aprovacaoRecusada = new Set<string>()
   private relogio = 1796057956719
@@ -95,6 +97,11 @@ export class ClienteDoopFalso implements ClienteDoop {
     this.conferir('gravarHtml', { id: frameId, seVersao })
     const f = this.frames.get(frameId)
     if (!f) return { tipo: 'sumiu' }
+    const doDono = this.edicaoAntesDaGravacao.get(frameId)
+    if (doDono !== undefined) {
+      this.edicaoAntesDaGravacao.delete(frameId)
+      this.escrever(f, doDono)
+    }
     if (this.conflitoNaProxima.delete(frameId)) return { tipo: 'conflito' }
     if (seVersao !== null && seVersao !== String(f.versao)) return { tipo: 'conflito' }
     this.escrever(f, html)

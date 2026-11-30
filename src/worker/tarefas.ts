@@ -12,6 +12,8 @@ import { reterOriginais } from '@/modules/conhecimento/worker'
 import { arquivarConversasResolvidas, limparParciaisDeConversas } from '@/modules/decidir/worker'
 import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/demandas/worker'
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
+import { INTERVALO_DA_SINCRONIA_MS, sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
+import { clienteDoop, doopConfigurado, type ClienteDoop } from '@/modules/estudio/doop'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import {
@@ -41,8 +43,13 @@ export function criarTarefasDoCiclo(d: {
   obterFonte: () => FonteGitHub | null
   intervaloMs: number
   ativos?: ReadonlySet<ModuloId>
+  /** Ambiente do worker; o Canvas só sincroniza com DOOP_URL_INTERNA e DOOP_CHAVE (D85). */
+  env?: NodeJS.ProcessEnv
 }): readonly TarefaDoWorker[] {
   const ativos = d.ativos ?? modulosAtivos()
+  const env = d.env ?? process.env
+  let ultimaSincroniaDoCanvas: number | null = null
+  let doop: ClienteDoop | null = null
   // Em memória do processo: depois de reiniciar, a limpeza roda no primeiro ciclo.
   let ultimaLimpezaDeArquivos: number | null = null
   let ultimaRecuperacaoDeAnexos: number | null = null
@@ -319,6 +326,31 @@ export function criarTarefasDoCiclo(d: {
         }
       },
     },
+    ...(doopConfigurado(env)
+      ? [
+          {
+            nome: 'sincronizar-canvas-doop',
+            modulo: 'estudio' as const,
+            async executar(agora: Date) {
+              if (
+                ultimaSincroniaDoCanvas !== null &&
+                agora.getTime() - ultimaSincroniaDoCanvas < INTERVALO_DA_SINCRONIA_MS
+              ) {
+                return
+              }
+              ultimaSincroniaDoCanvas = agora.getTime()
+              doop ??= clienteDoop(env)
+              const r = await sincronizarCanvases(doop, agora)
+              if (r.acoes + r.falhas > 0) {
+                log.info(
+                  { tarefa: 'sincronizar-canvas-doop', ...r },
+                  'Canvas sincronizado com o Doop',
+                )
+              }
+            },
+          },
+        ]
+      : []),
   ]
   return tarefas.filter((t) => ativos.has(t.modulo))
 }
