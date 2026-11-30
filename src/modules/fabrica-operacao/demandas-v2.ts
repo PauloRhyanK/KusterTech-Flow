@@ -211,6 +211,27 @@ function passoDasPartes(f: FotoDaDemandaV2, revisaoId: string): PassoDaDemanda |
   }
 }
 
+/**
+ * O plano era só de desenho (nenhuma etapa de implementação), terminou e o dono aprovou o desenho: não
+ * há código a publicar e nada a esperar; a demanda fecha como entregue em vez de travar.
+ */
+function soDesenhoAprovado(f: FotoDaDemandaV2): boolean {
+  return (
+    f.marco === 'desenvolvida' &&
+    f.desenhoAprovado != null &&
+    f.etapas.length > 0 &&
+    f.etapas.every(
+      (e) => FINAIS_OK.includes(e.estado) && (e.tipo ?? 'implementacao') !== 'implementacao',
+    ) &&
+    f.etapas.some((e) => e.tipo === 'desenho') &&
+    // nenhuma versão do plano deixou código: replanejar para só desenho não fecha o que falta publicar
+    (f.reposComMerge ?? []).length === 0 &&
+    partesDa(f).every(
+      (p) => p.pedidoId === null && (p.estado === 'PLANEJANDO' || p.estado === 'EM_CURSO'),
+    )
+  )
+}
+
 function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada)
@@ -243,6 +264,7 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   }
   if (
     f.marco === 'desenvolvida' &&
+    !soDesenhoAprovado(f) &&
     f.etapas.length > 0 &&
     f.etapas.every((e) => FINAIS_OK.includes(e.estado)) &&
     !f.etapas.some((e) => e.estado === 'mergeada' && e.prUrl !== null)
@@ -378,6 +400,13 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
     case 'planejada':
       return passoDoPlano(r)
     case 'desenvolvida': {
+      if (soDesenhoAprovado(f)) {
+        return {
+          tipo: 'evento',
+          chave: `so_desenho:${r.id}`,
+          evento: { tipo: 'concluida_so_com_desenho', dados: {} },
+        }
+      }
       if (f.etapas.length === 0 || !f.etapas.every((e) => FINAIS_OK.includes(e.estado))) return null
       const mergeadas = f.etapas.filter((e) => e.estado === 'mergeada' && e.prUrl !== null)
       if (mergeadas.length === 0) return null

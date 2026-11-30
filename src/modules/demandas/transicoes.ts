@@ -35,6 +35,8 @@ export type EventoAplicavel =
   | { tipo: 'retomada'; dados: { resposta?: string } }
   | { tipo: 'etapa_concluida_pelo_paulo'; dados: { chave: string } }
   | { tipo: 'encerrada_pelo_paulo'; dados: Record<string, never> }
+  /** O plano era só de desenho e o desenho foi aprovado: a Fábrica 2.0 encerra a demanda como entregue. */
+  | { tipo: 'concluida_so_com_desenho'; dados: Record<string, never> }
   /** A última parte chegou ao ar (regra da seção 4); só o Flow, e só na etapa "No ar". */
   | { tipo: 'no_ar'; dados: Record<string, never> }
   /** O teste falhou duas vezes e o Paulo entrega o que funciona; `filha` é a demanda do que faltou. */
@@ -75,6 +77,7 @@ const ATORES: Record<EventoAplicavel['tipo'], readonly Ator[]> = {
   retomada: ['paulo'],
   etapa_concluida_pelo_paulo: ['paulo'],
   encerrada_pelo_paulo: ['paulo'],
+  concluida_so_com_desenho: ['fabrica'],
   no_ar: ['flow'],
   entrega_parcial: ['paulo'],
   telas_conferidas: ['paulo'],
@@ -358,6 +361,10 @@ export function aplicarEvento(
       if (evento.dados.urgente === ehUrgente) return recusa(URGENCIA_SEM_MUDANCA)
       return aceita({ ...estado, destino: evento.dados.urgente ? 'urgente' : 'fila_de_agentes' })
     }
+    case 'concluida_so_com_desenho':
+      if (atual.marco !== 'desenvolvida') return naoE('desenvolvida')
+      if (estado.desenhoAprovado === null) return recusa('O desenho ainda não foi aprovado.')
+      return aceita({ ...estado, espera: null, esperaMotivo: null, encerrada: 'entregue' })
     case 'encerrada_pelo_paulo':
       return aceita({
         ...estado,

@@ -579,6 +579,7 @@ function colunasDoEvento(evento: EventoAplicavel, demanda: LinhaDaDemanda, agora
       }
     // `Demanda.prs` fica como está (as partes guardam os PRs); a entrega v1 marca `entregueEm`.
     case 'entregue':
+    case 'concluida_so_com_desenho':
       return { entregueEm: agora }
     default:
       return {}
