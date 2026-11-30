@@ -1,0 +1,632 @@
+/**
+ * O turno `conversar` do Estúdio na fila da Fábrica: a foto da ideia, o pacote que o worker leva ao parceiro
+ * e a aplicação da resposta. Usa a mesma reserva dos turnos de planejamento (`turnos-reserva.ts`) e a mesma
+ * regra de contas (P3), sem importar `planejamento.ts` (que importa este arquivo para o despacho).
+ */
+import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
+import { db } from '@/lib/db'
+import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
+import { decidir, paraOWorker, voltaDaCotaClaude } from '@/modules/fabrica-operacao/roteamento'
+import {
+  contextoDeContas,
+  semCotaAte,
+  type TarefaParaWorker,
+} from '@/modules/fabrica-operacao/service'
+import {
+  encerrarVencidos,
+  expiracao,
+  TRAVA_DO_PLANEJAMENTO,
+} from '@/modules/fabrica-operacao/turnos-reserva'
+import { aplicarPropostas, respostaDoParceiroSchema } from './contrato'
+import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
+import {
+  AUTONOMIAS,
+  AVISO_DE_FALHAS,
+  ehOrigem,
+  lerEscopo,
+  lerParceiro,
+  MAX_SEGUIDOS_SEM_O_DONO,
+  vezDoTurnoDoEstudio,
+  type Autonomia,
+  type FotoDaIdeia,
+  type NomeDaFerramenta,
+  type Origem,
+} from './model'
+
+type Tx = Prisma.TransactionClient
+
+export const DO_ESTUDIO = ['conversar'] as const
+/** Mensagens que vão no pacote (as mais recentes). */
+export const MENSAGENS_NA_CONVERSA = 30
+export const SEM_TRANSCRICAO = '[áudio sem transcrição]'
+const PREFIXO_DO_AVISO_DE_COTA = 'A conta principal está sem cota'
+
+export interface PacoteDaConversa {
+  ideia: {
+    titulo: string
+    origem: Origem
+    projeto: { id: string; nome: string } | null
+    cliente: { id: string; nome: string } | null
+  }
+  autonomia: Autonomia
+  motivo: 'mensagem' | 'continuar'
+  podeContinuar: boolean
+  painel: {
+    decisoesAprovadas: { id: string; texto: string }[]
+    decisoesPropostas: { id: string; texto: string }[]
+    pendenciasAbertas: { id: string; texto: string; bloqueia: boolean }[]
+    materiais: { titulo: string; tipo: string }[]
+  }
+  mensagens: {
+    autor: 'dono' | 'parceiro' | 'sistema'
+    texto: string
+    opcao: string | null
+    pergunta: { texto: string; opcoes: string[] } | null
+  }[]
+  escopo: {
+    clientes: { id: string; nome: string }[]
+    projetos: { id: string; nome: string }[]
+    padroes: boolean
+  }
+  ferramentas: { liberadas: NomeDaFerramenta[]; web: boolean }
+  limites: { rodadasDeFerramenta: 3; pedidosPorRodada: 3 }
+  /** Repositório copiado só leitura como pasta do agente (projeto da ideia no escopo); null: pasta vazia. */
+  repositorio: string | null
+}
+
+/** O que o turno guarda em `ferramentas`: o que foi liberado e o que o Flow executou (E5). */
+export interface FerramentasDoTurno {
+  liberadas: NomeDaFerramenta[]
+  web: boolean
+  chamadas: { nome: NomeDaFerramenta; refs: string[] }[]
+}
+
+export function lerFerramentasDoTurno(v: unknown): FerramentasDoTurno {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  const chamadas = Array.isArray(o.chamadas) ? o.chamadas : []
+  return {
+    liberadas: Array.isArray(o.liberadas) ? (o.liberadas as NomeDaFerramenta[]) : [],
+    web: o.web === true,
+    chamadas: chamadas
+      .filter((c): c is { nome: NomeDaFerramenta; refs: unknown } => typeof c?.nome === 'string')
+      .map((c) => ({
+        nome: c.nome,
+        refs: Array.isArray(c.refs) ? c.refs.filter((r): r is string => typeof r === 'string') : [],
+      })),
+  }
+}
+
+const HORA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+const autonomiaDe = (v: string): Autonomia =>
+  (AUTONOMIAS as readonly string[]).includes(v) ? (v as Autonomia) : 'assistido'
+
+// ---------------------------------------------------------------- foto
+
+type LinhaDaIdeia = Prisma.IdeiaGetPayload<object>
+
+/** Estado da transcrição do áudio de uma mensagem: o texto, `null` enquanto transcreve. */
+export async function textoDoAudio(tx: Tx | typeof db, fonteId: string): Promise<string | null> {
+  const revisao = await tx.revisaoDaFonte.findFirst({
+    where: { fonteId },
+    orderBy: { numero: 'desc' },
+    select: {
+      fragmentos: { orderBy: { ordem: 'asc' }, select: { texto: true } },
+      tarefas: { where: { tipo: 'transcrever' }, select: { estado: true } },
+    },
+  })
+  const estado = revisao?.tarefas[0]?.estado
+  if (revisao && revisao.fragmentos.length > 0) {
+    return revisao.fragmentos.map((f) => f.texto).join(' ')
+  }
+  if (estado === 'aberta' || estado === 'em_curso') return null
+  return SEM_TRANSCRICAO
+}
+
+export interface FotoLida {
+  foto: FotoDaIdeia
+  pedidasPeloDono: NomeDaFerramenta[]
+  turnosSemODono: number
+}
+
+export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promise<FotoLida> {
+  const ideiaId = ideia.id
+  const turnos = await tx.turnoDePlanejamento.findMany({
+    where: { ideiaId, finalidade: 'conversar' },
+    orderBy: { iniciadoEm: 'desc' },
+    take: 20,
+    select: {
+      falhou: true,
+      encerradoEm: true,
+      tentarDepoisDe: true,
+      iniciadoEm: true,
+      ateSeq: true,
+      resultado: true,
+    },
+  })
+  const encerrados = turnos.filter((t) => t.encerradoEm !== null)
+  const ultimoOk = encerrados.find((t) => !t.falhou)
+  const [naoLidas, ultimaDoDono, ultimaDaConversa, ultimoAviso] = await Promise.all([
+    tx.mensagemDaIdeia.findMany({
+      where: { ideiaId, autor: 'dono', seq: { gt: ultimoOk?.ateSeq ?? BigInt(0) } },
+      select: { texto: true, fonteId: true, ferramentasPedidas: true },
+    }),
+    tx.mensagemDaIdeia.findFirst({
+      where: { ideiaId, autor: 'dono' },
+      orderBy: { seq: 'desc' },
+      select: { criadaEm: true },
+    }),
+    tx.mensagemDaIdeia.findFirst({
+      where: { ideiaId, autor: { in: ['dono', 'parceiro'] } },
+      orderBy: { seq: 'desc' },
+      select: { autor: true, pergunta: true },
+    }),
+    tx.mensagemDaIdeia.findFirst({
+      where: { ideiaId, autor: 'sistema', texto: AVISO_DE_FALHAS },
+      orderBy: { seq: 'desc' },
+      select: { criadaEm: true },
+    }),
+  ])
+  let aguardandoTranscricao = false
+  for (const m of naoLidas) {
+    if (m.fonteId !== null && m.texto === '' && (await textoDoAudio(tx, m.fonteId)) === null) {
+      aguardandoTranscricao = true
+    }
+  }
+  const desde = ultimaDoDono?.criadaEm ?? new Date(0)
+  const desdeODono = encerrados.filter((t) => t.iniciadoEm > desde)
+  let falhasSeguidas = 0
+  for (const t of desdeODono) {
+    if (!t.falhou) break
+    falhasSeguidas++
+  }
+  const turnosSemODono = desdeODono.filter((t) => !t.falhou).length
+  const ultimo = encerrados[0]
+  return {
+    foto: {
+      estado: ideia.estado as FotoDaIdeia['estado'],
+      autonomia: autonomiaDe(ideia.autonomiaDoPlanejamento),
+      turnoEmCurso: turnos.some((t) => t.encerradoEm === null),
+      donoNaoLido: naoLidas.length > 0,
+      aguardandoTranscricao,
+      perguntaAberta: ultimaDaConversa?.autor === 'parceiro' && ultimaDaConversa.pergunta !== null,
+      ultimaRespostaPediuContinuar:
+        (ultimoOk?.resultado as { continuar?: unknown } | null)?.continuar === true,
+      turnosSemODono,
+      ultimoTurno: ultimo
+        ? { falhou: ultimo.falhou, em: ultimo.encerradoEm!, tentarDepoisDe: ultimo.tentarDepoisDe }
+        : null,
+      falhasSeguidas,
+      ultimoAvisoEm: ultimoAviso?.criadaEm ?? null,
+    },
+    pedidasPeloDono: [
+      ...new Set(naoLidas.flatMap((m) => m.ferramentasPedidas as NomeDaFerramenta[])),
+    ],
+    turnosSemODono,
+  }
+}
+
+// ---------------------------------------------------------------- pacote
+
+const perguntaDe = (v: unknown): { texto: string; opcoes: string[]; bloqueia: boolean } | null => {
+  if (typeof v !== 'object' || v === null) return null
+  const o = v as Record<string, unknown>
+  if (typeof o.texto !== 'string') return null
+  return {
+    texto: o.texto,
+    opcoes: Array.isArray(o.opcoes)
+      ? o.opcoes.filter((x): x is string => typeof x === 'string')
+      : [],
+    bloqueia: o.bloqueia === true,
+  }
+}
+
+/** O painel da ideia (decisões, pendências e materiais), como o pacote e o contrato o leem. */
+export async function lerPainel(tx: Tx | typeof db, ideiaId: string) {
+  const [registros, materiais] = await Promise.all([
+    tx.registroDaIdeia.findMany({
+      where: { ideiaId },
+      orderBy: { criadoEm: 'asc' },
+      select: { id: true, tipo: true, texto: true, estado: true, bloqueia: true },
+    }),
+    tx.materialDaIdeia.findMany({
+      where: { ideiaId },
+      orderBy: { criadoEm: 'asc' },
+      select: { titulo: true, tipo: true },
+    }),
+  ])
+  return {
+    decisoes: registros.filter((r) => r.tipo === 'decisao'),
+    pendencias: registros.filter((r) => r.tipo === 'pendencia'),
+    materiais,
+  }
+}
+
+async function montarPacote(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  motivo: 'mensagem' | 'continuar',
+  lida: FotoLida,
+): Promise<{ pacote: PacoteDaConversa; ateSeq: bigint | null; ferramentas: FerramentasDoTurno }> {
+  const escopo = lerEscopo(ideia.escopo)
+  const [painel, recentes, clientes, projetos, cliente, projeto] = await Promise.all([
+    lerPainel(tx, ideia.id),
+    tx.mensagemDaIdeia.findMany({
+      where: { ideiaId: ideia.id },
+      orderBy: { seq: 'desc' },
+      take: MENSAGENS_NA_CONVERSA,
+      select: { seq: true, autor: true, texto: true, opcao: true, pergunta: true, fonteId: true },
+    }),
+    tx.cliente.findMany({
+      where: { id: { in: escopo.clientes } },
+      orderBy: { nome: 'asc' },
+      select: { id: true, nome: true },
+    }),
+    tx.projeto.findMany({
+      where: { id: { in: escopo.projetos } },
+      orderBy: { nome: 'asc' },
+      select: { id: true, nome: true },
+    }),
+    ideia.clienteId
+      ? tx.cliente.findUnique({ where: { id: ideia.clienteId }, select: { id: true, nome: true } })
+      : null,
+    ideia.projetoId
+      ? tx.projeto.findUnique({ where: { id: ideia.projetoId }, select: { id: true, nome: true } })
+      : null,
+  ])
+  const mensagens: PacoteDaConversa['mensagens'] = []
+  for (const m of recentes.reverse()) {
+    let texto = m.texto
+    if (texto === '' && m.fonteId !== null) texto = (await textoDoAudio(tx, m.fonteId)) ?? ''
+    const p = perguntaDe(m.pergunta)
+    mensagens.push({
+      autor: m.autor as 'dono' | 'parceiro' | 'sistema',
+      texto,
+      opcao: m.opcao,
+      pergunta: p ? { texto: p.texto, opcoes: p.opcoes } : null,
+    })
+  }
+  const repositorio =
+    ideia.projetoId !== null && escopo.projetos.includes(ideia.projetoId)
+      ? ((
+          await tx.repositorioGitHub.findFirst({
+            where: {
+              projetoId: ideia.projetoId,
+              removidoDaInstalacaoEm: null,
+              arquivadoNoGitHub: false,
+            },
+            orderBy: { nomeCompleto: 'asc' },
+            select: { nomeCompleto: true },
+          })
+        )?.nomeCompleto ?? null)
+      : null
+  const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
+  const ferramentas: FerramentasDoTurno = {
+    liberadas: ferramentasLiberadas(
+      { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
+      lida.pedidasPeloDono,
+    ),
+    web: ideia.webLiberadaEm !== null,
+    chamadas: [],
+  }
+  const ateSeq = recentes.reduce<bigint | null>(
+    (m, r) => (m === null || r.seq > m ? r.seq : m),
+    null,
+  )
+  return {
+    ateSeq,
+    ferramentas,
+    pacote: {
+      ideia: {
+        titulo: ideia.titulo,
+        origem: ehOrigem(ideia.origem) ? ideia.origem : 'ideia',
+        projeto,
+        cliente,
+      },
+      autonomia,
+      motivo,
+      // este turno conta como um sem o dono: seguir depois dele só se ainda couber outro
+      podeContinuar: lida.turnosSemODono + 1 < MAX_SEGUIDOS_SEM_O_DONO[autonomia],
+      painel: {
+        decisoesAprovadas: painel.decisoes
+          .filter((d) => d.estado === 'aprovada')
+          .map((d) => ({ id: d.id, texto: d.texto })),
+        decisoesPropostas: painel.decisoes
+          .filter((d) => d.estado === 'proposta')
+          .map((d) => ({ id: d.id, texto: d.texto })),
+        pendenciasAbertas: painel.pendencias
+          .filter((p) => p.estado === 'aberta')
+          .map((p) => ({ id: p.id, texto: p.texto, bloqueia: p.bloqueia })),
+        materiais: painel.materiais,
+      },
+      mensagens,
+      escopo: { clientes, projetos, padroes: escopo.padroes },
+      ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
+      limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
+      repositorio,
+    },
+  }
+}
+
+// ---------------------------------------------------------------- pegar
+
+async function avisar(tx: Tx, ideiaId: string, texto: string, agora: Date): Promise<void> {
+  await tx.mensagemDaIdeia.create({
+    data: { ideiaId, autor: 'sistema', texto, criadaEm: agora },
+  })
+}
+
+/** O aviso de cota sai uma vez por espera: não repete se já há um depois da última fala do dono. */
+async function avisarCota(tx: Tx, ideiaId: string, volta: Date, agora: Date): Promise<void> {
+  const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
+    where: { ideiaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { seq: true },
+  })
+  const ja = await tx.mensagemDaIdeia.count({
+    where: {
+      ideiaId,
+      autor: 'sistema',
+      texto: { startsWith: PREFIXO_DO_AVISO_DE_COTA },
+      seq: { gt: ultimaDoDono?.seq ?? BigInt(0) },
+      criadaEm: { gte: new Date(volta.getTime() - 6 * 60 * 60_000) },
+    },
+  })
+  if (ja > 0) return
+  await avisar(tx, ideiaId, `${PREFIXO_DO_AVISO_DE_COTA}; volto às ${HORA.format(volta)}.`, agora)
+}
+
+/**
+ * Ideias que podem ter a vez do parceiro, filtradas no banco (a escolha roda sob a trava global a cada
+ * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
+ * bom pedindo para continuar. A regra fina continua em `vezDoTurnoDoEstudio`.
+ */
+async function candidatasAoTurno(tx: Tx): Promise<string[]> {
+  const linhas = await tx.$queryRaw<{ id: string }[]>`
+    SELECT i."id"
+    FROM "Ideia" i
+    LEFT JOIN LATERAL (
+      SELECT t."ateSeq", t."resultado"
+      FROM "TurnoDePlanejamento" t
+      WHERE t."ideiaId" = i."id" AND t."finalidade" = 'conversar'
+        AND t."falhou" = false AND t."encerradoEm" IS NOT NULL
+      ORDER BY t."iniciadoEm" DESC
+      LIMIT 1
+    ) ok ON true
+    WHERE i."estado" = 'explorando'
+      AND (
+        EXISTS (
+          SELECT 1 FROM "MensagemDaIdeia" m
+          WHERE m."ideiaId" = i."id" AND m."autor" = 'dono' AND m."seq" > COALESCE(ok."ateSeq", 0)
+        )
+        OR ok."resultado"->>'continuar' = 'true'
+      )
+    ORDER BY i."atualizadaEm" ASC, i."id" ASC
+  `
+  return linhas.map((l) => l.id)
+}
+
+/**
+ * O próximo turno de conversa para este worker, se houver: a ideia em conversa há mais tempo sem
+ * atividade cuja vez é do parceiro. Nada em execução é tocado; só a ordem da fila muda (decisão 4).
+ */
+export async function pegarTurnoDaConversa(
+  workerId: string,
+  agora: Date,
+  bloqueado: (perfil: string) => boolean = () => false,
+): Promise<TarefaParaWorker | null> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    await encerrarVencidos(tx, agora)
+    const candidatas = await candidatasAoTurno(tx)
+    const porId = new Map(
+      (await tx.ideia.findMany({ where: { id: { in: candidatas } } })).map((i) => [i.id, i]),
+    )
+    const ideias = candidatas.map((id) => porId.get(id)).filter((i) => i !== undefined)
+    let contas: Awaited<ReturnType<typeof contextoDeContas>> | null = null
+    let semCota: Map<string, Date> | null = null
+    for (const ideia of ideias) {
+      const lida = await fotografar(tx, ideia)
+      const vez = vezDoTurnoDoEstudio(lida.foto, agora)
+      if (vez === null) continue
+      if (vez.tipo === 'avisar_dono') {
+        await avisar(tx, ideia.id, vez.texto, agora)
+        continue
+      }
+      if (bloqueado('parceiro')) continue
+      const parceiro = lerParceiro(ideia.parceiro)
+      if (parceiro === null) continue
+      contas ??= await contextoDeContas(tx, workerId, agora)
+      semCota ??= await semCotaAte(tx, agora)
+      // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a
+      // conta segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
+      // `contaPrevista`; sem nenhuma que sirva, a conversa espera e avisa
+      const doDono = lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro
+      const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, doDono)
+      if (decisao === null) {
+        const volta =
+          voltaDaCotaClaude(contas.todas, semCota, agora) ?? semCota.get(doDono.conta ?? 'fabrica')
+        if (volta !== undefined && volta > agora) await avisarCota(tx, ideia.id, volta, agora)
+        continue
+      }
+      const rotada = paraOWorker(
+        decisao,
+        contas.todas,
+        contas.doWorker,
+        contas.ligadas,
+        semCota,
+        agora,
+      )
+      if (rotada === null) continue
+      const { escolha } = rotada
+      const { pacote, ateSeq, ferramentas } = await montarPacote(tx, ideia, vez.motivo, lida)
+      const turno = await tx.turnoDePlanejamento.create({
+        data: {
+          ideiaId: ideia.id,
+          finalidade: 'conversar',
+          motivo: vez.motivo,
+          podePerguntar: true,
+          ateSeq,
+          ferramentas: { ...ferramentas },
+          modelo: escolha.modelo,
+          conta: escolha.conta,
+          contaPrevista: rotada.contaPrevista,
+          workerId,
+          reservaExpiraEm: expiracao(agora),
+          iniciadoEm: agora,
+        },
+        select: { id: true },
+      })
+      return {
+        execucaoId: turno.id,
+        etapaId: turno.id,
+        geracao: 1,
+        tipo: 'executar',
+        finalidade: 'conversar',
+        sha: null,
+        verificacao: '',
+        correcao: null,
+        etapaChave: 'estudio',
+        tipoDaEtapa: 'leitura',
+        instrucoes: '',
+        papel: 'parceiro',
+        repo: pacote.repositorio ?? '',
+        prUrl: null,
+        expiraEm: expiracao(agora).toISOString(),
+        conversa: pacote,
+        modelo: escolha.modelo,
+        conta: escolha.conta,
+        executor: escolha.executor,
+      }
+    }
+    return null
+  })
+}
+
+// ---------------------------------------------------------------- aplicar
+
+const json = (v: unknown) => v as Prisma.InputJsonValue
+
+/**
+ * Aplica a resposta do parceiro: mensagem, propostas no painel e materiais. Decisão que vem de um item
+ * de conhecimento já confirmado entra aprovada ("Do cliente", com a fonte); as outras esperam o dono.
+ * Resposta fora do contrato: `false` (o turno conta como saída inválida).
+ */
+export async function aplicarDaConversa(
+  tx: Tx,
+  turno: TurnoDePlanejamento,
+  modelo: string,
+  saida: unknown,
+  agora: Date,
+): Promise<boolean> {
+  if (turno.ideiaId === null) return false
+  const ideiaId = turno.ideiaId
+  // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
+  const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
+  if (ideia?.estado !== 'explorando') {
+    await tx.turnoDePlanejamento.update({
+      where: { id: turno.id },
+      data: { resultado: json({ tipo: 'obsoleto', motivo: 'a ideia saiu da conversa', modelo }) },
+    })
+    return true
+  }
+  const lido = respostaDoParceiroSchema.safeParse(saida)
+  if (!lido.success) return false
+  const painel = await lerPainel(tx, ideiaId)
+  const { chamadas } = lerFerramentasDoTurno(turno.ferramentas)
+  const r = aplicarPropostas({
+    resposta: lido.data,
+    painel,
+    chamadas: new Set(chamadas.map((c) => c.nome)),
+    refsDevolvidas: new Set(chamadas.flatMap((c) => c.refs)),
+  })
+  const mensagem = await tx.mensagemDaIdeia.create({
+    data: {
+      ideiaId,
+      autor: 'parceiro',
+      texto: r.mensagem.texto,
+      ferramentas: json(r.mensagem.ferramentas),
+      pergunta: r.mensagem.pergunta ? json(r.mensagem.pergunta) : Prisma.DbNull,
+      turnoId: turno.id,
+      criadaEm: agora,
+    },
+    select: { id: true },
+  })
+  const itens = r.novasDecisoes
+    .map((d) => /^item:([0-9a-f-]{36})@/i.exec(d.ref ?? '')?.[1])
+    .filter((id): id is string => id !== undefined)
+  const confirmados = new Map(
+    (
+      await tx.itemDeConhecimento.findMany({
+        where: { id: { in: itens }, situacao: 'confirmado' },
+        select: { id: true, titulo: true },
+      })
+    ).map((i) => [i.id, i.titulo]),
+  )
+  for (const d of r.novasDecisoes) {
+    const itemId = /^item:([0-9a-f-]{36})@/i.exec(d.ref ?? '')?.[1]
+    const fonte = itemId !== undefined ? confirmados.get(itemId) : undefined
+    // a do cliente entra valendo, mas nunca troca sozinha uma decisão do dono: com `substitui`, é proposta
+    const doCliente = fonte !== undefined && d.substituiId === null
+    await tx.registroDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: 'decisao',
+        texto: d.texto,
+        estado: doCliente ? 'aprovada' : 'proposta',
+        origem: json({
+          mensagemId: mensagem.id,
+          ...(d.ref !== null ? { ref: d.ref } : {}),
+          ...(doCliente ? { doCliente: true, fonte } : {}),
+        }),
+        substituiId: d.substituiId,
+        decididoEm: doCliente ? agora : null,
+        criadoEm: agora,
+      },
+    })
+  }
+  for (const p of r.novasPendencias) {
+    await tx.registroDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: 'pendencia',
+        texto: p.texto,
+        estado: 'aberta',
+        bloqueia: p.bloqueia,
+        origem: json(p.daPergunta ? { pergunta: mensagem.id } : { mensagemId: mensagem.id }),
+        criadoEm: agora,
+      },
+    })
+  }
+  for (const m of r.novosMateriais) {
+    await tx.materialDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: m.tipo,
+        titulo: m.titulo,
+        origem: json({ ref: m.ref, resumo: m.resumo }),
+        criadoEm: agora,
+      },
+    })
+  }
+  await tx.turnoDePlanejamento.update({
+    where: { id: turno.id },
+    data: { resultado: json({ tipo: 'turno', modelo, continuar: lido.data.continuar }) },
+  })
+  await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+  return true
+}
+
+/** Para o recuo de falhas em `planejamento.falhar`: desde a última fala do dono na ideia. */
+export async function ultimaFalaDoDonoNaIdeia(tx: Tx, ideiaId: string): Promise<Date | null> {
+  const m = await tx.mensagemDaIdeia.findFirst({
+    where: { ideiaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { criadaEm: true },
+  })
+  return m?.criadaEm ?? null
+}

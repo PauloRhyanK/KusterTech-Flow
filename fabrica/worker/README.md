@@ -205,3 +205,17 @@ transcrição para `~/.cache/huggingface`. Medido na oficina: ~1 min de CPU por 
 
 O áudio original fica no Flow por 90 dias (ou menos, se o disco ficar com menos de 15% livre); a transcrição e
 os itens ficam.
+
+## Conversa do Estúdio
+
+O worker declara `estudio` e roda o turno `conversar` do parceiro de planejamento (`estudio.py`,
+`prompts/parceiro.md`): Claude só leitura, numa pasta vazia ou numa cópia só leitura do repositório do projeto,
+com prazo `FABRICA_PRAZO_DA_CONVERSA_S` (padrão 600 s). O agente roda sempre com `--setting-sources ""` e
+`--strict-mcp-config`: hooks, permissões e MCPs do repositório copiado e da conta não valem. Até o dono apertar
+"Liberar pesquisa e navegador" na ideia, `WebSearch` e `WebFetch` ficam bloqueados e nenhum MCP entra; depois,
+entram só eles e o MCP do navegador da config do próprio worker:
+
+```bash
+# JSON {"mcpServers": {"navegador": {...}}}, arquivo do worker (nunca do repositório); sem ele, só a busca
+FABRICA_MCP_DO_NAVEGADOR_ARQUIVO=/home/devops/fabrica-2/mcp-navegador.json
+```

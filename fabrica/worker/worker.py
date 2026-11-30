@@ -20,6 +20,7 @@ import adaptador_claude  # noqa: E402
 import buscador as buscador_  # noqa: E402
 import caixa as caixa_  # noqa: E402
 import conhecimento  # noqa: E402
+import estudio  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
@@ -257,6 +258,8 @@ class Worker:
         if finalidade == "testar" and not (tarefa.get("qa") or {}).get("ambiente"):
             # teste no navegador: o worker abre o site no ar; não mexe no repositório nem roda o agente
             return qa.testar(tarefa, self.config, self.flow)
+        if finalidade == "conversar":
+            return self._conversar(tarefa, cancelar)
         base = self.github.branch_padrao(repo)
         url = self.config.url_do_repo.format(repo=repo)
         cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
@@ -390,6 +393,22 @@ class Worker:
         finally:
             self.workspace.limpar(copia)
 
+    def _conversar(self, tarefa: dict, cancelar: threading.Event) -> dict:
+        """Turno do parceiro do Estúdio: sem repositório, pasta vazia (nem consulta o GitHub)."""
+        modelo = self._modelo(tarefa, "parceiro")
+        if modelo is None:
+            return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
+        repo = (tarefa.get("conversa") or {}).get("repositorio")
+        base = url = cabecalho = None
+        if repo:
+            base = self.github.branch_padrao(repo)
+            url = self.config.url_do_repo.format(repo=repo)
+            cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
+        return estudio.turno(
+            tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self.config.claude, modelo,
+            cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
+        )
+
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:
         """O modelo escolhido pela regra do Flow (M5a), se for um que este worker conhece; sem escolha, o da
         config do papel. Modelo desconhecido nunca é trocado por outro em silêncio: vira erro de configuração."""
@@ -421,7 +440,7 @@ class Worker:
             return grande
         return {"tipo": "desenho", "html": html}
 
-    def _rodar_agente(self, comando, copia, cancelar):
+    def _rodar_agente(self, comando, copia, cancelar, prazo_s=None):
         agente = self.workspace.agente
         extra = {}
         # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
@@ -431,7 +450,8 @@ class Worker:
                 extra["ao_encerrar"] = agente.matar  # o killpg não alcança processos de outro usuário
             cmd, cwd = agente.comando(copia.execucao_id, comando)
             saida = self.rodar(
-                cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar,
+                cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), prazo_s or self.config.prazo_s,
+                cancelar,
                 **extra,
             )
         # tokens da execução, para o painel de Desempenho (M5d)

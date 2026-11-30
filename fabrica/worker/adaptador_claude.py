@@ -22,6 +22,8 @@ import esgotados  # noqa: E402  (leitura do horário de retorno, a mesma do kit)
 
 FERRAMENTAS_DE_ESCRITA = ("Edit", "Write", "NotebookEdit", "Bash")
 FERRAMENTAS_PERMITIDAS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
+# pesquisa na web e navegador: só com a liberação do dono por ideia (Estúdio, decisão 8 de 30/11)
+FERRAMENTAS_DA_WEB = ("WebSearch", "WebFetch")
 PREFIXO_DO_PEDIDO = "Pedido da Fábrica:\n"
 AMBIENTE_PERMITIDO = ("PATH", "HOME", "LANG", "TERM", "CLAUDE_CONFIG_DIR")
 ESPERA_DO_SIGKILL_S = 20
@@ -42,7 +44,12 @@ class Saida:
     retorno_em: str | None = None
 
 
-def montar_comando(claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None) -> list[str]:
+def montar_comando(
+    claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
+    isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,
+) -> list[str]:
+    """`isolar`: ignora configuração (hooks, permissões, MCP) do repositório e da conta e qualquer MCP fora de
+    `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas no modo leitura."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -50,8 +57,14 @@ def montar_comando(claude: str, pedido: str, modelo: str, modo: str, sessao: str
     comando = [claude, "-p", PREFIXO_DO_PEDIDO + pedido, "--model", modelo, "--output-format", "stream-json", "--verbose"]
     if sessao:
         comando += ["--resume", sessao]
+    if isolar:
+        comando += ["--setting-sources", "", "--strict-mcp-config"]
+    if mcp_config:
+        comando += ["--mcp-config", mcp_config]
     if modo == "leitura":
-        comando += ["--permission-mode", "plan", "--disallowedTools", *FERRAMENTAS_DE_ESCRITA]
+        comando += ["--permission-mode", "plan", "--disallowedTools", *FERRAMENTAS_DE_ESCRITA, *bloquear]
+        if permitir:
+            comando += ["--allowedTools", *permitir]
     else:
         comando += ["--permission-mode", "acceptEdits", "--allowedTools", *FERRAMENTAS_PERMITIDAS]
     return comando

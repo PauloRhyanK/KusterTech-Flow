@@ -2,9 +2,11 @@
  * Escritas do Estúdio. Toda escrita exige `configuracoes.gerenciar` e revalida o estado dentro da transação.
  */
 import { ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
   ehModoDaFerramenta,
@@ -127,7 +129,18 @@ export async function arquivarIdeia(s: Sujeito, ideiaId: string): Promise<void> 
     const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
     if (!ideia) throw new ErroDeDominio('Ideia não encontrada.')
     if (ideia.estado === 'arquivada') return
+    // a mesma trava de quem pega e aplica o turno: o turno aberto termina aqui e o resultado tardio do
+    // worker volta `obsoleto`, sem gravar nada na ideia arquivada
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await tx.ideia.update({ where: { id: ideiaId }, data: { estado: 'arquivada' } })
+    await tx.turnoDePlanejamento.updateMany({
+      where: { ideiaId, encerradoEm: null },
+      data: {
+        encerradoEm: new Date(),
+        reservaExpiraEm: null,
+        resultado: { tipo: 'obsoleto', motivo: 'a ideia foi arquivada' },
+      },
+    })
   })
 }
 
@@ -234,5 +247,200 @@ export async function configurarIdeia(
     })
     if (count === 0)
       throw new ErroDeDominio('A ideia mudou enquanto você configurava; abra de novo.')
+  })
+}
+
+// ---------------------------------------------------------------- o dono na conversa
+
+type Tx = Prisma.TransactionClient
+
+/** A ideia que o sujeito vê, lida dentro da transação; outra ideia (ou de outro cliente) é "não encontrada". */
+async function ideiaDoSujeito(
+  tx: Tx,
+  s: Sujeito,
+  ideiaId: string,
+  naoEncontrada = 'Ideia não encontrada.',
+) {
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await tx.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { id: true, estado: true, clienteId: true, projetoId: true, ferramentas: true },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(naoEncontrada)
+  return ideia
+}
+
+function exigirConversa(estado: string): void {
+  if (estado === 'rascunho') {
+    throw new ErroDeDominio('Comece a conversa em "Como vamos trabalhar".')
+  }
+  if (estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
+  if (estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+}
+
+const TRAVA_DA_IDEIA = (ideiaId: string) =>
+  Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`estudio-ideia:${ideiaId}`}))`
+
+/**
+ * O dono escreve na conversa (texto e/ou a opção da pergunta aberta). A opção só vale para a última
+ * pergunta do parceiro ainda sem resposta; responder a pergunta resolve a pendência dela. Ferramenta
+ * pedida por chip só fica se o modo dela é `manual`. A mensagem passa a vez ao parceiro.
+ */
+export async function responderNaIdeia(
+  s: Sujeito,
+  ideiaId: string,
+  e: { texto: string; opcao: string | null; ferramentasPedidas: NomeDaFerramenta[] },
+  agora: Date = new Date(),
+): Promise<{ mensagemId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const texto = e.texto.trim()
+  const opcao = e.opcao?.trim() || null
+  if (texto === '' && opcao === null) throw new ErroDeDominio('Escreva uma mensagem.')
+  if (texto.length > MAX_TEXTO_DA_MENSAGEM) {
+    throw new ErroDeDominio('O texto passou do limite; anexe como documento.')
+  }
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+    const ideia = await ideiaDoSujeito(tx, s, ideiaId)
+    exigirConversa(ideia.estado)
+    // a pergunta aberta: a última mensagem do parceiro com pergunta, sem fala do dono depois
+    const comPergunta = await tx.mensagemDaIdeia.findFirst({
+      where: { ideiaId, autor: 'parceiro', pergunta: { not: Prisma.DbNull } },
+      orderBy: { seq: 'desc' },
+      select: { id: true, seq: true, pergunta: true },
+    })
+    const respondida =
+      comPergunta !== null &&
+      (await tx.mensagemDaIdeia.count({
+        where: { ideiaId, autor: 'dono', seq: { gt: comPergunta.seq } },
+      })) > 0
+    const aberta = comPergunta !== null && !respondida ? comPergunta : null
+    if (opcao !== null) {
+      if (comPergunta !== null && respondida) {
+        throw new ErroDeDominio('Essa pergunta já foi respondida.')
+      }
+      const opcoes = (aberta?.pergunta as { opcoes?: unknown } | null)?.opcoes
+      if (!Array.isArray(opcoes) || !opcoes.includes(opcao)) {
+        throw new ErroDeDominio('Essa opção não está na última pergunta.')
+      }
+    }
+    const modos = modosDasFerramentas(ideia.ferramentas)
+    const pedidas = [...new Set(e.ferramentasPedidas)].filter((f) => modos[f] === 'manual')
+    const mensagem = await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'dono',
+        texto: texto === '' ? opcao! : texto,
+        opcao,
+        ferramentasPedidas: pedidas,
+        usuarioId: s.usuarioId,
+        criadaEm: agora,
+      },
+      select: { id: true },
+    })
+    if (aberta !== null) {
+      await tx.registroDaIdeia.updateMany({
+        where: {
+          ideiaId,
+          tipo: 'pendencia',
+          estado: 'aberta',
+          origem: { path: ['pergunta'], equals: aberta.id },
+        },
+        data: {
+          estado: 'resolvida',
+          resposta: opcao ?? texto,
+          decididoPorId: s.usuarioId,
+          decididoEm: agora,
+        },
+      })
+    }
+    await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+    return { mensagemId: mensagem.id }
+  })
+}
+
+const REGISTRO_NAO_ENCONTRADO = 'Registro não encontrado.'
+
+async function registroDoSujeito(tx: Tx, s: Sujeito, registroId: string) {
+  const alvo = await tx.registroDaIdeia.findUnique({
+    where: { id: registroId },
+    select: { ideiaId: true },
+  })
+  if (!alvo) throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
+  await tx.$executeRaw(TRAVA_DA_IDEIA(alvo.ideiaId))
+  // registro de ideia fora do escopo responde igual ao inexistente: não revela que o id existe
+  const ideia = await ideiaDoSujeito(tx, s, alvo.ideiaId, REGISTRO_NAO_ENCONTRADO)
+  exigirConversa(ideia.estado)
+  // lido depois da trava: outra aba pode ter decidido no meio
+  return tx.registroDaIdeia.findUniqueOrThrow({ where: { id: registroId } })
+}
+
+/** O dono aprova ou recusa uma decisão proposta; aprovar a substituta marca a antiga como substituída. */
+export async function decidirRegistro(
+  s: Sujeito,
+  registroId: string,
+  decisao: 'aprovar' | 'recusar',
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    const r = await registroDoSujeito(tx, s, registroId)
+    if (r.tipo !== 'decisao' || r.estado !== 'proposta') {
+      throw new ErroDeDominio('Só uma decisão proposta pode ser aprovada ou recusada.')
+    }
+    await tx.registroDaIdeia.update({
+      where: { id: r.id },
+      data: {
+        estado: decisao === 'aprovar' ? 'aprovada' : 'recusada',
+        decididoPorId: s.usuarioId,
+        decididoEm: agora,
+      },
+    })
+    if (decisao === 'aprovar' && r.substituiId !== null) {
+      await tx.registroDaIdeia.updateMany({
+        where: { id: r.substituiId, ideiaId: r.ideiaId, estado: 'aprovada' },
+        data: { estado: 'substituida' },
+      })
+    }
+    await tx.ideia.update({ where: { id: r.ideiaId }, data: { atualizadaEm: agora } })
+  })
+}
+
+/** O dono dá uma pendência por resolvida (sem responder pela conversa). */
+export async function resolverPendencia(
+  s: Sujeito,
+  registroId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    const r = await registroDoSujeito(tx, s, registroId)
+    if (r.tipo !== 'pendencia') throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
+    if (r.estado !== 'aberta') throw new ErroDeDominio('Esta pendência já foi resolvida.')
+    await tx.registroDaIdeia.update({
+      where: { id: r.id },
+      data: { estado: 'resolvida', decididoPorId: s.usuarioId, decididoEm: agora },
+    })
+    await tx.ideia.update({ where: { id: r.ideiaId }, data: { atualizadaEm: agora } })
+  })
+}
+
+/**
+ * "Liberar pesquisa e navegador" (decisão 8): a partir do próximo turno o worker deixa o parceiro usar
+ * a busca e o navegador nesta ideia. Idempotente: a primeira liberação fica.
+ */
+export async function liberarWeb(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    const ideia = await ideiaDoSujeito(tx, s, ideiaId)
+    exigirConversa(ideia.estado)
+    await tx.ideia.updateMany({
+      where: { id: ideiaId, webLiberadaEm: null },
+      data: { webLiberadaEm: agora },
+    })
   })
 }

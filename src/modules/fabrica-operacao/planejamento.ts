@@ -31,6 +31,7 @@ import {
 } from './contrato-do-planejamento'
 import type { ResultadoDaExecucao } from './etapas'
 import { encerrarVencidos, expiracao, TRAVA_DO_PLANEJAMENTO } from './turnos-reserva'
+import { aplicarDaConversa, ultimaFalaDoDonoNaIdeia } from '@/modules/estudio/turno'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -580,20 +581,32 @@ async function falhar(
   resultado: Exclude<ResultadoDoTurno, { tipo: 'turno' }>,
   agora: Date,
 ): Promise<void> {
-  const demandaId = demandaDoTurno(turno)
-  // recuo pelas falhas seguidas desde a última mensagem do dono (a resposta dele zera a conta)
-  const doDono = await tx.mensagemDoPlanejamento.findFirst({
-    where: { demandaId, autor: 'dono' },
-    orderBy: { seq: 'desc' },
-    select: { criadaEm: true },
-  })
-  const recentes = await tx.turnoDePlanejamento.findMany({
-    where: {
+  // recuo pelas falhas seguidas desde a última mensagem do dono (a resposta dele zera a conta); turno do
+  // Estúdio conta pela ideia
+  let desde: Date | null
+  let doMesmoAssunto: Prisma.TurnoDePlanejamentoWhereInput
+  if (turno.ideiaId !== null) {
+    desde = await ultimaFalaDoDonoNaIdeia(tx, turno.ideiaId)
+    doMesmoAssunto = { ideiaId: turno.ideiaId, finalidade: 'conversar' }
+  } else {
+    const demandaId = demandaDoTurno(turno)
+    const doDono = await tx.mensagemDoPlanejamento.findFirst({
+      where: { demandaId, autor: 'dono' },
+      orderBy: { seq: 'desc' },
+      select: { criadaEm: true },
+    })
+    desde = doDono?.criadaEm ?? null
+    doMesmoAssunto = {
       demandaId,
       finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
+    }
+  }
+  const recentes = await tx.turnoDePlanejamento.findMany({
+    where: {
+      ...doMesmoAssunto,
       id: { not: turno.id },
       encerradoEm: { not: null },
-      iniciadoEm: { gt: doDono?.criadaEm ?? new Date(0) },
+      iniciadoEm: { gt: desde ?? new Date(0) },
     },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
@@ -848,8 +861,11 @@ export async function receberResultadoDoTurno(
       }
       let r = envio.resultado
       if (r.tipo === 'turno') {
-        const aplicar =
-          turno.finalidade === 'planejar'
+        // a conversa do Estúdio vai para o módulo dela antes do despacho da Fábrica (que exige demanda)
+        const conversa = turno.finalidade === 'conversar'
+        const aplicar = conversa
+          ? aplicarDaConversa
+          : turno.finalidade === 'planejar'
             ? aplicarDoPlanejador
             : turno.finalidade === 'testar'
               ? aplicarDoTeste
@@ -862,7 +878,10 @@ export async function receberResultadoDoTurno(
               encerradoEm: agora,
               reservaExpiraEm: null,
               modelo: r.modelo,
-              resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue,
+              // a conversa já gravou o resultado com o `continuar` do parceiro
+              ...(conversa
+                ? {}
+                : { resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue }),
             },
           })
         } else {
