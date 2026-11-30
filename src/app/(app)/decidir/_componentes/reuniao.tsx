@@ -83,6 +83,8 @@ export function ItemDaReuniao({
       const r = await decidirPropostaAcao(p.itemId, acao, acao === 'contestar' ? motivo : '')
       if (r.erro) {
         setErro(r.erro)
+        // outra aba pode ter decidido: relê a pilha para não ficar presa nesta proposta
+        router.refresh()
         return
       }
       setContestando(false)

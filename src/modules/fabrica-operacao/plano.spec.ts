@@ -199,6 +199,11 @@ describe('mudancaMaterial', () => {
     expect(mudancaMaterial(plano(), depois)).toEqual([])
   })
 
+  test('as fontes citadas (reunião e minuto) não são materiais', () => {
+    const fontes = [{ fonteId: '6f1c2a3b-1111-4222-8333-944455556666', inicioSeg: 10, ponto: 'X' }]
+    expect(mudancaMaterial(plano(), plano({ conteudo: { ...conteudo, fontes } }))).toEqual([])
+  })
+
   test('afrouxar a verificação e campo novo no conteúdo são materiais', () => {
     expect(
       mudancaMaterial(plano(), plano({ etapas: [etapa('dados', { verificacao: 'true' })] })),

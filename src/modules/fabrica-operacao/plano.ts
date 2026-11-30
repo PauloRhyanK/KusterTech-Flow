@@ -328,7 +328,8 @@ const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const igual = (a: unknown, b: unknown) => jsonCanonico(a ?? null) === jsonCanonico(b ?? null)
 
 /** Campos do conteúdo com regra própria; qualquer outro campo que mude é material. */
-const CAMPOS_NAO_MATERIAIS: readonly string[] = ['suposicoes', 'estimativa']
+// as fontes citadas só dizem de onde veio cada ponto (K2): trocar o minuto não pede nova aprovação
+const CAMPOS_NAO_MATERIAIS: readonly string[] = ['suposicoes', 'estimativa', 'fontes']
 
 /**
  * O que mudou de forma material (nomes dos campos/etapas); vazio = ajuste técnico que herda a aprovação.

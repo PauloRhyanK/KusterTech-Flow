@@ -39,6 +39,9 @@ export async function GET(
     }
     throw erro
   }
+  if (original.tamanho <= 0) {
+    return NextResponse.json({ erro: 'O áudio desta reunião está vazio.' }, { status: 410 })
+  }
   const intervalo = intervaloPedido(request.headers.get('range'), original.tamanho)
   if (intervalo === null) {
     return new Response(null, {

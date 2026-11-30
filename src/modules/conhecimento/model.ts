@@ -209,6 +209,7 @@ export function intervaloPedido(
   range: string | null,
   tamanho: number,
 ): { inicio: number; fim: number; parcial: boolean } | null {
+  if (tamanho <= 0) return null
   if (range === null) return { inicio: 0, fim: tamanho - 1, parcial: false }
   const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
   if (!m || (m[1] === '' && m[2] === '')) return null

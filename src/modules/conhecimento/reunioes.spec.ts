@@ -121,6 +121,9 @@ describe('intervaloPedido', () => {
       parcial: true,
     })
   })
+  test('arquivo vazio: nada a entregar', () => {
+    expect(intervaloPedido(null, 0)).toBeNull()
+  })
   test('fora do arquivo ou malformado: inválido', () => {
     expect(intervaloPedido('bytes=1000-', 1000)).toBeNull()
     expect(intervaloPedido('bytes=5-2', 1000)).toBeNull()

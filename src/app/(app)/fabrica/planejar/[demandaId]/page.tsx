@@ -30,7 +30,7 @@ export default async function PaginaDoPlanejamento({
   const comReunioes = moduloAtivo('conhecimento') && autorizar(sessao.sujeito, 'conhecimento.ler')
   const [reunioes, fontesUsadas] = comReunioes
     ? await Promise.all([
-        reunioesDoProjeto(sessao.sujeito, dados.demanda.projetoId),
+        reunioesDoProjeto(sessao.sujeito, dados.demanda.projetoId, dados.anexadas),
         fontesUsadasNaTela(sessao.sujeito, dados.demanda.projetoId, dados.tela.plano?.fontes ?? []),
       ])
     : [null, []]

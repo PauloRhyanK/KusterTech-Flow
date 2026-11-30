@@ -162,15 +162,29 @@ async function conflitosAbertos(c: Tx | typeof db) {
       destino: { situacao: { in: ATIVAS_NO_CONFLITO } },
     },
     orderBy: { criadaEm: 'asc' },
-    take: 100,
+    take: 500,
     select: { id: true, origemId: true, destinoId: true, criadaEm: true },
   })
 }
 
 /** Propostas extraídas de fontes (ainda sem curadoria), lidas pelo escopo do leitor. */
+/** O escopo do leitor já no banco (a regra `podeLer` confere de novo item a item). */
+function ondeOLeitorPode(e: EscopoDoLeitor): Prisma.ItemDeConhecimentoWhereInput | null {
+  if (e.global) return {}
+  if (e.clientes.length === 0) return null
+  return {
+    AND: [
+      { OR: [{ projetoId: null }, { projetoId: { in: e.projetos } }] },
+      { OR: [{ clienteId: null }, { clienteId: { in: e.clientes } }] },
+    ],
+  }
+}
+
 async function propostasExtraidas(escopo: EscopoDoLeitor): Promise<LinhaDoItem[]> {
+  const onde = ondeOLeitorPode(escopo)
+  if (onde === null) return []
   const itens = await db.itemDeConhecimento.findMany({
-    where: { situacao: 'proposta', chave: { startsWith: 'fonte-' } },
+    where: { ...onde, situacao: 'proposta', chave: { startsWith: 'fonte-' } },
     orderBy: { criadoEm: 'asc' },
     take: 300,
     select: SELECAO_DO_ITEM,
@@ -274,9 +288,18 @@ async function lerProposta(itemId: string) {
   return item
 }
 
+/** Conferência por id, sem teto: a lista da tela pode ser cortada, a regra não. */
 async function temConflitoAberto(itemId: string): Promise<boolean> {
-  const abertos = await conflitosAbertos(db)
-  return abertos.some((r) => r.origemId === itemId || r.destinoId === itemId)
+  const n = await db.relacaoDeConhecimento.count({
+    where: {
+      tipo: 'contradiz',
+      estado: 'proposta',
+      origem: { situacao: 'proposta' },
+      destino: { situacao: { in: ATIVAS_NO_CONFLITO } },
+      OR: [{ origemId: itemId }, { destinoId: itemId }],
+    },
+  })
+  return n > 0
 }
 
 export type AcaoNaProposta = 'confirmar' | 'contestar' | 'rejeitar'
@@ -331,8 +354,6 @@ export async function confirmarFatosEmLote(
 ): Promise<{ confirmados: number; ficaram: number }> {
   exigirPermissao(s, 'conhecimento.curar')
   const ids = [...new Set(itemIds)].slice(0, 100)
-  const abertos = await conflitosAbertos(db)
-  const emConflito = new Set(abertos.flatMap((r) => [r.origemId, r.destinoId]))
   let confirmados = 0
   for (const id of ids) {
     const item = await db.itemDeConhecimento.findUnique({
@@ -343,9 +364,9 @@ export async function confirmarFatosEmLote(
       item !== null &&
       item.situacao === 'proposta' &&
       item.chave.startsWith(PREFIXO_DA_PROPOSTA(fonteId)) &&
-      !vaiAoDecidir({ tipo: item.tipo, emConflito: emConflito.has(id) }) &&
+      !vaiAoDecidir({ tipo: item.tipo, emConflito: false }) &&
       item._count.evidencias > 0
-    if (!valido) continue
+    if (!valido || (await temConflitoAberto(id))) continue
     await mudarSituacao(s, id, 'confirmado', { motivo: 'confirmado em lote na curadoria' }, agora)
     confirmados++
   }
@@ -365,13 +386,15 @@ async function mudarNaTransacao(
   const recusa = podeMudar(de as Situacao, para, { temFonte, podeCurar: true })
   if (recusa) throw new ErroDeDominio(recusa)
   await guardarVersao(tx, itemId, { autorId: s.usuarioId, motivo })
-  await tx.itemDeConhecimento.update({
-    where: { id: itemId },
+  // só muda se ninguém mudou antes (outra aba, outra decisão): senão a transação inteira volta
+  const feito = await tx.itemDeConhecimento.updateMany({
+    where: { id: itemId, situacao: de },
     data: {
       situacao: para,
       ...(para === 'confirmado' ? { aprovadoPorId: s.usuarioId, aprovadoEm: agora } : {}),
     },
   })
+  if (feito.count === 0) throw new ErroDeDominio('Alguém já decidiu este item. Atualize a tela.')
 }
 
 export const LIMITE_DA_PROPRIA = 2000
@@ -411,10 +434,18 @@ export async function resolverConflito(
     if (r.origem.situacao !== 'proposta') {
       throw new ErroDeDominio('A proposta desta reunião já foi decidida.')
     }
-    const desfecho = desfechoDoConflito(escolha, {
-      nova: r.origem.situacao,
-      existente: r.destino.situacao,
+    // a proposta pode discordar de mais de um item: a escolha vale para todos os conflitos dela (AC22)
+    const todas = await tx.relacaoDeConhecimento.findMany({
+      where: { origemId: r.origem.id, tipo: 'contradiz', estado: 'proposta' },
+      select: {
+        id: true,
+        destino: { select: { id: true, situacao: true, clienteId: true, projetoId: true } },
+      },
     })
+    for (const o of todas) await exigirCurar(s, o.destino)
+    // trava os itens: uma decisão em outra aba não se cruza com esta
+    const ids = [r.origem.id, ...todas.map((o) => o.destino.id)]
+    await tx.$queryRaw`SELECT 1 FROM "ItemDeConhecimento" WHERE "id" IN (${Prisma.join(ids)}) FOR UPDATE`
     const motivo =
       escolha === 'existente'
         ? 'conflito: vale o que já estava registrado'
@@ -423,41 +454,56 @@ export async function resolverConflito(
           : 'conflito: o dono escreveu a regra que vale'
     if (escolha === 'propria') {
       await guardarVersao(tx, r.origem.id, { autorId: s.usuarioId, motivo: 'texto do dono' })
+      const titulo = propria.length <= 200 ? propria : `${propria.slice(0, 199).trimEnd()}…`
       await tx.itemDeConhecimento.update({
         where: { id: r.origem.id },
-        data: { resumo: propria, versao: agora.toISOString().slice(0, 10) },
+        data: { titulo, resumo: propria, versao: agora.toISOString().slice(0, 10) },
       })
     }
-    if (desfecho.nova) {
-      await mudarNaTransacao(tx, s, r.origem.id, r.origem.situacao, desfecho.nova, motivo, agora)
+    const fechar = (id: string, estado: 'confirmada' | 'rejeitada') =>
+      tx.relacaoDeConhecimento.update({
+        where: { id },
+        data: { estado, decididaEm: agora, criadaPorId: s.usuarioId },
+      })
+
+    if (escolha === 'existente') {
+      const d = desfechoDoConflito('existente', {
+        nova: r.origem.situacao,
+        existente: r.destino.situacao,
+      })
+      if (d.nova)
+        await mudarNaTransacao(tx, s, r.origem.id, r.origem.situacao, d.nova, motivo, agora)
+      if (d.existente) {
+        await mudarNaTransacao(tx, s, r.destino.id, r.destino.situacao, d.existente, motivo, agora)
+      }
+      await fechar(relacaoId, 'confirmada')
+      // a proposta saiu: os outros conflitos dela deixam de existir (os outros itens ficam como estão)
+      for (const o of todas) if (o.id !== relacaoId) await fechar(o.id, 'rejeitada')
+      return
     }
-    if (desfecho.existente) {
-      await mudarNaTransacao(
-        tx,
-        s,
-        r.destino.id,
-        r.destino.situacao,
-        desfecho.existente,
-        motivo,
-        agora,
-      )
-    }
-    await tx.relacaoDeConhecimento.update({
-      where: { id: relacaoId },
-      data: { estado: 'confirmada', decididaEm: agora, criadaPorId: s.usuarioId },
-    })
-    if (escolha !== 'existente') {
+
+    const d = desfechoDoConflito(escolha, { nova: r.origem.situacao, existente: 'proposta' })
+    if (d.nova) await mudarNaTransacao(tx, s, r.origem.id, r.origem.situacao, d.nova, motivo, agora)
+    for (const o of todas) {
+      const perde = desfechoDoConflito(escolha, {
+        nova: r.origem.situacao,
+        existente: o.destino.situacao,
+      }).existente
+      if (perde) {
+        await mudarNaTransacao(tx, s, o.destino.id, o.destino.situacao, perde, motivo, agora)
+      }
+      await fechar(o.id, 'confirmada')
       await tx.relacaoDeConhecimento.upsert({
         where: {
           origemId_destinoId_tipo: {
             origemId: r.origem.id,
-            destinoId: r.destino.id,
+            destinoId: o.destino.id,
             tipo: 'substitui',
           },
         },
         create: {
           origemId: r.origem.id,
-          destinoId: r.destino.id,
+          destinoId: o.destino.id,
           tipo: 'substitui',
           estado: 'confirmada',
           validoDesde: agora,
@@ -521,38 +567,47 @@ const TIPOS_DE_REUNIAO = ['audio', 'video', 'texto', 'documento']
 export async function reunioesDoProjeto(
   s: Sujeito,
   projetoId: string,
+  /** Reuniões que precisam vir mesmo fora das 30 mais recentes (as já anexadas na conversa). */
+  incluir: readonly string[] = [],
 ): Promise<ReuniaoParaAnexar[]> {
   exigirPermissao(s, 'conhecimento.ler')
   const escopo = await escopoDoLeitor(s)
-  const fontes = await db.fonteDeConhecimento.findMany({
-    where: {
-      projetoId,
-      ideiaId: null,
-      estado: { not: 'removida' },
-      tipo: { in: TIPOS_DE_REUNIAO },
-    },
-    orderBy: [{ dataDoDocumento: 'desc' }, { criadaEm: 'desc' }],
-    take: 30,
-    select: {
-      id: true,
-      titulo: true,
-      estado: true,
-      dataDoDocumento: true,
-      criadaEm: true,
-      duracaoSeg: true,
-      clienteId: true,
-      projetoId: true,
-      revisoes: {
-        orderBy: { numero: 'desc' },
-        take: 1,
-        select: {
-          _count: { select: { fragmentos: true, evidencias: true } },
-          fragmentos: { orderBy: { ordem: 'desc' }, take: 1, select: { fimSeg: true } },
-        },
+  const onde = {
+    projetoId,
+    ideiaId: null,
+    estado: { not: 'removida' },
+    tipo: { in: TIPOS_DE_REUNIAO },
+  }
+  const select = {
+    id: true,
+    titulo: true,
+    estado: true,
+    dataDoDocumento: true,
+    criadaEm: true,
+    duracaoSeg: true,
+    clienteId: true,
+    projetoId: true,
+    revisoes: {
+      orderBy: { numero: 'desc' as const },
+      take: 1,
+      select: {
+        _count: { select: { fragmentos: true, evidencias: true } },
+        fragmentos: { orderBy: { ordem: 'desc' as const }, take: 1, select: { fimSeg: true } },
       },
     },
+  }
+  const recentes = await db.fonteDeConhecimento.findMany({
+    where: onde,
+    orderBy: [{ dataDoDocumento: 'desc' }, { criadaEm: 'desc' }],
+    take: 30,
+    select,
   })
-  return fontes
+  const faltam = incluir.filter((id) => !recentes.some((f) => f.id === id))
+  const antigas =
+    faltam.length > 0
+      ? await db.fonteDeConhecimento.findMany({ where: { ...onde, id: { in: faltam } }, select })
+      : []
+  return [...recentes, ...antigas]
     .filter((f) => podeLer(f, escopo))
     .map((f) => {
       const r = f.revisoes[0]
@@ -599,7 +654,8 @@ export async function reunioesParaOPlanejador(
   c: Tx | typeof db,
   fonteIds: readonly string[],
 ): Promise<ReuniaoNoPacote[]> {
-  const ids = [...new Set(fonteIds)].slice(-3)
+  // as anexadas por último primeiro (anexar de novo traz para a frente): elas usam o teto antes das antigas
+  const ids = [...new Set([...fonteIds].reverse())].slice(0, 3)
   let resta = LIMITE_DAS_REUNIOES_NO_PACOTE
   const saida: ReuniaoNoPacote[] = []
   for (const fonteId of ids) {

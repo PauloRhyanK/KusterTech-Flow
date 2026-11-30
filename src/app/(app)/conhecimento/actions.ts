@@ -159,6 +159,7 @@ export async function decidirFatoAction(
   try {
     await decidirProposta(s.sujeito, lido.data.itemId, lido.data.acao)
     revalidatePath('/conhecimento', 'layout')
+    revalidatePath('/decidir')
     return { sucesso: lido.data.acao === 'confirmar' ? 'Confirmado.' : 'Rejeitado.' }
   } catch (erro) {
     return traduzir(erro, 'decidir o fato da reunião')

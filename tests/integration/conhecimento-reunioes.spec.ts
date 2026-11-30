@@ -288,12 +288,76 @@ describe('reuniões no Decidir e na Curadoria', () => {
       'Preço sobe direto; o resto passa pela Marta.',
       AGORA,
     )
-    const final = await item('Preço direto')
+    const final = await db.itemDeConhecimento.findUniqueOrThrow({ where: { id: c2!.nova.itemId } })
     expect([final.situacao, final.resumo]).toEqual([
       'confirmado',
       'Preço sobe direto; o resto passa pela Marta.',
     ])
     expect((await item('Tudo pela Marta')).situacao).toBe('substituido')
+  })
+
+  test('AC22: a proposta que contradiz dois itens, quando vale, tira os dois de vigência', async () => {
+    await reuniao('Primeira', '2026-11-10', ['tudo pela Marta', 'Marta aprova preço'])
+    await extrair([
+      { tipo: 'regra', titulo: 'Tudo pela Marta', fragmentos: [0] },
+      { tipo: 'regra', titulo: 'Marta aprova preço', fragmentos: [1] },
+    ])
+    const x = await item('Tudo pela Marta')
+    const y = await item('Marta aprova preço')
+    await decidirProposta(admin, x.id, 'confirmar', '', AGORA)
+    await decidirProposta(admin, y.id, 'confirmar', '', AGORA)
+    await reuniao('Segunda', '2026-11-25', ['preço direto'])
+    await extrair([
+      { tipo: 'regra', titulo: 'Preço direto', fragmentos: [0], contradiz: [x.id, y.id] },
+    ])
+    const { conflitos } = await reunioesParaODecidir({ global: true })
+    expect(conflitos).toHaveLength(2)
+    await resolverConflito(admin, conflitos[0]!.relacaoId, 'nova', '', AGORA)
+    expect((await item('Preço direto')).situacao).toBe('confirmado')
+    expect((await item('Tudo pela Marta')).situacao).toBe('substituido')
+    expect((await item('Marta aprova preço')).situacao).toBe('substituido')
+    expect((await reunioesParaODecidir({ global: true })).conflitos).toEqual([])
+    expect(
+      await db.relacaoDeConhecimento.count({ where: { tipo: 'contradiz', estado: 'proposta' } }),
+    ).toBe(0)
+  })
+
+  test('AC22: vale a existente fecha os outros conflitos da proposta rejeitada', async () => {
+    await reuniao('Primeira', '2026-11-10', ['a', 'b'])
+    await extrair([
+      { tipo: 'regra', titulo: 'Regra A', fragmentos: [0] },
+      { tipo: 'regra', titulo: 'Regra B', fragmentos: [1] },
+    ])
+    const a = await item('Regra A')
+    const b = await item('Regra B')
+    await reuniao('Segunda', '2026-11-25', ['c'])
+    await extrair([{ tipo: 'regra', titulo: 'Regra C', fragmentos: [0], contradiz: [a.id, b.id] }])
+    const { conflitos } = await reunioesParaODecidir({ global: true })
+    const comA = conflitos.find((c) => c.existente.itemId === a.id)!
+    await resolverConflito(admin, comA.relacaoId, 'existente', '', AGORA)
+    expect((await item('Regra C')).situacao).toBe('rejeitado')
+    expect((await item('Regra A')).situacao).toBe('confirmado')
+    // B segue proposta, sem conflito: volta como proposta comum ao Decidir
+    expect((await item('Regra B')).situacao).toBe('proposta')
+    const depois = await reunioesParaODecidir({ global: true })
+    expect(depois.conflitos).toEqual([])
+    expect(depois.reunioes.flatMap((r) => r.propostas.map((p) => p.titulo))).toEqual(['Regra B'])
+  })
+
+  test('texto do dono vira também o título (até 200 caracteres)', async () => {
+    await reuniao('Primeira', '2026-11-10', ['a'])
+    await extrair([{ tipo: 'regra', titulo: 'Regra A', fragmentos: [0] }])
+    const a = await item('Regra A')
+    await reuniao('Segunda', '2026-11-25', ['c'])
+    await extrair([{ tipo: 'regra', titulo: 'Regra C', fragmentos: [0], contradiz: [a.id] }])
+    const [c] = (await reunioesParaODecidir({ global: true })).conflitos
+    await resolverConflito(admin, c!.relacaoId, 'propria', 'Preço sobe direto.', AGORA)
+    const final = await db.itemDeConhecimento.findUniqueOrThrow({ where: { id: c!.nova.itemId } })
+    expect([final.titulo, final.resumo, final.situacao]).toEqual([
+      'Preço sobe direto.',
+      'Preço sobe direto.',
+      'confirmado',
+    ])
   })
 
   test('ouvir o trecho: só quem lê a fonte e enquanto o original existe', async () => {
