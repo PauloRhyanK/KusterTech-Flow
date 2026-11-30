@@ -217,10 +217,13 @@ export function confirmarMerge(etapa: Etapa): Etapa {
   return { ...etapa, estado: 'mergeada', motivo: null }
 }
 
-export function colidem(
-  a: Pick<Etapa, 'repo' | 'arquivos'>,
-  b: Pick<Etapa, 'repo' | 'arquivos'>,
-): boolean {
+type Ocupacao = Pick<Etapa, 'repo' | 'arquivos'> & { tipo?: TipoDaEtapa }
+
+/** Só implementação mexe no repositório: desenho e leitura não ocupam vaga nem esperam por uma. */
+const mexeNoRepositorio = (e: Ocupacao) => (e.tipo ?? 'implementacao') === 'implementacao'
+
+export function colidem(a: Ocupacao, b: Ocupacao): boolean {
+  if (!mexeNoRepositorio(a) || !mexeNoRepositorio(b)) return false
   if (a.repo.toLowerCase() !== b.repo.toLowerCase()) return false
   return escopo(a).some((x) => escopo(b).some((y) => globsSobrepoem(x, y)))
 }
