@@ -284,3 +284,18 @@ export function planoDaSincronia(e: {
     .sort((x, y) => ORDEM_DAS_ACOES[x.a.tipo] - ORDEM_DAS_ACOES[y.a.tipo] || x.i - y.i)
     .map(({ a }) => a)
 }
+
+/**
+ * A versão vigente de uma tela (a mais nova primeiro na lista): a mais nova `proposta` ou `aprovada`. `antiga`,
+ * `substituida` e `recusada` nunca são base de outra versão (decisão 14: a versão desatualizada do parceiro não
+ * passa por cima da edição do dono). Sem nenhuma vigente, a mais nova não recusada.
+ */
+export function versaoVigente<V extends { numero: number; estado: string }>(
+  versoes: readonly V[],
+): V | null {
+  return (
+    versoes.find((v) => v.estado === 'proposta' || v.estado === 'aprovada') ??
+    versoes.find((v) => v.estado !== 'recusada') ??
+    null
+  )
+}

@@ -379,6 +379,55 @@ describe('a conversa entrega telas e diagramas (E9)', () => {
       ])
       expect(versoes[2]!.baseId).toBe(versoes[1]!.id)
     })
+
+    test('dois turnos desatualizados seguidos não passam por cima do dono; o terceiro, sobre ele, entra', async () => {
+      const { ideiaId, tela: confirmar, t } = await comEdicaoDoDono()
+      await responder(t, mudanca(), novo, min(3))
+      // 2º turno: o pacote ainda manda a v2 do dono como vigente (nunca a v3 antiga do parceiro)
+      await db.mensagemDaIdeia.create({
+        data: { ideiaId, autor: 'dono', texto: 'De novo.', criadaEm: min(4) },
+      })
+      const t2 = await pedir(min(5))
+      expect(t2.conversa?.canvas?.telas.find((x) => x.nome === 'Confirmar')).toMatchObject({
+        versao: 2,
+        html: '<main>Confirmar do dono</main>',
+      })
+      await responder(t2, mudanca(3), novo, min(6))
+      const estados = async () =>
+        (
+          await db.versaoDaTela.findMany({
+            where: { telaId: confirmar.id },
+            orderBy: { numero: 'asc' },
+          })
+        ).map((v) => [v.numero, v.autor, v.estado])
+      expect(await estados()).toEqual([
+        [1, 'conversa', 'antiga'],
+        [2, 'dono_no_doop', 'proposta'],
+        [3, 'conversa', 'antiga'],
+        [4, 'conversa', 'antiga'],
+      ])
+      // 3º turno, feito sobre a versão do dono
+      await db.mensagemDaIdeia.create({
+        data: { ideiaId, autor: 'dono', texto: 'Agora sobre a minha.', criadaEm: min(7) },
+      })
+      const t3 = await pedir(min(8))
+      expect(t3.conversa?.canvas?.telas.find((x) => x.nome === 'Confirmar')?.versao).toBe(2)
+      await responder(t3, mudanca(2), novo, min(9))
+      expect(await estados()).toEqual([
+        [1, 'conversa', 'antiga'],
+        [2, 'dono_no_doop', 'antiga'],
+        [3, 'conversa', 'antiga'],
+        [4, 'conversa', 'antiga'],
+        [5, 'conversa', 'proposta'],
+      ])
+      const v5 = await db.versaoDaTela.findFirstOrThrow({
+        where: { telaId: confirmar.id, numero: 5 },
+      })
+      const v2 = await db.versaoDaTela.findFirstOrThrow({
+        where: { telaId: confirmar.id, numero: 2 },
+      })
+      expect(v5.baseId).toBe(v2.id)
+    })
   })
 
   test('HTML grande no pacote vai cortado', async () => {

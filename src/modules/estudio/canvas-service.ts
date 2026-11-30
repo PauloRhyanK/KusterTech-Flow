@@ -12,6 +12,7 @@ import {
   MAX_NOME_DA_TELA,
   MAX_TRILHA,
   TAMANHOS_DE_TELA,
+  versaoVigente,
   type AutorDaVersao,
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
@@ -110,7 +111,7 @@ export async function criarTelaNoCanvas(
 }
 
 /**
- * Interno (E9): versão nova (proposta) de uma tela que já existe, sobre a mais nova não recusada. As propostas
+ * Interno (E9): versão nova (proposta) de uma tela que já existe, sobre a vigente (`versaoVigente`). As propostas
  * anteriores sem decisão viram `antiga`; a aprovada nunca muda (só o dono troca, no Flow).
  *
  * Decisão 14: se a mais nova é uma edição do dono no Doop e a versão nova não foi feita sobre ela (`sobre`, o
@@ -132,7 +133,7 @@ export async function novaVersaoDaTela(
     select: { id: true, numero: true, estado: true, autor: true },
   })
   const numero = (versoes[0]?.numero ?? 0) + 1
-  const base = versoes.find((v) => v.estado !== 'recusada') ?? null
+  const base = versaoVigente(versoes)
   if (base?.autor === 'dono_no_doop' && e.autor !== 'dono_no_doop' && e.sobre !== base.numero) {
     const antiga = await tx.versaoDaTela.create({
       data: {

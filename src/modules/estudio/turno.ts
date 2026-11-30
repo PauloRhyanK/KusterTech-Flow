@@ -17,6 +17,7 @@ import {
   expiracao,
   TRAVA_DO_PLANEJAMENTO,
 } from '@/modules/fabrica-operacao/turnos-reserva'
+import { versaoVigente } from './canvas'
 import { abrirCanvasNaTx, criarTelaNoCanvas, novaVersaoDaTela } from './canvas-service'
 import {
   aplicarPropostas,
@@ -354,11 +355,10 @@ async function montarPacote(
             id: true,
             nome: true,
             trilha: true,
+            // a vigente sai daqui (decisão 14); o HTML só dela, lido depois
             versoes: {
-              where: { estado: { not: 'recusada' } },
               orderBy: { numero: 'desc' },
-              take: 1,
-              select: { numero: true, html: true },
+              select: { id: true, numero: true, estado: true },
             },
           },
         },
@@ -435,24 +435,34 @@ async function montarPacote(
       ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
-      canvas: canvas ? { telas: telasNoPacote(canvas.telas) } : null,
+      canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
     },
   }
 }
 
-function telasNoPacote(
+async function telasNoPacote(
+  tx: Tx,
   telas: {
     id: string
     nome: string
     trilha: string
-    versoes: { numero: number; html: string }[]
+    versoes: { id: string; numero: number; estado: string }[]
   }[],
-): NonNullable<PacoteDaConversa['canvas']>['telas'] {
+): Promise<NonNullable<PacoteDaConversa['canvas']>['telas']> {
+  const vigentes = telas.map((t) => versaoVigente(t.versoes))
+  const htmls = new Map(
+    (
+      await tx.versaoDaTela.findMany({
+        where: { id: { in: vigentes.filter((v) => v !== null).map((v) => v.id) } },
+        select: { id: true, html: true },
+      })
+    ).map((v) => [v.id, v.html]),
+  )
   let restante = LIMITE_DOS_HTML_NO_PACOTE
-  return telas.map((t) => {
-    const atual = t.versoes[0]
-    const limite = Math.min(LIMITE_DO_HTML_NO_PACOTE, restante)
-    const html = (atual?.html ?? '').slice(0, limite)
+  return telas.map((t, i) => {
+    const atual = vigentes[i]
+    const completo = atual ? (htmls.get(atual.id) ?? '') : ''
+    const html = completo.slice(0, Math.min(LIMITE_DO_HTML_NO_PACOTE, restante))
     restante -= html.length
     return {
       id: t.id,
@@ -460,7 +470,7 @@ function telasNoPacote(
       trilha: t.trilha,
       versao: atual?.numero ?? null,
       html,
-      htmlCortado: (atual?.html.length ?? 0) > html.length,
+      htmlCortado: completo.length > html.length,
     }
   })
 }
