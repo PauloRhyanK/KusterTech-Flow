@@ -14,6 +14,8 @@ export interface FormularioNovaDemandaProps {
   projetos: FormularioDeDemanda['projetos']
   /** Vindo do "Resolver": texto pronto e o projeto onde está o que falta. */
   inicial?: { titulo: string; descricao: string; projetoId: string; demandaId: string }
+  /** Com o Estúdio ligado, "Planejar comigo" abre a conversa no Estúdio. */
+  estudioAtivo?: boolean
 }
 
 const CLASSE_CAMPO =
@@ -125,12 +127,14 @@ function Pilulas({
   opcoes,
   valor,
   aoMudar,
+  ajuda,
 }: {
   legenda: string
   nome: string
   opcoes: readonly { valor: string; rotulo: string }[]
   valor: string
   aoMudar: (v: string) => void
+  ajuda?: string | null
 }) {
   return (
     <fieldset className="space-y-2">
@@ -150,11 +154,16 @@ function Pilulas({
           </label>
         ))}
       </div>
+      {ajuda ? <p className="text-xs text-text-secondary">{ajuda}</p> : null}
     </fieldset>
   )
 }
 
-export function FormularioNovaDemanda({ projetos, inicial }: FormularioNovaDemandaProps) {
+export function FormularioNovaDemanda({
+  projetos,
+  inicial,
+  estudioAtivo = false,
+}: FormularioNovaDemandaProps) {
   const [estado, criar, criando] = useActionState(criarDemandaAction, {})
   // Projeto sem repositório não está na lista: aí o Paulo escolhe.
   const [projetoId, setProjetoId] = useState(() =>
@@ -307,6 +316,11 @@ export function FormularioNovaDemanda({ projetos, inicial }: FormularioNovaDeman
         opcoes={NIVEIS.map((n) => ({ valor: n, rotulo: ROTULO_DO_NIVEL[n] }))}
         valor={nivel}
         aoMudar={setNivelEscolhido}
+        ajuda={
+          estudioAtivo && !inicial && nivel === 'planejar_comigo'
+            ? 'Abre no Estúdio para conversar antes de virar demanda.'
+            : null
+        }
       />
 
       <Pilulas

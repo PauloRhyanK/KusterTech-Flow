@@ -3,13 +3,16 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import type { SessaoAtual } from '@/lib/auth/sessao'
 
-const { redirectMock, obterSessaoMock, criarDemandaMock } = vi.hoisted(() => ({
-  redirectMock: vi.fn((url: string) => {
-    throw new Error(`NEXT_REDIRECT:${url}`)
-  }),
-  obterSessaoMock: vi.fn<() => Promise<SessaoAtual | null>>(),
-  criarDemandaMock: vi.fn(),
-}))
+const { redirectMock, obterSessaoMock, criarDemandaMock, criarIdeiaMock, moduloAtivoMock } =
+  vi.hoisted(() => ({
+    redirectMock: vi.fn((url: string) => {
+      throw new Error(`NEXT_REDIRECT:${url}`)
+    }),
+    obterSessaoMock: vi.fn<() => Promise<SessaoAtual | null>>(),
+    criarDemandaMock: vi.fn(),
+    criarIdeiaMock: vi.fn(),
+    moduloAtivoMock: vi.fn<(id: string) => boolean>(() => false),
+  }))
 
 vi.mock('next/navigation', () => ({ redirect: redirectMock }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -17,6 +20,8 @@ vi.mock('@/lib/log', () => ({ log: { error: vi.fn() } }))
 vi.mock('@/lib/modulos-rota', () => ({ exigirModulo: vi.fn() }))
 vi.mock('@/lib/auth/sessao', () => ({ obterSessao: obterSessaoMock }))
 vi.mock('@/modules/demandas/service', () => ({ criarDemanda: criarDemandaMock }))
+vi.mock('@/modules/estudio/service', () => ({ criarIdeiaDaDemanda: criarIdeiaMock }))
+vi.mock('@/lib/modulos', () => ({ moduloAtivo: moduloAtivoMock }))
 
 import { criarDemandaAction } from './actions'
 
@@ -87,5 +92,58 @@ describe('criarDemandaAction: vinda do Resolver', () => {
       sujeito,
       expect.objectContaining({ resolve: resolver }),
     )
+  })
+})
+
+describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    obterSessaoMock.mockResolvedValue(sessao)
+    criarDemandaMock.mockResolvedValue({ id: 'd1' })
+    criarIdeiaMock.mockResolvedValue({ ideiaId: 'i1' })
+    moduloAtivoMock.mockImplementation((id: string) => id === 'estudio')
+  })
+
+  test('planejar_comigo com estudio ativo redireciona para /estudio/nova?ideia=', async () => {
+    const projetoId = randomUUID()
+    await expect(
+      criarDemandaAction(
+        {},
+        formulario({ projetoId, nivel: 'planejar_comigo', descricao: 'Pelo celular.' }),
+      ),
+    ).rejects.toThrow('NEXT_REDIRECT:/estudio/nova?ideia=i1')
+    expect(criarIdeiaMock).toHaveBeenCalledWith(sujeito, {
+      projetoId,
+      titulo: 'Pedido grande',
+      descricao: 'Pelo celular.',
+      anexos: [],
+    })
+    expect(criarDemandaMock).not.toHaveBeenCalled()
+  })
+
+  test('com estudio desligado cria a demanda como hoje', async () => {
+    moduloAtivoMock.mockReturnValue(false)
+    await expect(criarDemandaAction({}, formulario({ nivel: 'planejar_comigo' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/demandas/d1',
+    )
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ nivel: 'planejar_comigo' }),
+    )
+    expect(criarIdeiaMock).not.toHaveBeenCalled()
+  })
+
+  test('vai_sozinho nunca passa pelo Estúdio', async () => {
+    await expect(criarDemandaAction({}, formulario({ nivel: 'vai_sozinho' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/demandas/d1',
+    )
+    expect(criarIdeiaMock).not.toHaveBeenCalled()
+  })
+
+  test('erro do Estúdio volta para o formulário', async () => {
+    const { ErroDeDominio } = await import('@/lib/erros')
+    criarIdeiaMock.mockRejectedValue(new ErroDeDominio('Projeto não encontrado.'))
+    const r = await criarDemandaAction({}, formulario({ nivel: 'planejar_comigo' }))
+    expect(r.erro).toBe('Projeto não encontrado.')
   })
 })

@@ -7,8 +7,13 @@ import { BookOpen, Mic, PanelRight } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
-import type { MensagemNaConversa, TelaDaConversa } from '@/modules/estudio/queries'
+import type {
+  DadosDaConsolidacao,
+  MensagemNaConversa,
+  TelaDaConversa,
+} from '@/modules/estudio/queries'
 import { Compositor } from './compositor'
+import { Consolidar } from './consolidar'
 import { Painel } from './painel'
 
 /** Enquanto o parceiro pensa ou a conversa está na fila, a tela se atualiza sozinha. */
@@ -138,7 +143,13 @@ function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
 }
 
 /** Tela 3 do protótipo: a conversa com o parceiro e o painel (no celular, uma folha que sobe). */
-export function Conversa({ tela }: { tela: TelaDaConversa }) {
+export function Conversa({
+  tela,
+  consolidacao = null,
+}: {
+  tela: TelaDaConversa
+  consolidacao?: DadosDaConsolidacao | null
+}) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
   const { ideia, painel } = tela
@@ -185,14 +196,11 @@ export function Conversa({ tela }: { tela: TelaDaConversa }) {
               </button>
             </div>
           </div>
-          <button
-            type="button"
-            disabled
-            title={tela.consolidar.ok ? 'Chega em breve.' : tela.consolidar.motivo}
-            className="inline-flex items-center rounded-compacto bg-action-primary px-3.5 py-2 text-[13px] font-semibold text-action-foreground disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            Consolidar plano
-          </button>
+          <Consolidar
+            ideiaId={ideia.id}
+            motivo={tela.consolidar.ok ? null : tela.consolidar.motivo}
+            dados={consolidacao}
+          />
         </header>
 
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">

@@ -250,6 +250,9 @@ export function vezDoTurnoDoEstudio(f: FotoDaIdeia, agora: Date): VezDoEstudio |
 
 // ---------------------------------------------------------------- consolidar
 
+/** O último motivo de `podeConsolidar` antes do motor: a folha de consolidar pede o projeto. */
+export const MOTIVO_SEM_PROJETO = 'Escolha o projeto onde a demanda vai nascer.'
+
 export function podeConsolidar(f: {
   estado: EstadoDaIdeia
   turnoEmCurso: boolean
@@ -265,7 +268,7 @@ export function podeConsolidar(f: {
   if (f.pendenciasQueBloqueiam > 0) {
     return nao('Responda o que está esperando você antes de consolidar.')
   }
-  if (f.projeto === null) return nao('Escolha o projeto onde a demanda vai nascer.')
+  if (f.projeto === null) return nao(MOTIVO_SEM_PROJETO)
   if (f.projeto.motorPadrao !== 'v2') {
     return nao('Este projeto ainda usa o motor antigo; mude o motor do projeto para consolidar.')
   }

@@ -1,0 +1,125 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+
+vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
+  consolidarAction: vi.fn(async () => ({})),
+}))
+
+import { consolidarAction } from '@/app/(app)/estudio/[ideiaId]/actions'
+import { MOTIVO_SEM_PROJETO } from '@/modules/estudio/model'
+import type { DadosDaConsolidacao } from '@/modules/estudio/queries'
+import { Consolidar } from './consolidar'
+
+const ID = '11111111-1111-4111-8111-111111111111'
+
+const PORTAL = {
+  id: 'p-portal',
+  nome: 'Portal Exemplo',
+  repositorios: [{ id: 'r-1', nome: 'exemplo/portal' }],
+}
+const AGENDA = {
+  id: 'p-agenda',
+  nome: 'Agenda Exemplo',
+  repositorios: [
+    { id: 'r-2', nome: 'exemplo/agenda-api' },
+    { id: 'r-3', nome: 'exemplo/agenda-web' },
+  ],
+}
+
+const COM_PROJETO: DadosDaConsolidacao = {
+  tituloPadrao: 'Agenda online da Clínica Exemplo',
+  projetoDaIdeia: { id: PORTAL.id, nome: PORTAL.nome },
+  projetos: [PORTAL],
+}
+const SEM_PROJETO: DadosDaConsolidacao = {
+  tituloPadrao: 'Agenda online da Clínica Exemplo',
+  projetoDaIdeia: null,
+  projetos: [PORTAL, AGENDA],
+}
+
+const enviado = () => vi.mocked(consolidarAction).mock.calls.at(-1)![1] as FormData
+
+beforeEach(() => {
+  vi.mocked(consolidarAction).mockClear()
+})
+
+describe('Consolidar', () => {
+  test('abre a folha com o título da ideia, "Tem tela?" e a nota da Fábrica', async () => {
+    render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+    expect(screen.getByLabelText('Título da demanda')).toHaveValue(
+      'Agenda online da Clínica Exemplo',
+    )
+    expect(screen.getByRole('radio', { name: 'Sim' })).toBeChecked()
+    expect(
+      screen.getByText('A Fábrica segue o fluxo de hoje: plano, crítica e a sua aprovação.'),
+    ).toBeInTheDocument()
+    // a ideia já tem projeto com um repositório: nada a escolher
+    expect(screen.queryByLabelText('Projeto')).toBeNull()
+    expect(screen.queryByLabelText('Repositório')).toBeNull()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Não' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+    await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
+    const form = enviado()
+    expect(form.get('ideiaId')).toBe(ID)
+    expect(form.get('temTela')).toBe('nao')
+    expect(form.get('titulo')).toBe('Agenda online da Clínica Exemplo')
+  })
+
+  test('consolidar pede projeto quando a ideia não tem', async () => {
+    render(<Consolidar ideiaId={ID} motivo={MOTIVO_SEM_PROJETO} dados={SEM_PROJETO} />)
+    const botao = screen.getByRole('button', { name: 'Consolidar plano' })
+    expect(botao).toBeEnabled()
+    await userEvent.click(botao)
+    const projeto = screen.getByLabelText('Projeto')
+    expect(projeto).toHaveValue('')
+    await userEvent.selectOptions(projeto, PORTAL.id)
+    await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+    await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
+    expect(enviado().get('projetoId')).toBe(PORTAL.id)
+  })
+
+  test('consolidar pede repositório quando há mais de um', async () => {
+    render(<Consolidar ideiaId={ID} motivo={MOTIVO_SEM_PROJETO} dados={SEM_PROJETO} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+    expect(screen.queryByLabelText('Repositório')).toBeNull()
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), AGENDA.id)
+    const repo = screen.getByLabelText('Repositório')
+    expect(repo).toHaveValue('r-2')
+    await userEvent.selectOptions(repo, 'r-3')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+    await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
+    expect(enviado().get('repositorioId')).toBe('r-3')
+  })
+
+  test('motivo de podeConsolidar desabilita o botão', () => {
+    render(
+      <Consolidar
+        ideiaId={ID}
+        motivo="Responda o que está esperando você antes de consolidar."
+        dados={COM_PROJETO}
+      />,
+    )
+    const b = screen.getByRole('button', { name: 'Consolidar plano' })
+    expect(b).toBeDisabled()
+    expect(b).toHaveAttribute('title', 'Responda o que está esperando você antes de consolidar.')
+  })
+
+  test('sem projeto do motor novo para escolher, o botão diz como resolver', () => {
+    render(
+      <Consolidar
+        ideiaId={ID}
+        motivo={MOTIVO_SEM_PROJETO}
+        dados={{ ...SEM_PROJETO, projetos: [] }}
+      />,
+    )
+    const b = screen.getByRole('button', { name: 'Consolidar plano' })
+    expect(b).toBeDisabled()
+    expect(b).toHaveAttribute(
+      'title',
+      'Nenhum projeto usa o motor novo; mude o motor de um projeto para consolidar.',
+    )
+  })
+})

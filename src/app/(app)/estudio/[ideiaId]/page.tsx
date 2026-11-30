@@ -1,6 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import { obterSessao } from '@/lib/auth/sessao'
-import { obterConversa } from '@/modules/estudio/queries'
+import { obterConsolidacao, obterConversa } from '@/modules/estudio/queries'
 import { Conversa } from './_componentes/conversa'
 
 export default async function ConversaDaIdeia({
@@ -16,5 +16,6 @@ export default async function ConversaDaIdeia({
   const tela = await obterConversa(sessao.sujeito, ideiaId)
   if (tela === null) notFound()
   if (tela.ideia.estado === 'rascunho') redirect(`/estudio/nova?ideia=${ideiaId}`)
-  return <Conversa tela={tela} />
+  const consolidacao = await obterConsolidacao(sessao.sujeito, ideiaId)
+  return <Conversa tela={tela} consolidacao={consolidacao} />
 }

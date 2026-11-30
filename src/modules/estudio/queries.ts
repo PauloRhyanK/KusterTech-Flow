@@ -560,3 +560,65 @@ export async function obterConversa(
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
   }
 }
+
+// ---------------------------------------------------------------- consolidar
+
+export interface DadosDaConsolidacao {
+  tituloPadrao: string
+  /** O projeto da ideia; `null`: o dono escolhe na folha. */
+  projetoDaIdeia: { id: string; nome: string } | null
+  /**
+   * Onde a demanda pode nascer, com os repositórios de cada projeto: o da ideia, ou (ideia sem projeto) os
+   * projetos ativos do motor novo com repositório, só os do cliente da ideia quando ela tem cliente.
+   */
+  projetos: { id: string; nome: string; repositorios: { id: string; nome: string }[] }[]
+}
+
+/** O que a folha "Consolidar plano" precisa. `null` quando o leitor não vê a ideia. */
+export async function obterConsolidacao(
+  s: Sujeito,
+  ideiaId: string,
+): Promise<DadosDaConsolidacao | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: {
+      titulo: true,
+      clienteId: true,
+      projetoId: true,
+      projeto: { select: { id: true, nome: true } },
+    },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) return null
+  const projetos = await db.projeto.findMany({
+    where:
+      ideia.projetoId !== null
+        ? { id: ideia.projetoId }
+        : {
+            arquivadoEm: null,
+            motorPadrao: 'v2',
+            repositorios: { some: {} },
+            ...(ideia.clienteId !== null
+              ? { clientes: { some: { clienteId: ideia.clienteId } } }
+              : {}),
+          },
+    orderBy: { nome: 'asc' },
+    select: {
+      id: true,
+      nome: true,
+      repositorios: { orderBy: { nomeCompleto: 'asc' }, select: { id: true, nomeCompleto: true } },
+    },
+  })
+  return {
+    tituloPadrao: ideia.titulo,
+    projetoDaIdeia: ideia.projeto,
+    projetos: projetos
+      .filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor))
+      .map((p) => ({
+        id: p.id,
+        nome: p.nome,
+        repositorios: p.repositorios.map((r) => ({ id: r.id, nome: r.nomeCompleto })),
+      })),
+  }
+}

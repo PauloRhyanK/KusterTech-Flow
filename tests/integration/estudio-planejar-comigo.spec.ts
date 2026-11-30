@@ -1,0 +1,147 @@
+import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { obterConsolidacao } from '@/modules/estudio/queries'
+import { criarIdeia, criarIdeiaDaDemanda, IMAGEM_NO_FORMULARIO } from '@/modules/estudio/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-11-30T15:00:00.000Z')
+
+let admin: Sujeito
+let clinica: string
+let portal: string
+
+beforeEach(async () => {
+  await limparBanco()
+  const usuario = await db.usuario.create({
+    data: { email: 'admin-planejar@local.test', nome: 'Paulo', senhaHash: 'x' },
+  })
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  clinica = (
+    await db.cliente.create({
+      data: { nome: 'Clínica Exemplo', nomeNormalizado: 'clinica exemplo' },
+    })
+  ).id
+  portal = (
+    await db.projeto.create({
+      data: {
+        nome: 'Portal Exemplo',
+        nomeNormalizado: 'portal exemplo',
+        motorPadrao: 'v2',
+        clientes: { create: { clienteId: clinica } },
+      },
+    })
+  ).id
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+const entrada = (anexos: File[] = []) => ({
+  projetoId: portal,
+  titulo: 'Agenda online',
+  descricao: 'Pacientes marcam pelo celular.',
+  anexos,
+})
+
+describe('Planejar comigo abre o Estúdio', () => {
+  test('criarIdeiaDaDemanda leva título, descrição e escopo do projeto', async () => {
+    const { ideiaId } = await criarIdeiaDaDemanda(admin, entrada(), AGORA)
+    const ideia = await db.ideia.findUniqueOrThrow({
+      where: { id: ideiaId },
+      include: { mensagens: true },
+    })
+    expect(ideia).toMatchObject({
+      titulo: 'Agenda online',
+      origem: 'evolucao',
+      estado: 'rascunho',
+      projetoId: portal,
+      clienteId: clinica,
+      escopo: { conversa: true, clientes: [clinica], projetos: [portal], padroes: false },
+      criadaPorId: admin.usuarioId,
+    })
+    expect(ideia.mensagens).toMatchObject([
+      { autor: 'dono', texto: 'Agenda online\n\nPacientes marcam pelo celular.' },
+    ])
+    // nenhuma demanda nasce: ela sai do Estúdio, ao consolidar
+    expect(await db.demanda.count()).toBe(0)
+  })
+
+  test('imagem é recusada com a mensagem', async () => {
+    const imagem = new File([new Uint8Array([1, 2, 3])], 'caderno.png', { type: 'image/png' })
+    await expect(criarIdeiaDaDemanda(admin, entrada([imagem]), AGORA)).rejects.toThrow(
+      IMAGEM_NO_FORMULARIO,
+    )
+    expect(await db.ideia.count()).toBe(0)
+  })
+
+  test('projeto arquivado é recusado', async () => {
+    await db.projeto.update({ where: { id: portal }, data: { arquivadoEm: AGORA } })
+    await expect(criarIdeiaDaDemanda(admin, entrada(), AGORA)).rejects.toThrow(
+      'Projeto não encontrado.',
+    )
+  })
+
+  test('quem não gerencia não cria', async () => {
+    const leitor: Sujeito = {
+      usuarioId: admin.usuarioId,
+      papeis: [{ papel: 'LEITOR', clienteId: null }],
+    }
+    await expect(criarIdeiaDaDemanda(leitor, entrada(), AGORA)).rejects.toThrow()
+    expect(await db.ideia.count()).toBe(0)
+  })
+
+  test('a folha de consolidar lista só projetos do motor novo, com repositório, do cliente da ideia', async () => {
+    const repo = (projetoId: string, n: number) =>
+      db.repositorioGitHub.create({
+        data: {
+          githubId: BigInt(8800 + n),
+          instalacaoId: BigInt(1),
+          nomeCompleto: `exemplo/r-${n}`,
+          urlHtml: `https://github.com/exemplo/r-${n}`,
+          privado: false,
+          projetoId,
+          vinculadoEm: AGORA,
+          catalogadoEm: AGORA,
+        } as never,
+      })
+    await repo(portal, 1)
+    const legado = await db.projeto.create({
+      data: {
+        nome: 'Legado Exemplo',
+        nomeNormalizado: 'legado exemplo',
+        clientes: { create: { clienteId: clinica } },
+      },
+    })
+    await repo(legado.id, 2)
+    const loja = await db.cliente.create({
+      data: { nome: 'Loja Exemplo', nomeNormalizado: 'loja exemplo' },
+    })
+    const vitrine = await db.projeto.create({
+      data: {
+        nome: 'Vitrine Exemplo',
+        nomeNormalizado: 'vitrine exemplo',
+        motorPadrao: 'v2',
+        clientes: { create: { clienteId: loja.id } },
+      },
+    })
+    await repo(vitrine.id, 3)
+    const { ideiaId } = await criarIdeia(
+      admin,
+      { origem: 'ideia', texto: 'Agenda online', clienteId: clinica },
+      AGORA,
+    )
+    expect(await obterConsolidacao(admin, ideiaId)).toEqual({
+      tituloPadrao: 'Agenda online',
+      projetoDaIdeia: null,
+      projetos: [
+        {
+          id: portal,
+          nome: 'Portal Exemplo',
+          repositorios: [{ id: expect.any(String), nome: 'exemplo/r-1' }],
+        },
+      ],
+    })
+  })
+})

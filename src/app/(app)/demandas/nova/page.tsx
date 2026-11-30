@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { autorizar } from '@/lib/auth/autorizar'
+import { moduloAtivo } from '@/lib/modulos'
 import { obterSessao } from '@/lib/auth/sessao'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
 import { EstadoVazio } from '@/lib/ui/estado-vazio'
@@ -43,7 +44,11 @@ export default async function PaginaNovaDemanda({
           descricao="Vincule um repositório a um projeto para abrir demandas."
         />
       ) : (
-        <FormularioNovaDemanda projetos={projetos} inicial={inicial ?? undefined} />
+        <FormularioNovaDemanda
+          projetos={projetos}
+          inicial={inicial ?? undefined}
+          estudioAtivo={moduloAtivo('estudio')}
+        />
       )}
     </div>
   )

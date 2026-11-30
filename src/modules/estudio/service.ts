@@ -563,6 +563,9 @@ export async function consolidarIdeia(
       ideiaId,
     },
     async (tx, demandaId) => {
+      // Sem TRAVA_DO_PLANEJAMENTO aqui de propósito: esta transação já segura a trava compartilhada dos
+      // eventos, e quem aplica turno pega as duas na ordem inversa. Um turno de conversa criado no mesmo
+      // instante (ainda não confirmado) escapa da contagem; o resultado dele volta `obsoleto` e nada grava.
       // a mesma trava de quem escreve na conversa, e a linha da ideia presa até o fim. NO KEY UPDATE: a
       // demanda já inserida segura a ideia em KEY SHARE (chave estrangeira); FOR UPDATE travaria com ela
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
@@ -605,4 +608,68 @@ async function semProjeto(ideiaId: string) {
     mensagensDoDono,
     pendenciasQueBloqueiam: bloqueiam,
   }
+}
+
+// ---------------------------------------------------------------- Planejar comigo
+
+export const ANEXO_NO_FORMULARIO =
+  'Os anexos ainda não vão pelo formulário: comece a conversa e anexe no Estúdio.'
+export const IMAGEM_NO_FORMULARIO =
+  'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.'
+
+/**
+ * "Planejar comigo" do formulário de demanda, com o Estúdio ligado: em vez da demanda, nasce uma ideia de
+ * evolução do projeto, em rascunho, com o escopo do projeto e dos clientes dele, e a primeira mensagem do
+ * dono é o título e os detalhes. O dono segue para "Como vamos trabalhar".
+ */
+export async function criarIdeiaDaDemanda(
+  s: Sujeito,
+  e: { projetoId: string; titulo: string; descricao: string; anexos: File[] },
+  agora: Date = new Date(),
+): Promise<{ ideiaId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const titulo = e.titulo.trim()
+  if (titulo === '') throw new ErroDeDominio('Informe o que você quer.')
+  const descricao = e.descricao.trim()
+  const texto = descricao === '' ? titulo : `${titulo}\n\n${descricao}`
+  if (texto.length > MAX_TEXTO_DA_MENSAGEM) {
+    throw new ErroDeDominio('O texto passou do limite; anexe como documento.')
+  }
+  if (e.anexos.some((a) => a.type.toLowerCase().startsWith('image/'))) {
+    throw new ErroDeDominio(IMAGEM_NO_FORMULARIO)
+  }
+  if (e.anexos.length > 0) {
+    // os anexos da ideia (E4c) ainda não chegaram: o dono anexa na conversa
+    throw new ErroDeDominio(ANEXO_NO_FORMULARIO)
+  }
+  const projeto = await db.projeto.findFirst({
+    where: { id: e.projetoId, arquivadoEm: null },
+    select: { clientes: { select: { clienteId: true } } },
+  })
+  if (!projeto) throw new ErroDeDominio('Projeto não encontrado.')
+  const clientes = projeto.clientes.map((c) => c.clienteId)
+  const escopo = lerEscopo({ clientes, projetos: [e.projetoId], padroes: false })
+  await conferirEscopoDaIdeia(s, escopo)
+
+  const ideia = await db.$transaction(async (tx) => {
+    const criada = await tx.ideia.create({
+      data: {
+        titulo: titulo.length > MAX_TITULO ? `${titulo.slice(0, MAX_TITULO - 1)}…` : titulo,
+        origem: 'evolucao',
+        clienteId: clientes.length === 1 ? clientes[0]! : null,
+        projetoId: e.projetoId,
+        escopo: { ...escopo },
+        ferramentas: FERRAMENTAS_PADRAO,
+        criadaPorId: s.usuarioId,
+        criadaEm: agora,
+        atualizadaEm: agora,
+      },
+      select: { id: true },
+    })
+    await tx.mensagemDaIdeia.create({
+      data: { ideiaId: criada.id, autor: 'dono', texto, usuarioId: s.usuarioId, criadaEm: agora },
+    })
+    return criada
+  })
+  return { ideiaId: ideia.id }
 }
