@@ -19,7 +19,7 @@ const LIMITE_DA_CONTESTACAO = 300
 
 function duracao(seg: number | null): string | null {
   if (seg === null || seg <= 0) return null
-  const min = Math.round(seg / 60)
+  const min = Math.max(1, Math.round(seg / 60))
   return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}` : `${min} min`
 }
 
@@ -99,7 +99,7 @@ export function ItemDaReuniao({
   return (
     <article
       aria-label={`Reunião: ${item.ref.fonte.titulo}`}
-      className="min-w-0 overflow-hidden rounded-amplo border border-border bg-surface"
+      className="min-w-0 overflow-clip rounded-amplo border border-border bg-surface"
     >
       <CabecalhoDoItem item={cabecalho} />
       <div className="space-y-4 bg-background p-4 md:p-6">
@@ -281,7 +281,7 @@ export function ItemDoConflito({
   return (
     <article
       aria-label="Duas reuniões discordam"
-      className="min-w-0 overflow-hidden rounded-amplo border border-border bg-surface"
+      className="min-w-0 overflow-clip rounded-amplo border border-border bg-surface"
     >
       <CabecalhoDoItem item={item} />
       <div className="space-y-4 bg-background p-4 md:p-6">

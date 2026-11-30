@@ -705,7 +705,7 @@ export async function fontesUsadasNaTela(
               x.inicioSeg !== null &&
               x.fimSeg !== null &&
               x.inicioSeg <= c.inicioSeg! &&
-              c.inicioSeg! <= x.fimSeg,
+              c.inicioSeg! < x.fimSeg,
           ) ?? r?.fragmentos.find((x) => x.inicioSeg !== null && x.inicioSeg >= c.inicioSeg!))
     return [
       {

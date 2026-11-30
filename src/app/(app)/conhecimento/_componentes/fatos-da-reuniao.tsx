@@ -43,7 +43,8 @@ function meta(r: ReuniaoComFatos): string {
 
 function citacao(t: TrechoNaTela): string {
   const curto = t.texto.length > 110 ? `${t.texto.slice(0, 109).trimEnd()}…` : t.texto
-  return t.inicioSeg !== null ? `${minuto(t.inicioSeg)} · “${curto}”` : `“${curto}”`
+  // com o tocador, o minuto já aparece ao lado do ▶
+  return t.inicioSeg !== null && !t.audio ? `${minuto(t.inicioSeg)} · “${curto}”` : `“${curto}”`
 }
 
 export function FatosDaReuniao({

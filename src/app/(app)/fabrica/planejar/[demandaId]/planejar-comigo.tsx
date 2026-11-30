@@ -231,7 +231,7 @@ function Conversa({
                 </span>
               </div>
             )}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {reunioes !== null && (
                 <button
                   type="button"
@@ -250,7 +250,7 @@ function Conversa({
                 name="texto"
                 required={anexo === null}
                 maxLength={4000}
-                className="pc-campo"
+                className="pc-campo basis-48"
                 placeholder={
                   anexo
                     ? 'Diga o que olhar na reunião (opcional)'
