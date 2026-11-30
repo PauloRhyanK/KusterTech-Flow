@@ -46,6 +46,7 @@ CREATE TABLE "VersaoDaTela" (
     "autor" TEXT NOT NULL,
     "estado" TEXT NOT NULL DEFAULT 'proposta',
     "baseId" TEXT,
+    "observacao" TEXT,
     "versaoExterna" TEXT,
     "aprovadaPorId" TEXT,
     "aprovadaEm" TIMESTAMP(3),

@@ -2091,6 +2091,8 @@ model VersaoDaTela {
   estado        String       @default("proposta")
   /// Versão sobre a qual esta foi feita.
   baseId        String?
+  /// Nota da história da tela (ex.: "Feita sobre uma versão desatualizada…" quando a edição do dono no Doop venceu).
+  observacao    String?
   /// ETag do Doop desta versão (trazida de lá ou depois de enviada); null = ainda não está no Doop.
   versaoExterna String?
   aprovadaPorId String?

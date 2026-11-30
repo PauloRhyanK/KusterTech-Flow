@@ -137,40 +137,105 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     expect(await versoes(tela.id)).toHaveLength(2)
   })
 
-  test('conflito: a edição do dono vira v3 e a v4 do parceiro é reenviada no ciclo seguinte', async () => {
+  test('dono edita com parceiro pendente (409) → Doop fica com o HTML do dono e a do parceiro vira antiga', async () => {
     const { tela, frameId } = await telaSincronizada()
     await db.versaoDaTela.create({
-      data: { telaId: tela.id, numero: 2, html: '<main>v2</main>', autor: 'parceiro' },
-    })
-    await sincronizarCanvases(doop, seg(60))
-    expect(doop.frames.get(frameId)!.html).toBe('<main>v2</main>')
-    // o parceiro gera a v3 enquanto o dono edita a mesma tela no Doop
-    await db.versaoDaTela.create({
-      data: { telaId: tela.id, numero: 3, html: '<main>do parceiro</main>', autor: 'parceiro' },
+      data: { telaId: tela.id, numero: 2, html: '<main>do parceiro</main>', autor: 'parceiro' },
     })
     doop.edicaoAntesDaGravacao.set(frameId, '<main>do dono</main>')
-    await sincronizarCanvases(doop, seg(80))
-    // 409: nada foi gravado por cima da edição do dono
+    await sincronizarCanvases(doop, seg(60)) // 409: nada gravado por cima
+    for (const s of [80, 100, 120]) await sincronizarCanvases(doop, seg(s))
     expect(doop.frames.get(frameId)!.html).toBe('<main>do dono</main>')
-    expect((await versoes(tela.id)).map((v) => v.numero)).toEqual([1, 2, 3])
-
-    await sincronizarCanvases(doop, seg(100))
-    const depois = await versoes(tela.id)
-    expect(depois.map((v) => [v.numero, v.autor, v.html])).toEqual([
-      [1, 'parceiro', '<main>v1</main>'],
-      [2, 'parceiro', '<main>v2</main>'],
-      [3, 'dono_no_doop', '<main>do dono</main>'],
-      [4, 'parceiro', '<main>do parceiro</main>'],
+    const vs = await versoes(tela.id)
+    expect(vs.map((v) => [v.numero, v.autor, v.estado, v.html])).toEqual([
+      [1, 'parceiro', 'antiga', '<main>v1</main>'],
+      [2, 'parceiro', 'antiga', '<main>do parceiro</main>'],
+      [3, 'dono_no_doop', 'proposta', '<main>do dono</main>'],
     ])
-    expect(depois[2]!.versaoExterna).toBe(String(doop.frames.get(frameId)!.versao))
-    expect(depois[3]!.versaoExterna).toBeNull()
+    expect(vs[1]!.observacao).toBe(
+      'Feita sobre uma versão desatualizada: o dono editou a tela no Doop (v3). O parceiro precisa refazer sobre ela.',
+    )
+    expect(vs[0]!.observacao).toBeNull()
+    expect(vs[2]).toMatchObject({ baseId: vs[0]!.id, observacao: null })
+    expect(doop.chamadas.filter((c) => c.op === 'gravarHtml')).toHaveLength(2)
+  })
 
-    await sincronizarCanvases(doop, seg(120))
-    expect(doop.frames.get(frameId)!.html).toBe('<main>do parceiro</main>')
-    const v4 = (await versoes(tela.id))[3]!
-    expect(v4).toMatchObject({
+  test('dono edita no Doop antes do envio da versão do parceiro → a edição do dono vence', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    await db.versaoDaTela.create({
+      data: { telaId: tela.id, numero: 2, html: '<main>do parceiro</main>', autor: 'parceiro' },
+    })
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    for (const s of [60, 80, 100]) await sincronizarCanvases(doop, seg(s))
+    expect(doop.frames.get(frameId)!.html).toBe('<main>do dono</main>')
+    expect((await versoes(tela.id)).map((v) => [v.numero, v.estado])).toEqual([
+      [1, 'antiga'],
+      [2, 'antiga'],
+      [3, 'proposta'],
+    ])
+  })
+
+  test('editando duas vezes cada, o dono nunca é sobrescrito', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    let s = 60
+    for (const rodada of [1, 2]) {
+      const numero = (await versoes(tela.id)).length + 1
+      await db.versaoDaTela.create({
+        data: {
+          telaId: tela.id,
+          numero,
+          html: `<main>parceiro ${rodada}</main>`,
+          autor: 'parceiro',
+        },
+      })
+      doop.edicaoAntesDaGravacao.set(frameId, `<main>dono ${rodada}</main>`)
+      for (let i = 0; i < 4; i++) {
+        await sincronizarCanvases(doop, seg(s))
+        s += 20
+        expect(doop.frames.get(frameId)!.html).toBe(`<main>dono ${rodada}</main>`)
+      }
+    }
+    expect((await versoes(tela.id)).map((v) => [v.numero, v.autor, v.estado])).toEqual([
+      [1, 'parceiro', 'antiga'],
+      [2, 'parceiro', 'antiga'],
+      [3, 'dono_no_doop', 'antiga'],
+      [4, 'parceiro', 'antiga'],
+      [5, 'dono_no_doop', 'proposta'],
+    ])
+  })
+
+  test('versão pendente já aprovada não é renumerada nem alterada', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    await db.versaoDaTela.updateMany({
+      where: { telaId: tela.id },
+      data: { estado: 'substituida' },
+    })
+    const v2 = await db.versaoDaTela.create({
+      data: {
+        telaId: tela.id,
+        numero: 2,
+        html: '<main>aprovada, ainda não enviada</main>',
+        autor: 'parceiro',
+        estado: 'aprovada',
+      },
+    })
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    for (const s of [60, 80, 100]) await sincronizarCanvases(doop, seg(s))
+    const depois = await db.versaoDaTela.findUniqueOrThrow({ where: { id: v2.id } })
+    expect(depois).toMatchObject({
+      numero: 2,
+      estado: 'aprovada',
+      html: '<main>aprovada, ainda não enviada</main>',
+      observacao: null,
+    })
+    expect((await versoes(tela.id)).at(-1)).toMatchObject({
+      numero: 3,
+      autor: 'dono_no_doop',
       estado: 'proposta',
-      versaoExterna: String(doop.frames.get(frameId)!.versao),
+    })
+    expect(doop.frames.get(frameId)).toMatchObject({
+      html: '<main>do dono</main>',
+      aprovacao: 'draft',
     })
   })
 

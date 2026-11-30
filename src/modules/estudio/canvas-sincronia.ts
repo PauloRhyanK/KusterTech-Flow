@@ -223,9 +223,10 @@ async function trazerTelaNova(
 }
 
 /**
- * Edição feita no Doop vira versão proposta do dono. Se a versão mais nova do Flow ainda não foi ao Doop (o
- * parceiro gerou enquanto o dono editava), a edição do dono entra antes dela na história e a do Flow é
- * reenviada no ciclo seguinte, sobre a edição trazida (Review Focus 3).
+ * Edição feita no Doop vira a versão proposta mais nova da tela (decisão 14: a edição do dono sempre vence).
+ * Versões do Flow ainda não enviadas ao Doop (o parceiro gerou enquanto o dono editava) não vão mais para lá:
+ * as propostas viram `antiga` com a nota de que foram feitas sobre versão desatualizada. A aprovada nunca é
+ * renumerada nem alterada.
  */
 async function trazerEdicao(
   cliente: ClienteDoop,
@@ -269,18 +270,15 @@ async function trazerEdicao(
         }
         return void (await lembrar())
       }
-      const pendente = atual && atual.versaoExterna === null ? atual : null
-      const base = validas.find((v) => v.versaoExterna !== null) ?? atual
       const maior = versoes[0]?.numero ?? 0
-      let numero = maior + 1
-      if (pendente) {
-        numero = pendente.numero
-        await tx.versaoDaTela.update({ where: { id: pendente.id }, data: { numero: maior + 1 } })
-      }
+      const noDoop = versoes.find(
+        (v) => v.versaoExterna !== null && v.versaoExterna === tela.versaoExterna,
+      )
+      const base = noDoop ?? validas.find((v) => v.versaoExterna !== null) ?? atual
       const nova = await tx.versaoDaTela.create({
         data: {
           telaId,
-          numero,
+          numero: maior + 1,
           html: lido.html,
           autor: 'dono_no_doop',
           estado: 'proposta',
@@ -289,10 +287,17 @@ async function trazerEdicao(
           versaoExterna: lido.versao,
         },
       })
-      // propostas sem decisão superadas pela mais nova viram "antiga"
-      const maisNova = pendente?.id ?? nova.id
+      // propostas do Flow que não chegaram ao Doop: feitas sobre versão desatualizada
       await tx.versaoDaTela.updateMany({
-        where: { telaId, estado: 'proposta', id: { not: maisNova } },
+        where: { telaId, estado: 'proposta', versaoExterna: null },
+        data: {
+          estado: 'antiga',
+          observacao: `Feita sobre uma versão desatualizada: o dono editou a tela no Doop (v${maior + 1}). O parceiro precisa refazer sobre ela.`,
+        },
+      })
+      // as outras propostas sem decisão, superadas pela do dono
+      await tx.versaoDaTela.updateMany({
+        where: { telaId, estado: 'proposta', id: { not: nova.id } },
         data: { estado: 'antiga' },
       })
       await lembrar()
