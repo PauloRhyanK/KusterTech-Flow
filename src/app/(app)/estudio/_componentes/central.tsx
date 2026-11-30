@@ -244,6 +244,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
               <Paperclip size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
             <GravadorDeAudio
+              aoMensagem={(m) => setErroDoAnexo(m.texto)}
               desabilitado={ocupado}
               aoTerminar={(a) => {
                 setErroDoAnexo(null)

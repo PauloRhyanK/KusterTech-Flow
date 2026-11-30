@@ -15,6 +15,8 @@ export interface GravadorDeAudioProps {
   /** Limite da gravação (decisão 5: áudio de até 3 minutos é transcrito na hora). */
   maximoSeg?: number
   desabilitado?: boolean
+  /** Quem usa mostra o erro (microfone negado) e o aviso do limite; sem ele, aparecem ao lado do botão. */
+  aoMensagem?: (m: { tipo: 'erro' | 'aviso'; texto: string }) => void
   className?: string
 }
 
@@ -38,6 +40,7 @@ export function GravadorDeAudio({
   aoTerminar,
   maximoSeg = 180,
   desabilitado = false,
+  aoMensagem,
   className,
 }: GravadorDeAudioProps) {
   const suportado = useSyncExternalStore(nada, temGravador, () => false)
@@ -49,9 +52,15 @@ export function GravadorDeAudio({
   const inicio = useRef(0)
   const relogio = useRef<ReturnType<typeof setInterval> | null>(null)
   const terminar = useRef(aoTerminar)
+  const avisar = useRef(aoMensagem)
   useEffect(() => {
     terminar.current = aoTerminar
-  }, [aoTerminar])
+    avisar.current = aoMensagem
+  }, [aoTerminar, aoMensagem])
+  const mostrarErro = (texto: string) =>
+    avisar.current ? avisar.current({ tipo: 'erro', texto }) : setErro(texto)
+  const mostrarAviso = (texto: string) =>
+    avisar.current ? avisar.current({ tipo: 'aviso', texto }) : setAviso(texto)
 
   // saiu da tela gravando: solta o microfone
   useEffect(
@@ -78,7 +87,9 @@ export function GravadorDeAudio({
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch (e) {
       const nome = (e as { name?: string }).name
-      setErro(nome === 'NotAllowedError' || nome === 'SecurityError' ? SEM_MICROFONE : NAO_GRAVOU)
+      mostrarErro(
+        nome === 'NotAllowedError' || nome === 'SecurityError' ? SEM_MICROFONE : NAO_GRAVOU,
+      )
       return
     }
     const partes: Blob[] = []
@@ -102,7 +113,7 @@ export function GravadorDeAudio({
       const s = Math.floor((Date.now() - inicio.current) / 1000)
       setSegundos(Math.min(s, maximoSeg))
       if (s >= maximoSeg) {
-        setAviso('Áudio de até 3 minutos.')
+        mostrarAviso('Áudio de até 3 minutos.')
         parar()
       }
     }, 250)

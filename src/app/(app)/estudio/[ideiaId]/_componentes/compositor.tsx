@@ -180,6 +180,7 @@ export function Compositor({
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] text-text-primary placeholder:text-text-tertiary focus-visible:outline-none"
           />
           <GravadorDeAudio
+            aoMensagem={(m) => setErroDoAnexo(m.texto)}
             desabilitado={enviandoAnexo}
             aoTerminar={(a) => void enviar({ tipo: 'gravacao', ...a })}
           />

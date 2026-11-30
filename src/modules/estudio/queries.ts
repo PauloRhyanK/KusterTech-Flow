@@ -1,4 +1,5 @@
 /** Leituras das telas do Estúdio. Exigem `desenvolvimento.ler`. */
+import { DURACAO_DO_CURTO_S, TAMANHO_DO_CURTO } from '@/modules/conhecimento/extracao'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
@@ -246,7 +247,12 @@ export interface MensagemNaConversa {
   texto: string
   quando: Date
   quem: string
-  audio: { duracaoSeg: number; estado: 'transcrevendo' | 'transcrito' | 'sem_transcricao' } | null
+  audio: {
+    duracaoSeg: number
+    estado: 'transcrevendo' | 'transcrito' | 'sem_transcricao'
+    /** Longo, grande ou sem duração: a transcrição espera a janela da noite (decisão 5). */
+    aNoite: boolean
+  } | null
   ferramentas: FerramentaNaMensagem[]
   pergunta: { texto: string; opcoes: string[]; bloqueia: boolean } | null
   /** A pergunta ainda espera o dono (a última, sem resposta depois). */
@@ -410,9 +416,24 @@ export async function obterConversa(
         in: [...mensagens, ...materiais].map((m) => m.fonteId).filter((f): f is string => !!f),
       },
     },
-    select: { id: true, duracaoSeg: true, tipo: true },
+    select: {
+      id: true,
+      duracaoSeg: true,
+      tipo: true,
+      revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { tamanho: true } },
+    },
   })
   const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
+  const aNoite = new Set(
+    fontesLidas
+      .filter(
+        (f) =>
+          f.duracaoSeg === null ||
+          f.duracaoSeg > DURACAO_DO_CURTO_S ||
+          (f.revisoes[0]?.tamanho ?? 0) > TAMANHO_DO_CURTO,
+      )
+      .map((f) => f.id),
+  )
   const tipoDaFonte = new Map(fontesLidas.map((f) => [f.id, f.tipo]))
   const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
   const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
@@ -432,6 +453,7 @@ export async function obterConversa(
       const transcrito = texto !== '' ? texto : await textoDoAudio(db, m.fonteId)
       audio = {
         duracaoSeg: fontes.get(m.fonteId) ?? 0,
+        aNoite: aNoite.has(m.fonteId),
         estado:
           transcrito === null
             ? 'transcrevendo'

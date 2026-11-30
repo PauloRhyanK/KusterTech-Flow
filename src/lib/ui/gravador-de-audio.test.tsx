@@ -93,4 +93,18 @@ describe('GravadorDeAudio', () => {
     )
     expect(screen.getByRole('button', { name: 'Gravar áudio' })).toBeInTheDocument()
   })
+
+  test('com aoMensagem, quem usa mostra o erro', async () => {
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValueOnce(
+      Object.assign(new Error('negado'), { name: 'NotAllowedError' }),
+    )
+    const aoMensagem = vi.fn()
+    render(<GravadorDeAudio aoTerminar={vi.fn()} aoMensagem={aoMensagem} />)
+    await comecar()
+    expect(aoMensagem).toHaveBeenCalledWith({
+      tipo: 'erro',
+      texto: 'Sem acesso ao microfone. Libere o microfone para este site no navegador.',
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 })

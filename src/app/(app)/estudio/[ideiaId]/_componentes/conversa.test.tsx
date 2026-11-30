@@ -139,14 +139,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const comAudio = (estado: 'transcrevendo' | 'transcrito', texto = '') =>
+const comAudio = (estado: 'transcrevendo' | 'transcrito', texto = '', aNoite = false) =>
   com({
     mensagens: [
       {
         ...TELA.mensagens[0]!,
         id: 'm3',
         texto,
-        audio: { duracaoSeg: 42, estado },
+        audio: { duracaoSeg: aNoite ? 0 : 42, estado, aNoite },
       },
     ],
   })
@@ -272,6 +272,11 @@ describe('Conversa', () => {
     expect(screen.getByText(/0:42 · transcrevendo/)).toBeInTheDocument()
     vi.advanceTimersByTime(4_100)
     expect(atualizar).toHaveBeenCalled()
+  })
+
+  test('áudio longo ou sem duração avisa que transcreve à noite', () => {
+    render(<Conversa tela={comAudio('transcrevendo', '', true)} />)
+    expect(screen.getByText(/Áudio · transcreve à noite/)).toBeInTheDocument()
   })
 
   test('áudio transcrito mostra o texto', () => {

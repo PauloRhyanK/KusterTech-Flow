@@ -490,7 +490,7 @@ describe('áudio na conversa', () => {
     const tela = await obterConversa(admin, ideiaId, min(2))
     expect(tela!.mensagens.at(-1)).toMatchObject({
       autor: 'dono',
-      audio: { duracaoSeg: 42, estado: 'transcrevendo' },
+      audio: { duracaoSeg: 42, estado: 'transcrevendo', aNoite: false },
     })
     await transcreverCurto('Quero que a recepção confirme cada horário.', min(3))
     const p = conversa(await pedir(min(4)))
@@ -524,6 +524,23 @@ describe('áudio na conversa', () => {
     expect(await db.tarefaDeConhecimento.findFirstOrThrow()).toMatchObject({ estado: 'falhou' })
     const p = conversa(await pedir(min(6)))
     expect(p.mensagens.at(-1)).toMatchObject({ autor: 'dono', texto: '[áudio sem transcrição]' })
+  })
+
+  test('áudio longo ou sem duração aparece como "transcreve à noite"', async () => {
+    const ideiaId = await ideia()
+    await emConversa(ideiaId)
+    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(
+      admin,
+      ideiaId,
+      gravacao({ duracaoSeg: null, gravadoNoEstudio: false, consentimento: 'eu' }),
+      min(2),
+    )
+    const tela = await obterConversa(admin, ideiaId, min(3))
+    expect(tela!.mensagens.filter((m) => m.audio).map((m) => m.audio)).toEqual([
+      { duracaoSeg: 600, estado: 'transcrevendo', aNoite: true },
+      { duracaoSeg: 0, estado: 'transcrevendo', aNoite: true },
+    ])
   })
 
   test('ideia criada com áudio começa sem mensagem de texto', async () => {
