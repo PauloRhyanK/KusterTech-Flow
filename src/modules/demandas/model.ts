@@ -27,6 +27,13 @@ export type Espera =
   | 'travada'
   | 'teste_falhou'
 
+/**
+ * A trava da etapa "Testada" num projeto que ainda não tem teste no navegador (ambiente de teste
+ * temporário): o Paulo confere as telas e libera com "Conferi as telas, pode seguir" (`telas_conferidas`).
+ */
+export const MOTIVO_CONFERIR_TELAS =
+  'Este projeto ainda não tem teste no navegador: confira as telas da demanda e libere a entrega.'
+
 /** `descartada`: o Paulo encerrou a demanda antes do fim (a Fábrica para de trabalhar nela). */
 export type Encerramento = 'entregue' | 'no_ar' | 'orientada' | 'descartada'
 

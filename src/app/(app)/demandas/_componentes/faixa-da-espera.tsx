@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import {
   aprovarDesenhoAction,
   concluirEtapaAction,
+  conferirTelasAction,
   decidirDestinoAction,
   pedirAjusteAction,
   retomarDemandaAction,
@@ -39,6 +40,8 @@ async function enviarDecisao(estado: EstadoDaDecisao, form: FormData): Promise<E
       return retomarDemandaAction(estado, form)
     case 'concluir':
       return concluirEtapaAction(estado, form)
+    case 'conferir_telas':
+      return conferirTelasAction(estado, form)
     default:
       return { erro: 'Ação inválida.' }
   }
@@ -129,6 +132,14 @@ export function BotoesDaDecisao({
               aria-busy={pendente}
             >
               {retomar ?? 'Tentar de novo'}
+            </Button>
+          </form>
+        )}
+        {acoes.includes('conferir_telas') && (
+          <form action={enviar}>
+            <Campos ctx={ctx} acao="conferir_telas" />
+            <Button type="submit" size="lg" disabled={pendente} aria-busy={pendente}>
+              Conferi as telas, pode seguir
             </Button>
           </form>
         )}

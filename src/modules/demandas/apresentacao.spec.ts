@@ -21,7 +21,7 @@ import {
   textoDoEvento,
   type DemandaNaLista,
 } from './apresentacao'
-import { MODELO_PADRAO, type EtapaDefinida } from './model'
+import { MODELO_PADRAO, type EtapaDefinida, MOTIVO_CONFERIR_TELAS } from './model'
 import type { Parte } from './partes'
 
 const AGORA = new Date('2026-11-20T15:00:00Z') // 12:00 em São Paulo
@@ -248,6 +248,18 @@ describe('faixaDaEspera', () => {
     etapaAtual: 'desenho',
     etapas: [...MODELO_PADRAO],
   }
+
+  test('travada para conferir as telas: só o botão de conferir, com a explicação', () => {
+    expect(
+      faixaDaEspera(
+        { ...base, etapaAtual: 'testada', espera: 'travada', esperaMotivo: MOTIVO_CONFERIR_TELAS },
+        AGORA,
+      ),
+    ).toMatchObject({
+      titulo: 'Confira as telas desta demanda',
+      acoes: ['conferir_telas'],
+    })
+  })
 
   test('travada com desfecho: sem Retomar, link para a outra demanda e Encerrar com o rótulo', () => {
     const outra = '7b7ba4b8-1111-4222-8333-444444444444'

@@ -11,6 +11,7 @@ import {
   type Nivel,
   type EstadoDaDemanda,
   type EtapaDefinida,
+  MOTIVO_CONFERIR_TELAS,
 } from './model'
 
 type EventoDoFio = z.infer<typeof eventoDaFabricaSchema> | z.infer<typeof eventoDaFabricaV2Schema>
@@ -38,6 +39,8 @@ export type EventoAplicavel =
   | { tipo: 'no_ar'; dados: Record<string, never> }
   /** O teste falhou duas vezes e o Paulo entrega o que funciona; `filha` é a demanda do que faltou. */
   | { tipo: 'entrega_parcial'; dados: { filha: string } }
+  /** O Paulo conferiu as telas (projeto sem teste no navegador): a testada é concluída. */
+  | { tipo: 'telas_conferidas'; dados: Record<string, never> }
   /** O interruptor "Urgente / normal": muda só o destino (`urgente` ↔ `fila_de_agentes`), sem mover a etapa. */
   | { tipo: 'urgencia_alterada'; dados: { urgente: boolean } }
 
@@ -74,6 +77,7 @@ const ATORES: Record<EventoAplicavel['tipo'], readonly Ator[]> = {
   encerrada_pelo_paulo: ['paulo'],
   no_ar: ['flow'],
   entrega_parcial: ['paulo'],
+  telas_conferidas: ['paulo'],
   urgencia_alterada: ['paulo'],
 }
 
@@ -313,6 +317,15 @@ export function aplicarEvento(
     case 'entrega_parcial':
       if (estado.espera !== 'teste_falhou' || atual.marco !== 'testada') {
         return recusa('A demanda não espera mais a decisão do teste.')
+      }
+      return concluir({ ...estado, espera: null, esperaMotivo: null })
+    case 'telas_conferidas':
+      if (
+        atual.marco !== 'testada' ||
+        estado.espera !== 'travada' ||
+        estado.esperaMotivo !== MOTIVO_CONFERIR_TELAS
+      ) {
+        return recusa('A demanda não espera a conferência das telas.')
       }
       return concluir({ ...estado, espera: null, esperaMotivo: null })
     // As escritas nas partes vêm do service; aqui o estado da demanda não muda.

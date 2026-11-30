@@ -1,4 +1,5 @@
 import type { PlanoDaTriagem } from '@/modules/demandas/contrato'
+import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import {
   rotuloDoDesfecho,
   type Desfecho,
@@ -113,6 +114,8 @@ export type RefDoItem =
       desfecho: Desfecho | null
       /** A trava de publicação: os botões publicam mesmo assim ou encerram. */
       travaDePublicacao?: boolean
+      /** Projeto sem teste no navegador: a resposta é conferir as telas na página da demanda. */
+      conferirTelas?: boolean
     }
   | {
       tipo: 'issue'
@@ -223,6 +226,8 @@ export function respostasDoItem(
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.desfecho) {
     return [{ chave: 'encerrar', rotulo: `Encerrar como ${rotuloDoDesfecho(item.ref.desfecho)}` }]
   }
+  // conferir as telas é na página da demanda (o "Tentar de novo" só travaria de novo)
+  if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.conferirTelas) return []
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.travaDePublicacao) {
     return RESPOSTAS_DA_TRAVA_DE_PUBLICACAO
   }
@@ -282,6 +287,9 @@ export function textoDaTrava(
   const limpo = motivo?.trim() ?? ''
   if (espera === 'teste_falhou') {
     return `${limpo || 'O teste no navegador falhou.'}\n\n${BOTOES_DO_TESTE_QUE_FALHOU}`
+  }
+  if (limpo === MOTIVO_CONFERIR_TELAS) {
+    return 'Este projeto ainda não tem teste no navegador. Abra a demanda, confira as telas e clique em “Conferi as telas, pode seguir”.'
   }
   if (ehTravaDePublicacao(limpo)) {
     return `${motivoDaRessalva(limpo)}\n\n${BOTOES_DA_TRAVA_DE_PUBLICACAO}`
@@ -488,6 +496,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
           : null,
       desfecho: d.espera === 'travada' ? d.desfecho : null,
       travaDePublicacao: d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo),
+      conferirTelas: d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS,
     },
   }
 }

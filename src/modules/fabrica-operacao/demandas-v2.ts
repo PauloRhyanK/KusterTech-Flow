@@ -4,6 +4,7 @@
  * do estado do plano operacional. Função pura: um passo por vez; quem chama aplica e lê de novo.
  */
 import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
+import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { EstadoDaEtapa } from './etapas'
 
 export interface ParteNaFoto {
@@ -218,7 +219,7 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
     return 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
   }
   if (f.marco === 'testada' && !f.teste?.possivel) {
-    return 'O teste no navegador só roda em repositório que se publica sozinho e com as telas no plano; esta demanda precisa do dono.'
+    return MOTIVO_CONFERIR_TELAS
   }
   if (f.marco === 'testada' && f.teste?.esgotado) {
     return 'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.'

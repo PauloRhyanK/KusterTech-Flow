@@ -11,6 +11,7 @@ import { exigirModulo } from '@/lib/modulos-rota'
 import {
   aprovarDesenho,
   concluirEtapaPeloPaulo,
+  conferirTelasPeloPaulo,
   decidirDestino,
   encerrarDemanda,
   pedirAjuste,
@@ -141,6 +142,15 @@ export async function concluirEtapaAction(
   const chave = z.string().min(1, 'Etapa inválida.').max(60, 'Etapa inválida.')
   return decidir(form, { demandaId, chave }, 'concluir a etapa', 'Etapa concluída.', (s, d) =>
     concluirEtapaPeloPaulo(s, d.demandaId, d.chave),
+  )
+}
+
+export async function conferirTelasAction(
+  _estado: EstadoDaDecisao,
+  form: FormData,
+): Promise<EstadoDaDecisao> {
+  return decidir(form, { demandaId }, 'liberar a entrega', 'Telas conferidas.', (s, d) =>
+    conferirTelasPeloPaulo(s, d.demandaId),
   )
 }
 
