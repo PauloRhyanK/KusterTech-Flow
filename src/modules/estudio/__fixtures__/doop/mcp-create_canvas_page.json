@@ -1,0 +1,5 @@
+{
+  "status": 200,
+  "contentType": "application/json",
+  "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"page\\\": {\\n    \\\"id\\\": \\\"rO8ht6dYE5\\\",\\n    \\\"name\\\": \\\"Paciente\\\"\\n  },\\n  \\\"pages\\\": [\\n    {\\n      \\\"id\\\": \\\"COedUyQGYm:page1\\\",\\n      \\\"name\\\": \\\"Page 1\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"rO8ht6dYE5\\\",\\n      \\\"name\\\": \\\"Paciente\\\"\\n    }\\n  ]\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":2}"
+}

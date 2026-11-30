@@ -1,0 +1,8 @@
+{
+  "status": 200,
+  "headers": {
+    "etag": "\"1796057956719\"",
+    "content-type": "text/html; charset=utf-8"
+  },
+  "body": "<main><h1>Tela Exemplo</h1></main>"
+}

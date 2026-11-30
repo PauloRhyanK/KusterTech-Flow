@@ -53,6 +53,7 @@ model Usuario {
   revisoesAprovadas         RevisaoDoPlano[]        @relation("RevisaoAprovadaPor")
   workersCriados            WorkerDaFabrica[]       @relation("WorkerCriadoPor")
   ideiasCriadas             Ideia[]
+  versoesAprovadas          VersaoDaTela[]
 }
 
 // Atenção: no Postgres NULLs são distintos no UNIQUE, então dois (usuario, ADMIN, NULL) passariam no banco.
@@ -135,6 +136,7 @@ model Projeto {
   demandas                Demanda[]
   sistemasConectados      SistemaConectado[]
   ideias                  Ideia[]
+  canvases                Canvas[]
 }
 
 model ProjetoCliente {
@@ -2022,8 +2024,90 @@ model Ideia {
   turnos                  TurnoDePlanejamento[]
   demandas                Demanda[]
   fontes                  FonteDeConhecimento[]
+  canvas                  Canvas?
 
   @@index([estado, atualizadaEm])
+}
+
+/// Canvas da ideia (P1, D85): o Flow é a fonte de verdade das telas, versões e aprovações; o Doop é o editor.
+model Canvas {
+  id                String         @id @default(uuid())
+  /// Um canvas por ideia no P1.
+  ideiaId           String         @unique
+  /// Preenchido ao consolidar (o canvas fica com o projeto).
+  projetoId         String?
+  titulo            String
+  /// doop | flow (sem Doop configurado: só o visualizador próprio)
+  editor            String         @default("flow")
+  /// Id do canvas no Doop.
+  externoId         String?        @unique
+  /// { nome } no P1 (o chip "Identidade: …").
+  identidade        Json?
+  sincronizadoEm    DateTime?
+  erroDeSincronia   String?
+  falhasDeSincronia Int            @default(0)
+  criadoEm          DateTime       @default(now())
+  atualizadoEm      DateTime       @updatedAt
+  ideia             Ideia          @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  projeto           Projeto?       @relation(fields: [projetoId], references: [id], onDelete: SetNull)
+  telas             TelaDoCanvas[]
+
+  @@index([editor, sincronizadoEm])
+}
+
+model TelaDoCanvas {
+  id               String         @id @default(uuid())
+  canvasId         String
+  nome             String
+  /// Jornada ("Paciente", "Recepção"); no Doop é o nome da página.
+  trilha           String         @default("")
+  ordem            Int
+  largura          Int            @default(1440)
+  altura           Int            @default(900)
+  /// Id do frame no Doop.
+  externoId        String?        @unique
+  /// ETag da versão do Doop que o Flow conhece (a última trazida ou enviada).
+  versaoExterna    String?
+  /// O HTML que o Doop tem desta tela (o enviado depois da navegação, ou o lido); separa edição do dono de
+  /// mudança só de aprovação ou dos carimbos do Doop.
+  htmlNoDoop       String?
+  /// draft | ready_for_dev | needs_review, como o Doop estava na última leitura.
+  aprovacaoExterna String?
+  removidaNoDoopEm DateTime?
+  criadaEm         DateTime       @default(now())
+  canvas           Canvas         @relation(fields: [canvasId], references: [id], onDelete: Cascade)
+  versoes          VersaoDaTela[]
+
+  @@index([canvasId, ordem])
+}
+
+model VersaoDaTela {
+  id            String       @id @default(uuid())
+  telaId        String
+  numero        Int
+  html          String
+  /// "Campo convênio, botão maior" (lista "Esta tela").
+  resumo        String       @default("")
+  /// [{ sinal: '+' | '~' | '-', texto, doPedido }] (tela 5).
+  mudancas      Json         @default("[]")
+  /// parceiro | dono_no_doop | conversa | importada
+  autor         String
+  /// proposta | aprovada | substituida | recusada | antiga (uma aprovada por tela: índice parcial na migração)
+  estado        String       @default("proposta")
+  /// Versão sobre a qual esta foi feita.
+  baseId        String?
+  /// Nota da história da tela (ex.: "Feita sobre uma versão desatualizada…" quando a edição do dono no Doop venceu).
+  observacao    String?
+  /// ETag do Doop desta versão (trazida de lá ou depois de enviada); null = ainda não está no Doop.
+  versaoExterna String?
+  aprovadaPorId String?
+  aprovadaEm    DateTime?
+  criadaEm      DateTime     @default(now())
+  tela          TelaDoCanvas @relation(fields: [telaId], references: [id], onDelete: Cascade)
+  aprovadaPor   Usuario?     @relation(fields: [aprovadaPorId], references: [id], onDelete: SetNull)
+
+  @@unique([telaId, numero])
+  @@unique([telaId, versaoExterna])
 }
 
 model MensagemDaIdeia {

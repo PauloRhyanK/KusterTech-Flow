@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "headers": {
+    "etag": "\"1796057956740\"",
+    "content-type": "application/json; charset=utf-8"
+  },
+  "body": {
+    "frame": {
+      "id": "mxNcxqIta8",
+      "name": "Tela Exemplo",
+      "pageId": "rO8ht6dYE5",
+      "width": 1440,
+      "height": 900,
+      "approvalStatus": "draft",
+      "updatedAt": "2026-11-30T16:59:16.740Z",
+      "updatedBy": "Doop CLI",
+      "version": "1796057956740"
+    },
+    "html_changed": false,
+    "warnings": [],
+    "notes": [],
+    "feedback": []
+  }
+}

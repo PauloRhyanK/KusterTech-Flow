@@ -55,7 +55,7 @@ Ler também `CLAUDE.md`, `docs/infra/oficina.md` e o código do P0 em `src/modul
 
 1. **A chave do Doop vazando** para a web (compose), para o navegador (Caddy deixando `/api/v1/*` e `/mcp` abertos na tailnet), para o pacote do turno `desenhar` ou para o log. Esperado: só o `worker` tem `DOOP_CHAVE`; o Caddy responde 404 nessas rotas; o pacote não tem URL nem chave do Doop; o cliente nunca registra cabeçalhos. Testes nas Tasks 1, 2, 4 e 12.
 2. **Script do desenho rodando no visualizador próprio.** O HTML da tela vem do agente ou do Doop. Esperado: CSP `sandbox allow-scripts` **sem** `allow-same-origin`, `script-src 'nonce-…'` (o `<script>` e o `onclick` do desenho não rodam), `connect-src 'none'`, `form-action 'none'`, `img-src data: blob:`; a página-mãe só aceita `postMessage` cujo `source` é o iframe dela e cujo corpo passa no esquema. Testes nas Tasks 9 e 10.
-3. **Atualização perdida entre o Flow e o Doop.** O parceiro gera a v4 enquanto o dono edita a mesma tela no Doop, e o worker manda a v4 por cima. Esperado: `PUT` com `If-Match` da versão sincronizada; o `409` faz trazer antes a edição do dono como versão própria, e só depois a v4 é reenviada sobre ela. Repetir a consulta não duplica versão (`@@unique([telaId, versaoExterna])`). Testes nas Tasks 5 e 6.
+3. **Atualização perdida entre o Flow e o Doop.** O parceiro gera a v4 enquanto o dono edita a mesma tela no Doop, e o worker manda a v4 por cima. Esperado: `PUT` com `If-Match` da versão sincronizada; o `409` faz trazer a edição do dono como versão própria, e ela vence: a v4 não é reenviada, vira `antiga` com a nota "feita sobre versão desatualizada" (decisão 14). Repetir a consulta não duplica versão (`@@unique([telaId, versaoExterna])`). Testes nas Tasks 5 e 6.
 4. **Tela aprovada mudando em silêncio** (edição no Doop de uma tela aprovada, `needs_review` do Doop, versão nova do parceiro). Esperado: a versão aprovada continua sendo a aprovada, e a que a demanda usa, até o dono aprovar a nova no Flow; o espelho no Doop nunca vira aprovação no Flow. Testes nas Tasks 5, 6, 16 e 21.
 5. **Telas aprovadas indo para o PR.** O executor recebe as telas como arquivos. Esperado: ficam em `.fabrica-telas/`, excluídas no `.git/info/exclude` da cópia, e o gate do PR recusa diff que toque essa pasta. Teste na Task 22.
 6. **Leitura sem `podeVerIdeia`** nas rotas de HTML (tela, versão, material) e na página de comparar. Esperado: leitor sem acesso à ideia recebe 404, sem dizer que ela existe. Testes nas Tasks 8, 9, 16 e 19.
@@ -118,6 +118,14 @@ Ler também `CLAUDE.md`, `docs/infra/oficina.md` e o código do P0 em `src/modul
 13. **Incrementos e PRs:** P1a-install (infra), E7a (dados e sincronia), E7b (tela do Canvas), E8a (pedido e turno
     `desenhar`), E8b (comparar e aprovar), E9 (Archify e protótipos da conversa), E10 (telas no pacote). O E11 do
     plano original deixa de existir: o Doop já entra no E7 (decisão 1 de 30/11).
+14. **A edição do dono no Doop sempre vence a versão pendente do parceiro** (decisão do orquestrador na revisão
+    do #364, alinhada ao dono: nada se perde, e desenho aprovado só muda com versão nova e revisão). A edição
+    trazida do Doop vira a versão `proposta` mais nova da tela (aprovável no Flow). Versões do Flow que ainda não
+    chegaram ao Doop **não são enviadas por cima dela**: as `proposta` viram `antiga` com a nota em
+    `VersaoDaTela.observacao` ("Feita sobre uma versão desatualizada: o dono editou a tela no Doop (vN). O
+    parceiro precisa refazer sobre ela."), que fica na história da tela; quando o pedido de mudança existir (E8a),
+    ele é reaberto para o parceiro refazer sobre a versão do dono. A versão aprovada nunca é renumerada nem
+    alterada. Isto substitui o "reenviar a v4 sobre a edição trazida" do Review Focus 3 e da Task 6.
 
 ---
 

@@ -1,0 +1,5 @@
+{
+  "status": 200,
+  "contentType": "application/json",
+  "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"id\\\": \\\"COedUyQGYm\\\",\\n  \\\"name\\\": \\\"Canvas Exemplo\\\",\\n  \\\"url\\\": \\\"/c/COedUyQGYm\\\"\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":1}"
+}

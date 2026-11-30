@@ -1,0 +1,286 @@
+/**
+ * Regras puras do Canvas (P1): estados das versões, mapa das telas, navegação do protótipo, link do elemento do
+ * Doop e o plano da sincronia. Sem DOM e sem banco: o HTML é lido por expressões sobre atributos.
+ */
+import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
+import type { FrameNoDoop } from './doop'
+
+export const ESTADOS_DA_VERSAO = [
+  'proposta',
+  'aprovada',
+  'substituida',
+  'recusada',
+  'antiga',
+] as const
+export const AUTORES_DA_VERSAO = ['parceiro', 'dono_no_doop', 'conversa', 'importada'] as const
+export type EstadoDaVersao = (typeof ESTADOS_DA_VERSAO)[number]
+export type AutorDaVersao = (typeof AUTORES_DA_VERSAO)[number]
+export const TAMANHOS_DE_TELA = {
+  computador: { largura: 1440, altura: 900 },
+  celular: { largura: 390, altura: 844 },
+} as const
+/** O mesmo `LIMITE_DO_DESENHO` de `fabrica-operacao/service.ts` (igualdade conferida na integração). */
+export const LIMITE_DO_HTML_DA_TELA = 250_000
+export const MAX_NOME_DA_TELA = 120
+export const MAX_TRILHA = 60
+
+const SEM_JORNADA = 'Sem jornada'
+
+/** Selo da tela no mapa (bolinha do protótipo). */
+export function situacaoDaTela(versoes: readonly { numero: number; estado: EstadoDaVersao }[]): {
+  bola: 'ok' | 'warn' | 'neutra'
+  rotulo: string
+  atual: number | null
+  aprovada: number | null
+} {
+  const validas = versoes.filter((v) => v.estado !== 'recusada')
+  if (validas.length === 0)
+    return { bola: 'neutra', rotulo: 'Rascunho', atual: null, aprovada: null }
+  const atual = Math.max(...validas.map((v) => v.numero))
+  const aprovada = versoes.find((v) => v.estado === 'aprovada')?.numero ?? null
+  if (aprovada !== null && aprovada === atual) {
+    return { bola: 'ok', rotulo: `Aprovada v${aprovada}`, atual, aprovada }
+  }
+  return { bola: 'warn', rotulo: `v${atual} em revisão`, atual, aprovada }
+}
+
+export function rotuloDaVersao(estado: EstadoDaVersao): { texto: string; tom: TomDeEstado } {
+  switch (estado) {
+    case 'proposta':
+      return { texto: 'Revisar', tom: 'atencao' }
+    case 'aprovada':
+      return { texto: 'Aprovada', tom: 'sucesso' }
+    case 'recusada':
+      return { texto: 'Recusada', tom: 'neutro' }
+    case 'substituida':
+    case 'antiga':
+      return { texto: 'Antiga', tom: 'neutro' }
+  }
+}
+
+export interface TelaNoMapa {
+  id: string
+  nome: string
+  trilha: string
+  ordem: number
+}
+
+/** Trilhas na ordem da menor `ordem`; trilha vazia vira "Sem jornada", sempre por último; n = 1..N no canvas. */
+export function mapaDoCanvas(
+  telas: readonly TelaNoMapa[],
+): { trilha: string; telas: (TelaNoMapa & { n: number })[] }[] {
+  const grupos = new Map<string, TelaNoMapa[]>()
+  for (const t of [...telas].sort((a, b) => a.ordem - b.ordem)) {
+    const chave = t.trilha.trim() === '' ? '' : t.trilha
+    grupos.set(chave, [...(grupos.get(chave) ?? []), t])
+  }
+  const ordenados = [...grupos.entries()].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : 0))
+  let n = 0
+  return ordenados.map(([trilha, ts]) => ({
+    trilha: trilha === '' ? SEM_JORNADA : trilha,
+    telas: ts.map((t) => ({ ...t, n: ++n })),
+  }))
+}
+
+/** Trechos de `<script>…</script>` e de comentário ficam como estão; o resto é reescrito por `f`. */
+function foraDeScriptEComentario(html: string, f: (trecho: string) => string): string {
+  const protegido = /<script\b[\s\S]*?<\/script\s*>|<!--[\s\S]*?-->/gi
+  let saida = ''
+  let desde = 0
+  for (const m of html.matchAll(protegido)) {
+    saida += f(html.slice(desde, m.index)) + m[0]
+    desde = m.index + m[0].length
+  }
+  return saida + f(html.slice(desde))
+}
+
+function tagsDe(trecho: string, f: (tag: string) => string): string {
+  return trecho.replace(/<[A-Za-z][^>]*>/g, f)
+}
+
+const ATRIBUTO_DATA_IR = /\sdata-ir\s*=\s*(?:"([^"]*)"|'([^']*)')/
+const ATRIBUTO_ACAO = /\sdata-doop-action\s*=\s*(?:"([^"]*)"|'([^']*)')/
+
+/** Troca data-ir="<telaId>" por data-doop-on/data-doop-action quando a tela-alvo tem externoId (decisão 8). */
+export function normalizarNavegacao(html: string, externoDe: ReadonlyMap<string, string>): string {
+  return foraDeScriptEComentario(html, (trecho) =>
+    tagsDe(trecho, (tag) => {
+      const m = ATRIBUTO_DATA_IR.exec(tag)
+      if (!m) return tag
+      const frame = externoDe.get(m[1] ?? m[2] ?? '')
+      if (!frame || !/^[A-Za-z0-9_:-]+$/.test(frame)) return tag
+      return tag.replace(m[0], ` data-doop-on="click" data-doop-action="navigate:${frame}"`)
+    }),
+  )
+}
+
+/** Alvos de navegação do HTML (data-ir e navigate:<frame>), para o modo navegar. */
+export function alvosDeNavegacao(html: string): { telaId?: string; frameId?: string }[] {
+  const alvos: { telaId?: string; frameId?: string }[] = []
+  foraDeScriptEComentario(html, (trecho) =>
+    tagsDe(trecho, (tag) => {
+      const ir = ATRIBUTO_DATA_IR.exec(tag)
+      if (ir) alvos.push({ telaId: ir[1] ?? ir[2] ?? '' })
+      const acao = ATRIBUTO_ACAO.exec(tag)
+      const valor = acao ? (acao[1] ?? acao[2] ?? '') : ''
+      if (valor.startsWith('navigate:')) alvos.push({ frameId: valor.slice('navigate:'.length) })
+      return tag
+    }),
+  )
+  return alvos.filter((a) => (a.telaId ?? a.frameId ?? '') !== '')
+}
+
+/**
+ * O HTML como dá para comparar com o que o Doop devolve: sem os `data-doop-id` que ele carimba, sem o
+ * `<link data-doop-webfonts>` que ele injeta e sem diferença de espaços.
+ */
+export function htmlComparavel(html: string): string {
+  return html
+    .replace(/<link\b[^>]*\bdata-doop-webfonts\b[^>]*>/gi, '')
+    .replace(/\sdata-doop-id\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/>\s+</g, '><')
+    .trim()
+}
+
+const ID_DO_DOOP = /^[A-Za-z0-9_-]+$/
+
+/** Link do elemento do Doop: /c/<canvas>?frame=<frame>&element=<id>, só da origem do DOOP_URL_PUBLICA. */
+export function lerLinkDoElemento(
+  link: string,
+  origemDoDoop: string,
+): { canvas: string; frame: string; elemento: string } | null {
+  let url: URL
+  let origem: string
+  try {
+    url = new URL(link.trim())
+    origem = new URL(origemDoDoop).origin
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  if (url.origin !== origem) return null
+  const caminho = /^\/c\/([^/]+)\/?$/.exec(url.pathname)
+  const canvas = caminho?.[1] ?? ''
+  const frame = url.searchParams.get('frame') ?? ''
+  const elemento = url.searchParams.get('element') ?? ''
+  if (![canvas, frame, elemento].every((v) => ID_DO_DOOP.test(v))) return null
+  return { canvas, frame, elemento }
+}
+
+export interface TelaParaSincronia {
+  id: string
+  nome: string
+  trilha: string
+  largura: number
+  altura: number
+  externoId: string | null
+  versaoExterna: string | null
+  removidaNoDoop: boolean
+  /** A versão mais nova que não foi recusada, e a aprovada. */
+  atual: { id: string; numero: number; versaoExterna: string | null } | null
+  aprovada: { id: string; versaoExterna: string | null } | null
+}
+
+export type AcaoDaSincronia =
+  | { tipo: 'criar_canvas' }
+  | { tipo: 'criar_frame'; telaId: string }
+  /** Frame vazio órfão (o POST criou, a resposta não chegou ao Flow) com o nome de uma tela sem frame. */
+  | { tipo: 'vincular_frame'; telaId: string; frame: FrameNoDoop }
+  | { tipo: 'trazer_tela_nova'; frame: FrameNoDoop }
+  | { tipo: 'trazer_edicao'; telaId: string; frameId: string }
+  | { tipo: 'enviar_versao'; telaId: string; versaoId: string; seVersao: string | null }
+  | {
+      tipo: 'espelhar_aprovacao'
+      telaId: string
+      frameId: string
+      estado: 'ready_for_dev' | 'draft'
+    }
+  | { tipo: 'marcar_removida'; telaId: string }
+
+const ORDEM_DAS_ACOES: Record<AcaoDaSincronia['tipo'], number> = {
+  criar_canvas: 0,
+  vincular_frame: 1,
+  criar_frame: 1,
+  trazer_tela_nova: 2,
+  trazer_edicao: 2,
+  enviar_versao: 3,
+  espelhar_aprovacao: 4,
+  marcar_removida: 5,
+}
+
+/**
+ * O que a sincronia faz neste ciclo (decisão 7). O Flow manda: a aprovação do Doop é só espelho, e nenhuma
+ * aprovação vem de lá. Uma tela recebe no máximo uma ação que muda a versão do frame por ciclo.
+ */
+export function planoDaSincronia(e: {
+  canvas: { externoId: string | null }
+  telas: readonly TelaParaSincronia[]
+  /** null: o canvas ainda não existe no Doop. */
+  doop: { frames: readonly FrameNoDoop[] } | null
+}): AcaoDaSincronia[] {
+  if (e.canvas.externoId === null) return [{ tipo: 'criar_canvas' }]
+  if (e.doop === null) return []
+  const frames = new Map(e.doop.frames.map((f) => [f.id, f]))
+  const conhecidos = new Set(e.telas.flatMap((t) => (t.externoId ? [t.externoId] : [])))
+  const acoes: AcaoDaSincronia[] = []
+  const vinculadas = new Set<string>()
+
+  for (const f of e.doop.frames) {
+    if (conhecidos.has(f.id)) continue
+    const orfaDe = f.vazio
+      ? e.telas.find(
+          (t) =>
+            t.externoId === null &&
+            !t.removidaNoDoop &&
+            !vinculadas.has(t.id) &&
+            t.nome === f.nome &&
+            (t.trilha === '' || t.trilha === f.pagina),
+        )
+      : undefined
+    if (orfaDe) {
+      vinculadas.add(orfaDe.id)
+      acoes.push({ tipo: 'vincular_frame', telaId: orfaDe.id, frame: f })
+    } else {
+      acoes.push({ tipo: 'trazer_tela_nova', frame: f })
+    }
+  }
+  for (const t of e.telas) {
+    if (t.removidaNoDoop || vinculadas.has(t.id)) continue
+    if (t.externoId === null) {
+      acoes.push({ tipo: 'criar_frame', telaId: t.id })
+      continue
+    }
+    const f = frames.get(t.externoId)
+    if (!f) {
+      acoes.push({ tipo: 'marcar_removida', telaId: t.id })
+      continue
+    }
+    if (f.versao === null || f.versao !== t.versaoExterna) {
+      acoes.push({ tipo: 'trazer_edicao', telaId: t.id, frameId: f.id })
+      continue
+    }
+    if (t.atual && t.atual.versaoExterna !== t.versaoExterna) {
+      acoes.push({
+        tipo: 'enviar_versao',
+        telaId: t.id,
+        versaoId: t.atual.id,
+        seVersao: t.versaoExterna,
+      })
+      continue
+    }
+    const aprovadaNoDoop =
+      t.aprovada !== null &&
+      t.atual !== null &&
+      t.aprovada.id === t.atual.id &&
+      t.aprovada.versaoExterna === t.versaoExterna
+    const desejado = aprovadaNoDoop ? 'ready_for_dev' : 'draft'
+    if (desejado !== f.aprovacao) {
+      acoes.push({ tipo: 'espelhar_aprovacao', telaId: t.id, frameId: f.id, estado: desejado })
+    }
+  }
+  return acoes
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => ORDEM_DAS_ACOES[x.a.tipo] - ORDEM_DAS_ACOES[y.a.tipo] || x.i - y.i)
+    .map(({ a }) => a)
+}
