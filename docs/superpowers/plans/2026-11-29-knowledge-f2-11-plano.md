@@ -109,3 +109,6 @@ nova (D74). Ordem: depois do aceite do M4/M5; alterna com o M6 sem dependência 
 
 - 29/11/2026: dono aprovou o plano e a ordem (decisão 1). Decisões 2–5 pendentes; até a resposta valem os
   padrões seguros: sem extração com o Claude em conteúdo de cliente, grafo dedicado adiado, retenção de 12 meses.
+- 30/11/2026: dono decidiu a 2 (o Claude da assinatura pode ler reuniões de todos os clientes para extrair
+  regras e decisões) e a 4 (áudio original por 90 dias, ou menos se faltar espaço). K2 sem tela nova:
+  `docs/superpowers/plans/2026-11-30-knowledge-k2-reunioes.md`.

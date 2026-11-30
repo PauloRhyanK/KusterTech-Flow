@@ -6,21 +6,10 @@
 import { autorizar, ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
-import { podeMudar, SITUACOES, type Situacao } from './estados'
+import { DIMENSOES, podeMudar, SITUACOES, TIPOS_DE_ITEM, type Situacao } from './estados'
 import { guardarVersao } from './versoes'
 
-export const TIPOS_DE_ITEM = [
-  'regra',
-  'decisao',
-  'requisito',
-  'processo',
-  'problema',
-  'hipotese',
-  'ideia',
-  'conceito',
-  'solucao',
-] as const
-export const DIMENSOES = ['negocio', 'produto', 'engenharia', 'compartilhada'] as const
+export { DIMENSOES, TIPOS_DE_ITEM } from './estados'
 export const TIPOS_DE_RELACAO = [
   'afeta',
   'depende_de',

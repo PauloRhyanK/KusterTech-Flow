@@ -41,3 +41,16 @@ export function podeMudar(
   if (para === 'confirmado' && !e.temFonte) return 'Para confirmar, o item precisa de uma fonte.'
   return null
 }
+
+export const TIPOS_DE_ITEM = [
+  'regra',
+  'decisao',
+  'requisito',
+  'processo',
+  'problema',
+  'hipotese',
+  'ideia',
+  'conceito',
+  'solucao',
+] as const
+export const DIMENSOES = ['negocio', 'produto', 'engenharia', 'compartilhada'] as const

@@ -48,6 +48,8 @@ export const LIMITE_DA_FONTE = 200 * 1024 * 1024
 /** Texto vira fragmentos em memória: limite menor. */
 export const LIMITE_DO_TEXTO = 10 * 1024 * 1024
 const PASTA = 'conhecimento' as const
+/** Retenção do original de áudio e vídeo (decisão do dono, 30/11/2026); a transcrição fica. */
+export const RETENCAO_DO_ORIGINAL_MS = 90 * 86_400_000
 
 export interface NovaFonte {
   titulo: string
@@ -84,7 +86,7 @@ async function conferirEscopo(
 }
 
 /** A permissão vale em cada cliente do escopo (o da fonte ou os do projeto); a recusa não diz o cliente. */
-async function exigirNoEscopo(
+export async function exigirNoEscopo(
   s: Sujeito,
   acao: 'conhecimento.importar' | 'conhecimento.curar',
   e: { clienteId: string | null; projetoId: string | null },
@@ -123,6 +125,7 @@ export async function adicionarFonte(
   }
   const escopo = await conferirEscopo(e)
   await exigirNoEscopo(s, 'conhecimento.importar', escopo)
+  const gravacao = e.tipo === 'audio' || e.tipo === 'video'
 
   // 1. o conteúdo vai para um parcial fora da transação (pode ser grande); a pasta provisória sai sempre
   const fonteProvisoria = randomUUID()
@@ -210,6 +213,7 @@ export async function adicionarFonte(
             dataDoDocumento: e.dataDoDocumento ?? null,
             classificacao: e.classificacao,
             consentimento,
+            retencaoAte: gravacao ? new Date(agora.getTime() + RETENCAO_DO_ORIGINAL_MS) : null,
             estado: texto !== null ? 'disponivel' : 'aguardando_processamento',
             criadaPorId: s.usuarioId,
             criadaEm: agora,
@@ -218,7 +222,17 @@ export async function adicionarFonte(
       } else {
         await tx.fonteDeConhecimento.update({
           where: { id: fonteId },
-          data: { estado: texto !== null ? 'disponivel' : 'aguardando_processamento' },
+          data: {
+            estado: texto !== null ? 'disponivel' : 'aguardando_processamento',
+            ...(gravacao
+              ? { retencaoAte: new Date(agora.getTime() + RETENCAO_DO_ORIGINAL_MS) }
+              : {}),
+          },
+        })
+        // a revisão antiga sai da fila: só a nova é processada
+        await tx.tarefaDeConhecimento.updateMany({
+          where: { revisao: { fonteId }, estado: { in: ['aberta', 'em_curso'] } },
+          data: { estado: 'falhou', concluidaEm: agora, motivo: 'revisão substituída' },
         })
       }
       // a busca lê só a revisão nova; as antigas ficam com hash e original (trilha)
@@ -240,6 +254,9 @@ export async function adicionarFonte(
           data: fragmentar(texto).map((f) => ({ revisaoId, ordem: f.ordem, texto: f.texto })),
         })
       }
+      // K2: gravação é transcrita; texto vai direto à extração. PDF espera (ainda não é lido).
+      const tarefa = gravacao ? 'transcrever' : texto !== null ? 'extrair' : null
+      if (tarefa) await tx.tarefaDeConhecimento.create({ data: { revisaoId, tipo: tarefa } })
     })
   } catch (erro) {
     await apagarArquivo(fonteId, revisaoId, PASTA)

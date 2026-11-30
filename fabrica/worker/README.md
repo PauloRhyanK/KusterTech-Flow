@@ -131,3 +131,27 @@ com o `worker.env` carregado.
 ```bash
 python3 -I -B -m unittest discover -s fabrica/worker -t fabrica/worker -p 'testes_*.py'
 ```
+
+## Reuniões do conhecimento (K2)
+
+Uma linha própria do worker atende a fila do conhecimento (`/api/conhecimento/worker/...`, módulo `conhecimento`),
+uma tarefa por vez:
+
+- **transcrever**: baixa o original, roda `transcrever.py` (faster-whisper `large-v3-turbo` int8) com
+  `nice -n 19`, só na janela noturna, e manda fragmentos de ~1 min com início e fim em segundos; o áudio baixado
+  sai no fim. Sem `FABRICA_WHISPER_PYTHON`, o worker não transcreve.
+- **extrair**: manda a transcrição ao `claude -p` (esquema JSON) como o agente isolado, sob a trava do agente;
+  o Flow grava os itens como `proposta` com o trecho que os comprova. O texto da reunião é dado, nunca instrução.
+
+```bash
+# venv só da transcrição (o worker continua só com a biblioteca padrão)
+python3 -m venv ~/fabrica-2/whisper-venv
+~/fabrica-2/whisper-venv/bin/pip install faster-whisper
+# na configuração do worker
+FABRICA_WHISPER_PYTHON=/home/devops/fabrica-2/whisper-venv/bin/python
+FABRICA_JANELA_DA_TRANSCRICAO=22-6   # hora local; padrão 22h–6h
+FABRICA_EXTRACAO_MAX_USD=2.0         # teto por chamada da extração
+```
+
+O áudio original fica no Flow por 90 dias (ou menos, se o disco ficar com menos de 15% livre); a transcrição e
+os itens ficam.

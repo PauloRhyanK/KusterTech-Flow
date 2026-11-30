@@ -1738,19 +1738,22 @@ model FonteDeConhecimento {
 }
 
 model RevisaoDaFonte {
-  id         String              @id @default(uuid())
-  fonteId    String
-  numero     Int
+  id                String                 @id @default(uuid())
+  fonteId           String
+  numero            Int
   /// sha256 do conteúdo.
-  hash       String
-  tamanho    Int
-  mime       String
+  hash              String
+  tamanho           Int
+  mime              String
   /// Caminho relativo no armazenamento privado; null depois de removida.
-  caminho    String?
-  criadaEm   DateTime            @default(now())
-  fonte      FonteDeConhecimento @relation(fields: [fonteId], references: [id], onDelete: Cascade)
-  fragmentos Fragmento[]
-  evidencias EvidenciaDoItem[]
+  caminho           String?
+  criadaEm          DateTime               @default(now())
+  /// Quando a retenção apagou o original (K2); a transcrição e os itens ficam.
+  originalApagadoEm DateTime?
+  fonte             FonteDeConhecimento    @relation(fields: [fonteId], references: [id], onDelete: Cascade)
+  fragmentos        Fragmento[]
+  evidencias        EvidenciaDoItem[]
+  tarefas           TarefaDeConhecimento[]
 
   @@unique([fonteId, numero])
   @@unique([fonteId, hash])
@@ -1901,4 +1904,24 @@ model EvidenciaDaEtapa {
   etapa      EtapaOperacional @relation(fields: [etapaId], references: [id], onDelete: Cascade)
 
   @@unique([etapaId, tipo, sha])
+}
+
+/// Fila do processamento das fontes (K2): o worker da Fábrica transcreve e extrai, uma tarefa por vez.
+model TarefaDeConhecimento {
+  id          String         @id @default(uuid())
+  revisaoId   String
+  /// transcrever, extrair.
+  tipo        String
+  /// aberta, em_curso, feita, falhou.
+  estado      String         @default("aberta")
+  /// Cada pega conta uma; o resultado precisa trazer a da pega atual.
+  tentativas  Int            @default(0)
+  pegaEm      DateTime?
+  concluidaEm DateTime?
+  motivo      String?
+  criadaEm    DateTime       @default(now())
+  revisao     RevisaoDaFonte @relation(fields: [revisaoId], references: [id], onDelete: Cascade)
+
+  @@unique([revisaoId, tipo])
+  @@index([estado, tipo, criadaEm])
 }
