@@ -124,5 +124,33 @@
       }
     ],
     "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate"
+  },
+  "qa": {
+    "imagem": "node:22-bookworm",
+    "memoria": "4g",
+    "env": {
+      "DATABASE_URL": "postgresql://postgres:teste@postgres:5432/flow_qa",
+      "FLOW_ARQUIVOS_DIR": "/tmp/flow-arquivos",
+      "LOG_LEVEL": "warn"
+    },
+    "servicos": [
+      {
+        "nome": "postgres",
+        "imagem": "postgres:16-alpine",
+        "env": {
+          "POSTGRES_PASSWORD": "teste",
+          "POSTGRES_DB": "flow_qa"
+        },
+        "porta": 5432
+      }
+    ],
+    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate && pnpm build",
+    "semente": "pnpm db:migrate && FLOW_ADMIN_SENHA=\"$FABRICA_QA_SENHA\" pnpm criar-admin --email \"$FABRICA_QA_EMAIL\" --nome QA",
+    "subir": "pnpm start -p 3000",
+    "porta": 3000,
+    "usuario": {
+      "email": "qa@flow.test",
+      "senha": "senha-falsa-do-ambiente-qa"
+    }
   }
 }

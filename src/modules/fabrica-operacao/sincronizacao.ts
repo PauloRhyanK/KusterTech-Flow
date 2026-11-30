@@ -13,6 +13,7 @@ import { proporAprendizadoDaEntrega } from '@/modules/conhecimento/service'
 import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { parteDoTeste } from './teste'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
@@ -67,6 +68,7 @@ async function fotografar(demandaId: string): Promise<{
           repositorio: {
             select: {
               nomeCompleto: true,
+              qaNaConfig: true,
               configuracaoDePublicacao: { select: { deployAutomatico: true } },
             },
           },
@@ -114,14 +116,16 @@ async function fotografar(demandaId: string): Promise<{
   // a de entrada é a primeira viva; as descartadas ficam na foto para o problema da demanda
   const parte = d?.partes.find((p) => p.estado !== 'DESCARTADA')
   if (!d || !parte) return null
-  // o teste no navegador roda na parte que chega ao ar sozinha (versão com deploy automático)
-  const testavel =
-    d.partes.find(
-      (p) =>
-        p.estado !== 'DESCARTADA' &&
-        p.chegaAoAr === 'VERSAO' &&
-        p.repositorio.configuracaoDePublicacao?.deployAutomatico === true,
-    ) ?? parte
+  // o teste no navegador roda na parte com `qa` na config (ambiente temporário) ou na que chega ao ar
+  // sozinha (site no ar); sem nenhuma, o dono confere as telas
+  const doTeste = parteDoTeste(
+    d.partes.map((p) => ({
+      ...p,
+      deployAutomatico: p.repositorio.configuracaoDePublicacao?.deployAutomatico === true,
+      qaNaConfig: p.repositorio.qaNaConfig,
+    })),
+  )
+  const testavel = doTeste?.parte ?? parte
   const revisao = d.planoOperacional?.revisoes[0] ?? null
   const marco =
     (d.etapas as unknown as EtapaDefinida[]).find((e) => e.chave === d.etapaAtual)?.marco ?? null
@@ -266,11 +270,7 @@ async function fotografar(demandaId: string): Promise<{
       versaoDoDesenho: d.versaoDoDesenho,
       desenhoAprovado: d.desenhoAprovado,
       teste: {
-        possivel:
-          testavel.chegaAoAr === 'VERSAO' &&
-          testavel.repositorio.configuracaoDePublicacao?.deployAutomatico === true &&
-          Array.isArray(conteudo.qa) &&
-          conteudo.qa.length > 0,
+        possivel: doTeste !== null && Array.isArray(conteudo.qa) && conteudo.qa.length > 0,
         esgotado:
           testavel.commitAlvo !== null &&
           (await db.turnoDePlanejamento.count({

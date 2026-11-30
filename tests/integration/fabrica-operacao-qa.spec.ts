@@ -218,6 +218,38 @@ describe('teste no navegador (M5b)', () => {
     expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()
   })
 
+  test('projeto com `qa` na config: o teste vai ao ambiente temporário no commit mergeado, sem esperar o ar', async () => {
+    const id = await demandaEmTeste()
+    // projeto de cliente: publica pela fila, ainda não está no ar
+    await db.configuracaoDePublicacao.updateMany({
+      data: { deployAutomatico: false, versaoNoAr: null },
+    })
+    await db.parteDaDemanda.updateMany({
+      where: { demandaId: id },
+      data: { estado: 'FEITA', chegaAoAr: 'PUBLICACAO' },
+    })
+    // sem `qa`, nem o site nem o ambiente
+    expect(await pegarTurno(w1, AGORA, () => false, true, false, null, true)).toBeNull()
+    await db.repositorioGitHub.update({ where: { id: repositorioId }, data: { qaNaConfig: true } })
+    // worker só com o teste do site não recebe
+    expect(await pegarTurno(w1, AGORA, () => false, true, false, null, false)).toBeNull()
+    expect(await pegarTurno(w1, AGORA, () => false, false, false, null, true)).toMatchObject({
+      finalidade: 'testar',
+      sha: SHA,
+      repo: 'PauloRhyanK/KusterTech-Flow',
+      qa: { rotas: [{ rota: '/fabrica/operacao' }], ambiente: true },
+    })
+  })
+
+  test('com `qa` na config, até o site que se publica sozinho é testado no ambiente temporário', async () => {
+    await demandaEmTeste()
+    await db.repositorioGitHub.update({ where: { id: repositorioId }, data: { qaNaConfig: true } })
+    expect(await pegarTurno(w1, AGORA, () => false, true, false)).toBeNull()
+    expect(await pegarTurno(w1, AGORA, () => false, false, false, null, true)).toMatchObject({
+      qa: { ambiente: true },
+    })
+  })
+
   test('captura de outro worker ou de turno encerrado é recusada', async () => {
     await demandaEmTeste()
     const t = await pegarTurno(w1, AGORA, () => false, true, false)

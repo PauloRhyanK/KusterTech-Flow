@@ -14,6 +14,7 @@ import {
 } from '@/modules/fila-de-publicacao/consertos'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
+import { capacidadesDoTeste } from './teste'
 import { bloqueia, lerToolkit } from './toolkit'
 import {
   LIMITE_DO_DESENHO,
@@ -156,23 +157,25 @@ export async function pedirTarefa(
     const declaradas = (capacidades ?? '').split(',').map((c) => c.trim())
     const planeja = declaradas.includes('planejamento')
     // `teste` ou `teste=dono/repo;dono/outro`: o worker tem o Playwright, o usuário só de leitura e o
-    // endereço desses repositórios (M5b); sem a lista, vale para todos
-    const teste = declaradas.find((c) => c === 'teste' || c.startsWith('teste='))
-    const testa = teste !== undefined
-    const reposDoTeste = teste?.startsWith('teste=')
-      ? teste
-          .slice('teste='.length)
-          .split(';')
-          .map((r) => r.trim())
-          .filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r))
-      : null
+    // endereço desses sites (M5b); `teste-temporario`: sobe o app do commit com dados falsos
+    const capacidadeDoTeste = capacidadesDoTeste(declaradas)
+    const testa = capacidadeDoTeste.site !== false
+    const reposDoTeste = capacidadeDoTeste.site === false ? null : capacidadeDoTeste.site
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     const tarefa: TarefaParaWorker | null =
-      (planeja || testa
-        ? await pegarTurno(worker.id, agora, bloqueado, testa, planeja, reposDoTeste)
+      (planeja || testa || capacidadeDoTeste.temporario
+        ? await pegarTurno(
+            worker.id,
+            agora,
+            bloqueado,
+            testa,
+            planeja,
+            reposDoTeste,
+            capacidadeDoTeste.temporario,
+          )
         : null) ?? (await pegarTarefa(worker.id, agora, bloqueado))
     return { status: 200, corpo: { tarefa } }
   } catch (erro) {

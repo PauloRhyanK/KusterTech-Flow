@@ -215,6 +215,9 @@ model RepositorioGitHub {
   warrenFalhaMotivo          String?
   seedsEncontrado            Boolean?
   seedsLinhasInvalidas       Int                       @default(0)
+  /// O `.fabrica/config.json` do branch padrão tem `qa`: o teste no navegador sobe o app num ambiente
+  /// temporário com dados falsos (lido junto com as seeds).
+  qaNaConfig                 Boolean                   @default(false)
   catalogadoEm               DateTime
   projeto                    Projeto?                  @relation(fields: [projetoId], references: [id], onDelete: SetNull)
   issues                     IssueGitHub[]

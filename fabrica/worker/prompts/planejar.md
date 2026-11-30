@@ -47,7 +47,7 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
   já instalou as dependências antes do comando; **sem `preparo`, o comando instala o que usa** (ex.:
   `corepack pnpm install --frozen-lockfile && corepack pnpm test`, `npm ci && npm test`,
   `pip install -e '.[dev]' && pytest`), e aí a demanda vai ao dono para aprovar. Não use `pnpm build` nem
-  `pnpm e2e`, a tela é conferida no teste no navegador depois que a versão vai ao ar; para a demanda poder
+  `pnpm e2e`, a tela é conferida no teste no navegador depois do merge; para a demanda poder
   ser aprovada sem o dono, use só `pnpm <script>` e `grep -q 'texto' caminho/relativo` (ou `-qF`, `-qE`),
   encadeados com `&&`, sem `|`, `;`, `awk`, `sed` nem aspas duplas), `repositorioId` (o id do
   repositório da etapa, um dos de `repositorios`; na dúvida, o da demanda), `arquivos` (globs relativos à raiz, sem `..`, sem `./`, sem `/` no início), `dependeDe` (chaves) e
@@ -56,9 +56,11 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - Se a demanda tem tela (`demanda.temTela`), a primeira etapa é o desenho: `tipo` `desenho`, `papel`
   `designer`, `arquivos` vazio, `verificacao` vazia e `instrucoes` dizendo o que a tela mostra e para quem.
   Toda etapa de código depende dela (direto ou por outra etapa): o dono aprova o desenho antes do código.
-- Com tela, `conteudo.qa` lista as telas que o teste no navegador abre depois do merge: `[{"rota":
-"/caminho/da/tela", "conferir": "o que precisa aparecer"}]` (até 10, só rotas do próprio site, que um
-  usuário só de leitura consegue abrir).
+- Com tela, `conteudo.qa` lista as telas que o teste no navegador abre depois do merge, em qualquer
+  projeto: `[{"rota": "/caminho/da/tela", "conferir": "o que precisa aparecer"}]` (até 10, só rotas do
+  próprio site). O teste roda no site no ar (com um usuário só de leitura) ou, quando o projeto tem `qa` em
+  `.fabrica/config.json`, num ambiente temporário com dados falsos (com o usuário de teste dessa config);
+  escolha telas que abrem sem depender de dado real nem de serviço externo.
 - **Mudança com o plano em andamento** (`andamento` presente): leia o plano aprovado e o andamento e encaixe
   o pedido novo onde ele cabe. Etapa `nao_comecou` pode mudar; etapa `pronta` não muda — crie uma etapa nova
   que refaz por cima, dependendo dela; etapa `em_andamento` só muda se o pedido exigir (o trabalho dela
