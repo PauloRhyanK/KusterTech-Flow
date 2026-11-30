@@ -151,6 +151,8 @@ const consolidarSchema = z.object({
   projetoId: z.uuid({ error: 'Escolha o projeto.' }).nullable(),
   repositorioId: z.uuid({ error: 'Escolha o repositório.' }).nullable(),
   temTela: z.enum(['sim', 'nao'], { error: 'Diga se a demanda tem tela.' }),
+  // E10: as telas do Canvas escolhidas na folha (o service confere cada uma de novo)
+  telas: z.array(z.uuid({ error: 'Tela inválida.' })).max(200, { error: 'Telas demais.' }),
 })
 
 const opcional = (v: FormDataEntryValue | null) => (typeof v === 'string' && v !== '' ? v : null)
@@ -167,6 +169,7 @@ export async function consolidarAction(
     projetoId: opcional(form.get('projetoId')),
     repositorioId: opcional(form.get('repositorioId')),
     temTela: form.get('temTela'),
+    telas: form.getAll('telas'),
   })
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
   const { ideiaId, temTela, ...e } = lido.data

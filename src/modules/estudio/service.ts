@@ -9,6 +9,7 @@ import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { removerFonte } from '@/modules/conhecimento/fontes'
 import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
+import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -494,6 +495,11 @@ export interface Consolidacao {
   temTela: boolean
   /** Padrão: o título da ideia. */
   titulo?: string
+  /**
+   * Ids de `TelaDoCanvas` escolhidas na folha (E10). Cada uma precisa de versão aprovada e de nenhuma proposta
+   * mais nova; a demanda leva as aprovadas (`telasAprovadas`) e passa a ter tela.
+   */
+  telas?: string[]
 }
 
 /** O que a consolidação confere e o que a descrição da demanda leva, lidos com a mesma conexão. */
@@ -591,6 +597,9 @@ export async function consolidarIdeia(
   // confere antes de abrir a demanda (mensagem certa sem custo); a conferência que vale é a da transação
   const antes = await fotoDaConsolidacao(db, ideiaId, projetoId, agora)
   if (!antes.pode.ok) throw new ErroDeDominio(antes.pode.motivo)
+  const escolhidas = [...new Set(e.telas ?? [])]
+  const telasAntes = versoesEscolhidas(await telasParaConsolidar(db, ideiaId), escolhidas)
+  if (!telasAntes.ok) throw new ErroDeDominio(telasAntes.motivo)
   const titulo = (e.titulo ?? ideia.titulo).trim().slice(0, MAX_TITULO)
 
   const { id } = await criarDemanda(
@@ -604,7 +613,7 @@ export async function consolidarIdeia(
       planejamentoPesado: ideia.planejamentoPesado,
       // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
       modeloEscolhido: ideia.modeloEscolhido,
-      temTela: e.temTela,
+      temTela: e.temTela || escolhidas.length > 0,
       anexos: [],
       ideiaId,
     },
@@ -629,6 +638,20 @@ export async function consolidarIdeia(
           data: { descricao: agoraNaTrava.descricao },
         })
       }
+      // E10: as telas escolhidas, conferidas de novo com as linhas presas (uma aprovação ou versão nova no
+      // meio muda a resposta); o canvas fica com o projeto da demanda e nunca é apagado por ela
+      if (escolhidas.length > 0) {
+        await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join(escolhidas)}) ORDER BY id FOR UPDATE`
+      }
+      const telas = versoesEscolhidas(await telasParaConsolidar(tx, ideiaId), escolhidas)
+      if (!telas.ok) throw new ErroDeDominio(telas.motivo)
+      if (telas.versoes.length > 0) {
+        await tx.demanda.update({
+          where: { id: demandaId },
+          data: { telasAprovadas: telas.versoes },
+        })
+      }
+      await tx.canvas.updateMany({ where: { ideiaId }, data: { projetoId } })
       // como em `arquivarIdeia`: turno que ficou aberto (reserva vencida) termina aqui
       await tx.turnoDePlanejamento.updateMany({
         where: { ideiaId, encerradoEm: null },

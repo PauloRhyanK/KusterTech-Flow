@@ -299,3 +299,49 @@ export function versaoVigente<V extends { numero: number; estado: string }>(
     null
   )
 }
+
+// ---------------------------------------------------------------- telas na demanda (E10)
+
+/**
+ * A tela `n` do mapa pode ir para a demanda? Só com uma versão aprovada e nenhuma proposta mais nova esperando
+ * o dono (antiga e recusada não contam). Leva sempre a aprovada.
+ */
+export function telaParaADemanda(
+  n: number,
+  versoes: readonly { id: string; numero: number; estado: string }[],
+): { ok: true; versaoId: string; numero: number } | { ok: false; motivo: string } {
+  const aprovada = versoes.find((v) => v.estado === 'aprovada')
+  if (!aprovada) return { ok: false, motivo: `A tela ${n} ainda não foi aprovada.` }
+  if (versoes.some((v) => v.estado === 'proposta' && v.numero > aprovada.numero)) {
+    return { ok: false, motivo: `A tela ${n} tem uma versão esperando você.` }
+  }
+  return { ok: true, versaoId: aprovada.id, numero: aprovada.numero }
+}
+
+/** Marcos em que o código ainda não começou (`null`: etapa do dono, antes do código no modelo de hoje). */
+const ANTES_DO_CODIGO: readonly (string | null)[] = [null, 'recebida', 'planejada', 'desenho']
+
+/**
+ * Quem usa a versão aprovada que acabou de ser substituída (Pergunta 4, padrão): as demandas abertas que
+ * ainda não começaram o código trocam sozinhas para a nova; as que já começaram só são avisadas (o dono usa
+ * "Mudar a demanda"). Encerradas não entram.
+ */
+export function demandasAfetadas(
+  versaoAprovadaAntigaId: string,
+  demandas: readonly {
+    id: string
+    titulo: string
+    telasAprovadas: readonly string[]
+    marco: string | null
+    encerrada: string | null
+  }[],
+): { trocar: { id: string; titulo: string }[]; avisar: { id: string; titulo: string }[] } {
+  const usam = demandas.filter(
+    (d) => d.encerrada === null && d.telasAprovadas.includes(versaoAprovadaAntigaId),
+  )
+  const so = (d: { id: string; titulo: string }) => ({ id: d.id, titulo: d.titulo })
+  return {
+    trocar: usam.filter((d) => ANTES_DO_CODIGO.includes(d.marco)).map(so),
+    avisar: usam.filter((d) => !ANTES_DO_CODIGO.includes(d.marco)).map(so),
+  }
+}
