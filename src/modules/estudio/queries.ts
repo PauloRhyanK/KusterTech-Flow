@@ -7,6 +7,7 @@ export interface IdeiaNaCentral {
   id: string
   titulo: string
   origem: string
+  estado: EstadoDaIdeia
   projeto: string | null
   parceiro: string
   resumo: ReturnType<typeof resumoDaIdeia>
@@ -74,6 +75,7 @@ export async function listarIdeias(
       id: i.id,
       titulo: i.titulo,
       origem: i.origem,
+      estado: estadoDe(i.estado),
       projeto: i.projeto?.nome ?? null,
       parceiro: i.parceiro,
       atualizadaEm: i.atualizadaEm,
