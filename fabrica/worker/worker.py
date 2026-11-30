@@ -17,6 +17,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import adaptador_claude  # noqa: E402
+import executores  # noqa: E402
 import buscador as buscador_  # noqa: E402
 import caixa as caixa_  # noqa: E402
 import conhecimento  # noqa: E402
@@ -225,8 +226,9 @@ class Worker:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
             if chave not in self._contas_boas:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
-            if conta.executor != "claude":
-                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"o executor {conta.executor} ainda não roda neste worker")}
+            # Codex e Antigravity só fazem a etapa (D1); planejar, criticar e revisar são sempre do Claude
+            if conta.executor != "claude" and tarefa.get("finalidade", "executar") != "executar":
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"o executor {conta.executor} não faz {tarefa.get('finalidade')}")}
         else:
             conta, agente = None, None
         anterior = self.workspace.agente
@@ -290,13 +292,14 @@ class Worker:
             self.workspace.levar_ao_agente(copia)
             implementacao = tarefa["tipoDaEtapa"] == "implementacao"
             desenho = tarefa["tipoDaEtapa"] == "desenho"
-            comando = adaptador_claude.montar_comando(
+            adaptador = executores.ADAPTADORES[self._conta.executor]
+            comando = adaptador.montar_comando(
                 self._conta.binario,
                 montar_pedido(tarefa),
                 modelo,
                 "escrita" if implementacao or desenho else "leitura",
             )
-            saida = self._rodar_agente(comando, copia, cancelar)
+            saida = self._rodar_agente(comando, copia, cancelar, adaptador)
             falha = gates_do_pr.resultado_de_falha(saida)
             if falha is not None:
                 if "motivo" in falha:
@@ -394,6 +397,8 @@ class Worker:
         """O modelo escolhido pela regra do Flow (M5a), se for um que este worker conhece; sem escolha, o da
         config do papel. Modelo desconhecido nunca é trocado por outro em silêncio: vira erro de configuração."""
         escolhido = tarefa.get("modelo")
+        if not escolhido and self._conta.executor != "claude":
+            return self._conta.modelos[0] if self._conta.modelos else None  # os modelos da config são do Claude
         if not escolhido:
             return self.config.modelo(papel_padrao)
         if tarefa.get("conta"):
@@ -421,9 +426,9 @@ class Worker:
             return grande
         return {"tipo": "desenho", "html": html}
 
-    def _rodar_agente(self, comando, copia, cancelar):
+    def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude):
         agente = self.workspace.agente
-        extra = {}
+        extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
         # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
         with self.trava_do_agente:
             if agente.isolado:
@@ -434,13 +439,8 @@ class Worker:
                 cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar,
                 **extra,
             )
-        # tokens da execução, para o painel de Desempenho (M5d)
-        uso = getattr(saida, "uso", None) or {}
-        tokens = sum(
-            int(uso.get(k) or 0)
-            # leitura do cache fica de fora: repete o mesmo contexto e inflaria o total
-            for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens")
-        )
+        # tokens da execução, para o painel de Desempenho (M5d), na conta de cada executor
+        tokens = adaptador.tokens(saida) if hasattr(saida, "uso") else 0
         if tokens > 0:
             self._tokens = (self._tokens or 0) + tokens
         return saida

@@ -120,18 +120,20 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
 
 
 def rodar(
-    comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora=lambda: datetime.now(timezone.utc), ao_encerrar=None
+    comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora=lambda: datetime.now(timezone.utc), ao_encerrar=None,
+    classificar=None,
 ) -> Saida:
     """`ao_encerrar` roda no fim, em qualquer caso: com o agente em outro usuário, o `killpg` não alcança os
-    filhos dele (o `sudo` não repassa SIGKILL), então quem chama mata o que sobrou."""
+    filhos dele (o `sudo` não repassa SIGKILL), então quem chama mata o que sobrou. `classificar`: o do
+    adaptador do executor (P3d); sem ele, o do Claude."""
     try:
-        return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora)
+        return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"])
     finally:
         if ao_encerrar is not None:
             ao_encerrar()
 
 
-def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora) -> Saida:
+def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar) -> Saida:
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out, tempfile.TemporaryFile(
         "w+", encoding="utf-8", errors="replace"
     ) as err:
@@ -160,3 +162,9 @@ def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora) ->
         out.seek(0)
         err.seek(0)
         return classificar(proc.returncode, out.read(), err.read()[-2000:], agora())
+
+
+def tokens(saida: Saida) -> int:
+    """Entrada, saída e escrita do cache; a leitura do cache fica de fora (repete o mesmo contexto)."""
+    uso = getattr(saida, "uso", None) or {}
+    return sum(int(uso.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
