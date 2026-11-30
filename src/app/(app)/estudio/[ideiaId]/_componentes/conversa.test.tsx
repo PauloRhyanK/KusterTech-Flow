@@ -1,8 +1,19 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+const atualizar = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: atualizar }) }))
+vi.mock('@/lib/ui/gravador-de-audio', () => ({
+  minutos: (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
+  GravadorDeAudio: ({ aoTerminar }: { aoTerminar: (a: unknown) => void }) => (
+    <button
+      type="button"
+      aria-label="Gravar áudio"
+      onClick={() => aoTerminar({ blob: new Blob(['som']), duracaoSeg: 42, mime: 'audio/webm' })}
+    />
+  ),
+}))
 vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
   responderAction: vi.fn(async () => ({})),
   decidirAction: vi.fn(async () => ({})),
@@ -120,7 +131,31 @@ const enviado = (fn: unknown) => {
 beforeEach(() => {
   vi.mocked(responderAction).mockClear()
   vi.mocked(liberarWebAction).mockClear()
+  atualizar.mockClear()
 })
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+const comAudio = (estado: 'transcrevendo' | 'transcrito', texto = '') =>
+  com({
+    mensagens: [
+      {
+        ...TELA.mensagens[0]!,
+        id: 'm3',
+        texto,
+        audio: { duracaoSeg: 42, estado },
+      },
+    ],
+  })
+
+const corpoEnviado = (enviar: ReturnType<typeof vi.fn>) => {
+  const [url, init] = enviar.mock.calls[0] as unknown as [string, RequestInit]
+  const h = init.headers as Record<string, string>
+  return { url, meta: JSON.parse(decodeURIComponent(h['x-material']!)), tipo: h['content-type'] }
+}
 
 describe('Conversa', () => {
   test('mostra o chip do parceiro e a autonomia, que levam à configuração', () => {
@@ -229,5 +264,71 @@ describe('Conversa', () => {
       />,
     )
     expect(screen.getByRole('status')).toHaveTextContent('A conta principal está sem cota')
+  })
+
+  test('mensagem de áudio mostra transcrevendo e a tela se atualiza até chegar', async () => {
+    vi.useFakeTimers()
+    render(<Conversa tela={comAudio('transcrevendo')} />)
+    expect(screen.getByText(/0:42 · transcrevendo/)).toBeInTheDocument()
+    vi.advanceTimersByTime(4_100)
+    expect(atualizar).toHaveBeenCalled()
+  })
+
+  test('áudio transcrito mostra o texto', () => {
+    render(<Conversa tela={comAudio('transcrito', 'Quero a agenda online.')} />)
+    expect(screen.getByText(/0:42 · transcrito/)).toBeInTheDocument()
+    expect(screen.getByText('Quero a agenda online.')).toBeInTheDocument()
+  })
+
+  test('gravar no compositor envia o áudio como mensagem e atualiza a conversa', async () => {
+    const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', enviar)
+    render(<Conversa tela={TELA} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Gravar áudio' }))
+    await waitFor(() => expect(atualizar).toHaveBeenCalled())
+    const { url, meta, tipo } = corpoEnviado(enviar)
+    expect(url).toBe(`/api/estudio/ideias/${ID}/audio`)
+    expect(tipo).toBe('audio/webm')
+    expect(meta).toMatchObject({ duracaoSeg: 42, gravadoNoEstudio: true, comoMensagem: true })
+  })
+
+  test('anexo de áudio no compositor pede quem autorizou', async () => {
+    const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', enviar)
+    render(<Conversa tela={TELA} />)
+    await userEvent.upload(
+      screen.getByLabelText('Arquivo para anexar'),
+      new File(['som'], 'reuniao.mp3', { type: 'audio/mpeg' }),
+    )
+    await screen.findByText('reuniao.mp3', {}, { timeout: 3000 })
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar arquivo' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Diga quem autorizou a gravação.')
+    expect(enviar).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('Quem autorizou a gravação?'), 'O cliente')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar arquivo' }))
+    await waitFor(() => expect(atualizar).toHaveBeenCalled())
+    expect(corpoEnviado(enviar).meta).toMatchObject({
+      nome: 'reuniao.mp3',
+      gravadoNoEstudio: false,
+      consentimento: 'O cliente',
+    })
+    expect(screen.queryByText('reuniao.mp3')).toBeNull()
+  })
+
+  test('documento no compositor não pede autorização; erro do envio aparece', async () => {
+    const enviar = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ erro: 'Esta ideia já virou demanda.' }), { status: 400 }),
+    )
+    vi.stubGlobal('fetch', enviar)
+    render(<Conversa tela={TELA} />)
+    await userEvent.upload(
+      screen.getByLabelText('Arquivo para anexar'),
+      new File(['# Regras'], 'regras.md', { type: '' }),
+    )
+    expect(screen.queryByLabelText('Quem autorizou a gravação?')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar arquivo' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esta ideia já virou demanda.')
+    expect(corpoEnviado(enviar).tipo).toBe('text/markdown')
   })
 })

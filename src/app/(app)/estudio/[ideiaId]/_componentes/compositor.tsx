@@ -1,12 +1,24 @@
 'use client'
 
-import { useActionState, useState } from 'react'
-import { BookOpen, Globe, Mic, Paperclip, SendHorizontal } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { useActionState, useId, useRef, useState } from 'react'
+import { BookOpen, Globe, Paperclip, SendHorizontal } from 'lucide-react'
 import {
   liberarWebAction,
   responderAction,
   type EstadoDaConversa,
 } from '@/app/(app)/estudio/[ideiaId]/actions'
+import {
+  ACEITOS,
+  AnexoPendente,
+  ehGravacao,
+  enviarAnexo,
+  IMAGEM_RECUSADA,
+  lerDuracao,
+  mimeDoArquivo,
+  type Anexo,
+} from '@/app/(app)/estudio/_componentes/anexo'
+import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import { cn } from '@/lib/utils'
 import type { NomeDaFerramenta } from '@/modules/estudio/model'
 
@@ -55,12 +67,51 @@ export function Compositor({
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
   const [pedidas, setPedidas] = useState<NomeDaFerramenta[]>([])
   const [enviadoVisto, setEnviadoVisto] = useState(estado.enviadoEm)
+  const router = useRouter()
+  const seletor = useRef<HTMLInputElement>(null)
+  const idDoConsentimento = useId()
+  const [anexo, setAnexo] = useState<Anexo | null>(null)
+  const [consentimento, setConsentimento] = useState('')
+  const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
+  const [enviandoAnexo, setEnviandoAnexo] = useState(false)
   // depois de um envio que deu certo, os chips voltam a desmarcados
   if (estado.enviadoEm !== enviadoVisto) {
     setEnviadoVisto(estado.enviadoEm)
     setPedidas([])
   }
   if (fechada) return null
+
+  /** Envia o anexo como mensagem do dono; a conversa mostra "transcrevendo" até o texto chegar. */
+  const enviar = async (a: Anexo) => {
+    if (a.tipo === 'arquivo' && ehGravacao(a.mime) && consentimento.trim() === '') {
+      setErroDoAnexo('Diga quem autorizou a gravação.')
+      return
+    }
+    setErroDoAnexo(null)
+    setEnviandoAnexo(true)
+    const falha = await enviarAnexo(ideiaId, a, consentimento)
+    setEnviandoAnexo(false)
+    if (falha !== null) {
+      setErroDoAnexo(falha)
+      return
+    }
+    setAnexo(null)
+    setConsentimento('')
+    router.refresh()
+  }
+
+  const escolherArquivo = async (f: File | undefined) => {
+    if (!f) return
+    setErroDoAnexo(null)
+    const mime = mimeDoArquivo(f)
+    if (mime.startsWith('image/')) {
+      setErroDoAnexo(IMAGEM_RECUSADA)
+      return
+    }
+    const duracaoSeg = ehGravacao(mime) ? await lerDuracao(f) : null
+    setAnexo({ tipo: 'arquivo', arquivo: f, mime, duracaoSeg })
+  }
+
   const alternar = (nome: NomeDaFerramenta) =>
     setPedidas((p) => (p.includes(nome) ? p.filter((n) => n !== nome) : [...p, nome]))
 
@@ -71,12 +122,47 @@ export function Compositor({
         {pedidas.map((p) => (
           <input key={p} type="hidden" name="ferramentasPedidas" value={p} />
         ))}
+        {anexo ? (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-padrao border border-border bg-surface-subtle">
+            <AnexoPendente
+              id={idDoConsentimento}
+              anexo={anexo}
+              consentimento={consentimento}
+              aoMudarConsentimento={setConsentimento}
+              aoTirar={() => {
+                setAnexo(null)
+                setErroDoAnexo(null)
+              }}
+            />
+            <button
+              type="button"
+              disabled={enviandoAnexo}
+              onClick={() => void enviar(anexo)}
+              className="ml-auto mr-1.5 rounded-compacto bg-action-primary px-3 py-1.5 text-xs font-semibold text-action-foreground transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60"
+            >
+              {enviandoAnexo ? 'Enviando…' : 'Enviar arquivo'}
+            </button>
+          </div>
+        ) : null}
         <div className="flex items-end gap-1.5 rounded-amplo border border-border-strong bg-surface p-1.5">
+          <input
+            ref={seletor}
+            type="file"
+            accept={ACEITOS}
+            aria-label="Arquivo para anexar"
+            className="sr-only"
+            tabIndex={-1}
+            onChange={(e) => {
+              void escolherArquivo(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
           <button
             type="button"
-            disabled
+            disabled={enviandoAnexo}
+            onClick={() => seletor.current?.click()}
             aria-label="Anexar"
-            title="Chega em breve"
+            title="Anexar áudio, PDF ou texto"
             className={ICONE}
           >
             <Paperclip aria-hidden="true" className="size-4" />
@@ -93,15 +179,10 @@ export function Compositor({
             placeholder="Converse, peça opções, uma comparação…"
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] text-text-primary placeholder:text-text-tertiary focus-visible:outline-none"
           />
-          <button
-            type="button"
-            disabled
-            aria-label="Gravar áudio"
-            title="Chega em breve"
-            className={ICONE}
-          >
-            <Mic aria-hidden="true" className="size-4" />
-          </button>
+          <GravadorDeAudio
+            desabilitado={enviandoAnexo}
+            aoTerminar={(a) => void enviar({ tipo: 'gravacao', ...a })}
+          />
           <button
             type="submit"
             aria-label="Enviar"
@@ -114,9 +195,14 @@ export function Compositor({
             <SendHorizontal aria-hidden="true" className="size-4" />
           </button>
         </div>
-        {estado.erro ? (
+        {erroDoAnexo || estado.erro ? (
           <p role="alert" className="mt-1.5 text-sm text-erro">
-            {estado.erro}
+            {erroDoAnexo ?? estado.erro}
+          </p>
+        ) : null}
+        {enviandoAnexo && anexo === null ? (
+          <p role="status" className="mt-1.5 text-xs text-text-secondary">
+            Enviando o áudio…
           </p>
         ) : null}
       </form>

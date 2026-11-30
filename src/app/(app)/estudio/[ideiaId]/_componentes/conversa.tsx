@@ -142,7 +142,9 @@ export function Conversa({ tela }: { tela: TelaDaConversa }) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
   const { ideia, painel } = tela
-  const esperando = tela.espera !== null
+  // a resposta do parceiro ou a transcrição de um áudio ainda vão chegar
+  const esperando =
+    tela.espera !== null || tela.mensagens.some((m) => m.audio?.estado === 'transcrevendo')
 
   useEffect(() => {
     if (!esperando) return

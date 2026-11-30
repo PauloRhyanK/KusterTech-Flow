@@ -14,6 +14,8 @@ import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDaCentral {
   erro?: string
+  /** Com anexo: a ideia criada, para o navegador enviar o arquivo antes de seguir. */
+  ideiaId?: string
 }
 
 const novaIdeiaSchema = z.object({
@@ -23,7 +25,10 @@ const novaIdeiaSchema = z.object({
     .max(MAX_TEXTO_DA_MENSAGEM, { error: 'O texto passou do limite; anexe como documento.' }),
 })
 
-/** "Começar": cria a ideia em rascunho e segue para "Como vamos trabalhar". O áudio entra na Task 15. */
+/**
+ * "Começar": cria a ideia em rascunho e segue para "Como vamos trabalhar". Com anexo (`comAnexo`), o texto
+ * pode faltar e a ação devolve a ideia: o navegador envia o áudio ou documento e depois segue.
+ */
 export async function criarIdeiaAction(
   _e: EstadoDaCentral,
   form: FormData,
@@ -36,9 +41,10 @@ export async function criarIdeiaAction(
     texto: form.get('texto') ?? '',
   })
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
+  const comAnexo = form.get('comAnexo') === '1'
   let ideiaId: string
   try {
-    ideiaId = (await criarIdeia(sessao.sujeito, lido.data)).ideiaId
+    ideiaId = (await criarIdeia(sessao.sujeito, { ...lido.data, comAnexo })).ideiaId
   } catch (erro) {
     if (erro instanceof ErroDeAutorizacao) return { erro: 'Sem permissão para esta ação.' }
     if (erro instanceof ErroDeDominio) return { erro: erro.message }
@@ -46,5 +52,6 @@ export async function criarIdeiaAction(
     return { erro: 'Não foi possível completar agora. Tente de novo em instantes.' }
   }
   revalidatePath('/estudio')
+  if (comAnexo) return { ideiaId }
   redirect(`/estudio/nova?ideia=${ideiaId}`)
 }
