@@ -378,6 +378,15 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(len(gh.abertos), 1)
         self.assertEqual(f.consertos_enviados[0][1]["estado"], "com_pr")
 
+    def test_a_tarefa_inteira_roda_com_a_trava_do_agente(self):
+        f = FlowFalso([tarefa()])
+        w = self.worker(f)
+        vistas = []
+        original = w.executar
+        w.executar = lambda t, c: (vistas.append(w.trava_do_agente._is_owned()), original(t, c))[1]
+        w.ciclo()
+        self.assertEqual(vistas, [True])
+
     def test_sem_tarefa_e_sem_conserto_continua_sem_tarefa(self):
         self.assertEqual(self.worker(FlowFalso([])).ciclo(), "sem_tarefa")
 

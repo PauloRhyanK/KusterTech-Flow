@@ -106,7 +106,7 @@ class Worker:
         self._cancelar_atual: threading.Event | None = None
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
         # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
-        self.trava_do_agente = threading.Lock()
+        self.trava_do_agente = threading.RLock()
 
     # ------------------------------------------------------------ ciclo
 
@@ -141,7 +141,8 @@ class Worker:
         batimento.start()
         self._tokens = None
         try:
-            resultado = self.executar(tarefa, cancelar)
+            with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
+                resultado = self.executar(tarefa, cancelar)
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira falha técnica, sem detalhe sensível
             resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {erro}")}
         finally:
@@ -265,7 +266,8 @@ class Worker:
             cancelar = threading.Event()
             self._cancelar_atual = cancelar
             try:
-                resultado = self.consertar(c, cancelar)
+                with self.trava_do_agente:
+                    resultado = self.consertar(c, cancelar)
             finally:
                 self._cancelar_atual = None
             if resultado is None:  # encerrado no meio: o prazo do Flow decide, sem resultado inventado
