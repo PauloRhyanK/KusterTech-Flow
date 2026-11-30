@@ -63,9 +63,15 @@ describe('respostaDoParceiroSchema', () => {
       `fonte:${U1}#12`,
       `demanda:${U1}`,
       `projeto:${U1}:src/app/page.tsx`,
+      `projeto:${U1}`,
     ]) {
       expect(refSchema.safeParse(ref).success).toBe(true)
     }
+  })
+  it('pedido de leitura do worker não é pedido do parceiro', () => {
+    expect(
+      pedidoDeFerramentaSchema.safeParse({ leitura: { projetoId: U1, caminhos: ['a'] } }).success,
+    ).toBe(false)
   })
   it('pedido ler_projeto sem uuid → inválido', () => {
     expect(

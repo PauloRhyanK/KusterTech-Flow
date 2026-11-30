@@ -46,7 +46,8 @@ rodadas). Formato de cada pedido:
 - `{"ferramenta": "ler_projeto", "projetoId": "<id de escopo.projetos>", "caminhos": ["README.md"]}`: a
   árvore do repositório e até 5 arquivos (caminhos relativos, sem `..`).
 
-Cada resultado traz uma `ref` (`item:<id>@<versão>`, `fonte:<id>#<segundo>`, `demanda:<id>`). Para citar,
+Cada resultado traz uma `ref` (`item:<id>@<versão>`, `fonte:<id>#<segundo>`, `demanda:<id>`,
+`projeto:<id>` e, para cada arquivo lido de fato, `projeto:<id>:<caminho>`; arquivo recusado não tem `ref`). Para citar,
 copie a `ref` exata em `ferramentasUsadas[].fontes` e, quando uma decisão vier de um item, em
 `propostas.decisoes[].ref`. Exemplo: `{"rotulo": "Retorno só até 30 dias", "ref":
 "item:6f1c2a9e-0000-4000-8000-000000000001@2026-11-30"}`. Ref inventada ou de outro turno é descartada.

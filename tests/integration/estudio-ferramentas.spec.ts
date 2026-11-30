@@ -307,6 +307,75 @@ describe('ferramenta ler_projeto', () => {
     })
   })
 
+  test('ler_projeto só autoriza: a ref é do projeto, não dos caminhos pedidos', async () => {
+    await ideia()
+    const t = await turno()
+    await usar(t.execucaoId, { ferramenta: 'ler_projeto', projetoId: agenda, caminhos: ['.env'] })
+    const guardado = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t.execucaoId } })
+    expect(guardado.ferramentas).toMatchObject({
+      chamadas: [{ nome: 'ler_projeto', refs: [`projeto:${agenda}`] }],
+    })
+  })
+
+  test('caminho recusado pelo worker não pode ser citado; caminho lido pode', async () => {
+    const ideiaId = await ideia()
+    const t = await turno()
+    await usar(t.execucaoId, {
+      ferramenta: 'ler_projeto',
+      projetoId: agenda,
+      caminhos: ['LEIA.md', '.env'],
+    })
+    // o worker leu só o LEIA.md (o .env foi recusado); um caminho que não foi pedido não entra
+    const lido = await usar(t.execucaoId, {
+      leitura: { projetoId: agenda, caminhos: ['LEIA.md', 'outro.md'] },
+    })
+    expect(lido).toEqual({ status: 200, corpo: { refs: [`projeto:${agenda}:LEIA.md`] } })
+    await responder(t.execucaoId, {
+      mensagem: 'Li o projeto.',
+      propostas: {
+        materiais: [
+          { titulo: 'Leia-me', tipo: 'referencia', ref: `projeto:${agenda}:LEIA.md` },
+          { titulo: 'Segredos', tipo: 'referencia', ref: `projeto:${agenda}:.env` },
+          { titulo: 'O projeto', tipo: 'referencia', ref: `projeto:${agenda}` },
+        ],
+      },
+    })
+    const materiais = await db.materialDaIdeia.findMany({
+      where: { ideiaId },
+      orderBy: { titulo: 'asc' },
+    })
+    expect(materiais.map((m) => [m.titulo, (m.origem as { ref: string | null }).ref])).toEqual([
+      ['Leia-me', `projeto:${agenda}:LEIA.md`],
+      ['O projeto', `projeto:${agenda}`],
+      ['Segredos', null],
+    ])
+  })
+
+  test('leitura sem ler_projeto antes no turno → 403', async () => {
+    await ideia()
+    const t = await turno()
+    const r = await usar(t.execucaoId, { leitura: { projetoId: agenda, caminhos: ['LEIA.md'] } })
+    expect(r.status).toBe(403)
+  })
+
+  test('leitura de projeto que saiu do escopo → 403', async () => {
+    const ideiaId = await ideia()
+    const t = await turno()
+    await usar(t.execucaoId, {
+      ferramenta: 'ler_projeto',
+      projetoId: agenda,
+      caminhos: ['LEIA.md'],
+    })
+    await configurarIdeia(
+      admin,
+      ideiaId,
+      config({ escopo: { clientes: [clinica], projetos: [], padroes: false } }),
+      min(1),
+    )
+    const r = await usar(t.execucaoId, { leitura: { projetoId: agenda, caminhos: ['LEIA.md'] } })
+    expect(r).toEqual({ status: 403, corpo: { erro: 'Fora do escopo.' } })
+  })
+
   test('ler_projeto fora do escopo e projeto inexistente dão a mesma resposta 403', async () => {
     await ideia()
     const t = await turno()

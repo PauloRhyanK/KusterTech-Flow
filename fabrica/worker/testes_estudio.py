@@ -144,6 +144,11 @@ class FlowComFerramentas(tw.FlowFalso):
         super().__init__(tarefas)
         self.respostas = list(respostas)
         self.pedidos = []
+        self.leituras = []
+
+    def confirmar_leitura(self, turno_id, projeto_id, caminhos):
+        self.leituras.append((turno_id, projeto_id, list(caminhos)))
+        return [f"projeto:{projeto_id}:{c}" for c in caminhos]
 
     def usar_ferramenta(self, turno_id, pedido):
         self.pedidos.append((turno_id, pedido))
@@ -231,10 +236,23 @@ class RodadasDeFerramentaTest(unittest.TestCase):
         self.assertIn("LEIA.md", saida["resultados"])
         self.assertIn("oi", saida["resultados"])
         self.assertIn("../fora.txt", saida["resultados"])
+        # só o arquivo lido de fato é confirmado ao Flow (vira ref citável); o recusado não
+        projeto = "33333333-aaaa-4bbb-8ccc-000000000003"
+        self.assertEqual(f.leituras, [(tw.tarefa()["execucaoId"], projeto, ["LEIA.md"])])
+        self.assertIn(f"projeto:{projeto}:LEIA.md", saida["resultados"])
         # …e a pasta do agente continua vazia
         self.assertEqual(saida["arquivos"], [])
         self.assertEqual(list((self.config.raiz / "limpa").iterdir()), [])
 
+
+    def test_pedido_sem_ferramenta_conhecida_nao_vai_ao_flow(self):
+        f = FlowComFerramentas([])
+        r = estudio.executar_pedidos(
+            [{"leitura": {"projetoId": "p", "caminhos": [".env"]}}, {"ferramenta": "navegar"}],
+            f, "t1", None, None,
+        )
+        self.assertEqual(f.pedidos, [])
+        self.assertTrue(all("negado" in x["resultado"] for x in r))
 
 class LerRepositorioTest(unittest.TestCase):
     setUp = tw.WorkerTest.setUp

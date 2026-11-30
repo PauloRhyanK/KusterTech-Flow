@@ -151,6 +151,19 @@ class BuscasTest(unittest.TestCase):
         with self.assertRaises(flow.FlowIndisponivel):
             c.usar_ferramenta("t1", {})
 
+    def test_confirmar_leitura_manda_os_caminhos_lidos_e_devolve_as_refs(self):
+        c, t = cliente((200, {"refs": ["projeto:p:LEIA.md"]}), (403, {"erro": "Leitura não pedida."}))
+        self.assertEqual(c.confirmar_leitura("t1", "p", ["LEIA.md"]), ["projeto:p:LEIA.md"])
+        _, url, _, corpo = t.chamadas[0]
+        self.assertEqual(url, "http://flow.local/api/estudio/worker/turnos/t1/ferramentas")
+        self.assertEqual(corpo, {"leitura": {"projetoId": "p", "caminhos": ["LEIA.md"]}})
+        self.assertEqual(c.confirmar_leitura("t1", "p", ["x"]), [])
+
+    def test_confirmar_leitura_409_e_turno_obsoleto(self):
+        c, _ = cliente((409, {"resultado": "obsoleto"}))
+        with self.assertRaises(flow.TurnoObsoleto):
+            c.confirmar_leitura("t1", "p", ["LEIA.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

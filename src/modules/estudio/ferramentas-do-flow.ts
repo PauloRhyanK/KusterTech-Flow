@@ -13,7 +13,7 @@ import {
   SELECAO_DA_FICHA,
   type LinhaDaDemanda,
 } from '@/modules/demandas/busca/service'
-import { refSchema, type PedidoDeFerramenta } from './contrato'
+import { type PedidoDeFerramenta } from './contrato'
 import { escopoPermitido, type EscopoDaIdeia } from './model'
 
 type Tx = Prisma.TransactionClient
@@ -40,7 +40,14 @@ export interface IdeiaDaFerramenta {
 }
 
 export type ExecucaoDaFerramenta =
-  | { ok: true; resultado: ResultadoDeFerramenta; refs: string[]; termos: number }
+  | {
+      ok: true
+      resultado: ResultadoDeFerramenta
+      refs: string[]
+      termos: number
+      /** Guardado na chamada (`ler_projeto`: o projeto e os caminhos pedidos, para conferir a leitura). */
+      extras?: { projetoId: string; pedidos: string[] }
+    }
   | { ok: false; motivo: 'fora_do_escopo' }
 
 /** Lista para `IN (...)`: vazia vira um valor que nunca casa. */
@@ -217,10 +224,10 @@ async function lerProjeto(
       ferramenta: 'ler_projeto',
       repositorios: projeto.repositorios.map((r) => r.nomeCompleto),
     },
-    refs: caminhos
-      .map((c) => `projeto:${projetoId}:${c}`)
-      .filter((r) => refSchema.safeParse(r).success),
+    // os caminhos só viram ref depois que o worker conta o que leu de fato (`confirmarLeitura`)
+    refs: [`projeto:${projetoId}`],
     termos: 0,
+    extras: { projetoId, pedidos: caminhos },
   }
 }
 
