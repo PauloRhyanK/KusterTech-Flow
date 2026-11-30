@@ -28,7 +28,8 @@ fi
 temporario=$(mktemp "$(dirname "$ENV_FLOW")/.env.XXXXXX")
 trap 'rm -f "$temporario"' EXIT
 while IFS= read -r linha || [[ -n "$linha" ]]; do
-  [[ "$linha" == DOOP_CHAVE=* ]] && continue
+  # qualquer forma da linha (com espaços na frente ou export): nunca ficam duas DOOP_CHAVE
+  [[ "$linha" =~ ^[[:space:]]*(export[[:space:]]+)?DOOP_CHAVE= ]] && continue
   printf '%s\n' "$linha"
 done <"$ENV_FLOW" >"$temporario"
 printf 'DOOP_CHAVE=%s\n' "$chave" >>"$temporario"

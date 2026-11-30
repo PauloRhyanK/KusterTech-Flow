@@ -172,6 +172,10 @@ chmod 600 "$K/sem-chave.env"
 printf '%s\n' "$chave_nova" | bash "$DOOP/gravar-chave.sh" "$K/sem-chave.env" >/dev/null 2>&1
 confere "gravar-chave.sh acrescenta quando não havia" "A=1|DOOP_CHAVE=$chave_nova" "$(tr '\n' '|' <"$K/sem-chave.env" | sed 's/|$//')"
 confere "gravar-chave.sh acrescenta e mantém 0600" 600 "$(modo "$K/sem-chave.env")"
+printf 'A=1\nexport DOOP_CHAVE=dpk_velha_velha_velha_velha_0\n  DOOP_CHAVE=dpk_outra_outra_outra_outra_0\nB=2\n' >"$K/export.env"
+chmod 600 "$K/export.env"
+printf '%s\n' "$chave_nova" | bash "$DOOP/gravar-chave.sh" "$K/export.env" >/dev/null 2>&1
+confere "gravar-chave.sh troca DOOP_CHAVE com export e espaços (uma só no fim)" "A=1|B=2|DOOP_CHAVE=$chave_nova" "$(tr '\n' '|' <"$K/export.env" | sed 's/|$//')"
 printf '%s\n' "$chave_nova" | bash "$DOOP/gravar-chave.sh" "$K/nao-existe.env" >/dev/null 2>&1
 confere "gravar-chave.sh recusa .env do Flow inexistente" 1 "$?"
 confere "gravar-chave.sh não deixa temporário para trás" 0 "$(find "$K" -name '.env.*' | wc -l | tr -d ' ')"
