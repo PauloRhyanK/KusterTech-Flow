@@ -151,6 +151,7 @@ describe('vezDoTurnoDoEstudio', () => {
     turnoEmCurso: false,
     donoNaoLido: false,
     aguardandoTranscricao: false,
+    transcricaoChegou: false,
     perguntaAberta: false,
     ultimaRespostaPediuContinuar: false,
     turnosSemODono: 0,
@@ -221,6 +222,21 @@ describe('vezDoTurnoDoEstudio', () => {
   it('não lida esperando transcrição → null', () => {
     expect(
       vezDoTurnoDoEstudio(foto({ donoNaoLido: true, aguardandoTranscricao: true }), AGORA),
+    ).toBeNull()
+  })
+  it('transcrição de áudio longo que chegou depois do último turno → continuar, em qualquer autonomia', () => {
+    for (const autonomia of ['colaborativo', 'assistido', 'autonomo'] as const) {
+      expect(
+        vezDoTurnoDoEstudio(
+          foto({ autonomia, transcricaoChegou: true, perguntaAberta: true }),
+          AGORA,
+        ),
+      ).toEqual({ tipo: 'conversar', motivo: 'continuar' })
+    }
+  })
+  it('transcrição chegou mas há turno em curso → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(foto({ transcricaoChegou: true, turnoEmCurso: true }), AGORA),
     ).toBeNull()
   })
   it('pergunta aberta sem resposta → null', () => {

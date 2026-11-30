@@ -103,9 +103,11 @@ function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
         {m.audio ? (
           <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-1 text-xs text-text-secondary">
             <Mic aria-hidden="true" className="size-3.5" />
-            {duracao(m.audio.duracaoSeg)} ·{' '}
+            {m.audio.duracaoSeg > 0 ? duracao(m.audio.duracaoSeg) : 'Áudio'} ·{' '}
             {m.audio.estado === 'transcrevendo'
-              ? 'transcrevendo…'
+              ? m.audio.aNoite
+                ? 'transcreve à noite'
+                : 'transcrevendo…'
               : m.audio.estado === 'transcrito'
                 ? 'transcrito'
                 : 'sem transcrição'}
@@ -153,7 +155,10 @@ export function Conversa({
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
   const { ideia, painel } = tela
-  const esperando = tela.espera !== null
+  // a resposta do parceiro ou a transcrição de um áudio ainda vão chegar
+  const esperando =
+    tela.espera !== null ||
+    tela.mensagens.some((m) => m.audio?.estado === 'transcrevendo' && !m.audio.aNoite)
 
   useEffect(() => {
     if (!esperando) return

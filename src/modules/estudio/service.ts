@@ -86,14 +86,20 @@ async function conferirEscopo(e: {
 
 export async function criarIdeia(
   s: Sujeito,
-  e: { origem: Origem; texto: string; clienteId?: string | null; projetoId?: string | null },
+  e: {
+    origem: Origem
+    texto: string
+    clienteId?: string | null
+    projetoId?: string | null
+    /** Um áudio ou documento vem logo depois (`anexarNaIdeia`): a ideia pode começar sem texto. */
+    comAnexo?: boolean
+  },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
   if (!ehOrigem(e.origem)) throw new ErroDeDominio('Escolha como a ideia começa.')
   const texto = e.texto.trim()
-  // o áudio entra com a Task 15; até lá, a ideia começa por texto
-  if (texto === '') throw new ErroDeDominio('Conte a ideia ou grave um áudio.')
+  if (texto === '' && !e.comAnexo) throw new ErroDeDominio('Conte a ideia ou grave um áudio.')
   if (texto.length > MAX_TEXTO_DA_MENSAGEM) {
     throw new ErroDeDominio('O texto passou do limite; anexe como documento.')
   }
@@ -115,15 +121,17 @@ export async function criarIdeia(
       },
       select: { id: true },
     })
-    await tx.mensagemDaIdeia.create({
-      data: {
-        ideiaId: criada.id,
-        autor: 'dono',
-        texto,
-        usuarioId: s.usuarioId,
-        criadaEm: agora,
-      },
-    })
+    if (texto !== '') {
+      await tx.mensagemDaIdeia.create({
+        data: {
+          ideiaId: criada.id,
+          autor: 'dono',
+          texto,
+          usuarioId: s.usuarioId,
+          criadaEm: agora,
+        },
+      })
+    }
     return criada
   })
   return { ideiaId: ideia.id }
@@ -284,7 +292,7 @@ function exigirConversa(estado: string): void {
   if (estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
 }
 
-const TRAVA_DA_IDEIA = (ideiaId: string) =>
+export const TRAVA_DA_IDEIA = (ideiaId: string) =>
   Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`estudio-ideia:${ideiaId}`}))`
 
 /**

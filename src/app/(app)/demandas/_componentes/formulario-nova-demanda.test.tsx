@@ -218,4 +218,56 @@ describe('Resolver uma ressalva', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Planejar comigo' }))
     expect(screen.queryByText(AJUDA)).toBeNull()
   })
+
+  describe('quem faz o trabalho (P3e)', () => {
+    const MODELOS = [
+      {
+        executor: 'claude' as const,
+        rotulo: 'Claude',
+        opcoes: [{ valor: 'claude:opus', rotulo: 'Opus', nota: 'mais forte' }],
+      },
+      {
+        executor: 'codex' as const,
+        rotulo: 'Codex',
+        opcoes: [{ valor: 'codex:gpt-6.2-astra', rotulo: 'GPT-6.2 Astra', nota: 'mais forte' }],
+      },
+    ]
+
+    test('sem contas ligadas, o campo não aparece', () => {
+      render(<FormularioNovaDemanda projetos={PROJETOS} />)
+      expect(screen.queryByLabelText('Quem faz o trabalho')).toBeNull()
+    })
+
+    test('mostra só os grupos recebidos, com "A Fábrica escolhe" marcado', () => {
+      render(<FormularioNovaDemanda projetos={PROJETOS} modelos={MODELOS} />)
+      const campo = screen.getByLabelText('Quem faz o trabalho')
+      expect(campo).toHaveValue('')
+      expect(screen.getByRole('option', { name: 'A Fábrica escolhe' })).toBeInTheDocument()
+      expect(screen.getByRole('group', { name: 'Codex' })).toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Antigravity' })).toBeNull()
+      expect(screen.getByText(/Se a cota dele acabar, a demanda espera/)).toBeInTheDocument()
+    })
+
+    test('o padrão envia vazio e a escolha envia executor:modelo', async () => {
+      const criar = vi.mocked(criarDemandaAction)
+      criar.mockClear()
+      render(<FormularioNovaDemanda projetos={PROJETOS} modelos={MODELOS} />)
+      await userEvent.type(screen.getByLabelText('O que você quer'), 'Relatório em PDF')
+      await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+      await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+      expect((criar.mock.calls[0]![1] as FormData).get('modeloEscolhido')).toBe('')
+
+      await userEvent.selectOptions(
+        screen.getByLabelText('Quem faz o trabalho'),
+        'codex:gpt-6.2-astra',
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+      await waitFor(() => expect(criar).toHaveBeenCalledTimes(2))
+      expect((criar.mock.calls[1]![1] as FormData).get('modeloEscolhido')).toBe(
+        'codex:gpt-6.2-astra',
+      )
+      // a ação volta (até com erro) e a escolha continua no campo
+      expect(screen.getByLabelText('Quem faz o trabalho')).toHaveValue('codex:gpt-6.2-astra')
+    })
+  })
 })

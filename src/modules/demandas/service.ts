@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
+import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { moduloAtivo } from '@/lib/modulos'
 import {
   Prisma,
   type DestinoDaDemanda,
@@ -196,6 +199,8 @@ export interface AberturaDeDemanda {
   nivel: Nivel | null
   /** Planeja com o modelo mais forte; só a criação pelo Flow liga. */
   planejamentoPesado?: boolean
+  /** `executor:modelo` escolhido pelo dono (P3e), já validado; só a criação pelo Flow escolhe. */
+  modeloEscolhido?: string | null
   temTela: boolean
   origem: Origem
   fonteId?: string
@@ -249,6 +254,7 @@ export async function abrirDemanda(
       descricao: e.descricao,
       tipo: e.tipo ? doFio.tipo(e.tipo) : null,
       planejamentoPesado: e.planejamentoPesado ?? false,
+      modeloEscolhido: e.modeloEscolhido ?? null,
       temTela: e.temTela,
       origem: doFio.origem(e.origem),
       fonteId: e.fonteId ?? null,
@@ -331,6 +337,8 @@ export async function criarDemanda(
     descricao: string | null
     nivel?: Nivel | null
     planejamentoPesado?: boolean
+    /** `executor:modelo` de uma conta ligada (P3e); vazio: a Fábrica escolhe. */
+    modeloEscolhido?: string | null
     temTela: boolean
     anexos: File[]
     /** Vinda do "Resolver": a demanda com aviso que esta resolve. */
@@ -350,6 +358,18 @@ export async function criarDemanda(
   const descricao = textoOuNulo(e.descricao, LIMITE_DA_DESCRICAO, 'A descrição')
   const nivel = e.nivel ?? null
   if (nivel !== null && !NIVEIS.includes(nivel)) throw new ErroDeDominio('Nível inválido.')
+  const modeloEscolhido = e.modeloEscolhido || null
+  if (modeloEscolhido !== null && !moduloAtivo('fabrica-operacao')) {
+    throw new ErroDeDominio('Escolher o modelo só vale com a Fábrica 2.0 ligada.')
+  }
+  if (
+    modeloEscolhido !== null &&
+    lerModeloEscolhido(modeloEscolhido, await contasLigadas()) === null
+  ) {
+    throw new ErroDeDominio(
+      'Esse modelo não está disponível. Escolha outro ou deixe a Fábrica escolher.',
+    )
+  }
 
   const projeto = await db.projeto.findUnique({
     where: { id: e.projetoId },
@@ -395,6 +415,7 @@ export async function criarDemanda(
         tipo: null,
         nivel,
         planejamentoPesado: e.planejamentoPesado ?? false,
+        modeloEscolhido,
         temTela: e.temTela,
         origem: 'flow',
         usuarioId: sujeito.usuarioId,

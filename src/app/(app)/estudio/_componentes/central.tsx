@@ -1,7 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { useActionState, useId, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowUp,
   ChevronRight,
@@ -9,7 +10,6 @@ import {
   Lightbulb,
   Lock,
   type LucideIcon,
-  Mic,
   Paperclip,
   Plus,
   Users,
@@ -18,12 +18,23 @@ import {
 import { criarIdeiaAction, type EstadoDaCentral } from '@/app/(app)/estudio/actions'
 import { BadgeDeEstado, type TomDeEstado } from '@/lib/ui/badge-de-estado'
 import { EstadoVazio } from '@/lib/ui/estado-vazio'
+import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import {
   ehOrigem,
   ROTULO_DA_ORIGEM,
   type EstadoDaIdeia,
   type Origem,
 } from '@/modules/estudio/model'
+import {
+  ACEITOS,
+  AnexoPendente,
+  ehGravacao,
+  enviarAnexo,
+  IMAGEM_RECUSADA,
+  lerDuracao,
+  mimeDoArquivo,
+  type Anexo,
+} from './anexo'
 
 export interface IdeiaDaCentral {
   id: string
@@ -76,7 +87,7 @@ const COMECOS: readonly { origem: Origem; rotulo: string; descricao: string; ico
 const CLASSE_COMECO =
   'flex items-start gap-2.5 rounded-padrao border border-border bg-surface px-3.5 py-3 text-left transition-colors hover:border-action-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-pressed:border-action-primary aria-pressed:bg-surface-subtle'
 const CLASSE_ICONE_BTN =
-  'grid size-9 place-items-center rounded-compacto border border-border bg-surface-subtle text-text-secondary disabled:cursor-not-allowed disabled:opacity-60'
+  'grid size-9 place-items-center rounded-compacto border border-border bg-surface-subtle text-text-secondary transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-60'
 
 function Comeco({
   rotulo,
@@ -112,6 +123,63 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
   const [estado, acao, enviando] = useActionState<EstadoDaCentral, FormData>(criarIdeiaAction, {})
   const [origem, setOrigem] = useState<Origem>('ideia')
   const caixa = useRef<HTMLTextAreaElement>(null)
+  const seletor = useRef<HTMLInputElement>(null)
+  const router = useRouter()
+  const idDoConsentimento = useId()
+  const [anexo, setAnexo] = useState<Anexo | null>(null)
+  const [consentimento, setConsentimento] = useState('')
+  const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
+  const [enviandoAnexo, setEnviandoAnexo] = useState(false)
+  // ideia já criada cujo anexo não subiu: tentar de novo só reenvia o arquivo
+  const [ideiaCriada, setIdeiaCriada] = useState<string | null>(null)
+  const ocupado = enviando || enviandoAnexo
+  const erro = erroDoAnexo ?? estado.erro
+
+  const escolherArquivo = async (f: File | undefined) => {
+    if (!f) return
+    setErroDoAnexo(null)
+    const mime = mimeDoArquivo(f)
+    if (mime.startsWith('image/')) {
+      setErroDoAnexo(IMAGEM_RECUSADA)
+      return
+    }
+    const duracaoSeg = ehGravacao(mime) ? await lerDuracao(f) : null
+    setAnexo({ tipo: 'arquivo', arquivo: f, mime, duracaoSeg })
+  }
+
+  /** Com anexo: cria a ideia (texto pode faltar), envia o arquivo e só então segue. */
+  const comecarComAnexo = async (e: FormEvent<HTMLFormElement>) => {
+    if (anexo === null) return
+    e.preventDefault()
+    if (anexo.tipo === 'arquivo' && ehGravacao(anexo.mime) && consentimento.trim() === '') {
+      setErroDoAnexo('Diga quem autorizou a gravação.')
+      return
+    }
+    setErroDoAnexo(null)
+    setEnviandoAnexo(true)
+    try {
+      let ideiaId = ideiaCriada
+      if (ideiaId === null) {
+        const dados = new FormData(e.currentTarget)
+        dados.set('comAnexo', '1')
+        const r = await criarIdeiaAction({}, dados)
+        if (!r.ideiaId) {
+          setErroDoAnexo(r.erro ?? 'Não foi possível começar agora. Tente de novo.')
+          return
+        }
+        ideiaId = r.ideiaId
+        setIdeiaCriada(ideiaId)
+      }
+      const falha = await enviarAnexo(ideiaId, anexo, consentimento)
+      if (falha !== null) {
+        setErroDoAnexo(falha)
+        return
+      }
+      router.push(`/estudio/nova?ideia=${ideiaId}`)
+    } finally {
+      setEnviandoAnexo(false)
+    }
+  }
 
   const escolher = (o: Origem) => {
     setOrigem(o)
@@ -127,7 +195,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         Comece do jeito que for mais fácil. Não precisa de projeto nem de demanda.
       </p>
 
-      <form action={acao} className="mt-[18px]">
+      <form action={acao} onSubmit={comecarComAnexo} className="mt-[18px]">
         <input type="hidden" name="origem" value={origem} />
         <div className="rounded-amplo border border-border-strong bg-surface p-1.5 shadow-sm">
           <label htmlFor="estudio-ideia" className="sr-only">
@@ -140,42 +208,66 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
             placeholder="Conte a ideia do seu jeito. Pode colar texto, anexar arquivos ou gravar um áudio."
             className="min-h-[92px] w-full resize-y bg-transparent px-3.5 py-3 text-[15px] text-text-primary placeholder:text-text-tertiary focus-visible:outline-none"
           />
+          {anexo ? (
+            <AnexoPendente
+              id={idDoConsentimento}
+              anexo={anexo}
+              consentimento={consentimento}
+              aoMudarConsentimento={setConsentimento}
+              aoTirar={() => {
+                setAnexo(null)
+                setErroDoAnexo(null)
+              }}
+            />
+          ) : null}
           <div className="flex flex-wrap items-center gap-1.5 px-1.5 py-1">
+            <input
+              ref={seletor}
+              type="file"
+              accept={ACEITOS}
+              aria-label="Arquivo para anexar"
+              className="sr-only"
+              tabIndex={-1}
+              onChange={(e) => {
+                void escolherArquivo(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
             <button
               type="button"
               aria-label="Anexar"
-              title="Chega em breve"
-              disabled
+              title="Anexar áudio, PDF ou texto"
+              disabled={ocupado}
+              onClick={() => seletor.current?.click()}
               className={CLASSE_ICONE_BTN}
             >
               <Paperclip size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              aria-label="Gravar áudio"
-              title="Chega em breve"
-              disabled
-              className={CLASSE_ICONE_BTN}
-            >
-              <Mic size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            <GravadorDeAudio
+              aoMensagem={(m) => setErroDoAnexo(m.texto)}
+              desabilitado={ocupado}
+              aoTerminar={(a) => {
+                setErroDoAnexo(null)
+                setAnexo({ tipo: 'gravacao', ...a })
+              }}
+            />
             <span className="ml-1 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs text-text-secondary">
               <Lock size={12} strokeWidth={1.75} aria-hidden="true" />
               Claude · Opus · assistido
             </span>
             <button
               type="submit"
-              disabled={enviando}
+              disabled={ocupado}
               className="ml-auto inline-flex items-center gap-1.5 rounded-compacto bg-action-primary px-3.5 py-2 text-[13px] font-semibold text-action-foreground transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-60"
             >
-              {enviando ? 'Começando…' : 'Começar'}
+              {enviandoAnexo ? 'Enviando…' : enviando ? 'Começando…' : 'Começar'}
               <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
         </div>
-        {estado.erro ? (
+        {erro ? (
           <p role="alert" className="mt-2 text-sm text-erro">
-            {estado.erro}
+            {erro}
           </p>
         ) : null}
       </form>

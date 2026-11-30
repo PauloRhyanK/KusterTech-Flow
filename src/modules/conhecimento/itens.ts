@@ -163,9 +163,17 @@ export async function mudarSituacao(
   for (const ev of novas) {
     const rev = await db.revisaoDaFonte.findUnique({
       where: { id: ev.revisaoId },
-      select: { fonte: { select: { clienteId: true, projetoId: true, estado: true } } },
+      select: {
+        fonte: { select: { clienteId: true, projetoId: true, estado: true, ideiaId: true } },
+      },
     })
-    if (!rev || rev.fonte.estado === 'removida' || !(await compativeis(item, rev.fonte))) {
+    // fonte de ideia do Estúdio só vale dentro da ideia: não sustenta item de conhecimento
+    if (
+      !rev ||
+      rev.fonte.estado === 'removida' ||
+      rev.fonte.ideiaId !== null ||
+      !(await compativeis(item, rev.fonte))
+    ) {
       throw new ErroDeDominio('Fonte não encontrada.')
     }
     // o trecho citado precisa ser dessa revisão (e, portanto, dessa fonte)
@@ -228,9 +236,14 @@ export async function proporRelacao(
   if (e.fonteId) {
     const fonte = await db.fonteDeConhecimento.findUnique({
       where: { id: e.fonteId },
-      select: { clienteId: true, projetoId: true, estado: true },
+      select: { clienteId: true, projetoId: true, estado: true, ideiaId: true },
     })
-    if (!fonte || fonte.estado === 'removida' || !(await compativeis(origem, fonte))) {
+    if (
+      !fonte ||
+      fonte.estado === 'removida' ||
+      fonte.ideiaId !== null ||
+      !(await compativeis(origem, fonte))
+    ) {
       throw new ErroDeDominio('Fonte não encontrada.')
     }
   }

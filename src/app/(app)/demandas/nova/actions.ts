@@ -40,6 +40,11 @@ const schema = z.object({
   temTela: z.enum(['sim', 'nao'], { error: 'Diga se a demanda tem tela.' }),
   // Caixa marcada chega como 'sim'; desmarcada não chega.
   planejamentoPesado: z.literal('sim', { error: DADOS_INVALIDOS }).nullable(),
+  // "A Fábrica escolhe" chega vazio; o service confere se a conta do modelo está ligada.
+  modeloEscolhido: z
+    .string({ error: DADOS_INVALIDOS })
+    .regex(/^(claude|codex|agy):[A-Za-z0-9._-]{1,64}$/, DADOS_INVALIDOS)
+    .nullable(),
   // Vinda do "Resolver".
   resolver: z.uuid({ error: DADOS_INVALIDOS }).nullable(),
 })
@@ -61,6 +66,7 @@ export async function criarDemandaAction(
     nivel: form.get('nivel'),
     temTela: form.get('temTela'),
     planejamentoPesado: form.get('planejamentoPesado'),
+    modeloEscolhido: form.get('modeloEscolhido') || null,
     resolver: form.get('resolver'),
   })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? DADOS_INVALIDOS }
@@ -105,6 +111,7 @@ export async function criarDemandaAction(
       descricao: parse.data.descricao,
       nivel: parse.data.nivel,
       planejamentoPesado: parse.data.planejamentoPesado === 'sim',
+      modeloEscolhido: parse.data.modeloEscolhido,
       temTela: parse.data.temTela === 'sim',
       anexos,
       resolve: parse.data.resolver,

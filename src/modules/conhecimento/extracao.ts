@@ -9,6 +9,15 @@ import { DIMENSOES } from './estados'
 
 export const TIPOS_DA_TAREFA = ['transcrever', 'extrair'] as const
 export type TipoDaTarefa = (typeof TIPOS_DA_TAREFA)[number]
+/**
+ * O que o worker pode pedir: `transcrever_curto` é a transcrição fora da janela noturna, só de áudio de ideia do
+ * Estúdio com até 180 s e 3 MiB (decisão 5); a tarefa entregue continua `transcrever`.
+ */
+export const TIPOS_DO_PEDIDO = ['transcrever', 'transcrever_curto', 'extrair'] as const
+export type TipoDoPedido = (typeof TIPOS_DO_PEDIDO)[number]
+/** Áudio curto (decisão 5 do Estúdio): até 3 minutos e 3 MiB. */
+export const DURACAO_DO_CURTO_S = 180
+export const TAMANHO_DO_CURTO = 3 * 1024 * 1024
 /** O que a extração pode propor (sem conceito e solução, que vêm da curadoria). */
 export const TIPOS_EXTRAIDOS = [
   'regra',
@@ -76,7 +85,12 @@ export const extracaoSchema = z.strictObject({
   custoUsd: z.number().min(0),
 })
 
-export const falhaSchema = z.strictObject({ tentativa, falha: z.string().trim().min(1).max(300) })
+export const falhaSchema = z.strictObject({
+  tentativa,
+  falha: z.string().trim().min(1).max(300),
+  /** Duração real que o worker mediu (áudio curto que passou do limite): o áudio vai para a janela. */
+  duracaoSeg: z.number().int().min(0).max(86_400).optional(),
+})
 
 export const resultadoDoWorkerSchema = z.union([falhaSchema, transcricaoSchema, extracaoSchema])
 export type ResultadoDoWorker = z.infer<typeof resultadoDoWorkerSchema>

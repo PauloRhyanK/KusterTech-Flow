@@ -155,3 +155,37 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
     expect(r.erro).toBe('Projeto não encontrado.')
   })
 })
+
+describe('criarDemandaAction: quem faz o trabalho (P3e)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    obterSessaoMock.mockResolvedValue(sessao)
+    criarDemandaMock.mockResolvedValue({ id: 'd1' })
+  })
+
+  test('"A Fábrica escolhe" chega vazio e vai como null', async () => {
+    await expect(criarDemandaAction({}, formulario({ modeloEscolhido: '' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/demandas/d1',
+    )
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ modeloEscolhido: null }),
+    )
+  })
+
+  test('um modelo escolhido vai como executor:modelo', async () => {
+    await expect(
+      criarDemandaAction({}, formulario({ modeloEscolhido: 'codex:gpt-6.2-astra' })),
+    ).rejects.toThrow('NEXT_REDIRECT:/demandas/d1')
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ modeloEscolhido: 'codex:gpt-6.2-astra' }),
+    )
+  })
+
+  test('formato estranho é recusado sem criar', async () => {
+    const r = await criarDemandaAction({}, formulario({ modeloEscolhido: 'outro:x y' }))
+    expect(r.erro).toBeTruthy()
+    expect(criarDemandaMock).not.toHaveBeenCalled()
+  })
+})

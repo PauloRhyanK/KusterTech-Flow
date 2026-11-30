@@ -1,10 +1,29 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
+const empurrar = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: empurrar, refresh: vi.fn() }) }))
 vi.mock('@/app/(app)/estudio/actions', () => ({
   criarIdeiaAction: vi.fn(async () => ({})),
 }))
+vi.mock('@/lib/ui/gravador-de-audio', () => ({
+  minutos: (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
+  GravadorDeAudio: ({ aoTerminar }: { aoTerminar: (a: unknown) => void }) => (
+    <button
+      type="button"
+      aria-label="Gravar áudio"
+      onClick={() =>
+        aoTerminar({ blob: new Blob(['som']), duracaoSeg: 42, mime: 'audio/webm;codecs=opus' })
+      }
+    />
+  ),
+}))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  empurrar.mockClear()
+})
 
 import { criarIdeiaAction } from '@/app/(app)/estudio/actions'
 import { Central, type IdeiaDaCentral } from './central'
@@ -50,12 +69,8 @@ describe('Central do Estúdio', () => {
       'Conte a ideia do seu jeito. Pode colar texto, anexar arquivos ou gravar um áudio.',
     )
     expect(screen.getByText('Claude · Opus · assistido')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Anexar' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Anexar' })).toHaveAttribute(
-      'title',
-      'Chega em breve',
-    )
-    expect(screen.getByRole('button', { name: 'Gravar áudio' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Anexar' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Gravar áudio' })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Começar/ })).toHaveAttribute('type', 'submit')
   })
 
@@ -144,5 +159,81 @@ describe('Central do Estúdio', () => {
     expect(screen.getByText('Nenhuma ideia ainda.')).toBeInTheDocument()
     expect(screen.getByText('Comece pela caixa acima.')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Agenda/ })).toBeNull()
+  })
+
+  test('Central com áudio cria a ideia e envia o áudio', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-1' })
+    const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    await usuario.click(screen.getByRole('button', { name: 'Gravar áudio' }))
+    expect(screen.getByText('Áudio 0:42')).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-1'))
+    const form = vi.mocked(criarIdeiaAction).mock.calls.at(-1)![1] as FormData
+    expect(form.get('comAnexo')).toBe('1')
+    expect(form.get('texto')).toBe('')
+    const [url, init] = enviar.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/estudio/ideias/ideia-1/audio')
+    const meta = JSON.parse(
+      decodeURIComponent((init.headers as Record<string, string>)['x-material']!),
+    )
+    expect(meta).toMatchObject({ duracaoSeg: 42, gravadoNoEstudio: true, comoMensagem: true })
+    expect((init.headers as Record<string, string>)['content-type']).toBe('audio/webm;codecs=opus')
+  })
+
+  test('envio do áudio que falha mostra o erro e não cria outra ideia ao tentar de novo', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-2' })
+    const enviar = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ erro: 'Arquivo vazio.' }), { status: 400 }),
+      )
+      .mockResolvedValueOnce(new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    await usuario.click(screen.getByRole('button', { name: 'Gravar áudio' }))
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Arquivo vazio.')
+    const criadas = vi.mocked(criarIdeiaAction).mock.calls.length
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-2'))
+    expect(vi.mocked(criarIdeiaAction).mock.calls.length).toBe(criadas)
+  })
+
+  test('anexo de áudio pede quem autorizou', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-3' })
+    const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    const arquivo = new File(['som'], 'reuniao.m4a', { type: 'audio/mp4' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), arquivo)
+    expect(await screen.findByText('reuniao.m4a', {}, { timeout: 3000 })).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Diga quem autorizou a gravação.')
+    expect(enviar).not.toHaveBeenCalled()
+    await usuario.type(screen.getByLabelText('Quem autorizou a gravação?'), 'O cliente')
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-3'))
+    const init = (enviar.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(
+      JSON.parse(decodeURIComponent((init.headers as Record<string, string>)['x-material']!)),
+    ).toMatchObject({ nome: 'reuniao.m4a', gravadoNoEstudio: false, consentimento: 'O cliente' })
+  })
+
+  test('imagem é recusada na hora', async () => {
+    const usuario = userEvent.setup({ applyAccept: false })
+    render(<Central ideias={[]} />)
+    await usuario.upload(
+      screen.getByLabelText('Arquivo para anexar'),
+      new File(['x'], 'foto.png', { type: 'image/png' }),
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.',
+    )
+    expect(screen.queryByText('foto.png')).toBeNull()
   })
 })

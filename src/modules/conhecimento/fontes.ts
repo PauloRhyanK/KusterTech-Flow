@@ -57,6 +57,9 @@ export interface NovaFonte {
   clienteId?: string | null
   projetoId?: string | null
   demandaId?: string | null
+  /** Áudio ou documento de uma ideia do Estúdio: só a própria ideia lê; nunca vira item de conhecimento. */
+  ideiaId?: string | null
+  duracaoSeg?: number | null
   dataDoDocumento?: Date | null
   classificacao: (typeof CLASSIFICACOES)[number]
   consentimento?: string | null
@@ -173,12 +176,14 @@ export async function adicionarFonte(
       if (genero === 'texto') texto = (await readFile(parcial)).toString('utf8')
     }
 
-    // 2. mesma fonte (título e escopo) e mesmo conteúdo: nada novo
+    // 2. mesma fonte (título, escopo e ideia) e mesmo conteúdo: nada novo
+    const ideiaId = e.ideiaId ?? null
     existente = await db.fonteDeConhecimento.findFirst({
       where: {
         titulo,
         projetoId: escopo.projetoId,
         clienteId: escopo.clienteId,
+        ideiaId,
         estado: { not: 'removida' },
       },
       select: {
@@ -188,6 +193,8 @@ export async function adicionarFonte(
     })
     const igual = existente?.revisoes.find((r) => r.hash === hash)
     if (existente && igual) return { fonteId: existente.id, revisaoId: igual.id, nova: false }
+    // na ideia, mesmo título com outro conteúdo é outra gravação (nunca revisão que apaga a anterior)
+    if (ideiaId !== null) existente = null
 
     // 3. o original final mora em conhecimento/<fonte>/<revisão>
     fonteId = existente?.id ?? randomUUID()
@@ -210,6 +217,8 @@ export async function adicionarFonte(
             clienteId: escopo.clienteId,
             projetoId: escopo.projetoId,
             demandaId: e.demandaId ?? null,
+            ideiaId: e.ideiaId ?? null,
+            duracaoSeg: e.duracaoSeg ?? null,
             dataDoDocumento: e.dataDoDocumento ?? null,
             classificacao: e.classificacao,
             consentimento,
@@ -255,7 +264,12 @@ export async function adicionarFonte(
         })
       }
       // K2: gravação é transcrita; texto vai direto à extração. PDF espera (ainda não é lido).
-      const tarefa = gravacao ? 'transcrever' : texto !== null ? 'extrair' : null
+      // Fonte de ideia nunca é extraída: viraria proposta de conhecimento fora da ideia.
+      const tarefa = gravacao
+        ? 'transcrever'
+        : texto !== null && e.ideiaId == null
+          ? 'extrair'
+          : null
       if (tarefa) await tx.tarefaDeConhecimento.create({ data: { revisaoId, tipo: tarefa } })
     })
   } catch (erro) {

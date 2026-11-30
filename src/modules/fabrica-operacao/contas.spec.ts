@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { lerContasDeclaradas, lerModeloEscolhido } from './contas'
+import {
+  lerContasDeclaradas,
+  lerModeloEscolhido,
+  opcoesDeModelo,
+  rotuloDoModeloEscolhido,
+  situacaoDoModeloEscolhido,
+} from './contas'
 import type { ContaLigada } from './roteamento'
 
 const CONTAS: ContaLigada[] = [
@@ -64,5 +70,85 @@ describe('lerModeloEscolhido', () => {
     expect(lerModeloEscolhido('conteiner:x', CONTAS)).toBeNull()
     expect(lerModeloEscolhido('opus', CONTAS)).toBeNull()
     expect(lerModeloEscolhido('', CONTAS)).toBeNull()
+  })
+})
+
+describe('opcoesDeModelo', () => {
+  test('grupos por executor, na ordem das contas, só com os modelos liberados e sem repetir', () => {
+    expect(opcoesDeModelo(CONTAS)).toEqual([
+      {
+        executor: 'claude',
+        rotulo: 'Claude',
+        opcoes: [
+          { valor: 'claude:opus', rotulo: 'Opus', nota: 'mais forte' },
+          { valor: 'claude:sonnet', rotulo: 'Sonnet', nota: 'o de sempre' },
+          { valor: 'claude:haiku', rotulo: 'Haiku', nota: 'leve' },
+        ],
+      },
+      {
+        executor: 'codex',
+        rotulo: 'Codex',
+        opcoes: [
+          { valor: 'codex:gpt-6.2-sol', rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
+          { valor: 'codex:gpt-6.2-astra', rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
+        ],
+      },
+    ])
+  })
+  test('sem contas, sem grupos', () => {
+    expect(opcoesDeModelo([])).toEqual([])
+  })
+})
+
+describe('rotuloDoModeloEscolhido', () => {
+  test('executor e modelo por extenso; modelo sem nome conhecido aparece como veio', () => {
+    expect(rotuloDoModeloEscolhido('codex:gpt-6.2-astra')).toBe('Codex · GPT-6.2 Astra')
+    expect(rotuloDoModeloEscolhido('agy:gemini-4-neon-high')).toBe('Antigravity · Gemini 4 Neon')
+    expect(rotuloDoModeloEscolhido('claude:opus')).toBe('Claude · Opus')
+    expect(rotuloDoModeloEscolhido('codex:gpt-9')).toBe('Codex · gpt-9')
+    expect(rotuloDoModeloEscolhido('lixo')).toBeNull()
+  })
+})
+
+describe('situacaoDoModeloEscolhido', () => {
+  const AGORA = new Date('2026-12-01T15:00:00Z')
+  const VOLTA = new Date('2026-12-01T19:00:00Z')
+  const TODAS = new Set(CONTAS.map((c) => c.chave))
+  const ver = (valor: string | null, sem = new Map<string, Date>(), declaradas = TODAS) =>
+    situacaoDoModeloEscolhido(valor, CONTAS, declaradas, sem, AGORA)
+
+  test('sem escolha → null', () => {
+    expect(ver(null)).toBeNull()
+  })
+
+  test('com cota → livre', () => {
+    expect(ver('codex:gpt-6.2-astra')).toEqual({
+      rotulo: 'Codex · GPT-6.2 Astra',
+      estado: 'livre',
+      voltaEm: null,
+    })
+  })
+
+  test('todas as contas do modelo sem cota → espera até a que volta primeiro', () => {
+    expect(ver('codex:gpt-6.2-astra', new Map([['fabrica-codex', VOLTA]]))).toMatchObject({
+      estado: 'sem_cota',
+      voltaEm: VOLTA,
+    })
+  })
+
+  test('uma das contas Claude com cota → livre', () => {
+    expect(ver('claude:opus', new Map([['fabrica', VOLTA]]))?.estado).toBe('livre')
+  })
+
+  test('nenhuma conta do executor ligada → desligado', () => {
+    expect(ver('agy:gemini-4-neon-high')?.estado).toBe('desligado')
+  })
+
+  test('executor ligado sem o modelo na lista → modelo_fora', () => {
+    expect(ver('codex:gpt-6-luna')?.estado).toBe('modelo_fora')
+  })
+
+  test('ligado, mas nenhum worker o declara → fora_do_ar', () => {
+    expect(ver('codex:gpt-6.2-astra', new Map(), new Set(['fabrica']))?.estado).toBe('fora_do_ar')
   })
 })
