@@ -16,7 +16,7 @@ export async function obterDiagrama(
   s: Sujeito,
   ideiaId: string,
   materialId: string,
-): Promise<string | null> {
+): Promise<{ titulo: string; html: string } | null> {
   exigirPermissao(s, 'desenvolvimento.ler')
   if (!UUID.test(ideiaId) || !UUID.test(materialId)) return null
   const material = await db.materialDaIdeia.findUnique({
@@ -24,12 +24,15 @@ export async function obterDiagrama(
     select: {
       ideiaId: true,
       html: true,
+      titulo: true,
       ideia: { select: { clienteId: true, projetoId: true } },
     },
   })
   if (!material || material.ideiaId !== ideiaId || material.html === null) return null
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
-  return podeVerIdeia(material.ideia, leitor) ? material.html : null
+  return podeVerIdeia(material.ideia, leitor)
+    ? { titulo: material.titulo, html: material.html }
+    : null
 }
 
 /** Contagens do Canvas da ideia para o cartão da conversa; null sem canvas. Quem chama já checou o acesso. */

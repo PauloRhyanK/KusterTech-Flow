@@ -17,7 +17,9 @@ vi.mock('@/lib/modulos', async (original) => {
   }
 })
 
-import { GET } from '@/app/(app)/estudio/[ideiaId]/materiais/[materialId]/route'
+import { renderToStaticMarkup } from 'react-dom/server'
+import DiagramaDaIdeia from '@/app/(app)/estudio/[ideiaId]/materiais/[materialId]/page'
+import { GET } from '@/app/(app)/estudio/[ideiaId]/materiais/[materialId]/html/route'
 import { obterConversa } from '@/modules/estudio/queries'
 
 const sessaoDe = (sujeito: Sujeito): SessaoAtual => ({
@@ -65,7 +67,7 @@ async function ideiaComDiagrama(html: string | null = '<svg>fluxo</svg>') {
 }
 
 const pedir = (ideiaId: string, materialId: string) =>
-  GET(new Request(`http://flow/estudio/${ideiaId}/materiais/${materialId}`), {
+  GET(new Request(`http://flow/estudio/${ideiaId}/materiais/${materialId}/html`), {
     params: Promise.resolve({ ideiaId, materialId }),
   })
 
@@ -80,6 +82,7 @@ describe('HTML do diagrama (E9)', () => {
     expect(csp).toContain("connect-src 'none'")
     expect(csp).toContain("form-action 'none'")
     expect(csp).not.toContain('allow-same-origin')
+    expect(csp).toContain("frame-ancestors 'self'")
     expect(r.headers.get('x-content-type-options')).toBe('nosniff')
     expect(r.headers.get('cache-control')).toBe('private, no-store')
   })
@@ -132,5 +135,30 @@ describe('HTML do diagrama (E9)', () => {
     expect(conversa?.painel.materiais).toEqual([
       expect.objectContaining({ titulo: 'Fluxo do agendamento', selo: 'Archify' }),
     ])
+  })
+
+  test('a página do Flow embute o diagrama num iframe só com allow-scripts', async () => {
+    const { ideiaId, materialId } = await ideiaComDiagrama()
+    const pagina = await DiagramaDaIdeia({ params: Promise.resolve({ ideiaId, materialId }) })
+    const html = renderToStaticMarkup(pagina)
+    expect(html).toContain('Fluxo do agendamento')
+    expect(html).toContain(`src="/estudio/${ideiaId}/materiais/${materialId}/html"`)
+    expect(html).toContain('sandbox="allow-scripts"')
+    expect(html).not.toContain('allow-top-navigation')
+    expect(html).not.toContain('allow-same-origin')
+    expect(html).not.toContain('<svg>fluxo</svg>')
+  })
+
+  test('a página dá 404 para quem não vê a ideia', async () => {
+    const { ideiaId, materialId } = await ideiaComDiagrama()
+    const outro = (
+      await db.cliente.create({ data: { nome: 'Loja Exemplo', nomeNormalizado: 'loja exemplo' } })
+    ).id
+    obterSessaoMock.mockResolvedValue(
+      sessaoDe({ usuarioId: admin.usuarioId, papeis: [{ papel: 'LEITOR', clienteId: outro }] }),
+    )
+    await expect(
+      DiagramaDaIdeia({ params: Promise.resolve({ ideiaId, materialId }) }),
+    ).rejects.toThrow()
   })
 })

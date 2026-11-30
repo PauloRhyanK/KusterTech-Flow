@@ -7,7 +7,7 @@
 export const CSP_DO_DIAGRAMA =
   "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; " +
   "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; " +
-  "form-action 'none'; base-uri 'none'"
+  "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 export function cabecalhosDoDiagrama(): Record<string, string> {
   return {

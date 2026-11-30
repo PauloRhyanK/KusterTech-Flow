@@ -9,8 +9,8 @@ const SEM_CACHE = { 'Cache-Control': 'private, no-store' }
 const resposta = (status: number, erro: string) =>
   NextResponse.json({ erro }, { status, headers: SEM_CACHE })
 
-// O diagrama da conversa (Archify) para abrir numa aba: origem opaca, sem rede (E9). Sessão, permissão e
-// podeVerIdeia aqui: rota de arquivo não passa pelo layout.
+// O HTML do diagrama da conversa (Archify) para o iframe da página do material: origem opaca, sem rede, só
+// embutido pelo Flow (E9). Sessão, permissão e podeVerIdeia aqui: rota de arquivo não passa pelo layout.
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ ideiaId: string; materialId: string }> },
@@ -20,7 +20,7 @@ export async function GET(
   if (!sessao) return resposta(401, 'Sessão necessária.')
   if (!autorizar(sessao.sujeito, 'desenvolvimento.ler')) return resposta(403, 'Sem permissão.')
   const { ideiaId, materialId } = await params
-  const html = await obterDiagrama(sessao.sujeito, ideiaId, materialId)
-  if (html === null) return resposta(404, 'Não encontrado.')
-  return new Response(html, { status: 200, headers: cabecalhosDoDiagrama() })
+  const diagrama = await obterDiagrama(sessao.sujeito, ideiaId, materialId)
+  if (diagrama === null) return resposta(404, 'Não encontrado.')
+  return new Response(diagrama.html, { status: 200, headers: cabecalhosDoDiagrama() })
 }

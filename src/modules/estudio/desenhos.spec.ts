@@ -12,6 +12,7 @@ describe('cabecalhosDoDiagrama (E9)', () => {
       "form-action 'none'",
       "base-uri 'none'",
       "default-src 'none'",
+      "frame-ancestors 'self'",
     ]) {
       expect(csp).toContain(d)
     }
