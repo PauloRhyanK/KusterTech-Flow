@@ -121,7 +121,7 @@ export type Finalidade = 'executar' | 'verificar' | 'revisar'
 
 /** Evidência de um gate no SHA exato. */
 export type ResultadoDeGate =
-  | { tipo: 'verificacao'; sha: string; codigo: number }
+  | { tipo: 'verificacao'; sha: string; codigo: number; saida?: string }
   | {
       tipo: 'revisao'
       sha: string
@@ -922,7 +922,10 @@ async function aplicarResultadoDeGate(
           sha: execucao.sha!,
           dados: (resultado.tipo === 'revisao'
             ? resultado.veredito
-            : { codigo: resultado.codigo }) as Prisma.InputJsonValue,
+            : {
+                codigo: resultado.codigo,
+                ...(resultado.saida ? { saida: resultado.saida } : {}),
+              }) as Prisma.InputJsonValue,
           execucaoId: execucao.id,
         },
       ],

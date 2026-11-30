@@ -212,7 +212,11 @@ class Worker:
                 self.config.claude, modelo, cancelar,
             )
         if finalidade == "verificar":
-            return gates_do_pr.verificar(tarefa, self.workspace, url, base, cabecalho, self.verificador)
+            return gates_do_pr.verificar(
+                tarefa, self.workspace, url, base, cabecalho, self.verificador,
+                # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
+                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+            )
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
