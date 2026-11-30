@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { configurarIdeia, criarIdeia } from '@/modules/estudio/service'
+import { arquivarIdeia, configurarIdeia, criarIdeia } from '@/modules/estudio/service'
 import type { PacoteDaConversa } from '@/modules/estudio/turno'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { obterDesempenho } from '@/modules/fabrica-operacao/queries-do-desempenho'
@@ -571,6 +571,43 @@ describe('resultado do turno', () => {
         }),
       ]),
     )
+  })
+})
+
+describe('ideia fechada e decisões do cliente', () => {
+  test('resultado de conversa para ideia arquivada não grava nada', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t = await pedir()
+    await arquivarIdeia(admin, ideiaId)
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t!.execucaoId },
+    })
+    expect(turno.encerradoEm).not.toBeNull()
+    expect(turno.resultado).toMatchObject({ tipo: 'obsoleto' })
+    expect(
+      await responder(t!, {
+        mensagem: 'Tarde demais.',
+        propostas: { decisoes: [{ texto: 'X.' }] },
+      }),
+    ).toBe('obsoleto')
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'parceiro' } })).toBe(0)
+    expect(await db.registroDaIdeia.count({ where: { ideiaId } })).toBe(0)
+  })
+
+  test('resultado tardio para ideia que saiu de explorando encerra o turno sem gravar', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t = await pedir()
+    await db.ideia.update({ where: { id: ideiaId }, data: { estado: 'consolidada' } })
+    expect(
+      await responder(t!, { mensagem: 'Oi.', propostas: { decisoes: [{ texto: 'X.' }] } }),
+    ).toBe('aplicado')
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'parceiro' } })).toBe(0)
+    expect(await db.registroDaIdeia.count({ where: { ideiaId } })).toBe(0)
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t!.execucaoId },
+    })
+    expect(turno).toMatchObject({ falhou: false, resultado: { tipo: 'obsoleto' } })
+    expect(turno.encerradoEm).not.toBeNull()
   })
 })
 

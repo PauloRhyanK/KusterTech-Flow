@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
   ehModoDaFerramenta,
@@ -128,7 +129,18 @@ export async function arquivarIdeia(s: Sujeito, ideiaId: string): Promise<void> 
     const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
     if (!ideia) throw new ErroDeDominio('Ideia não encontrada.')
     if (ideia.estado === 'arquivada') return
+    // a mesma trava de quem pega e aplica o turno: o turno aberto termina aqui e o resultado tardio do
+    // worker volta `obsoleto`, sem gravar nada na ideia arquivada
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await tx.ideia.update({ where: { id: ideiaId }, data: { estado: 'arquivada' } })
+    await tx.turnoDePlanejamento.updateMany({
+      where: { ideiaId, encerradoEm: null },
+      data: {
+        encerradoEm: new Date(),
+        reservaExpiraEm: null,
+        resultado: { tipo: 'obsoleto', motivo: 'a ideia foi arquivada' },
+      },
+    })
   })
 }
 

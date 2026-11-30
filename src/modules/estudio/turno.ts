@@ -494,6 +494,15 @@ export async function aplicarDaConversa(
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
+  // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
+  const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
+  if (ideia?.estado !== 'explorando') {
+    await tx.turnoDePlanejamento.update({
+      where: { id: turno.id },
+      data: { resultado: json({ tipo: 'obsoleto', motivo: 'a ideia saiu da conversa', modelo }) },
+    })
+    return true
+  }
   const lido = respostaDoParceiroSchema.safeParse(saida)
   if (!lido.success) return false
   const painel = await lerPainel(tx, ideiaId)
