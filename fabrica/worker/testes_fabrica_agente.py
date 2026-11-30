@@ -173,3 +173,19 @@ class PrincipalTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BaseDoUsuarioTest(unittest.TestCase):
+    """Cada usuário de agente tem a sua pasta-mãe: workers em paralelo não dividem a mesma pasta 0700."""
+
+    def test_o_agente_original_continua_na_pasta_de_sempre(self):
+        self.assertEqual(fa.base_do_usuario("fabrica"), "/srv/fabrica-agente")
+
+    def test_outro_agente_tem_pasta_propria(self):
+        self.assertEqual(fa.base_do_usuario("fabrica-reserva"), "/srv/fabrica-agente-fabrica-reserva")
+        self.assertEqual(fa.base_do_usuario("fabrica-3"), "/srv/fabrica-agente-fabrica-3")
+
+    def test_nome_estranho_e_recusado(self):
+        for nome in ("", "../root", "a/b", "Fabrica", "fabrica reserva"):
+            with self.assertRaises(fa.Recusado):
+                fa.base_do_usuario(nome)

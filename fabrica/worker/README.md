@@ -64,6 +64,31 @@ systemctl --user daemon-reload
 # ligar só depois dos exercícios: systemctl --user enable --now fabrica-worker
 ```
 
+### Mais de um worker
+
+Cada worker extra roda uma tarefa por vez, em paralelo com os outros. Ele precisa de um **usuário de agente
+próprio** (o auxiliar mata todos os processos do usuário antes e depois de cada execução, então dois workers
+no mesmo usuário derrubariam um ao outro), com o próprio login do Claude, além de token do Flow e pasta próprios.
+A pasta-mãe do agente é `/srv/fabrica-agente` para o `fabrica` e `/srv/fabrica-agente-<usuário>` para os outros.
+
+```bash
+N=2; AGENTE=fabrica-reserva          # usuário de agente com login do Claude (sudo -u $AGENTE -i claude, /login)
+sudo install -d -o $AGENTE -g $AGENTE -m 700 /srv/fabrica-agente-$AGENTE
+echo "devops ALL=($AGENTE) NOPASSWD: /usr/local/sbin/fabrica-agente" | sudo tee /etc/sudoers.d/fabrica-worker-$N >/dev/null
+sudo chmod 440 /etc/sudoers.d/fabrica-worker-$N && sudo visudo -c
+echo $AGENTE | sudo tee -a /etc/cron.deny /etc/at.deny >/dev/null
+cd ~/flow && docker compose -f docker-compose.yml -f docker-compose.oficina.yml run --rm --no-deps -T \
+  web node scripts/fabrica-operacao.mjs worker-criar oficina-$N --email <admin> > ~/.fabrica-worker-token-$N
+chmod 600 ~/.fabrica-worker-token-$N
+# worker-N.env: como o worker.env, com FABRICA_WORKER_TOKEN_ARQUIVO=~/.fabrica-worker-token-$N,
+# FABRICA_RAIZ=/home/devops/fabrica-2/w$N e FABRICA_USUARIO_DO_AGENTE=$AGENTE (sem as linhas de QA e transcrição,
+# que ficam só no worker principal)
+install -D -m 644 ~/fabrica-2/kit/fabrica/servico/fabrica-worker@.service ~/.config/systemd/user/fabrica-worker@.service
+systemctl --user daemon-reload && systemctl --user enable --now fabrica-worker@$N
+```
+
+A máquina tem 4 núcleos e 7 GB: cada execução roda o agente e, nos gates, um contêiner de verificação.
+
 Para desfazer: `systemctl --user disable --now fabrica-worker`, revogar o token (`worker-revogar oficina-1`), apagar
 `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~/fabrica-2`, e tirar
 `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
