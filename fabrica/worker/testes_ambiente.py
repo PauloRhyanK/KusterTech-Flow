@@ -205,11 +205,33 @@ class AmbienteTest(unittest.TestCase):
         self.assertEqual(r, {"tipo": "cancelada"})
         self.assert_derrubou_tudo(docker)
 
+    def test_docker_que_trava_vira_falha_tecnica_legivel_e_derruba(self):
+        class Lento(DockerFalso):
+            def __call__(s, argv, **kw):
+                if argv[1] == "run" and "/sonda" in " ".join(argv):
+                    s.chamadas.append(list(argv))
+                    raise subprocess.TimeoutExpired(argv, 60)
+                return super().__call__(argv, **kw)
+
+        docker = Lento()
+        r = self._testar(docker)
+        self.assertEqual(r["tipo"], "falha_tecnica")
+        self.assertNotIn("FABRICA_QA_SENHA", r["motivo"])
+        self.assert_derrubou_tudo(docker)
+        self.assertTrue(any(c[-1].endswith("-sonda") for c in docker.de("rm", "-f", "-v")))
+
+    def test_restos_de_ambiente_interrompido_saem_na_partida(self):
+        docker = DockerFalso()
+        ambiente.limpar_restos(executar=docker)
+        listagens = [c for c in docker.chamadas if "name=fabrica-qa-" in " ".join(c)]
+        self.assertEqual(len(listagens), 2)  # contêineres e redes
+
     def test_navegador_recebe_o_tempo_que_sobra(self):
         self._testar(DockerFalso())
         self.assertLessEqual(self.navegacoes[0]["prazo_s"], ambiente.PRAZO_S)
         self.assertTrue(self.navegacoes[0]["nome"].endswith("-navegador"))
         self.assertIn("fabrica.verif=1", self.navegacoes[0]["rotulos"])
+        self.assertEqual(self.navegacoes[0]["memoria"], "2g")
 
 
 if __name__ == "__main__":

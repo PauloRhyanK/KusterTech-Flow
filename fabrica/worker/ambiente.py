@@ -99,6 +99,7 @@ class _Ambiente:
         self.rede = self.prefixo
         self.app = self.prefixo + "-" + verificacao.NOME_DO_APP
         self.navegador = self.prefixo + "-navegador"
+        self.sonda = self.prefixo + "-sonda"
         self.servicos = [self.prefixo + "-" + s["nome"] for s in qa["servicos"]]
         self.rotulos = ["--label", verificacao.ROTULO, "--label", verificacao.PREFIXO_ROTULO_ID + self.ident]
         self.rede_criada = False
@@ -170,7 +171,7 @@ class _Ambiente:
             if not self.vivo(conteiner):
                 raise _Parada(_falha(f"{quem} parou antes de responder: {self.ultima_linha(conteiner)}"))
             sonda = self.docker(
-                ["run", "--rm"] + self.rotulos + rede
+                ["run", "--rm", "--name", self.sonda] + self.rotulos + rede
                 + ["--user", verificacao._usuario(), "--cap-drop", "ALL", "--memory", "256m"]
                 + [self.imagem_da_sonda, "node", "-e", SONDA, host, str(porta)],
                 60,
@@ -195,7 +196,7 @@ class _Ambiente:
 
     def derrubar(self):
         """Nunca lança: cada passo segue mesmo se o anterior falhar."""
-        for nome in [self.navegador, self.app] + list(reversed(self.servicos)):
+        for nome in [self.navegador, self.sonda, self.app] + list(reversed(self.servicos)):
             try:
                 self.docker(["rm", "-f", "-v", nome], verificacao.TIMEOUT_LIMPEZA_S)
             except Exception as erro:  # noqa: BLE001
@@ -205,6 +206,27 @@ class _Ambiente:
                 self.docker(["network", "rm", self.rede], verificacao.TIMEOUT_LIMPEZA_S)
             except Exception as erro:  # noqa: BLE001
                 print(f"ambiente: erro ao remover a rede: {type(erro).__name__}", file=sys.stderr)
+
+
+def limpar_restos(executar=subprocess.run) -> None:
+    """Na partida do worker: um ambiente interrompido (worker parado no meio do teste) não fica no ar.
+
+    Só um worker por máquina e um teste por vez: na partida, todo `fabrica-qa-*` é resto. Nunca lança.
+    """
+    for listar, remover in (
+        (["ps", "-aq"], ["rm", "-f", "-v"]),
+        (["network", "ls", "-q"], ["network", "rm"]),
+    ):
+        try:
+            r = executar(
+                ["docker"] + listar + ["--filter", "label=" + verificacao.ROTULO, "--filter", "name=fabrica-qa-"],
+                capture_output=True, text=True, errors="replace", timeout=TIMEOUT_DOCKER_S,
+            )
+            ids = (r.stdout or "").split() if r.returncode == 0 else []
+            if ids:
+                executar(["docker"] + remover + ids, capture_output=True, text=True, timeout=TIMEOUT_DOCKER_S)
+        except Exception as erro:  # noqa: BLE001
+            print(f"ambiente: restos não removidos: {type(erro).__name__}", file=sys.stderr)
 
 
 def testar(
@@ -243,10 +265,14 @@ def testar(
             tarefa, config, flow,
             base=f"http://localhost:{qa['porta']}", rede="container:" + amb.app,
             email=usuario.get("email"), senha=usuario.get("senha"), login=qa["login"],
-            prazo_s=max(int(amb.restante()), 1), nome=amb.navegador, rotulos=amb.rotulos,
+            prazo_s=max(int(amb.restante()), 1), nome=amb.navegador, rotulos=amb.rotulos, memoria="2g",
         )
     except _Parada as parada:
         return parada.resultado
+    except subprocess.TimeoutExpired as erro:
+        # o motivo diz só o subcomando: o argv leva o roteiro e as variáveis do ambiente
+        sub = erro.cmd[1] if isinstance(erro.cmd, list) and len(erro.cmd) > 1 else "docker"
+        return _falha(f"o docker não respondeu a tempo ({sub}) no ambiente temporário")
     finally:
         if amb is not None:
             amb.derrubar()

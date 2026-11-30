@@ -267,7 +267,7 @@ def validar_qa(qa) -> dict:
     login = {**LOGIN_PADRAO, **login}
     for campo, valor in login.items():
         _texto_curto(valor, "login." + campo)
-    if not login["rota"].startswith("/") or login["rota"].startswith("//"):
+    if not login["rota"].startswith("/") or login["rota"].startswith("//") or login["rota"] == "/":
         raise ConfigDeQaInvalida("login.rota")
 
     return {

@@ -85,6 +85,7 @@ class QaTest(unittest.TestCase):
         c = " ".join(self.comando)
         self.assertIn("--user", c)
         self.assertNotIn("--ipc", c)
+        self.assertNotIn("--memory", c)  # o site no ar fica como era
         self.assertIn("node_modules:/qa/node_modules:ro", c)
         self.assertIn("qa_navegador.mjs:ro", c)
 

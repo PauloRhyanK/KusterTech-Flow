@@ -58,6 +58,7 @@ class TestesValidarQa(unittest.TestCase):
         login = {"rota": "/login", "campoEmail": "Email", "campoSenha": "Password", "botao": "Sign in"}
         self.assertEqual(verificacao.validar_qa(completa(login=login))["login"], login)
         self.invalida(completa(login={"rota": "login"}), "login.rota")
+        self.invalida(completa(login={"rota": "/"}), "login.rota")
         self.invalida(completa(login={"rota": "/x", "outro": "y"}), "login")
 
     def test_obrigatorios(self):

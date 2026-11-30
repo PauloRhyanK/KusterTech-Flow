@@ -411,6 +411,7 @@ def main() -> int:
 
     w.workspace.limpar_tudo()
     # o que um teste em ambiente temporário deixou numa queda (contêineres, rede, pasta com mais de 2 h)
+    ambiente.limpar_restos()
     ambiente.verificacao.limpar_residuos()
     busca = buscador_.Buscador(
         w.flow, config.modelo("buscador"), config.busca_max_usd, binario=config.claude,

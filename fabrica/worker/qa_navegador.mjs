@@ -20,6 +20,9 @@ const LOGIN = {
   ...(entrada.login ?? {}),
 }
 
+// a tela de login é a própria rota ou o que fica abaixo dela (nunca uma rota vizinha, como /entrar-x)
+const naTelaDeLogin = (u) => u.pathname === LOGIN.rota || u.pathname.startsWith(`${LOGIN.rota}/`)
+
 const resultado = { login: true, rotas: [] }
 let navegador
 try {
@@ -33,7 +36,7 @@ try {
       await pagina.getByLabel(LOGIN.campoSenha).fill(entrada.senha)
       await pagina.getByRole('button', { name: LOGIN.botao }).click()
       try {
-        await pagina.waitForURL((u) => !u.pathname.startsWith(LOGIN.rota), { timeout: 20_000 })
+        await pagina.waitForURL((u) => !naTelaDeLogin(u), { timeout: 20_000 })
       } catch {
         resultado.login = false
         await contexto.close()
@@ -62,7 +65,7 @@ try {
         erros.push(`não carregou: ${String(e.message).slice(0, 200)}`)
       }
       if (status >= 400) erros.push(`HTTP ${status}`)
-      if (entrada.email && new URL(p.url()).pathname.startsWith(LOGIN.rota)) {
+      if (entrada.email && naTelaDeLogin(new URL(p.url()))) {
         configuracao.push('a tela pediu login de novo')
       }
       const texto = await p

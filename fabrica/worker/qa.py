@@ -84,6 +84,7 @@ def navegar(
     prazo_s: int = PRAZO_S,
     nome: str | None = None,
     rotulos: list | tuple = (),
+    memoria: str | None = None,
     rodar=subprocess.run,
 ) -> dict:
     """Abre as rotas do plano em `base` (computador e celular) e manda as capturas; sem `email`, não faz login.
@@ -104,7 +105,8 @@ def navegar(
         ["docker", "run", "--rm", "-i"]
         + (["--name", nome] if nome else [])
         + list(rotulos)
-        + ["--network", rede, "--shm-size", "1g", "--memory", "2g"]
+        + ["--network", rede, "--shm-size", "1g"]
+        + (["--memory", memoria] if memoria else [])
         + ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
         + ["-v", f"{qa_dir / 'node_modules'}:/qa/node_modules:ro"]
         + ["-v", f"{SCRIPT}:/qa/qa_navegador.mjs:ro"]
