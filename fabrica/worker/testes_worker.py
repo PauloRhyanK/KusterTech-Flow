@@ -127,6 +127,27 @@ class WorkerTest(unittest.TestCase):
     def worker(self, flow_falso, gh=None):
         return worker.Worker(flow_falso, self.caixa, gh or GitHubFalso(), workspace.Workspace(self.config.raiz), self.config)
 
+    def test_teste_em_ambiente_temporario_vai_ao_ambiente_com_a_copia_do_branch_padrao(self):
+        import ambiente
+
+        chamadas = []
+        original = ambiente.testar
+
+        def falso(t, config, fl, ws, url, base, cabecalho, cancelar=None):
+            chamadas.append((t["sha"], url, base, cancelar is not None))
+            return {"tipo": "turno", "modelo": "playwright", "saida": {"resultado": "passou", "resumo": "ok", "capturas": []}}
+
+        ambiente.testar = falso
+        try:
+            t = tarefa(finalidade="testar", sha="b" * 40, tipoDaEtapa="leitura",
+                       qa={"rotas": [{"rota": "/", "conferir": "abre"}], "ambiente": True})
+            f = FlowFalso([t])
+            self.worker(f).ciclo()
+        finally:
+            ambiente.testar = original
+        self.assertEqual(chamadas, [("b" * 40, str(self.remoto), "main", True)])
+        self.assertEqual(f.enviados[0][1]["resultado"]["saida"]["resultado"], "passou")
+
     def test_implementacao_com_mudanca_entrega_branch_e_pr(self):
         f, gh = FlowFalso([tarefa()]), GitHubFalso()
         self.assertEqual(self.worker(f, gh).ciclo(), "executou")

@@ -779,6 +779,11 @@ def _validar_config(config) -> dict:
         verificacao._validar_conteiner(config.get("verificacao"))
     except verificacao._ConfigInvalida as erro:
         raise ConfigInvalida("verificacao.%s" % erro) from None
+    if "qa" in config:
+        try:
+            verificacao.validar_qa(config["qa"])
+        except verificacao.ConfigDeQaInvalida as erro:
+            raise ConfigInvalida("qa.%s" % erro) from None
     try:
         config["contratosExternos"] = contratos_externos.validar(config.get("contratosExternos"))
     except ValueError as erro:

@@ -22,6 +22,7 @@ import caixa as caixa_  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
+import ambiente  # noqa: E402
 import planejamento  # noqa: E402
 import qa  # noqa: E402
 import toolkit as toolkit_  # noqa: E402
@@ -189,12 +190,15 @@ class Worker:
             return {"tipo": "falha_tecnica", "motivo": "reconciliação: nada entregue pela execução anterior"}
 
         finalidade = tarefa.get("finalidade", "executar")
-        if finalidade == "testar":
+        if finalidade == "testar" and not (tarefa.get("qa") or {}).get("ambiente"):
             # teste no navegador: o worker abre o site no ar; não mexe no repositório nem roda o agente
             return qa.testar(tarefa, self.config, self.flow)
         base = self.github.branch_padrao(repo)
         url = self.config.url_do_repo.format(repo=repo)
         cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
+        if finalidade == "testar":
+            # ambiente temporário: o app do commit mergeado sobe com dados falsos; o agente não roda
+            return ambiente.testar(tarefa, self.config, self.flow, self.workspace, url, base, cabecalho, cancelar=cancelar)
         papel_padrao = (
             planejamento.PAPEL.get(finalidade) or ("revisor" if finalidade == "revisar" else tarefa["papel"])
         )
@@ -406,6 +410,8 @@ def main() -> int:
             w._cancelar_atual.set()  # cancela a execução atual; o resultado `cancelada` vai à caixa
 
     w.workspace.limpar_tudo()
+    # o que um teste em ambiente temporário deixou numa queda (contêineres, rede, pasta com mais de 2 h)
+    ambiente.verificacao.limpar_residuos()
     busca = buscador_.Buscador(
         w.flow, config.modelo("buscador"), config.busca_max_usd, binario=config.claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,

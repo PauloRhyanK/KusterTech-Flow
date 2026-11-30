@@ -874,6 +874,13 @@ class TestesJornada(Base):
             with self.assertRaises(despachante.ConfigInvalida, msg=campo):
                 despachante._validar_config(dict(CONFIG, **{campo: valor}))
 
+    def test_config_qa_invalida_e_recusada_e_valida_passa(self):
+        with self.assertRaises(despachante.ConfigInvalida) as erro:
+            despachante._validar_config(dict(CONFIG, qa={"imagem": "node:22", "porta": 3000}))
+        self.assertEqual(str(erro.exception), "qa.subir")
+        qa = {"imagem": "node:22", "subir": "npm start", "porta": 3000}
+        self.assertEqual(despachante._validar_config(dict(CONFIG, qa=qa))["qa"], qa)
+
     def test_github_sem_protecao_na_config_mergeia_sozinho(self):
         config = dict(CONFIG, protegidos=[".env*"])
         self.publicar(plano(raia("a")))

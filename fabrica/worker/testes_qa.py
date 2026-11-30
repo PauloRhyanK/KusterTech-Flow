@@ -53,11 +53,32 @@ class QaTest(unittest.TestCase):
 
     def test_disponivel_so_com_tudo_configurado_e_a_versao_certa(self):
         self.assertTrue(qa.disponivel(self.config))
-        self.assertEqual(qa.capacidade(self.config), "teste=dono/flow")
         (self.dir / "node_modules" / "playwright" / "package.json").write_text('{"version": "1.50.0"}')
         self.assertFalse(qa.disponivel(self.config))
         self.config.qa_sites = None
+        self.assertFalse(qa.disponivel(self.config))
+
+    def test_ambiente_temporario_so_precisa_do_playwright(self):
+        self.assertEqual(qa.capacidade(self.config), "teste=dono/flow,teste-temporario")
+        self.config.qa_sites = None
+        self.config.qa_credenciais = None
+        self.assertEqual(qa.capacidade(self.config), "teste-temporario")
+        (self.dir / "node_modules" / "playwright" / "package.json").write_text('{"version": "1.50.0"}')
         self.assertIsNone(qa.capacidade(self.config))
+
+    def test_navegar_sem_usuario_e_com_login_do_projeto(self):
+        login = {"rota": "/login", "campoEmail": "Email", "campoSenha": "Password", "botao": "Sign in"}
+        qa.navegar(
+            self.tarefa, self.config, FlowFalso(), base="http://localhost:3000", rede="container:app",
+            email=None, senha=None, login=login, nome="fabrica-qa-x-navegador", rotulos=["--label", "fabrica.verif=1"],
+            rodar=self.rodar_com(None),
+        )
+        self.assertEqual(self.entrada["login"], login)
+        self.assertIsNone(self.entrada["email"])
+        c = self.comando
+        self.assertEqual(c[c.index("--network") + 1], "container:app")
+        self.assertEqual(c[c.index("--name") + 1], "fabrica-qa-x-navegador")
+        self.assertIn("fabrica.verif=1", c)
 
     def test_sem_root_e_so_a_saida_gravavel(self):
         qa.testar(self.tarefa, self.config, FlowFalso(), rodar=self.rodar_com(None))
