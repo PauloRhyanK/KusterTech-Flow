@@ -206,6 +206,19 @@ describe('Resolver uma ressalva', () => {
     expect(screen.getByLabelText('Repositório')).toBeInTheDocument()
   })
 
+  test('formulário mostra a ajuda do Estúdio só com o módulo ativo', async () => {
+    const AJUDA = 'Abre no Estúdio para conversar antes de virar demanda.'
+    const { unmount } = render(<FormularioNovaDemanda projetos={PROJETOS} estudioAtivo />)
+    expect(screen.queryByText(AJUDA)).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: 'Planejar comigo' }))
+    expect(screen.getByText(AJUDA)).toBeInTheDocument()
+    unmount()
+
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Planejar comigo' }))
+    expect(screen.queryByText(AJUDA)).toBeNull()
+  })
+
   describe('quem faz o trabalho (P3e)', () => {
     const MODELOS = [
       {

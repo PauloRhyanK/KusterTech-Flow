@@ -100,6 +100,65 @@ export interface PacoteDoTurno {
   fontes: TrechoParaOPlanejador[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
+  /**
+   * Demanda consolidada no Estúdio (E6): as decisões que o dono aprovou na conversa, as pendências que
+   * ficaram abertas (nenhuma bloqueia) e os materiais da ideia. `null` para as demais demandas.
+   */
+  estudio: EstudioNoPacote | null
+}
+
+export interface EstudioNoPacote {
+  decisoes: string[]
+  pendencias: string[]
+  materiais: { titulo: string; tipo: string; resumo: string | null }[]
+  /** Quantos itens de cada lista ficaram fora do pacote (só vão os mais recentes). */
+  omitidos: { decisoes: number; pendencias: number; materiais: number }
+}
+
+/** Tetos do que a ideia leva ao planejador; os mais recentes primeiro. */
+export const LIMITES_DO_ESTUDIO_NO_PACOTE = { decisoes: 50, pendencias: 30, materiais: 30 } as const
+
+/** O que a ideia ligada à demanda leva ao planejador. */
+async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<EstudioNoPacote | null> {
+  if (ideiaId === null) return null
+  const L = LIMITES_DO_ESTUDIO_NO_PACOTE
+  const recentes = { criadoEm: 'desc' as const }
+  const decisao = { ideiaId, tipo: 'decisao', estado: 'aprovada' }
+  const pendencia = { ideiaId, tipo: 'pendencia', estado: 'aberta' }
+  // em sequência: dentro da transação as consultas usam uma conexão só
+  const decisoes = await tx.registroDaIdeia.findMany({
+    where: decisao,
+    orderBy: recentes,
+    take: L.decisoes,
+    select: { texto: true },
+  })
+  const pendencias = await tx.registroDaIdeia.findMany({
+    where: pendencia,
+    orderBy: recentes,
+    take: L.pendencias,
+    select: { texto: true },
+  })
+  const materiais = await tx.materialDaIdeia.findMany({
+    where: { ideiaId },
+    orderBy: recentes,
+    take: L.materiais,
+    select: { titulo: true, tipo: true, origem: true },
+  })
+  const fora = async (total: Promise<number>, levados: number) =>
+    Math.max(0, (await total) - levados)
+  return {
+    decisoes: decisoes.map((r) => r.texto),
+    pendencias: pendencias.map((r) => r.texto),
+    materiais: materiais.map((m) => {
+      const resumo = (m.origem as { resumo?: unknown } | null)?.resumo
+      return { titulo: m.titulo, tipo: m.tipo, resumo: typeof resumo === 'string' ? resumo : null }
+    }),
+    omitidos: {
+      decisoes: await fora(tx.registroDaIdeia.count({ where: decisao }), decisoes.length),
+      pendencias: await fora(tx.registroDaIdeia.count({ where: pendencia }), pendencias.length),
+      materiais: await fora(tx.materialDaIdeia.count({ where: { ideiaId } }), materiais.length),
+    },
+  }
 }
 
 export type ResultadoDoTurno =
@@ -238,6 +297,7 @@ async function pacote(
       tipo: true,
       nivel: true,
       temTela: true,
+      ideiaId: true,
       repositorioId: true,
       repositorio: { select: { nomeCompleto: true } },
       projeto: { select: { repositorios: { select: { id: true, nomeCompleto: true } } } },
@@ -312,6 +372,7 @@ async function pacote(
       conhecimento,
       fontes: await trechosParaDemanda(tx, demandaId, termos),
       andamento: await andamentoDaDemanda(tx, demandaId),
+      estudio: await estudioDaDemanda(tx, d.ideiaId),
     },
   }
 }

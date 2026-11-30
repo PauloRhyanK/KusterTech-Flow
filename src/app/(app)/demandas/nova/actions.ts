@@ -7,10 +7,12 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { moduloAtivo } from '@/lib/modulos'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { ArmazenamentoNaoConfigurado } from '@/modules/demandas/arquivos'
 import { NIVEIS } from '@/modules/demandas/contrato'
 import { criarDemanda } from '@/modules/demandas/service'
+import { criarIdeiaDaDemanda } from '@/modules/estudio/service'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDaNovaDemanda {
@@ -72,6 +74,34 @@ export async function criarDemandaAction(
   // Campo de arquivo vazio chega como um arquivo sem nome e sem bytes.
   const anexos = form.getAll('anexos').filter((a): a is File => a instanceof File && a.size > 0)
   if (anexos.length > MAXIMO_DE_ANEXOS) return { erro: 'Envie até 3 anexos.' }
+
+  // "Planejar comigo" com o Estúdio ligado: a conversa acontece lá e a demanda nasce ao consolidar.
+  // As entradas automáticas (tickets, relatos, API do kit) continuam na tela antiga.
+  if (
+    parse.data.nivel === 'planejar_comigo' &&
+    parse.data.resolver === null &&
+    moduloAtivo('estudio')
+  ) {
+    let ideiaId: string
+    try {
+      ;({ ideiaId } = await criarIdeiaDaDemanda(sessao.sujeito, {
+        projetoId: parse.data.projetoId,
+        titulo: parse.data.titulo,
+        descricao: parse.data.descricao,
+        anexos,
+        temTela: parse.data.temTela === 'sim',
+        planejamentoPesado: parse.data.planejamentoPesado === 'sim',
+        modeloEscolhido: parse.data.modeloEscolhido,
+      }))
+    } catch (erro) {
+      if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }
+      if (erro instanceof ErroDeDominio) return { erro: erro.message }
+      log.error({ erro: resumirErroParaLog(erro) }, 'Erro inesperado ao abrir a ideia no Estúdio.')
+      return { erro: MENSAGEM_GENERICA }
+    }
+    revalidatePath('/estudio')
+    redirect(`/estudio/nova?ideia=${ideiaId}`)
+  }
 
   let id: string
   try {

@@ -51,6 +51,7 @@ export default async function PaginaNovaDemanda({
         <FormularioNovaDemanda
           projetos={projetos}
           inicial={inicial ?? undefined}
+          estudioAtivo={moduloAtivo('estudio')}
           modelos={modelos}
         />
       )}

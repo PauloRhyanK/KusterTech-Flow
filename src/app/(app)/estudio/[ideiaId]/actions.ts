@@ -8,8 +8,9 @@ import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
-import { MAX_TEXTO_DA_MENSAGEM } from '@/modules/estudio/service'
+import { MAX_TEXTO_DA_MENSAGEM, MAX_TITULO } from '@/modules/estudio/service'
 import {
+  consolidarIdeia,
   decidirRegistro,
   liberarWeb,
   resolverPendencia,
@@ -133,4 +134,48 @@ export async function liberarWebAction(
   }
   revalidatePath(`/estudio/${lido.data}`)
   return {}
+}
+
+const consolidarSchema = z.object({
+  ideiaId: id,
+  titulo: z
+    .string()
+    .trim()
+    .min(1, { error: 'Dê um título à demanda.' })
+    .max(MAX_TITULO, { error: 'O título pode ter até 120 caracteres.' }),
+  projetoId: z.uuid({ error: 'Escolha o projeto.' }).nullable(),
+  repositorioId: z.uuid({ error: 'Escolha o repositório.' }).nullable(),
+  temTela: z.enum(['sim', 'nao'], { error: 'Diga se a demanda tem tela.' }),
+})
+
+const opcional = (v: FormDataEntryValue | null) => (typeof v === 'string' && v !== '' ? v : null)
+
+/** "Criar a demanda" da folha de consolidar: a ideia vira demanda e o dono vai para a página dela. */
+export async function consolidarAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = consolidarSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    titulo: form.get('titulo') ?? '',
+    projetoId: opcional(form.get('projetoId')),
+    repositorioId: opcional(form.get('repositorioId')),
+    temTela: form.get('temTela'),
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
+  const { ideiaId, temTela, ...e } = lido.data
+  let demandaId: string
+  try {
+    ;({ demandaId } = await consolidarIdeia(sessao.sujeito, ideiaId, {
+      ...e,
+      temTela: temTela === 'sim',
+    }))
+  } catch (erro) {
+    return traduzirErro(erro, 'consolidar a ideia')
+  }
+  revalidatePath(`/estudio/${ideiaId}`)
+  revalidatePath('/estudio')
+  revalidatePath('/demandas')
+  redirect(`/demandas/${demandaId}`)
 }

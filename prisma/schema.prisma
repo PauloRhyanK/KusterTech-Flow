@@ -1994,6 +1994,12 @@ model Ideia {
   /// cada_tela, conjunto.
   aprovacaoVisual         String                @default("cada_tela")
   nivelDeExecucao         NivelDeAcompanhamento @default(APROVAR_DESENHO)
+  /// "Tem tela?" dito no formulário de demanda (Planejar comigo); pré-preenche a folha de consolidar.
+  temTela                 Boolean?
+  /// "Planejamento pesado" pedido no formulário de demanda; vai para a demanda consolidada.
+  planejamentoPesado      Boolean               @default(false)
+  /// "Quem faz o trabalho" (P3e) escolhido no formulário; vai para a demanda consolidada. Vazio: a Fábrica escolhe.
+  modeloEscolhido         String?
   /// EscopoDaIdeia: { conversa, clientes[], projetos[], padroes }.
   escopo                  Json
   /// Modo de cada ferramenta do parceiro: auto, manual ou nao.

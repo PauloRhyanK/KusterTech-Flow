@@ -22,6 +22,8 @@ export interface FormularioNovaDemandaProps {
   projetos: FormularioDeDemanda['projetos']
   /** Vindo do "Resolver": texto pronto e o projeto onde está o que falta. */
   inicial?: { titulo: string; descricao: string; projetoId: string; demandaId: string }
+  /** Com o Estúdio ligado, "Planejar comigo" abre a conversa no Estúdio. */
+  estudioAtivo?: boolean
   /** "Quem faz o trabalho" (P3e): só os modelos das contas ligadas; vazio, o campo não aparece. */
   modelos?: GrupoDeModelos[]
 }
@@ -135,12 +137,14 @@ function Pilulas({
   opcoes,
   valor,
   aoMudar,
+  ajuda,
 }: {
   legenda: string
   nome: string
   opcoes: readonly { valor: string; rotulo: string }[]
   valor: string
   aoMudar: (v: string) => void
+  ajuda?: string | null
 }) {
   return (
     <fieldset className="space-y-2">
@@ -160,6 +164,7 @@ function Pilulas({
           </label>
         ))}
       </div>
+      {ajuda ? <p className="text-xs text-text-secondary">{ajuda}</p> : null}
     </fieldset>
   )
 }
@@ -167,6 +172,7 @@ function Pilulas({
 export function FormularioNovaDemanda({
   projetos,
   inicial,
+  estudioAtivo = false,
   modelos = [],
 }: FormularioNovaDemandaProps) {
   const [estado, criar, criando] = useActionState(criarDemandaAction, {})
@@ -328,6 +334,11 @@ export function FormularioNovaDemanda({
         opcoes={NIVEIS.map((n) => ({ valor: n, rotulo: ROTULO_DO_NIVEL[n] }))}
         valor={nivel}
         aoMudar={setNivelEscolhido}
+        ajuda={
+          estudioAtivo && !inicial && nivel === 'planejar_comigo'
+            ? 'Abre no Estúdio para conversar antes de virar demanda.'
+            : null
+        }
       />
 
       <Pilulas
