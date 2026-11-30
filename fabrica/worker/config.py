@@ -12,6 +12,7 @@ MODELOS_PADRAO = {
     "critico": "sonnet",
     "buscador": "haiku",
     "extrator": "sonnet",
+    "parceiro": "opus",
     "_": "sonnet",
 }
 
@@ -25,6 +26,8 @@ class Config:
     claude: str = "claude"
     modelos: dict = dataclasses.field(default_factory=lambda: dict(MODELOS_PADRAO))
     prazo_s: int = 3600
+    # o dono espera a resposta na conversa do Estúdio: prazo curto
+    prazo_da_conversa_s: int = 600
     busca_max_usd: float = 0.5  # teto por chamada da busca com IA
     intervalo_s: float = 30
     intervalo_do_sinal_s: float = 30
@@ -64,6 +67,7 @@ def do_ambiente(env=os.environ) -> Config:
         claude=env.get("FABRICA_CLAUDE", "claude"),
         modelos=modelos,
         prazo_s=int(env.get("FABRICA_PRAZO_S", "3600")),
+        prazo_da_conversa_s=int(env.get("FABRICA_PRAZO_DA_CONVERSA_S", "600")),
         busca_max_usd=float(env.get("FABRICA_BUSCA_MAX_USD", "0.5")),
         usuario_do_agente=env.get("FABRICA_USUARIO_DO_AGENTE") or None,
         pasta_do_agente=pathlib.Path(env["FABRICA_PASTA_DO_AGENTE"]) if env.get("FABRICA_PASTA_DO_AGENTE") else None,

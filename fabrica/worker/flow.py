@@ -21,7 +21,7 @@ class ResultadoRecusado(Exception):
 
 TRANSITORIOS = (401, 408, 429)
 # o worker sabe rodar turnos do planejador e do crítico; worker antigo não declara e não os recebe
-CAPACIDADES = "planejamento"
+CAPACIDADES = "planejamento,estudio"
 
 
 def _transporte_urllib(metodo, url, headers, corpo):

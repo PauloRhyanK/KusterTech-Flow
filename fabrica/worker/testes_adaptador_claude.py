@@ -35,6 +35,13 @@ class MontarComandoTest(unittest.TestCase):
         self.assertEqual(escrita[escrita.index("--permission-mode") + 1], "acceptEdits")
         self.assertIn("Bash", escrita[escrita.index("--allowedTools") + 1 :])
 
+    def test_bloquear_acrescenta_web_search_e_web_fetch_ao_disallowed(self):
+        c = ad.montar_comando("claude", "x", "opus", "leitura", bloquear=ad.FERRAMENTAS_DA_WEB)
+        negadas = c[c.index("--disallowedTools") + 1 :]
+        for f in ("Edit", "WebSearch", "WebFetch"):
+            self.assertIn(f, negadas)
+        self.assertNotIn("WebSearch", ad.montar_comando("claude", "x", "opus", "leitura"))
+
     def test_resume_so_com_sessao(self):
         self.assertNotIn("--resume", ad.montar_comando("claude", "x", "m", "escrita"))
         c = ad.montar_comando("claude", "x", "m", "escrita", sessao="s1")

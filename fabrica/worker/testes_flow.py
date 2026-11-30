@@ -30,7 +30,8 @@ class ClienteFlowTest(unittest.TestCase):
         metodo, url, headers, corpo = t.chamadas[0]
         self.assertEqual((metodo, url), ("POST", "http://flow.local/api/fabrica/operacao/tarefas"))
         self.assertEqual(headers["Authorization"], "Bearer fw_abc")
-        self.assertEqual(headers["X-Fabrica-Capacidades"], "planejamento")
+        # `estudio`: o worker roda o turno de conversa do Estúdio
+        self.assertEqual(headers["X-Fabrica-Capacidades"], "planejamento,estudio")
         self.assertNotIn("X-Fabrica-Toolkit", headers)
 
     def test_pedir_tarefa_manda_o_toolkit_conferido(self):

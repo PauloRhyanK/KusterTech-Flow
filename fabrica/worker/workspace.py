@@ -219,6 +219,14 @@ class Workspace:
             raise ErroDeGit("worktree sem o diretório esperado no espelho")
         return copia
 
+    def preparar_vazia(self, execucao_id: str) -> Copia:
+        """Pasta limpa vazia, sem git (conversa do Estúdio sem repositório); `limpar` apaga igual."""
+        fabrica_agente.pasta_da_execucao("/", execucao_id)  # valida o id antes de usar como nome de pasta
+        copia = Copia(execucao_id, self.raiz / "limpa" / execucao_id)
+        self.limpar(copia)
+        copia.limpa.mkdir(parents=True)
+        return copia
+
     def _git_limpa(self, copia: Copia, *args, cabecalho: str | None = None) -> str:
         return _git("--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa), *args, cwd=copia.limpa, cabecalho=cabecalho)
 

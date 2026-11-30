@@ -22,6 +22,8 @@ import esgotados  # noqa: E402  (leitura do horário de retorno, a mesma do kit)
 
 FERRAMENTAS_DE_ESCRITA = ("Edit", "Write", "NotebookEdit", "Bash")
 FERRAMENTAS_PERMITIDAS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
+# pesquisa na web e navegador: só com a liberação do dono por ideia (Estúdio, decisão 8 de 30/11)
+FERRAMENTAS_DA_WEB = ("WebSearch", "WebFetch")
 PREFIXO_DO_PEDIDO = "Pedido da Fábrica:\n"
 AMBIENTE_PERMITIDO = ("PATH", "HOME", "LANG", "TERM", "CLAUDE_CONFIG_DIR")
 ESPERA_DO_SIGKILL_S = 20
@@ -42,7 +44,9 @@ class Saida:
     retorno_em: str | None = None
 
 
-def montar_comando(claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None) -> list[str]:
+def montar_comando(
+    claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = ()
+) -> list[str]:
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -51,7 +55,7 @@ def montar_comando(claude: str, pedido: str, modelo: str, modo: str, sessao: str
     if sessao:
         comando += ["--resume", sessao]
     if modo == "leitura":
-        comando += ["--permission-mode", "plan", "--disallowedTools", *FERRAMENTAS_DE_ESCRITA]
+        comando += ["--permission-mode", "plan", "--disallowedTools", *FERRAMENTAS_DE_ESCRITA, *bloquear]
     else:
         comando += ["--permission-mode", "acceptEdits", "--allowedTools", *FERRAMENTAS_PERMITIDAS]
     return comando
