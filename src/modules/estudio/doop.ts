@@ -261,7 +261,7 @@ export function clienteDoop(
   return {
     async criarCanvas(nome) {
       const r = await ferramenta('create_canvas', { name: nome })
-      if (r.erro) throw invalida()
+      if (r.erro !== false) throw invalida()
       return { id: analisar(canvasCriado, r.valor).id }
     },
 
@@ -292,7 +292,7 @@ export function clienteDoop(
         pagina = c.pages.find((p) => p.name.toLowerCase() === nome.toLowerCase())?.id ?? null
         if (!pagina) {
           const r = await ferramenta('create_canvas_page', { canvas_id: canvasId, name: nome })
-          if (r.erro) throw invalida()
+          if (r.erro !== false) throw invalida()
           pagina = analisar(paginaCriada, r.valor).page.id
         }
       }
@@ -340,7 +340,7 @@ export function clienteDoop(
 
     async definirAprovacao(frameId, estado) {
       const r = await ferramenta('set_frame_approval', { frame_id: frameId, status: estado })
-      if (r.erro) return null
+      if (r.erro !== false) return null
       return { versao: versaoDe(analisar(aprovacaoDefinida, r.valor).frame.updatedAt) }
     },
   }
