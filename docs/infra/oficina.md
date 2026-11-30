@@ -486,16 +486,20 @@ Testes dos arquivos: `bash scripts/infra/testes_doop.sh`. Com a imagem do Caddy 
 
 ### Reverter
 
+Primeiro o Flow sai da rede do Doop; só depois o Doop cai:
+
 ```bash
-cd ~devops/doop && docker compose -p doop down          # mantém volume, imagem e .env
-sudo tailscale serve --https=8445 off
-# no ~devops/flow/.env: apagar as linhas DOOP_URL_INTERNA, DOOP_URL_PUBLICA e DOOP_CHAVE
+# 1. Flow sem o Doop: apagar no ~devops/flow/.env as linhas DOOP_URL_INTERNA, DOOP_URL_PUBLICA e DOOP_CHAVE
 cd ~devops/flow && cp docker-compose.oficina.yml.antes-doop docker-compose.oficina.yml
 test -s .imagem-atual && FLOW_IMAGEM=ghcr.io/paulorhyank/kustertech-flow@$(cat .imagem-atual) \
   docker compose -f docker-compose.yml -f docker-compose.oficina.yml up -d web worker
+curl -s http://127.0.0.1:13000/api/saude                  # "status":"ok"
+# 2. Doop e endereço
+sudo tailscale serve --https=8445 off
+cd ~devops/doop && docker compose -p doop down            # mantém volume, imagem e .env
 ```
 
-O Canvas continua com o visualizador próprio do Flow: todas as versões estão no Flow. A ordem importa: derrubar o Doop antes de tirar a rede do `docker-compose.oficina.yml` do Flow deixa o `up` do Flow falhando (a rede `doop_interno` some com o `down`); por isso a cópia antiga do compose volta antes do `up`. Apagar o volume (`down -v`), a imagem e `fonte/` só com o ok do dono.
+O Canvas continua com o visualizador próprio do Flow: todas as versões estão no Flow. A ordem importa: enquanto o worker do Flow está ligado à rede `doop_interno`, o `down` do Doop não consegue removê-la (a rede ainda tem um contêiner ligado), e um `up` do Flow com o compose novo depois que a rede sumiu falha. Por isso o Flow volta ao compose antigo e é recriado fora da rede antes do `down`. Apagar o volume (`down -v`), a imagem e `fonte/` só com o ok do dono.
 
 ### Backup e restauração do Doop
 
