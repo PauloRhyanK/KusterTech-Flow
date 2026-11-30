@@ -25,7 +25,7 @@ export async function obterEscritorio(sujeito: Sujeito, agora: Date): Promise<Da
   exigirPermissao(sujeito, 'desenvolvimento.ler')
 
   // a fila de publicação não depende do resto: lê junto com o retrato e as demandas
-  const [legado, motorNovo, linhas, tela] = await Promise.all([
+  const [legadoBruto, motorNovo, linhas, tela] = await Promise.all([
     obterRetratoMaisRecente(sujeito),
     lerMotorNovo(agora),
     db.demanda.findMany({
@@ -49,6 +49,11 @@ export async function obterEscritorio(sujeito: Sujeito, agora: Date): Promise<Da
   ])
   // M6: o escritório lê o motor novo; o retrato do Warren entra junto enquanto existir
   const novo = retratoDoMotorNovo(motorNovo, agora)
+  // o retrato do Warren só conta enquanto chega (desligado ou parado há 30 min, sai da conta)
+  const legado =
+    legadoBruto !== null && agora.getTime() - legadoBruto.recebidoEm.getTime() <= 30 * 60_000
+      ? legadoBruto
+      : null
   const recebido: RetratoRecebido | null =
     legado !== null
       ? { ...legado, retrato: combinarRetratos(legado.retrato, novo) }

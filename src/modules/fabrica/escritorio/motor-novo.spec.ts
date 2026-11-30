@@ -65,6 +65,7 @@ const entrada: EntradaDoMotorNovo = {
       papel: 'engenheiro',
       modelo: 'opus',
       inicio: new Date('2026-11-30T14:50:00Z'),
+      ultimoSinal: new Date('2026-11-30T14:59:00Z'),
     },
   ],
   turnos: [
@@ -74,6 +75,7 @@ const entrada: EntradaDoMotorNovo = {
       finalidade: 'planejar',
       modelo: 'opus',
       inicio: new Date('2026-11-30T14:55:00Z'),
+      ultimoSinal: new Date('2026-11-30T14:59:30Z'),
     },
   ],
 }
@@ -104,16 +106,27 @@ describe('retratoDoMotorNovo', () => {
       ['orquestrador', null, 'v2:d1', 'opus'],
     ])
     expect(r.vagas).toMatchObject({ efetivas: 1, configuradas: 1, ocupadas: 2 })
+    // o sinal de vida do worker é a última ação: agente trabalhando não aparece "sem notícias"
+    expect(r.execucoes[0]!.ultimaAcao).toEqual({
+      texto: 'revisando o PR',
+      em: '2026-11-30T14:59:00Z',
+    })
+    expect(r.execucoes[1]!.ultimaAcao).toEqual({ texto: 'planejando', em: '2026-11-30T14:59:30Z' })
   })
-  test('combinar: os planos do Warren (legado) e os do motor novo lado a lado', () => {
+  test('combinar: motor novo primeiro; plano do Warren da mesma demanda sai; vagas do Warren ficam as dele', () => {
     const novo = retratoDoMotorNovo(entrada, AGORA)
     const legado = {
       ...novo,
-      planos: [{ ...novo.planos[0]!, id: 'warren-1', demanda: 'd9' }],
+      vagas: { ...novo.vagas, efetivas: 3, configuradas: 3, ocupadas: 0 },
+      planos: [
+        { ...novo.planos[0]!, id: 'warren-1', demanda: 'd9' },
+        { ...novo.planos[0]!, id: 'warren-2', demanda: 'd1' },
+      ],
       execucoes: [],
     }
     const c = combinarRetratos(legado, novo)
-    expect(c.planos.map((p) => p.id)).toEqual(['warren-1', 'v2:d1'])
+    expect(c.planos.map((p) => p.id)).toEqual(['v2:d1', 'warren-1'])
+    expect(c.vagas.efetivas).toBe(3)
     expect(retratoV2Schema.safeParse(c).success).toBe(true)
   })
 })

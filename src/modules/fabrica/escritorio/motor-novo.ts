@@ -36,6 +36,8 @@ export interface EntradaDoMotorNovo {
     papel: string
     modelo: string | null
     inicio: Date
+    /** Último sinal de vida do worker (renovação da reserva). */
+    ultimoSinal: Date | null
   }[]
   turnos: {
     id: string
@@ -43,6 +45,7 @@ export interface EntradaDoMotorNovo {
     finalidade: string
     modelo: string | null
     inicio: Date
+    ultimoSinal: Date | null
   }[]
 }
 
@@ -63,6 +66,19 @@ const ESTADO_DA_RAIA: Record<string, Raia['estado']> = {
 /** O papel como o escritório entende (área e nome do personagem). */
 const papelDaEtapa = (e: Pick<EtapaDoMotorNovo, 'tipo' | 'papel'>) =>
   e.tipo === 'desenho' ? 'ux-ui' : e.papel
+
+const ACAO_DA_FINALIDADE: Record<string, string> = {
+  executar: 'trabalhando na etapa',
+  revisar: 'revisando o PR',
+  verificar: 'conferindo o código',
+  planejar: 'planejando',
+  criticar: 'conferindo o plano',
+  testar: 'testando no navegador',
+}
+const ultimaAcao = (finalidade: string, sinal: Date | null, inicio: Date) => ({
+  texto: ACAO_DA_FINALIDADE[finalidade] ?? 'trabalhando',
+  em: iso(sinal ?? inicio),
+})
 
 const PAPEL_DA_FINALIDADE: Record<string, string> = {
   revisar: 'revisor',
@@ -92,7 +108,7 @@ export function retratoDoMotorNovo(e: EntradaDoMotorNovo, agora: Date): RetratoV
       inicio: iso(x.inicio),
       custoUsd: null,
       modelo: x.modelo,
-      ultimaAcao: null,
+      ultimaAcao: ultimaAcao(x.finalidade, x.ultimoSinal, x.inicio),
       linhas: [],
     })),
     ...e.turnos.map((t) => ({
@@ -105,7 +121,7 @@ export function retratoDoMotorNovo(e: EntradaDoMotorNovo, agora: Date): RetratoV
       inicio: iso(t.inicio),
       custoUsd: null,
       modelo: t.modelo,
-      ultimaAcao: null,
+      ultimaAcao: ultimaAcao(t.finalidade, t.ultimoSinal, t.inicio),
       linhas: [],
     })),
   ].slice(0, 40)
@@ -157,19 +173,19 @@ export function retratoDoMotorNovo(e: EntradaDoMotorNovo, agora: Date): RetratoV
   }
 }
 
-/** O retrato do Warren (legado) e o do motor novo juntos: planos e execuções lado a lado. */
+/**
+ * O retrato do Warren (legado) e o do motor novo juntos: o motor novo primeiro (não é cortado pelo limite);
+ * plano do Warren de demanda que já está no motor novo sai; as vagas ficam as do Warren (cada motor tem a
+ * sua capacidade, e a previsão da gestão é por plano).
+ */
 export function combinarRetratos(legado: RetratoV2 | null, novo: RetratoV2): RetratoV2 {
   if (legado === null) return novo
+  const noNovo = new Set(novo.planos.map((p) => p.demanda).filter((d): d is string => d !== null))
+  const planosDoWarren = legado.planos.filter((p) => p.demanda === null || !noNovo.has(p.demanda))
   return {
     ...legado,
-    vagas: {
-      ...legado.vagas,
-      efetivas: legado.vagas.efetivas + novo.vagas.efetivas,
-      configuradas: legado.vagas.configuradas + novo.vagas.configuradas,
-      ocupadas: legado.vagas.ocupadas + novo.vagas.ocupadas,
-    },
-    planos: [...legado.planos, ...novo.planos].slice(0, 50),
-    execucoes: [...legado.execucoes, ...novo.execucoes].slice(0, 40),
+    planos: [...novo.planos, ...planosDoWarren].slice(0, 50),
+    execucoes: [...novo.execucoes, ...legado.execucoes].slice(0, 40),
   }
 }
 
@@ -177,6 +193,10 @@ export function combinarRetratos(legado: RetratoV2 | null, novo: RetratoV2): Ret
 export async function lerMotorNovo(agora: Date): Promise<EntradaDoMotorNovo> {
   const { db } = await import('@/lib/db')
   const dezMinutos = new Date(agora.getTime() - 10 * 60_000)
+  const { DURACAO_DA_RESERVA_MS } = await import('@/modules/fabrica-operacao/reserva')
+  // a reserva é renovada a cada sinal do worker: o último sinal foi uma duração antes do vencimento
+  const sinal = (vence: Date | null) =>
+    vence ? new Date(Math.min(agora.getTime(), vence.getTime() - DURACAO_DA_RESERVA_MS)) : null
   const [workers, demandas, execucoes, turnos] = await Promise.all([
     db.workerDaFabrica.count({ where: { revogadoEm: null, ultimoSinalEm: { gt: dezMinutos } } }),
     db.demanda.findMany({
@@ -222,6 +242,7 @@ export async function lerMotorNovo(agora: Date): Promise<EntradaDoMotorNovo> {
         papel: true,
         modelo: true,
         iniciadaEm: true,
+        reservaExpiraEm: true,
         etapa: {
           select: { chave: true, revisao: { select: { plano: { select: { demandaId: true } } } } },
         },
@@ -229,7 +250,14 @@ export async function lerMotorNovo(agora: Date): Promise<EntradaDoMotorNovo> {
     }),
     db.turnoDePlanejamento.findMany({
       where: { encerradoEm: null, reservaExpiraEm: { gt: agora } },
-      select: { id: true, demandaId: true, finalidade: true, modelo: true, iniciadoEm: true },
+      select: {
+        id: true,
+        demandaId: true,
+        finalidade: true,
+        modelo: true,
+        iniciadoEm: true,
+        reservaExpiraEm: true,
+      },
     }),
   ])
   return {
@@ -264,6 +292,7 @@ export async function lerMotorNovo(agora: Date): Promise<EntradaDoMotorNovo> {
       papel: x.papel,
       modelo: x.modelo,
       inicio: x.iniciadaEm,
+      ultimoSinal: sinal(x.reservaExpiraEm),
     })),
     turnos: turnos.map((t) => ({
       id: t.id,
@@ -271,6 +300,7 @@ export async function lerMotorNovo(agora: Date): Promise<EntradaDoMotorNovo> {
       finalidade: t.finalidade,
       modelo: t.modelo,
       inicio: t.iniciadoEm,
+      ultimoSinal: sinal(t.reservaExpiraEm),
     })),
   }
 }
