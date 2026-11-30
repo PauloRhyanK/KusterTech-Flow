@@ -254,6 +254,28 @@ class LerRepositorioTest(unittest.TestCase):
         self.assertEqual(r["arquivos"], [])
         self.assertEqual(sorted(r["recusados"]), sorted(["../segredo", "/etc/passwd", "nao/existe.md", "./../LEIA.md"]))
 
+    def _commit(self, arquivos: dict, atalhos: dict = None):
+        """Um commit no remoto com `arquivos` (caminho → bytes) e `atalhos` (caminho → alvo)."""
+        import os
+        import subprocess
+        import tempfile
+        clone = pathlib.Path(tempfile.mkdtemp()) / "c"
+        tw.git("clone", "-q", str(self.remoto), str(clone), cwd=clone.parent)
+        for caminho, conteudo in arquivos.items():
+            (clone / caminho).parent.mkdir(parents=True, exist_ok=True)
+            (clone / caminho).write_bytes(conteudo)
+        for caminho, alvo in (atalhos or {}).items():
+            os.symlink(alvo, clone / caminho)
+        tw.git("add", "-A", cwd=clone)
+        tw.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "mais", cwd=clone)
+        subprocess.run(["git", "push", "-q", "origin", "main"], cwd=clone, check=True, capture_output=True)
+
+    def test_recusa_atalho_versionado(self):
+        self._commit({}, {"atalho.md": "/etc/hosts", "dentro.md": "LEIA.md"})
+        r = self._ler(["atalho.md", "dentro.md"])
+        self.assertEqual(r["arquivos"], [])
+        self.assertEqual(sorted(r["recusados"]), ["atalho.md", "dentro.md"])
+
     def test_no_maximo_5_arquivos(self):
         r = self._ler(["LEIA.md"] * 7)
         self.assertLessEqual(len(r["arquivos"]) + len(r["recusados"]), 5)

@@ -490,3 +490,43 @@ describe('projeto arquivado fica de fora', () => {
     expect((d.corpo as { demandas: unknown[] }).demandas).toEqual([])
   })
 })
+
+describe('projetos de vários clientes ou sem cliente', () => {
+  test('item de projeto de vários clientes só volta com todos eles marcados', async () => {
+    const conjunto = (
+      await db.projeto.create({
+        data: {
+          nome: 'Conjunto Exemplo',
+          nomeNormalizado: 'conjunto exemplo',
+          clientes: { create: [{ clienteId: clinica }, { clienteId: padaria }] },
+        },
+      })
+    ).id
+    await item('Retorno do conjunto', { projetoId: conjunto })
+    await ideia({ escopo: { clientes: [clinica], projetos: [], padroes: false } })
+    expect((await conhecimento((await turno()).execucaoId)).itens).toEqual([])
+
+    await db.turnoDePlanejamento.deleteMany()
+    await db.ideia.updateMany({ data: { estado: 'arquivada' } })
+    await ideia({ escopo: { clientes: [clinica, padaria], projetos: [], padroes: false } })
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno do conjunto'])
+  })
+
+  test('item de projeto sem cliente só volta com o projeto marcado', async () => {
+    const interno = (
+      await db.projeto.create({
+        data: { nome: 'Interno Exemplo', nomeNormalizado: 'interno exemplo' },
+      })
+    ).id
+    await item('Retorno interno', { projetoId: interno })
+    await ideia({ escopo: { clientes: [clinica], projetos: [], padroes: true } })
+    expect((await conhecimento((await turno()).execucaoId)).itens).toEqual([])
+
+    await db.turnoDePlanejamento.deleteMany()
+    await db.ideia.updateMany({ data: { estado: 'arquivada' } })
+    await ideia({ escopo: { clientes: [], projetos: [interno], padroes: false } })
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno interno'])
+  })
+})
