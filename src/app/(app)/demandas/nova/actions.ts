@@ -83,6 +83,8 @@ export async function criarDemandaAction(
         titulo: parse.data.titulo,
         descricao: parse.data.descricao,
         anexos,
+        temTela: parse.data.temTela === 'sim',
+        planejamentoPesado: parse.data.planejamentoPesado === 'sim',
       }))
     } catch (erro) {
       if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }

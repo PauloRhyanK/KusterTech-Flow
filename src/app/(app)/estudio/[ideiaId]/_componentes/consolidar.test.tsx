@@ -29,11 +29,13 @@ const AGENDA = {
 
 const COM_PROJETO: DadosDaConsolidacao = {
   tituloPadrao: 'Agenda online da Clínica Exemplo',
+  temTela: null,
   projetoDaIdeia: { id: PORTAL.id, nome: PORTAL.nome },
   projetos: [PORTAL],
 }
 const SEM_PROJETO: DadosDaConsolidacao = {
   tituloPadrao: 'Agenda online da Clínica Exemplo',
+  temTela: null,
   projetoDaIdeia: null,
   projetos: [PORTAL, AGENDA],
 }
@@ -66,6 +68,12 @@ describe('Consolidar', () => {
     expect(form.get('ideiaId')).toBe(ID)
     expect(form.get('temTela')).toBe('nao')
     expect(form.get('titulo')).toBe('Agenda online da Clínica Exemplo')
+  })
+
+  test('"Tem tela?" vem preenchido com o que o dono disse no formulário', async () => {
+    render(<Consolidar ideiaId={ID} motivo={null} dados={{ ...COM_PROJETO, temTela: false }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+    expect(screen.getByRole('radio', { name: 'Não' })).toBeChecked()
   })
 
   test('consolidar pede projeto quando a ideia não tem', async () => {

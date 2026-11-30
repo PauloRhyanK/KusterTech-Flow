@@ -43,6 +43,8 @@ const entrada = (anexos: File[] = []) => ({
   titulo: 'Agenda online',
   descricao: 'Pacientes marcam pelo celular.',
   anexos,
+  temTela: true,
+  planejamentoPesado: false,
 })
 
 describe('Planejar comigo abre o Estúdio', () => {
@@ -66,6 +68,19 @@ describe('Planejar comigo abre o Estúdio', () => {
     ])
     // nenhuma demanda nasce: ela sai do Estúdio, ao consolidar
     expect(await db.demanda.count()).toBe(0)
+  })
+
+  test('"Tem tela?" e planejamento pesado do formulário ficam na ideia', async () => {
+    const { ideiaId } = await criarIdeiaDaDemanda(
+      admin,
+      { ...entrada(), temTela: false, planejamentoPesado: true },
+      AGORA,
+    )
+    expect(await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).toMatchObject({
+      temTela: false,
+      planejamentoPesado: true,
+    })
+    expect((await obterConsolidacao(admin, ideiaId))?.temTela).toBe(false)
   })
 
   test('imagem é recusada com a mensagem', async () => {
@@ -134,6 +149,7 @@ describe('Planejar comigo abre o Estúdio', () => {
     )
     expect(await obterConsolidacao(admin, ideiaId)).toEqual({
       tituloPadrao: 'Agenda online',
+      temTela: null,
       projetoDaIdeia: null,
       projetos: [
         {

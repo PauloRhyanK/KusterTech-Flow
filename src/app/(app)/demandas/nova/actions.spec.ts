@@ -109,7 +109,13 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
     await expect(
       criarDemandaAction(
         {},
-        formulario({ projetoId, nivel: 'planejar_comigo', descricao: 'Pelo celular.' }),
+        formulario({
+          projetoId,
+          nivel: 'planejar_comigo',
+          descricao: 'Pelo celular.',
+          temTela: 'nao',
+          planejamentoPesado: 'sim',
+        }),
       ),
     ).rejects.toThrow('NEXT_REDIRECT:/estudio/nova?ideia=i1')
     expect(criarIdeiaMock).toHaveBeenCalledWith(sujeito, {
@@ -117,6 +123,8 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
       titulo: 'Pedido grande',
       descricao: 'Pelo celular.',
       anexos: [],
+      temTela: false,
+      planejamentoPesado: true,
     })
     expect(criarDemandaMock).not.toHaveBeenCalled()
   })

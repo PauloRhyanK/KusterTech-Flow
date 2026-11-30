@@ -560,6 +560,7 @@ export async function consolidarIdeia(
       clienteId: true,
       projetoId: true,
       nivelDeExecucao: true,
+      planejamentoPesado: true,
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
@@ -589,6 +590,7 @@ export async function consolidarIdeia(
       titulo,
       descricao: antes.descricao,
       nivel: nivelDaTela(ideia.nivelDeExecucao),
+      planejamentoPesado: ideia.planejamentoPesado,
       temTela: e.temTela,
       anexos: [],
       ideiaId,
@@ -670,7 +672,16 @@ export const IMAGEM_NO_FORMULARIO =
  */
 export async function criarIdeiaDaDemanda(
   s: Sujeito,
-  e: { projetoId: string; titulo: string; descricao: string; anexos: File[] },
+  e: {
+    projetoId: string
+    titulo: string
+    descricao: string
+    anexos: File[]
+    /** "Tem tela?" do formulário: pré-preenche a folha de consolidar. */
+    temTela: boolean
+    /** "Planejamento pesado" do formulário: vai para a demanda consolidada. */
+    planejamentoPesado: boolean
+  },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
@@ -702,6 +713,8 @@ export async function criarIdeiaDaDemanda(
       data: {
         titulo: titulo.length > MAX_TITULO ? `${titulo.slice(0, MAX_TITULO - 1)}…` : titulo,
         origem: 'evolucao',
+        temTela: e.temTela,
+        planejamentoPesado: e.planejamentoPesado,
         clienteId: clientes.length === 1 ? clientes[0]! : null,
         projetoId: e.projetoId,
         escopo: { ...escopo },

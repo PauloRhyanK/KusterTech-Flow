@@ -566,6 +566,8 @@ export async function obterConversa(
 
 export interface DadosDaConsolidacao {
   tituloPadrao: string
+  /** "Tem tela?" dito no formulário de demanda; `null`: a folha começa em "Sim". */
+  temTela: boolean | null
   /** O projeto da ideia; `null`: o dono escolhe na folha. */
   projetoDaIdeia: { id: string; nome: string } | null
   /**
@@ -589,6 +591,7 @@ export async function obterConsolidacao(
       clienteId: true,
       projetoId: true,
       escopo: true,
+      temTela: true,
       projeto: { select: { id: true, nome: true } },
     },
   })
@@ -615,6 +618,7 @@ export async function obterConsolidacao(
   })
   return {
     tituloPadrao: ideia.titulo,
+    temTela: ideia.temTela,
     projetoDaIdeia: ideia.projeto,
     projetos: projetos
       .filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor))

@@ -151,6 +151,15 @@ describe('consolidar a ideia', () => {
     })
   })
 
+  test('o planejamento pesado guardado na ideia vai para a demanda', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await db.ideia.update({ where: { id: ideiaId }, data: { planejamentoPesado: true } })
+    const { demandaId } = await consolidar(ideiaId)
+    expect(
+      (await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).planejamentoPesado,
+    ).toBe(true)
+  })
+
   test('a ideia vira consolidada', async () => {
     const ideiaId = await ideiaEmConversa()
     await consolidar(ideiaId)

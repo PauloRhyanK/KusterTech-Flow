@@ -84,7 +84,7 @@ function Folha({
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(consolidarAction, {})
   const [titulo, setTitulo] = useState(dados.tituloPadrao)
   const [projetoId, setProjetoId] = useState(pedeProjeto ? '' : (dados.projetos[0]?.id ?? ''))
-  const [temTela, setTemTela] = useState('sim')
+  const [temTela, setTemTela] = useState(dados.temTela === false ? 'nao' : 'sim')
   const projeto = dados.projetos.find((p) => p.id === projetoId)
 
   return (
