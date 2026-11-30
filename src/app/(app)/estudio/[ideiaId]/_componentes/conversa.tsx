@@ -1,0 +1,240 @@
+'use client'
+
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { useActionState, useEffect, useState } from 'react'
+import { BookOpen, Mic, PanelRight } from 'lucide-react'
+import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { cn } from '@/lib/utils'
+import type { MensagemNaConversa, TelaDaConversa } from '@/modules/estudio/queries'
+import { Compositor } from './compositor'
+import { Painel } from './painel'
+
+/** Enquanto o parceiro pensa ou a conversa está na fila, a tela se atualiza sozinha. */
+export const ATUALIZAR_A_CADA_MS = 4000
+
+const CHIP =
+  'inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-text-secondary'
+const CHIP_CLICAVEL = `${CHIP} transition-colors hover:border-border-strong hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring`
+const HORA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+const NOME_DA_FERRAMENTA: Record<string, string> = {
+  conhecimento: 'a base de conhecimento',
+  demandas_parecidas: 'as demandas parecidas',
+  ler_projeto: 'o projeto',
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+const duracao = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
+function Pergunta({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
+  const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
+  const p = m.pergunta!
+  return (
+    <div className="mt-2 rounded-padrao border border-border-strong bg-surface-subtle px-3.5 py-3">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-atencao">
+        {m.aberta ? 'Preciso de você' : 'Pergunta'}
+      </span>
+      <p className="mt-1 text-sm font-semibold text-text-primary">{p.texto}</p>
+      {m.aberta && p.opcoes.length > 0 ? (
+        <form action={acao} className="mt-2 flex flex-wrap items-center gap-2">
+          <input type="hidden" name="ideiaId" value={ideiaId} />
+          <input type="hidden" name="texto" value="" />
+          {p.opcoes.map((o) => (
+            <button
+              key={o}
+              type="submit"
+              name="opcao"
+              value={o}
+              disabled={enviando}
+              className="inline-flex items-center rounded-compacto border border-border-strong bg-surface px-3 py-1.5 text-[13px] font-semibold text-text-primary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60"
+            >
+              {o}
+            </button>
+          ))}
+          <span className="text-xs text-text-tertiary">ou escreva</span>
+          {estado.erro ? (
+            <p role="alert" className="w-full text-xs text-erro">
+              {estado.erro}
+            </p>
+          ) : null}
+        </form>
+      ) : null}
+    </div>
+  )
+}
+
+function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
+  if (m.autor === 'sistema') {
+    return (
+      <p role="status" className="mx-auto max-w-[560px] text-center text-xs text-text-secondary">
+        {m.texto}
+      </p>
+    )
+  }
+  const dono = m.autor === 'dono'
+  const achados = m.ferramentas.reduce((n, f) => n + f.fontes.length, 0)
+  return (
+    <article className="flex gap-3">
+      <span
+        aria-hidden="true"
+        className={cn(
+          'mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+          dono ? 'bg-surface-subtle text-text-primary' : 'bg-action-primary text-action-foreground',
+        )}
+      >
+        {dono ? m.quem.slice(0, 1).toUpperCase() : 'C'}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-text-secondary">
+          <b className="font-semibold text-text-primary">{dono ? m.quem : 'Parceiro'}</b>
+          {' · '}
+          {dono ? HORA.format(m.quando) : m.quem}
+        </p>
+        {m.audio ? (
+          <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-1 text-xs text-text-secondary">
+            <Mic aria-hidden="true" className="size-3.5" />
+            {duracao(m.audio.duracaoSeg)} ·{' '}
+            {m.audio.estado === 'transcrevendo'
+              ? 'transcrevendo…'
+              : m.audio.estado === 'transcrito'
+                ? 'transcrito'
+                : 'sem transcrição'}
+          </p>
+        ) : null}
+        {m.ferramentas.length > 0 ? (
+          <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
+            <summary className="cursor-pointer text-text-secondary">
+              <BookOpen aria-hidden="true" className="mr-1 inline size-3.5" />
+              Consultei {m.ferramentas
+                .map((f) => NOME_DA_FERRAMENTA[f.nome] ?? f.nome)
+                .join(' e ')}{' '}
+              · {plural(achados, 'achado', 'achados')}
+            </summary>
+            <ul className="mt-2 grid gap-1.5">
+              {m.ferramentas.flatMap((f) =>
+                f.fontes.map((fonte) => (
+                  <li key={`${f.nome}:${fonte.ref}`} className="text-text-primary">
+                    {fonte.rotulo}
+                  </li>
+                )),
+              )}
+            </ul>
+          </details>
+        ) : null}
+        {m.texto ? (
+          <div className="mt-1 whitespace-pre-wrap text-[14px] leading-relaxed text-text-primary">
+            {m.texto}
+          </div>
+        ) : null}
+        {m.pergunta ? <Pergunta ideiaId={ideiaId} m={m} /> : null}
+      </div>
+    </article>
+  )
+}
+
+/** Tela 3 do protótipo: a conversa com o parceiro e o painel (no celular, uma folha que sobe). */
+export function Conversa({ tela }: { tela: TelaDaConversa }) {
+  const router = useRouter()
+  const [painelAberto, setPainelAberto] = useState(false)
+  const { ideia, painel } = tela
+  const esperando = tela.espera !== null
+
+  useEffect(() => {
+    if (!esperando) return
+    const t = setInterval(() => {
+      // aba escondida não consome o servidor
+      if (!document.hidden) router.refresh()
+    }, ATUALIZAR_A_CADA_MS)
+    return () => clearInterval(t)
+  }, [esperando, router])
+
+  const pendencias = painel.pendencias.length
+  const configurar = `/estudio/nova?ideia=${ideia.id}`
+  const fechada = ideia.estado === 'consolidada' || ideia.estado === 'arquivada'
+
+  return (
+    <div className="-mx-4 -my-6 flex min-h-[calc(100dvh-3.5rem)] sm:-mx-6 lg:-mx-8">
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-4 py-3 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[17px] font-semibold text-text-primary sm:text-[19px]">
+              {ideia.titulo}
+            </h1>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <Link href={configurar} className={CHIP_CLICAVEL}>
+                <b className="font-semibold text-text-primary">{ideia.parceiroRotulo}</b> planejando
+              </Link>
+              <Link href={configurar} className={CHIP_CLICAVEL}>
+                {ideia.autonomiaRotulo}
+              </Link>
+              <span className={CHIP}>
+                {ideia.origemRotulo} · {ideia.projeto ?? 'sem projeto'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPainelAberto(true)}
+                className={cn(CHIP_CLICAVEL, 'lg:hidden')}
+              >
+                <PanelRight aria-hidden="true" className="size-3.5" />
+                Painel · {plural(pendencias, 'pendência', 'pendências')}
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled
+            title={tela.consolidar.ok ? 'Chega em breve.' : tela.consolidar.motivo}
+            className="inline-flex items-center rounded-compacto bg-action-primary px-3.5 py-2 text-[13px] font-semibold text-action-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Consolidar plano
+          </button>
+        </header>
+
+        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
+          {tela.mensagens.map((m) => (
+            <Mensagem key={m.id} ideiaId={ideia.id} m={m} />
+          ))}
+        </div>
+
+        <div className="sticky bottom-0 z-10">
+          {tela.espera ? (
+            <p
+              role="status"
+              aria-live="polite"
+              className="border-t border-border bg-surface-subtle px-4 py-1.5 text-xs text-text-secondary sm:px-6"
+            >
+              {tela.espera}
+            </p>
+          ) : null}
+          <Compositor
+            ideiaId={ideia.id}
+            ferramentasManuais={tela.ferramentasManuais}
+            webLiberada={ideia.webLiberada}
+            fechada={fechada}
+          />
+        </div>
+      </section>
+
+      <aside
+        aria-label="Painel do planejamento"
+        className="hidden w-[340px] shrink-0 border-l border-border bg-surface px-4 py-3 lg:block"
+      >
+        <Painel ideiaId={ideia.id} painel={painel} />
+      </aside>
+
+      <Sheet open={painelAberto} onOpenChange={setPainelAberto}>
+        <SheetContent side="bottom" className="max-h-[80dvh] overflow-y-auto px-4 pb-6 lg:hidden">
+          <SheetHeader className="px-0">
+            <SheetTitle>Painel</SheetTitle>
+          </SheetHeader>
+          <Painel ideiaId={ideia.id} painel={painel} />
+        </SheetContent>
+      </Sheet>
+    </div>
+  )
+}

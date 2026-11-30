@@ -3,16 +3,24 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
-import { modosDasFerramentas } from './ferramentas'
+import type { FerramentaNaMensagem } from './contrato'
+import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
+import { fotografar, textoDoAudio } from './turno'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
+  ehOrigem,
+  esperaDaConversa,
   ESTADOS_DA_IDEIA,
   lerEscopo,
   nivelDaTela,
   parceirosDaTela,
+  podeConsolidar,
   podeVerIdeia,
   resumoDaIdeia,
+  ROTULO_DA_ORIGEM,
+  rotuloDoParceiro,
+  vezDoTurnoDoEstudio,
   type AprovacaoVisual,
   type Autonomia,
   type EscopoDaIdeia,
@@ -20,7 +28,9 @@ import {
   type ModoDaFerramenta,
   type NivelDeExecucao,
   type NomeDaFerramenta,
+  type Origem,
 } from './model'
+import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 
 export interface IdeiaNaCentral {
   id: string
@@ -208,5 +218,339 @@ export async function obterConfiguracao(
     clientes: clientes.filter((c) => podeLer({ clienteId: c.id, projetoId: null }, leitor)),
     projetos: projetos.filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor)),
     parceiros: parceirosDaTela(),
+  }
+}
+
+// ---------------------------------------------------------------- conversa
+
+export interface RegistroNoPainel {
+  id: string
+  texto: string
+  selo: { texto: string; tom: TomDeEstado }
+  detalhe: string | null
+  /** Decisão proposta: Aprovar/Recusar. */
+  decidir: boolean
+  /** Pendência aberta: Resolver. */
+  resolver: boolean
+}
+
+export interface MensagemNaConversa {
+  id: string
+  autor: 'dono' | 'parceiro' | 'sistema'
+  texto: string
+  quando: Date
+  quem: string
+  audio: { duracaoSeg: number; estado: 'transcrevendo' | 'transcrito' | 'sem_transcricao' } | null
+  ferramentas: FerramentaNaMensagem[]
+  pergunta: { texto: string; opcoes: string[]; bloqueia: boolean } | null
+  /** A pergunta ainda espera o dono (a última, sem resposta depois). */
+  aberta: boolean
+}
+
+export interface TelaDaConversa {
+  ideia: {
+    id: string
+    titulo: string
+    origem: Origem
+    origemRotulo: string
+    projeto: string | null
+    parceiroRotulo: string
+    autonomiaRotulo: string
+    webLiberada: boolean
+    estado: EstadoDaIdeia
+  }
+  mensagens: MensagemNaConversa[]
+  painel: {
+    decisoes: RegistroNoPainel[]
+    pendencias: RegistroNoPainel[]
+    materiais: { id: string; titulo: string; selo: string }[]
+  }
+  espera: string | null
+  consolidar: ReturnType<typeof podeConsolidar>
+  ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
+}
+
+const MENSAGENS_NA_TELA = 200
+const ROTULO_DA_AUTONOMIA: Record<Autonomia, string> = {
+  colaborativo: 'Colaborativo',
+  assistido: 'Assistido',
+  autonomo: 'Autônomo',
+}
+const SELO_DO_MATERIAL: Record<string, string> = {
+  audio: 'Áudio',
+  documento: 'Documento',
+  referencia: 'Referência',
+  pesquisa: 'Pesquisa',
+}
+const HORA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+const objeto = (v: unknown): Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+
+function perguntaDe(v: unknown): MensagemNaConversa['pergunta'] {
+  const o = objeto(v)
+  if (typeof o.texto !== 'string') return null
+  return {
+    texto: o.texto,
+    opcoes: Array.isArray(o.opcoes)
+      ? o.opcoes.filter((x): x is string => typeof x === 'string')
+      : [],
+    bloqueia: o.bloqueia === true,
+  }
+}
+
+const ferramentasDe = (v: unknown): FerramentaNaMensagem[] =>
+  Array.isArray(v) ? (v as FerramentaNaMensagem[]) : []
+
+/** Mediana da duração das últimas 20 execuções encerradas do papel; null com menos de 3. */
+async function previsaoDoPapel(papel: string): Promise<number | null> {
+  const feitas = await db.execucaoOperacional.findMany({
+    where: { papel, encerradaEm: { not: null } },
+    orderBy: { encerradaEm: 'desc' },
+    take: 20,
+    select: { iniciadaEm: true, encerradaEm: true },
+  })
+  if (feitas.length < 3) return null
+  const d = feitas
+    .map((e) => e.encerradaEm!.getTime() - e.iniciadaEm.getTime())
+    .sort((a, b) => a - b)
+  const meio = Math.floor(d.length / 2)
+  return d.length % 2 === 1 ? d[meio]! : Math.round((d[meio - 1]! + d[meio]!) / 2)
+}
+
+/** O que a Fábrica está fazendo há mais tempo (para dizer ao dono por que a conversa espera). */
+async function ocupando(): Promise<{
+  rotulo: string
+  desde: Date
+  previsaoMs: number | null
+} | null> {
+  const [execucao, turno] = await Promise.all([
+    db.execucaoOperacional.findFirst({
+      where: { encerradaEm: null },
+      orderBy: { iniciadaEm: 'asc' },
+      select: { papel: true, iniciadaEm: true, etapa: { select: { chave: true } } },
+    }),
+    db.turnoDePlanejamento.findFirst({
+      where: { encerradoEm: null, demandaId: { not: null } },
+      orderBy: { iniciadoEm: 'asc' },
+      select: { iniciadoEm: true, demanda: { select: { titulo: true } } },
+    }),
+  ])
+  if (execucao && (!turno || execucao.iniciadaEm <= turno.iniciadoEm)) {
+    return {
+      rotulo: execucao.etapa.chave,
+      desde: execucao.iniciadaEm,
+      previsaoMs: await previsaoDoPapel(execucao.papel),
+    }
+  }
+  if (turno) {
+    return {
+      rotulo: `planejamento de ${turno.demanda?.titulo ?? 'uma demanda'}`,
+      desde: turno.iniciadoEm,
+      previsaoMs: null,
+    }
+  }
+  return null
+}
+
+/**
+ * Conversa + painel de uma ideia. Só se o leitor pode vê-la (`podeVerIdeia`); senão `null`, e a página dá
+ * 404 sem dizer se existe.
+ */
+export async function obterConversa(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<TelaDaConversa | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    include: { projeto: { select: { nome: true, motorPadrao: true } } },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) return null
+  const estado = estadoDe(ideia.estado)
+
+  const [recentes, registros, materiais, turnos, lida] = await Promise.all([
+    db.mensagemDaIdeia.findMany({
+      where: { ideiaId },
+      orderBy: { seq: 'desc' },
+      take: MENSAGENS_NA_TELA,
+    }),
+    db.registroDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
+    db.materialDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
+    db.turnoDePlanejamento.findMany({
+      where: { ideiaId, finalidade: 'conversar' },
+      select: { id: true, modelo: true },
+    }),
+    fotografar(db, ideia),
+  ])
+  const mensagens = recentes.reverse()
+  const usuarios = new Map(
+    (
+      await db.usuario.findMany({
+        where: { id: { in: mensagens.map((m) => m.usuarioId).filter((u): u is string => !!u) } },
+        select: { id: true, nome: true },
+      })
+    ).map((u) => [u.id, u.nome]),
+  )
+  const fontes = new Map(
+    (
+      await db.fonteDeConhecimento.findMany({
+        where: { id: { in: mensagens.map((m) => m.fonteId).filter((f): f is string => !!f) } },
+        select: { id: true, duracaoSeg: true },
+      })
+    ).map((f) => [f.id, f.duracaoSeg ?? 0]),
+  )
+  const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
+  const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
+  const ultimaPergunta = [...mensagens]
+    .reverse()
+    .find((m) => m.autor === 'parceiro' && perguntaDe(m.pergunta) !== null)
+  const respondida =
+    ultimaPergunta !== undefined &&
+    mensagens.some((m) => m.autor === 'dono' && m.seq > ultimaPergunta.seq)
+
+  const naTela: MensagemNaConversa[] = []
+  for (const m of mensagens) {
+    const autor = m.autor === 'dono' || m.autor === 'parceiro' ? m.autor : 'sistema'
+    let audio: MensagemNaConversa['audio'] = null
+    let texto = m.texto
+    if (m.fonteId !== null) {
+      const transcrito = texto !== '' ? texto : await textoDoAudio(db, m.fonteId)
+      audio = {
+        duracaoSeg: fontes.get(m.fonteId) ?? 0,
+        estado:
+          transcrito === null
+            ? 'transcrevendo'
+            : texto === '' && transcrito === '[áudio sem transcrição]'
+              ? 'sem_transcricao'
+              : 'transcrito',
+      }
+      texto = transcrito ?? ''
+    }
+    const modelo = m.turnoId ? modeloDoTurno.get(m.turnoId) : null
+    naTela.push({
+      id: m.id,
+      autor,
+      texto,
+      quando: m.criadaEm,
+      quem:
+        autor === 'dono'
+          ? (usuarios.get(m.usuarioId ?? '') ?? 'Você')
+          : autor === 'parceiro'
+            ? modelo === 'sonnet'
+              ? 'Claude Sonnet'
+              : modelo === 'opus'
+                ? 'Claude Opus'
+                : parceiroRotulo
+            : 'Estúdio',
+      audio,
+      ferramentas: autor === 'parceiro' ? ferramentasDe(m.ferramentas) : [],
+      pergunta: autor === 'parceiro' ? perguntaDe(m.pergunta) : null,
+      aberta: m.id === ultimaPergunta?.id && !respondida,
+    })
+  }
+
+  const decisoes: RegistroNoPainel[] = registros
+    .filter((r) => r.tipo === 'decisao' && (r.estado === 'aprovada' || r.estado === 'proposta'))
+    .map((r) => {
+      const origem = objeto(r.origem)
+      if (r.estado === 'proposta') {
+        return {
+          id: r.id,
+          texto: r.texto,
+          selo: { texto: 'Proposta', tom: 'atencao' as const },
+          detalhe: 'proposta do parceiro',
+          decidir: true,
+          resolver: false,
+        }
+      }
+      const doCliente = origem.doCliente === true
+      return {
+        id: r.id,
+        texto: r.texto,
+        selo: { texto: doCliente ? 'Do cliente' : 'Aprovada', tom: 'sucesso' as const },
+        detalhe: doCliente
+          ? `conhecimento · ${typeof origem.fonte === 'string' ? origem.fonte : 'item confirmado'}`
+          : r.decididoEm
+            ? `você · ${HORA.format(r.decididoEm)}`
+            : null,
+        decidir: false,
+        resolver: false,
+      }
+    })
+  const pendencias: RegistroNoPainel[] = registros
+    .filter((r) => r.tipo === 'pendencia' && r.estado === 'aberta')
+    .map((r) => {
+      const daPergunta = typeof objeto(r.origem).pergunta === 'string'
+      return {
+        id: r.id,
+        texto: r.texto,
+        selo: daPergunta
+          ? { texto: 'Espera você', tom: 'atencao' as const }
+          : { texto: 'Aberta', tom: 'neutro' as const },
+        detalhe: r.bloqueia ? 'bloqueia o plano' : null,
+        decidir: false,
+        resolver: true,
+      }
+    })
+
+  const vez = vezDoTurnoDoEstudio(lida.foto, agora)
+  const vezDoParceiro = vez?.tipo === 'conversar'
+  const espera = esperaDaConversa(
+    {
+      vezDoParceiro,
+      turnoEmCurso: lida.foto.turnoEmCurso,
+      ocupando: vezDoParceiro && !lida.foto.turnoEmCurso ? await ocupando() : null,
+    },
+    agora,
+  )
+  const modos = modosDasFerramentas(ideia.ferramentas)
+  const origem: Origem = ehOrigem(ideia.origem) ? ideia.origem : 'ideia'
+  return {
+    ideia: {
+      id: ideia.id,
+      titulo: ideia.titulo,
+      origem,
+      origemRotulo: ROTULO_DA_ORIGEM[origem],
+      projeto: ideia.projeto?.nome ?? null,
+      parceiroRotulo,
+      autonomiaRotulo:
+        ROTULO_DA_AUTONOMIA[
+          (AUTONOMIAS as readonly string[]).includes(ideia.autonomiaDoPlanejamento)
+            ? (ideia.autonomiaDoPlanejamento as Autonomia)
+            : 'assistido'
+        ],
+      webLiberada: ideia.webLiberadaEm !== null,
+      estado,
+    },
+    mensagens: naTela,
+    painel: {
+      decisoes,
+      pendencias,
+      materiais: materiais.map((m) => ({
+        id: m.id,
+        titulo: m.titulo,
+        selo: SELO_DO_MATERIAL[m.tipo] ?? m.tipo,
+      })),
+    },
+    espera,
+    consolidar: podeConsolidar({
+      estado,
+      turnoEmCurso: lida.foto.turnoEmCurso,
+      mensagensDoDono: mensagens.filter((m) => m.autor === 'dono').length,
+      pendenciasQueBloqueiam: registros.filter(
+        (r) => r.tipo === 'pendencia' && r.estado === 'aberta' && r.bloqueia,
+      ).length,
+      projeto: ideia.projeto ? { motorPadrao: ideia.projeto.motorPadrao } : null,
+    }),
+    ferramentasManuais: FERRAMENTAS_DO_PARCEIRO.filter(
+      (f) => f.naConfiguracao && modos[f.nome] === 'manual',
+    ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
   }
 }
