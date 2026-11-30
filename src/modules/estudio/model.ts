@@ -2,6 +2,7 @@
  * Regras puras do Estúdio de Planejamento: a ideia, o escopo do que o parceiro pode ler, a vez do turno de
  * conversa, quando a ideia pode virar demanda e como ela aparece na Central. O service lê, decide aqui e grava.
  */
+import { autorizar, PERMISSOES, type Sujeito } from '@/lib/auth/autorizar'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
 import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
@@ -164,6 +165,25 @@ export function escopoPermitido(
   }
   if (pedido.clienteId !== null) return escopo.clientes.includes(pedido.clienteId)
   return escopo.padroes
+}
+
+/**
+ * Quem configura a ideia lê tudo o que marcou: `conhecimento.ler` em cada cliente marcado e em cada cliente
+ * dos projetos marcados. Projeto sem cliente (o próprio Flow) só para o leitor global, a mesma regra da
+ * leitura do conhecimento (`escopoDoSujeito`).
+ */
+export function podeLerOEscopoMarcado(
+  s: Sujeito,
+  e: { clientes: readonly string[]; projetos: readonly { clientes: readonly string[] }[] },
+): boolean {
+  const leitorGlobal = s.papeis.some(
+    (p) =>
+      p.papel === 'ADMIN' ||
+      (p.clienteId === null && PERMISSOES[p.papel].includes('conhecimento.ler')),
+  )
+  if (e.projetos.some((p) => p.clientes.length === 0) && !leitorGlobal) return false
+  const clientes = new Set([...e.clientes, ...e.projetos.flatMap((p) => p.clientes)])
+  return [...clientes].every((clienteId) => autorizar(s, 'conhecimento.ler', { clienteId }))
 }
 
 /**

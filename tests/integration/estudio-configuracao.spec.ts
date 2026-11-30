@@ -113,9 +113,9 @@ describe('configurarIdeia', () => {
 
   test('cliente que o sujeito não pode ler (conhecimento.ler daquele cliente) é recusado', async () => {
     const id = await nova()
-    // Hoje só o ADMIN tem `configuracoes.gerenciar`, e ele lê todo cliente: o ramo "sem leitura do cliente"
-    // (`autorizar(s, 'conhecimento.ler', { clienteId })`) não tem sujeito real que o alcance. Fica a
-    // recusa de quem não gerencia e a do cliente inexistente.
+    // Só o ADMIN tem `configuracoes.gerenciar` e ele lê todo cliente; a regra por cliente (e projeto sem
+    // cliente só para o leitor global) é a função pura `podeLerOEscopoMarcado`, testada com sujeito
+    // restrito em `model.spec.ts`. Aqui: quem não gerencia para antes, e cliente inexistente é recusado.
     const leitorDaClinica: Sujeito = {
       usuarioId: admin.usuarioId,
       papeis: [{ papel: 'LEITOR', clienteId: clinica }],

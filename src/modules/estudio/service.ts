@@ -1,7 +1,7 @@
 /**
  * Escritas do Estúdio. Toda escrita exige `configuracoes.gerenciar` e revalida o estado dentro da transação.
  */
-import { autorizar, ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
@@ -20,6 +20,7 @@ import {
   lerParceiro,
   NIVEIS_DE_EXECUCAO,
   nivelDoBanco,
+  podeLerOEscopoMarcado,
   podeVerIdeia,
   type AprovacaoVisual,
   type Autonomia,
@@ -159,15 +160,11 @@ async function conferirEscopoDaIdeia(s: Sujeito, e: EscopoDaIdeia): Promise<void
     select: { clientes: { select: { clienteId: true } } },
   })
   if (projetos.length !== e.projetos.length) throw new ErroDeDominio('Projeto não encontrado.')
-  const todos = new Set([
-    ...e.clientes,
-    ...projetos.flatMap((p) => p.clientes.map((c) => c.clienteId)),
-  ])
-  for (const clienteId of todos) {
-    if (!autorizar(s, 'conhecimento.ler', { clienteId })) {
-      throw new ErroDeAutorizacao('conhecimento.ler')
-    }
+  const marcado = {
+    clientes: e.clientes,
+    projetos: projetos.map((p) => ({ clientes: p.clientes.map((c) => c.clienteId) })),
   }
+  if (!podeLerOEscopoMarcado(s, marcado)) throw new ErroDeAutorizacao('conhecimento.ler')
 }
 
 /**

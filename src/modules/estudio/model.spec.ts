@@ -10,6 +10,7 @@ import {
   nivelDaTela,
   nivelDoBanco,
   parceirosDaTela,
+  podeLerOEscopoMarcado,
   podeConsolidar,
   resumoDaIdeia,
   vezDoTurnoDoEstudio,
@@ -495,5 +496,42 @@ describe('lerEscopo e nível', () => {
     expect(nivelDoBanco('aprovar_desenho')).toBe('APROVAR_DESENHO')
     expect(nivelDaTela('VAI_SOZINHO')).toBe('vai_sozinho')
     expect(nivelDaTela('PLANEJAR_COMIGO')).toBe('aprovar_desenho')
+  })
+})
+
+describe('podeLerOEscopoMarcado', () => {
+  const restrito = { usuarioId: 'u', papeis: [{ papel: 'APROVADOR' as const, clienteId: 'c-1' }] }
+  const global = { usuarioId: 'u', papeis: [{ papel: 'APROVADOR' as const, clienteId: null }] }
+  const admin = { usuarioId: 'u', papeis: [{ papel: 'ADMIN' as const, clienteId: null }] }
+  const semLeitura = { usuarioId: 'u', papeis: [{ papel: 'LEITOR' as const, clienteId: null }] }
+
+  it('cliente marcado: só o que o papel lê', () => {
+    expect(podeLerOEscopoMarcado(restrito, { clientes: ['c-1'], projetos: [] })).toBe(true)
+    expect(podeLerOEscopoMarcado(restrito, { clientes: ['c-1', 'c-2'], projetos: [] })).toBe(false)
+    expect(podeLerOEscopoMarcado(global, { clientes: ['c-2'], projetos: [] })).toBe(true)
+  })
+
+  it('projeto marcado: todos os clientes dele', () => {
+    expect(
+      podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [{ clientes: ['c-1'] }] }),
+    ).toBe(true)
+    expect(
+      podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [{ clientes: ['c-1', 'c-2'] }] }),
+    ).toBe(false)
+  })
+
+  it('projeto sem cliente: só o leitor global', () => {
+    const semCliente = { clientes: [], projetos: [{ clientes: [] }] }
+    expect(podeLerOEscopoMarcado(restrito, semCliente)).toBe(false)
+    expect(podeLerOEscopoMarcado(global, semCliente)).toBe(true)
+    expect(podeLerOEscopoMarcado(admin, semCliente)).toBe(true)
+  })
+
+  it('sem conhecimento.ler não lê nada marcado; escopo vazio passa', () => {
+    expect(podeLerOEscopoMarcado(semLeitura, { clientes: ['c-1'], projetos: [] })).toBe(false)
+    expect(podeLerOEscopoMarcado(semLeitura, { clientes: [], projetos: [{ clientes: [] }] })).toBe(
+      false,
+    )
+    expect(podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [] })).toBe(true)
   })
 })
