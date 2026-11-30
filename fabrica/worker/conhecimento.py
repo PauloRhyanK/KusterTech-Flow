@@ -29,6 +29,10 @@ import flow as flow_
 INTERVALO_S = 60
 PRAZO_DA_EXTRACAO_S = 900
 PRAZO_DA_TRANSCRICAO_S = 6 * 3600
+# áudio curto do Estúdio (até 3 min): abaixo dos 30 min em que o Flow devolve a tarefa à fila (sem processar em dobro)
+PRAZO_DO_CURTO_S = 20 * 60
+MAX_DO_CURTO_S = 180
+SAIDA_DO_LONGO = 3  # transcrever.py mediu mais que --max-segundos
 ALVO_DO_FRAGMENTO = 1000
 LIMITE_DA_FALHA = 300
 PRAZO_DO_REENVIO_S = 3600  # Flow recusando o mesmo resultado por 1 h: vira falha; a falha também não vai: desiste
@@ -75,6 +79,14 @@ SCHEMA_DA_EXTRACAO = {
 
 class FalhaDaTranscricao(Exception):
     """A transcrição não saiu; o texto é curto e vai ao Flow como `falha`."""
+
+
+class AudioLongo(Exception):
+    """A duração medida passou do limite do áudio curto: nada é transcrito, a tarefa fica para a janela."""
+
+    def __init__(self, duracao_s: int):
+        super().__init__(f"{duracao_s} s")
+        self.duracao_s = duracao_s
 
 
 def _limpo(texto) -> str:
@@ -166,15 +178,27 @@ def itens_validos(saida, ordens) -> list:
     return itens[:MAX_ITENS]
 
 
-def transcrever_arquivo(caminho, whisper_python, executar=subprocess.run, prazo_s=PRAZO_DA_TRANSCRICAO_S) -> list:
-    """Roda o faster-whisper no venv dele, com prioridade baixa; devolve os segmentos."""
-    argv = ["nice", "-n", "19", whisper_python, "-I", str(SCRIPT), str(caminho)]
+def transcrever_arquivo(caminho, whisper_python, executar=subprocess.run, prazo_s=PRAZO_DA_TRANSCRICAO_S,
+                        max_segundos=None) -> list:
+    """Roda o faster-whisper no venv dele, com prioridade baixa; devolve os segmentos.
+
+    Com `max_segundos`, o script mede a duração real do áudio decodificado antes de transcrever e sai com
+    `SAIDA_DO_LONGO` (e `{"duracao": s}`) quando passa: vira `AudioLongo`.
+    """
+    limite = ["--max-segundos", str(int(max_segundos))] if max_segundos is not None else []
+    argv = ["nice", "-n", "19", whisper_python, "-I", str(SCRIPT), *limite, str(caminho)]
     try:
         feito = executar(argv, capture_output=True, text=True, timeout=prazo_s)
     except subprocess.TimeoutExpired:
         raise FalhaDaTranscricao(f"passou de {prazo_s} s") from None
     except (FileNotFoundError, PermissionError):
         raise FalhaDaTranscricao("Python do faster-whisper não encontrado") from None
+    if max_segundos is not None and feito.returncode == SAIDA_DO_LONGO:
+        try:
+            duracao = float(json.loads(feito.stdout)["duracao"])
+        except (ValueError, KeyError, TypeError):
+            raise FalhaDaTranscricao("duração do áudio ilegível") from None
+        raise AudioLongo(math.ceil(duracao))
     if feito.returncode != 0:
         ultima = (_limpo(feito.stderr).splitlines() or ["sem detalhe"])[-1]
         raise FalhaDaTranscricao(f"faster-whisper saiu com {feito.returncode}: {ultima}"[:LIMITE_DA_FALHA])
@@ -212,7 +236,9 @@ class LinhaDoConhecimento:
                 timeout_s=PRAZO_DA_EXTRACAO_S, **kw,
             )
         )
-        self.transcrever = transcrever or (lambda caminho: transcrever_arquivo(caminho, self.whisper_python))
+        self.transcrever = transcrever or (
+            lambda caminho, **kw: transcrever_arquivo(caminho, self.whisper_python, **kw)
+        )
         self._pendente = None  # (tarefaId, corpo) ainda não recebido pelo Flow
         self._agora = agora
         self._falhando_desde = None  # primeiro envio que falhou do pendente atual
@@ -222,10 +248,15 @@ class LinhaDoConhecimento:
         try:
             destino = pasta / "original"
             self.cliente.baixar_original(tarefa["id"], str(destino))
-            fragmentos = agrupar_segmentos(self.transcrever(str(destino)))
+            # curto (fora da janela): o Flow confiou na duração declarada pelo navegador; aqui ela é medida
+            limite = {"max_segundos": MAX_DO_CURTO_S, "prazo_s": PRAZO_DO_CURTO_S} if tarefa.get("curto") is True else {}
+            fragmentos = agrupar_segmentos(self.transcrever(str(destino), **limite))
             if not fragmentos:
                 return {"tentativa": tarefa["tentativa"], "falha": "nenhuma fala reconhecida"}
             return {"tentativa": tarefa["tentativa"], "fragmentos": fragmentos}
+        except AudioLongo as exc:
+            return {"tentativa": tarefa["tentativa"], "duracaoSeg": exc.duracao_s,
+                    "falha": f"o áudio tem {exc.duracao_s} s; passa de {MAX_DO_CURTO_S} s e fica para a janela da noite"}
         except FalhaDaTranscricao as exc:
             return {"tentativa": tarefa["tentativa"], "falha": _limpo(str(exc))[:LIMITE_DA_FALHA] or "falha"}
         finally:

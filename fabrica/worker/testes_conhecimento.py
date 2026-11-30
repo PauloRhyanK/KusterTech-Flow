@@ -324,6 +324,108 @@ class TranscreverTest(unittest.TestCase):
             conhecimento.transcrever_arquivo("/tmp/a.ogg", "/venv/bin/python", executar=ruim)
 
 
+class TranscreverCurtoTest(unittest.TestCase):
+    def test_curto_passa_o_limite_ao_script_e_prazo_de_20_min(self):
+        chamadas = []
+
+        def executar(argv, **kw):
+            chamadas.append((argv, kw.get("timeout")))
+            return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+        conhecimento.transcrever_arquivo("/tmp/a.webm", "/venv/bin/python", executar=executar,
+                                         max_segundos=180, prazo_s=conhecimento.PRAZO_DO_CURTO_S)
+        argv, prazo = chamadas[0]
+        self.assertEqual(argv[-3:], ["--max-segundos", "180", "/tmp/a.webm"])
+        self.assertEqual(prazo, 1200)
+        self.assertLess(conhecimento.PRAZO_DO_CURTO_S, 30 * 60)
+
+    def test_script_que_mede_mais_de_180_s_levanta_audio_longo_com_a_duracao(self):
+        def longo(argv, **kw):
+            return subprocess.CompletedProcess(argv, 3, json.dumps({"duracao": 612.4}), "")
+
+        with self.assertRaises(conhecimento.AudioLongo) as e:
+            conhecimento.transcrever_arquivo("/tmp/a.webm", "/venv/bin/python", executar=longo, max_segundos=180)
+        self.assertEqual(e.exception.duracao_s, 613)
+
+    def test_tarefa_curta_mede_e_transcreve_dentro_do_limite(self):
+        vistos = []
+
+        def transcrever(caminho, **kw):
+            vistos.append(kw)
+            return [{"inicio": 0, "fim": 10, "texto": "Oi."}]
+
+        f = FlowFalso([{**tarefa_transcrever(), "curto": True}])
+        linha(f, hora=12, transcrever=transcrever).passo()
+        self.assertEqual(vistos, [{"max_segundos": 180, "prazo_s": conhecimento.PRAZO_DO_CURTO_S}])
+        self.assertIn("fragmentos", f.enviados[0][1])
+
+    def test_tarefa_curta_que_passa_de_180_s_falha_sem_transcrever_e_manda_a_duracao(self):
+        def transcrever(caminho, **kw):
+            raise conhecimento.AudioLongo(612)
+
+        f = FlowFalso([{**tarefa_transcrever(), "curto": True}])
+        self.assertEqual(linha(f, hora=12, transcrever=transcrever).passo(), "enviou")
+        self.assertEqual(f.enviados[0][1], {
+            "tentativa": 2, "duracaoSeg": 612,
+            "falha": "o áudio tem 612 s; passa de 180 s e fica para a janela da noite",
+        })
+
+    def test_tarefa_da_janela_nao_leva_limite(self):
+        vistos = []
+
+        def transcrever(caminho, **kw):
+            vistos.append(kw)
+            return [{"inicio": 0, "fim": 1, "texto": "Oi."}]
+
+        linha(FlowFalso([tarefa_transcrever()]), hora=23, transcrever=transcrever).passo()
+        self.assertEqual(vistos, [{}])
+
+
+class ScriptDoWhisperTest(unittest.TestCase):
+    """transcrever.py com um faster_whisper falso (o real só existe no venv da oficina)."""
+
+    def _rodar(self, argv, amostras):
+        import contextlib
+        import io
+        import sys
+        import types
+
+        import transcrever
+
+        carregou = []
+        falso = types.ModuleType("faster_whisper")
+        falso.decode_audio = lambda caminho, sampling_rate: [0.0] * amostras
+
+        class Modelo:
+            def __init__(self, *a, **kw):
+                carregou.append(True)
+
+            def transcribe(self, audio, **kw):
+                return [types.SimpleNamespace(start=0, end=1, text="Oi")], None
+
+        falso.WhisperModel = Modelo
+        saida = io.StringIO()
+        anterior = sys.modules.get("faster_whisper")
+        sys.modules["faster_whisper"] = falso
+        try:
+            with contextlib.redirect_stdout(saida):
+                codigo = transcrever.main(argv)
+        finally:
+            if anterior is None:
+                del sys.modules["faster_whisper"]
+            else:
+                sys.modules["faster_whisper"] = anterior
+        return codigo, json.loads(saida.getvalue()), carregou
+
+    def test_acima_do_limite_sai_com_3_sem_carregar_o_modelo(self):
+        codigo, saida, carregou = self._rodar(["t", "--max-segundos", "180", "/tmp/a"], 16000 * 200)
+        self.assertEqual((codigo, saida, carregou), (3, {"duracao": 200.0}, []))
+
+    def test_dentro_do_limite_transcreve(self):
+        codigo, saida, carregou = self._rodar(["t", "--max-segundos", "180", "/tmp/a"], 16000 * 60)
+        self.assertEqual((codigo, saida, carregou), (0, [{"inicio": 0, "fim": 1, "texto": "Oi"}], [True]))
+
+
 class ClienteTest(unittest.TestCase):
     def test_pega_tarefa_com_os_tipos(self):
         c, t = cliente((200, {"tarefa": {"id": "t1"}}))

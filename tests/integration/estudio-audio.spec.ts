@@ -472,6 +472,46 @@ describe('transcrever_curto (decisão 5)', () => {
     expect(await pegarTarefaDeConhecimento(['transcrever_curto'], min(31))).not.toBeNull()
   })
 
+  test('a tarefa curta vai marcada curto: true; a reunião de projeto não', async () => {
+    await reuniaoDeProjeto()
+    await anexarNaIdeia(admin, await ideia(), gravacao({ duracaoSeg: 60 }), min(1))
+    const curta = await pegarTarefaDeConhecimento(['transcrever_curto'], min(2))
+    expect(curta).toMatchObject({ tipo: 'transcrever', curto: true })
+    const reuniao = await pegarTarefaDeConhecimento(['transcrever'], min(2))
+    expect(reuniao).not.toHaveProperty('curto')
+  })
+
+  test('o worker mediu mais de 180 s: a duração fica gravada e o áudio sai do curto (vai para a noite)', async () => {
+    const ideiaId = await ideia()
+    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 60 }), AGORA)
+    const t = await pegarTarefaDeConhecimento(['transcrever_curto'], AGORA)
+    expect(
+      await receberResultadoDeConhecimento(
+        t!.id,
+        { tentativa: t!.tentativa, falha: 'o áudio tem 612 s', duracaoSeg: 612 },
+        AGORA,
+      ),
+    ).toBe('aplicado')
+    expect(await db.fonteDeConhecimento.findFirstOrThrow({ where: { ideiaId } })).toMatchObject({
+      duracaoSeg: 612,
+    })
+    expect(await pegarTarefaDeConhecimento(['transcrever_curto'], min(1))).toBeNull()
+    expect(await pegarTarefaDeConhecimento(['transcrever'], min(1))).not.toBeNull()
+  })
+
+  test('duração medida não muda fonte que não é de ideia', async () => {
+    await reuniaoDeProjeto()
+    const t = await pegarTarefaDeConhecimento(['transcrever'], AGORA)
+    await receberResultadoDeConhecimento(
+      t!.id,
+      { tentativa: t!.tentativa, falha: 'x', duracaoSeg: 5 },
+      AGORA,
+    )
+    expect(
+      await db.fonteDeConhecimento.findFirstOrThrow({ where: { titulo: 'Reunião de projeto' } }),
+    ).toMatchObject({ duracaoSeg: null })
+  })
+
   test('com o Estúdio desligado, transcrever_curto não entrega nada', async () => {
     await anexarNaIdeia(admin, await ideia(), gravacao(), AGORA)
     modulos.estudio = false

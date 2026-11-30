@@ -85,7 +85,12 @@ export const extracaoSchema = z.strictObject({
   custoUsd: z.number().min(0),
 })
 
-export const falhaSchema = z.strictObject({ tentativa, falha: z.string().trim().min(1).max(300) })
+export const falhaSchema = z.strictObject({
+  tentativa,
+  falha: z.string().trim().min(1).max(300),
+  /** Duração real que o worker mediu (áudio curto que passou do limite): o áudio vai para a janela. */
+  duracaoSeg: z.number().int().min(0).max(86_400).optional(),
+})
 
 export const resultadoDoWorkerSchema = z.union([falhaSchema, transcricaoSchema, extracaoSchema])
 export type ResultadoDoWorker = z.infer<typeof resultadoDoWorkerSchema>

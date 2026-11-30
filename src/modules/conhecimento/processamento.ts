@@ -40,6 +40,8 @@ export interface TarefaParaOWorker {
   tentativa: number
   fonte: { titulo: string; tipo: string; dataDoDocumento: string | null }
   original?: { mime: string; tamanho: number }
+  /** Áudio curto do Estúdio: o worker mede a duração real e falha (com ela) acima de 180 s. */
+  curto?: true
   fragmentos?: { ordem: number; inicioSeg: number | null; fimSeg: number | null; texto: string }[]
 }
 
@@ -126,7 +128,15 @@ export async function pegarTarefaDeConhecimento(
     select: {
       mime: true,
       tamanho: true,
-      fonte: { select: { titulo: true, tipo: true, dataDoDocumento: true } },
+      fonte: {
+        select: {
+          titulo: true,
+          tipo: true,
+          dataDoDocumento: true,
+          ideiaId: true,
+          duracaoSeg: true,
+        },
+      },
     },
   })
   const tarefa: TarefaParaOWorker = {
@@ -139,8 +149,17 @@ export async function pegarTarefaDeConhecimento(
       dataDoDocumento: r.fonte.dataDoDocumento?.toISOString().slice(0, 10) ?? null,
     },
   }
-  if (tarefa.tipo === 'transcrever') tarefa.original = { mime: r.mime, tamanho: r.tamanho }
-  else
+  if (tarefa.tipo === 'transcrever') {
+    tarefa.original = { mime: r.mime, tamanho: r.tamanho }
+    if (
+      r.fonte.ideiaId !== null &&
+      r.fonte.duracaoSeg !== null &&
+      r.fonte.duracaoSeg <= DURACAO_DO_CURTO_S &&
+      r.tamanho <= TAMANHO_DO_CURTO
+    ) {
+      tarefa.curto = true
+    }
+  } else
     tarefa.fragmentos = await db.fragmento.findMany({
       where: { revisaoId: pega.revisaoId },
       orderBy: { ordem: 'asc' },
@@ -208,6 +227,13 @@ export async function receberResultadoDeConhecimento(
           : feita,
     })
     if (tomado.count === 0) return 'obsoleto'
+    // a duração que o worker mediu vale mais que a declarada pelo navegador (só em fonte de ideia)
+    if ('falha' in corpo && corpo.duracaoSeg !== undefined) {
+      await tx.fonteDeConhecimento.updateMany({
+        where: { id: alvo.revisao.fonteId, ideiaId: { not: null } },
+        data: { duracaoSeg: corpo.duracaoSeg },
+      })
+    }
     if ('fragmentos' in corpo) await aplicarTranscricao(tx, t.revisaoId, corpo.fragmentos)
     else if ('itens' in corpo) {
       const n = await aplicarExtracao(tx, t.revisaoId, corpo.itens, agora)
