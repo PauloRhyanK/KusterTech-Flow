@@ -1,6 +1,11 @@
 import type { Prisma } from '@prisma/client'
 import type { EstadoDoPedido } from '@/modules/fila-de-publicacao/model'
-import { CAUDA_DA_PUBLICACAO, EVENTOS_DA_RESSALVA, ressalvaDaDemanda } from './ressalva'
+import {
+  CAUDA_DA_PUBLICACAO,
+  EVENTOS_DA_RESSALVA,
+  ressalvaDaDemanda,
+  projetoDoAviso,
+} from './ressalva'
 import { estadoNoFio } from '@/modules/fila-de-publicacao/contrato'
 import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -35,6 +40,7 @@ import {
   type TelaDeDemandas,
   type ExtrasDasPartes,
   type TriagemDaDemanda,
+  resolucaoDe,
 } from './apresentacao'
 import { fraseDaDemanda, grupoAteOAr } from './partes'
 import { comoParte } from './partes-service'
@@ -194,6 +200,29 @@ export function paraDemandaNaLista(d: LinhaDaDemandaNaLista): DemandaNaLista {
   }
 }
 
+/** Anota nas demandas com aviso em que pé está a demanda pedida para resolver. */
+async function comResolucoes<T extends DemandaNaLista>(demandas: T[], agora: Date): Promise<T[]> {
+  const pedidas = (d: DemandaNaLista) =>
+    d.encerrada === 'no_ar' && !d.ressalva?.conferidaEm ? (d.ressalva?.resolucoes ?? []) : []
+  const ids = demandas.flatMap(pedidas)
+  if (ids.length === 0) return demandas
+  const filhas = await db.demanda.findMany({
+    // De projeto arquivado ela não anda mais: o aviso volta.
+    where: { id: { in: ids }, projeto: { arquivadoEm: null } },
+    select: SELECAO_DA_DEMANDA_NA_LISTA,
+  })
+  const porId = new Map(filhas.map((f) => [f.id, paraDemandaNaLista(f)]))
+  return demandas.map((d) => {
+    // Vale a mais nova que não acabou sem publicar.
+    const resolucao = pedidas(d)
+      .toReversed()
+      .map((id) => porId.get(id))
+      .map((filha) => filha && resolucaoDe(filha, agora))
+      .find((r) => r !== undefined)
+    return resolucao ? { ...d, resolucao } : d
+  })
+}
+
 /**
  * A tela Demandas (spec "demanda até o ar", 5.3): os quatro números e os grupos — as abertas e as
  * que fecharam no ar nos últimos 30 dias. As encerradas como `entregue` antes das partes ficam
@@ -268,7 +297,20 @@ export async function obterListaDeDemandas(
       : null,
   ])
 
-  const todas = [...abertas, ...noAr].map(paraDemandaNaLista)
+  const todas = await comResolucoes([...abertas, ...noAr].map(paraDemandaNaLista), agora)
+  const doFiltro = await comResolucoes<DemandaNaTabela>(
+    (daTabela ?? []).slice(0, LIMITE_DA_TABELA).map((d) => ({
+      ...paraDemandaNaLista(d),
+      clientes: d.projeto.clientes.map((c) => c.cliente.nome).sort((a, b) => a.localeCompare(b)),
+      repositorios: [
+        ...new Set([
+          d.repositorio.nomeCompleto,
+          ...d.partes.map((p) => p.repositorio.nomeCompleto),
+        ]),
+      ],
+    })),
+    agora,
+  )
   const deHoje = orientadas.filter((d) => ehDeHoje(d.atualizadaEm, agora)).map(paraDemandaNaLista)
   const semFiltro = montarGrupos(todas, agora)
   return {
@@ -300,17 +342,7 @@ export async function obterListaDeDemandas(
     f: FiltrosDaTabela,
     quando: Date,
   ): TabelaDeDemandas {
-    const visiveis = linhas.slice(0, LIMITE_DA_TABELA).map((d): DemandaNaTabela => ({
-      ...paraDemandaNaLista(d),
-      clientes: d.projeto.clientes.map((c) => c.cliente.nome).sort((a, b) => a.localeCompare(b)),
-      repositorios: [
-        ...new Set([
-          d.repositorio.nomeCompleto,
-          ...d.partes.map((p) => p.repositorio.nomeCompleto),
-        ]),
-      ],
-    }))
-    const prontas = visiveis.map((d) => linhaDaTabela(d, quando))
+    const prontas = doFiltro.map((d) => linhaDaTabela(d, quando))
     return {
       linhas: f.ordem === 'estado' ? ordenarPorEstado(prontas, f.sentido) : prontas,
       truncada: linhas.length > LIMITE_DA_TABELA,
@@ -512,6 +544,7 @@ export async function obterPaginaDaDemanda(
   })
   const naLista = paraDemandaNaLista({ ...d, eventos: daRessalva })
   const ressalva = d.encerrada === 'no_ar' ? (naLista.ressalva ?? null) : null
+  const [comResolucao] = await comResolucoes([naLista], agora)
   const feitaEm = partes
     .map((p) => p.feitaEm)
     .filter((data) => data !== null)
@@ -607,7 +640,12 @@ export async function obterPaginaDaDemanda(
       : d.encerrada === 'no_ar'
         ? `✓ ${partes.length > 0 ? fraseDaDemanda(partes).texto : 'No ar'}`
         : null,
-    ressalva: ressalva && { ...ressalva, feitaEm: feitaEm ?? null, noArEm: d.noArEm },
+    ressalva: ressalva && {
+      ...ressalva,
+      feitaEm: feitaEm ?? null,
+      noArEm: d.noArEm,
+      resolucao: comResolucao!.resolucao,
+    },
     desfazer: {
       ressalva: podeAgir && Boolean(ressalva?.conferidaEm),
       partes:
@@ -685,11 +723,11 @@ export interface FormularioDeDemanda {
   }[]
 }
 
-/** O título e a descrição da demanda que resolve uma ressalva; null sem ressalva aberta. */
+/** A demanda que resolve uma ressalva, já preenchida; null sem ressalva aberta. */
 export async function obterResolucao(
   sujeito: Sujeito,
   demandaId: string,
-): Promise<{ titulo: string; descricao: string } | null> {
+): Promise<{ titulo: string; descricao: string; projetoId: string; demandaId: string } | null> {
   exigirPermissao(sujeito, 'projetos.gerenciar')
   if (!UUID.test(demandaId)) return null
   const d = await db.demanda.findUnique({
@@ -697,6 +735,7 @@ export async function obterResolucao(
     select: {
       titulo: true,
       encerrada: true,
+      projetoId: true,
       eventos: {
         where: { tipo: { in: EVENTOS_DA_RESSALVA } },
         orderBy: { seq: 'asc' },
@@ -706,7 +745,13 @@ export async function obterResolucao(
   })
   const ressalva = d?.encerrada === 'no_ar' ? ressalvaDaDemanda(d.eventos) : null
   if (!d || !ressalva || ressalva.conferidaEm) return null
+  const projetos = await db.projeto.findMany({
+    where: { arquivadoEm: null },
+    select: { id: true, nome: true },
+  })
   return {
+    demandaId,
+    projetoId: projetoDoAviso(ressalva.motivo, projetos, d.projetoId),
     titulo: `Resolver: ${d.titulo}`.slice(0, 120),
     descricao: `A demanda “${d.titulo}” foi publicada com aviso: ${ressalva.motivo} Entregar o que falta para ela funcionar.`,
   }

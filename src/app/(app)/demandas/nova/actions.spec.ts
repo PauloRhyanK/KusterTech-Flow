@@ -72,3 +72,20 @@ describe('criarDemandaAction: planejamento pesado', () => {
     expect(criarDemandaMock).not.toHaveBeenCalled()
   })
 })
+
+describe('criarDemandaAction: vinda do Resolver', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    obterSessaoMock.mockResolvedValue(sessao)
+    criarDemandaMock.mockResolvedValue({ id: 'd1' })
+  })
+
+  test('leva a demanda que está sendo resolvida', async () => {
+    const resolver = randomUUID()
+    await expect(criarDemandaAction({}, formulario({ resolver }))).rejects.toThrow('NEXT_REDIRECT')
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ resolve: resolver }),
+    )
+  })
+})
