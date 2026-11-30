@@ -1,0 +1,4 @@
+{
+  "status": 404,
+  "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"no frame with that id accessible to this account\"}}"
+}

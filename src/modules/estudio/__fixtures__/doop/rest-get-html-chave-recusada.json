@@ -1,0 +1,4 @@
+{
+  "status": 401,
+  "body": "{\"error\":{\"code\":\"unauthorized\",\"message\":\"send an agent key as `Authorization: Bearer <chave>` (Settings → Agent keys)\"}}"
+}

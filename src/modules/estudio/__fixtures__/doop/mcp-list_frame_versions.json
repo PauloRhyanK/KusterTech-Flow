@@ -1,0 +1,5 @@
+{
+  "status": 200,
+  "contentType": "application/json",
+  "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"frame\\\": {\\n    \\\"id\\\": \\\"mxNcxqIta8\\\",\\n    \\\"pageId\\\": \\\"rO8ht6dYE5\\\",\\n    \\\"name\\\": \\\"Tela Exemplo\\\",\\n    \\\"approvalStatus\\\": \\\"draft\\\",\\n    \\\"approval\\\": null,\\n    \\\"x\\\": 120,\\n    \\\"y\\\": 120,\\n    \\\"width\\\": 1440,\\n    \\\"height\\\": 900,\\n    \\\"updatedAt\\\": \\\"2026-11-30T16:59:16.740Z\\\",\\n    \\\"updatedBy\\\": \\\"Doop CLI\\\",\\n    \\\"htmlBytes\\\": 37,\\n    \\\"image_url\\\": \\\"http://localhost:4410/i/mxNcxqIta8.png?scale=2\\\"\\n  },\\n  \\\"versions\\\": [\\n    {\\n      \\\"id\\\": \\\"18cgD3B_05\\\",\\n      \\\"savedBy\\\": \\\"Doop CLI\\\",\\n      \\\"savedByKind\\\": \\\"agent\\\",\\n      \\\"savedAt\\\": \\\"2026-11-30T16:59:16.719Z\\\",\\n      \\\"width\\\": 1440,\\n      \\\"height\\\": 900,\\n      \\\"htmlBytes\\\": 34\\n    }\\n  ]\\n}\"}]},\"jsonrpc\":\"2.0\",\"id\":7}"
+}
