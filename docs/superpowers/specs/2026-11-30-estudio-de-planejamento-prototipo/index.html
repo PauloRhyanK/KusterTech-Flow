@@ -1,0 +1,1177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Estúdio de Planejamento</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Protótipo navegável do Estúdio de Planejamento e Produto (KusterTech Flow). Só desenho, dados fictícios.
+   Tokens copiados de docs/identidade-visual.md. Layout: menu lateral Midnight + área de trabalho; no celular
+   (container < 760px) vira barra superior + abas embaixo. */
+:root {
+  --bg: #F5F7FA; --surface: #FFFFFF; --subtle: #EDF2F5; --elevated: #FFFFFF;
+  --t1: #172033; --t2: #607083; --t3: #8290A1;
+  --border: #DCE4EA; --border-strong: #C6D2DC;
+  --action: #2D6BE4; --action-hover: #2358BE; --on-action: #FFFFFF;
+  --context: #138D82; --focus: #5B8FF9;
+  --ok: #287A50; --info: #2D6BE4; --warn: #A96011; --err: #B34343; --neutral: #607083; --exec: #7157A6;
+  --nav-bg: #0B1120; --nav-t: #A7B4C9; --nav-t1: #E8EFFF; --nav-sel: #72D9C3;
+  --grid-dot: #C6D2DC; --shadow: 0 1px 2px rgba(23,32,51,.06), 0 4px 16px rgba(23,32,51,.04);
+  /* telas do produto do cliente fictício (papel fixo, igual nos dois temas) */
+  --ab-bg: #FFFFFF; --ab-fg: #1D2733; --ab-mute: #6B7785; --ab-line: #E3E8EE; --ab-acc: #0F7B6C; --ab-acc-soft: #DDF3EF; --ab-on: #FFFFFF;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --r: 14px; --r-s: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0B1120; --surface: #121A2C; --subtle: #0F1728; --elevated: #1A2338;
+  --t1: #E8EFFF; --t2: #A7B4C9; --t3: #7E8DA6; --border: #26334A; --border-strong: #34445F;
+  --action: #2D6BE4; --action-hover: #3D7AF0; --on-action: #FFFFFF; --context: #72D9C3; --focus: #5B8FF9;
+  --ok: #72D9A2; --info: #78A4FF; --warn: #F2B85B; --err: #FF8585; --neutral: #A7B4C9; --exec: #B49AE8;
+  --nav-bg: #080D19; --grid-dot: #26334A; --shadow: 0 2px 18px rgba(0,0,0,.35);
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0B1120; --surface: #121A2C; --subtle: #0F1728; --elevated: #1A2338;
+  --t1: #E8EFFF; --t2: #A7B4C9; --t3: #7E8DA6; --border: #26334A; --border-strong: #34445F;
+  --action: #2D6BE4; --action-hover: #3D7AF0; --on-action: #FFFFFF; --context: #72D9C3; --focus: #5B8FF9;
+  --ok: #72D9A2; --info: #78A4FF; --warn: #F2B85B; --err: #FF8585; --neutral: #A7B4C9; --exec: #B49AE8;
+  --nav-bg: #080D19; --grid-dot: #26334A; --shadow: 0 2px 18px rgba(0,0,0,.35);
+  color-scheme: dark; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--t1); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+h1, h2, h3 { margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h1 { font-size: 22px; font-weight: 650; line-height: 1.25; }
+h2 { font-size: 17px; font-weight: 600; line-height: 1.3; }
+h3 { font-size: 14px; font-weight: 600; }
+p { margin: 0; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.mute { color: var(--t2); }
+.mute3 { color: var(--t3); }
+.small { font-size: 12px; }
+.ic { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.ic.s { width: 15px; height: 15px; }
+
+/* ---------- barra do protótipo (fora do produto) ---------- */
+.proto {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  padding-block: 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 40; background: var(--surface); }
+.proto .marca { font-weight: 650; white-space: nowrap; }
+.proto .marca span { color: var(--context); font-size: 11px; letter-spacing: .18em; margin-left: 6px; }
+.proto .aviso { font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .08em; }
+.passos { display: flex; gap: 4px; overflow-x: auto; flex: 1 1 420px; min-width: 0; scrollbar-width: none; }
+.passos a { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; font-size: 12px; color: var(--t2); text-decoration: none; border: 1px solid transparent; }
+.passos a b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--t3); }
+.passos a.on { background: color-mix(in srgb, var(--action) 12%, transparent); color: var(--t1); border-color: color-mix(in srgb, var(--action) 40%, transparent); }
+.passos a.on b { color: var(--action); }
+.disp { display: inline-flex; border: 1px solid var(--border); border-radius: 99px; padding: 2px; }
+.disp button { border: 0; background: none; padding: 4px 10px; border-radius: 99px; font-size: 12px; color: var(--t2); display: inline-flex; gap: 5px; align-items: center; }
+.disp button.on { background: var(--subtle); color: var(--t1); font-weight: 600; }
+
+/* ---------- palco: computador ou moldura de celular ---------- */
+.palco { padding-block: 16px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.app { max-width: 1360px; margin: 0 auto; background: var(--bg); border: 1px solid var(--border); border-radius: 18px; overflow: clip; box-shadow: var(--shadow); }
+.palco.celular .moldura { width: 390px; max-width: 100%; height: 800px; max-height: calc(100vh - 120px); margin: 0 auto; transform: translateZ(0); border-radius: 34px; border: 8px solid var(--nav-bg); overflow: hidden; box-shadow: var(--shadow); }
+.palco.celular .app { height: 100%; overflow-y: auto; border: 0; border-radius: 0; box-shadow: none; }
+@media (max-width: 760px) {
+  .palco { padding: 0; }
+  .app, .palco.celular .app, .palco.celular .moldura { border: 0; transform: none; border-radius: 0; box-shadow: none; width: 100%; height: auto; max-height: none; overflow: visible; }
+  .disp { display: none; }
+  .proto .aviso { display: none; }
+}
+
+.casco { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 760px; }
+.lado { background: var(--nav-bg); color: var(--nav-t); padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; }
+.lado .logo { color: var(--nav-t1); font-weight: 600; font-size: 16px; padding: 0 10px 16px; }
+.lado .logo i { font-style: normal; color: #5B8FF9; font-weight: 700; }
+.lado .logo small { display: block; font-size: 9px; letter-spacing: .2em; color: var(--nav-sel); margin-top: -2px; text-align: right; width: 92px; }
+.lado a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px; color: var(--nav-t); text-decoration: none; font-size: 13px; border-left: 2px solid transparent; }
+.lado a.on { background: rgba(114,217,195,.10); color: var(--nav-t1); border-left-color: var(--nav-sel); }
+.lado a .novo { margin-left: auto; font-size: 10px; color: var(--nav-sel); border: 1px solid rgba(114,217,195,.4); border-radius: 99px; padding: 0 6px; }
+.lado .rodape { margin-top: auto; font-size: 11px; padding: 10px; color: var(--nav-t); opacity: .8; }
+.area { min-width: 0; display: flex; flex-direction: column; }
+.tela { display: none; padding: 22px 26px 40px; min-width: 0; flex: 1; }
+.tela.on { display: block; }
+.tela.cheia { padding: 0; }
+.tela.cheia.on { display: flex; flex-direction: column; }
+.barra-cel { display: none; }
+.abas { display: none; }
+
+/* ---------- componentes ---------- */
+.cartao { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 16px; }
+.cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 18px; }
+.cab .dir { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: var(--r-s); border: 1px solid var(--border-strong); background: var(--surface); font-weight: 600; font-size: 13px; text-decoration: none; color: var(--t1); white-space: nowrap; }
+.btn:hover { border-color: var(--t3); }
+.btn.pri { background: var(--action); border-color: var(--action); color: var(--on-action); }
+.btn.pri:hover { background: var(--action-hover); }
+.btn.fant { border-color: transparent; background: transparent; color: var(--t2); }
+.btn.peq { padding: 5px 10px; font-size: 12px; }
+.btn.grande { padding: 12px 20px; font-size: 15px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--t2); white-space: nowrap; text-decoration: none; }
+.chip b { color: var(--t1); font-weight: 600; }
+.chip.clic:hover { border-color: var(--border-strong); color: var(--t1); }
+.est { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 650; letter-spacing: .02em; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.est::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.est.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.est.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
+.est.err { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+.est.info { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
+.est.exec { color: var(--exec); background: color-mix(in srgb, var(--exec) 13%, transparent); }
+.est.neu { color: var(--neutral); background: color-mix(in srgb, var(--neutral) 12%, transparent); }
+.rotulo { font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--t3); }
+.linha { display: flex; align-items: center; gap: 10px; }
+.pilha { display: flex; flex-direction: column; gap: 12px; }
+.sep { height: 1px; background: var(--border); margin: 6px 0; }
+
+/* ---------- 1. central de criação ---------- */
+.central { max-width: 880px; margin: 0 auto; }
+.central h1 { font-size: 26px; margin-bottom: 4px; }
+.compor { margin-top: 18px; padding: 6px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+.compor textarea { width: 100%; min-height: 92px; border: 0; background: transparent; resize: vertical; padding: 12px 14px; font-size: 15px; outline: none; }
+.compor .acoes { display: flex; align-items: center; gap: 6px; padding: 4px 6px; flex-wrap: wrap; }
+.icone-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border); background: var(--subtle); display: grid; place-items: center; color: var(--t2); }
+.icone-btn:hover { color: var(--t1); border-color: var(--border-strong); }
+.icone-btn.mic { background: color-mix(in srgb, var(--context) 14%, var(--surface)); color: var(--context); border-color: color-mix(in srgb, var(--context) 35%, transparent); }
+.comecos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.comeco { text-decoration: none; color: inherit; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); display: flex; gap: 10px; align-items: flex-start; }
+.comeco:hover { border-color: var(--action); }
+.comeco .ic { color: var(--context); margin-top: 2px; }
+.comeco strong { display: block; font-size: 13px; }
+.comeco span { font-size: 12px; color: var(--t2); }
+.aviso-fab { margin-top: 22px; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--err) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--err) 30%, var(--border)); }
+.aviso-fab .ic { color: var(--err); }
+.aviso-fab div { flex: 1; min-width: 0; }
+.continuar { margin-top: 22px; display: grid; gap: 8px; }
+.item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); text-decoration: none; color: inherit; }
+.item:hover { border-color: var(--border-strong); }
+.item .t { font-weight: 600; }
+.item .m { grid-column: 1; font-size: 12px; color: var(--t2); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.item .s { grid-row: 1 / span 2; grid-column: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+
+/* ---------- 2. como vamos trabalhar ---------- */
+.config { max-width: 900px; margin: 0 auto; }
+.bloco { padding: 18px 0; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; }
+.bloco:last-of-type { border-bottom: 0; }
+.bloco > div:first-child p { font-size: 12px; color: var(--t2); margin-top: 4px; }
+.opcs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.opcs.tres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.opc { position: relative; display: block; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+.opc input { position: absolute; opacity: 0; pointer-events: none; }
+.opc strong { display: block; font-size: 13px; }
+.opc span { display: block; font-size: 12px; color: var(--t2); }
+.opc .tag { position: absolute; top: 10px; right: 10px; }
+.opc:has(input:checked) { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); background: color-mix(in srgb, var(--action) 5%, var(--surface)); }
+.opc:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.opc.off { opacity: .6; cursor: not-allowed; }
+.ferr { display: grid; gap: 6px; }
+.ferr .f { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.ferr .f small { display: block; color: var(--t2); font-size: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 4px 9px; font-size: 12px; color: var(--t2); }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--subtle); color: var(--t1); font-weight: 600; }
+.nota-custo { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ok); }
+
+/* ---------- 3. conversa + painel ---------- */
+.estudio { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 760px; }
+.conv { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
+.conv-cab { padding: 14px 22px; border-bottom: 1px solid var(--border); background: var(--surface); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.conv-cab h1 { font-size: 18px; flex: 1 1 260px; }
+.conv-cab .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.msgs { padding: 18px 22px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+.msg { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; max-width: 760px; }
+.msg .av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 650; }
+.msg.dono .av { background: var(--subtle); color: var(--t1); border: 1px solid var(--border); }
+.msg.parc .av { background: color-mix(in srgb, var(--context) 16%, var(--surface)); color: var(--context); }
+.msg.esp .av { background: color-mix(in srgb, var(--exec) 16%, var(--surface)); color: var(--exec); }
+.msg .quem { font-size: 12px; color: var(--t3); margin-bottom: 3px; }
+.msg .quem b { color: var(--t1); font-weight: 600; }
+.msg .txt p + p { margin-top: 8px; }
+.audio { display: inline-flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 99px; background: var(--subtle); border: 1px solid var(--border); font-size: 12px; margin-bottom: 6px; }
+.audio .onda { width: 90px; height: 16px; background: repeating-linear-gradient(90deg, var(--t3) 0 2px, transparent 2px 5px); mask: linear-gradient(90deg, #000 60%, transparent); opacity: .6; border-radius: 2px; }
+.ferram { margin: 8px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.ferram summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12px; color: var(--t2); }
+.ferram summary::-webkit-details-marker { display: none; }
+.ferram summary .ic { color: var(--context); }
+.ferram ul { margin: 0; padding: 4px 14px 10px 34px; font-size: 12px; color: var(--t2); }
+.ferram li + li { margin-top: 4px; }
+.fonte { font-family: var(--mono); font-size: 11px; color: var(--t3); }
+.caminhos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.caminho { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.caminho.rec { border-color: color-mix(in srgb, var(--action) 50%, var(--border)); }
+.caminho strong { display: block; font-size: 13px; }
+.caminho span { font-size: 12px; color: var(--t2); }
+.peca { display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); margin-top: 8px; text-decoration: none; color: inherit; }
+.peca:hover { border-color: var(--action); }
+.miniaturas { display: flex; gap: 5px; }
+.miniaturas i { width: 26px; height: 46px; border-radius: 5px; background: var(--ab-bg); border: 1px solid var(--border-strong); position: relative; overflow: hidden; }
+.miniaturas i::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: 5px; height: 6px; border-radius: 2px; background: var(--ab-acc); }
+.pergunta { border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); border-radius: 14px; padding: 12px 14px; }
+.pergunta .rotulo { color: var(--warn); }
+.pergunta .ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.compositor { position: sticky; bottom: 0; padding: 12px 22px 16px; background: linear-gradient(transparent, var(--bg) 22%); }
+.compositor .caixa { display: flex; align-items: flex-end; gap: 6px; padding: 8px; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface); box-shadow: var(--shadow); }
+.compositor textarea { flex: 1; min-width: 0; border: 0; resize: none; background: transparent; outline: none; padding: 8px; min-height: 40px; }
+.compositor .extras { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.painel { background: var(--surface); display: flex; flex-direction: column; min-width: 0; }
+.painel-cab { display: flex; gap: 2px; padding: 10px 10px 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.painel-cab button { border: 0; background: none; padding: 8px 10px; font-size: 13px; color: var(--t2); border-bottom: 2px solid transparent; white-space: nowrap; }
+.painel-cab button b { font-weight: 600; color: var(--t3); margin-left: 3px; font-variant-numeric: tabular-nums; }
+.painel-cab button.on { color: var(--t1); border-bottom-color: var(--context); font-weight: 600; }
+.painel-corpo { padding: 14px; display: none; flex-direction: column; gap: 8px; }
+.painel-corpo.on { display: flex; }
+.reg { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.reg .linha { justify-content: space-between; align-items: flex-start; }
+.reg p { font-size: 13px; }
+.reg .mute3 { font-size: 11px; margin-top: 4px; }
+.reg .acoes { display: flex; gap: 6px; margin-top: 8px; }
+.fechar-folha { display: none; }
+
+/* ---------- 4. canvas ---------- */
+.cv-cab { padding: 12px 18px; border-bottom: 1px solid var(--border); background: var(--surface); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cv-cab h1 { font-size: 17px; }
+.cv-cab .dir { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.cv { display: grid; grid-template-columns: 200px minmax(0, 1fr) 290px; flex: 1; min-height: 700px; }
+.mapa { border-right: 1px solid var(--border); background: var(--surface); padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.mapa .grupo { margin-top: 8px; }
+.mapa button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; font-size: 13px; color: var(--t1); }
+.mapa button:hover, .mapa button.on { background: var(--subtle); }
+.mapa button .n { font-family: var(--mono); font-size: 11px; color: var(--t3); width: 16px; }
+.mapa button .bola { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; }
+.bola.ok { background: var(--ok); } .bola.warn { background: var(--warn); } .bola.neu { background: var(--neutral); }
+.quadro { position: relative; overflow: auto; background-color: var(--bg); background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.2px); background-size: 18px 18px; padding: 26px; }
+.trilha { display: flex; align-items: flex-start; gap: 0; margin-bottom: 26px; }
+.trilha .nome-trilha { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--t3); margin-right: 10px; align-self: center; }
+.seta { width: 42px; align-self: center; height: 2px; background: var(--context); position: relative; margin: 0 4px; flex: none; }
+.seta::after { content: ""; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-left-color: var(--context); border-right: 0; }
+.prancha { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.prancha .leg { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; color: var(--t2); }
+.prancha .leg b { color: var(--t1); font-weight: 600; }
+.tel { width: 188px; height: 360px; border-radius: 20px; background: var(--ab-bg); color: var(--ab-fg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); padding: 14px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 11px; position: relative; overflow: hidden; }
+.tel.largo { width: 330px; height: 230px; border-radius: 12px; }
+.tel .ttl { font-weight: 650; font-size: 13px; }
+.tel .sub { color: var(--ab-mute); font-size: 10px; }
+.tel .dias { display: flex; gap: 4px; }
+.tel .dias span { flex: 1; text-align: center; padding: 4px 0; border-radius: 6px; border: 1px solid var(--ab-line); font-size: 10px; }
+.tel .dias span.sel { background: var(--ab-acc); color: var(--ab-on); border-color: var(--ab-acc); }
+.tel .hor { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.tel .hor span { padding: 6px 0; text-align: center; border-radius: 6px; background: var(--ab-acc-soft); color: var(--ab-acc); font-weight: 600; font-size: 10px; }
+.tel .campo { border: 1px solid var(--ab-line); border-radius: 6px; padding: 6px 8px; color: var(--ab-mute); font-size: 10px; }
+.tel .campo.novo { border-color: var(--ab-acc); }
+.tel .cta { margin-top: auto; background: var(--ab-acc); color: var(--ab-on); text-align: center; border-radius: 8px; padding: 9px; font-weight: 650; font-size: 11px; }
+.tel .cta.maior { padding: 12px; font-size: 12px; }
+.tel .ok-grande { width: 54px; height: 54px; border-radius: 50%; background: var(--ab-acc-soft); color: var(--ab-acc); display: grid; place-items: center; margin: 30px auto 6px; font-size: 26px; font-weight: 700; }
+.tel .tab { display: grid; grid-template-columns: 50px 1fr 70px; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--ab-line); font-size: 10px; }
+.tel .tab b { font-weight: 600; }
+.tel .pill { font-size: 9px; padding: 1px 6px; border-radius: 99px; background: var(--ab-acc-soft); color: var(--ab-acc); justify-self: start; }
+.el { border-radius: 6px; transition: box-shadow .12s; }
+.modo-editar .el { cursor: pointer; }
+.modo-editar .el:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
+.el.sel { box-shadow: 0 0 0 2px var(--action) !important; }
+.el.sel::after { content: attr(data-nome); position: absolute; transform: translateY(-22px); font-size: 10px; background: var(--action); color: var(--on-action); padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.el { position: relative; }
+.marca-dif { box-shadow: 0 0 0 2px var(--warn) !important; }
+.marca-sai { box-shadow: 0 0 0 2px var(--err) !important; text-decoration: line-through; opacity: .7; }
+.jogar { display: none; justify-content: center; align-items: center; padding: 30px; flex-direction: column; gap: 14px; }
+.modo-navegar .trilhas { display: none; }
+.modo-navegar .jogar { display: flex; }
+.jogar .tel { transform: scale(1.18); transform-origin: top center; margin-bottom: 70px; }
+.jogar .tel [data-vai] { cursor: pointer; }
+.insp { border-left: 1px solid var(--border); background: var(--surface); padding: 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.insp textarea { width: 100%; min-height: 76px; resize: vertical; border: 1px solid var(--border-strong); border-radius: 10px; padding: 8px 10px; background: var(--bg); outline: none; }
+.insp textarea:focus { border-color: var(--action); }
+.vazio { padding: 14px; border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--t2); font-size: 13px; text-align: center; }
+.comp { display: flex; flex-wrap: wrap; gap: 6px; }
+.versoes-lista { display: grid; gap: 6px; }
+.v { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); }
+.v .mono { color: var(--t1); font-weight: 500; }
+.v.atual { border-color: var(--action); }
+.pedido-ok { font-size: 12px; color: var(--ok); display: none; align-items: center; gap: 6px; }
+.pedido-ok.on { display: flex; }
+
+/* ---------- 5. comparar versões ---------- */
+.comparar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 14px; }
+.lado-v { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px; border-radius: var(--r); border: 1px solid var(--border); background-color: var(--bg); background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.2px); background-size: 18px 18px; }
+.mudancas { display: grid; gap: 6px; margin-top: 16px; }
+.mud { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; }
+.mud .sinal { font-family: var(--mono); font-weight: 600; width: 16px; text-align: center; }
+.alerta { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); font-size: 13px; }
+.alerta .ic { color: var(--warn); margin-top: 1px; }
+
+/* ---------- 6. plano mestre ---------- */
+.fluxo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; position: relative; margin-top: 8px; }
+.dem { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dem .num { font-family: var(--mono); font-size: 11px; color: var(--t3); }
+.dem h3 { font-size: 14px; }
+.dem .lib { font-size: 12px; display: flex; gap: 6px; align-items: center; color: var(--t2); }
+.dem .lib .ic { color: var(--context); }
+.dem details summary { cursor: pointer; font-size: 12px; color: var(--action); font-weight: 600; }
+.dem details ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--t2); }
+.dem.bloq { border-style: dashed; }
+.dem.meio { grid-column: 2; }
+.dep { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--t2); }
+.dep .traco { flex: 1; height: 2px; background: linear-gradient(90deg, var(--context), transparent); }
+.leva { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.leva div { padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+.leva b { display: block; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.leva span { font-size: 12px; color: var(--t2); }
+.simples { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 12px; border: 1px dashed var(--border-strong); font-size: 13px; color: var(--t2); margin-top: 14px; }
+
+/* ---------- 7. crítico ---------- */
+.placar { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }
+.placar .p { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); min-width: 150px; flex: 1 1 150px; }
+.placar .p b { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.placar .p.err b { color: var(--err); } .placar .p.warn b { color: var(--warn); } .placar .p.neu b { color: var(--neutral); }
+.achado { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
+.achado.err { border-left-color: var(--err); }
+.achado.warn { border-left-color: var(--warn); }
+.achado .acoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.achado.feito { opacity: .65; }
+.achado .res { display: none; font-size: 12px; color: var(--ok); align-items: center; gap: 6px; }
+.achado.feito .res { display: flex; }
+.achado.feito .acoes { display: none; }
+.rodadas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rodada { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+.rodada.agora { border-color: var(--action); }
+.rodada strong { display: block; font-size: 13px; }
+.duas { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+
+/* ---------- 8. aprovação ---------- */
+.aprov { max-width: 820px; margin: 0 auto; }
+.conf { display: grid; gap: 8px; margin-top: 14px; }
+.conf .c { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.conf .c .ic { color: var(--ok); }
+.conf .c.warn .ic { color: var(--warn); }
+.quem-faz { width: 100%; border-collapse: collapse; font-size: 13px; }
+.quem-faz td { padding: 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+.quem-faz td:first-child { color: var(--t2); width: 38%; padding-right: 10px; }
+.fim { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 20px; }
+.feito-ok { display: none; margin-top: 18px; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--ok) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.feito-ok.on { display: block; }
+
+/* ======================= CELULAR (container) ======================= */
+/* celular: classe .cel no #app (JS: tela estreita ou botão Celular) */
+  .cel .casco { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .cel .lado { display: none; }
+  .cel .barra-cel { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
+  .cel .barra-cel .t { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cel .barra-cel .sino { position: relative; }
+  .cel .barra-cel .sino i { position: absolute; top: 5px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
+  .cel .abas { display: grid; grid-template-columns: repeat(4, 1fr); position: sticky; bottom: 0; z-index: 6; background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .cel .abas a { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 9px; font-size: 11px; color: var(--t3); text-decoration: none; }
+  .cel .abas a.on { color: var(--context); font-weight: 600; }
+  .cel .tela:not(.cheia) { padding: 16px 16px 28px; }
+  .cel h1, .cel .central h1 { font-size: 21px; }
+  .cel .comecos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cel .comeco span { display: none; }
+  .cel .item { grid-template-columns: minmax(0, 1fr); }
+  .cel .item .s { grid-row: auto; grid-column: 1; flex-direction: row; align-items: center; }
+  .cel .bloco { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .cel .opcs, .cel .opcs.tres { grid-template-columns: minmax(0, 1fr); }
+  .cel .estudio { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .cel .conv { border-right: 0; }
+  .cel .conv-cab { padding: 12px 16px; }
+  .cel .conv-cab .dir-conv { display: none; }
+  .cel .msgs { padding: 14px 16px; }
+  .cel .msg { grid-template-columns: 26px minmax(0, 1fr); }
+  .cel .msg .av { width: 26px; height: 26px; font-size: 11px; }
+  .cel .caminhos { grid-template-columns: minmax(0, 1fr); }
+  .cel .compositor { padding: 10px 12px 12px; bottom: 49px; }
+  .cel .compositor .extras .so-pc { display: none; }
+  .cel .painel { position: fixed; inset: auto 0 0 0; max-height: 78%; border-radius: 18px 18px 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,.25); z-index: 20; padding-bottom: env(safe-area-inset-bottom, 0px); overflow-y: auto; }
+  .cel .painel:not(.aberto), .cel .insp:not(.aberto) { display: none; }
+  .cel .fechar-folha { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 0; }
+  .cel .abrir-painel { display: inline-flex !important; }
+  .cel .cv-cab { padding: 10px 14px; }
+  .cel .cv-cab .so-pc { display: none; }
+  .cel .cv { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .cel .mapa { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px 10px; gap: 4px; }
+  .cel .mapa .rotulo, .cel .mapa .grupo { display: none; }
+  .cel .mapa button { width: auto; flex: none; white-space: nowrap; }
+  .cel .quadro { padding: 16px; }
+  .cel .trilha { overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
+  .cel .trilha .nome-trilha { display: none; }
+  .cel .prancha { scroll-snap-align: center; }
+  .cel .seta { width: 18px; }
+  .cel .insp { position: fixed; inset: auto 0 0 0; border-left: 0; border-radius: 18px 18px 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,.25); z-index: 20; max-height: 72%; overflow-y: auto; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+
+  .cel .insp .so-pc { display: none; }
+  .cel .fechar-insp { display: flex !important; }
+  .cel .comparar { grid-template-columns: minmax(0, 1fr); }
+  .cel .lado-v .tel { transform: none; }
+  .cel .fluxo { grid-template-columns: minmax(0, 1fr); }
+  .cel .dem.meio { grid-column: auto; }
+  .cel .leva { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cel .duas { grid-template-columns: minmax(0, 1fr); }
+  .cel .rodadas { grid-template-columns: minmax(0, 1fr); }
+  .cel .cab .dir { margin-left: 0; width: 100%; }
+  .cel .cab .dir .btn { flex: 1; justify-content: center; }
+  .cel .jogar .tel { transform: none; margin-bottom: 0; }
+  .cel .fim .btn.pri { width: 100%; justify-content: center; }
+.abrir-painel { display: none !important; }
+.fechar-insp { display: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.3 3.3 0 014.7 4.7l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0012 3z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0M16 4.5a3.5 3.5 0 010 7M18 14a6 6 0 013.5 6"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></symbol>
+  <symbol id="i-canvas" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="5" rx="1.2"/><rect x="15" y="4" width="6" height="5" rx="1.2"/><rect x="9" y="15" width="6" height="5" rx="1.2"/><path d="M9 6.5h6M6 9v3.5h6V15M18 9v3.5h-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 10"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16M19 19v2H6"/></symbol>
+  <symbol id="i-flow" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M6 8l5 8.3M18 8l-5 8.3"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></symbol>
+  <symbol id="i-browser" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0112 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9zM10 20a2 2 0 004 0"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+  <symbol id="i-factory" viewBox="0 0 24 24"><path d="M3 21V10l6 4V10l6 4V5h6v16z"/></symbol>
+  <symbol id="i-scale" viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7a3.5 3.5 0 006 0zM19 7l-3 7a3.5 3.5 0 006 0zM8 21h8"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-desk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+  <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M12 2v20"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+</svg>
+
+<header class="proto">
+  <div class="marca">Estúdio de Planejamento<span>PROTÓTIPO</span></div>
+  <nav class="passos" id="passos" aria-label="Telas do protótipo">
+    <a href="#inicio"><b>1</b> Central</a>
+    <a href="#comecar"><b>2</b> Como trabalhar</a>
+    <a href="#conversa"><b>3</b> Conversa</a>
+    <a href="#canvas"><b>4</b> Canvas</a>
+    <a href="#versoes"><b>5</b> Versões</a>
+    <a href="#plano"><b>6</b> Plano mestre</a>
+    <a href="#critico"><b>7</b> Crítico</a>
+    <a href="#aprovacao"><b>8</b> Aprovação</a>
+  </nav>
+  <div class="disp" role="group" aria-label="Tamanho da tela">
+    <button type="button" id="btn-pc" class="on"><svg class="ic s"><use href="#i-desk"/></svg>Computador</button>
+    <button type="button" id="btn-cel"><svg class="ic s"><use href="#i-phone"/></svg>Celular</button>
+  </div>
+  <span class="aviso">Dados fictícios</span>
+</header>
+
+<div class="palco" id="palco">
+<div class="moldura"><div class="app" id="app">
+<div class="casco">
+  <aside class="lado" aria-label="Menu do Flow">
+    <div class="logo">Kuster<i>Tech</i><small>FLOW</small></div>
+    <a href="#inicio"><svg class="ic"><use href="#i-home"/></svg>Início</a>
+    <a href="#inicio" class="on" data-menu="estudio"><svg class="ic"><use href="#i-bulb"/></svg>Estúdio<span class="novo">novo</span></a>
+    <a href="#inicio"><svg class="ic"><use href="#i-list"/></svg>Demandas</a>
+    <a href="#inicio"><svg class="ic"><use href="#i-factory"/></svg>Fábrica</a>
+    <a href="#inicio"><svg class="ic"><use href="#i-book"/></svg>Conhecimento</a>
+    <a href="#inicio"><svg class="ic"><use href="#i-scale"/></svg>Decidir</a>
+    <div class="rodape">Oficina livre · fila 1</div>
+  </aside>
+
+  <div class="area">
+    <div class="barra-cel">
+      <span class="t" id="titulo-cel">Estúdio</span>
+      <button class="icone-btn sino" type="button" aria-label="Avisos"><svg class="ic"><use href="#i-bell"/></svg><i></i></button>
+    </div>
+
+    <!-- ============ 1. CENTRAL DE CRIAÇÃO ============ -->
+    <main class="tela" data-tela="inicio" data-titulo="Estúdio">
+      <div class="central">
+        <h1>O que vamos criar?</h1>
+        <p class="mute">Comece do jeito que for mais fácil. Não precisa de projeto nem de demanda.</p>
+        <div class="compor">
+          <label for="ideia" class="rotulo" style="position:absolute;left:-9999px">Sua ideia</label>
+          <textarea id="ideia" placeholder="Conte a ideia do seu jeito. Pode colar texto, anexar arquivos ou gravar um áudio."></textarea>
+          <div class="acoes">
+            <button class="icone-btn" type="button" aria-label="Anexar"><svg class="ic"><use href="#i-clip"/></svg></button>
+            <button class="icone-btn mic" type="button" aria-label="Gravar áudio"><svg class="ic"><use href="#i-mic"/></svg></button>
+            <span class="chip" style="margin-left:4px"><svg class="ic s"><use href="#i-lock"/></svg>Claude · Opus · assistido</span>
+            <a class="btn pri" href="#comecar" style="margin-left:auto">Começar <svg class="ic s"><use href="#i-chev"/></svg></a>
+          </div>
+        </div>
+        <div class="comecos">
+          <a class="comeco" href="#comecar"><svg class="ic"><use href="#i-bulb"/></svg><div><strong>Ideia solta</strong><span>Explorar sem compromisso</span></div></a>
+          <a class="comeco" href="#comecar"><svg class="ic"><use href="#i-plus"/></svg><div><strong>Projeto novo</strong><span>Do zero, com Canvas</span></div></a>
+          <a class="comeco" href="#comecar"><svg class="ic"><use href="#i-up"/></svg><div><strong>Evoluir um projeto</strong><span>O parceiro lê o que já existe</span></div></a>
+          <a class="comeco" href="#comecar"><svg class="ic"><use href="#i-users"/></svg><div><strong>Reunião ou áudio</strong><span>Vira transcrição e decisões</span></div></a>
+          <a class="comeco" href="#comecar"><svg class="ic"><use href="#i-doc"/></svg><div><strong>Documento</strong><span>PDF, texto ou planilha</span></div></a>
+          <a class="comeco" href="#inicio"><svg class="ic"><use href="#i-bolt"/></svg><div><strong>Demanda rápida</strong><span>Vai direto para a Fábrica</span></div></a>
+        </div>
+
+        <div class="aviso-fab" role="status">
+          <svg class="ic"><use href="#i-alert"/></svg>
+          <div><strong>O crítico terminou o plano da Agenda online</strong><p class="small mute">1 bloqueador espera você</p></div>
+          <a class="btn peq" href="#critico">Ver</a>
+        </div>
+
+        <div class="cab" style="margin:22px 0 0"><h2>Continuar</h2></div>
+        <div class="continuar">
+          <a class="item" href="#conversa">
+            <span class="t">Agenda online da Clínica Exemplo</span>
+            <span class="m"><span>Ideia · sem projeto ainda</span><span>Desenhos 3 de 4 aprovados</span><span>há 10 min</span></span>
+            <span class="s"><span class="est warn">2 pendências</span><span class="mute3 small">Claude · Opus</span></span>
+          </a>
+          <a class="item" href="#conversa">
+            <span class="t">Relatórios mensais do Portal Exemplo</span>
+            <span class="m"><span>Evolução · Portal Exemplo</span><span>Plano mestre com 4 demandas</span><span>ontem</span></span>
+            <span class="s"><span class="est exec">Crítico revisando</span><span class="mute3 small">Claude · Sonnet</span></span>
+          </a>
+          <a class="item" href="#conversa">
+            <span class="t">Importar planilhas de estoque</span>
+            <span class="m"><span>Ideia solta</span><span>Só conversa, nada decidido</span><span>há 6 dias</span></span>
+            <span class="s"><span class="est neu">Parada</span><span class="mute3 small">Codex · GPT</span></span>
+          </a>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============ 2. COMO VAMOS TRABALHAR ============ -->
+    <main class="tela" data-tela="comecar" data-titulo="Como vamos trabalhar">
+      <div class="config">
+        <div class="cab">
+          <div><h1>Como vamos trabalhar</h1><p class="mute">Dá para mudar a qualquer momento da conversa.</p></div>
+        </div>
+
+        <section class="bloco">
+          <div><h3>Parceiro de planejamento</h3><p>Quem conversa e planeja com você. Quem executa é escolhido no plano.</p></div>
+          <div class="opcs">
+            <label class="opc"><input type="radio" name="parc" checked><strong>Claude Code · Opus</strong><span>Assinatura principal. O mais cuidadoso.</span><span class="tag est info">Recomendado</span></label>
+            <label class="opc"><input type="radio" name="parc"><strong>Claude Code · Sonnet</strong><span>Mais rápido, gasta menos cota.</span></label>
+            <label class="opc off"><input type="radio" name="parc" disabled><strong>Codex · GPT</strong><span>Conta desligada em Contas e cotas.</span><span class="tag est neu">Desligado</span></label>
+            <label class="opc off"><input type="radio" name="parc" disabled><strong>Antigravity · Gemini</strong><span>Conta desligada em Contas e cotas.</span><span class="tag est neu">Desligado</span></label>
+          </div>
+        </section>
+
+        <section class="bloco">
+          <div><h3>Autonomia no planejamento</h3><p>Em todos os modos ele pode parar para perguntar o que for importante.</p></div>
+          <div class="opcs tres">
+            <label class="opc"><input type="radio" name="aut"><strong>Colaborativo</strong><span>Propõe e espera você a cada passo.</span></label>
+            <label class="opc"><input type="radio" name="aut" checked><strong>Assistido</strong><span>Segue sozinho e para nas decisões de produto.</span></label>
+            <label class="opc"><input type="radio" name="aut"><strong>Autônomo</strong><span>Faz o plano inteiro e chama você só se travar.</span></label>
+          </div>
+        </section>
+
+        <section class="bloco">
+          <div><h3>Desenhos</h3><p>Aprovação visual é separada do plano.</p></div>
+          <div class="opcs">
+            <label class="opc"><input type="radio" name="des" checked><strong>Aprovo cada tela</strong><span>Nenhuma tela entra no plano sem o seu ok.</span></label>
+            <label class="opc"><input type="radio" name="des"><strong>Aprovo o conjunto</strong><span>Um ok para todas as telas no fim.</span></label>
+          </div>
+        </section>
+
+        <section class="bloco">
+          <div><h3>Depois do plano</h3><p>Mesmas regras de hoje na Fábrica.</p></div>
+          <div class="opcs">
+            <label class="opc"><input type="radio" name="exe" checked><strong>Eu aprovo o plano</strong><span>A Fábrica só começa com o seu ok.</span></label>
+            <label class="opc"><input type="radio" name="exe"><strong>Vai sozinho se o risco for baixo</strong><span>Sem tela, sem arquivo sensível, crítico aprovou.</span></label>
+          </div>
+        </section>
+
+        <section class="bloco">
+          <div><h3>O que o parceiro pode ler</h3><p>Ele só lê o que estiver marcado aqui.</p></div>
+          <div class="opcs">
+            <label class="opc"><input type="checkbox" checked><strong>O que eu mandar</strong><span>Conversa, anexos e áudios.</span></label>
+            <label class="opc"><input type="checkbox" checked><strong>Conhecimento da Clínica Exemplo</strong><span>Regras, decisões e reuniões do cliente.</span></label>
+            <label class="opc"><input type="checkbox"><strong>Projeto: Portal Exemplo</strong><span>Código e demandas, só leitura.</span></label>
+            <label class="opc"><input type="checkbox"><strong>Padrões da KusterTech</strong><span>Componentes e identidade reutilizáveis.</span></label>
+          </div>
+        </section>
+
+        <section class="bloco">
+          <div><h3>Ferramentas</h3><p>Automática: usa quando precisar. Manual: só quando você pedir.</p></div>
+          <div class="ferr">
+            <div class="f"><div><strong>Base de conhecimento</strong><small>Regras e reuniões do cliente</small></div><div class="seg"><button class="on" type="button">Auto</button><button type="button">Manual</button><button type="button">Não</button></div></div>
+            <div class="f"><div><strong>Demandas parecidas</strong><small>"Já existe algo assim?"</small></div><div class="seg"><button class="on" type="button">Auto</button><button type="button">Manual</button><button type="button">Não</button></div></div>
+            <div class="f"><div><strong>Diagramas e Canvas</strong><small>Archify, telas e protótipos</small></div><div class="seg"><button class="on" type="button">Auto</button><button type="button">Manual</button><button type="button">Não</button></div></div>
+            <div class="f"><div><strong>Navegador</strong><small>Abrir o site no ar</small></div><div class="seg"><button type="button">Auto</button><button class="on" type="button">Manual</button><button type="button">Não</button></div></div>
+            <div class="f"><div><strong>Pesquisa na web</strong><small>Concorrentes, documentação</small></div><div class="seg"><button type="button">Auto</button><button class="on" type="button">Manual</button><button type="button">Não</button></div></div>
+            <div class="f"><div><strong>Especialistas</strong><small>Segurança, dados, interface</small></div><div class="seg"><button type="button">Auto</button><button class="on" type="button">Manual</button><button type="button">Não</button></div></div>
+          </div>
+        </section>
+        <div class="fim">
+          <a class="btn pri grande" href="#conversa">Começar a conversa</a>
+          <span class="nota-custo"><svg class="ic s"><use href="#i-checkc"/></svg>Tudo pela assinatura. Sem custo extra.</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============ 3. CONVERSA + PAINEL ============ -->
+    <main class="tela cheia" data-tela="conversa" data-titulo="Agenda online">
+      <div class="estudio">
+        <section class="conv">
+          <div class="conv-cab">
+            <h1>Agenda online da Clínica Exemplo</h1>
+            <div class="chips">
+              <a class="chip clic" href="#comecar"><b>Claude · Opus</b> planejando</a>
+              <a class="chip clic" href="#comecar">Assistido</a>
+              <span class="chip">Ideia · sem projeto</span>
+              <button class="chip clic abrir-painel" type="button" id="abrir-painel"><svg class="ic s"><use href="#i-panel"/></svg>Painel · 2 pendências</button>
+            </div>
+            <div class="dir-conv" style="display:flex;gap:8px">
+              <a class="btn" href="#canvas"><svg class="ic s"><use href="#i-canvas"/></svg>Canvas</a>
+              <a class="btn pri" href="#plano">Consolidar plano</a>
+            </div>
+          </div>
+          <div class="msgs">
+            <div class="msg dono"><div class="av">P</div><div>
+              <div class="quem"><b>Paulo</b> · 09:12</div>
+              <div class="audio"><svg class="ic s"><use href="#i-play"/></svg><span class="onda"></span>0:42 · transcrito</div>
+              <div class="txt"><p>Quero que os pacientes marquem consulta sozinhos pelo celular, e a recepção veja tudo num painel do dia.</p></div>
+            </div></div>
+
+            <div class="msg parc"><div class="av">C</div><div>
+              <div class="quem"><b>Parceiro</b> · Claude Opus</div>
+              <details class="ferram"><summary><svg class="ic s"><use href="#i-book"/></svg>Consultei a base de conhecimento e as demandas · 4 achados</summary>
+                <ul>
+                  <li>Retorno só até 30 dias da consulta. <span class="fonte">reunião 12/11 · min 14</span></li>
+                  <li>Recepção confirma tudo por telefone hoje. <span class="fonte">reunião 12/11 · min 22</span></li>
+                  <li>Demanda parecida de agosto, encerrada sem código. <span class="fonte">demanda #a91c</span></li>
+                  <li>Padrão KusterTech de seletor de horário. <span class="fonte">padrões · componentes</span></li>
+                </ul>
+              </details>
+              <div class="txt"><p>Vejo dois caminhos. Qual faz mais sentido para a clínica agora?</p></div>
+              <div class="caminhos">
+                <div class="caminho rec"><span class="est info">Recomendo</span><strong>Marcação com confirmação da recepção</strong><span>Começa simples, a recepção aprova cada horário.</span></div>
+                <div class="caminho"><strong>Marcação automática</strong><span>Mais rápido para o paciente, mais regras para cuidar.</span></div>
+              </div>
+            </div></div>
+
+            <div class="msg dono"><div class="av">P</div><div>
+              <div class="quem"><b>Paulo</b> · 09:20</div>
+              <div class="txt"><p>Gosto do primeiro. Desenha para eu ver como fica no celular do paciente.</p></div>
+            </div></div>
+
+            <div class="msg parc"><div class="av">C</div><div>
+              <div class="quem"><b>Parceiro</b> · Claude Opus</div>
+              <div class="txt"><p>Montei a jornada e quatro telas no Canvas. A tela da recepção ainda é rascunho.</p></div>
+              <a class="peca" href="#canvas"><span class="miniaturas"><i></i><i></i><i></i></span><span><strong>Canvas · 4 telas · v3</strong><br><span class="small mute">3 aprovadas, 1 em revisão</span></span><svg class="ic s" style="margin-left:auto"><use href="#i-chev"/></svg></a>
+              <a class="peca" href="#canvas"><svg class="ic" style="color:var(--context)"><use href="#i-flow"/></svg><span><strong>Diagrama da jornada</strong><br><span class="small mute">Archify · paciente e recepção</span></span><svg class="ic s" style="margin-left:auto"><use href="#i-chev"/></svg></a>
+            </div></div>
+
+            <div class="msg esp"><div class="av"><svg class="ic s"><use href="#i-shield"/></svg></div><div>
+              <div class="quem"><b>Especialista em segurança</b> · Claude Sonnet · segunda opinião</div>
+              <div class="txt"><p>É dado de saúde. Sugiro não pedir o motivo da consulta no formulário e limitar quem vê o painel.</p></div>
+            </div></div>
+
+            <div class="msg parc"><div class="av">C</div><div>
+              <div class="quem"><b>Parceiro</b> · Claude Opus</div>
+              <div class="pergunta">
+                <span class="rotulo">Preciso de você</span>
+                <p style="margin-top:4px"><strong>Como o paciente recebe a confirmação?</strong></p>
+                <div class="ops">
+                  <button class="btn peq" type="button">WhatsApp</button>
+                  <button class="btn peq" type="button">E-mail</button>
+                  <button class="btn peq" type="button">Os dois</button>
+                  <span class="small mute" style="align-self:center">ou escreva</span>
+                </div>
+              </div>
+            </div></div>
+          </div>
+
+          <div class="compositor">
+            <div class="caixa">
+              <button class="icone-btn" type="button" aria-label="Anexar"><svg class="ic"><use href="#i-clip"/></svg></button>
+              <label for="msg" style="position:absolute;left:-9999px">Mensagem</label>
+              <textarea id="msg" rows="1" placeholder="Converse, peça opções, um desenho, uma comparação…"></textarea>
+              <button class="icone-btn mic" type="button" aria-label="Gravar áudio"><svg class="ic"><use href="#i-mic"/></svg></button>
+              <button class="icone-btn" type="button" aria-label="Enviar" style="background:var(--action);color:var(--on-action);border-color:var(--action)"><svg class="ic"><use href="#i-send"/></svg></button>
+            </div>
+            <div class="extras">
+              <span class="chip clic"><svg class="ic s"><use href="#i-flow"/></svg>Diagrama</span>
+              <span class="chip clic"><svg class="ic s"><use href="#i-canvas"/></svg>Desenhar tela</span>
+              <span class="chip clic"><svg class="ic s"><use href="#i-users"/></svg>Especialista</span>
+              <span class="chip clic so-pc"><svg class="ic s"><use href="#i-globe"/></svg>Pesquisar na web</span>
+              <span class="chip clic so-pc"><svg class="ic s"><use href="#i-browser"/></svg>Abrir site</span>
+              <a class="chip clic" href="#critico"><svg class="ic s"><use href="#i-scale"/></svg>Pedir crítica</a>
+            </div>
+          </div>
+        </section>
+
+        <aside class="painel" id="painel" aria-label="Painel do planejamento">
+          <div class="fechar-folha"><h2>Painel</h2><button class="icone-btn" type="button" id="fechar-painel" aria-label="Fechar"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="painel-cab" role="tablist">
+            <button class="on" type="button" data-aba="dec">Decisões<b>4</b></button>
+            <button type="button" data-aba="pen">Pendências<b>2</b></button>
+            <button type="button" data-aba="mat">Materiais<b>5</b></button>
+            <button type="button" data-aba="des">Desenhos<b>4</b></button>
+          </div>
+          <div class="painel-corpo on" data-corpo="dec">
+            <div class="reg"><div class="linha"><p>Paciente marca sem criar conta, só com o celular.</p><span class="est ok">Aprovada</span></div><p class="mute3">você · 09:20</p></div>
+            <div class="reg"><div class="linha"><p>Recepção confirma cada horário na primeira versão.</p><span class="est ok">Aprovada</span></div><p class="mute3">você · 09:20</p></div>
+            <div class="reg"><div class="linha"><p>Retorno só até 30 dias da consulta.</p><span class="est ok">Do cliente</span></div><p class="mute3">conhecimento · reunião 12/11 min 14</p></div>
+            <div class="reg"><div class="linha"><p>Não pedir o motivo da consulta.</p><span class="est warn">Proposta</span></div><p class="mute3">especialista em segurança</p>
+              <div class="acoes"><button class="btn peq" type="button">Aprovar</button><button class="btn peq fant" type="button">Recusar</button></div></div>
+          </div>
+          <div class="painel-corpo" data-corpo="pen">
+            <div class="reg"><div class="linha"><p>Como o paciente recebe a confirmação?</p><span class="est warn">Espera você</span></div><p class="mute3">bloqueia a demanda 4 do plano</p></div>
+            <div class="reg"><div class="linha"><p>Quem pode cancelar uma consulta?</p><span class="est neu">Aberta</span></div><p class="mute3">o parceiro vai propor</p></div>
+          </div>
+          <div class="painel-corpo" data-corpo="mat">
+            <div class="reg"><div class="linha"><p>Áudio de 0:42</p><span class="est neu">Transcrito</span></div></div>
+            <div class="reg"><div class="linha"><p>Reunião com a clínica · 12/11</p><span class="est neu">3 trechos</span></div></div>
+            <div class="reg"><div class="linha"><p>Foto do caderno da recepção</p><span class="est neu">Imagem</span></div></div>
+            <div class="reg"><div class="linha"><p>Diagrama da jornada</p><span class="est neu">Archify</span></div></div>
+            <div class="reg"><div class="linha"><p>Pesquisa: agendas de clínicas</p><span class="est neu">Web</span></div></div>
+            <button class="btn peq" type="button"><svg class="ic s"><use href="#i-plus"/></svg>Anexar material</button>
+          </div>
+          <div class="painel-corpo" data-corpo="des">
+            <div class="reg"><div class="linha"><p>1 · Escolher horário</p><span class="est ok">Aprovada v2</span></div></div>
+            <div class="reg"><div class="linha"><p>2 · Seus dados</p><span class="est warn">v3 em revisão</span></div></div>
+            <div class="reg"><div class="linha"><p>3 · Pronto</p><span class="est ok">Aprovada v1</span></div></div>
+            <div class="reg"><div class="linha"><p>4 · Painel do dia</p><span class="est ok">Aprovada v2</span></div></div>
+            <a class="btn peq" href="#canvas">Abrir o Canvas</a>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ============ 4. CANVAS ============ -->
+    <main class="tela cheia" data-tela="canvas" data-titulo="Canvas">
+      <div class="cv-cab">
+        <h1>Canvas · Agenda online</h1>
+        <div class="seg" role="group" aria-label="Modo">
+          <button type="button" class="on" id="modo-editar"><svg class="ic s" style="vertical-align:-3px"><use href="#i-cursor"/></svg> Editar</button>
+          <button type="button" id="modo-navegar"><svg class="ic s" style="vertical-align:-3px"><use href="#i-play"/></svg> Navegar</button>
+        </div>
+        <div class="dir">
+          <span class="chip so-pc"><svg class="ic s"><use href="#i-layers"/></svg>Identidade: Clínica Exemplo</span>
+          <a class="btn peq" href="#versoes"><svg class="ic s"><use href="#i-compare"/></svg>Comparar versões</a>
+          <a class="btn peq so-pc" href="#conversa"><svg class="ic s"><use href="#i-chat"/></svg>Conversa</a>
+        </div>
+      </div>
+      <div class="cv">
+        <nav class="mapa" aria-label="Mapa de telas">
+          <span class="rotulo">Mapa de telas</span>
+          <span class="grupo rotulo" style="text-transform:none;letter-spacing:0;font-weight:600;color:var(--t2)">Paciente</span>
+          <button type="button" data-ir="t1"><span class="n">1</span>Escolher horário<span class="bola ok"></span></button>
+          <button type="button" data-ir="t2"><span class="n">2</span>Seus dados<span class="bola warn"></span></button>
+          <button type="button" data-ir="t3"><span class="n">3</span>Pronto<span class="bola ok"></span></button>
+          <span class="grupo rotulo" style="text-transform:none;letter-spacing:0;font-weight:600;color:var(--t2)">Recepção</span>
+          <button type="button" data-ir="t4"><span class="n">4</span>Painel do dia<span class="bola ok"></span></button>
+        </nav>
+
+        <div class="quadro modo-editar" id="quadro">
+          <div class="trilhas">
+            <div class="trilha">
+              <span class="nome-trilha">Paciente</span>
+              <div class="prancha" id="t1">
+                <div class="leg"><b>1 · Escolher horário</b><span class="est ok">v2</span></div>
+                <div class="tel">
+                  <div class="ttl el" data-nome="Título" data-tela="1">Marque sua consulta</div>
+                  <div class="sub">Clínica Exemplo · Dra. Ana</div>
+                  <div class="dias el" data-nome="Seletor de dia" data-tela="1"><span>Seg</span><span class="sel">Ter</span><span>Qua</span><span>Qui</span></div>
+                  <div class="hor el" data-nome="Horários livres" data-tela="1"><span>08:30</span><span>09:00</span><span>10:30</span><span>14:00</span><span>15:30</span><span>16:00</span></div>
+                  <div class="cta el" data-nome="Botão Continuar" data-tela="1">Continuar</div>
+                </div>
+              </div>
+              <span class="seta"></span>
+              <div class="prancha" id="t2">
+                <div class="leg"><b>2 · Seus dados</b><span class="est warn">v3</span></div>
+                <div class="tel">
+                  <div class="ttl el" data-nome="Título" data-tela="2">Seus dados</div>
+                  <div class="sub">Ter, 09:00</div>
+                  <div class="campo el" data-nome="Campo Nome" data-tela="2">Nome completo</div>
+                  <div class="campo el" data-nome="Campo Celular" data-tela="2">Celular</div>
+                  <div class="campo el novo" data-nome="Campo Convênio" data-tela="2">Convênio (opcional)</div>
+                  <div class="cta maior el" data-nome="Botão Confirmar" data-tela="2">Confirmar horário</div>
+                </div>
+              </div>
+              <span class="seta"></span>
+              <div class="prancha" id="t3">
+                <div class="leg"><b>3 · Pronto</b><span class="est ok">v1</span></div>
+                <div class="tel">
+                  <div class="ok-grande el" data-nome="Ícone de sucesso" data-tela="3">✓</div>
+                  <div class="ttl el" data-nome="Mensagem" data-tela="3" style="text-align:center">Pedido enviado</div>
+                  <div class="sub" style="text-align:center">A recepção confirma em até 2 horas.</div>
+                  <div class="cta el" data-nome="Botão Voltar" data-tela="3" style="background:var(--ab-acc-soft);color:var(--ab-acc)">Voltar ao início</div>
+                </div>
+              </div>
+            </div>
+            <div class="trilha">
+              <span class="nome-trilha">Recepção</span>
+              <div class="prancha" id="t4">
+                <div class="leg"><b>4 · Painel do dia</b><span class="est ok">v2</span></div>
+                <div class="tel largo">
+                  <div class="ttl el" data-nome="Título" data-tela="4">Hoje · 6 pedidos</div>
+                  <div class="el" data-nome="Lista de pedidos" data-tela="4">
+                    <div class="tab"><b>08:30</b><span>Marina S.</span><span class="pill">Confirmar</span></div>
+                    <div class="tab"><b>09:00</b><span>João P.</span><span class="pill">Confirmar</span></div>
+                    <div class="tab"><b>10:30</b><span>Rita A.</span><span class="pill" style="background:var(--ab-line);color:var(--ab-mute)">Confirmado</span></div>
+                    <div class="tab"><b>14:00</b><span>Caio M.</span><span class="pill">Confirmar</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="jogar" id="jogar">
+            <p class="small mute">Modo navegar: toque nos botões como o paciente faria.</p>
+            <div id="palco-jogo"></div>
+          </div>
+        </div>
+
+        <aside class="insp" id="insp" aria-label="Pedir mudança">
+          <div class="fechar-insp linha" style="justify-content:space-between"><h2>Pedir mudança</h2><button class="icone-btn" type="button" id="fechar-insp" aria-label="Fechar"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div>
+            <span class="rotulo so-pc">Pedir mudança</span>
+            <div class="vazio" id="sem-sel" style="margin-top:8px">Toque num elemento da tela para pedir uma mudança só nele.</div>
+            <div id="com-sel" hidden style="margin-top:8px">
+              <p class="small mute">Selecionado</p>
+              <p><strong id="sel-nome">Botão Confirmar</strong> · <span id="sel-tela" class="mute">Tela 2</span></p>
+              <label for="pedido" style="position:absolute;left:-9999px">O que mudar</label>
+              <textarea id="pedido" placeholder="Ex.: deixar maior e escrever 'Quero este horário'"></textarea>
+              <div class="linha" style="margin-top:8px;flex-wrap:wrap">
+                <button class="btn pri peq" type="button" id="enviar-pedido">Pedir ao parceiro</button>
+                <span class="small mute3">Gera uma nova versão só desta tela.</span>
+              </div>
+              <p class="pedido-ok" id="pedido-ok"><svg class="ic s"><use href="#i-check"/></svg>Pedido enviado. A v4 da tela 2 aparece aqui.</p>
+            </div>
+          </div>
+          <div class="sep"></div>
+          <div>
+            <span class="rotulo">Esta tela</span>
+            <div class="versoes-lista" style="margin-top:8px">
+              <div class="v atual"><span class="mono">v3</span><span>Campo convênio, botão maior</span><span class="est warn">Revisar</span></div>
+              <div class="v"><span class="mono">v2</span><span>Sem motivo da consulta</span><span class="est ok">Aprovada</span></div>
+              <div class="v"><span class="mono">v1</span><span>Primeira proposta</span><span class="mute3 small">Antiga</span></div>
+            </div>
+            <div class="linha" style="margin-top:10px;flex-wrap:wrap">
+              <a class="btn peq pri" href="#versoes">Revisar v3</a>
+              <a class="btn peq" href="#versoes">Comparar com v2</a>
+            </div>
+          </div>
+          <div class="sep so-pc"></div>
+          <div class="so-pc">
+            <span class="rotulo">Componentes reutilizáveis</span>
+            <div class="comp" style="margin-top:8px"><span class="chip">Botão principal</span><span class="chip">Campo</span><span class="chip">Seletor de horário</span><span class="chip">Linha de pedido</span></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- ============ 5. COMPARAR VERSÕES ============ -->
+    <main class="tela" data-tela="versoes" data-titulo="Versões · Tela 2">
+      <div class="cab">
+        <div><p class="rotulo">Canvas · Agenda online</p><h1>Tela 2 · Seus dados</h1></div>
+        <div class="dir"><a class="btn" href="#canvas">Voltar ao Canvas</a></div>
+      </div>
+      <div class="alerta"><svg class="ic"><use href="#i-alert"/></svg><div>Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok, e a demanda 2 do plano usa esta tela.</div></div>
+      <div class="comparar">
+        <div class="lado-v">
+          <div class="linha"><span class="mono">v2</span><span class="est ok">Aprovada em 28/11</span></div>
+          <div class="tel">
+            <div class="ttl">Seus dados</div><div class="sub">Ter, 09:00</div>
+            <div class="campo">Nome completo</div><div class="campo">Celular</div>
+            <div class="cta">Confirmar</div>
+          </div>
+        </div>
+        <div class="lado-v">
+          <div class="linha"><span class="mono">v3</span><span class="est warn">Proposta</span></div>
+          <div class="tel">
+            <div class="ttl">Seus dados</div><div class="sub">Ter, 09:00</div>
+            <div class="campo">Nome completo</div><div class="campo">Celular</div>
+            <div class="campo marca-dif">Convênio (opcional)</div>
+            <div class="cta maior marca-dif">Confirmar horário</div>
+          </div>
+        </div>
+      </div>
+      <div class="mudancas">
+        <div class="mud"><span class="sinal" style="color:var(--ok)">+</span>Campo "Convênio", opcional<span class="mute3 small" style="margin-left:auto">seu pedido</span></div>
+        <div class="mud"><span class="sinal" style="color:var(--warn)">~</span>Botão maior, texto "Confirmar horário"<span class="mute3 small" style="margin-left:auto">seu pedido</span></div>
+      </div>
+      <div class="fim">
+        <button class="btn pri" type="button" id="aprovar-v3">Aprovar a v3</button>
+        <a class="btn" href="#canvas">Pedir outra mudança</a>
+        <button class="btn fant" type="button">Manter a v2</button>
+        <span class="pedido-ok" id="v3-ok"><svg class="ic s"><use href="#i-check"/></svg>v3 aprovada. A demanda 2 passa a usar a v3.</span>
+      </div>
+    </main>
+
+    <!-- ============ 6. PLANO MESTRE ============ -->
+    <main class="tela" data-tela="plano" data-titulo="Plano mestre">
+      <div class="cab">
+        <div><p class="rotulo">Plano mestre · v1 do planejador</p><h1>Agenda online da Clínica Exemplo</h1></div>
+        <div class="dir"><a class="btn" href="#conversa">Voltar à conversa</a><a class="btn pri" href="#critico">Pedir revisão do crítico</a></div>
+      </div>
+      <p class="mute" style="max-width:640px">Grande demais para uma demanda só. Dividi em quatro. Cada uma só começa quando a anterior estiver no ar.</p>
+      <div class="fluxo" style="margin-top:16px">
+        <article class="dem">
+          <span class="num">DEMANDA 1</span>
+          <h3>Agenda e horários livres</h3>
+          <span class="lib"><svg class="ic s"><use href="#i-play"/></svg>Começa quando você aprovar</span>
+          <span class="chip">API Exemplo · sem tela</span>
+          <details><summary>3 critérios de aceite</summary><ul><li>Horário marcado some da lista na hora.</li><li>Retorno só até 30 dias.</li><li>Testes da regra de horário passam.</li></ul></details>
+        </article>
+        <article class="dem">
+          <span class="num">DEMANDA 2</span>
+          <h3>Marcação pelo paciente</h3>
+          <span class="lib"><svg class="ic s"><use href="#i-clock"/></svg>Depois da 1 no ar</span>
+          <span class="chip">Telas 1, 2 e 3 · desenhos aprovados</span>
+          <details><summary>4 critérios de aceite</summary><ul><li>Funciona no celular sem login.</li><li>Igual ao desenho aprovado (tela 2 v3).</li><li>Não pede o motivo da consulta.</li><li>Teste no navegador com dados falsos.</li></ul></details>
+        </article>
+        <article class="dem">
+          <span class="num">DEMANDA 3</span>
+          <h3>Painel do dia da recepção</h3>
+          <span class="lib"><svg class="ic s"><use href="#i-clock"/></svg>Depois da 1 no ar</span>
+          <span class="chip">Tela 4 · desenho aprovado</span>
+          <details><summary>3 critérios de aceite</summary><ul><li>Só a recepção vê o painel.</li><li>Confirmar avisa o paciente.</li><li>Igual ao desenho aprovado (tela 4 v2).</li></ul></details>
+        </article>
+        <div class="dep"><span class="traco"></span>a demanda 4 espera uma decisão sua<span class="traco" style="transform:scaleX(-1)"></span></div>
+        <article class="dem bloq meio">
+          <span class="num">DEMANDA 4</span>
+          <h3>Confirmação para o paciente</h3>
+          <span class="est warn" style="align-self:flex-start">Espera: WhatsApp ou e-mail?</span>
+          <span class="lib"><svg class="ic s"><use href="#i-clock"/></svg>Depois da 2 e da 3 no ar</span>
+        </article>
+      </div>
+
+      <h2 style="margin-top:26px">O que vai para a Fábrica</h2>
+      <div class="leva">
+        <div><b>6</b><span>decisões aprovadas</span></div>
+        <div><b>4</b><span>desenhos aprovados</span></div>
+        <div><b>13</b><span>critérios de aceite</span></div>
+        <div><b>5</b><span>materiais de referência</span></div>
+      </div>
+      <div class="simples"><svg class="ic s"><use href="#i-bolt"/></svg>Pedido pequeno continua simples: sai uma demanda só, sem plano mestre.</div>
+    </main>
+
+    <!-- ============ 7. CRÍTICO ============ -->
+    <main class="tela" data-tela="critico" data-titulo="Crítico">
+      <div class="cab">
+        <div><p class="rotulo">Revisão independente · Claude Sonnet</p><h1>O crítico revisou o plano</h1></div>
+        <div class="dir"><a class="btn" href="#plano">Ver o plano</a></div>
+      </div>
+      <div class="placar">
+        <div class="p err"><b>1</b><span>bloqueador<br><span class="small mute">impede aprovar</span></span></div>
+        <div class="p warn"><b>2</b><span>importantes<br><span class="small mute">você decide</span></span></div>
+        <div class="p neu"><b>3</b><span>sugestões<br><span class="small mute">não travam</span></span></div>
+      </div>
+      <div class="duas">
+        <div class="pilha">
+          <div class="achado err" id="a1">
+            <div class="linha" style="justify-content:space-between"><strong>Qualquer usuário do Flow vê os pacientes</strong><span class="est err">Bloqueador</span></div>
+            <p class="small mute">A demanda 3 não diz quem pode abrir o painel. É dado de saúde.</p>
+            <div class="acoes"><button class="btn peq pri" type="button" data-resolve="a1">Pedir correção ao planejador</button><button class="btn peq fant" type="button">Discordar</button></div>
+            <p class="res"><svg class="ic s"><use href="#i-check"/></svg>Planejador corrigiu: só o papel "recepção" vê o painel.</p>
+          </div>
+          <div class="achado warn" id="a2">
+            <div class="linha" style="justify-content:space-between"><strong>Sem limite de pedidos por celular</strong><span class="est warn">Importante</span></div>
+            <p class="small mute">Alguém pode encher a agenda de pedidos falsos.</p>
+            <div class="acoes"><button class="btn peq" type="button" data-resolve="a2">Corrigir</button><button class="btn peq" type="button" data-resolve="a2">Aceitar como risco</button></div>
+            <p class="res"><svg class="ic s"><use href="#i-check"/></svg>Registrado. Vai junto na aprovação.</p>
+          </div>
+          <div class="achado warn" id="a3">
+            <div class="linha" style="justify-content:space-between"><strong>Horário de verão e fuso não citados</strong><span class="est warn">Importante</span></div>
+            <p class="small mute">Clínica e servidor podem estar em fusos diferentes.</p>
+            <div class="acoes"><button class="btn peq" type="button" data-resolve="a3">Corrigir</button><button class="btn peq" type="button" data-resolve="a3">Aceitar como risco</button></div>
+            <p class="res"><svg class="ic s"><use href="#i-check"/></svg>Registrado. Vai junto na aprovação.</p>
+          </div>
+          <details class="ferram"><summary><svg class="ic s"><use href="#i-list"/></svg>3 sugestões</summary>
+            <ul><li>Mostrar o endereço da clínica na tela 3.</li><li>Ordenar o painel por horário.</li><li>Cor diferente para retorno.</li></ul>
+          </details>
+        </div>
+        <div class="pilha">
+          <div class="cartao">
+            <h3>Como não ficamos em volta sem fim</h3>
+            <ul class="small mute" style="margin:8px 0 0;padding-left:18px">
+              <li>O crítico vê as rodadas anteriores e não reabre o que você já decidiu.</li>
+              <li>Só bloqueador manda refazer. Importante vai para você decidir.</li>
+              <li>Depois de 3 rodadas, você escolhe o caminho.</li>
+            </ul>
+          </div>
+          <div class="rodadas">
+            <div class="rodada"><strong>Rodada 1</strong><span class="mute">2 bloqueadores · resolvidos</span></div>
+            <div class="rodada agora"><strong>Rodada 2</strong><span class="mute">1 bloqueador novo</span></div>
+            <div class="rodada"><strong>Rodada 3</strong><span class="mute3">última antes de você</span></div>
+          </div>
+          <a class="btn pri" href="#aprovacao" style="justify-content:center">Ir para a aprovação</a>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============ 8. APROVAÇÃO ============ -->
+    <main class="tela" data-tela="aprovacao" data-titulo="Aprovar o plano">
+      <div class="aprov">
+        <p class="rotulo">Agenda online da Clínica Exemplo</p>
+        <h1>Aprovar o plano</h1>
+        <div class="conf">
+          <div class="c"><svg class="ic"><use href="#i-checkc"/></svg><span><strong>6 decisões aprovadas</strong><br><span class="small mute">1 pendência fecha antes da demanda 4</span></span><a class="btn peq fant" href="#conversa">Ver</a></div>
+          <div class="c"><svg class="ic"><use href="#i-checkc"/></svg><span><strong>4 de 4 desenhos aprovados</strong><br><span class="small mute">É protótipo, não código pronto</span></span><a class="btn peq fant" href="#canvas">Ver</a></div>
+          <div class="c"><svg class="ic"><use href="#i-checkc"/></svg><span><strong>Plano mestre com 4 demandas</strong><br><span class="small mute">13 critérios de aceite</span></span><a class="btn peq fant" href="#plano">Ver</a></div>
+          <div class="c warn"><svg class="ic"><use href="#i-alert"/></svg><span><strong>Crítico: nenhum bloqueador</strong><br><span class="small mute">2 riscos aceitos por você</span></span><a class="btn peq fant" href="#critico">Ver</a></div>
+        </div>
+        <div class="cartao" style="margin-top:14px">
+          <h3>Quem faz</h3>
+          <table class="quem-faz" style="margin-top:6px">
+            <tr><td>Implementação</td><td>Claude Code · Sonnet · conta principal</td></tr>
+            <tr><td>Revisão</td><td>Claude Code · Opus · independente</td></tr>
+            <tr><td>Se a cota acabar</td><td>Espera e avisa. Nada troca sozinho.</td></tr>
+          </table>
+        </div>
+        <div class="fim">
+          <button class="btn pri grande" type="button" id="aprovar">Aprovar e liberar a demanda 1</button>
+          <span class="small mute">As demandas 2 e 3 começam sozinhas quando a 1 estiver no ar.</span>
+        </div>
+        <div class="feito-ok" id="feito">
+          <strong>Aprovado.</strong> A Fábrica recebeu a demanda 1 com as decisões, os desenhos e os critérios.
+          <p class="small mute" style="margin-top:6px">O Canvas continua aberto para as próximas evoluções.</p>
+        </div>
+      </div>
+    </main>
+
+    <nav class="abas" aria-label="Seções">
+      <a href="#inicio" data-aba-cel="inicio comecar"><svg class="ic"><use href="#i-bulb"/></svg>Estúdio</a>
+      <a href="#conversa" data-aba-cel="conversa"><svg class="ic"><use href="#i-chat"/></svg>Conversa</a>
+      <a href="#canvas" data-aba-cel="canvas versoes"><svg class="ic"><use href="#i-canvas"/></svg>Canvas</a>
+      <a href="#plano" data-aba-cel="plano critico aprovacao"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
+    </nav>
+  </div>
+</div>
+</div>
+</div>
+</div>
+
+<script>
+(function () {
+  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao"];
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+  function mostrar() {
+    var h = (location.hash || "").replace("#", "");
+    if (telas.indexOf(h) < 0) h = "inicio";
+    $$(".tela").forEach(function (t) { t.classList.toggle("on", t.dataset.tela === h); });
+    $$("#passos a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("href") === "#" + h); });
+    $$(".abas a").forEach(function (a) { a.classList.toggle("on", a.dataset.abaCel.split(" ").indexOf(h) >= 0); });
+    var t = $('.tela[data-tela="' + h + '"]');
+    $("#titulo-cel").textContent = t ? t.dataset.titulo : "Estúdio";
+    var on = $("#passos a.on"); if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest", inline: "center" });
+    $("#painel").classList.remove("aberto"); $("#insp").classList.remove("aberto");
+    var app = $("#app"); if (app.scrollTo) app.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", mostrar);
+  mostrar();
+
+  // computador / celular
+  var estreita = window.matchMedia("(max-width: 760px)");
+  function ajustar() { $("#app").classList.toggle("cel", estreita.matches || $("#palco").classList.contains("celular")); }
+  if (estreita.addEventListener) estreita.addEventListener("change", ajustar);
+  ajustar();
+  function disp(cel) {
+    $("#palco").classList.toggle("celular", cel); ajustar();
+    $("#btn-cel").classList.toggle("on", cel); $("#btn-pc").classList.toggle("on", !cel);
+    try { localStorage.setItem("estudio-disp", cel ? "cel" : "pc"); } catch (e) {}
+  }
+  $("#btn-pc").addEventListener("click", function () { disp(false); });
+  $("#btn-cel").addEventListener("click", function () { disp(true); });
+  try { if (localStorage.getItem("estudio-disp") === "cel") disp(true); } catch (e) {}
+
+  // painel: abas e folha no celular
+  $$(".painel-cab button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      $$(".painel-cab button").forEach(function (x) { x.classList.toggle("on", x === b); });
+      $$(".painel-corpo").forEach(function (c) { c.classList.toggle("on", c.dataset.corpo === b.dataset.aba); });
+    });
+  });
+  $("#abrir-painel").addEventListener("click", function () { $("#painel").classList.add("aberto"); });
+  $("#fechar-painel").addEventListener("click", function () { $("#painel").classList.remove("aberto"); });
+
+  // seletores Auto/Manual/Não
+  $$(".seg").forEach(function (s) {
+    if (s.id) return;
+    $$("button", s).forEach(function (b) { b.addEventListener("click", function () { $$("button", s).forEach(function (x) { x.classList.toggle("on", x === b); }); }); });
+  });
+
+  // canvas: selecionar elemento
+  var quadro = $("#quadro");
+  $$("#quadro .trilhas .el").forEach(function (el) {
+    el.addEventListener("click", function () {
+      if (!quadro.classList.contains("modo-editar")) return;
+      $$("#quadro .el.sel").forEach(function (x) { x.classList.remove("sel"); });
+      el.classList.add("sel");
+      $("#sem-sel").hidden = true; $("#com-sel").hidden = false;
+      $("#sel-nome").textContent = el.dataset.nome;
+      $("#sel-tela").textContent = "Tela " + el.dataset.tela;
+      $("#pedido").value = ""; $("#pedido-ok").classList.remove("on");
+      $("#insp").classList.add("aberto");
+    });
+  });
+  $("#fechar-insp").addEventListener("click", function () { $("#insp").classList.remove("aberto"); });
+  $("#enviar-pedido").addEventListener("click", function () {
+    var n = $("#sel-tela").textContent.replace("Tela ", "");
+    $("#pedido-ok").innerHTML = '<svg class="ic s"><use href="#i-check"/></svg>Pedido enviado. Uma nova versão da tela ' + n + " aparece aqui.";
+    $("#pedido-ok").classList.add("on");
+  });
+  $$(".mapa button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      $$(".mapa button").forEach(function (x) { x.classList.toggle("on", x === b); });
+      if (quadro.classList.contains("modo-navegar")) { jogar(b.dataset.ir); return; }
+      var alvo = document.getElementById(b.dataset.ir);
+      if (alvo && alvo.scrollIntoView) alvo.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    });
+  });
+
+  // canvas: navegar como protótipo
+  var fluxo = { t1: "t2", t2: "t3", t3: "t1", t4: "t4" };
+  function jogar(id) {
+    var origem = document.getElementById(id).querySelector(".tel").cloneNode(true);
+    $$(".el", origem).forEach(function (e) { e.classList.remove("sel"); });
+    $$(".cta", origem).forEach(function (c) { c.setAttribute("data-vai", fluxo[id]); c.setAttribute("role", "button"); c.tabIndex = 0; });
+    $$(".hor span", origem).forEach(function (c) { c.setAttribute("data-vai", fluxo[id]); c.style.cursor = "pointer"; });
+    var palco = $("#palco-jogo"); palco.innerHTML = ""; palco.appendChild(origem);
+    $$(".mapa button").forEach(function (x) { x.classList.toggle("on", x.dataset.ir === id); });
+  }
+  $("#palco-jogo").addEventListener("click", function (e) {
+    var v = e.target.closest("[data-vai]"); if (v) jogar(v.getAttribute("data-vai"));
+  });
+  $("#modo-editar").addEventListener("click", function () {
+    quadro.classList.add("modo-editar"); quadro.classList.remove("modo-navegar");
+    this.classList.add("on"); $("#modo-navegar").classList.remove("on");
+  });
+  $("#modo-navegar").addEventListener("click", function () {
+    quadro.classList.add("modo-navegar"); quadro.classList.remove("modo-editar");
+    this.classList.add("on"); $("#modo-editar").classList.remove("on");
+    $("#insp").classList.remove("aberto"); jogar("t1");
+  });
+
+  // versões, crítico, aprovação
+  $("#aprovar-v3").addEventListener("click", function () { $("#v3-ok").classList.add("on"); this.disabled = true; });
+  $$("[data-resolve]").forEach(function (b) { b.addEventListener("click", function () { document.getElementById(b.dataset.resolve).classList.add("feito"); }); });
+  $("#aprovar").addEventListener("click", function () { $("#feito").classList.add("on"); this.disabled = true; this.textContent = "Aprovado"; });
+})();
+</script>
+</body>
+</html>
