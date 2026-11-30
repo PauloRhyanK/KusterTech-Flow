@@ -8,6 +8,7 @@ import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { buscarConhecimento } from '@/modules/conhecimento/busca'
 import { adicionarFonte } from '@/modules/conhecimento/fontes'
+import { criarItem, mudarSituacao } from '@/modules/conhecimento/itens'
 import {
   pegarTarefaDeConhecimento,
   receberResultadoDeConhecimento,
@@ -404,6 +405,42 @@ describe('isolamento da fonte de ideia (Review Focus 1)', () => {
     await expect(reprocessarFonte(admin, fonte.id, 'extrair')).rejects.toEqual(
       new ErroDeDominio('Fonte de ideia do Estúdio não vira conhecimento.'),
     )
+  })
+})
+
+describe('curadoria não cita fonte de ideia', () => {
+  test('revisão de fonte de ideia não vira evidência de item', async () => {
+    const ideiaId = await ideia({ projetoId: agenda })
+    await anexarNaIdeia(
+      admin,
+      ideiaId,
+      documento('notas.md', 'text/markdown', 'A recepção confirma cada horário.'),
+      AGORA,
+    )
+    const revisao = await db.revisaoDaFonte.findFirstOrThrow({
+      where: { fonte: { ideiaId } },
+    })
+    const itemId = await criarItem(
+      admin,
+      {
+        titulo: 'Recepção confirma horários',
+        resumo: 'A recepção confirma cada horário.',
+        tipo: 'decisao',
+        dimensao: 'negocio',
+        projetoId: agenda,
+      },
+      AGORA,
+    )
+    await expect(
+      mudarSituacao(
+        admin,
+        itemId,
+        'confirmado',
+        { motivo: 'ideia', evidencias: [{ revisaoId: revisao.id }] },
+        AGORA,
+      ),
+    ).rejects.toEqual(new ErroDeDominio('Fonte não encontrada.'))
+    expect(await db.evidenciaDoItem.count()).toBe(0)
   })
 })
 
