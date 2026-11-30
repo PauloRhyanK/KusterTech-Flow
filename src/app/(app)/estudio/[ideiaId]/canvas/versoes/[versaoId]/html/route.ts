@@ -38,9 +38,11 @@ export async function GET(
     throw erro
   }
   if (html === null) return resposta(404, 'Não encontrado.')
-  const modo = modoDoVisualizador(new URL(req.url).searchParams.get('modo'))
+  const busca = new URL(req.url).searchParams
+  const modo = modoDoVisualizador(busca.get('modo'))
   const nonce = randomBytes(16).toString('base64')
-  return new Response(htmlParaOVisualizador(html, modo, nonce), {
+  // o token do quadro (gerado pela página-mãe) volta em toda mensagem do script do Flow
+  return new Response(htmlParaOVisualizador(html, modo, nonce, busca.get('t')), {
     status: 200,
     headers: cabecalhosDaTela(modo, nonce),
   })

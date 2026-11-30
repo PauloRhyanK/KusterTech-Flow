@@ -14,6 +14,10 @@ export function modoDoVisualizador(v: string | null | undefined): ModoDoVisualiz
     : 'ver'
 }
 
+/** Token aleatório de cada quadro (na `src` do iframe e em toda mensagem do script do Flow). */
+export const TOKEN_DO_QUADRO = /^[A-Za-z0-9_-]{16,64}$/
+const TOKEN = z.string().regex(TOKEN_DO_QUADRO)
+
 const ID = z.string().regex(/^[A-Za-z0-9_:-]{1,120}$/)
 const cortado = (max: number) => z.string().transform((s) => s.slice(0, max))
 
@@ -24,9 +28,15 @@ export const mensagemDoVisualizadorSchema = z.discriminatedUnion('tipo', [
     seletor: cortado(500),
     nome: cortado(60),
     texto: cortado(120),
+    token: TOKEN,
   }),
   z
-    .strictObject({ tipo: z.literal('navegar'), telaId: ID.optional(), frameId: ID.optional() })
+    .strictObject({
+      tipo: z.literal('navegar'),
+      telaId: ID.optional(),
+      frameId: ID.optional(),
+      token: TOKEN,
+    })
     .refine((m) => (m.telaId === undefined) !== (m.frameId === undefined)),
 ])
 export type MensagemDoVisualizador = z.infer<typeof mensagemDoVisualizadorSchema>

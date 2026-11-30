@@ -12,9 +12,19 @@ import { dadosDoCanvas, IDEIA, simularTela } from './dados-de-teste'
 beforeEach(() => simularTela(true))
 afterEach(() => vi.useRealTimers())
 
-const mensagem = (iframe: HTMLIFrameElement, data: unknown) =>
+const tokenDe = (f: HTMLIFrameElement) =>
+  new URL(f.getAttribute('src')!, 'http://localhost').searchParams.get('t')!
+
+/** Como o script do Flow posta: origem opaca, o próprio iframe e o token do quadro. */
+const mensagem = (iframe: HTMLIFrameElement, data: Record<string, unknown>) =>
   act(() => {
-    window.dispatchEvent(new MessageEvent('message', { data, source: iframe.contentWindow }))
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { ...data, token: tokenDe(iframe) },
+        origin: 'null',
+        source: iframe.contentWindow,
+      }),
+    )
   })
 
 describe('Canvas (tela 4)', () => {
@@ -69,9 +79,8 @@ describe('Canvas (tela 4)', () => {
     simularTela(false)
     render(<Canvas dados={dadosDoCanvas()} />)
     expect(screen.queryByTitle('Editor do Canvas (Doop)')).not.toBeInTheDocument()
-    expect(screen.getByTitle('1 · Escolher horário')).toHaveAttribute(
-      'src',
-      `/estudio/${IDEIA}/canvas/versoes/v-1-2/html?modo=selecionar`,
+    expect(screen.getByTitle('1 · Escolher horário').getAttribute('src')).toMatch(
+      new RegExp(`^/estudio/${IDEIA}/canvas/versoes/v-1-2/html\\?modo=selecionar&t=[0-9a-f]{36}$`),
     )
   })
 

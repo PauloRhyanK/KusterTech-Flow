@@ -21,6 +21,7 @@ vi.mock('@/lib/modulos', async (original) => {
 import { GET } from '@/app/(app)/estudio/[ideiaId]/canvas/versoes/[versaoId]/html/route'
 
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
+const TOKEN = 'quadro_0123456789abcdef'
 const HTML =
   '<!doctype html><main><button data-ir="x">Confirmar</button><script>alert(1)</script></main>'
 
@@ -80,15 +81,37 @@ async function versao(clienteId = clinica) {
   return { ideiaId: ideia.id, versaoId }
 }
 
-const pedir = (ideiaId: string, versaoId: string, modo?: string) =>
+const pedir = (ideiaId: string, versaoId: string, modo?: string, token?: string) =>
   GET(
     new Request(
-      `http://localhost/estudio/${ideiaId}/canvas/versoes/${versaoId}/html${modo ? `?modo=${modo}` : ''}`,
+      `http://localhost/estudio/${ideiaId}/canvas/versoes/${versaoId}/html?${new URLSearchParams({
+        ...(modo ? { modo } : {}),
+        ...(token ? { t: token } : {}),
+      })}`,
     ),
     { params: Promise.resolve({ ideiaId, versaoId }) },
   )
 
 describe('rota do HTML da versão (E7b)', () => {
+  test('meta refresh do desenho é removida e o token do quadro vai no script', async () => {
+    const { ideiaId, versaoId } = await versao()
+    await db.versaoDaTela.update({
+      where: { id: versaoId },
+      data: {
+        html: '<head><META HTTP-EQUIV="refresh" content="0;url=https://exemplo.invalid"></head><p>tela</p>',
+      },
+    })
+    for (const modo of ['ver', 'selecionar']) {
+      const corpo = await (await pedir(ideiaId, versaoId, modo, TOKEN)).text()
+      expect(corpo.toLowerCase()).not.toContain('http-equiv')
+      expect(corpo).toContain('<p>tela</p>')
+    }
+    const comScript = await (await pedir(ideiaId, versaoId, 'navegar', TOKEN)).text()
+    expect(comScript).toContain(`"token":"${TOKEN}"`)
+    const semToken = await (await pedir(ideiaId, versaoId, 'navegar')).text()
+    expect(semToken).toContain('"token":""')
+  })
+
   test('sem sessão → 401', async () => {
     const { ideiaId, versaoId } = await versao()
     obterSessaoMock.mockResolvedValue(null)

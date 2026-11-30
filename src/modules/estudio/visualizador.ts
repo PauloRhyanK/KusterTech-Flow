@@ -8,11 +8,16 @@
  * página do Flow (o navegador bloqueia o quadro em silêncio). Embutir de outro site não traz nada: o cookie da
  * sessão é `SameSite=Lax` e não vai num iframe de outro site.
  *
+ * Toda `<meta http-equiv>` sai do HTML antes de servir (em qualquer modo): um `refresh` levaria o quadro para fora
+ * do Flow, e o site de lá poderia postar mensagens com o mesmo `source`. Além disso, cada quadro tem um token
+ * aleatório (na `src`, injetado no `cfg` do script e exigido em toda mensagem) e o `QuadroDaTela` recarrega o quadro
+ * que navegou (segundo `load`).
+ *
  * O script entra no começo do documento (logo depois do doctype), nunca depois do desenho: uma tag ou atributo
  * deixado aberto no fim do HTML não consegue engolir o `<script nonce>` do Flow.
  */
 import { CSP_DO_DESENHO } from '@/modules/demandas/arquivos'
-import type { ModoDoVisualizador } from './visualizador-mensagem'
+import { TOKEN_DO_QUADRO, type ModoDoVisualizador } from './visualizador-mensagem'
 
 export {
   mensagemDoVisualizadorSchema,
@@ -63,7 +68,7 @@ export const SCRIPT_DO_VISUALIZADOR = `(function (cfg) {
   var E = Element.prototype;
   var closest = E.closest;
   var attr = E.getAttribute;
-  var postar = function (msg) { pai.postMessage(msg, '*'); };
+  var postar = function (msg) { msg.token = cfg.token; pai.postMessage(msg, '*'); };
   var marcado = null;
   var corte = function (s, n) { return String(s || '').replace(/\\s+/g, ' ').trim().slice(0, n); };
   var seletorPosicional = function (el) {
@@ -119,15 +124,66 @@ export const SCRIPT_DO_VISUALIZADOR = `(function (cfg) {
 })`
 
 const DOCTYPE = /^\s*<!doctype[^>]*>/i
+const ABRE_META = /<meta(?=[\s/>])/gi
+
+/** Onde o navegador fecha a tag que começa em `i`: o primeiro `>` fora de um valor de atributo entre aspas. */
+function fimDaTag(html: string, i: number): number {
+  let j = i
+  while (j < html.length) {
+    const c = html[j]
+    if (c === '>') return j + 1
+    j++
+    if (c !== '=') continue
+    while (j < html.length && /\s/.test(html[j]!)) j++
+    const aspa = html[j]
+    if (aspa === '"' || aspa === "'") {
+      const fecha = html.indexOf(aspa, j + 1)
+      if (fecha < 0) return html.length
+      j = fecha + 1
+    }
+  }
+  return html.length
+}
+
+/**
+ * Tira toda `<meta>` com `http-equiv` (refresh, CSP, cookie…), em qualquer caixa e espaçamento. Aspas só contam
+ * depois de `=`, como no navegador; repete até estabilizar, porque tirar uma tag pode emendar outra.
+ */
+export function semMetaHttpEquiv(html: string): string {
+  let atual = html
+  for (;;) {
+    let saida = ''
+    let desde = 0
+    for (const m of atual.matchAll(ABRE_META)) {
+      if (m.index < desde) continue
+      const fim = fimDaTag(atual, m.index + m[0].length)
+      if (/http-equiv/i.test(atual.slice(m.index, fim))) {
+        saida += atual.slice(desde, m.index)
+        desde = fim
+      }
+    }
+    saida += atual.slice(desde)
+    if (saida === atual) return saida
+    atual = saida
+  }
+}
+
+/** O token do quadro vindo da URL; fora do formato vira vazio (e a página-mãe recusa as mensagens). */
+export function tokenDoQuadro(v: string | null | undefined): string {
+  return v && TOKEN_DO_QUADRO.test(v) ? v : ''
+}
 
 export function htmlParaOVisualizador(
   html: string,
   modo: ModoDoVisualizador,
   nonce: string,
+  token: string | null = null,
 ): string {
-  if (modo === 'ver') return html
+  const limpo = semMetaHttpEquiv(html)
+  if (modo === 'ver') return limpo
   if (!NONCE.test(nonce)) throw new Error('Nonce inválido.')
-  const script = `<script nonce="${nonce}">${SCRIPT_DO_VISUALIZADOR}(${JSON.stringify({ modo })});</script>`
-  const doctype = DOCTYPE.exec(html)?.[0] ?? ''
-  return doctype + script + html.slice(doctype.length)
+  const cfg = JSON.stringify({ modo, token: tokenDoQuadro(token) })
+  const script = `<script nonce="${nonce}">${SCRIPT_DO_VISUALIZADOR}(${cfg});</script>`
+  const doctype = DOCTYPE.exec(limpo)?.[0] ?? ''
+  return doctype + script + limpo.slice(doctype.length)
 }

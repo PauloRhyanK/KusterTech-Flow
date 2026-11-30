@@ -54,7 +54,14 @@ function Prancha({
           altura={tela.altura}
           scripts={selecionando}
           aoMensagem={(m) => {
-            if (m.tipo === 'selecionado') aoSelecionar({ telaId: tela.id, ...m })
+            if (m.tipo !== 'selecionado') return
+            aoSelecionar({
+              telaId: tela.id,
+              doopId: m.doopId,
+              seletor: m.seletor,
+              nome: m.nome,
+              texto: m.texto,
+            })
           }}
         />
       ) : (

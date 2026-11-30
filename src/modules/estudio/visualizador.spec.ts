@@ -3,6 +3,8 @@ import { CSP_DO_DESENHO } from '@/modules/demandas/arquivos'
 import {
   cabecalhosDaTela,
   htmlParaOVisualizador,
+  semMetaHttpEquiv,
+  tokenDoQuadro,
   mensagemDoVisualizadorSchema,
   modoDoVisualizador,
   SCRIPT_DO_VISUALIZADOR,
@@ -13,6 +15,8 @@ const DESENHO =
   '<!DOCTYPE html><html><head><title>Tela Exemplo</title></head><body><main>' +
   '<button data-doop-id="btn_1" onclick="alert(1)">Confirmar</button>' +
   '<script>alert("do desenho")</script></main></body></html>'
+
+const TOKEN = 'quadro_0123456789abcdef'
 
 const diretivas = (csp: string) => csp.split(';').map((d) => d.trim())
 
@@ -55,8 +59,47 @@ describe('cabecalhosDaTela', () => {
 })
 
 describe('htmlParaOVisualizador', () => {
-  test('modo ver devolve o HTML como está', () => {
+  test('modo ver devolve o HTML como está (sem meta http-equiv)', () => {
     expect(htmlParaOVisualizador(DESENHO, 'ver', NONCE)).toBe(DESENHO)
+    const comRefresh =
+      '<head><meta http-equiv="refresh" content="0;url=https://exemplo.invalid"></head><p>a</p>'
+    expect(htmlParaOVisualizador(comRefresh, 'ver', NONCE)).toBe('<head></head><p>a</p>')
+  })
+
+  test.each([
+    '<meta http-equiv="refresh" content="0;url=https://exemplo.invalid">',
+    '<META HTTP-EQUIV="Refresh" CONTENT="0;URL=https://exemplo.invalid">',
+    '<meta\n  content="0;url=https://exemplo.invalid"\n  http-equiv=refresh>',
+    '<meta/http-equiv=refresh content=0;url=https://exemplo.invalid>',
+    `<meta content="a>b" http-equiv='refresh'>`,
+    '<meta http-equiv="Content-Security-Policy" content="script-src *">',
+    '<meta content="0" HTTP-equiv = "refresh" />',
+    '<meta x"y http-equiv=refresh content="0;url=https://exemplo.invalid">',
+    '<me<meta http-equiv=a>ta http-equiv=refresh content=0;url=https://exemplo.invalid>',
+    '<meta\tcontent="0;url=https://exemplo.invalid" http-equiv="refresh"',
+  ])('meta http-equiv removida: %s', (meta) => {
+    const html = `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body><p>tela</p></body></html>`
+    for (const modo of ['ver', 'selecionar', 'navegar'] as const) {
+      const saida = htmlParaOVisualizador(html, modo, NONCE, TOKEN)
+      expect(saida.toLowerCase()).not.toContain('http-equiv')
+      expect(saida).toContain('<meta charset="utf-8">')
+      expect(saida).toContain('<p>tela</p>')
+    }
+  })
+
+  test('semMetaHttpEquiv não mexe em texto nem em outras metas', () => {
+    const html = '<meta name="viewport" content="width=device-width"><p>http-equiv é só texto</p>'
+    expect(semMetaHttpEquiv(html)).toBe(html)
+  })
+
+  test('o token do quadro vai no cfg do script; token inválido vira vazio', () => {
+    const saida = htmlParaOVisualizador(DESENHO, 'selecionar', NONCE, TOKEN)
+    expect(saida).toContain(`"token":"${TOKEN}"`)
+    const ruim = htmlParaOVisualizador(DESENHO, 'selecionar', NONCE, '"</script><script>x')
+    expect(ruim).toContain('"token":""')
+    expect(tokenDoQuadro('curto')).toBe('')
+    expect(tokenDoQuadro(TOKEN)).toBe(TOKEN)
+    expect(tokenDoQuadro(null)).toBe('')
   })
 
   test('selecionar injeta um script com o nonce do cabeçalho', () => {
@@ -113,12 +156,22 @@ describe('mensagemDoVisualizadorSchema e modo', () => {
       seletor: 'body>main:nth-child(1)>button:nth-child(1)',
       nome: 'Botão Confirmar',
       texto: 'x'.repeat(500),
+      token: TOKEN,
     })
     expect(lida.tipo === 'selecionado' && lida.texto).toHaveLength(120)
-    expect(mensagemDoVisualizadorSchema.parse({ tipo: 'navegar', telaId: 'abc' })).toEqual({
-      tipo: 'navegar',
-      telaId: 'abc',
-    })
+    expect(
+      mensagemDoVisualizadorSchema.parse({ tipo: 'navegar', telaId: 'abc', token: TOKEN }),
+    ).toEqual({ tipo: 'navegar', telaId: 'abc', token: TOKEN })
+  })
+
+  test('mensagem sem token (ou com token fora do formato) é recusada', () => {
+    expect(mensagemDoVisualizadorSchema.safeParse({ tipo: 'navegar', telaId: 'abc' }).success).toBe(
+      false,
+    )
+    expect(
+      mensagemDoVisualizadorSchema.safeParse({ tipo: 'navegar', telaId: 'abc', token: 'x' })
+        .success,
+    ).toBe(false)
   })
 
   test('recusa campo a mais, tipo desconhecido e navegar sem alvo', () => {
