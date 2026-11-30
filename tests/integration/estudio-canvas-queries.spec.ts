@@ -176,6 +176,7 @@ describe('obterCanvas (E7b)', () => {
       telas: 4,
       aprovadas: 3,
       emRevisao: 1,
+      versao: expect.any(Number),
       lista: [
         {
           id: expect.any(String),

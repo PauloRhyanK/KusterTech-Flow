@@ -12,6 +12,7 @@ import type {
   MensagemNaConversa,
   TelaDaConversa,
 } from '@/modules/estudio/queries'
+import { CartoesDeDesenho } from './cartoes-de-desenho'
 import { Compositor } from './compositor'
 import { Consolidar } from './consolidar'
 import { BotaoCanvas } from './desenhos'
@@ -74,7 +75,15 @@ function Pergunta({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
   )
 }
 
-function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
+function Mensagem({
+  ideiaId,
+  m,
+  canvas,
+}: {
+  ideiaId: string
+  m: MensagemNaConversa
+  canvas: TelaDaConversa['canvas']
+}) {
   if (m.autor === 'sistema') {
     return (
       <p role="status" className="mx-auto max-w-[560px] text-center text-xs text-text-secondary">
@@ -83,7 +92,10 @@ function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
     )
   }
   const dono = m.autor === 'dono'
-  const achados = m.ferramentas.reduce((n, f) => n + f.fontes.length, 0)
+  // os desenhos viram cartões (E9); o "Consultei" fica com as ferramentas de leitura
+  const consultas = m.ferramentas.filter((f) => f.nome !== 'diagramas_e_telas')
+  const desenhos = m.ferramentas.find((f) => f.desenhos !== undefined)?.desenhos
+  const achados = consultas.reduce((n, f) => n + f.fontes.length, 0)
   return (
     <article className="flex gap-3">
       <span
@@ -114,17 +126,16 @@ function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
                 : 'sem transcrição'}
           </p>
         ) : null}
-        {m.ferramentas.length > 0 ? (
+        {consultas.length > 0 ? (
           <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
             <summary className="cursor-pointer text-text-secondary">
               <BookOpen aria-hidden="true" className="mr-1 inline size-3.5" />
-              Consultei {m.ferramentas
+              Consultei {consultas
                 .map((f) => NOME_DA_FERRAMENTA[f.nome] ?? f.nome)
-                .join(' e ')}{' '}
-              · {plural(achados, 'achado', 'achados')}
+                .join(' e ')} · {plural(achados, 'achado', 'achados')}
             </summary>
             <ul className="mt-2 grid gap-1.5">
-              {m.ferramentas.flatMap((f) =>
+              {consultas.flatMap((f) =>
                 f.fontes.map((fonte) => (
                   <li key={`${f.nome}:${fonte.ref}`} className="text-text-primary">
                     {fonte.rotulo}
@@ -138,6 +149,9 @@ function Mensagem({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
           <div className="mt-1 whitespace-pre-wrap text-[14px] leading-relaxed text-text-primary">
             {m.texto}
           </div>
+        ) : null}
+        {desenhos ? (
+          <CartoesDeDesenho ideiaId={ideiaId} desenhos={desenhos} canvas={canvas} />
         ) : null}
         {m.pergunta ? <Pergunta ideiaId={ideiaId} m={m} /> : null}
       </div>
@@ -212,7 +226,7 @@ export function Conversa({
 
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
           {tela.mensagens.map((m) => (
-            <Mensagem key={m.id} ideiaId={ideia.id} m={m} />
+            <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}
         </div>
 
@@ -229,6 +243,7 @@ export function Conversa({
           <Compositor
             ideiaId={ideia.id}
             ferramentasManuais={tela.ferramentasManuais}
+            desenhos={tela.desenhos}
             webLiberada={ideia.webLiberada}
             fechada={fechada}
           />

@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import { normalizado } from '@/modules/conhecimento/extracao'
 import { cortado, texto } from '@/modules/fabrica-operacao/contrato-do-planejamento'
+import { LIMITE_DO_HTML_DA_TELA } from './canvas'
 import type { NomeDaFerramenta } from './model'
 
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -39,6 +40,29 @@ export const leituraDoProjetoSchema = z.strictObject({
     caminhos: z.array(texto(1, 300)).max(5),
   }),
 })
+
+/** Telas e diagramas que o parceiro grava na pasta `saida/` (E9): o worker lê só estes caminhos. */
+export const ARQUIVO_DE_TELA = /^saida\/telas\/[a-z0-9-]{1,60}\.html$/
+export const ARQUIVO_DE_DIAGRAMA = /^saida\/diagramas\/[a-z0-9-]{1,60}\.html$/
+const ARQUIVO_DE_SAIDA = /^saida\/(?:telas|diagramas)\/[a-z0-9-]{1,60}\.html$/
+export const MAX_ARQUIVOS_DA_SAIDA = 8
+
+/** O HTML do Archify traz fontes e o visualizador embutidos: um diagrama pode ser bem maior que uma tela. */
+export const LIMITE_DO_DIAGRAMA = 1_200_000
+
+/** O que o worker leu de `saida/` (caminho → HTML), só os citados na resposta. HTML é dado de fora. */
+export const arquivosDaSaidaSchema = z
+  .record(z.string().regex(ARQUIVO_DE_SAIDA), z.string().min(1).max(LIMITE_DO_DIAGRAMA))
+  .refine((a) => Object.keys(a).length <= MAX_ARQUIVOS_DA_SAIDA, 'arquivos demais')
+  .refine(
+    (a) =>
+      Object.entries(a).every(
+        ([caminho, html]) =>
+          !ARQUIVO_DE_TELA.test(caminho) || html.length <= LIMITE_DO_HTML_DA_TELA,
+      ),
+    'tela grande demais',
+  )
+export type ArquivosDaSaida = z.infer<typeof arquivosDaSaidaSchema>
 
 export const respostaDoParceiroSchema = z.object({
   mensagem: cortado(6000),
@@ -75,15 +99,31 @@ export const respostaDoParceiroSchema = z.object({
         .array(
           z.object({
             titulo: texto(1, 200),
-            tipo: z.enum(['referencia', 'pesquisa']),
+            tipo: z.enum(['referencia', 'pesquisa', 'diagrama']),
             ref: refSchema.optional(),
             resumo: cortado(500).optional(),
+            /** Só para `diagrama`: o HTML que o agente gravou (Archify ou HTML simples). */
+            arquivo: z.string().regex(ARQUIVO_DE_DIAGRAMA).optional(),
           }),
         )
         .max(5)
         .default([]),
+      telas: z
+        .array(
+          z.object({
+            nome: texto(1, 80),
+            trilha: cortado(60),
+            formato: z.enum(['computador', 'celular']).default('computador'),
+            arquivo: z.string().regex(ARQUIVO_DE_TELA),
+            resumo: texto(1, 120),
+            /** Número da versão (de `canvas.telas[].versao`) sobre a qual esta foi feita. */
+            sobre: z.number().int().min(1).optional(),
+          }),
+        )
+        .max(6)
+        .default([]),
     })
-    .default({ decisoes: [], pendencias: [], materiais: [] }),
+    .default({ decisoes: [], pendencias: [], materiais: [], telas: [] }),
   pergunta: z
     .object({
       texto: texto(1, 1000),
@@ -100,6 +140,16 @@ export interface FerramentaNaMensagem {
   nome: NomeDaFerramenta
   resumo: string
   fontes: { rotulo: string; ref: string }[]
+  /** Só em `diagramas_e_telas` (E9): o que a resposta entregou, para os cartões da conversa. */
+  desenhos?: { telas: number; diagramas: { materialId: string; titulo: string }[] }
+}
+
+type MaterialNovo = {
+  titulo: string
+  tipo: 'referencia' | 'pesquisa' | 'diagrama'
+  ref: string | null
+  resumo: string | null
+  arquivo: string | null
 }
 
 /**
@@ -119,6 +169,8 @@ export function aplicarPropostas(e: {
   chamadas: ReadonlySet<NomeDaFerramenta>
   /** Refs que as ferramentas devolveram neste turno. */
   refsDevolvidas: ReadonlySet<string>
+  /** "Diagramas e Canvas" liberada neste turno e não desligada depois (E9). */
+  desenhosLiberados?: boolean
 }): {
   mensagem: {
     texto: string
@@ -127,12 +179,7 @@ export function aplicarPropostas(e: {
   }
   novasDecisoes: { texto: string; substituiId: string | null; ref: string | null }[]
   novasPendencias: { texto: string; bloqueia: boolean; daPergunta: boolean }[]
-  novosMateriais: {
-    titulo: string
-    tipo: 'referencia' | 'pesquisa'
-    ref: string | null
-    resumo: string | null
-  }[]
+  novosMateriais: MaterialNovo[]
   descartes: string[]
 } {
   const { resposta: r, painel, chamadas, refsDevolvidas } = e
@@ -196,13 +243,16 @@ export function aplicarPropostas(e: {
   }
 
   const titulos = new Set(painel.materiais.map((m) => normalizado(m.titulo)))
-  const novosMateriais: {
-    titulo: string
-    tipo: 'referencia' | 'pesquisa'
-    ref: string | null
-    resumo: string | null
-  }[] = []
+  const novosMateriais: MaterialNovo[] = []
   for (const m of r.propostas.materiais) {
+    if (m.tipo === 'diagrama' && !e.desenhosLiberados) {
+      descartes.push(`diagrama sem a ferramenta liberada: ${m.titulo}`)
+      continue
+    }
+    if (m.tipo === 'diagrama' && m.arquivo === undefined) {
+      descartes.push(`diagrama sem arquivo: ${m.titulo}`)
+      continue
+    }
     const chave = normalizado(m.titulo)
     if (titulos.has(chave)) {
       descartes.push(`material repetido: ${m.titulo}`)
@@ -214,6 +264,7 @@ export function aplicarPropostas(e: {
       tipo: m.tipo,
       ref: refValida(m.ref, 'material'),
       resumo: m.resumo ?? null,
+      arquivo: m.tipo === 'diagrama' ? (m.arquivo ?? null) : null,
     })
   }
 
@@ -224,4 +275,55 @@ export function aplicarPropostas(e: {
     novosMateriais,
     descartes,
   }
+}
+
+/**
+ * As telas que a resposta propõe, com o HTML que o worker leu de `saida/telas/`. Nome igual (normalizado) ao
+ * de uma tela do canvas vira versão nova dela; nome repetido na mesma resposta e arquivo citado mas não
+ * entregue são descartados. Nada aqui aprova: tudo entra como proposta.
+ */
+export function telasDaConversa(e: {
+  resposta: RespostaDoParceiro
+  arquivos: Readonly<Record<string, string>>
+  telasExistentes: readonly { id: string; nome: string }[]
+}): {
+  novas: {
+    nome: string
+    trilha: string
+    formato: 'computador' | 'celular'
+    html: string
+    resumo: string
+  }[]
+  versoes: { telaId: string; html: string; resumo: string; sobre?: number }[]
+  descartes: string[]
+} {
+  const existentes = new Map(e.telasExistentes.map((t) => [normalizado(t.nome), t.id]))
+  const vistas = new Set<string>()
+  const novas: ReturnType<typeof telasDaConversa>['novas'] = []
+  const versoes: ReturnType<typeof telasDaConversa>['versoes'] = []
+  const descartes: string[] = []
+  for (const t of e.resposta.propostas.telas) {
+    const html = Object.hasOwn(e.arquivos, t.arquivo) ? e.arquivos[t.arquivo] : undefined
+    if (html === undefined || html === '') {
+      descartes.push(`arquivo não entregue: ${t.arquivo}`)
+      continue
+    }
+    const chave = normalizado(t.nome)
+    if (vistas.has(chave)) {
+      descartes.push(`tela repetida: ${t.nome}`)
+      continue
+    }
+    vistas.add(chave)
+    const telaId = existentes.get(chave)
+    if (telaId !== undefined) {
+      versoes.push({
+        telaId,
+        html,
+        resumo: t.resumo,
+        ...(t.sobre !== undefined ? { sobre: t.sobre } : {}),
+      })
+    } else
+      novas.push({ nome: t.nome, trilha: t.trilha, formato: t.formato, html, resumo: t.resumo })
+  }
+  return { novas, versoes, descartes }
 }

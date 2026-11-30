@@ -3,8 +3,11 @@ import type { z } from 'zod'
 import {
   aplicarPropostas,
   pedidoDeFerramentaSchema,
+  arquivosDaSaidaSchema,
+  LIMITE_DO_DIAGRAMA,
   refSchema,
   respostaDoParceiroSchema,
+  telasDaConversa,
 } from './contrato'
 import type { NomeDaFerramenta } from './model'
 
@@ -19,7 +22,7 @@ describe('respostaDoParceiroSchema', () => {
     expect(ler({ mensagem: 'Oi, vamos lá.' })).toEqual({
       mensagem: 'Oi, vamos lá.',
       ferramentasUsadas: [],
-      propostas: { decisoes: [], pendencias: [], materiais: [] },
+      propostas: { decisoes: [], pendencias: [], materiais: [], telas: [] },
       continuar: false,
       pedidosDeFerramenta: [],
     })
@@ -305,7 +308,13 @@ describe('aplicarPropostas', () => {
       },
     )
     expect(s.novosMateriais).toEqual([
-      { titulo: 'Pesquisa de horários', tipo: 'pesquisa', ref: `demanda:${U1}`, resumo: 'Manhã' },
+      {
+        titulo: 'Pesquisa de horários',
+        tipo: 'pesquisa',
+        ref: `demanda:${U1}`,
+        resumo: 'Manhã',
+        arquivo: null,
+      },
     ])
     expect(s.descartes.some((d) => d.includes('material repetido'))).toBe(true)
   })
@@ -316,5 +325,168 @@ describe('aplicarPropostas', () => {
     expect(JSON.stringify(s)).not.toContain('pedidosDeFerramenta')
     expect(JSON.stringify(s)).not.toContain('agenda')
     expect(s.mensagem).toEqual({ texto: 'Resposta.', ferramentas: [], pergunta: null })
+  })
+})
+
+describe('telas e diagramas da conversa (E9)', () => {
+  const TELA = {
+    nome: 'Escolher horário',
+    trilha: 'Paciente',
+    arquivo: 'saida/telas/escolher-horario.html',
+    resumo: 'Lista de horários do dia',
+  }
+
+  it('tela proposta vale com formato padrão computador; arquivo fora de saida/telas → inválida', () => {
+    expect(ler({ mensagem: 'x', propostas: { telas: [TELA] } }).propostas.telas).toEqual([
+      { ...TELA, formato: 'computador' },
+    ])
+    for (const arquivo of [
+      'saida/telas/../segredo.html',
+      'telas/a.html',
+      'saida/telas/A.html',
+      'saida/diagramas/a.html',
+    ]) {
+      expect(
+        respostaDoParceiroSchema.safeParse({
+          mensagem: 'x',
+          propostas: { telas: [{ ...TELA, arquivo }] },
+        }).success,
+      ).toBe(false)
+    }
+  })
+
+  it('no máximo 6 telas por resposta', () => {
+    const telas = Array.from({ length: 7 }, (_, i) => ({
+      ...TELA,
+      nome: `Tela ${i}`,
+      arquivo: `saida/telas/t-${i}.html`,
+    }))
+    expect(
+      respostaDoParceiroSchema.safeParse({ mensagem: 'x', propostas: { telas } }).success,
+    ).toBe(false)
+  })
+
+  it('material diagrama aceita só arquivo de saida/diagramas', () => {
+    const m = { titulo: 'Fluxo do agendamento', tipo: 'diagrama' }
+    expect(
+      ler({
+        mensagem: 'x',
+        propostas: { materiais: [{ ...m, arquivo: 'saida/diagramas/fluxo.html' }] },
+      }).propostas.materiais[0],
+    ).toMatchObject({ tipo: 'diagrama', arquivo: 'saida/diagramas/fluxo.html' })
+    expect(
+      respostaDoParceiroSchema.safeParse({
+        mensagem: 'x',
+        propostas: { materiais: [{ ...m, arquivo: 'saida/telas/fluxo.html' }] },
+      }).success,
+    ).toBe(false)
+  })
+
+  it('diagrama sem a ferramenta liberada ou sem arquivo é descartado', () => {
+    const resposta = ler({
+      mensagem: 'x',
+      propostas: {
+        materiais: [
+          { titulo: 'Fluxo', tipo: 'diagrama', arquivo: 'saida/diagramas/fluxo.html' },
+          { titulo: 'Sem arquivo', tipo: 'diagrama' },
+        ],
+      },
+    })
+    const painel = { decisoes: [], pendencias: [], materiais: [] }
+    const base = {
+      resposta,
+      painel,
+      chamadas: new Set<NomeDaFerramenta>(),
+      refsDevolvidas: new Set<string>(),
+    }
+    const sem = aplicarPropostas(base)
+    expect(sem.novosMateriais).toEqual([])
+    expect(sem.descartes).toEqual([
+      'diagrama sem a ferramenta liberada: Fluxo',
+      'diagrama sem a ferramenta liberada: Sem arquivo',
+    ])
+    const com = aplicarPropostas({ ...base, desenhosLiberados: true })
+    expect(com.novosMateriais).toEqual([
+      {
+        titulo: 'Fluxo',
+        tipo: 'diagrama',
+        ref: null,
+        resumo: null,
+        arquivo: 'saida/diagramas/fluxo.html',
+      },
+    ])
+    expect(com.descartes).toEqual(['diagrama sem arquivo: Sem arquivo'])
+  })
+
+  it('telasDaConversa cria a nova e versiona a de mesmo nome', () => {
+    const resposta = ler({
+      mensagem: 'x',
+      propostas: {
+        telas: [
+          TELA,
+          {
+            nome: 'confirmar  CONSULTA',
+            trilha: 'Paciente',
+            formato: 'celular',
+            sobre: 4,
+            arquivo: 'saida/telas/confirmar.html',
+            resumo: 'Botão maior',
+          },
+          { ...TELA, arquivo: 'saida/telas/outra.html' },
+        ],
+      },
+    })
+    const r = telasDaConversa({
+      resposta,
+      arquivos: {
+        'saida/telas/escolher-horario.html': '<main>horários</main>',
+        'saida/telas/confirmar.html': '<main>confirmar</main>',
+        'saida/telas/outra.html': '<main>outra</main>',
+      },
+      telasExistentes: [{ id: 't-1', nome: 'Confirmar consulta' }],
+    })
+    expect(r.novas).toEqual([
+      {
+        nome: 'Escolher horário',
+        trilha: 'Paciente',
+        formato: 'computador',
+        html: '<main>horários</main>',
+        resumo: 'Lista de horários do dia',
+      },
+    ])
+    expect(r.versoes).toEqual([
+      { telaId: 't-1', html: '<main>confirmar</main>', resumo: 'Botão maior', sobre: 4 },
+    ])
+    expect(r.descartes).toEqual(['tela repetida: Escolher horário'])
+  })
+
+  it('arquivo citado e não entregue vira descarte', () => {
+    const resposta = ler({ mensagem: 'x', propostas: { telas: [TELA] } })
+    const r = telasDaConversa({ resposta, arquivos: {}, telasExistentes: [] })
+    expect(r.novas).toEqual([])
+    expect(r.descartes).toEqual(['arquivo não entregue: saida/telas/escolher-horario.html'])
+  })
+
+  it('arquivos da saída: só caminhos de saida/, até 8, cada um até o limite da tela', () => {
+    expect(
+      arquivosDaSaidaSchema.safeParse({ 'saida/diagramas/fluxo.html': '<svg/>' }).success,
+    ).toBe(true)
+    expect(arquivosDaSaidaSchema.safeParse({ 'saida/x/../a.html': 'a' }).success).toBe(false)
+    expect(
+      arquivosDaSaidaSchema.safeParse({ 'saida/telas/a.html': 'a'.repeat(250_001) }).success,
+    ).toBe(false)
+    // o HTML do Archify é maior que o de uma tela (as fontes e o visualizador vêm embutidos)
+    expect(
+      arquivosDaSaidaSchema.safeParse({ 'saida/diagramas/a.html': 'a'.repeat(900_000) }).success,
+    ).toBe(true)
+    expect(
+      arquivosDaSaidaSchema.safeParse({
+        'saida/diagramas/a.html': 'a'.repeat(LIMITE_DO_DIAGRAMA + 1),
+      }).success,
+    ).toBe(false)
+    const nove = Object.fromEntries(
+      Array.from({ length: 9 }, (_, i) => [`saida/telas/t-${i}.html`, 'a']),
+    )
+    expect(arquivosDaSaidaSchema.safeParse(nove).success).toBe(false)
   })
 })

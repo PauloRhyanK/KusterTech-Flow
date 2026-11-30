@@ -243,6 +243,10 @@ class Workspace:
     def levar_ao_agente(self, copia: Copia, extras: dict[str, str] | None = None) -> None:
         self.agente.receber(copia.execucao_id, fabrica_agente.empacotar(str(copia.limpa), extras or {}))
 
+    def trazer_do_agente(self, copia: Copia) -> None:
+        """Traz para a cópia limpa o que o agente deixou na pasta dele (sem git: a conversa do Estúdio)."""
+        self._trazer_do_agente(copia)
+
     def _trazer_do_agente(self, copia: Copia) -> None:
         recebido = self.raiz / "recebido" / copia.execucao_id
         shutil.rmtree(recebido, ignore_errors=True)

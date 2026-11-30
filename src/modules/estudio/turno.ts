@@ -17,7 +17,16 @@ import {
   expiracao,
   TRAVA_DO_PLANEJAMENTO,
 } from '@/modules/fabrica-operacao/turnos-reserva'
-import { aplicarPropostas, respostaDoParceiroSchema } from './contrato'
+import { versaoVigente } from './canvas'
+import { abrirCanvasNaTx, criarTelaNoCanvas, novaVersaoDaTela } from './canvas-service'
+import {
+  aplicarPropostas,
+  arquivosDaSaidaSchema,
+  respostaDoParceiroSchema,
+  telasDaConversa,
+  type ArquivosDaSaida,
+  type FerramentaNaMensagem,
+} from './contrato'
 import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
 import {
   AUTONOMIAS,
@@ -75,7 +84,25 @@ export interface PacoteDaConversa {
   limites: { rodadasDeFerramenta: 3; pedidosPorRodada: 3 }
   /** Repositório copiado só leitura como pasta do agente (projeto da ideia no escopo); null: pasta vazia. */
   repositorio: string | null
+  /**
+   * Telas do Canvas da ideia (E9): o parceiro navega com `data-ir="<id>"`, versiona pelo nome e trabalha sobre
+   * o HTML atual (`versao` é a mais nova não recusada; o HTML vem cortado em `LIMITE_DO_HTML_NO_PACOTE`).
+   */
+  canvas: {
+    telas: {
+      id: string
+      nome: string
+      trilha: string
+      versao: number | null
+      html: string
+      htmlCortado: boolean
+    }[]
+  } | null
 }
+
+/** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
+export const LIMITE_DO_HTML_NO_PACOTE = 15_000
+export const LIMITE_DOS_HTML_NO_PACOTE = 60_000
 
 /** O que o turno guarda em `ferramentas`: o que foi liberado e o que o Flow executou (E5). */
 export interface FerramentasDoTurno {
@@ -294,7 +321,7 @@ async function montarPacote(
   lida: FotoLida,
 ): Promise<{ pacote: PacoteDaConversa; ateSeq: bigint | null; ferramentas: FerramentasDoTurno }> {
   const escopo = lerEscopo(ideia.escopo)
-  const [painel, recentes, clientes, projetos, cliente, projeto] = await Promise.all([
+  const [painel, recentes, clientes, projetos, cliente, projeto, canvas] = await Promise.all([
     lerPainel(tx, ideia.id),
     tx.mensagemDaIdeia.findMany({
       where: { ideiaId: ideia.id },
@@ -318,6 +345,25 @@ async function montarPacote(
     ideia.projetoId
       ? tx.projeto.findUnique({ where: { id: ideia.projetoId }, select: { id: true, nome: true } })
       : null,
+    tx.canvas.findUnique({
+      where: { ideiaId: ideia.id },
+      select: {
+        telas: {
+          where: { removidaNoDoopEm: null },
+          orderBy: { ordem: 'asc' },
+          select: {
+            id: true,
+            nome: true,
+            trilha: true,
+            // a vigente sai daqui (decisão 14); o HTML só dela, lido depois
+            versoes: {
+              orderBy: { numero: 'desc' },
+              select: { id: true, numero: true, estado: true },
+            },
+          },
+        },
+      },
+    }),
   ])
   const mensagens: PacoteDaConversa['mensagens'] = []
   for (const m of recentes.reverse()) {
@@ -389,8 +435,44 @@ async function montarPacote(
       ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
+      canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
     },
   }
+}
+
+async function telasNoPacote(
+  tx: Tx,
+  telas: {
+    id: string
+    nome: string
+    trilha: string
+    versoes: { id: string; numero: number; estado: string }[]
+  }[],
+): Promise<NonNullable<PacoteDaConversa['canvas']>['telas']> {
+  const vigentes = telas.map((t) => versaoVigente(t.versoes))
+  const htmls = new Map(
+    (
+      await tx.versaoDaTela.findMany({
+        where: { id: { in: vigentes.filter((v) => v !== null).map((v) => v.id) } },
+        select: { id: true, html: true },
+      })
+    ).map((v) => [v.id, v.html]),
+  )
+  let restante = LIMITE_DOS_HTML_NO_PACOTE
+  return telas.map((t, i) => {
+    const atual = vigentes[i]
+    const completo = atual ? (htmls.get(atual.id) ?? '') : ''
+    const html = completo.slice(0, Math.min(LIMITE_DO_HTML_NO_PACOTE, restante))
+    restante -= html.length
+    return {
+      id: t.id,
+      nome: t.nome,
+      trilha: t.trilha,
+      versao: atual?.numero ?? null,
+      html,
+      htmlCortado: completo.length > html.length,
+    }
+  })
 }
 
 // ---------------------------------------------------------------- pegar
@@ -564,7 +646,9 @@ const json = (v: unknown) => v as Prisma.InputJsonValue
 /**
  * Aplica a resposta do parceiro: mensagem, propostas no painel e materiais. Decisão que vem de um item
  * de conhecimento já confirmado entra aprovada ("Do cliente", com a fonte); as outras esperam o dono.
- * Resposta fora do contrato: `false` (o turno conta como saída inválida).
+ * Com "Diagramas e Canvas" liberada no turno e ainda ligada (E9), as telas viram telas do Canvas (ou versão
+ * nova da de mesmo nome), sempre propostas, e os diagramas viram materiais com o HTML; sem ela, são
+ * descartados. Resposta fora do contrato: `false` (o turno conta como saída inválida).
  */
 export async function aplicarDaConversa(
   tx: Tx,
@@ -572,11 +656,15 @@ export async function aplicarDaConversa(
   modelo: string,
   saida: unknown,
   agora: Date,
+  arquivos?: unknown,
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
   // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
-  const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
+  const ideia = await tx.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { estado: true, ferramentas: true },
+  })
   if (ideia?.estado !== 'explorando') {
     await tx.turnoDePlanejamento.update({
       where: { id: turno.id },
@@ -587,12 +675,20 @@ export async function aplicarDaConversa(
   const lido = respostaDoParceiroSchema.safeParse(saida)
   if (!lido.success) return false
   const painel = await lerPainel(tx, ideiaId)
-  const { chamadas } = lerFerramentasDoTurno(turno.ferramentas)
+  const { chamadas, liberadas } = lerFerramentasDoTurno(turno.ferramentas)
+  // liberada quando o turno começou e não desligada pelo dono depois (como as ferramentas do worker)
+  const desenhosLiberados =
+    liberadas.includes('diagramas_e_telas') &&
+    modosDasFerramentas(ideia.ferramentas).diagramas_e_telas !== 'nao'
+  const lidos: ArquivosDaSaida = desenhosLiberados
+    ? (arquivosDaSaidaSchema.safeParse(arquivos ?? {}).data ?? {})
+    : {}
   const r = aplicarPropostas({
     resposta: lido.data,
     painel,
     chamadas: new Set(chamadas.map((c) => c.nome)),
     refsDevolvidas: new Set(chamadas.flatMap((c) => c.refs)),
+    desenhosLiberados,
   })
   const mensagem = await tx.mensagemDaIdeia.create({
     data: {
@@ -652,15 +748,34 @@ export async function aplicarDaConversa(
       },
     })
   }
+  const diagramas: { materialId: string; titulo: string }[] = []
   for (const m of r.novosMateriais) {
-    await tx.materialDaIdeia.create({
+    const html = m.arquivo !== null && Object.hasOwn(lidos, m.arquivo) ? lidos[m.arquivo] : null
+    if (m.tipo === 'diagrama' && !html) continue // citado e não entregue
+    const material = await tx.materialDaIdeia.create({
       data: {
         ideiaId,
         tipo: m.tipo,
         titulo: m.titulo,
         origem: json({ ref: m.ref, resumo: m.resumo }),
+        html: m.tipo === 'diagrama' ? html : null,
         criadoEm: agora,
       },
+      select: { id: true },
+    })
+    if (m.tipo === 'diagrama') diagramas.push({ materialId: material.id, titulo: m.titulo })
+  }
+  const telas = desenhosLiberados ? await aplicarTelas(tx, ideiaId, lido.data, lidos, agora) : 0
+  if (telas > 0 || diagramas.length > 0) {
+    const desenhos: FerramentaNaMensagem = {
+      nome: 'diagramas_e_telas',
+      resumo: 'Telas e diagramas desta resposta',
+      fontes: [],
+      desenhos: { telas, diagramas },
+    }
+    await tx.mensagemDaIdeia.update({
+      where: { id: mensagem.id },
+      data: { ferramentas: json([...r.mensagem.ferramentas, desenhos]) },
     })
   }
   await tx.turnoDePlanejamento.update({
@@ -669,6 +784,39 @@ export async function aplicarDaConversa(
   })
   await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   return true
+}
+
+/** Telas da resposta no Canvas da ideia (aberto aqui se preciso): quantas viraram tela ou versão nova. */
+async function aplicarTelas(
+  tx: Tx,
+  ideiaId: string,
+  resposta: Parameters<typeof telasDaConversa>[0]['resposta'],
+  arquivos: ArquivosDaSaida,
+  agora: Date,
+): Promise<number> {
+  if (resposta.propostas.telas.length === 0) return 0
+  const existente = await tx.canvas.findUnique({ where: { ideiaId }, select: { id: true } })
+  const telasExistentes = existente
+    ? await tx.telaDoCanvas.findMany({
+        where: { canvasId: existente.id, removidaNoDoopEm: null },
+        select: { id: true, nome: true },
+      })
+    : []
+  const t = telasDaConversa({ resposta, arquivos, telasExistentes })
+  if (t.novas.length === 0 && t.versoes.length === 0) return 0
+  const canvasId = existente?.id ?? (await abrirCanvasNaTx(tx, ideiaId, agora)).canvasId
+  for (const n of t.novas) {
+    await criarTelaNoCanvas(tx, canvasId, { ...n, autor: 'conversa' })
+  }
+  for (const v of t.versoes) {
+    await novaVersaoDaTela(tx, v.telaId, {
+      html: v.html,
+      resumo: v.resumo,
+      autor: 'conversa',
+      sobre: v.sobre,
+    })
+  }
+  return t.novas.length + t.versoes.length
 }
 
 /** Para o recuo de falhas em `planejamento.falhar`: desde a última fala do dono na ideia. */

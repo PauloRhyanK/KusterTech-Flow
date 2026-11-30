@@ -12,6 +12,7 @@ import {
   MAX_NOME_DA_TELA,
   MAX_TRILHA,
   TAMANHOS_DE_TELA,
+  versaoVigente,
   type AutorDaVersao,
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
@@ -24,37 +25,7 @@ export async function abrirCanvas(
   agora: Date = new Date(),
 ): Promise<{ canvasId: string }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
-  const editor = urlPublicaDoDoop() ? 'doop' : 'flow'
-  const abrir = () =>
-    db.$transaction(async (tx) => {
-      const ideia = await tx.ideia.findUnique({
-        where: { id: ideiaId },
-        select: {
-          titulo: true,
-          estado: true,
-          cliente: { select: { nome: true } },
-          projeto: { select: { nome: true } },
-          canvas: { select: { id: true } },
-        },
-      })
-      if (!ideia) throw new ErroDeDominio('Ideia não encontrada.')
-      if (ideia.canvas) return { canvasId: ideia.canvas.id }
-      if (ideia.estado === 'rascunho' || ideia.estado === 'arquivada') {
-        throw new ErroDeDominio('Comece a conversa antes de abrir o Canvas.')
-      }
-      const nome = ideia.cliente?.nome ?? ideia.projeto?.nome ?? null
-      const canvas = await tx.canvas.create({
-        data: {
-          ideiaId,
-          titulo: ideia.titulo,
-          editor,
-          identidade: nome ? { nome } : undefined,
-          criadoEm: agora,
-        },
-        select: { id: true },
-      })
-      return { canvasId: canvas.id }
-    })
+  const abrir = () => db.$transaction((tx) => abrirCanvasNaTx(tx, ideiaId, agora))
   try {
     return await abrir()
   } catch (e) {
@@ -62,6 +33,44 @@ export async function abrirCanvas(
     if ((e as { code?: string }).code === 'P2002') return abrir()
     throw e
   }
+}
+
+/**
+ * Interno (E9: a conversa entrega telas, dentro da transação do resultado do turno). Idempotente; quem chama
+ * já autorizou. Ideia em rascunho ou arquivada recusa.
+ */
+export async function abrirCanvasNaTx(
+  tx: Tx,
+  ideiaId: string,
+  agora: Date,
+): Promise<{ canvasId: string }> {
+  const ideia = await tx.ideia.findUnique({
+    where: { id: ideiaId },
+    select: {
+      titulo: true,
+      estado: true,
+      cliente: { select: { nome: true } },
+      projeto: { select: { nome: true } },
+      canvas: { select: { id: true } },
+    },
+  })
+  if (!ideia) throw new ErroDeDominio('Ideia não encontrada.')
+  if (ideia.canvas) return { canvasId: ideia.canvas.id }
+  if (ideia.estado === 'rascunho' || ideia.estado === 'arquivada') {
+    throw new ErroDeDominio('Comece a conversa antes de abrir o Canvas.')
+  }
+  const nome = ideia.cliente?.nome ?? ideia.projeto?.nome ?? null
+  const canvas = await tx.canvas.create({
+    data: {
+      ideiaId,
+      titulo: ideia.titulo,
+      editor: urlPublicaDoDoop() ? 'doop' : 'flow',
+      identidade: nome ? { nome } : undefined,
+      criadoEm: agora,
+    },
+    select: { id: true },
+  })
+  return { canvasId: canvas.id }
 }
 
 /** Interno (E9 e testes): tela nova no fim do canvas, com a v1 proposta. */
@@ -99,6 +108,65 @@ export async function criarTelaNoCanvas(
     select: { id: true },
   })
   return { telaId: tela.id, versaoId: versao.id }
+}
+
+/**
+ * Interno (E9): versão nova (proposta) de uma tela que já existe, sobre a vigente (`versaoVigente`). As propostas
+ * anteriores sem decisão viram `antiga`; a aprovada nunca muda (só o dono troca, no Flow).
+ *
+ * Decisão 14: se a mais nova é uma edição do dono no Doop e a versão nova não foi feita sobre ela (`sobre`, o
+ * número da base que o parceiro recebeu), a edição do dono vence: a nova entra `antiga`, com a nota, e a do
+ * dono continua como está.
+ */
+export async function novaVersaoDaTela(
+  tx: Tx,
+  telaId: string,
+  e: { html: string; autor: AutorDaVersao; resumo: string; sobre?: number },
+): Promise<{ versaoId: string; numero: number; desatualizada: boolean }> {
+  if (e.html.length > LIMITE_DO_HTML_DA_TELA) {
+    throw new ErroDeDominio('A tela passou do tamanho aceito.')
+  }
+  await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${telaId} FOR UPDATE`
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { telaId },
+    orderBy: { numero: 'desc' },
+    select: { id: true, numero: true, estado: true, autor: true },
+  })
+  const numero = (versoes[0]?.numero ?? 0) + 1
+  const base = versaoVigente(versoes)
+  if (base?.autor === 'dono_no_doop' && e.autor !== 'dono_no_doop' && e.sobre !== base.numero) {
+    const antiga = await tx.versaoDaTela.create({
+      data: {
+        telaId,
+        numero,
+        html: e.html,
+        autor: e.autor,
+        resumo: e.resumo,
+        estado: 'antiga',
+        baseId: base.id,
+        observacao: `Feita sobre uma versão desatualizada: o dono editou a tela no Doop (v${base.numero}). O parceiro precisa refazer sobre ela.`,
+      },
+      select: { id: true },
+    })
+    return { versaoId: antiga.id, numero, desatualizada: true }
+  }
+  const versao = await tx.versaoDaTela.create({
+    data: {
+      telaId,
+      numero,
+      html: e.html,
+      autor: e.autor,
+      resumo: e.resumo,
+      estado: 'proposta',
+      baseId: base?.id ?? null,
+    },
+    select: { id: true },
+  })
+  await tx.versaoDaTela.updateMany({
+    where: { telaId, estado: 'proposta', id: { not: versao.id } },
+    data: { estado: 'antiga' },
+  })
+  return { versaoId: versao.id, numero, desatualizada: false }
 }
 
 export async function renomearTela(

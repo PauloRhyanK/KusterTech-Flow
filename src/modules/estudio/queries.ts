@@ -282,6 +282,8 @@ export interface TelaDaConversa {
   espera: string | null
   consolidar: ReturnType<typeof podeConsolidar>
   ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
+  /** Modo de "Diagramas e Canvas" (chips Diagrama e Desenhar tela). */
+  desenhos: ModoDaFerramenta
   /** As telas do Canvas da ideia (botão Canvas e aba Desenhos); null sem canvas. */
   canvas: DesenhosDaConversa | null
 }
@@ -297,6 +299,7 @@ const SELO_DO_MATERIAL: Record<string, string> = {
   documento: 'Documento',
   referencia: 'Referência',
   pesquisa: 'Pesquisa',
+  diagrama: 'Archify',
 }
 const HORA = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
@@ -584,6 +587,7 @@ export async function obterConversa(
     ferramentasManuais: FERRAMENTAS_DO_PARCEIRO.filter(
       (f) => f.naConfiguracao && modos[f.nome] === 'manual',
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
+    desenhos: modos.diagramas_e_telas,
     canvas: await desenhosDaIdeia(ideia.id),
   }
 }

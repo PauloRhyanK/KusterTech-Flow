@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useActionState, useId, useRef, useState } from 'react'
-import { BookOpen, Globe, Paperclip, SendHorizontal } from 'lucide-react'
+import { BookOpen, Globe, LayoutTemplate, Paperclip, SendHorizontal, Workflow } from 'lucide-react'
 import {
   liberarWebAction,
   responderAction,
@@ -20,16 +20,22 @@ import {
 } from '@/app/(app)/estudio/_componentes/anexo'
 import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import { cn } from '@/lib/utils'
-import type { NomeDaFerramenta } from '@/modules/estudio/model'
+import type { ModoDaFerramenta, NomeDaFerramenta } from '@/modules/estudio/model'
 
 const ICONE =
   'inline-flex size-9 shrink-0 items-center justify-center rounded-compacto border border-border text-text-secondary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50'
+/** No automático, os chips de desenho só começam a mensagem. */
+const COMECOS = { diagrama: 'Desenhe um diagrama de ', tela: 'Desenhe a tela ' } as const
+const DESENHOS = 'diagramas_e_telas' satisfies NomeDaFerramenta
+
 const CHIP =
   'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60'
 
 export interface PropsDoCompositor {
   ideiaId: string
   ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
+  /** Modo de "Diagramas e Canvas": chips Diagrama e Desenhar tela (E9). */
+  desenhos: ModoDaFerramenta
   webLiberada: boolean
   /** Ideia consolidada ou arquivada: só leitura. */
   fechada: boolean
@@ -61,6 +67,7 @@ function LiberarWeb({ ideiaId }: { ideiaId: string }) {
 export function Compositor({
   ideiaId,
   ferramentasManuais,
+  desenhos,
   webLiberada,
   fechada,
 }: PropsDoCompositor) {
@@ -69,6 +76,7 @@ export function Compositor({
   const [enviadoVisto, setEnviadoVisto] = useState(estado.enviadoEm)
   const router = useRouter()
   const seletor = useRef<HTMLInputElement>(null)
+  const caixa = useRef<HTMLTextAreaElement>(null)
   const idDoConsentimento = useId()
   const [anexo, setAnexo] = useState<Anexo | null>(null)
   const [consentimento, setConsentimento] = useState('')
@@ -114,6 +122,40 @@ export function Compositor({
 
   const alternar = (nome: NomeDaFerramenta) =>
     setPedidas((p) => (p.includes(nome) ? p.filter((n) => n !== nome) : [...p, nome]))
+
+  /** Manual: pede a ferramenta neste envio. Automático: começa a mensagem com o pedido de desenho. */
+  const desenhar = (tipo: keyof typeof COMECOS) => {
+    if (desenhos === 'manual') {
+      alternar(DESENHOS)
+      return
+    }
+    const t = caixa.current
+    if (!t) return
+    const resto = Object.values(COMECOS).reduce(
+      (v, c) => (v.startsWith(c) ? v.slice(c.length) : v),
+      t.value,
+    )
+    t.value = COMECOS[tipo] + resto
+    t.focus()
+    t.setSelectionRange(t.value.length, t.value.length)
+  }
+  const desenhoPedido = pedidas.includes(DESENHOS)
+  const chipDeDesenho = (tipo: keyof typeof COMECOS, rotulo: string, Icone: typeof Workflow) => (
+    <button
+      type="button"
+      aria-pressed={desenhos === 'manual' ? desenhoPedido : undefined}
+      onClick={() => desenhar(tipo)}
+      className={cn(
+        CHIP,
+        desenhos === 'manual' && desenhoPedido
+          ? 'border-action-primary bg-surface-subtle font-semibold text-text-primary'
+          : 'border-border text-text-secondary hover:bg-surface-subtle',
+      )}
+    >
+      <Icone aria-hidden="true" className="size-3.5" />
+      {rotulo}
+    </button>
+  )
 
   return (
     <div className="border-t border-border bg-surface px-4 pb-3 pt-2.5 sm:px-6">
@@ -171,6 +213,7 @@ export function Compositor({
             Mensagem
           </label>
           <textarea
+            ref={caixa}
             id="estudio-mensagem"
             name="texto"
             rows={1}
@@ -208,26 +251,34 @@ export function Compositor({
         ) : null}
       </form>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        {ferramentasManuais.map((f) => {
-          const marcada = pedidas.includes(f.nome)
-          return (
-            <button
-              key={f.nome}
-              type="button"
-              aria-pressed={marcada}
-              onClick={() => alternar(f.nome)}
-              className={cn(
-                CHIP,
-                marcada
-                  ? 'border-action-primary bg-surface-subtle font-semibold text-text-primary'
-                  : 'border-border text-text-secondary hover:bg-surface-subtle',
-              )}
-            >
-              <BookOpen aria-hidden="true" className="size-3.5" />
-              {f.rotulo}
-            </button>
-          )
-        })}
+        {desenhos !== 'nao' ? (
+          <>
+            {chipDeDesenho('diagrama', 'Diagrama', Workflow)}
+            {chipDeDesenho('tela', 'Desenhar tela', LayoutTemplate)}
+          </>
+        ) : null}
+        {ferramentasManuais
+          .filter((f) => f.nome !== DESENHOS)
+          .map((f) => {
+            const marcada = pedidas.includes(f.nome)
+            return (
+              <button
+                key={f.nome}
+                type="button"
+                aria-pressed={marcada}
+                onClick={() => alternar(f.nome)}
+                className={cn(
+                  CHIP,
+                  marcada
+                    ? 'border-action-primary bg-surface-subtle font-semibold text-text-primary'
+                    : 'border-border text-text-secondary hover:bg-surface-subtle',
+                )}
+              >
+                <BookOpen aria-hidden="true" className="size-3.5" />
+                {f.rotulo}
+              </button>
+            )
+          })}
         {webLiberada ? (
           <span className={cn(CHIP, 'border-border text-text-secondary')}>
             <Globe aria-hidden="true" className="size-3.5" />

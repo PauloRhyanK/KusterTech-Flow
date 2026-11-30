@@ -1,5 +1,12 @@
+import io
 import json
+import os
+import tempfile
+import time
+from unittest import mock
 import pathlib
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -88,9 +95,21 @@ class ConversaNoWorkerTest(unittest.TestCase):
         # antes de liberar: nenhum MCP, web bloqueada, nada permitido
         self.assertIsNone(fechada["mcpConfig"])
         self.assertEqual(fechada["permitidas"], [])
-        # liberada: só a busca, a leitura de páginas e o MCP do navegador da config do worker
+        # liberada: só a busca, a leitura de páginas e, do MCP do navegador da config do worker, só as
+        # ferramentas de navegar e ler; as que rodam código no processo do MCP ficam negadas
         self.assertEqual(aberta["mcpConfig"], mcp)
-        self.assertEqual(sorted(aberta["permitidas"]), ["WebFetch", "WebSearch", "mcp__navegador"])
+        self.assertEqual(
+            sorted(aberta["permitidas"]),
+            sorted(["WebFetch", "WebSearch", *(f"mcp__navegador__{f}" for f in estudio.NAVEGADOR_PERMITIDO)]),
+        )
+        self.assertNotIn("mcp__navegador", aberta["permitidas"])
+        for f in ("browser_evaluate", "browser_run_code", "browser_run_code_unsafe", "browser_file_upload",
+                  "browser_install"):
+            self.assertIn(f"mcp__navegador__{f}", aberta["bloqueadas"])
+            self.assertNotIn(f"mcp__navegador__{f}", aberta["permitidas"])
+        for f in ("browser_navigate", "browser_snapshot", "browser_click", "browser_type",
+                  "browser_take_screenshot", "browser_wait_for", "browser_tabs"):
+            self.assertIn(f"mcp__navegador__{f}", aberta["permitidas"])
 
     def test_liberada_sem_mcp_do_navegador_so_permite_a_busca(self):
         self.config.mcp_do_navegador = None
@@ -355,3 +374,328 @@ class LerRepositorioTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+RESPOSTA_COM_DESENHOS = {
+    "mensagem": "Desenhei as telas.",
+    "propostas": {
+        "telas": [
+            {"nome": "Escolher horário", "trilha": "Paciente", "arquivo": "saida/telas/escolher-horario.html",
+             "resumo": "Horários do dia"},
+        ],
+        "materiais": [{"titulo": "Fluxo do agendamento", "tipo": "diagrama",
+                       "arquivo": "saida/diagramas/fluxo.html"}],
+    },
+}
+
+
+class DesenhosDaConversaTest(unittest.TestCase):
+    """E9: com "Diagramas e Canvas" liberada, o agente escreve HTML em saida/ e o worker lê só o citado."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self, desenhos=True):
+        c = conversa()
+        if desenhos:
+            c["ferramentas"]["liberadas"] = ["conhecimento", "diagramas_e_telas"]
+        c["canvas"] = None
+        return tw.tarefa(
+            finalidade="conversar", papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus", conversa=c,
+        )
+
+    def _rodar(self, arquivos: dict, resposta: dict, comandos: list):
+        """Agente falso: grava os arquivos na pasta dele e responde entre os marcadores."""
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            raiz = pathlib.Path(cwd)
+            for caminho, conteudo in arquivos.items():
+                alvo = raiz / caminho
+                alvo.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(conteudo, tuple):  # ("link", destino relativo)
+                    alvo.symlink_to(conteudo[1])
+                else:
+                    alvo.write_text(conteudo, encoding="utf-8")
+            texto = "FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM"
+            return ad.Saida("ok", texto=texto)
+        return rodar
+
+    def _rodar_ciclo(self, tarefa, arquivos, resposta):
+        comandos = []
+        f = tw.FlowFalso([tarefa])
+        w = self.worker(f)
+        w.rodar = self._rodar(arquivos, resposta, comandos)
+        w.ciclo()
+        return f.enviados[0][1]["resultado"], comandos
+
+    def test_sem_a_ferramenta_o_conversar_continua_em_leitura(self):
+        r, comandos = self._rodar_ciclo(self._tarefa(desenhos=False), {"saida/telas/escolher-horario.html": "<main/>"},
+                                        RESPOSTA_COM_DESENHOS)
+        cmd = comandos[0]
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        self.assertEqual(r["tipo"], "turno")
+        self.assertNotIn("arquivos", r)
+
+    def test_com_a_ferramenta_le_so_os_arquivos_citados_de_saida(self):
+        r, comandos = self._rodar_ciclo(self._tarefa(), {
+            "saida/telas/escolher-horario.html": "<main>horários</main>",
+            "saida/telas/nao-citada.html": "<main>outra</main>",
+            "saida/diagramas/fluxo.html": "<svg>fluxo</svg>",
+        }, RESPOSTA_COM_DESENHOS)
+        cmd = comandos[0]
+        # escrita só em saida/, com o mesmo isolamento da conversa e sem shell nem web: o que não está
+        # liberado é negado sem perguntar (dontAsk), então Write/Edit fora de saida/ não acontecem
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")
+        self.assertIn("--strict-mcp-config", cmd)
+        permitidas = cmd[cmd.index("--allowedTools") + 1:]
+        self.assertEqual(sorted(permitidas),
+                         sorted(["Read", "Glob", "Grep", "Write(./saida/**)", "Edit(./saida/**)"]))
+        negadas = cmd[cmd.index("--disallowedTools") + 1: cmd.index("--permission-mode")]
+        self.assertTrue({"Bash", "NotebookEdit", *ad.FERRAMENTAS_DA_WEB} <= set(negadas))
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["arquivos"], {
+            "saida/telas/escolher-horario.html": "<main>horários</main>",
+            "saida/diagramas/fluxo.html": "<svg>fluxo</svg>",
+        })
+
+    def test_nome_fora_do_padrao_e_ignorado(self):
+        resposta = {"mensagem": "x", "propostas": {"telas": [
+            {"nome": "A", "trilha": "", "arquivo": "saida/telas/A.html", "resumo": "a"},
+            {"nome": "B", "trilha": "", "arquivo": "saida/telas/../b.html", "resumo": "b"},
+        ]}}
+        r, _ = self._rodar_ciclo(self._tarefa(), {"saida/telas/A.html": "<main/>", "saida/b.html": "<main/>"},
+                                 resposta)
+        self.assertEqual(r["arquivos"], {})
+
+    def test_symlink_em_saida_e_ignorado(self):
+        resposta = {"mensagem": "x", "propostas": {"telas": [
+            {"nome": "A", "trilha": "", "arquivo": "saida/telas/a.html", "resumo": "a"},
+            {"nome": "Atalho", "trilha": "", "arquivo": "saida/telas/atalho.html", "resumo": "b"},
+        ]}}
+        r, _ = self._rodar_ciclo(self._tarefa(), {
+            "saida/telas/a.html": "<main>a</main>",
+            "saida/telas/atalho.html": ("link", "a.html"),
+        }, resposta)
+        self.assertEqual(r["arquivos"], {"saida/telas/a.html": "<main>a</main>"})
+
+    def test_atalho_para_fora_nao_derruba_a_resposta(self):
+        r, _ = self._rodar_ciclo(self._tarefa(), {
+            "saida/telas/escolher-horario.html": ("link", "../../../../../../etc/hosts"),
+        }, RESPOSTA_COM_DESENHOS)
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["mensagem"], "Desenhei as telas.")
+        self.assertEqual(r["arquivos"], {})
+
+    def test_nono_arquivo_e_ignorado(self):
+        telas = [{"nome": f"T{i}", "trilha": "", "arquivo": f"saida/telas/t-{i}.html", "resumo": "t"}
+                 for i in range(9)]
+        arquivos = {f"saida/telas/t-{i}.html": f"<main>{i}</main>" for i in range(9)}
+        r, _ = self._rodar_ciclo(self._tarefa(), arquivos, {"mensagem": "x", "propostas": {"telas": telas}})
+        self.assertEqual(sorted(r["arquivos"]), sorted(f"saida/telas/t-{i}.html" for i in range(8)))
+
+    def test_arquivo_grande_demais_ou_fora_de_utf8_e_ignorado(self):
+        resposta = {"mensagem": "x", "propostas": {"telas": [
+            {"nome": "G", "trilha": "", "arquivo": "saida/telas/g.html", "resumo": "g"},
+        ]}}
+        r, _ = self._rodar_ciclo(self._tarefa(), {"saida/telas/g.html": "a" * (estudio.LIMITE_DO_DESENHO + 1)},
+                                 resposta)
+        self.assertEqual(r["arquivos"], {})
+
+    def _archify(self):
+        """Archify falso, da conta do próprio teste (no lugar de root)."""
+        pasta = pathlib.Path(self.config.raiz) / "archify"
+        (pasta / "bin").mkdir(parents=True)
+        (pasta / "bin" / "archify.mjs").write_text("// falso")
+        self.config.archify = str(pasta)
+        return pasta
+
+    def _com_archify(self, arquivos, resposta, renderizar):
+        """Roda o ciclo com o Archify falso aceito e um `rodar` do Archify que registra as chamadas."""
+        pasta = self._archify()
+        chamadas = []
+
+        def rodar_archify(argv, **kw):
+            chamadas.append((argv, kw))
+            return renderizar(argv, kw)
+
+        original = (estudio.DONO_DO_ARCHIFY, estudio.rodar_archify)
+        estudio.DONO_DO_ARCHIFY = os.getuid()
+        estudio.rodar_archify = rodar_archify
+        try:
+            r, comandos = self._rodar_ciclo(self._tarefa(), arquivos, resposta)
+        finally:
+            estudio.DONO_DO_ARCHIFY, estudio.rodar_archify = original
+        return r, comandos, chamadas, pasta
+
+    @staticmethod
+    def _diagrama(arquivo="saida/diagramas/fluxo.html"):
+        return {"mensagem": "x", "propostas": {"materiais": [
+            {"titulo": "Fluxo", "tipo": "diagrama", "arquivo": arquivo}]}}
+
+    def test_o_agente_nao_tem_shell_nem_a_pasta_do_archify(self):
+        r, comandos, _, pasta = self._com_archify({}, {"mensagem": "x"}, lambda a, k: None)
+        cmd = comandos[0]
+        permitidas = cmd[cmd.index("--allowedTools") + 1:]
+        self.assertFalse([p for p in permitidas if p.startswith("Bash")])
+        self.assertIn("Bash", cmd[cmd.index("--disallowedTools") + 1:])
+        self.assertNotIn("--add-dir", cmd)
+        self.assertNotIn("--settings", cmd)
+        self.assertNotIn(str(pasta), " ".join(cmd))
+
+    def test_o_worker_renderiza_a_especificacao_sem_rede_e_le_pelo_ler_saida(self):
+        espec = {"meta": {"title": "Fluxo"}, "nodes": [{"id": "a", "label": "Paciente"}]}
+
+        def renderizar(argv, kw):
+            saida = pathlib.Path(argv[argv.index("render") + 3])
+            saida.write_text("<html>fluxo renderizado</html>", encoding="utf-8")
+            return None
+
+        r, _, chamadas, pasta = self._com_archify(
+            {"saida/diagramas/fluxo.workflow.json": json.dumps(espec)}, self._diagrama(), renderizar)
+        self.assertEqual(r["arquivos"], {"saida/diagramas/fluxo.html": "<html>fluxo renderizado</html>"})
+        argv, kw = chamadas[0]
+        self.assertEqual(argv[:4], ["node", str(pasta / "bin" / "archify.mjs"), "render", "workflow"])
+        self.assertEqual(argv[-2:], ["--quality", "showcase"])
+        # ambiente mínimo, sem credencial nem proxy, e checagem de atualização desligada
+        self.assertEqual(kw["env"]["ARCHIFY_UPDATE_CHECK_DISABLED"], "1")
+        self.assertFalse(set(kw["env"]) - {"PATH", "HOME", "LANG", "TMPDIR", "ARCHIFY_UPDATE_CHECK_DISABLED"})
+        self.assertLessEqual(kw["timeout"], estudio.PRAZO_DO_ARCHIFY_S)
+        # entrada e saída só numa pasta temporária do worker, apagada no fim; nada fora de saida/
+        entrada, saida_html = pathlib.Path(argv[4]), pathlib.Path(argv[5])
+        self.assertEqual(entrada.parent, saida_html.parent)
+        self.assertFalse(entrada.parent.exists())
+        self.assertNotIn("brands", argv)
+
+    def test_diagrama_do_archify_maior_que_uma_tela_cabe(self):
+        grande = "<html>" + "a" * 900_000 + "</html>"
+
+        def renderizar(argv, kw):
+            pathlib.Path(argv[argv.index("render") + 3]).write_text(grande, encoding="utf-8")
+
+        r, _, _, _ = self._com_archify({"saida/diagramas/fluxo.workflow.json": "{}"}, self._diagrama(), renderizar)
+        self.assertEqual(r["arquivos"], {"saida/diagramas/fluxo.html": grande})
+
+    def test_especificacao_com_url_e_recusada(self):
+        for espec in ({"brand": {"url": "logo"}}, {"nodes": [{"label": "veja https://exemplo.test"}]}):
+            r, _, chamadas, _ = self._com_archify(
+                {"saida/diagramas/fluxo.workflow.json": json.dumps(espec)}, self._diagrama(),
+                lambda a, k: self.fail("não deveria rodar o Archify"))
+            self.assertEqual(chamadas, [])
+            self.assertEqual(r["arquivos"], {})
+            shutil.rmtree(pathlib.Path(self.config.raiz) / "archify")
+
+    def test_tipo_desconhecido_ou_especificacao_grande_e_recusada(self):
+        grande = json.dumps({"nodes": ["a" * (estudio.LIMITE_DA_ESPECIFICACAO + 1)]})
+        r, _, chamadas, _ = self._com_archify({
+            "saida/diagramas/fluxo.explainer.json": "{}",
+            "saida/diagramas/outro.workflow.json": grande,
+        }, {"mensagem": "x", "propostas": {"materiais": [
+            {"titulo": "Fluxo", "tipo": "diagrama", "arquivo": "saida/diagramas/fluxo.html"},
+            {"titulo": "Outro", "tipo": "diagrama", "arquivo": "saida/diagramas/outro.html"},
+        ]}}, lambda a, k: self.fail("não deveria rodar o Archify"))
+        self.assertEqual(chamadas, [])
+        self.assertEqual(r["arquivos"], {})
+
+    def test_falha_do_archify_cai_no_html_simples_do_agente(self):
+        def renderizar(argv, kw):
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+        r, _, chamadas, _ = self._com_archify({
+            "saida/diagramas/fluxo.workflow.json": "{}",
+            "saida/diagramas/fluxo.html": "<svg>simples</svg>",
+        }, self._diagrama(), renderizar)
+        self.assertEqual(len(chamadas), 1)
+        self.assertEqual(r["arquivos"], {"saida/diagramas/fluxo.html": "<svg>simples</svg>"})
+
+    def test_archify_que_o_agente_pode_alterar_e_recusado(self):
+        pasta = self._archify()
+        self.assertIsNone(estudio.archify_seguro(str(pasta)))  # do usuário do teste, não de root
+        self.assertEqual(estudio.archify_seguro(str(pasta), dono=os.getuid()), str(pasta))
+        (pasta / "bin").chmod(0o777)
+        self.assertIsNone(estudio.archify_seguro(str(pasta), dono=os.getuid()))
+        (pasta / "bin").chmod(0o755)
+
+    def test_o_pacote_diz_ao_agente_se_ha_archify(self):
+        vistos = []
+
+        def renderizar(argv, kw):
+            return None
+
+        pasta = self._archify()
+        original = estudio.DONO_DO_ARCHIFY
+        estudio.DONO_DO_ARCHIFY = os.getuid()
+        try:
+            comandos = []
+            f = tw.FlowFalso([self._tarefa()])
+            w = self.worker(f)
+
+            def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+                vistos.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text()))
+                return self._rodar({}, {"mensagem": "x"}, comandos)(cmd, cwd, env, prazo_s, cancelar)
+
+            w.rodar = rodar
+            w.ciclo()
+        finally:
+            estudio.DONO_DO_ARCHIFY = original
+        self.assertTrue(vistos[0]["archify"])
+        self.assertNotIn(str(pasta), json.dumps(vistos[0]))
+
+    def test_prompt_explica_saida_e_navegacao(self):
+        p = estudio.montar_pedido()
+        self.assertIn("saida/telas/", p)
+        self.assertIn("saida/diagramas/", p)
+        self.assertIn("data-ir", p)
+
+
+class ArchifySemRedeTest(unittest.TestCase):
+    """Sugestões da 2ª revisão: aviso sem `unshare`, grupo de processos morto no prazo, `saida` do repositório."""
+
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
+        estudio._SEM_REDE = None
+        self.addCleanup(setattr, estudio, "_SEM_REDE", None)
+
+    def test_sem_unshare_avisa_que_o_render_roda_com_rede(self):
+        erros = io.StringIO()
+        with mock.patch.object(estudio.shutil, "which", return_value=None), \
+                mock.patch.object(estudio.sys, "stderr", erros):
+            self.assertEqual(estudio.prefixo_sem_rede(), [])
+            estudio.prefixo_sem_rede()  # uma vez só por processo
+        self.assertEqual(erros.getvalue().count("unshare"), 1)
+        self.assertIn("com rede", erros.getvalue())
+
+    def test_prazo_mata_o_grupo_inteiro(self):
+        estudio._SEM_REDE = []
+        marca = self.base / "neto-vivo"
+        # o filho cria um neto que sobreviveria ao filho; no prazo, o grupo todo morre
+        neto = self.base / "neto.py"
+        neto.write_text(f"import time, pathlib\ntime.sleep(3)\npathlib.Path({str(marca)!r}).write_text('x')\n")
+        filho = self.base / "filho.py"
+        filho.write_text(f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, {str(neto)!r}])\n"
+                         "time.sleep(30)\n")
+        codigo = str(filho)
+        inicio = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            estudio.rodar_archify([sys.executable, codigo], cwd=str(self.base), env=dict(os.environ),
+                                  timeout=1)
+        self.assertLess(time.monotonic() - inicio, 10)
+        time.sleep(4)
+        self.assertFalse(marca.exists())
+
+    def test_saida_do_repositorio_nunca_e_seguida(self):
+        fora = self.base / "fora"
+        fora.mkdir()
+        pasta = self.base / "copia"
+        pasta.mkdir()
+        (pasta / "saida").symlink_to(fora)
+        estudio.preparar_saida(pasta)
+        self.assertFalse((pasta / "saida").is_symlink())
+        self.assertTrue((pasta / "saida" / "telas").is_dir())
+        self.assertEqual(list(fora.iterdir()), [])
+        # uma pasta saida/ versionada também some: só o que o agente gravar neste turno é lido
+        (pasta / "saida" / "telas" / "velha.html").write_text("<main>do repositório</main>")
+        estudio.preparar_saida(pasta)
+        self.assertEqual(list((pasta / "saida" / "telas").iterdir()), [])

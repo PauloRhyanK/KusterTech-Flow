@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  versaoVigente,
   alvosDeNavegacao,
   htmlComparavel,
   lerLinkDoElemento,
@@ -405,5 +406,21 @@ describe('htmlComparavel', () => {
 
   test('espaços nas pontas e repetidos não contam', () => {
     expect(htmlComparavel('  <main>\n  Oi </main>\n')).toBe(htmlComparavel('<main> Oi </main>'))
+  })
+})
+
+describe('versaoVigente (decisão 14)', () => {
+  const v = (numero: number, estado: string) => ({ numero, estado })
+  test('a mais nova proposta ou aprovada; antiga, substituída e recusada não contam', () => {
+    expect(
+      versaoVigente([v(4, 'antiga'), v(3, 'antiga'), v(2, 'proposta'), v(1, 'antiga')]),
+    ).toEqual(v(2, 'proposta'))
+    expect(versaoVigente([v(3, 'recusada'), v(2, 'substituida'), v(1, 'aprovada')])).toEqual(
+      v(1, 'aprovada'),
+    )
+  })
+  test('sem vigente, a mais nova não recusada; sem versão, null', () => {
+    expect(versaoVigente([v(2, 'recusada'), v(1, 'antiga')])).toEqual(v(1, 'antiga'))
+    expect(versaoVigente([])).toBeNull()
   })
 })

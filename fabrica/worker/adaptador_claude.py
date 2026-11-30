@@ -47,9 +47,11 @@ class Saida:
 def montar_comando(
     claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
     isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,
+    escrita_permitida: tuple[str, ...] | None = None,
 ) -> list[str]:
     """`isolar`: ignora configuração (hooks, permissões, MCP) do repositório e da conta e qualquer MCP fora de
-    `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas no modo leitura."""
+    `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas além das do modo;
+    `escrita_permitida`: troca as ferramentas do modo escrita e nega o shell (o Estúdio escreve só arquivos)."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -66,7 +68,14 @@ def montar_comando(
         if permitir:
             comando += ["--allowedTools", *permitir]
     else:
-        comando += ["--permission-mode", "acceptEdits", "--allowedTools", *FERRAMENTAS_PERMITIDAS]
+        negadas = (*bloquear, *(("Bash", "NotebookEdit") if escrita_permitida is not None else ()))
+        if negadas:
+            comando += ["--disallowedTools", *negadas]
+        # com `escrita_permitida`, só ela vale: o resto é negado sem perguntar (dontAsk), e não aceito em
+        # bloco como no acceptEdits (que aprovaria qualquer edição na pasta)
+        permitidas = FERRAMENTAS_PERMITIDAS if escrita_permitida is None else escrita_permitida
+        modo_de_permissao = "acceptEdits" if escrita_permitida is None else "dontAsk"
+        comando += ["--permission-mode", modo_de_permissao, "--allowedTools", *permitidas, *permitir]
     return comando
 
 

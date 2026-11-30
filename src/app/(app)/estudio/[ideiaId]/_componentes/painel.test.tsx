@@ -103,6 +103,7 @@ describe('Painel', () => {
           telas: 4,
           aprovadas: 3,
           emRevisao: 1,
+          versao: 3,
           lista: [
             { id: 't1', n: 1, nome: 'Escolher horário', rotulo: 'Aprovada v2', bola: 'ok' },
             { id: 't2', n: 2, nome: 'Seus dados', rotulo: 'v3 em revisão', bola: 'warn' },
@@ -132,7 +133,7 @@ describe('Painel', () => {
       <Painel
         ideiaId="i-1"
         painel={PAINEL}
-        desenhos={{ telas: 0, aprovadas: 0, emRevisao: 0, lista: [] }}
+        desenhos={{ telas: 0, aprovadas: 0, emRevisao: 0, versao: null, lista: [] }}
       />,
     )
     const lista = screen.getByRole('tablist', { name: 'Painel do planejamento' })

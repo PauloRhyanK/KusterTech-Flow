@@ -419,7 +419,7 @@ class Worker:
         return estudio.turno(
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
-            config_git=config_git,
+            config_git=config_git, archify=self.config.archify,
         )
 
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:

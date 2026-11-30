@@ -191,6 +191,8 @@ export interface DesenhosDaConversa {
   telas: number
   aprovadas: number
   emRevisao: number
+  /** A versão mais nova entre as telas, para o cartão "Canvas · 4 telas · v3" (E9); null sem versão. */
+  versao: number | null
   lista: { id: string; n: number; nome: string; rotulo: string; bola: 'ok' | 'warn' | 'neutra' }[]
 }
 
@@ -206,6 +208,11 @@ export async function desenhosDaIdeia(ideiaId: string): Promise<DesenhosDaConver
     telas: telas.length,
     aprovadas: telas.filter((t) => t.situacao.bola === 'ok').length,
     emRevisao: telas.filter((t) => t.situacao.bola === 'warn').length,
+    versao: telas.reduce<number | null>(
+      (m, t) =>
+        t.situacao.atual !== null && (m === null || t.situacao.atual > m) ? t.situacao.atual : m,
+      null,
+    ),
     lista: telas.map((t) => ({
       id: t.id,
       n: t.n,
@@ -243,4 +250,33 @@ export async function obterHtmlDaVersao(
   const ideia = versao?.tela.canvas.ideia
   if (!versao || !ideia || ideia.id !== ideiaId || !podeVerIdeia(ideia, leitor)) return null
   return versao.html
+}
+
+const UUID_DO_DIAGRAMA = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * O HTML de um diagrama da ideia. `null` quando a ideia não existe, o leitor não pode vê-la
+ * (`podeVerIdeia`), o material é de outra ideia ou não tem HTML: a rota responde 404 sem dizer qual.
+ */
+export async function obterDiagrama(
+  s: Sujeito,
+  ideiaId: string,
+  materialId: string,
+): Promise<{ titulo: string; html: string } | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  if (!UUID_DO_DIAGRAMA.test(ideiaId) || !UUID_DO_DIAGRAMA.test(materialId)) return null
+  const material = await db.materialDaIdeia.findUnique({
+    where: { id: materialId },
+    select: {
+      ideiaId: true,
+      html: true,
+      titulo: true,
+      ideia: { select: { clienteId: true, projetoId: true } },
+    },
+  })
+  if (!material || material.ideiaId !== ideiaId || material.html === null) return null
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  return podeVerIdeia(material.ideia, leitor)
+    ? { titulo: material.titulo, html: material.html }
+    : null
 }

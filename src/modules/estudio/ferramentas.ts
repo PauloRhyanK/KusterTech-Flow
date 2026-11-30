@@ -36,6 +36,14 @@ export const FERRAMENTAS_DO_PARCEIRO: readonly FerramentaDoParceiro[] = [
     modoPadrao: 'auto',
     naConfiguracao: false,
   },
+  {
+    // E9: o agente escreve telas e diagramas em saida/ (Archify, quando instalado); o worker lê com limite
+    nome: 'diagramas_e_telas',
+    rotulo: 'Diagramas e Canvas',
+    ajuda: 'Archify, telas e protótipos',
+    modoPadrao: 'auto',
+    naConfiguracao: true,
+  },
 ]
 
 export const MODOS_DA_FERRAMENTA = [
