@@ -7,12 +7,14 @@ saída padrão, lido e escrito aqui com os privilégios do próprio agente (que 
 
     fabrica-agente preparar <id>            < pacote.tar   cria a pasta da execução (0700) e extrai o pacote
     fabrica-agente entregar <id>            > pacote.tar   empacota a pasta, sem `.git` nem arquivos especiais
-    fabrica-agente rodar <id> <claude> ...                 roda o Claude na pasta, com uma casa (HOME) nova
+    fabrica-agente rodar <id> <binário> ...                roda o Claude, o Codex ou o agy de /opt na pasta,
+                                                           com uma casa (HOME) nova
+    fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool}, sem conteúdo
     fabrica-agente limpar <id>                             apaga a pasta e a casa da execução
     fabrica-agente limpar-tudo                             apaga tudo o que houver na pasta-mãe
     fabrica-agente matar                                   mata todos os outros processos do agente e limpa /tmp
 
-Cada execução tem uma casa descartável (`casa-<id>`) com só a credencial do Claude: o que o agente plantar
+Cada execução tem uma casa descartável (`casa-<id>`) com só a credencial do executor: o que o agente plantar
 na configuração (hooks, MCP, CLAUDE.md, .bashrc) some com ela.
 """
 import io
@@ -30,7 +32,14 @@ import tarfile
 import time
 
 BASE = "/srv/fabrica-agente"
-PREFIXO_DO_CLAUDE = "/opt/claude/claude-"
+# P3: um prefixo por executor; o binário (caminho real) tem de começar por um deles
+PREFIXOS = {"claude": "/opt/claude/claude-", "codex": "/opt/codex/codex-", "agy": "/opt/agy/agy-"}
+# o único arquivo de login de cada um (caminho na casa); nada mais da casa real entra na descartável
+CREDENCIAIS = {
+    "claude": (".claude/.credentials.json",),
+    "codex": (".codex/auth.json",),
+    "agy": (".gemini/antigravity-cli/antigravity-oauth-token",),
+}
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITE_DO_PACOTE = 512 * 1024 * 1024
 MAX_ARQUIVOS = 50_000
@@ -166,35 +175,110 @@ def matar() -> None:
                 continue
 
 
-def _preparar_casa(casa: str) -> str:
-    """Casa nova com só a credencial do Claude, copiada da casa real do agente. Devolve a casa real."""
+def executor_do_binario(binario: str) -> str:
+    real = os.path.realpath(binario)
+    for executor, prefixo in PREFIXOS.items():
+        if real.startswith(prefixo):
+            return executor
+    raise Recusado("só o Claude, o Codex ou o agy de /opt rodam aqui")
+
+
+def exigir_do_root(real: str) -> None:
+    """O binário e cada pasta acima dele são do root e ninguém mais escreve: o agente não troca o executor."""
+    caminho = real
+    while True:
+        info = os.lstat(caminho)
+        if info.st_uid != 0 or info.st_mode & 0o022:
+            raise Recusado("binário ou pasta acima dele não é só do root")
+        pai = os.path.dirname(caminho)
+        if pai == caminho:
+            return
+        caminho = pai
+
+
+def credencial_de_assinatura(executor: str, caminho: str) -> bool:
+    """O arquivo de login é de assinatura? (o mesmo critério do `conferir`; chave de API paga, não)."""
+    if not _arquivo_comum(caminho):
+        return False
+    if executor == "claude":
+        return bool(_json(caminho).get("claudeAiOauth"))
+    if executor == "codex":
+        auth = _json(caminho)
+        return auth.get("auth_mode") == "chatgpt" and bool(auth.get("tokens")) and not auth.get("OPENAI_API_KEY")
+    return os.path.getsize(caminho) > 0
+
+
+def _arquivo_comum(caminho: str) -> bool:
+    return os.path.isfile(caminho) and not os.path.islink(caminho)
+
+
+def _preparar_casa(casa: str, executor: str, pasta: str) -> str:
+    """Casa nova com só a credencial do executor, copiada da casa real do agente. Devolve a casa real."""
     real = pwd.getpwuid(os.getuid()).pw_dir
     shutil.rmtree(casa, ignore_errors=True)
-    os.makedirs(os.path.join(casa, ".claude"), 0o700)
     os.makedirs(os.path.join(casa, "tmp"), 0o700)
-    credencial = os.path.join(real, ".claude", ".credentials.json")
-    if os.path.isfile(credencial) and not os.path.islink(credencial):
-        shutil.copyfile(credencial, os.path.join(casa, ".claude", ".credentials.json"))
-    with open(os.path.join(casa, ".claude.json"), "w") as f:
-        json.dump({"hasCompletedOnboarding": True}, f)
+    for relativo in CREDENCIAIS[executor]:
+        origem = os.path.join(real, relativo)
+        destino = os.path.join(casa, relativo)
+        os.makedirs(os.path.dirname(destino), 0o700, exist_ok=True)
+        if _arquivo_comum(origem):
+            shutil.copyfile(origem, destino)
+    if executor == "claude":
+        os.makedirs(os.path.join(casa, ".claude"), 0o700, exist_ok=True)
+        with open(os.path.join(casa, ".claude.json"), "w") as f:
+            json.dump({"hasCompletedOnboarding": True}, f)
+    if executor == "agy":
+        # créditos pagos depois da cota sempre desligados; só a pasta da execução é confiável
+        with open(os.path.join(casa, ".gemini", "antigravity-cli", "settings.json"), "w") as f:
+            json.dump({"useG1Credits": False, "trustedWorkspaces": [pasta]}, f)
     return real
 
 
-def _devolver_credencial(casa: str, real: str) -> None:
-    """Se o Claude renovou o token durante a execução, a casa real fica com o novo (só se for JSON)."""
-    nova = os.path.join(casa, ".claude", ".credentials.json")
+def _devolver_credencial(casa: str, real: str, executor: str) -> None:
+    """Se o executor renovou o login durante a execução, a casa real fica com o novo, só se ele ainda for de
+    assinatura e mudou (o agente não troca o login por uma chave paga nem por lixo)."""
+    for relativo in CREDENCIAIS[executor]:
+        nova = os.path.join(casa, relativo)
+        try:
+            if not credencial_de_assinatura(executor, nova):
+                continue
+            alvo = os.path.join(real, relativo)
+            temporario = alvo + ".novo"
+            shutil.copyfile(nova, temporario)
+            os.chmod(temporario, 0o600)
+            os.replace(temporario, alvo)
+        except (OSError, ValueError):
+            continue
+
+
+def _json(caminho: str) -> dict:
     try:
-        if os.path.islink(nova) or not os.path.isfile(nova):
-            return
-        with open(nova) as f:
-            json.load(f)
-        alvo = os.path.join(real, ".claude", ".credentials.json")
-        temporario = alvo + ".novo"
-        shutil.copyfile(nova, temporario)
-        os.chmod(temporario, 0o600)
-        os.replace(temporario, alvo)
+        if not _arquivo_comum(caminho):
+            return {}
+        with open(caminho) as f:
+            dados = json.load(f)
+        return dados if isinstance(dados, dict) else {}
     except (OSError, ValueError):
-        return
+        return {}
+
+
+def conferir(executor: str) -> dict:
+    """Há login, e ele é de assinatura? Nunca chave de API paga (P3). Lê só a presença das chaves."""
+    if executor not in CREDENCIAIS:
+        raise Recusado("executor desconhecido")
+    real = pwd.getpwuid(os.getuid()).pw_dir
+    credencial = os.path.join(real, CREDENCIAIS[executor][0])
+    assinatura = credencial_de_assinatura(executor, credencial)
+    if executor == "claude":
+        paga = bool(_json(os.path.join(real, ".claude.json")).get("primaryApiKey"))
+        return {"login": assinatura or paga, "assinatura": assinatura and not paga}
+    if executor == "codex":
+        auth = _json(credencial)
+        return {"login": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "assinatura": assinatura}
+    login = assinatura
+    ajustes = _json(os.path.join(real, ".gemini", "antigravity-cli", "settings.json"))
+    paga = ajustes.get("modelProvider") == "gemini" or ajustes.get("useG1Credits") is True
+    return {"login": login, "assinatura": login and not paga}
 
 
 def _limites() -> None:
@@ -209,6 +293,11 @@ def principal(args: list[str], base: str = BASE) -> int:
     comando, resto = args[0], args[1:]
     if comando == "matar":
         matar()
+        return 0
+    if comando == "conferir":
+        if len(resto) != 1:
+            raise Recusado("conferir pede o executor")
+        print(json.dumps(conferir(resto[0])))
         return 0
     if comando == "limpar-tudo":
         for nome in os.listdir(base):
@@ -237,19 +326,24 @@ def principal(args: list[str], base: str = BASE) -> int:
         shutil.rmtree(_casa(base, resto[0]), ignore_errors=True)
         return 0
     if comando == "rodar":
-        if len(resto) < 2 or not os.path.realpath(resto[1]).startswith(PREFIXO_DO_CLAUDE):
-            raise Recusado("só o Claude de /opt/claude roda aqui")
+        if len(resto) < 2:
+            raise Recusado("falta o binário")
+        executor = executor_do_binario(resto[1])
+        binario = os.path.realpath(resto[1])
+        exigir_do_root(binario)
+        if not conferir(executor)["assinatura"]:
+            raise Recusado("a conta não tem login de assinatura deste executor")
         casa = _casa(base, resto[0])
-        real = _preparar_casa(casa)
+        real = _preparar_casa(casa, executor, pasta)
         ambiente = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": casa,
             "TMPDIR": os.path.join(casa, "tmp"),
             "LANG": "C.UTF-8",
         }
-        processo = subprocess.Popen(resto[1:], cwd=pasta, env=ambiente, preexec_fn=_limites)
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites)
         codigo = processo.wait()
-        _devolver_credencial(casa, real)
+        _devolver_credencial(casa, real, executor)
         return codigo
     raise Recusado(f"comando desconhecido: {comando}")
 

@@ -10,6 +10,7 @@ do agente**: com o agente isolado (`AgenteIsolado`), quem cria, empacota e apaga
 A credencial do GitHub vai só no ambiente do `git fetch`/`git push` (`GIT_CONFIG_*`): nunca na URL
 (o Git a gravaria em FETCH_HEAD), nunca em argumento (visível no `ps`), nunca em arquivo.
 """
+import json
 import base64
 import dataclasses
 import os
@@ -119,6 +120,10 @@ class AgenteLocal:
     def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
         return comando, str(self.pasta(execucao_id))
 
+    def conferir(self, executor: str) -> dict:
+        """Sem isolamento, o login é o do próprio worker (desenvolvimento): vale."""
+        return {"login": True, "assinatura": True}
+
     def matar(self) -> None:
         pass
 
@@ -171,6 +176,11 @@ class AgenteIsolado:
     def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
         # o auxiliar entra na pasta (0700, do agente) e executa o Claude; o worker fica fora dela
         return [*self._prefixo(), "rodar", execucao_id, *comando], "/"
+
+    def conferir(self, executor: str) -> dict:
+        """Login e assinatura da conta (P3), sem ver o conteúdo do login."""
+        dados = json.loads(self._chamar("conferir", executor))
+        return {"login": dados.get("login") is True, "assinatura": dados.get("assinatura") is True}
 
     def matar(self) -> None:
         try:

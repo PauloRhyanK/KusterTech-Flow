@@ -29,9 +29,10 @@ class FlowFalso:
         self.resposta_do_sinal = sinal
         self.fora = False
 
-    def pedir_tarefa(self, toolkit=None, teste=None):
+    def pedir_tarefa(self, toolkit=None, teste=None, contas=None):
         self.toolkit = toolkit
         self.teste = teste
+        self.contas = contas
         if self.fora:
             raise flow.FlowIndisponivel("fora")
         return self.tarefas.pop(0) if self.tarefas else None
@@ -454,6 +455,154 @@ class WorkerTest(unittest.TestCase):
         f = FlowFalso([], consertos=[conserto("LIMITE")])
         self.worker(f).ciclo()
         self.assertIn("limite de uso", f.consertos_enviados[0][1]["motivo"])
+
+
+class AgenteDeContaFalso(workspace.AgenteLocal):
+    """Agente local que registra qual conta rodou e responde `conferir` como mandado."""
+
+    def __init__(self, base, chave, conferido=None, rodadas=None):
+        super().__init__(base)
+        self.chave = chave
+        self.conferido = conferido or {"login": True, "assinatura": True}
+        self.rodadas = rodadas if rodadas is not None else []
+        self.conferencias = 0
+
+    def conferir(self, executor):
+        self.conferencias += 1
+        if isinstance(self.conferido, Exception):
+            raise self.conferido
+        return self.conferido
+
+    def comando(self, execucao_id, comando):
+        self.rodadas.append((self.chave, comando[0]))
+        return super().comando(execucao_id, comando)
+
+
+class ContasTest(unittest.TestCase):
+    """P3c: o worker roda o agente da conta que o Flow escolheu e declara só as contas com login bom."""
+
+    setUp = WorkerTest.setUp
+
+    def _com_contas(self, conferidos=None):
+        conferidos = conferidos or {}
+        self.rodadas = []
+        self.config.contas = {
+            "fabrica": cfg.Conta("fabrica", "claude", FALSO, ("opus", "sonnet", "haiku")),
+            "fabrica-reserva": cfg.Conta("fabrica-reserva", "claude", FALSO, ("opus", "sonnet")),
+        }
+        base = self.config.raiz.parent
+        self.agentes = {
+            chave: AgenteDeContaFalso(base / f"agente-{chave}", chave, conferidos.get(chave), self.rodadas)
+            for chave in self.config.contas
+        }
+
+    def worker(self, flow_falso, gh=None):
+        agentes = getattr(self, "agentes", None)
+        ws = workspace.Workspace(self.config.raiz, agentes["fabrica"] if agentes else None)
+        return worker.Worker(flow_falso, self.caixa, gh or GitHubFalso(), ws, self.config, agentes=agentes)
+
+    def test_tarefa_da_reserva_roda_no_agente_da_reserva(self):
+        self._com_contas()
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [("fabrica-reserva", FALSO)])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_sem_conta_na_tarefa_roda_na_padrao(self):
+        self._com_contas()
+        f = FlowFalso([tarefa()])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [("fabrica", FALSO)])
+
+    def test_conta_que_o_worker_nao_tem_vira_erro_de_configuracao_e_nada_roda(self):
+        self._com_contas()
+        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        resultado = f.enviados[0][1]["resultado"]
+        self.assertEqual(resultado["tipo"], "erro_de_configuracao")
+        self.assertIn("fabrica-codex", resultado["motivo"])
+
+    def test_modelo_fora_da_lista_da_conta_e_recusado(self):
+        self._com_contas()
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="haiku")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_declara_so_as_contas_com_login_de_assinatura(self):
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": False}})
+        f = FlowFalso([])
+        w = self.worker(f)
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica")
+
+    def test_conferencia_que_falha_omite_a_conta_e_repete_depois_de_10_min(self):
+        self._com_contas({"fabrica": workspace.ErroDoAgente("sem sudo")})
+        f = FlowFalso([])
+        w = self.worker(f)
+        w.ciclo()
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica-reserva")
+        self.assertEqual(self.agentes["fabrica"].conferencias, 1)
+        w._contas_conferidas_em -= 601
+        w.ciclo()
+        self.assertEqual(self.agentes["fabrica"].conferencias, 2)
+
+
+class ContasExtrasTest(unittest.TestCase):
+    setUp = WorkerTest.setUp
+    _com_contas = ContasTest._com_contas
+    worker = ContasTest.worker
+
+    def test_auxiliar_antigo_sem_conferir_nao_manda_o_cabecalho(self):
+        erro = workspace.ErroDoAgente("fabrica-agente conferir falhou (código 2): comando desconhecido: conferir")
+        self._com_contas({"fabrica": erro, "fabrica-reserva": erro})
+        f = FlowFalso([tarefa()])
+        self.worker(f).ciclo()
+        self.assertIsNone(f.contas)
+        self.assertEqual(self.rodadas, [("fabrica", FALSO)])  # segue como antes, na padrão
+
+    def test_conta_sem_assinatura_nao_roda_mesmo_se_o_flow_mandar(self):
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": False}})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_excecao_na_tarefa_devolve_o_agente_padrao(self):
+        self._com_contas()
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        w = self.worker(f)
+        w._executar = lambda t, c: (_ for _ in ()).throw(RuntimeError("caiu"))
+        w.ciclo()
+        self.assertIs(w.workspace.agente, self.agentes["fabrica"])
+        self.assertEqual(w._conta.chave, "fabrica")
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "falha_tecnica")
+
+
+class ContasDoAmbienteTest(unittest.TestCase):
+    def test_sem_fabrica_contas_a_conta_e_o_usuario_do_agente(self):
+        contas = cfg.contas_do_ambiente({"FABRICA_USUARIO_DO_AGENTE": "fabrica-reserva"}, "/opt/claude/claude-2")
+        self.assertEqual(list(contas), ["fabrica-reserva"])
+        self.assertEqual(contas["fabrica-reserva"], cfg.Conta("fabrica-reserva", "claude", "/opt/claude/claude-2",
+                                                              ("opus", "sonnet", "haiku")))
+        self.assertEqual(list(cfg.contas_do_ambiente({}, "claude")), ["fabrica"])
+
+    def test_fabrica_contas_em_json(self):
+        env = {"FABRICA_CONTAS": '{"fabrica": {"executor": "claude", "binario": "/opt/claude/claude-2", "modelos": ["opus"]},'
+                                 ' "fabrica-codex": {"executor": "codex", "binario": "/opt/codex/codex-1/bin/codex",'
+                                 ' "modelos": ["gpt-6.2-sol"]}}'}
+        contas = cfg.contas_do_ambiente(env, "claude")
+        self.assertEqual(contas["fabrica-codex"].executor, "codex")
+        self.assertEqual(contas["fabrica-codex"].modelos, ("gpt-6.2-sol",))
+
+    def test_conta_com_nome_ou_executor_invalido_e_recusada(self):
+        for ruim in ('nao-e-json', '{"fabrica-codex": {"executor": "codex", "binario": "x", "modelos": ["m"]}}',
+                     '{"fabrica": {"executor": "claude", "modelos": ["opus"]}}','{"Root!": {"executor": "claude", "binario": "x", "modelos": []}}',
+                     '{"fabrica": {"executor": "outro", "binario": "x", "modelos": []}}'):
+            with self.subTest(ruim=ruim), self.assertRaises(ValueError):
+                cfg.contas_do_ambiente({"FABRICA_CONTAS": ruim}, "claude")
 
 
 if __name__ == "__main__":

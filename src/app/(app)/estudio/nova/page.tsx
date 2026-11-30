@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
 import { obterSessao } from '@/lib/auth/sessao'
+import { configuracaoAberta } from '@/modules/estudio/model'
 import { obterConfiguracao } from '@/modules/estudio/queries'
 import { ComoTrabalhar } from './_componentes/como-trabalhar'
 
@@ -14,7 +15,7 @@ export default async function ComoVamosTrabalhar({
   if (typeof ideia !== 'string' || ideia === '') redirect('/estudio')
   // `null` também quando a ideia é de um cliente fora do escopo do leitor (`podeVerIdeia`)
   const configuracao = await obterConfiguracao(sessao.sujeito, ideia)
-  if (configuracao === null || configuracao.ideia.estado === 'consolidada') notFound()
+  if (configuracao === null || !configuracaoAberta(configuracao.ideia.estado)) notFound()
   const { ideia: i, clientes, projetos, parceiros } = configuracao
   return (
     <ComoTrabalhar

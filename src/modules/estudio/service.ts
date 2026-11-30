@@ -1,7 +1,7 @@
 /**
  * Escritas do Estúdio. Toda escrita exige `configuracoes.gerenciar` e revalida o estado dentro da transação.
  */
-import { autorizar, ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
@@ -21,6 +21,7 @@ import {
   lerParceiro,
   NIVEIS_DE_EXECUCAO,
   nivelDoBanco,
+  podeLerOEscopoMarcado,
   podeVerIdeia,
   type AprovacaoVisual,
   type Autonomia,
@@ -52,17 +53,21 @@ export function tituloDaIdeia(texto: string, agora: Date): string {
   return primeira.length > MAX_TITULO ? `${primeira.slice(0, MAX_TITULO - 1)}…` : primeira
 }
 
+/** Cliente e projeto ativos (arquivado conta como não encontrado). */
 async function conferirEscopo(e: {
   clienteId: string | null
   projetoId: string | null
 }): Promise<void> {
   if (e.clienteId !== null) {
-    const c = await db.cliente.findUnique({ where: { id: e.clienteId }, select: { id: true } })
+    const c = await db.cliente.findFirst({
+      where: { id: e.clienteId, arquivadoEm: null },
+      select: { id: true },
+    })
     if (!c) throw new ErroDeDominio('Cliente não encontrado.')
   }
   if (e.projetoId !== null) {
-    const p = await db.projeto.findUnique({
-      where: { id: e.projetoId },
+    const p = await db.projeto.findFirst({
+      where: { id: e.projetoId, arquivadoEm: null },
       select: { clientes: { select: { clienteId: true } } },
     })
     if (!p) throw new ErroDeDominio('Projeto não encontrado.')
@@ -147,24 +152,20 @@ const umDe = <T extends string>(lista: readonly T[], v: string): v is T =>
  */
 async function conferirEscopoDaIdeia(s: Sujeito, e: EscopoDaIdeia): Promise<void> {
   const clientes = await db.cliente.findMany({
-    where: { id: { in: e.clientes } },
+    where: { id: { in: e.clientes }, arquivadoEm: null },
     select: { id: true },
   })
   if (clientes.length !== e.clientes.length) throw new ErroDeDominio('Cliente não encontrado.')
   const projetos = await db.projeto.findMany({
-    where: { id: { in: e.projetos } },
+    where: { id: { in: e.projetos }, arquivadoEm: null },
     select: { clientes: { select: { clienteId: true } } },
   })
   if (projetos.length !== e.projetos.length) throw new ErroDeDominio('Projeto não encontrado.')
-  const todos = new Set([
-    ...e.clientes,
-    ...projetos.flatMap((p) => p.clientes.map((c) => c.clienteId)),
-  ])
-  for (const clienteId of todos) {
-    if (!autorizar(s, 'conhecimento.ler', { clienteId })) {
-      throw new ErroDeAutorizacao('conhecimento.ler')
-    }
+  const marcado = {
+    clientes: e.clientes,
+    projetos: projetos.map((p) => ({ clientes: p.clientes.map((c) => c.clienteId) })),
   }
+  if (!podeLerOEscopoMarcado(s, marcado)) throw new ErroDeAutorizacao('conhecimento.ler')
 }
 
 /**
@@ -203,11 +204,14 @@ export async function configurarIdeia(
   await db.$transaction(async (tx) => {
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
-      select: { estado: true, clienteId: true, projetoId: true, ferramentas: true },
+      select: { estado: true, origem: true, clienteId: true, projetoId: true, ferramentas: true },
     })
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
     if (ideia.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
     if (ideia.estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+    if (ideia.origem === 'evolucao' && ideia.projetoId === null && projetoId === null) {
+      throw new ErroDeDominio('Escolha o projeto que vai evoluir.')
+    }
     if (projetoId !== null && ideia.projetoId !== null && ideia.projetoId !== projetoId) {
       throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
     }

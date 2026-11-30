@@ -40,6 +40,7 @@ REGRAS_DE_ESCRITA = (
 )
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
+CONFERIR_CONTAS_S = 600
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 LIMITE_DO_DESENHO = 250_000
@@ -94,7 +95,8 @@ def _motivo(texto: str, limite: int = LIMITE_DO_MOTIVO) -> str:
 
 class Worker:
     def __init__(
-        self, flow, caixa, github, workspace, config, rodar=adaptador_claude.rodar, verificador=None, toolkit=None
+        self, flow, caixa, github, workspace, config, rodar=adaptador_claude.rodar, verificador=None, toolkit=None,
+        agentes=None,
     ):
         self.flow = flow
         self.caixa = caixa
@@ -110,6 +112,15 @@ class Worker:
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
         # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
         self.trava_do_agente = threading.RLock()
+        # P3c: uma conta por usuário Unix; a padrão (busca, extração, conserto, tarefa sem conta) é a
+        # primeira conta do Claude, a do agente do workspace
+        self.contas = config.contas_efetivas()
+        self.conta_padrao = config_.conta_padrao(self.contas)
+        self.agentes = agentes or {self.conta_padrao: workspace.agente}
+        self._conta = self.contas[self.conta_padrao]
+        self._contas_declaradas: str | None = None
+        self._contas_boas: frozenset = frozenset()
+        self._contas_conferidas_em = 0.0
 
     # ------------------------------------------------------------ ciclo
 
@@ -130,7 +141,8 @@ class Worker:
             self._reenviar_caixa()
             self._reenviar_conserto()
             tarefa = self.flow.pedir_tarefa(
-                self.toolkit.valor() if self.toolkit else None, teste=qa.capacidade(self.config)
+                self.toolkit.valor() if self.toolkit else None, teste=qa.capacidade(self.config),
+                contas=self.contas_declaradas(),
             )
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
@@ -177,7 +189,58 @@ class Worker:
 
     # ------------------------------------------------------------ execução
 
+    def contas_declaradas(self) -> str:
+        """As contas com login de assinatura conferido (P3), refeito a cada 10 min; sem login, fora. None
+        (não manda o cabeçalho) se nenhuma conferência respondeu: o auxiliar instalado ainda é o antigo, e o
+        Flow trata o worker como antes (só a principal), em vez de achar que ele não tem conta nenhuma."""
+        if self._contas_conferidas_em == 0.0 or time.monotonic() - self._contas_conferidas_em > CONFERIR_CONTAS_S:
+            boas, responderam = [], 0
+            for chave, conta in self.contas.items():
+                agente = self.agentes.get(chave)
+                if agente is None:
+                    continue
+                try:
+                    # só lê arquivos: não espera a trava do agente (a busca pode segurá-la por minutos)
+                    r = agente.conferir(conta.executor)
+                    responderam += 1
+                except Exception as erro:  # noqa: BLE001 - conta sem conferência fica fora, com aviso curto
+                    print(f"conta {chave} sem conferência: {type(erro).__name__}", file=sys.stderr)
+                    continue
+                if r.get("login") and r.get("assinatura"):
+                    boas.append(chave)
+                else:
+                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')}", file=sys.stderr)
+            self._contas_declaradas = ",".join(boas) if responderam else None
+            self._contas_boas = frozenset(boas) if responderam else frozenset(self.contas)
+            self._contas_conferidas_em = time.monotonic()
+        return self._contas_declaradas
+
     def executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
+        """Roda a tarefa no agente da conta que o Flow escolheu (P3c); sem conta, na padrão."""
+        chave = tarefa.get("conta") or self.conta_padrao
+        conta, agente = self.contas.get(chave), self.agentes.get(chave)
+        # reconciliar, verificar (contêiner) e testar não rodam o agente: a conta não importa
+        roda_agente = tarefa["tipo"] != "reconciliar" and tarefa.get("finalidade", "executar") not in ("verificar", "testar")
+        if roda_agente:
+            if conta is None or agente is None:
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
+            if chave not in self._contas_boas:
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
+            if conta.executor != "claude":
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"o executor {conta.executor} ainda não roda neste worker")}
+        else:
+            conta, agente = None, None
+        anterior = self.workspace.agente
+        with self.trava_do_agente:
+            self._conta = conta or self.contas[self.conta_padrao]
+            self.workspace.agente = agente or anterior
+            try:
+                return self._executar(tarefa, cancelar)
+            finally:
+                self.workspace.agente = anterior
+                self._conta = self.contas[self.conta_padrao]
+
+    def _executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         repo = tarefa["repo"]
         branch = f"fabrica/{tarefa['etapaId'][:8]}"
         if tarefa["tipo"] == "reconciliar":
@@ -212,7 +275,7 @@ class Worker:
         if finalidade in planejamento.PAPEL:
             return planejamento.turno(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
-                self.config.claude, modelo, cancelar,
+                self._conta.binario, modelo, cancelar,
             )
         if finalidade == "verificar":
             return gates_do_pr.verificar(
@@ -223,7 +286,7 @@ class Worker:
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
-                self.config.claude, modelo, cancelar,
+                self._conta.binario, modelo, cancelar,
             )
         copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho)
         try:
@@ -231,7 +294,7 @@ class Worker:
             implementacao = tarefa["tipoDaEtapa"] == "implementacao"
             desenho = tarefa["tipoDaEtapa"] == "desenho"
             comando = adaptador_claude.montar_comando(
-                self.config.claude,
+                self._conta.binario,
                 montar_pedido(tarefa),
                 modelo,
                 "escrita" if implementacao or desenho else "leitura",
@@ -305,7 +368,7 @@ class Worker:
         try:
             self.workspace.levar_ao_agente(copia)
             comando = adaptador_claude.montar_comando(
-                self.config.claude, pedido_do_conserto(c), self.config.modelo("engenheiro"), "escrita"
+                self.contas[self.conta_padrao].binario, pedido_do_conserto(c), self.config.modelo("engenheiro"), "escrita"
             )
             cancelar = cancelar or threading.Event()
             saida = self._rodar_agente(comando, copia, cancelar)
@@ -352,6 +415,9 @@ class Worker:
         escolhido = tarefa.get("modelo")
         if not escolhido:
             return self.config.modelo(papel_padrao)
+        if tarefa.get("conta"):
+            # P3c: só os modelos da conta escolhida
+            return escolhido if escolhido in self._conta.modelos else None
         # nomes curtos que o Flow manda, mais o que a config deste worker usa
         return escolhido if escolhido in MODELOS_ACEITOS | set(self.config.modelos.values()) else None
 
@@ -415,18 +481,21 @@ def linha_da_busca(busca, parar: threading.Event, intervalo_s: float = buscador_
 
 def main() -> int:
     config = config_.do_ambiente()
+    contas = config.contas_efetivas()
+    if config.usuario_do_agente:
+        agentes = {chave: workspace_.AgenteIsolado(chave) for chave in contas}
+    else:
+        agentes = {chave: workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente") for chave in contas}
+    claude = contas[config_.conta_padrao(contas)].binario
+    padrao = agentes[config_.conta_padrao(contas)]
     w = Worker(
         flow_.ClienteFlow(config.flow_url, config.token_do_worker),
         caixa_.CaixaDeSaida(config.raiz / "caixa.json"),
         github_.GitHub(config.token_do_github),
-        workspace_.Workspace(
-            config.raiz,
-            workspace_.AgenteIsolado(config.usuario_do_agente)
-            if config.usuario_do_agente
-            else workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente"),
-        ),
+        workspace_.Workspace(config.raiz, padrao),
         config,
-        toolkit=toolkit_.Conferencia(config.claude),
+        toolkit=toolkit_.Conferencia(claude),
+        agentes=agentes,
     )
 
     def encerrar(*_):
@@ -435,19 +504,23 @@ def main() -> int:
             w._cancelar_atual.set()  # cancela a execução atual; o resultado `cancelada` vai à caixa
 
     w.workspace.limpar_tudo()
+    for agente in w.agentes.values():
+        if agente is not w.workspace.agente:
+            agente.matar()
+            agente.limpar_tudo()
     # o que um teste em ambiente temporário deixou numa queda (contêineres, rede, pasta com mais de 2 h)
     if config.qa_temporario:
         ambiente.limpar_restos()
     ambiente.verificacao.limpar_residuos()
     busca = buscador_.Buscador(
-        w.flow, config.modelo("buscador"), config.busca_max_usd, binario=config.claude,
+        w.flow, config.modelo("buscador"), config.busca_max_usd, binario=claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,
     )
     threading.Thread(target=linha_da_busca, args=(busca, w.parar), daemon=True).start()
     # conhecimento (K2): transcrição à noite e extração pelo agente isolado, uma tarefa por vez
     linha = conhecimento.LinhaDoConhecimento(
         w.flow, whisper_python=config.whisper_python, janela=config.janela_da_transcricao,
-        modelo=config.modelo("extrator"), max_custo_usd=config.extracao_max_usd, binario=config.claude,
+        modelo=config.modelo("extrator"), max_custo_usd=config.extracao_max_usd, binario=claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,
     )
     threading.Thread(target=conhecimento.linha_do_conhecimento, args=(linha, w.parar), daemon=True).start()
