@@ -240,6 +240,13 @@ describe('decisões e pendências', () => {
     )
   })
 
+  test('registro inexistente e de ideia fora do escopo dão a mesma mensagem', async () => {
+    await expect(decidirRegistro(admin, randomUUID(), 'aprovar')).rejects.toThrow(
+      'Registro não encontrado.',
+    )
+    await expect(resolverPendencia(admin, randomUUID())).rejects.toThrow('Registro não encontrado.')
+  })
+
   test('resolver pendência aberta', async () => {
     const ideiaId = await ideia()
     await turno({ mensagem: 'Anotei.', propostas: { pendencias: [{ texto: 'Quem cancela?' }] } })

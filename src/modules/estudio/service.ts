@@ -255,13 +255,18 @@ export async function configurarIdeia(
 type Tx = Prisma.TransactionClient
 
 /** A ideia que o sujeito vê, lida dentro da transação; outra ideia (ou de outro cliente) é "não encontrada". */
-async function ideiaDoSujeito(tx: Tx, s: Sujeito, ideiaId: string) {
+async function ideiaDoSujeito(
+  tx: Tx,
+  s: Sujeito,
+  ideiaId: string,
+  naoEncontrada = 'Ideia não encontrada.',
+) {
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   const ideia = await tx.ideia.findUnique({
     where: { id: ideiaId },
     select: { id: true, estado: true, clienteId: true, projetoId: true, ferramentas: true },
   })
-  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(naoEncontrada)
   return ideia
 }
 
@@ -354,14 +359,17 @@ export async function responderNaIdeia(
   })
 }
 
+const REGISTRO_NAO_ENCONTRADO = 'Registro não encontrado.'
+
 async function registroDoSujeito(tx: Tx, s: Sujeito, registroId: string) {
   const alvo = await tx.registroDaIdeia.findUnique({
     where: { id: registroId },
     select: { ideiaId: true },
   })
-  if (!alvo) throw new ErroDeDominio('Registro não encontrado.')
+  if (!alvo) throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
   await tx.$executeRaw(TRAVA_DA_IDEIA(alvo.ideiaId))
-  const ideia = await ideiaDoSujeito(tx, s, alvo.ideiaId)
+  // registro de ideia fora do escopo responde igual ao inexistente: não revela que o id existe
+  const ideia = await ideiaDoSujeito(tx, s, alvo.ideiaId, REGISTRO_NAO_ENCONTRADO)
   exigirConversa(ideia.estado)
   // lido depois da trava: outra aba pode ter decidido no meio
   return tx.registroDaIdeia.findUniqueOrThrow({ where: { id: registroId } })
@@ -407,7 +415,7 @@ export async function resolverPendencia(
   exigirPermissao(s, 'configuracoes.gerenciar')
   await db.$transaction(async (tx) => {
     const r = await registroDoSujeito(tx, s, registroId)
-    if (r.tipo !== 'pendencia') throw new ErroDeDominio('Registro não encontrado.')
+    if (r.tipo !== 'pendencia') throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
     if (r.estado !== 'aberta') throw new ErroDeDominio('Esta pendência já foi resolvida.')
     await tx.registroDaIdeia.update({
       where: { id: r.id },
