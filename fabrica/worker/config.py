@@ -76,7 +76,7 @@ class Config:
     # MCP do navegador do parceiro do Estúdio (JSON `{"mcpServers": {...}}`), da config do worker, nunca do
     # repositório; só entra depois de o dono liberar a pesquisa e o navegador na ideia
     mcp_do_navegador: str | None = None
-    # Archify do parceiro (E9): pasta da skill instalada (com bin/archify.mjs), legível pelo agente
+    # Archify (E9): pasta da skill instalada por root, só leitura; o worker renderiza, o agente nunca roda
     archify: str | None = None
     busca_max_usd: float = 0.5  # teto por chamada da busca com IA
     intervalo_s: float = 30

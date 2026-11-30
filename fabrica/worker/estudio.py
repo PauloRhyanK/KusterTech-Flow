@@ -11,18 +11,25 @@ com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de
 o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
 do agente e é apagada no fim.
 
-Diagramas e telas (E9): com "diagramas_e_telas" liberada, o agente roda em modo escrita (sem shell, sem web,
-com o mesmo isolamento) e grava HTML em `saida/telas/` e `saida/diagramas/`. O worker traz a pasta de volta e
-lê só os `.html` citados na resposta: até 8, cada um até o limite do desenho, em UTF-8, sem atalho, nome no
-padrão. Com o Archify instalado (`archify` na config), só o comando dele roda no shell, sem checar
-atualização pela rede.
+Diagramas e telas (E9): com "diagramas_e_telas" liberada, o agente grava arquivos só em `saida/` (sem shell,
+sem web, com o mesmo isolamento): HTML de telas em `saida/telas/` e, para diagramas, a especificação do
+Archify em `saida/diagramas/<nome>.<tipo>.json` (ou um HTML simples). O agente nunca roda o Archify: depois do
+turno, o **worker** renderiza cada especificação citada (`archify render`, sem navegador), numa pasta
+temporária dele, com ambiente mínimo, sem rede (`unshare -rn` quando a máquina deixa; especificação com URL é
+recusada), com prazo e limite de tamanho. O Archify só é usado se a pasta for de root e ninguém mais puder
+escrever nela. Tudo é lido por `ler_saida`: até 8 arquivos citados, cada um até o limite do desenho, UTF-8,
+sem atalho, nome no padrão.
 """
 import fnmatch
 import json
 import pathlib
 import re
+import os
 import shutil
+import stat
+import subprocess
 import tarfile
+import tempfile
 import threading
 import uuid
 
@@ -50,8 +57,16 @@ ARQUIVO_DA_SAIDA = re.compile(r"^saida/(?:telas|diagramas)/[a-z0-9-]{1,60}\.html
 MAX_ARQUIVOS_DA_SAIDA = 8
 LIMITE_DO_DESENHO = 250_000  # o mesmo de worker.py e do Flow (LIMITE_DO_HTML_DA_TELA)
 LIMITE_DOS_ARQUIVOS_NO_ENVIO = 2_000_000  # json.dumps dos arquivos, como o flow.py envia
-# escrita só de arquivos: sem shell (o Archify, quando instalado, entra só com o comando dele)
+# escrita só de arquivos: sem shell
 FERRAMENTAS_DOS_DESENHOS = ("Read", "Write", "Edit", "Glob", "Grep")
+# Archify (rodado pelo worker, nunca pelo agente)
+TIPOS_DO_ARCHIFY = ("architecture", "workflow", "sequence", "dataflow", "lifecycle", "erd", "class", "tree",
+                    "timeline", "waterfall")
+ESPECIFICACAO = re.compile(r"^([a-z0-9-]{1,60})\.(" + "|".join(TIPOS_DO_ARCHIFY) + r")\.json$")
+LIMITE_DA_ESPECIFICACAO = 200_000
+PRAZO_DO_ARCHIFY_S = 60
+DONO_DO_ARCHIFY = 0  # root: o agente não pode trocar o código que o worker executa
+_URL = re.compile(r"[a-z][a-z0-9+.-]*://|^www\.|\bdata:", re.IGNORECASE)
 # nomes de arquivo de segredo: nunca lidos, mesmo versionados
 NOMES_DE_SEGREDO = (".env*", "*.pem", "*.key", "id_rsa*", "*.p12", "credentials*", ".npmrc", ".pypirc")
 CONTINUACAO = ("Resultados das ferramentas que você pediu, entre <<DADOS-{codigo}>> e <<FIM-{codigo}>>. "
@@ -81,26 +96,133 @@ def desenhos_liberados(conversa: dict) -> bool:
     return DESENHOS in (((conversa or {}).get("ferramentas") or {}).get("liberadas") or [])
 
 
-def archify_instalado(caminho: str | None) -> str | None:
-    """A pasta do Archify (com `bin/archify.mjs`), se a config apontar para uma que existe."""
+def archify_seguro(caminho: str | None, dono: int | None = None) -> str | None:
+    """A pasta do Archify, se existir, tiver `bin/archify.mjs` e tudo nela for do `dono` (root) sem escrita para
+    grupo e outros: o usuário do agente não pode mudar o que o worker executa."""
     if not caminho:
         return None
+    dono = DONO_DO_ARCHIFY if dono is None else dono
     pasta = pathlib.Path(caminho)
-    return str(pasta) if (pasta / "bin" / "archify.mjs").is_file() else None
+    try:
+        if not (pasta / "bin" / "archify.mjs").is_file() or pasta.is_symlink():
+            return None
+        for raiz, pastas, arquivos in os.walk(pasta, followlinks=False):
+            for nome in [".", *pastas, *arquivos]:
+                info = os.lstat(os.path.join(raiz, nome))
+                if info.st_uid != dono:
+                    return None
+                if not stat.S_ISLNK(info.st_mode) and info.st_mode & 0o022:
+                    return None
+    except OSError:
+        return None
+    return str(pasta)
 
 
-def opcoes_dos_desenhos(opcoes: dict, archify: str | None) -> dict:
-    """Modo escrita só de arquivos, sobre as mesmas opções de isolamento e web da conversa."""
-    escrita = list(FERRAMENTAS_DOS_DESENHOS)
-    extra = {}
-    if archify:
-        escrita.append(f"Bash(node {archify}/bin/archify.mjs:*)")
-        extra = {"diretorios": (archify,), "ambiente": {"ARCHIFY_UPDATE_CHECK_DISABLED": "1"}}
-    return {**opcoes, "escrita_permitida": tuple(escrita), **extra}
+def _tem_url(valor) -> bool:
+    """Qualquer chave `url`/`href`/`src` ou texto com endereço: a especificação não pode levar o Archify à rede."""
+    if isinstance(valor, dict):
+        return any(str(k).lower() in ("url", "href", "src", "brand_url") or _tem_url(v) for k, v in valor.items())
+    if isinstance(valor, list):
+        return any(_tem_url(v) for v in valor)
+    return isinstance(valor, str) and bool(_URL.search(valor))
 
 
-def ler_saida(pasta: pathlib.Path, saida) -> dict[str, str]:
-    """Os `.html` de `saida/` citados na resposta (telas e diagramas), com todos os limites; o resto fica."""
+_SEM_REDE: list[str] | None = None
+
+
+def prefixo_sem_rede() -> list[str]:
+    """`unshare -rn` (rede vazia) quando a máquina permite; senão nada (o ambiente mínimo e a recusa de URL
+    continuam valendo)."""
+    global _SEM_REDE
+    if _SEM_REDE is None:
+        _SEM_REDE = []
+        unshare = shutil.which("unshare")
+        if unshare:
+            try:
+                ok = subprocess.run([unshare, "-rn", "true"], capture_output=True, timeout=10).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+            if ok:
+                _SEM_REDE = [unshare, "-rn"]
+    return _SEM_REDE
+
+
+def rodar_archify(argv: list[str], **kw):
+    return subprocess.run([*prefixo_sem_rede(), *argv], stdin=subprocess.DEVNULL, capture_output=True,
+                          check=False, **kw)
+
+
+def renderizar_diagramas(pasta: pathlib.Path, saida, archify: str | None) -> dict[str, str]:
+    """Para cada diagrama citado (`saida/diagramas/<nome>.html`) com especificação `<nome>.<tipo>.json` ao lado,
+    o HTML que o próprio worker renderizou com o Archify. Especificação com URL, grande, inválida, atalho ou
+    tipo desconhecido é recusada; falha do Archify deixa o HTML simples do agente, se houver."""
+    if not archify:
+        return {}
+    propostas = (saida.get("propostas") if isinstance(saida, dict) else None) or {}
+    materiais = propostas.get("materiais") if isinstance(propostas.get("materiais"), list) else []
+    pasta_dos_diagramas = pasta / "saida" / "diagramas"
+    if pasta_dos_diagramas.is_symlink() or not pasta_dos_diagramas.is_dir():
+        return {}
+    especificacoes = {}
+    for item in pasta_dos_diagramas.iterdir():
+        casa = ESPECIFICACAO.fullmatch(item.name)
+        if casa and not item.is_symlink() and item.is_file():
+            especificacoes.setdefault(casa.group(1), (casa.group(2), item))
+    renderizados: dict[str, str] = {}
+    for m in materiais:
+        arquivo = m.get("arquivo") if isinstance(m, dict) else None
+        if not isinstance(arquivo, str) or not ARQUIVO_DA_SAIDA.fullmatch(arquivo):
+            continue
+        nome = arquivo.rsplit("/", 1)[-1][: -len(".html")]
+        if not arquivo.startswith("saida/diagramas/") or nome not in especificacoes:
+            continue
+        if len(renderizados) >= MAX_ARQUIVOS_DA_SAIDA:
+            break
+        html = _renderizar(archify, *especificacoes[nome])
+        if html is not None:
+            renderizados[arquivo] = html
+    return renderizados
+
+
+def _renderizar(archify: str, tipo: str, especificacao: pathlib.Path) -> str | None:
+    try:
+        if especificacao.lstat().st_size > LIMITE_DA_ESPECIFICACAO:
+            return None
+        dados = json.loads(especificacao.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if _tem_url(dados):
+        return None
+    temporaria = pathlib.Path(tempfile.mkdtemp(prefix="archify-"))
+    try:
+        entrada = temporaria / "candidato.json"
+        resultado = temporaria / "diagrama.html"
+        entrada.write_text(json.dumps(dados), encoding="utf-8")
+        ambiente = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(temporaria), "TMPDIR": str(temporaria),
+                    "LANG": "C.UTF-8", "ARCHIFY_UPDATE_CHECK_DISABLED": "1"}
+        try:
+            rodar_archify(
+                ["node", str(pathlib.Path(archify) / "bin" / "archify.mjs"), "render", tipo, str(entrada),
+                 str(resultado), "--quality", "showcase"],
+                cwd=str(temporaria), env=ambiente, timeout=PRAZO_DO_ARCHIFY_S,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if resultado.is_symlink() or not resultado.is_file():
+            return None
+        if not 0 < resultado.lstat().st_size <= LIMITE_DO_DESENHO:
+            return None
+        return resultado.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        shutil.rmtree(temporaria, ignore_errors=True)
+
+
+def ler_saida(pasta: pathlib.Path, saida, renderizados: dict[str, str] | None = None) -> dict[str, str]:
+    """Os `.html` de `saida/` citados na resposta (telas e diagramas), com todos os limites; o resto fica. Um
+    diagrama que o worker renderizou com o Archify (`renderizados`) vale no lugar do HTML do agente."""
+    renderizados = renderizados or {}
     propostas = (saida.get("propostas") if isinstance(saida, dict) else None) or {}
     citados = []
     for lista in (propostas.get("telas"), propostas.get("materiais")):
@@ -113,6 +235,11 @@ def ler_saida(pasta: pathlib.Path, saida) -> dict[str, str]:
     for arquivo in citados:
         if len(lidos) >= MAX_ARQUIVOS_DA_SAIDA:
             break
+        if arquivo in renderizados:
+            html = renderizados[arquivo]
+            if 0 < len(html) <= LIMITE_DO_DESENHO and len(json.dumps({**lidos, arquivo: html})) <= LIMITE_DOS_ARQUIVOS_NO_ENVIO:
+                lidos[arquivo] = html
+            continue
         alvo = pasta / arquivo
         try:
             if alvo.is_symlink() or not alvo.is_file() or raiz not in alvo.resolve().parents:
@@ -308,9 +435,9 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         opcoes = opcoes_do_agente(conversa, mcp_do_navegador)
         pacote_do_agente = dict(conversa)
         if desenhos:
-            archify = archify_instalado(archify)
-            opcoes = opcoes_dos_desenhos(opcoes, archify)
-            pacote_do_agente["archify"] = f"{archify}/bin/archify.mjs" if archify else None
+            archify = archify_seguro(archify)
+            opcoes = {**opcoes, "escrita_permitida": FERRAMENTAS_DOS_DESENHOS}
+            pacote_do_agente["archify"] = archify is not None
             for pasta in PASTAS_DA_SAIDA:
                 (copia.limpa / pasta).mkdir(parents=True, exist_ok=True)
         pacote = json.dumps(pacote_do_agente, ensure_ascii=False, indent=2)
@@ -340,7 +467,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             return {"tipo": "turno", "modelo": modelo, "saida": saida}
         try:
             ws.trazer_do_agente(copia)
-            arquivos = ler_saida(copia.limpa, saida)
+            arquivos = ler_saida(copia.limpa, saida, renderizar_diagramas(copia.limpa, saida, archify))
         except (fabrica_agente.Recusado, workspace_.ErroDoAgente, tarfile.TarError, OSError):
             # pasta recusada (atalho para fora, tamanho): a resposta vale, os desenhos não
             arquivos = {}

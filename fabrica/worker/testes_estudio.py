@@ -1,5 +1,8 @@
 import json
+import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -482,19 +485,135 @@ class DesenhosDaConversaTest(unittest.TestCase):
                                  resposta)
         self.assertEqual(r["arquivos"], {})
 
-    def test_com_o_archify_instalado_so_o_comando_dele_roda_no_shell(self):
+    def _archify(self):
+        """Archify falso, da conta do próprio teste (no lugar de root)."""
         pasta = pathlib.Path(self.config.raiz) / "archify"
         (pasta / "bin").mkdir(parents=True)
         (pasta / "bin" / "archify.mjs").write_text("// falso")
         self.config.archify = str(pasta)
-        _, comandos = self._rodar_ciclo(self._tarefa(), {}, {"mensagem": "x"})
+        return pasta
+
+    def _com_archify(self, arquivos, resposta, renderizar):
+        """Roda o ciclo com o Archify falso aceito e um `rodar` do Archify que registra as chamadas."""
+        pasta = self._archify()
+        chamadas = []
+
+        def rodar_archify(argv, **kw):
+            chamadas.append((argv, kw))
+            return renderizar(argv, kw)
+
+        original = (estudio.DONO_DO_ARCHIFY, estudio.rodar_archify)
+        estudio.DONO_DO_ARCHIFY = os.getuid()
+        estudio.rodar_archify = rodar_archify
+        try:
+            r, comandos = self._rodar_ciclo(self._tarefa(), arquivos, resposta)
+        finally:
+            estudio.DONO_DO_ARCHIFY, estudio.rodar_archify = original
+        return r, comandos, chamadas, pasta
+
+    @staticmethod
+    def _diagrama(arquivo="saida/diagramas/fluxo.html"):
+        return {"mensagem": "x", "propostas": {"materiais": [
+            {"titulo": "Fluxo", "tipo": "diagrama", "arquivo": arquivo}]}}
+
+    def test_o_agente_nao_tem_shell_nem_a_pasta_do_archify(self):
+        r, comandos, _, pasta = self._com_archify({}, {"mensagem": "x"}, lambda a, k: None)
         cmd = comandos[0]
         permitidas = cmd[cmd.index("--allowedTools") + 1:]
-        self.assertIn(f"Bash(node {pasta}/bin/archify.mjs:*)", permitidas)
-        self.assertNotIn("Bash", permitidas)
-        self.assertEqual(cmd[cmd.index("--add-dir") + 1], str(pasta))
-        ajustes = json.loads(cmd[cmd.index("--settings") + 1])
-        self.assertEqual(ajustes, {"env": {"ARCHIFY_UPDATE_CHECK_DISABLED": "1"}})
+        self.assertFalse([p for p in permitidas if p.startswith("Bash")])
+        self.assertIn("Bash", cmd[cmd.index("--disallowedTools") + 1:])
+        self.assertNotIn("--add-dir", cmd)
+        self.assertNotIn("--settings", cmd)
+        self.assertNotIn(str(pasta), " ".join(cmd))
+
+    def test_o_worker_renderiza_a_especificacao_sem_rede_e_le_pelo_ler_saida(self):
+        espec = {"meta": {"title": "Fluxo"}, "nodes": [{"id": "a", "label": "Paciente"}]}
+
+        def renderizar(argv, kw):
+            saida = pathlib.Path(argv[argv.index("render") + 3])
+            saida.write_text("<html>fluxo renderizado</html>", encoding="utf-8")
+            return None
+
+        r, _, chamadas, pasta = self._com_archify(
+            {"saida/diagramas/fluxo.workflow.json": json.dumps(espec)}, self._diagrama(), renderizar)
+        self.assertEqual(r["arquivos"], {"saida/diagramas/fluxo.html": "<html>fluxo renderizado</html>"})
+        argv, kw = chamadas[0]
+        self.assertEqual(argv[:4], ["node", str(pasta / "bin" / "archify.mjs"), "render", "workflow"])
+        self.assertEqual(argv[-2:], ["--quality", "showcase"])
+        # ambiente mínimo, sem credencial nem proxy, e checagem de atualização desligada
+        self.assertEqual(kw["env"]["ARCHIFY_UPDATE_CHECK_DISABLED"], "1")
+        self.assertFalse(set(kw["env"]) - {"PATH", "HOME", "LANG", "TMPDIR", "ARCHIFY_UPDATE_CHECK_DISABLED"})
+        self.assertLessEqual(kw["timeout"], estudio.PRAZO_DO_ARCHIFY_S)
+        # entrada e saída só numa pasta temporária do worker, apagada no fim; nada fora de saida/
+        entrada, saida_html = pathlib.Path(argv[4]), pathlib.Path(argv[5])
+        self.assertEqual(entrada.parent, saida_html.parent)
+        self.assertFalse(entrada.parent.exists())
+        self.assertNotIn("brands", argv)
+
+    def test_especificacao_com_url_e_recusada(self):
+        for espec in ({"brand": {"url": "logo"}}, {"nodes": [{"label": "veja https://exemplo.test"}]}):
+            r, _, chamadas, _ = self._com_archify(
+                {"saida/diagramas/fluxo.workflow.json": json.dumps(espec)}, self._diagrama(),
+                lambda a, k: self.fail("não deveria rodar o Archify"))
+            self.assertEqual(chamadas, [])
+            self.assertEqual(r["arquivos"], {})
+            shutil.rmtree(pathlib.Path(self.config.raiz) / "archify")
+
+    def test_tipo_desconhecido_ou_especificacao_grande_e_recusada(self):
+        grande = json.dumps({"nodes": ["a" * (estudio.LIMITE_DA_ESPECIFICACAO + 1)]})
+        r, _, chamadas, _ = self._com_archify({
+            "saida/diagramas/fluxo.explainer.json": "{}",
+            "saida/diagramas/outro.workflow.json": grande,
+        }, {"mensagem": "x", "propostas": {"materiais": [
+            {"titulo": "Fluxo", "tipo": "diagrama", "arquivo": "saida/diagramas/fluxo.html"},
+            {"titulo": "Outro", "tipo": "diagrama", "arquivo": "saida/diagramas/outro.html"},
+        ]}}, lambda a, k: self.fail("não deveria rodar o Archify"))
+        self.assertEqual(chamadas, [])
+        self.assertEqual(r["arquivos"], {})
+
+    def test_falha_do_archify_cai_no_html_simples_do_agente(self):
+        def renderizar(argv, kw):
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+        r, _, chamadas, _ = self._com_archify({
+            "saida/diagramas/fluxo.workflow.json": "{}",
+            "saida/diagramas/fluxo.html": "<svg>simples</svg>",
+        }, self._diagrama(), renderizar)
+        self.assertEqual(len(chamadas), 1)
+        self.assertEqual(r["arquivos"], {"saida/diagramas/fluxo.html": "<svg>simples</svg>"})
+
+    def test_archify_que_o_agente_pode_alterar_e_recusado(self):
+        pasta = self._archify()
+        self.assertIsNone(estudio.archify_seguro(str(pasta)))  # do usuário do teste, não de root
+        self.assertEqual(estudio.archify_seguro(str(pasta), dono=os.getuid()), str(pasta))
+        (pasta / "bin").chmod(0o777)
+        self.assertIsNone(estudio.archify_seguro(str(pasta), dono=os.getuid()))
+        (pasta / "bin").chmod(0o755)
+
+    def test_o_pacote_diz_ao_agente_se_ha_archify(self):
+        vistos = []
+
+        def renderizar(argv, kw):
+            return None
+
+        pasta = self._archify()
+        original = estudio.DONO_DO_ARCHIFY
+        estudio.DONO_DO_ARCHIFY = os.getuid()
+        try:
+            comandos = []
+            f = tw.FlowFalso([self._tarefa()])
+            w = self.worker(f)
+
+            def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+                vistos.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text()))
+                return self._rodar({}, {"mensagem": "x"}, comandos)(cmd, cwd, env, prazo_s, cancelar)
+
+            w.rodar = rodar
+            w.ciclo()
+        finally:
+            estudio.DONO_DO_ARCHIFY = original
+        self.assertTrue(vistos[0]["archify"])
+        self.assertNotIn(str(pasta), json.dumps(vistos[0]))
 
     def test_prompt_explica_saida_e_navegacao(self):
         p = estudio.montar_pedido()
