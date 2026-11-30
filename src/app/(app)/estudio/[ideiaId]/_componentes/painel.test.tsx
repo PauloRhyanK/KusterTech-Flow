@@ -94,6 +94,54 @@ describe('Painel', () => {
     await waitFor(() => expect(resolverAction).toHaveBeenCalled())
   })
 
+  test('aba Desenhos com 4 e os selos; Abrir o Canvas leva ao Canvas', async () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={PAINEL}
+        desenhos={{
+          telas: 4,
+          aprovadas: 3,
+          emRevisao: 1,
+          lista: [
+            { id: 't1', n: 1, nome: 'Escolher horário', rotulo: 'Aprovada v2', bola: 'ok' },
+            { id: 't2', n: 2, nome: 'Seus dados', rotulo: 'v3 em revisão', bola: 'warn' },
+            { id: 't3', n: 3, nome: 'Pronto', rotulo: 'Aprovada v1', bola: 'ok' },
+            { id: 't4', n: 4, nome: 'Painel do dia', rotulo: 'Aprovada v2', bola: 'ok' },
+          ],
+        }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('tab', { name: /Desenhos\s*4/ }))
+    expect(within(linha('1 · Escolher horário')).getByText('Aprovada v2')).toHaveAttribute(
+      'data-tom',
+      'sucesso',
+    )
+    expect(within(linha('2 · Seus dados')).getByText('v3 em revisão')).toHaveAttribute(
+      'data-tom',
+      'atencao',
+    )
+    expect(screen.getByRole('link', { name: 'Abrir o Canvas' })).toHaveAttribute(
+      'href',
+      '/estudio/i-1/canvas',
+    )
+  })
+
+  test('com Desenhos, as abas rolam dentro da lista e não alargam a página', () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={PAINEL}
+        desenhos={{ telas: 0, aprovadas: 0, emRevisao: 0, lista: [] }}
+      />,
+    )
+    const lista = screen.getByRole('tablist', { name: 'Painel do planejamento' })
+    expect(lista).toHaveClass('overflow-x-auto')
+    for (const aba of screen.getAllByRole('tab')) {
+      expect(aba).toHaveClass('shrink-0', 'whitespace-nowrap')
+    }
+  })
+
   test('materiais com o selo do tipo', async () => {
     render(<Painel ideiaId="i-1" painel={PAINEL} />)
     await userEvent.click(screen.getByRole('tab', { name: /Materiais\s*1/ }))

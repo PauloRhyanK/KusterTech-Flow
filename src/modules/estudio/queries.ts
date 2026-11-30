@@ -3,6 +3,7 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
+import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
@@ -281,6 +282,8 @@ export interface TelaDaConversa {
   espera: string | null
   consolidar: ReturnType<typeof podeConsolidar>
   ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
+  /** As telas do Canvas da ideia (botão Canvas e aba Desenhos); null sem canvas. */
+  canvas: DesenhosDaConversa | null
 }
 
 const MENSAGENS_NA_TELA = 200
@@ -581,6 +584,7 @@ export async function obterConversa(
     ferramentasManuais: FERRAMENTAS_DO_PARCEIRO.filter(
       (f) => f.naConfiguracao && modos[f.nome] === 'manual',
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
+    canvas: await desenhosDaIdeia(ideia.id),
   }
 }
 
