@@ -215,3 +215,32 @@ export async function desenhosDaIdeia(ideiaId: string): Promise<DesenhosDaConver
     })),
   }
 }
+
+/**
+ * O HTML de uma versão, para a rota do visualizador. Só se a versão é de uma tela do canvas da ideia da URL e o
+ * leitor pode ver a ideia; senão `null` (a rota responde 404 sem dizer se existe).
+ */
+export async function obterHtmlDaVersao(
+  s: Sujeito,
+  ideiaId: string,
+  versaoId: string,
+): Promise<string | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const versao = await db.versaoDaTela.findUnique({
+    where: { id: versaoId },
+    select: {
+      html: true,
+      tela: {
+        select: {
+          canvas: {
+            select: { ideia: { select: { id: true, clienteId: true, projetoId: true } } },
+          },
+        },
+      },
+    },
+  })
+  const ideia = versao?.tela.canvas.ideia
+  if (!versao || !ideia || ideia.id !== ideiaId || !podeVerIdeia(ideia, leitor)) return null
+  return versao.html
+}
