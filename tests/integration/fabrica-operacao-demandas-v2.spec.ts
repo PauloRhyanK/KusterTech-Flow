@@ -166,6 +166,41 @@ describe('sincronizarDemandasV2', () => {
     ).toBe(SHA)
   })
 
+  test('repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6)', async () => {
+    await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({ data: { estado: 'mergeada', prUrl: PR } })
+    await db.pullRequestGitHub.create({
+      data: {
+        repositorioId,
+        githubId: BigInt(78),
+        numero: 301,
+        titulo: 'fabrica: rodape',
+        estado: 'MERGEADO',
+        rascunho: false,
+        urlHtml: PR,
+        branch: 'fabrica/x',
+        shaHead: 'd'.repeat(40),
+        shaMerge: SHA,
+        issuesReferenciadas: [],
+        mergeadoNoGitHub: AGORA,
+        atualizadoNoGitHub: AGORA,
+        sincronizadoEm: AGORA,
+      } as never,
+    })
+    await sincronizarDemandasV2(AGORA)
+    await sincronizarDemandasV2(AGORA)
+    const d = await db.demanda.findUniqueOrThrow({
+      where: { id },
+      select: { encerrada: true, noArEm: true, partes: true },
+    })
+    expect(d.partes[0]).toMatchObject({ estado: 'NO_AR', commitNoAr: SHA })
+    expect(d.noArEm).not.toBeNull()
+    expect(d.encerrada).toBe('no_ar')
+    expect(await db.pedidoDePublicacao.count()).toBe(0)
+  })
+
   test('planejar comigo: o plano aprovado pelo dono conclui a etapa planejada em nome dele', async () => {
     const id = await demandaComPlano('planejar_comigo')
     await sincronizarDemandasV2(AGORA)

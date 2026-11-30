@@ -5,6 +5,7 @@
  * no ar dos repositórios que se publicam sozinhos, para a fila fechar as partes que chegam por versão.
  */
 import type { EventoAplicavel } from '@/modules/demandas/transicoes'
+import { fecharDemandaSeNoAr } from '@/modules/demandas/partes-no-ar'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
@@ -309,6 +310,20 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
       where: { repositorioId },
       select: { modoPadrao: true, baseRedefinidaEm: true },
     })
+    // repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6). A parte fica no ar
+    // com o commit do merge; a demanda fecha pelo mesmo caminho da fila (`fecharDemandaSeNoAr`).
+    if (config === null) {
+      const { count } = await db.parteDaDemanda.updateMany({
+        where: { id: parteId, estado: { in: ['FEITA', 'PUBLICANDO'] } },
+        data: {
+          estado: 'NO_AR',
+          noArEm: agora,
+          commitNoAr: passo.commit,
+          motivo: 'no ar ao mergear (repositório sem publicação configurada)',
+        },
+      })
+      return count > 0
+    }
     await registrarChegada(
       repositorioId,
       { usuarioId: lido.aprovadaPorId },
@@ -436,6 +451,8 @@ export async function sincronizarDemandasV2(
     try {
       await destravarEtapasRetomadas(id)
       for (let i = 0; i < PASSOS_POR_CICLO && (await aplicarPasso(id, agora)); i++) passos++
+      // no ar ao mergear: com todas as partes no ar, a demanda fecha como faria a fila
+      await db.$transaction((tx) => fecharDemandaSeNoAr(tx, id, agora))
     } catch (erro) {
       log.warn(
         { demandaId: id, erro: resumirErroParaLog(erro) },

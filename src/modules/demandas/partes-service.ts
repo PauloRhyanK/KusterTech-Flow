@@ -107,7 +107,8 @@ export async function conferirPartesDaEtapa(
   if (faltam.length > 0) return recusa(`Faltam partes feitas: ${faltam.join(', ')}.`)
   if (marco === 'entregue') {
     const semPedido = partes
-      .filter((p) => p.chegaAoAr === 'PUBLICACAO' && p.pedidoId === null)
+      // parte já no ar (no ar ao mergear, sem fila) não precisa de pedido
+      .filter((p) => p.chegaAoAr === 'PUBLICACAO' && p.pedidoId === null && p.estado !== 'NO_AR')
       .map((p) => p.chave)
     if (semPedido.length > 0) {
       return recusa(`Falta pedir a publicação das partes: ${semPedido.join(', ')}.`)
