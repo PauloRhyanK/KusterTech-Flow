@@ -109,8 +109,28 @@ def _texto(v, limite):
     return limpo[:limite] or None
 
 
+def _rodar_com_prazo(argv, *, input, timeout, env, cwd=None, ao_estourar=None, popen=subprocess.Popen, **_):
+    """Como `subprocess.run`, mas no prazo estourado chama `ao_estourar` (o `matar` do agente isolado): o worker
+    não consegue sinalizar o `sudo` nem o Claude, que rodam como outro usuário."""
+    processo = popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                     env=env, cwd=cwd)
+    try:
+        saida, erro = processo.communicate(input=input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if ao_estourar is not None:
+            ao_estourar()
+        else:
+            try:
+                processo.kill()
+            except (PermissionError, ProcessLookupError):
+                pass
+        processo.communicate(timeout=30)
+        raise
+    return subprocess.CompletedProcess(argv, processo.returncode, saida, erro)
+
+
 def rodar_claude(prompt, schema, *, modelo, max_custo_usd, binario="claude", timeout_s=TETO_DA_CHAMADA_S,
-                 executar=subprocess.run, ambiente=None, embrulhar=None):
+                 executar=_rodar_com_prazo, ambiente=None, embrulhar=None, ao_estourar=None):
     """Uma chamada ao `claude -p` com saída estruturada. Devolve a saída, o custo e os tokens.
 
     `embrulhar(argv) -> (argv, cwd)` roda pelo agente isolado (o usuário do worker não tem login no Claude)."""
@@ -124,7 +144,8 @@ def rodar_claude(prompt, schema, *, modelo, max_custo_usd, binario="claude", tim
     if embrulhar is not None:
         argv, cwd = embrulhar(argv)
     try:
-        feito = executar(argv, input=prompt, capture_output=True, text=True, timeout=timeout_s, env=env, cwd=cwd)
+        feito = executar(argv, input=prompt, capture_output=True, text=True, timeout=timeout_s, env=env, cwd=cwd,
+                         ao_estourar=ao_estourar)
     except subprocess.TimeoutExpired:
         raise FalhaDaChamada("passou de %d s" % timeout_s) from None
     except (FileNotFoundError, PermissionError):
@@ -243,7 +264,7 @@ class Buscador:
     """Uma busca por passo. `passo` nunca levanta: devolve o que aconteceu."""
 
     def __init__(self, cliente, modelo: str, max_custo_usd: float, chamar=None, binario: str = "claude",
-                 agente=None, trava=None, executar=subprocess.run):
+                 agente=None, trava=None, executar=_rodar_com_prazo):
         """`agente`: o agente isolado do worker (a busca roda como ele, numa pasta vazia descartável).
         `trava`: a mesma do worker; segura o `matar` do agente enquanto a busca roda."""
         self.cliente = cliente
@@ -253,22 +274,26 @@ class Buscador:
         self.trava = trava or threading.Lock()
         self._embrulhar = None
         self.chamar = chamar or (
-            lambda p, s, **kw: rodar_claude(p, s, binario=binario, executar=executar, embrulhar=self._embrulhar, **kw)
+            lambda p, s, **kw: rodar_claude(
+                p, s, binario=binario, executar=executar, embrulhar=self._embrulhar,
+                ao_estourar=self.agente.matar if self.agente is not None else None, **kw,
+            )
         )
         self._pendente: tuple[str, dict] | None = None  # (buscaId, corpo) ainda não recebido pelo Flow
 
     def _executar(self, busca: dict) -> dict:
-        with self.trava:
-            if self.agente is None:
-                return executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar)
-            pasta = busca["id"]
-            try:
-                self.agente.receber(pasta, _TAR_VAZIO)
-                self._embrulhar = lambda argv: self.agente.comando(pasta, argv)
-                return executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar)
-            finally:
-                self._embrulhar = None
-                self.agente.limpar(pasta)
+        """Chamada com a trava do agente na mão: nenhuma execução do agente roda junto (a credencial do Claude
+        é uma só e cada execução a devolve no fim)."""
+        if self.agente is None:
+            return executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar)
+        pasta = busca["id"]
+        try:
+            self.agente.receber(pasta, _TAR_VAZIO)
+            self._embrulhar = lambda argv: self.agente.comando(pasta, argv)
+            return executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar)
+        finally:
+            self._embrulhar = None
+            self.agente.limpar(pasta)
 
     def _enviar(self) -> str:
         while self._pendente is not None:
@@ -284,10 +309,16 @@ class Buscador:
     def passo(self) -> str:
         try:
             if self._pendente is None:
-                busca = self.cliente.buscar_busca()
-                if busca is None:
-                    return "sem_busca"
-                self._pendente = (busca["id"], self._executar(busca))
+                # agente ocupado com uma tarefa: nem pega a busca (ela espera pendente no Flow)
+                if not self.trava.acquire(blocking=False):
+                    return "agente_ocupado"
+                try:
+                    busca = self.cliente.buscar_busca()
+                    if busca is None:
+                        return "sem_busca"
+                    self._pendente = (busca["id"], self._executar(busca))
+                finally:
+                    self.trava.release()
             return self._enviar()
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"

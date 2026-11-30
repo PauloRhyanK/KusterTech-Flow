@@ -347,14 +347,16 @@ class Worker:
     def _rodar_agente(self, comando, copia, cancelar):
         agente = self.workspace.agente
         extra = {}
-        if agente.isolado:
-            with self.trava_do_agente:  # a busca com IA em curso termina antes (menos de 2 min)
+        # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
+        with self.trava_do_agente:
+            if agente.isolado:
                 agente.matar()  # nada de execução anterior fica rodando junto
-            extra["ao_encerrar"] = agente.matar  # o killpg não alcança processos de outro usuário
-        cmd, cwd = agente.comando(copia.execucao_id, comando)
-        saida = self.rodar(
-            cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar, **extra
-        )
+                extra["ao_encerrar"] = agente.matar  # o killpg não alcança processos de outro usuário
+            cmd, cwd = agente.comando(copia.execucao_id, comando)
+            saida = self.rodar(
+                cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar,
+                **extra,
+            )
         # tokens da execução, para o painel de Desempenho (M5d)
         uso = getattr(saida, "uso", None) or {}
         tokens = sum(

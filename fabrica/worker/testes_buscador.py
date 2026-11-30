@@ -125,6 +125,9 @@ class AgenteFalso:
     def limpar(self, execucao_id):
         self.chamadas.append(("limpar", execucao_id))
 
+    def matar(self):
+        self.chamadas.append(("matar", None))
+
 
 class AgenteIsoladoTest(unittest.TestCase):
     def test_a_busca_roda_pelo_agente_isolado_com_a_trava_e_limpa_a_pasta(self):
@@ -143,6 +146,45 @@ class AgenteIsoladoTest(unittest.TestCase):
         self.assertEqual(vistos, [(["sudo", "rodar", "b1"], "/", True)])
         self.assertEqual([c[0] for c in agente.chamadas], ["receber", "comando", "limpar"])
         self.assertFalse(trava.locked())
+
+
+class TravaEPrazoTest(unittest.TestCase):
+    def test_com_o_agente_ocupado_a_busca_nem_pega_o_pedido(self):
+        import threading
+
+        trava = threading.Lock()
+        f = FlowFalso([busca()])
+        b = buscador.Buscador(f, "haiku", 0.5, agente=AgenteFalso(), trava=trava, chamar=chamadas())
+        trava.acquire()
+        try:
+            self.assertEqual(b.passo(), "agente_ocupado")
+        finally:
+            trava.release()
+        self.assertEqual(len(f.buscas), 1)  # continua pendente no Flow
+
+    def test_estourou_o_prazo_chama_o_limpador_e_vira_falha(self):
+        mortos = []
+
+        class Processo:
+            def __init__(self, *a, **kw):
+                self.returncode = None
+
+            def communicate(self, input=None, timeout=None):
+                if not mortos:
+                    raise subprocess.TimeoutExpired("claude", timeout)
+                return ("", "")
+
+            def kill(self):
+                raise PermissionError("outro usuário")
+
+        with self.assertRaises(buscador.FalhaDaChamada) as c:
+            buscador.rodar_claude(
+                "p", {}, modelo="haiku", max_custo_usd=0.5, binario="claude", timeout_s=1,
+                executar=lambda argv, **kw: buscador._rodar_com_prazo(argv, popen=Processo, **kw),
+                ao_estourar=lambda: mortos.append(1),
+            )
+        self.assertEqual(mortos, [1])
+        self.assertIn("passou de 1 s", str(c.exception))
 
 
 class LinhaDaBuscaTest(unittest.TestCase):
