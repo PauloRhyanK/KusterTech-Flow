@@ -487,7 +487,12 @@ export interface Consolidacao {
 }
 
 /** O que a consolidação confere e o que a descrição da demanda leva, lidos com a mesma conexão. */
-async function fotoDaConsolidacao(tx: Tx | typeof db, ideiaId: string, projetoId: string) {
+async function fotoDaConsolidacao(
+  tx: Tx | typeof db,
+  ideiaId: string,
+  projetoId: string,
+  agora: Date,
+) {
   // em sequência: dentro da transação as consultas usam uma conexão só
   const ideia = await tx.ideia.findUniqueOrThrow({
     where: { id: ideiaId },
@@ -504,8 +509,9 @@ async function fotoDaConsolidacao(tx: Tx | typeof db, ideiaId: string, projetoId
     select: { titulo: true },
   })
   const mensagensDoDono = await tx.mensagemDaIdeia.count({ where: { ideiaId, autor: 'dono' } })
+  // só o turno vivo segura: reserva vencida é turno morto que o worker não vai mais entregar
   const turnosEmCurso = await tx.turnoDePlanejamento.count({
-    where: { ideiaId, encerradoEm: null },
+    where: { ideiaId, encerradoEm: null, reservaExpiraEm: { gt: agora } },
   })
   const projeto = await tx.projeto.findUnique({
     where: { id: projetoId },
@@ -563,7 +569,7 @@ export async function consolidarIdeia(
   const projetoId = ideia.projetoId ?? e.projetoId
   if (projetoId === null) {
     // o mesmo motivo de `podeConsolidar`, depois dos que vêm antes dele
-    const r = podeConsolidar({ ...(await semProjeto(ideiaId)), projeto: null })
+    const r = podeConsolidar({ ...(await semProjeto(ideiaId, agora)), projeto: null })
     throw new ErroDeDominio(r.ok ? 'Escolha o projeto onde a demanda vai nascer.' : r.motivo)
   }
   if (ideia.projetoId === null) {
@@ -571,7 +577,7 @@ export async function consolidarIdeia(
     await conferirClientesDoEscopo(db, ideiaId, projetoId)
   }
   // confere antes de abrir a demanda (mensagem certa sem custo); a conferência que vale é a da transação
-  const antes = await fotoDaConsolidacao(db, ideiaId, projetoId)
+  const antes = await fotoDaConsolidacao(db, ideiaId, projetoId, agora)
   if (!antes.pode.ok) throw new ErroDeDominio(antes.pode.motivo)
   const titulo = (e.titulo ?? ideia.titulo).trim().slice(0, MAX_TITULO)
 
@@ -595,7 +601,7 @@ export async function consolidarIdeia(
       // demanda já inserida segura a ideia em KEY SHARE (chave estrangeira); FOR UPDATE travaria com ela
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
       await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
-      const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId)
+      const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
       if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
       // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência
       if (ideia.projetoId === null) await conferirClientesDoEscopo(tx, ideiaId, projetoId)
@@ -606,6 +612,15 @@ export async function consolidarIdeia(
           data: { descricao: agoraNaTrava.descricao },
         })
       }
+      // como em `arquivarIdeia`: turno que ficou aberto (reserva vencida) termina aqui
+      await tx.turnoDePlanejamento.updateMany({
+        where: { ideiaId, encerradoEm: null },
+        data: {
+          encerradoEm: agora,
+          reservaExpiraEm: null,
+          resultado: { tipo: 'obsoleto', motivo: 'a ideia virou demanda' },
+        },
+      })
       await tx.ideia.update({
         where: { id: ideiaId },
         data: {
@@ -620,11 +635,13 @@ export async function consolidarIdeia(
 }
 
 /** Os campos de `podeConsolidar` que não dependem do projeto. */
-async function semProjeto(ideiaId: string) {
+async function semProjeto(ideiaId: string, agora: Date) {
   const [ideia, mensagensDoDono, turnosEmCurso, bloqueiam] = await Promise.all([
     db.ideia.findUniqueOrThrow({ where: { id: ideiaId }, select: { estado: true } }),
     db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'dono' } }),
-    db.turnoDePlanejamento.count({ where: { ideiaId, encerradoEm: null } }),
+    db.turnoDePlanejamento.count({
+      where: { ideiaId, encerradoEm: null, reservaExpiraEm: { gt: agora } },
+    }),
     db.registroDaIdeia.count({
       where: { ideiaId, tipo: 'pendencia', estado: 'aberta', bloqueia: true },
     }),

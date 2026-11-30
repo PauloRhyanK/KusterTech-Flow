@@ -188,6 +188,37 @@ describe('consolidar a ideia', () => {
     expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).toBe('explorando')
   })
 
+  test('turno do parceiro em curso impede', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId,
+        finalidade: 'conversar',
+        iniciadoEm: AGORA,
+        reservaExpiraEm: min(10),
+      } as never,
+    })
+    await expect(consolidar(ideiaId)).rejects.toThrow('Espere o parceiro terminar a resposta.')
+    expect(await db.demanda.count()).toBe(0)
+  })
+
+  test('turno aberto com a reserva vencida não impede e é encerrado como obsoleto', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const turno = await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId,
+        finalidade: 'conversar',
+        iniciadoEm: min(-30),
+        reservaExpiraEm: min(-5),
+      } as never,
+    })
+    await consolidar(ideiaId)
+    const t = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: turno.id } })
+    expect(t.encerradoEm).not.toBeNull()
+    expect(t.reservaExpiraEm).toBeNull()
+    expect(t.resultado).toMatchObject({ tipo: 'obsoleto' })
+  })
+
   test('projeto legado → motivo de podeConsolidar', async () => {
     await db.projeto.update({ where: { id: portal }, data: { motorPadrao: 'legado' } })
     const ideiaId = await ideiaEmConversa()
