@@ -1,6 +1,9 @@
 # Borda do Doop (D85): único caminho da tailnet até o editor. Ver docs/infra/oficina.md.
-# - A API de agente (/api/v1/*, /mcp) e o CLI (/cli/*) respondem 404 aqui: a chave do Doop só
-#   funciona de dentro da rede doop_interno, onde está o worker do Flow.
+# - Tudo o que aceita chave de agente responde 404 aqui: a API de agente (/api/v1*), o MCP (/mcp*),
+#   o CLI (/cli*) e as rotas da extensão de editor (/editor*, /api/editor*; uma delas troca a chave
+#   por uma sessão no navegador). A chave do Doop só funciona de dentro da rede doop_interno, onde
+#   está o worker do Flow. Por prefixo, sem diferenciar maiúsculas (o Express do Doop não diferencia)
+#   e com barras repetidas: pega /api/v1;x, /api/v1.json, /api/v10, /mcpx, /API/V1, //mcp.
 # - Só a origem do Flow pode embutir o editor (frame-ancestors); o Doop não manda esse cabeçalho.
 {
 	admin off
@@ -8,7 +11,7 @@
 }
 
 :4420 {
-	@agente path /api/v1 /api/v1/* /mcp /mcp/* /cli /cli/*
+	@agente path_regexp (?i)^/+(api/v1|api/editor|mcp|cli|editor)
 	respond @agente 404
 
 	header {

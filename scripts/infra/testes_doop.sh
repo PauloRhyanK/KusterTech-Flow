@@ -60,9 +60,17 @@ confere "projeto se chama doop (o backup procura o db dele)" sim "$(cd_json 'd["
 
 # ---------------------------------------------------------------- Caddyfile
 CADDY="$DOOP/Caddyfile"
-matcher="$(grep -E '^[[:space:]]*@agente[[:space:]]+path' "$CADDY")"
-for rota in '/api/v1/*' /mcp '/mcp/*' '/cli/*'; do
-  confere "Caddyfile bloqueia $rota" sim "$(printf '%s\n' "$matcher" | tr ' \t' '\n\n' | sim_nao grep -qxF "$rota")"
+matcher="$(grep -E '^[[:space:]]*@agente[[:space:]]+path_regexp' "$CADDY" | awk '{print $3}')"
+# Confere a expressão do Caddyfile com o motor de regex do python (RE2 do Go aceita o mesmo subconjunto).
+regex_bloqueia() {
+  python3 -I -c 'import re,sys; print("sim" if re.search(sys.argv[1], sys.argv[2]) else "nao")' "$matcher" "$1"
+}
+for rota in /api/v1/frames/x/html /api/v1 '/api/v1;x' /api/v1.json /api/v10 /mcp /mcpx /mcp/x /cli/doop.mjs \
+  /API/V1/frames /Mcp //mcp //api/v1/x /editor/embed-ticket /editor/whoami /api/editor/connect; do
+  confere "Caddyfile bloqueia $rota" sim "$(regex_bloqueia "$rota")"
+done
+for rota in / /c/abc /api/auth/get-session /api/auth/sign-in/email /api/canvases /api/agent-keys /assets/x.js /healthz; do
+  confere "Caddyfile deixa passar $rota" nao "$(regex_bloqueia "$rota")"
 done
 confere "Caddyfile responde 404 no @agente" sim "$(sim_nao grep -Eq '^[[:space:]]*respond[[:space:]]+@agente[[:space:]]+404' "$CADDY")"
 confere "Caddyfile põe frame-ancestors da origem do Flow" sim "$(sim_nao grep -qF 'Content-Security-Policy "frame-ancestors {$FLOW_ORIGEM}"' "$CADDY")"
@@ -91,10 +99,13 @@ if docker image inspect "$IMG_CADDY" >/dev/null 2>&1; then
   confere "ao vivo: frame-ancestors da origem do Flow" "frame-ancestors https://flow.exemplo.invalid" \
     "$(curl -sI "$base/" | tr -d '\r' | grep -i '^content-security-policy:' | sed 's/^[^:]*: //')"
   confere "ao vivo: sem cabeçalho Server" "" "$(curl -sI "$base/" | grep -i '^server:')"
-  for rota in /api/v1/frames/x/html /api/v1 /mcp /mcp/x /cli/doop.mjs /cli; do
+  for rota in /api/v1/frames/x/html /api/v1 '/api/v1;x' /api/v1.json /api/v10 /mcp /mcpx /mcp/x \
+    /cli/doop.mjs /cli /API/V1/frames /Mcp //mcp //api/v1/x /api/v%31/x /editor/embed-ticket /api/editor/connect; do
     confere "ao vivo: $rota responde 404" 404 "$(codigo "$rota")"
   done
-  confere "ao vivo: /api/auth continua chegando no editor" 200 "$(codigo /api/auth/get-session)"
+  for rota in /api/auth/get-session /api/canvases /c/abc; do
+    confere "ao vivo: $rota continua chegando no editor" 200 "$(codigo "$rota")"
+  done
 else
   echo "pulado: conferência ao vivo do Caddyfile (imagem $IMG_CADDY não está na máquina)"
 fi
