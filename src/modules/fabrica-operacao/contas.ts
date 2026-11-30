@@ -32,3 +32,103 @@ export function lerModeloEscolhido(valor: string, contas: readonly ContaLigada[]
     .find((c) => c.executor === executor && c.modelos.includes(modelo))
   return conta ? { executor: conta.executor, conta: conta.chave, modelo } : null
 }
+
+const NOME_DO_EXECUTOR: Record<ContaLigada['executor'], string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Antigravity',
+}
+
+/** Nome e nota de cada modelo liberado (D4); modelo novo sem nome aparece como veio. */
+const MODELOS: Record<string, { rotulo: string; nota: string }> = {
+  opus: { rotulo: 'Opus', nota: 'mais forte' },
+  sonnet: { rotulo: 'Sonnet', nota: 'o de sempre' },
+  haiku: { rotulo: 'Haiku', nota: 'leve' },
+  'gpt-6.2-sol': { rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
+  'gpt-6.2-astra': { rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
+  'gpt-6-luna': { rotulo: 'GPT-6 Luna', nota: 'leve' },
+  'gemini-4-neon-high': { rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
+  'gemini-4-carbon-high': { rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
+  'gemini-3.8-flash-medium': { rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
+}
+
+export interface GrupoDeModelos {
+  executor: ContaLigada['executor']
+  rotulo: string
+  opcoes: { valor: string; rotulo: string; nota: string | null }[]
+}
+
+/** O campo "Quem faz o trabalho" (P3e): um grupo por executor com conta ligada, na ordem das contas. */
+export function opcoesDeModelo(contas: readonly ContaLigada[]): GrupoDeModelos[] {
+  const grupos: GrupoDeModelos[] = []
+  for (const conta of [...contas].sort((a, b) => a.ordem - b.ordem)) {
+    let grupo = grupos.find((g) => g.executor === conta.executor)
+    if (!grupo) {
+      grupo = { executor: conta.executor, rotulo: NOME_DO_EXECUTOR[conta.executor], opcoes: [] }
+      grupos.push(grupo)
+    }
+    for (const modelo of conta.modelos) {
+      const valor = `${conta.executor}:${modelo}`
+      if (grupo.opcoes.some((o) => o.valor === valor)) continue
+      grupo.opcoes.push({
+        valor,
+        rotulo: MODELOS[modelo]?.rotulo ?? modelo,
+        nota: MODELOS[modelo]?.nota ?? null,
+      })
+    }
+  }
+  return grupos
+}
+
+/** `'codex:gpt-6.2-astra'` → `'Codex · GPT-6.2 Astra'`; formato inválido → null. */
+export function rotuloDoModeloEscolhido(valor: string): string | null {
+  const m = MODELO_ESCOLHIDO.exec(valor)
+  if (!m) return null
+  const executor = m[1] as ContaLigada['executor']
+  const modelo = m[2]!
+  return `${NOME_DO_EXECUTOR[executor]} · ${MODELOS[modelo]?.rotulo ?? modelo}`
+}
+
+export interface SituacaoDoModelo {
+  rotulo: string
+  /**
+   * `livre`: pode trabalhar; `sem_cota`: todas as contas dele sem cota (até `voltaEm`); `desligado`: nenhuma
+   * conta do executor ligada; `modelo_fora`: o executor está ligado, mas o modelo saiu da lista; `fora_do_ar`:
+   * ligado, mas nenhum worker o declara agora (login caiu ou worker parado).
+   */
+  estado: 'livre' | 'sem_cota' | 'desligado' | 'modelo_fora' | 'fora_do_ar'
+  voltaEm: Date | null
+}
+
+/**
+ * Como está o modelo escolhido pelo dono (P3e), com o mesmo recorte do roteamento: contas ligadas no
+ * Flow (`ligadas`) e, delas, as declaradas por algum worker (`declaradas`). Sem escolha, null.
+ */
+export function situacaoDoModeloEscolhido(
+  valor: string | null,
+  ligadas: readonly ContaLigada[],
+  declaradas: ReadonlySet<string>,
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+): SituacaoDoModelo | null {
+  if (!valor) return null
+  const rotulo = rotuloDoModeloEscolhido(valor)
+  if (rotulo === null) return null
+  const executor = valor.slice(0, valor.indexOf(':'))
+  const modelo = valor.slice(valor.indexOf(':') + 1)
+  const doExecutor = ligadas.filter((c) => c.executor === executor)
+  if (doExecutor.length === 0) return { rotulo, estado: 'desligado', voltaEm: null }
+  const comModelo = doExecutor.filter((c) => c.modelos.includes(modelo))
+  if (comModelo.length === 0) return { rotulo, estado: 'modelo_fora', voltaEm: null }
+  const noAr = comModelo.filter((c) => declaradas.has(c.chave))
+  if (noAr.length === 0) return { rotulo, estado: 'fora_do_ar', voltaEm: null }
+  const voltas = noAr
+    .map((c) => semCotaAte.get(c.chave))
+    .filter((d) => d !== undefined && d > agora)
+  if (voltas.length < noAr.length) return { rotulo, estado: 'livre', voltaEm: null }
+  return {
+    rotulo,
+    estado: 'sem_cota',
+    voltaEm: new Date(Math.min(...voltas.map((d) => d!.getTime()))),
+  }
+}
