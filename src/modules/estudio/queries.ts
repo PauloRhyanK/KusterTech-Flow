@@ -5,7 +5,7 @@ import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
 import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
-import { fotografar, textoDoAudio } from './turno'
+import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
@@ -29,6 +29,7 @@ import {
   type NivelDeExecucao,
   type NomeDaFerramenta,
   type Origem,
+  ehAudioCurto,
 } from './model'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 
@@ -246,7 +247,12 @@ export interface MensagemNaConversa {
   texto: string
   quando: Date
   quem: string
-  audio: { duracaoSeg: number; estado: 'transcrevendo' | 'transcrito' | 'sem_transcricao' } | null
+  audio: {
+    duracaoSeg: number
+    estado: 'transcrevendo' | 'transcrito' | 'sem_transcricao'
+    /** Longo, grande ou sem duração: a transcrição espera a janela da noite (decisão 5). */
+    aNoite: boolean
+  } | null
   ferramentas: FerramentaNaMensagem[]
   pergunta: { texto: string; opcoes: string[]; bloqueia: boolean } | null
   /** A pergunta ainda espera o dono (a última, sem resposta depois). */
@@ -404,14 +410,26 @@ export async function obterConversa(
       })
     ).map((u) => [u.id, u.nome]),
   )
-  const fontes = new Map(
-    (
-      await db.fonteDeConhecimento.findMany({
-        where: { id: { in: mensagens.map((m) => m.fonteId).filter((f): f is string => !!f) } },
-        select: { id: true, duracaoSeg: true },
-      })
-    ).map((f) => [f.id, f.duracaoSeg ?? 0]),
+  const fontesLidas = await db.fonteDeConhecimento.findMany({
+    where: {
+      id: {
+        in: [...mensagens, ...materiais].map((m) => m.fonteId).filter((f): f is string => !!f),
+      },
+    },
+    select: {
+      id: true,
+      duracaoSeg: true,
+      tipo: true,
+      revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { tamanho: true } },
+    },
+  })
+  const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
+  const aNoite = new Set(
+    fontesLidas
+      .filter((f) => !ehAudioCurto(f.duracaoSeg, f.revisoes[0]?.tamanho ?? 0))
+      .map((f) => f.id),
   )
+  const tipoDaFonte = new Map(fontesLidas.map((f) => [f.id, f.tipo]))
   const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
   const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
   const ultimaPergunta = [...mensagens]
@@ -430,14 +448,15 @@ export async function obterConversa(
       const transcrito = texto !== '' ? texto : await textoDoAudio(db, m.fonteId)
       audio = {
         duracaoSeg: fontes.get(m.fonteId) ?? 0,
+        aNoite: aNoite.has(m.fonteId),
         estado:
-          transcrito === null
+          transcrito === null || (texto === '' && transcrito === AUDIO_A_NOITE)
             ? 'transcrevendo'
             : texto === '' && transcrito === '[áudio sem transcrição]'
               ? 'sem_transcricao'
               : 'transcrito',
       }
-      texto = transcrito ?? ''
+      texto = transcrito === null || transcrito === AUDIO_A_NOITE ? '' : transcrito
     }
     const modelo = m.turnoId ? modeloDoTurno.get(m.turnoId) : null
     naTela.push({
@@ -542,7 +561,10 @@ export async function obterConversa(
       materiais: materiais.map((m) => ({
         id: m.id,
         titulo: m.titulo,
-        selo: SELO_DO_MATERIAL[m.tipo] ?? m.tipo,
+        selo:
+          m.fonteId !== null && tipoDaFonte.get(m.fonteId) === 'pdf'
+            ? 'PDF ainda não é lido'
+            : (SELO_DO_MATERIAL[m.tipo] ?? m.tipo),
       })),
     },
     espera,

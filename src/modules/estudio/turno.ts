@@ -22,6 +22,7 @@ import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
 import {
   AUTONOMIAS,
   AVISO_DE_FALHAS,
+  ehAudioCurto,
   ehOrigem,
   lerEscopo,
   lerParceiro,
@@ -39,6 +40,8 @@ export const DO_ESTUDIO = ['conversar'] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
 export const SEM_TRANSCRICAO = '[áudio sem transcrição]'
+/** Áudio longo (ou sem duração) ainda sem texto: a conversa segue e a janela da noite transcreve. */
+export const AUDIO_A_NOITE = '[áudio será transcrito à noite]'
 const PREFIXO_DO_AVISO_DE_COTA = 'A conta principal está sem cota'
 
 export interface PacoteDaConversa {
@@ -109,12 +112,17 @@ const autonomiaDe = (v: string): Autonomia =>
 
 type LinhaDaIdeia = Prisma.IdeiaGetPayload<object>
 
-/** Estado da transcrição do áudio de uma mensagem: o texto, `null` enquanto transcreve. */
+/**
+ * Estado da transcrição do áudio de uma mensagem: o texto; `null` enquanto o áudio curto transcreve (a vez
+ * espera); `AUDIO_A_NOITE` enquanto o longo espera a janela (a conversa segue).
+ */
 export async function textoDoAudio(tx: Tx | typeof db, fonteId: string): Promise<string | null> {
   const revisao = await tx.revisaoDaFonte.findFirst({
     where: { fonteId },
     orderBy: { numero: 'desc' },
     select: {
+      tamanho: true,
+      fonte: { select: { duracaoSeg: true } },
       fragmentos: { orderBy: { ordem: 'asc' }, select: { texto: true } },
       tarefas: { where: { tipo: 'transcrever' }, select: { estado: true } },
     },
@@ -123,8 +131,39 @@ export async function textoDoAudio(tx: Tx | typeof db, fonteId: string): Promise
   if (revisao && revisao.fragmentos.length > 0) {
     return revisao.fragmentos.map((f) => f.texto).join(' ')
   }
-  if (estado === 'aberta' || estado === 'em_curso') return null
+  if (estado === 'aberta' || estado === 'em_curso') {
+    return ehAudioCurto(revisao!.fonte.duracaoSeg, revisao!.tamanho) ? null : AUDIO_A_NOITE
+  }
   return SEM_TRANSCRICAO
+}
+
+/** Transcrição de áudio que o último turno bom leu sem texto e que ficou pronta depois que ele começou. */
+async function transcricaoChegouDepois(
+  tx: Tx | typeof db,
+  ideiaId: string,
+  ultimoOk: { iniciadoEm: Date; ateSeq: bigint | null } | undefined,
+): Promise<boolean> {
+  if (!ultimoOk || ultimoOk.ateSeq === null) return false
+  const lidas = await tx.mensagemDaIdeia.findMany({
+    where: {
+      ideiaId,
+      autor: 'dono',
+      texto: '',
+      fonteId: { not: null },
+      seq: { lte: ultimoOk.ateSeq },
+    },
+    select: { fonteId: true },
+  })
+  if (lidas.length === 0) return false
+  const prontas = await tx.tarefaDeConhecimento.count({
+    where: {
+      tipo: 'transcrever',
+      estado: 'feita',
+      concluidaEm: { gt: ultimoOk.iniciadoEm },
+      revisao: { fonteId: { in: lidas.map((m) => m.fonteId!) } },
+    },
+  })
+  return prontas > 0
 }
 
 export interface FotoLida {
@@ -177,6 +216,7 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
       aguardandoTranscricao = true
     }
   }
+  const transcricaoChegou = await transcricaoChegouDepois(tx, ideiaId, ultimoOk)
   const desde = ultimaDoDono?.criadaEm ?? new Date(0)
   const desdeODono = encerrados.filter((t) => t.iniciadoEm > desde)
   let falhasSeguidas = 0
@@ -193,6 +233,7 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
       turnoEmCurso: turnos.some((t) => t.encerradoEm === null),
       donoNaoLido: naoLidas.length > 0,
       aguardandoTranscricao,
+      transcricaoChegou,
       perguntaAberta: ultimaDaConversa?.autor === 'parceiro' && ultimaDaConversa.pergunta !== null,
       ultimaRespostaPediuContinuar:
         (ultimoOk?.resultado as { continuar?: unknown } | null)?.continuar === true,
@@ -390,7 +431,7 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
     SELECT i."id"
     FROM "Ideia" i
     LEFT JOIN LATERAL (
-      SELECT t."ateSeq", t."resultado"
+      SELECT t."ateSeq", t."resultado", t."iniciadoEm"
       FROM "TurnoDePlanejamento" t
       WHERE t."ideiaId" = i."id" AND t."finalidade" = 'conversar'
         AND t."falhou" = false AND t."encerradoEm" IS NOT NULL
@@ -404,6 +445,15 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           WHERE m."ideiaId" = i."id" AND m."autor" = 'dono' AND m."seq" > COALESCE(ok."ateSeq", 0)
         )
         OR ok."resultado"->>'continuar' = 'true'
+        -- áudio longo lido sem texto cuja transcrição ficou pronta depois do último turno
+        OR EXISTS (
+          SELECT 1 FROM "MensagemDaIdeia" m
+          JOIN "RevisaoDaFonte" r ON r."fonteId" = m."fonteId"
+          JOIN "TarefaDeConhecimento" tk ON tk."revisaoId" = r."id"
+          WHERE m."ideiaId" = i."id" AND m."autor" = 'dono' AND m."texto" = ''
+            AND m."seq" <= ok."ateSeq" AND tk."tipo" = 'transcrever' AND tk."estado" = 'feita'
+            AND tk."concluidaEm" > ok."iniciadoEm"
+        )
       )
     ORDER BY i."atualizadaEm" ASC, i."id" ASC
   `

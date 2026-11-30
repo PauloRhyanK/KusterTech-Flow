@@ -83,7 +83,7 @@ describe('modelo de dados do Estúdio (E1)', () => {
     expect(await db.turnoDePlanejamento.count()).toBe(0)
   })
 
-  test('FonteDeConhecimento aceita ideiaId e duracaoSeg; apagar a ideia solta a fonte', async () => {
+  test('FonteDeConhecimento aceita ideiaId e duracaoSeg; apagar a ideia apaga a fonte (não vira da empresa)', async () => {
     const ideia = await novaIdeia()
     const fonte = await db.fonteDeConhecimento.create({
       data: {
@@ -97,8 +97,6 @@ describe('modelo de dados do Estúdio (E1)', () => {
     })
     expect(fonte).toMatchObject({ ideiaId: ideia.id, duracaoSeg: 42 })
     await db.ideia.delete({ where: { id: ideia.id } })
-    expect(
-      (await db.fonteDeConhecimento.findUniqueOrThrow({ where: { id: fonte.id } })).ideiaId,
-    ).toBe(null)
+    expect(await db.fonteDeConhecimento.findUnique({ where: { id: fonte.id } })).toBeNull()
   })
 })

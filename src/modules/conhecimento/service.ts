@@ -123,6 +123,7 @@ export async function trechosParaDemanda(
     WHERE fr.busca @@ ${q}
       AND fo.estado <> 'removida'
       AND fo.classificacao <> 'restrita'
+      AND fo."ideiaId" IS NULL
       AND (fo."clienteId" IS NULL OR fo."clienteId" IN (${Prisma.join(clientes)}))
       AND (fo."projetoId" IS NULL OR fo."projetoId" = ${escopo.projetoId})
     ORDER BY ts_rank(fr.busca, ${q}) DESC

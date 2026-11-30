@@ -64,7 +64,8 @@ export async function obterVisaoDoProjeto(
       select: { ...CAMPOS, clienteId: true, projetoId: true },
     }),
     db.fonteDeConhecimento.findMany({
-      where: { projetoId, estado: { not: 'removida' } },
+      // fonte de ideia do Estúdio só aparece na própria ideia
+      where: { projetoId, ideiaId: null, estado: { not: 'removida' } },
       orderBy: { criadaEm: 'desc' },
       take: 8,
       select: {
@@ -145,7 +146,7 @@ export async function listarFontes(s: Sujeito, projetoId?: string): Promise<Font
   exigirPermissao(s, 'conhecimento.ler')
   const escopo = await escopoDoLeitor(s)
   const fontes = await db.fonteDeConhecimento.findMany({
-    where: projetoId ? { projetoId } : {},
+    where: projetoId ? { projetoId, ideiaId: null } : { ideiaId: null },
     orderBy: { criadaEm: 'desc' },
     take: 200,
     select: {
