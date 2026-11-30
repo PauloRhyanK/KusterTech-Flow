@@ -31,6 +31,9 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 ## Regras do plano
 
 - Português simples, frases curtas. O dono lê `objetivo`, `entregas`, `foraDoEscopo`, `riscos` e `criterios`.
+- Tamanhos máximos (a conferência automática recusa o plano acima deles): cada item de `entregas`,
+  `foraDoEscopo`, `riscos`, `criterios` e `suposicoes` até 500 caracteres; `objetivo` até 500; `resumo` e
+  `conferir` até 300; `verificacao` até 1000. Se um item passar disso, divida em dois itens.
 - `criterios` são verificáveis (alguém consegue conferir sim ou não).
 - `decisoes` repete as perguntas já respondidas e a resposta do dono.
 - `reutilizacao`: para cada item do catálogo que o plano reaproveita, adapta ou decide não usar, registre

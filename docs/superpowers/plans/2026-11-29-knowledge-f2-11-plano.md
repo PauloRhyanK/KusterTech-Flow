@@ -102,7 +102,7 @@ nova (D74). Ordem: depois do aceite do M4/M5; alterna com o M6 sem dependência 
 2. Autorizar (ou não) que o texto de reuniões de clientes seja lido pelo Claude da assinatura para extrair
    regras e decisões. Pode ser por cliente.
 3. Grafo dedicado (Graphiti/Neo4j) fica adiado até haver números e máquina — de acordo?
-4. Retenção padrão dos áudios originais (sugestão: 12 meses; a transcrição e as decisões ficam).
+4. Retenção dos áudios originais: 90 dias, ou antes se faltar espaço (decidido em 30/11); a transcrição e as decisões ficam.
 5. Para a avaliação (K3): uma lista de 20–30 perguntas reais que você faria à base.
 
 ## Aprovação
