@@ -203,11 +203,14 @@ export async function configurarIdeia(
   await db.$transaction(async (tx) => {
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
-      select: { estado: true, clienteId: true, projetoId: true, ferramentas: true },
+      select: { estado: true, origem: true, clienteId: true, projetoId: true, ferramentas: true },
     })
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
     if (ideia.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
     if (ideia.estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+    if (ideia.origem === 'evolucao' && ideia.projetoId === null && projetoId === null) {
+      throw new ErroDeDominio('Escolha o projeto que vai evoluir.')
+    }
     if (projetoId !== null && ideia.projetoId !== null && ideia.projetoId !== projetoId) {
       throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
     }

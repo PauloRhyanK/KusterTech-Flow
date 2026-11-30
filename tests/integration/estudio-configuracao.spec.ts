@@ -208,6 +208,20 @@ describe('configurarIdeia', () => {
     expect(ideia.escopo).toMatchObject({ projetos: [vitrine] })
   })
 
+  test('evolução sem projeto é recusada', async () => {
+    const id = await nova({ origem: 'evolucao' })
+    await expect(configurarIdeia(admin, id, configuracao())).rejects.toThrow(
+      new ErroDeDominio('Escolha o projeto que vai evoluir.'),
+    )
+    expect((await db.ideia.findUniqueOrThrow({ where: { id } })).estado).toBe('rascunho')
+    // com o projeto já na ideia, não precisa mandar de novo
+    const comProjeto = await nova({ origem: 'evolucao', projetoId: agenda })
+    await configurarIdeia(admin, comProjeto, configuracao())
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: comProjeto } })).estado).toBe(
+      'explorando',
+    )
+  })
+
   test('ferramenta fora da configuração ou modo inválido é recusado', async () => {
     const id = await nova()
     await expect(
