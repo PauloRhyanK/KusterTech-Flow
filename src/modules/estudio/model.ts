@@ -1,0 +1,279 @@
+/**
+ * Regras puras do Estúdio de Planejamento: a ideia, o escopo do que o parceiro pode ler, a vez do turno de
+ * conversa, quando a ideia pode virar demanda e como ela aparece na Central. O service lê, decide aqui e grava.
+ */
+import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
+import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
+import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
+
+export const ORIGENS = ['ideia', 'projeto_novo', 'evolucao', 'reuniao', 'documento'] as const
+export const ESTADOS_DA_IDEIA = ['rascunho', 'explorando', 'consolidada', 'arquivada'] as const
+export const AUTONOMIAS = ['colaborativo', 'assistido', 'autonomo'] as const
+export const APROVACOES_VISUAIS = ['cada_tela', 'conjunto'] as const
+export const NIVEIS_DE_EXECUCAO = ['aprovar_desenho', 'vai_sozinho'] as const
+export const PARCEIROS_DO_P0 = ['claude:opus', 'claude:sonnet'] as const
+
+export type Origem = (typeof ORIGENS)[number]
+export type EstadoDaIdeia = (typeof ESTADOS_DA_IDEIA)[number]
+export type Autonomia = (typeof AUTONOMIAS)[number]
+export type AprovacaoVisual = (typeof APROVACOES_VISUAIS)[number]
+export type NivelDeExecucao = (typeof NIVEIS_DE_EXECUCAO)[number]
+export type ParceiroDoP0 = (typeof PARCEIROS_DO_P0)[number]
+export type NomeDaFerramenta = 'conhecimento' | 'demandas_parecidas' | 'ler_projeto'
+export type ModoDaFerramenta = 'auto' | 'manual' | 'nao'
+
+export interface EscopoDaIdeia {
+  conversa: true
+  clientes: string[]
+  projetos: string[]
+  /** Itens "da empresa" (sem cliente nem projeto). */
+  padroes: boolean
+}
+
+/** Turnos seguidos que o parceiro pode dar sem o dono falar, por autonomia. */
+export const MAX_SEGUIDOS_SEM_O_DONO: Record<Autonomia, number> = {
+  colaborativo: 0,
+  assistido: 2,
+  autonomo: 6,
+}
+/** Áudio até este tamanho é transcrito na hora, fora da janela noturna. */
+export const DURACAO_DO_AUDIO_CURTO_S = 180
+
+export const ROTULO_DA_ORIGEM: Record<Origem, string> = {
+  ideia: 'Ideia',
+  projeto_novo: 'Projeto novo',
+  evolucao: 'Evolução',
+  reuniao: 'Reunião',
+  documento: 'Documento',
+}
+
+export const ehOrigem = (v: string): v is Origem => (ORIGENS as readonly string[]).includes(v)
+
+export function escopoPadrao(i: {
+  clienteId: string | null
+  projetoId: string | null
+}): EscopoDaIdeia {
+  return {
+    conversa: true,
+    clientes: i.clienteId ? [i.clienteId] : [],
+    projetos: i.projetoId ? [i.projetoId] : [],
+    padroes: false,
+  }
+}
+
+// ---------------------------------------------------------------- parceiro
+
+/** Seam do P3: trocar o corpo por `lerModeloEscolhido(valor, contasLigadas)` quando o P3 entrar. */
+export function lerParceiro(
+  valor: string,
+): { executor: 'claude'; conta: 'fabrica'; modelo: 'opus' | 'sonnet' } | null {
+  if (valor === 'claude:opus') return { executor: 'claude', conta: 'fabrica', modelo: 'opus' }
+  if (valor === 'claude:sonnet') return { executor: 'claude', conta: 'fabrica', modelo: 'sonnet' }
+  return null
+}
+
+/** "Claude · Opus" para a tela; valor desconhecido aparece como veio. */
+export function rotuloDoParceiro(valor: string): string {
+  const p = lerParceiro(valor)
+  if (p === null) return valor
+  return `Claude · ${p.modelo === 'opus' ? 'Opus' : 'Sonnet'}`
+}
+
+// ---------------------------------------------------------------- escopo
+
+export type PedidoDeLeitura =
+  | {
+      tipo: 'conhecimento'
+      ideiaId: string | null
+      clienteId: string | null
+      projetoId: string | null
+      clientesDoProjeto: readonly string[]
+    }
+  | { tipo: 'demanda'; projetoId: string }
+  | { tipo: 'projeto'; projetoId: string }
+
+/**
+ * O parceiro só lê o que o dono marcou. Fonte de ideia só serve à própria ideia; item da empresa exige
+ * "padrões"; item de projeto vale com o projeto marcado ou com todos os clientes dele marcados; demanda e
+ * projeto exigem o projeto marcado (o cliente marcado não basta).
+ */
+export function escopoPermitido(
+  ideia: { id: string; escopo: EscopoDaIdeia },
+  pedido: PedidoDeLeitura,
+): boolean {
+  const { escopo } = ideia
+  if (pedido.tipo !== 'conhecimento') return escopo.projetos.includes(pedido.projetoId)
+  if (pedido.ideiaId !== null) return pedido.ideiaId === ideia.id
+  if (pedido.projetoId !== null) {
+    if (escopo.projetos.includes(pedido.projetoId)) return true
+    const clientes = new Set(pedido.clientesDoProjeto)
+    if (pedido.clienteId !== null) clientes.add(pedido.clienteId)
+    return (
+      pedido.clientesDoProjeto.length > 0 && [...clientes].every((c) => escopo.clientes.includes(c))
+    )
+  }
+  if (pedido.clienteId !== null) return escopo.clientes.includes(pedido.clienteId)
+  return escopo.padroes
+}
+
+/**
+ * Quem vê a ideia: a regra de leitura do conhecimento pelo cliente e projeto da ideia, mas ideia sem
+ * cliente nem projeto só para o leitor global (pode falar de qualquer cliente).
+ */
+export function podeVerIdeia(
+  ideia: { clienteId: string | null; projetoId: string | null },
+  e: EscopoDoLeitor,
+): boolean {
+  if (e.global) return true
+  if (ideia.clienteId === null && ideia.projetoId === null) return false
+  return podeLer(ideia, e)
+}
+
+// ---------------------------------------------------------------- vez do turno
+
+export interface FotoDaIdeia {
+  estado: EstadoDaIdeia
+  autonomia: Autonomia
+  turnoEmCurso: boolean
+  donoNaoLido: boolean
+  /** Mensagem do dono não lida com áudio cuja transcrição ainda está aberta ou em curso. */
+  aguardandoTranscricao: boolean
+  perguntaAberta: boolean
+  ultimaRespostaPediuContinuar: boolean
+  turnosSemODono: number
+  ultimoTurno: { falhou: boolean; em: Date; tentarDepoisDe: Date | null } | null
+  falhasSeguidas: number
+  ultimoAvisoEm: Date | null
+}
+
+export type VezDoEstudio =
+  { tipo: 'conversar'; motivo: 'mensagem' | 'continuar' } | { tipo: 'avisar_dono'; texto: string }
+
+export const AVISO_DE_FALHAS =
+  'Não consegui continuar: o parceiro falhou três vezes seguidas. Escreva aqui para eu tentar de novo.'
+
+export function vezDoTurnoDoEstudio(f: FotoDaIdeia, agora: Date): VezDoEstudio | null {
+  if (f.estado !== 'explorando' || f.turnoEmCurso) return null
+  const t = f.ultimoTurno
+  if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
+    // avisa uma vez: já houve aviso depois do último turno
+    const marco = t?.em.getTime() ?? 0
+    return f.ultimoAvisoEm !== null && f.ultimoAvisoEm.getTime() >= marco
+      ? null
+      : { tipo: 'avisar_dono', texto: AVISO_DE_FALHAS }
+  }
+  if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
+  if (f.donoNaoLido) {
+    return f.aguardandoTranscricao ? null : { tipo: 'conversar', motivo: 'mensagem' }
+  }
+  // pergunta sem resposta: a vez é do dono, em qualquer autonomia
+  if (f.perguntaAberta) return null
+  if (f.ultimaRespostaPediuContinuar && f.turnosSemODono < MAX_SEGUIDOS_SEM_O_DONO[f.autonomia]) {
+    return { tipo: 'conversar', motivo: 'continuar' }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------- consolidar
+
+export function podeConsolidar(f: {
+  estado: EstadoDaIdeia
+  turnoEmCurso: boolean
+  mensagensDoDono: number
+  pendenciasQueBloqueiam: number
+  projeto: { motorPadrao: string } | null
+}): { ok: true } | { ok: false; motivo: string } {
+  const nao = (motivo: string) => ({ ok: false as const, motivo })
+  if (f.estado === 'consolidada') return nao('Esta ideia já virou demanda.')
+  if (f.estado === 'arquivada') return nao('Esta ideia está arquivada.')
+  if (f.turnoEmCurso) return nao('Espere o parceiro terminar a resposta.')
+  if (f.mensagensDoDono === 0) return nao('Converse um pouco antes de consolidar.')
+  if (f.pendenciasQueBloqueiam > 0) {
+    return nao('Responda o que está esperando você antes de consolidar.')
+  }
+  if (f.projeto === null) return nao('Escolha o projeto onde a demanda vai nascer.')
+  if (f.projeto.motorPadrao !== 'v2') {
+    return nao('Este projeto ainda usa o motor antigo; mude o motor do projeto para consolidar.')
+  }
+  return { ok: true }
+}
+
+// ---------------------------------------------------------------- Central
+
+const DIA_MS = 24 * 60 * 60_000
+/** Sem atividade por este tempo, a ideia aparece como "Parada". */
+export const PARADA_DEPOIS_DE_MS = 3 * DIA_MS
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+
+export function resumoDaIdeia(
+  i: {
+    estado: EstadoDaIdeia
+    turnoEmCurso: boolean
+    perguntaAberta: boolean
+    pendenciasAbertas: number
+    decisoesAprovadas: number
+    atualizadaEm: Date
+  },
+  agora: Date,
+): { selo: { texto: string; tom: TomDeEstado }; linha: string } {
+  const linha =
+    i.decisoesAprovadas === 0
+      ? 'Só conversa, nada decidido'
+      : plural(i.decisoesAprovadas, 'decisão aprovada', 'decisões aprovadas')
+  const selo = (texto: string, tom: TomDeEstado) => ({ selo: { texto, tom }, linha })
+  if (i.estado === 'consolidada') return selo('Virou demanda', 'sucesso')
+  if (i.estado === 'arquivada') return selo('Arquivada', 'neutro')
+  if (i.turnoEmCurso) return selo('Parceiro respondendo', 'execucao')
+  if (i.perguntaAberta) return selo('Espera você', 'atencao')
+  if (i.pendenciasAbertas > 0) {
+    return selo(plural(i.pendenciasAbertas, 'pendência', 'pendências'), 'atencao')
+  }
+  if (agora.getTime() - i.atualizadaEm.getTime() >= PARADA_DEPOIS_DE_MS) {
+    return selo('Parada', 'neutro')
+  }
+  if (i.estado === 'rascunho') return selo('Rascunho', 'neutro')
+  return selo('Em conversa', 'informacao')
+}
+
+// ---------------------------------------------------------------- conversa
+
+export function esperaDaConversa(
+  e: {
+    vezDoParceiro: boolean
+    turnoEmCurso: boolean
+    ocupando: { rotulo: string; desde: Date; previsaoMs: number | null } | null
+  },
+  agora: Date,
+): string | null {
+  if (e.turnoEmCurso) return 'O parceiro está pensando…'
+  if (!e.vezDoParceiro) return null
+  const o = e.ocupando
+  if (o === null) return 'Na fila, começa em instantes.'
+  if (o.previsaoMs !== null) {
+    const falta = o.desde.getTime() + o.previsaoMs - agora.getTime()
+    const min = Math.max(1, Math.ceil(falta / 60_000))
+    return `Na fila: a Fábrica termina ${o.rotulo} em ~${min} min.`
+  }
+  const ha = Math.max(1, Math.floor((agora.getTime() - o.desde.getTime()) / 60_000))
+  return `Na fila: a Fábrica está em ${o.rotulo} há ${ha} min.`
+}
+
+// ---------------------------------------------------------------- demanda
+
+export const MAX_DESCRICAO = 4000
+
+/** Descrição da demanda consolidada: o que foi decidido, o que ficou aberto e os materiais. */
+export function descricaoDaIdeia(p: {
+  decisoes: string[]
+  pendencias: string[]
+  materiais: string[]
+}): string {
+  const lista = (itens: string[]) =>
+    itens.length === 0 ? '- nenhuma' : itens.map((t) => `- ${t}`).join('\n')
+  const partes = [`Decisões aprovadas no Estúdio:\n${lista(p.decisoes)}`]
+  if (p.pendencias.length > 0) partes.push(`Ficou em aberto:\n${lista(p.pendencias)}`)
+  if (p.materiais.length > 0) partes.push(`Materiais:\n${lista(p.materiais)}`)
+  const texto = partes.join('\n\n')
+  return texto.length <= MAX_DESCRICAO ? texto : `${texto.slice(0, MAX_DESCRICAO - 1)}…`
+}

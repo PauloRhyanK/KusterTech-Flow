@@ -5,7 +5,7 @@
 import { z } from 'zod'
 
 const CONTROLE = /[\u0000-\u0008\u000B-\u001F\u007F]/
-const texto = (min: number, max: number) =>
+export const texto = (min: number, max: number) =>
   z
     .string()
     .trim()
@@ -17,7 +17,7 @@ const texto = (min: number, max: number) =>
  * Texto longo do agente é cortado, não recusado: recusar joga fora uma resposta boa e gasta outro turno.
  * O limite só evita que o texto cresça sem fim.
  */
-const cortado = (max: number) =>
+export const cortado = (max: number) =>
   z
     .string()
     .trim()
