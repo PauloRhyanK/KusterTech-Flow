@@ -1768,7 +1768,7 @@ model FonteDeConhecimento {
   motivoRemocao   String?
   cliente         Cliente?                @relation(fields: [clienteId], references: [id], onDelete: Cascade)
   projeto         Projeto?                @relation(fields: [projetoId], references: [id], onDelete: Cascade)
-  ideia           Ideia?                  @relation(fields: [ideiaId], references: [id], onDelete: SetNull)
+  ideia           Ideia?                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
   revisoes        RevisaoDaFonte[]
   relacoes        RelacaoDeConhecimento[]
 
