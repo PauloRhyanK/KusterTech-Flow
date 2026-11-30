@@ -333,17 +333,24 @@ async function enviarVersao(
   })
 }
 
-/** Aprovar ou desfazer no Doop muda a versão do frame: a versão conhecida acompanha, sem virar edição. */
+/**
+ * Aprovar ou desfazer no Doop muda a versão do frame. A versão nova só é adotada se o HTML lido depois for o
+ * que o Flow sabe que está lá; se o dono editou no meio (entre o get_canvas e o set_frame_approval), nada é
+ * adotado e o ciclo seguinte traz a edição dele como versão própria.
+ */
 async function espelharAprovacao(
   cliente: ClienteDoop,
   acao: Extract<AcaoDaSincronia, { tipo: 'espelhar_aprovacao' }>,
 ): Promise<void> {
   const antes = await db.telaDoCanvas.findUniqueOrThrow({
     where: { id: acao.telaId },
-    select: { versaoExterna: true },
+    select: { versaoExterna: true, htmlNoDoop: true },
   })
   const r = await cliente.definirAprovacao(acao.frameId, acao.estado)
   if (!r) return // o Doop recusou agora (desenho ainda gravando): tenta no próximo ciclo
+  const lido = await cliente.lerHtml(acao.frameId)
+  if (!lido || antes.htmlNoDoop === null) return
+  if (htmlComparavel(lido.html) !== htmlComparavel(antes.htmlNoDoop)) return
   await db.$transaction(async (tx) => {
     await travarTela(tx, acao.telaId)
     const tela = await tx.telaDoCanvas.findUniqueOrThrow({ where: { id: acao.telaId } })
@@ -351,12 +358,12 @@ async function espelharAprovacao(
     if (antes.versaoExterna !== null) {
       await tx.versaoDaTela.updateMany({
         where: { telaId: acao.telaId, versaoExterna: antes.versaoExterna },
-        data: { versaoExterna: r.versao },
+        data: { versaoExterna: lido.versao },
       })
     }
     await tx.telaDoCanvas.update({
       where: { id: acao.telaId },
-      data: { versaoExterna: r.versao, aprovacaoExterna: acao.estado },
+      data: { versaoExterna: lido.versao, htmlNoDoop: lido.html, aprovacaoExterna: acao.estado },
     })
   })
 }

@@ -33,6 +33,8 @@ export class ClienteDoopFalso implements ClienteDoop {
   readonly conflitoNaProxima = new Set<string>()
   /** O dono edita o frame no Doop logo antes da próxima gravação do Flow chegar (corrida que gera o 409). */
   readonly edicaoAntesDaGravacao = new Map<string, string>()
+  /** O dono edita o frame no Doop logo antes de a próxima mudança de aprovação do Flow chegar. */
+  readonly edicaoAntesDaAprovacao = new Map<string, string>()
   /** Frames cuja próxima aprovação o Doop recusa ("the design is still streaming"). */
   readonly aprovacaoRecusada = new Set<string>()
   /**
@@ -117,6 +119,11 @@ export class ClienteDoopFalso implements ClienteDoop {
     this.conferir('definirAprovacao', { id: frameId, estado })
     const f = this.frames.get(frameId)
     if (!f || this.aprovacaoRecusada.delete(frameId)) return null
+    const doDono = this.edicaoAntesDaAprovacao.get(frameId)
+    if (doDono !== undefined) {
+      this.edicaoAntesDaAprovacao.delete(frameId)
+      this.escrever(f, doDono)
+    }
     f.aprovacao = estado
     f.versao = this.proximaVersao()
     return { versao: String(f.versao) }

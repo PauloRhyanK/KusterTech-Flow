@@ -189,6 +189,27 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     ).toBe('ready_for_dev')
   })
 
+  test('edição do dono entre o get_canvas e o set_frame_approval não é adotada como versão do Flow', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    await db.versaoDaTela.updateMany({ where: { telaId: tela.id }, data: { estado: 'aprovada' } })
+    doop.edicaoAntesDaAprovacao.set(frameId, '<main>do dono, na corrida</main>')
+    await sincronizarCanvases(doop, seg(60))
+    const v1 = (await versoes(tela.id))[0]!
+    expect(v1.versaoExterna).not.toBe(String(doop.frames.get(frameId)!.versao))
+    for (const s of [80, 100, 120]) await sincronizarCanvases(doop, seg(s))
+    const [a, b] = await versoes(tela.id)
+    expect(a).toMatchObject({ estado: 'aprovada', html: '<main>v1</main>' })
+    expect(b).toMatchObject({
+      autor: 'dono_no_doop',
+      estado: 'proposta',
+      html: '<main>do dono, na corrida</main>',
+    })
+    expect(doop.frames.get(frameId)).toMatchObject({
+      html: '<main>do dono, na corrida</main>',
+      aprovacao: 'draft',
+    })
+  })
+
   test('ready_for_dev clicado no Doop é desfeito e não vira aprovação nem versão', async () => {
     const { tela, frameId } = await telaSincronizada()
     doop.aprovarNoDoop(frameId)
