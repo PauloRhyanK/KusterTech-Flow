@@ -109,6 +109,84 @@ class PassoTest(unittest.TestCase):
         self.assertEqual(b.passo(), "erro")
 
 
+class AgenteFalso:
+    isolado = True
+
+    def __init__(self):
+        self.chamadas = []
+
+    def receber(self, execucao_id, pacote):
+        self.chamadas.append(("receber", execucao_id))
+
+    def comando(self, execucao_id, comando):
+        self.chamadas.append(("comando", execucao_id))
+        return ["sudo", "rodar", execucao_id, *comando], "/"
+
+    def limpar(self, execucao_id):
+        self.chamadas.append(("limpar", execucao_id))
+
+    def matar(self):
+        self.chamadas.append(("matar", None))
+
+
+class AgenteIsoladoTest(unittest.TestCase):
+    def test_a_busca_roda_pelo_agente_isolado_com_a_trava_e_limpa_a_pasta(self):
+        import threading
+
+        agente, trava, vistos = AgenteFalso(), threading.Lock(), []
+
+        def executar(argv, **kw):
+            vistos.append((argv[:3], kw.get("cwd"), trava.locked()))
+            saida = {"structured_output": {"candidatas": [], "resumo": "Nada."}, "total_cost_usd": 0.0, "usage": {}}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(saida), "")
+
+        f = FlowFalso([busca()])
+        b = buscador.Buscador(f, "haiku", 0.5, agente=agente, trava=trava, executar=executar)
+        self.assertEqual(b.passo(), "respondeu")
+        self.assertEqual(vistos, [(["sudo", "rodar", "b1"], "/", True)])
+        self.assertEqual([c[0] for c in agente.chamadas], ["receber", "comando", "limpar"])
+        self.assertFalse(trava.locked())
+
+
+class TravaEPrazoTest(unittest.TestCase):
+    def test_com_o_agente_ocupado_a_busca_nem_pega_o_pedido(self):
+        import threading
+
+        trava = threading.Lock()
+        f = FlowFalso([busca()])
+        b = buscador.Buscador(f, "haiku", 0.5, agente=AgenteFalso(), trava=trava, chamar=chamadas())
+        trava.acquire()
+        try:
+            self.assertEqual(b.passo(), "agente_ocupado")
+        finally:
+            trava.release()
+        self.assertEqual(len(f.buscas), 1)  # continua pendente no Flow
+
+    def test_estourou_o_prazo_chama_o_limpador_e_vira_falha(self):
+        mortos = []
+
+        class Processo:
+            def __init__(self, *a, **kw):
+                self.returncode = None
+
+            def communicate(self, input=None, timeout=None):
+                if not mortos:
+                    raise subprocess.TimeoutExpired("claude", timeout)
+                return ("", "")
+
+            def kill(self):
+                raise PermissionError("outro usuário")
+
+        with self.assertRaises(buscador.FalhaDaChamada) as c:
+            buscador.rodar_claude(
+                "p", {}, modelo="haiku", max_custo_usd=0.5, binario="claude", timeout_s=1,
+                executar=lambda argv, **kw: buscador._rodar_com_prazo(argv, popen=Processo, **kw),
+                ao_estourar=lambda: mortos.append(1),
+            )
+        self.assertEqual(mortos, [1])
+        self.assertIn("passou de 1 s", str(c.exception))
+
+
 class LinhaDaBuscaTest(unittest.TestCase):
     def test_roda_seguido_enquanto_responde_e_espera_quando_nao_ha_busca(self):
         import threading

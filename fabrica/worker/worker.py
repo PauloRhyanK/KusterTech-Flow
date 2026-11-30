@@ -105,6 +105,8 @@ class Worker:
         self._tokens: int | None = None
         self._cancelar_atual: threading.Event | None = None
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
+        # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
+        self.trava_do_agente = threading.RLock()
 
     # ------------------------------------------------------------ ciclo
 
@@ -139,7 +141,8 @@ class Worker:
         batimento.start()
         self._tokens = None
         try:
-            resultado = self.executar(tarefa, cancelar)
+            with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
+                resultado = self.executar(tarefa, cancelar)
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira falha técnica, sem detalhe sensível
             resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {erro}")}
         finally:
@@ -263,7 +266,8 @@ class Worker:
             cancelar = threading.Event()
             self._cancelar_atual = cancelar
             try:
-                resultado = self.consertar(c, cancelar)
+                with self.trava_do_agente:
+                    resultado = self.consertar(c, cancelar)
             finally:
                 self._cancelar_atual = None
             if resultado is None:  # encerrado no meio: o prazo do Flow decide, sem resultado inventado
@@ -345,13 +349,16 @@ class Worker:
     def _rodar_agente(self, comando, copia, cancelar):
         agente = self.workspace.agente
         extra = {}
-        if agente.isolado:
-            agente.matar()  # nada de execução anterior fica rodando junto
-            extra["ao_encerrar"] = agente.matar  # o killpg não alcança processos de outro usuário
-        cmd, cwd = agente.comando(copia.execucao_id, comando)
-        saida = self.rodar(
-            cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar, **extra
-        )
+        # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
+        with self.trava_do_agente:
+            if agente.isolado:
+                agente.matar()  # nada de execução anterior fica rodando junto
+                extra["ao_encerrar"] = agente.matar  # o killpg não alcança processos de outro usuário
+            cmd, cwd = agente.comando(copia.execucao_id, comando)
+            saida = self.rodar(
+                cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), self.config.prazo_s, cancelar,
+                **extra,
+            )
         # tokens da execução, para o painel de Desempenho (M5d)
         uso = getattr(saida, "uso", None) or {}
         tokens = sum(
@@ -399,7 +406,10 @@ def main() -> int:
             w._cancelar_atual.set()  # cancela a execução atual; o resultado `cancelada` vai à caixa
 
     w.workspace.limpar_tudo()
-    busca = buscador_.Buscador(w.flow, config.modelo("buscador"), config.busca_max_usd, binario=config.claude)
+    busca = buscador_.Buscador(
+        w.flow, config.modelo("buscador"), config.busca_max_usd, binario=config.claude,
+        agente=w.workspace.agente, trava=w.trava_do_agente,
+    )
     threading.Thread(target=linha_da_busca, args=(busca, w.parar), daemon=True).start()
     signal.signal(signal.SIGTERM, encerrar)
     signal.signal(signal.SIGINT, encerrar)
