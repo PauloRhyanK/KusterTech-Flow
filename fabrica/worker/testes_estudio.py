@@ -459,6 +459,14 @@ class DesenhosDaConversaTest(unittest.TestCase):
         }, resposta)
         self.assertEqual(r["arquivos"], {"saida/telas/a.html": "<main>a</main>"})
 
+    def test_atalho_para_fora_nao_derruba_a_resposta(self):
+        r, _ = self._rodar_ciclo(self._tarefa(), {
+            "saida/telas/escolher-horario.html": ("link", "../../../../../../etc/hosts"),
+        }, RESPOSTA_COM_DESENHOS)
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["mensagem"], "Desenhei as telas.")
+        self.assertEqual(r["arquivos"], {})
+
     def test_nono_arquivo_e_ignorado(self):
         telas = [{"nome": f"T{i}", "trilha": "", "arquivo": f"saida/telas/t-{i}.html", "resumo": "t"}
                  for i in range(9)]

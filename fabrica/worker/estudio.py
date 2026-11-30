@@ -22,10 +22,12 @@ import json
 import pathlib
 import re
 import shutil
+import tarfile
 import threading
 import uuid
 
 import adaptador_claude as ad
+import fabrica_agente
 import flow as flow_
 import gates_do_pr
 import planejamento
@@ -336,7 +338,12 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             saida = {**saida, "pedidosDeFerramenta": _pedidos(saida)[:MAX_PEDIDOS_POR_RODADA]}
         if not desenhos:
             return {"tipo": "turno", "modelo": modelo, "saida": saida}
-        ws.trazer_do_agente(copia)
-        return {"tipo": "turno", "modelo": modelo, "saida": saida, "arquivos": ler_saida(copia.limpa, saida)}
+        try:
+            ws.trazer_do_agente(copia)
+            arquivos = ler_saida(copia.limpa, saida)
+        except (fabrica_agente.Recusado, workspace_.ErroDoAgente, tarfile.TarError, OSError):
+            # pasta recusada (atalho para fora, tamanho): a resposta vale, os desenhos não
+            arquivos = {}
+        return {"tipo": "turno", "modelo": modelo, "saida": saida, "arquivos": arquivos}
     finally:
         ws.limpar(copia)
