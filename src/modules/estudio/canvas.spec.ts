@@ -4,9 +4,12 @@ import {
   lerLinkDoElemento,
   mapaDoCanvas,
   normalizarNavegacao,
+  planoDaSincronia,
   rotuloDaVersao,
   situacaoDaTela,
+  type TelaParaSincronia,
 } from './canvas'
+import type { FrameNoDoop } from './doop'
 
 describe('situacaoDaTela', () => {
   test('sem versões → neutra "Rascunho"', () => {
@@ -165,5 +168,199 @@ describe('lerLinkDoElemento', () => {
 
   test('javascript: → null', () => {
     expect(lerLinkDoElemento('javascript:alert(1)//c/C?frame=F&element=E', origem)).toBeNull()
+  })
+})
+
+describe('planoDaSincronia', () => {
+  const frame = (o: Partial<FrameNoDoop> = {}): FrameNoDoop => ({
+    id: 'f1',
+    nome: 'Escolher horário',
+    pagina: 'Paciente',
+    largura: 1440,
+    altura: 900,
+    versao: '10',
+    aprovacao: 'draft',
+    ...o,
+  })
+  const tela = (o: Partial<TelaParaSincronia> = {}): TelaParaSincronia => ({
+    id: 't1',
+    nome: 'Escolher horário',
+    trilha: 'Paciente',
+    largura: 1440,
+    altura: 900,
+    externoId: 'f1',
+    versaoExterna: '10',
+    removidaNoDoop: false,
+    atual: { id: 'v1', numero: 1, versaoExterna: '10' },
+    aprovada: null,
+    ...o,
+  })
+  const canvas = { externoId: 'c1' }
+
+  test('canvas sem externoId → só criar_canvas', () => {
+    expect(
+      planoDaSincronia({
+        canvas: { externoId: null },
+        telas: [tela({ externoId: null })],
+        doop: null,
+      }),
+    ).toEqual([{ tipo: 'criar_canvas' }])
+  })
+
+  test('ciclo sem mudança devolve []', () => {
+    expect(planoDaSincronia({ canvas, telas: [tela()], doop: { frames: [frame()] } })).toEqual([])
+  })
+
+  test('tela sem externoId → criar_frame (o envio vem no ciclo seguinte)', () => {
+    const t = tela({
+      externoId: null,
+      versaoExterna: null,
+      atual: { id: 'v1', numero: 1, versaoExterna: null },
+    })
+    expect(planoDaSincronia({ canvas, telas: [t], doop: { frames: [] } })).toEqual([
+      { tipo: 'criar_frame', telaId: 't1' },
+    ])
+  })
+
+  test('frame do Doop sem tela no Flow → trazer_tela_nova', () => {
+    const novo = frame({ id: 'f9', nome: 'Tela nova' })
+    expect(
+      planoDaSincronia({ canvas, telas: [tela()], doop: { frames: [frame(), novo] } }),
+    ).toEqual([{ tipo: 'trazer_tela_nova', frame: novo }])
+  })
+
+  test('frame com versão diferente da conhecida → trazer_edicao', () => {
+    expect(
+      planoDaSincronia({ canvas, telas: [tela()], doop: { frames: [frame({ versao: '11' })] } }),
+    ).toEqual([{ tipo: 'trazer_edicao', telaId: 't1', frameId: 'f1' }])
+  })
+
+  test('frame sem versão no get_canvas → trazer_edicao (a sincronia compara depois de ler o HTML)', () => {
+    expect(
+      planoDaSincronia({ canvas, telas: [tela()], doop: { frames: [frame({ versao: null })] } }),
+    ).toEqual([{ tipo: 'trazer_edicao', telaId: 't1', frameId: 'f1' }])
+  })
+
+  test('versão atual sem versaoExterna → enviar_versao com If-Match da tela', () => {
+    const t = tela({ atual: { id: 'v2', numero: 2, versaoExterna: null } })
+    expect(planoDaSincronia({ canvas, telas: [t], doop: { frames: [frame()] } })).toEqual([
+      { tipo: 'enviar_versao', telaId: 't1', versaoId: 'v2', seVersao: '10' },
+    ])
+  })
+
+  test('com trazer_edicao na mesma rodada, só o trazer_edicao (o envio vai no próximo ciclo)', () => {
+    const t = tela({ atual: { id: 'v2', numero: 2, versaoExterna: null } })
+    expect(
+      planoDaSincronia({ canvas, telas: [t], doop: { frames: [frame({ versao: '12' })] } }),
+    ).toEqual([{ tipo: 'trazer_edicao', telaId: 't1', frameId: 'f1' }])
+  })
+
+  test('"Manter a v2": a aprovada volta a ser a atual e é reenviada ao Doop', () => {
+    const t = tela({
+      versaoExterna: '12',
+      atual: { id: 'v2', numero: 2, versaoExterna: '10' },
+      aprovada: { id: 'v2', versaoExterna: '10' },
+    })
+    expect(
+      planoDaSincronia({ canvas, telas: [t], doop: { frames: [frame({ versao: '12' })] } }),
+    ).toEqual([{ tipo: 'enviar_versao', telaId: 't1', versaoId: 'v2', seVersao: '12' }])
+  })
+
+  test('aprovada e atual no Doop → espelhar ready_for_dev', () => {
+    const t = tela({ aprovada: { id: 'v1', versaoExterna: '10' } })
+    expect(planoDaSincronia({ canvas, telas: [t], doop: { frames: [frame()] } })).toEqual([
+      { tipo: 'espelhar_aprovacao', telaId: 't1', frameId: 'f1', estado: 'ready_for_dev' },
+    ])
+  })
+
+  test('needs_review conta como diferente de ready_for_dev', () => {
+    const t = tela({ aprovada: { id: 'v1', versaoExterna: '10' } })
+    expect(
+      planoDaSincronia({
+        canvas,
+        telas: [t],
+        doop: { frames: [frame({ aprovacao: 'needs_review' })] },
+      }),
+    ).toEqual([
+      { tipo: 'espelhar_aprovacao', telaId: 't1', frameId: 'f1', estado: 'ready_for_dev' },
+    ])
+  })
+
+  test('aprovada já espelhada não gera ação', () => {
+    const t = tela({ aprovada: { id: 'v1', versaoExterna: '10' } })
+    expect(
+      planoDaSincronia({
+        canvas,
+        telas: [t],
+        doop: { frames: [frame({ aprovacao: 'ready_for_dev' })] },
+      }),
+    ).toEqual([])
+  })
+
+  test('ready_for_dev posto à mão no Doop com a atual em proposta → espelhar draft', () => {
+    expect(
+      planoDaSincronia({
+        canvas,
+        telas: [tela()],
+        doop: { frames: [frame({ aprovacao: 'ready_for_dev' })] },
+      }),
+    ).toEqual([{ tipo: 'espelhar_aprovacao', telaId: 't1', frameId: 'f1', estado: 'draft' }])
+  })
+
+  test('edição no Doop de tela aprovada → trazer_edicao e nunca ready_for_dev', () => {
+    const t = tela({ aprovada: { id: 'v1', versaoExterna: '10' } })
+    const acoes = planoDaSincronia({
+      canvas,
+      telas: [t],
+      doop: { frames: [frame({ versao: '11', aprovacao: 'needs_review' })] },
+    })
+    expect(acoes).toEqual([{ tipo: 'trazer_edicao', telaId: 't1', frameId: 'f1' }])
+    const depois = tela({
+      versaoExterna: '11',
+      atual: { id: 'v2', numero: 2, versaoExterna: '11' },
+      aprovada: { id: 'v1', versaoExterna: '10' },
+    })
+    expect(
+      planoDaSincronia({
+        canvas,
+        telas: [depois],
+        doop: { frames: [frame({ versao: '11', aprovacao: 'needs_review' })] },
+      }),
+    ).toEqual([{ tipo: 'espelhar_aprovacao', telaId: 't1', frameId: 'f1', estado: 'draft' }])
+  })
+
+  test('tela com frame que sumiu do Doop → marcar_removida', () => {
+    expect(planoDaSincronia({ canvas, telas: [tela()], doop: { frames: [] } })).toEqual([
+      { tipo: 'marcar_removida', telaId: 't1' },
+    ])
+  })
+
+  test('tela removida não é recriada nem recebe outras ações', () => {
+    const t = tela({ removidaNoDoop: true, atual: { id: 'v2', numero: 2, versaoExterna: null } })
+    expect(planoDaSincronia({ canvas, telas: [t], doop: { frames: [] } })).toEqual([])
+  })
+
+  test('ordem das ações: criar_frame, trazer_*, enviar_versao, espelhar_aprovacao, marcar_removida', () => {
+    const telas = [
+      tela({ id: 'tRem', externoId: 'fRem' }),
+      tela({ id: 'tEsp', externoId: 'fEsp', aprovada: { id: 'v1', versaoExterna: '10' } }),
+      tela({ id: 'tEnv', externoId: 'fEnv', atual: { id: 'v5', numero: 5, versaoExterna: null } }),
+      tela({ id: 'tEd', externoId: 'fEd' }),
+      tela({ id: 'tNova', externoId: null, versaoExterna: null }),
+    ]
+    const frames = [
+      frame({ id: 'fEsp' }),
+      frame({ id: 'fEnv' }),
+      frame({ id: 'fEd', versao: '99' }),
+      frame({ id: 'fDoop' }),
+    ]
+    expect(planoDaSincronia({ canvas, telas, doop: { frames } }).map((a) => a.tipo)).toEqual([
+      'criar_frame',
+      'trazer_tela_nova',
+      'trazer_edicao',
+      'enviar_versao',
+      'espelhar_aprovacao',
+      'marcar_removida',
+    ])
   })
 })

@@ -3,6 +3,7 @@
  * Doop e o plano da sincronia. Sem DOM e sem banco: o HTML é lido por expressões sobre atributos.
  */
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
+import type { FrameNoDoop } from './doop'
 
 export const ESTADOS_DA_VERSAO = [
   'proposta',
@@ -150,4 +151,101 @@ export function lerLinkDoElemento(
   const elemento = url.searchParams.get('element') ?? ''
   if (![canvas, frame, elemento].every((v) => ID_DO_DOOP.test(v))) return null
   return { canvas, frame, elemento }
+}
+
+export interface TelaParaSincronia {
+  id: string
+  nome: string
+  trilha: string
+  largura: number
+  altura: number
+  externoId: string | null
+  versaoExterna: string | null
+  removidaNoDoop: boolean
+  /** A versão mais nova que não foi recusada, e a aprovada. */
+  atual: { id: string; numero: number; versaoExterna: string | null } | null
+  aprovada: { id: string; versaoExterna: string | null } | null
+}
+
+export type AcaoDaSincronia =
+  | { tipo: 'criar_canvas' }
+  | { tipo: 'criar_frame'; telaId: string }
+  | { tipo: 'trazer_tela_nova'; frame: FrameNoDoop }
+  | { tipo: 'trazer_edicao'; telaId: string; frameId: string }
+  | { tipo: 'enviar_versao'; telaId: string; versaoId: string; seVersao: string | null }
+  | {
+      tipo: 'espelhar_aprovacao'
+      telaId: string
+      frameId: string
+      estado: 'ready_for_dev' | 'draft'
+    }
+  | { tipo: 'marcar_removida'; telaId: string }
+
+const ORDEM_DAS_ACOES: Record<AcaoDaSincronia['tipo'], number> = {
+  criar_canvas: 0,
+  criar_frame: 1,
+  trazer_tela_nova: 2,
+  trazer_edicao: 2,
+  enviar_versao: 3,
+  espelhar_aprovacao: 4,
+  marcar_removida: 5,
+}
+
+/**
+ * O que a sincronia faz neste ciclo (decisão 7). O Flow manda: a aprovação do Doop é só espelho, e nenhuma
+ * aprovação vem de lá. Uma tela recebe no máximo uma ação que muda a versão do frame por ciclo.
+ */
+export function planoDaSincronia(e: {
+  canvas: { externoId: string | null }
+  telas: readonly TelaParaSincronia[]
+  /** null: o canvas ainda não existe no Doop. */
+  doop: { frames: readonly FrameNoDoop[] } | null
+}): AcaoDaSincronia[] {
+  if (e.canvas.externoId === null) return [{ tipo: 'criar_canvas' }]
+  if (e.doop === null) return []
+  const frames = new Map(e.doop.frames.map((f) => [f.id, f]))
+  const conhecidos = new Set(e.telas.flatMap((t) => (t.externoId ? [t.externoId] : [])))
+  const acoes: AcaoDaSincronia[] = []
+
+  for (const f of e.doop.frames) {
+    if (!conhecidos.has(f.id)) acoes.push({ tipo: 'trazer_tela_nova', frame: f })
+  }
+  for (const t of e.telas) {
+    if (t.removidaNoDoop) continue
+    if (t.externoId === null) {
+      acoes.push({ tipo: 'criar_frame', telaId: t.id })
+      continue
+    }
+    const f = frames.get(t.externoId)
+    if (!f) {
+      acoes.push({ tipo: 'marcar_removida', telaId: t.id })
+      continue
+    }
+    if (f.versao === null || f.versao !== t.versaoExterna) {
+      acoes.push({ tipo: 'trazer_edicao', telaId: t.id, frameId: f.id })
+      continue
+    }
+    if (t.atual && t.atual.versaoExterna !== t.versaoExterna) {
+      acoes.push({
+        tipo: 'enviar_versao',
+        telaId: t.id,
+        versaoId: t.atual.id,
+        seVersao: t.versaoExterna,
+      })
+      continue
+    }
+    const aprovadaNoDoop =
+      t.aprovada !== null &&
+      t.atual !== null &&
+      t.aprovada.id === t.atual.id &&
+      t.aprovada.versaoExterna === t.versaoExterna
+    const desejado = aprovadaNoDoop ? 'ready_for_dev' : 'draft'
+    if (desejado !== f.aprovacao) {
+      acoes.push({ tipo: 'espelhar_aprovacao', telaId: t.id, frameId: f.id, estado: desejado })
+    }
+  }
+  return acoes
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => ORDEM_DAS_ACOES[x.a.tipo] - ORDEM_DAS_ACOES[y.a.tipo] || x.i - y.i)
+    .map(({ a }) => a)
 }
