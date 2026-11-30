@@ -471,3 +471,22 @@ describe('regras do endpoint', () => {
     expect(r.status).toBe(404)
   })
 })
+
+describe('projeto arquivado fica de fora', () => {
+  test('item, trecho e demanda de projeto arquivado não voltam', async () => {
+    await item('Retorno na agenda', { projetoId: agenda })
+    await db.fonteDeConhecimento.update({
+      where: { id: await fonte('Reunião da agenda', 'retorno na agenda', {}) },
+      data: { projetoId: agenda },
+    })
+    await criarDemandaV2(agenda, repoAgenda, 'Lembrete de retorno')
+    await ideia()
+    const t = await turno()
+    await db.projeto.update({ where: { id: agenda }, data: { arquivadoEm: AGORA } })
+    const r = await conhecimento(t.execucaoId)
+    expect(r.itens).toEqual([])
+    expect(r.trechos).toEqual([])
+    const d = await usar(t.execucaoId, { ferramenta: 'demandas_parecidas', consulta: 'retorno' })
+    expect((d.corpo as { demandas: unknown[] }).demandas).toEqual([])
+  })
+})

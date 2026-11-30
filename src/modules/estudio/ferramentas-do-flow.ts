@@ -54,7 +54,11 @@ const lista = (ids: readonly string[]) => Prisma.join(ids.length > 0 ? [...ids] 
 function ondeNoEscopo(alias: string, escopo: EscopoDaIdeia): Prisma.Sql {
   const a = Prisma.raw(alias)
   const clientes = lista(escopo.clientes)
+  // projeto arquivado fica de fora, como na busca de demandas (`pedirBusca`)
   return Prisma.sql`(
+    ${a}."projetoId" IS NULL
+    OR EXISTS (SELECT 1 FROM "Projeto" p WHERE p.id = ${a}."projetoId" AND p."arquivadoEm" IS NULL)
+  ) AND (
     (${a}."projetoId" IS NULL AND ${a}."clienteId" IS NULL AND ${escopo.padroes})
     OR (${a}."projetoId" IS NULL AND ${a}."clienteId" IN (${clientes}))
     OR (${a}."projetoId" IN (${lista(escopo.projetos)}))
@@ -96,7 +100,7 @@ async function conhecimento(
     itensNoEscopo(tx, ondeNoEscopo('i', ideia.escopo), termos, agora, MAX_ITENS),
     trechosNoEscopo(
       tx,
-      Prisma.sql`(fo."ideiaId" = ${ideia.id} OR (fo."ideiaId" IS NULL AND ${ondeNoEscopo('fo', ideia.escopo)}))`,
+      Prisma.sql`(fo."ideiaId" = ${ideia.id} OR (fo."ideiaId" IS NULL AND (${ondeNoEscopo('fo', ideia.escopo)})))`,
       termos,
       MAX_TRECHOS,
     ),
@@ -163,6 +167,7 @@ async function demandasParecidas(
   )
   const ids = await tx.$queryRaw<{ id: string }[]>`
     SELECT d.id FROM "Demanda" d
+    JOIN "Projeto" p ON p.id = d."projetoId" AND p."arquivadoEm" IS NULL
     WHERE d."projetoId" IN (${lista(ideia.escopo.projetos)}) AND (${casa})
     ORDER BY d."criadaEm" DESC, d.id ASC
     LIMIT ${MAX_DEMANDAS}`
