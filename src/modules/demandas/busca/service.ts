@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { autenticarFonte, type EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
+import { autenticarWorker } from '@/modules/fabrica-operacao/service'
 import { resumirErroParaLog } from '@/modules/github/model'
 import type { FiltrosDaTabela } from '../model'
 import { ondeDaTabela } from '../queries'
@@ -195,6 +196,24 @@ async function lerDemandas(ids: readonly string[]): Promise<Map<string, LinhaDaD
 }
 
 /**
+ * A fonte do kit antigo ou o worker do motor novo (M6). `fonteId` só existe para a fonte, que guarda o
+ * último uso.
+ */
+async function autenticarChamador(
+  authorization: string | null,
+): Promise<{ fonteId: string | null } | null> {
+  const fonte = await autenticarFonte(authorization)
+  if (fonte !== null) return { fonteId: fonte.id }
+  return (await autenticarWorker(authorization)) === null ? null : { fonteId: null }
+}
+
+async function marcarUso(fonteId: string | null, agora: Date): Promise<void> {
+  if (fonteId !== null) {
+    await db.fonteDaFabrica.update({ where: { id: fonteId }, data: { ultimoUsoEm: agora } })
+  }
+}
+
+/**
  * A busca pendente mais antiga (ou a em curso abandonada há mais de 5 min) passa a em curso e vai
  * à Fábrica com as fichas do lote. Dois pedidos ao mesmo tempo não levam a mesma.
  */
@@ -203,9 +222,9 @@ export async function buscarBuscaParaAFabrica(
   agora: Date,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
-    const fonte = await autenticarFonte(authorization)
-    if (fonte === null) return { status: 401, corpo: NAO_AUTORIZADO }
-    await db.fonteDaFabrica.update({ where: { id: fonte.id }, data: { ultimoUsoEm: agora } })
+    const chamador = await autenticarChamador(authorization)
+    if (chamador === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    await marcarUso(chamador.fonteId, agora)
 
     const abandonada = new Date(agora.getTime() - ABANDONADA_APOS_MS)
     const pegas = await db.$queryRaw<{ id: string; pergunta: string; loteIds: string[] }[]>`
@@ -244,8 +263,8 @@ export async function textosParaAFabrica(
   ids: readonly string[],
 ): Promise<Saida<200 | 401 | 404 | 422 | 500>> {
   try {
-    const fonte = await autenticarFonte(authorization)
-    if (fonte === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    const chamador = await autenticarChamador(authorization)
+    if (chamador === null) return { status: 401, corpo: NAO_AUTORIZADO }
     if (!UUID.test(buscaId)) return { status: 404, corpo: NAO_ENCONTRADA }
     if (ids.length > LIMITE_DE_CANDIDATAS) {
       return { status: 422, corpo: { erro: `No máximo ${LIMITE_DE_CANDIDATAS} demandas.` } }
@@ -333,8 +352,8 @@ export async function receberRespostaDaBusca(
   agora: Date,
 ): Promise<Saida<200 | 201 | 401 | 404 | 409 | 410 | 413 | 415 | 422 | 500>> {
   try {
-    const fonte = await autenticarFonte(authorization)
-    if (fonte === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    const chamador = await autenticarChamador(authorization)
+    if (chamador === null) return { status: 401, corpo: NAO_AUTORIZADO }
     if (!(e.contentType ?? '').toLowerCase().includes('application/json')) {
       return { status: 415, corpo: { erro: 'Envie o corpo como application/json.' } }
     }
@@ -357,7 +376,7 @@ export async function receberRespostaDaBusca(
 
     const r = await registrarResposta(buscaId, lido.data, agora)
     if (r.status === 200 || r.status === 201) {
-      await db.fonteDaFabrica.update({ where: { id: fonte.id }, data: { ultimoUsoEm: agora } })
+      await marcarUso(chamador.fonteId, agora)
     }
     return r
   } catch (erro) {

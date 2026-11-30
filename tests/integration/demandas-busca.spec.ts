@@ -12,6 +12,7 @@ import {
   textosParaAFabrica,
 } from '@/modules/demandas/busca/service'
 import { criarFonteDaFabrica } from '@/modules/fabrica/service'
+import { criarWorker } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -232,6 +233,25 @@ test('clique duplo: a mesma pergunta ainda pendente ou em curso não cria outra 
 })
 
 describe('rotas da Fábrica', () => {
+  test('o worker do motor novo também busca, lê os textos e responde; pausado não', async () => {
+    const worker = await criarWorker(admin, 'oficina-busca')
+    const doWorker = `Bearer ${worker.token}`
+    const d = await demanda('Relatos pelo WhatsApp')
+    const { id } = await pedirBusca(admin, { pergunta: 'relatos', filtros: tudo() }, AGORA)
+    const pega = await buscarBuscaParaAFabrica(doWorker, AGORA)
+    expect(pega.status).toBe(200)
+    expect(pega.corpo).toMatchObject({ busca: { id } })
+    expect((await textosParaAFabrica(doWorker, id, [d.id])).status).toBe(200)
+    const corpo = resposta([d.id])
+    expect(await receberRespostaDaBusca(doWorker, id, entrada(corpo), depois(1))).toEqual({
+      status: 201,
+      corpo: { id: corpo.id },
+    })
+
+    await db.workerDaFabrica.update({ where: { id: worker.id }, data: { pausado: true } })
+    expect((await buscarBuscaParaAFabrica(doWorker, AGORA)).status).toBe(401)
+  })
+
   test('buscar: token, nada pendente, a mais antiga com as fichas, e abandonada volta', async () => {
     expect((await buscarBuscaParaAFabrica('Bearer ruim', AGORA)).status).toBe(401)
     expect((await buscarBuscaParaAFabrica(auth(), AGORA)).corpo).toEqual({ busca: null })
