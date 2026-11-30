@@ -225,4 +225,24 @@ describe('listarIdeias', () => {
     }
     await expect(listarIdeias(testador, AGORA)).rejects.toBeInstanceOf(ErroDeAutorizacao)
   })
+
+  test('LEITOR restrito vê a ideia do seu cliente, não a de outro nem a sem cliente', async () => {
+    const doCliente = await criarIdeia(
+      admin,
+      { origem: 'evolucao', texto: 'Da clínica', projetoId: projetoDaClinica },
+      AGORA,
+    )
+    await criarIdeia(admin, { origem: 'ideia', texto: 'Da loja', clienteId: outroCliente }, AGORA)
+    await criarIdeia(admin, { origem: 'ideia', texto: 'Solta' }, AGORA)
+    await criarIdeia(admin, { origem: 'ideia', texto: 'Do cliente', clienteId: clinica }, AGORA)
+    const restrito: Sujeito = {
+      usuarioId: 'r',
+      papeis: [{ papel: 'LEITOR', clienteId: clinica }],
+    }
+    const titulos = (await listarIdeias(restrito, depois(1))).map((i) => i.titulo).sort()
+    expect(titulos).toEqual(['Da clínica', 'Do cliente'])
+    expect(doCliente.ideiaId).toBeTruthy()
+    // leitor global vê todas
+    expect(await listarIdeias(leitor, depois(1))).toHaveLength(4)
+  })
 })

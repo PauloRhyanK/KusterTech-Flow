@@ -1,7 +1,8 @@
 /** Leituras das telas do Estúdio. Exigem `desenvolvimento.ler`. */
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { ESTADOS_DA_IDEIA, resumoDaIdeia, type EstadoDaIdeia } from './model'
+import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { ESTADOS_DA_IDEIA, podeVerIdeia, resumoDaIdeia, type EstadoDaIdeia } from './model'
 
 export interface IdeiaNaCentral {
   id: string
@@ -25,8 +26,22 @@ export async function listarIdeias(
   agora: Date = new Date(),
 ): Promise<IdeiaNaCentral[]> {
   exigirPermissao(s, 'desenvolvimento.ler')
-  const ideias = await db.ideia.findMany({
-    where: { estado: { not: 'arquivada' } },
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  if (!leitor.global && leitor.clientes.length === 0) return []
+  // a mesma regra de `podeVerIdeia` no SQL (para o limite de 30 contar só o que o leitor vê)
+  const doLeitor = leitor.global
+    ? {}
+    : {
+        OR: [
+          {
+            clienteId: { in: leitor.clientes },
+            OR: [{ projetoId: null }, { projetoId: { in: leitor.projetos } }],
+          },
+          { clienteId: null, projetoId: { in: leitor.projetos } },
+        ],
+      }
+  const visiveis = await db.ideia.findMany({
+    where: { estado: { not: 'arquivada' }, ...doLeitor },
     orderBy: [{ atualizadaEm: 'desc' }, { id: 'asc' }],
     take: MAX_NA_CENTRAL,
     select: {
@@ -36,6 +51,8 @@ export async function listarIdeias(
       estado: true,
       parceiro: true,
       atualizadaEm: true,
+      clienteId: true,
+      projetoId: true,
       projeto: { select: { nome: true } },
       mensagens: {
         orderBy: { seq: 'desc' },
@@ -44,6 +61,7 @@ export async function listarIdeias(
       },
     },
   })
+  const ideias = visiveis.filter((i) => podeVerIdeia(i, leitor))
   if (ideias.length === 0) return []
   const ids = ideias.map((i) => i.id)
   const [registros, turnos] = await Promise.all([

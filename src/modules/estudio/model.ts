@@ -3,6 +3,7 @@
  * conversa, quando a ideia pode virar demanda e como ela aparece na Central. O service lê, decide aqui e grava.
  */
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
+import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
 import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
 
 export const ORIGENS = ['ideia', 'projeto_novo', 'evolucao', 'reuniao', 'documento'] as const
@@ -113,6 +114,19 @@ export function escopoPermitido(
   }
   if (pedido.clienteId !== null) return escopo.clientes.includes(pedido.clienteId)
   return escopo.padroes
+}
+
+/**
+ * Quem vê a ideia: a regra de leitura do conhecimento pelo cliente e projeto da ideia, mas ideia sem
+ * cliente nem projeto só para o leitor global (pode falar de qualquer cliente).
+ */
+export function podeVerIdeia(
+  ideia: { clienteId: string | null; projetoId: string | null },
+  e: EscopoDoLeitor,
+): boolean {
+  if (e.global) return true
+  if (ideia.clienteId === null && ideia.projetoId === null) return false
+  return podeLer(ideia, e)
 }
 
 // ---------------------------------------------------------------- vez do turno

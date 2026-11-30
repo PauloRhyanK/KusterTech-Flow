@@ -31,4 +31,13 @@ describe('escopo do conhecimento', () => {
     const e = escopoDoSujeito(leitor, projetos)
     expect(podeLer(item(null, null), e)).toBe(false)
   })
+  test('com outra ação de leitura: LEITOR restrito ao cliente A lê pelo desenvolvimento.ler', () => {
+    const doALeitor: Sujeito = { usuarioId: 'x', papeis: [{ papel: 'LEITOR', clienteId: 'cli-a' }] }
+    expect(escopoDoSujeito(leitor, projetos, 'desenvolvimento.ler')).toEqual({ global: true })
+    expect(escopoDoSujeito(doALeitor, projetos, 'desenvolvimento.ler')).toEqual({
+      global: false,
+      clientes: ['cli-a'],
+      projetos: ['p-a'],
+    })
+  })
 })

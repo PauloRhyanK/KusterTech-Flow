@@ -4,6 +4,7 @@ import {
   escopoPadrao,
   escopoPermitido,
   esperaDaConversa,
+  podeVerIdeia,
   lerParceiro,
   podeConsolidar,
   resumoDaIdeia,
@@ -422,5 +423,26 @@ describe('descricaoDaIdeia', () => {
     })
     expect(d.length).toBeLessThanOrEqual(4000)
     expect(d.startsWith('Decisões aprovadas no Estúdio:')).toBe(true)
+  })
+})
+
+describe('podeVerIdeia', () => {
+  const restrito = { global: false as const, clientes: ['c1'], projetos: ['p1'] }
+  it('leitor global vê qualquer ideia, inclusive sem cliente nem projeto', () => {
+    expect(podeVerIdeia({ clienteId: null, projetoId: null }, { global: true })).toBe(true)
+    expect(podeVerIdeia({ clienteId: 'c2', projetoId: 'p2' }, { global: true })).toBe(true)
+  })
+  it('leitor restrito vê a ideia do seu cliente ou do projeto do seu cliente', () => {
+    expect(podeVerIdeia({ clienteId: 'c1', projetoId: null }, restrito)).toBe(true)
+    expect(podeVerIdeia({ clienteId: null, projetoId: 'p1' }, restrito)).toBe(true)
+    expect(podeVerIdeia({ clienteId: 'c1', projetoId: 'p1' }, restrito)).toBe(true)
+  })
+  it('leitor restrito não vê ideia de outro cliente ou projeto', () => {
+    expect(podeVerIdeia({ clienteId: 'c2', projetoId: null }, restrito)).toBe(false)
+    expect(podeVerIdeia({ clienteId: null, projetoId: 'p2' }, restrito)).toBe(false)
+    expect(podeVerIdeia({ clienteId: 'c1', projetoId: 'p2' }, restrito)).toBe(false)
+  })
+  it('leitor restrito não vê ideia sem cliente nem projeto', () => {
+    expect(podeVerIdeia({ clienteId: null, projetoId: null }, restrito)).toBe(false)
   })
 })
