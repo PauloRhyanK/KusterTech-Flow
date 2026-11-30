@@ -4,7 +4,8 @@ import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
 import { montarPainel, type DadosDoPainel, type Painel } from './painel'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
-import { semCotaAte } from './service'
+import { voltaDaCotaClaude } from './roteamento'
+import { contextoDeContas, semCotaAte } from './service'
 
 const NOME_DO_MODELO: Record<string, string> = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
 
@@ -117,7 +118,12 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
       }
     }),
     noArHoje: noAr,
-    cotaVoltaEm: (await semCotaAte(db, agora)).get('fabrica') ?? null,
+    // a fila de agentes Claude parada: a hora da conta que volta primeiro (Review Focus 1 do P3)
+    cotaVoltaEm: voltaDaCotaClaude(
+      (await contextoDeContas(db, '', agora)).todas,
+      await semCotaAte(db, agora),
+      agora,
+    ),
   }
   return montarPainel(dados, agora)
 }

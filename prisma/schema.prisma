@@ -1132,6 +1132,8 @@ model Demanda {
   destino                 DestinoDaDemanda?
   nivel                   NivelDeAcompanhamento
   planejamentoPesado      Boolean                  @default(false)
+  /// Modelo escolhido pelo dono (P3): `executor:modelo`, ex. `codex:gpt-6.2-astra`. Vazio: a Fábrica escolhe.
+  modeloEscolhido         String?
   /// Motor responsável pela demanda: `legado` (kit + Warren) ou `v2` (Fábrica 2.0). Nunca os dois.
   motor                   String                   @default("legado")
   temTela                 Boolean
@@ -1616,9 +1618,11 @@ model ExecucaoOperacional {
   papel           String
   /// `executar` (a etapa), `verificar` ou `revisar` (gates do PR no `sha`).
   finalidade      String           @default("executar")
-  /// Quem executa, escolhido pela regra (M5a): `claude` ou `conteiner`, a conta e o modelo.
+  /// Quem executa, escolhido pela regra (M5a): `claude`, `codex`, `agy` ou `conteiner`, a conta e o modelo.
   executor        String?
   conta           String?
+  /// A conta que a regra queria (P3): diferente de `conta` quando houve troca por cota ou conta desligada.
+  contaPrevista   String?
   modelo          String?
   /// Tokens que o agente usou (o worker informa; painel de Desempenho).
   tokens          Int?
@@ -1647,10 +1651,30 @@ model WorkerDaFabrica {
   pausado       Boolean               @default(false)
   /// Perfis com ferramenta faltando, como o worker conferiu no último pedido (`null`: worker sem conferência).
   toolkit       Json?
+  /// Contas com login conferido que o worker declarou no último pedido (P3): `{ contas: string[] | null, em }`.
+  /// `contas: null`: worker antigo, sem o cabeçalho `X-Fabrica-Contas` (vale só `fabrica`).
+  contas        Json?
   revogadoEm    DateTime?
   criadoPor     Usuario               @relation("WorkerCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
   execucoes     ExecucaoOperacional[]
   turnos        TurnoDePlanejamento[]
+}
+
+/// Conta de execução da Fábrica (P3): um usuário Unix na oficina com o login de uma assinatura. Só o dono
+/// liga e desliga; o roteamento usa as ligadas que algum worker declarou.
+model ContaDeExecucao {
+  /// = usuário Unix na oficina (`fabrica`, `fabrica-reserva`, `fabrica-codex`, `fabrica-agy`).
+  chave           String   @id
+  /// `claude`, `codex` ou `agy`.
+  executor        String
+  rotulo          String
+  ordem           Int
+  ligada          Boolean  @default(false)
+  modeloPadrao    String
+  /// string[]: modelos que a assinatura aceita e o dono liberou (D4).
+  modelos         Json
+  atualizadaEm    DateTime @updatedAt
+  atualizadaPorId String?
 }
 
 /// Catálogo de conhecimento da Fábrica (M4d): empresa, biblioteca reutilizável e projeto, com origem,
@@ -1878,6 +1902,8 @@ model TurnoDePlanejamento {
   podePerguntar   Boolean          @default(false)
   /// Conta da assinatura escolhida pela regra (M5a).
   conta           String?
+  /// A conta que a regra queria (P3): diferente de `conta` quando houve troca.
+  contaPrevista   String?
   /// Itens de conhecimento (id e versão) que o pacote deste turno levou ao planejador (K1).
   conhecimento    Json?
   tokens          Int?

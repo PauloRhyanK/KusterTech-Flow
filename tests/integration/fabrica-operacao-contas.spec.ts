@@ -1,0 +1,284 @@
+import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
+import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
+import {
+  criarWorker,
+  pegarTarefa,
+  receberResultado,
+  registrarContas,
+  registrarPlanoAprovado,
+  sinalizar,
+  type EtapaDoPlano,
+} from '@/modules/fabrica-operacao/service'
+import { criarUsuario } from '@/modules/usuarios/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-12-01T15:00:00.000Z')
+const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
+
+let admin: Sujeito
+let demandaId: string
+let repositorioId: string
+let w1: string
+let w2: string
+let token1: string
+
+beforeEach(async () => {
+  await limparBanco()
+  const usuario = await criarUsuario({
+    email: 'admin-contas@local.test',
+    nome: 'Admin Contas',
+    senha: 'senha-super-segura-123',
+    papeis: [{ papel: 'ADMIN', clienteId: null }],
+  })
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  const projeto = await db.projeto.create({ data: { nome: 'Flow', nomeNormalizado: 'flow' } })
+  repositorioId = (
+    await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9101),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'exemplo/flow',
+        urlHtml: 'https://github.com/exemplo/flow',
+        privado: false,
+        projetoId: projeto.id,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+  ).id
+  demandaId = (
+    await db.demanda.create({
+      data: {
+        projetoId: projeto.id,
+        repositorioId,
+        titulo: 'Contas',
+        nivel: 'VAI_SOZINHO',
+        temTela: false,
+        origem: 'FLOW',
+        etapas: MODELO_PADRAO as never,
+        etapaAtual: 'recebida',
+      } as never,
+    })
+  ).id
+  const criado1 = await criarWorker(admin, 'oficina-1')
+  w1 = criado1.id
+  token1 = criado1.token
+  w2 = (await criarWorker(admin, 'oficina-2')).id
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+const etapa = (chave: string): EtapaDoPlano => ({
+  chave,
+  tipo: 'implementacao',
+  papel: 'backend',
+  instrucoes: `Faça ${chave}.`,
+  verificacao: 'pnpm test',
+  repositorioId,
+  arquivos: [`src/${chave}/**`],
+  dependeDe: [],
+  prioridade: 0,
+})
+
+const plano = (etapas: EtapaDoPlano[]) =>
+  registrarPlanoAprovado(admin, {
+    demandaId,
+    conteudo: { objetivo: 'x', triagem: { risco: 'baixo' } },
+    etapas,
+  })
+
+/** A conta da execução avisa que a cota acabou até `ate`. */
+async function semCota(workerId: string, execucaoId: string, geracao: number, ate: Date) {
+  await receberResultado(
+    workerId,
+    {
+      idExterno: `lim-${execucaoId}`,
+      execucaoId,
+      geracao,
+      resultado: { tipo: 'limite_de_uso', retornoEm: ate.toISOString() },
+    },
+    AGORA,
+  )
+}
+
+const execucao = (id: string) => db.execucaoOperacional.findUniqueOrThrow({ where: { id } })
+
+describe('contas de execução (P3b)', () => {
+  test('a migration semeia as quatro contas; só as Claude nascem ligadas', async () => {
+    const contas = await db.contaDeExecucao.findMany({ orderBy: { ordem: 'asc' } })
+    expect(contas.map((c) => [c.chave, c.executor, c.ligada])).toEqual([
+      ['fabrica', 'claude', true],
+      ['fabrica-reserva', 'claude', true],
+      ['fabrica-codex', 'codex', false],
+      ['fabrica-agy', 'agy', false],
+    ])
+  })
+
+  test('worker sem o cabeçalho X-Fabrica-Contas → só a principal (worker antigo segue igual)', async () => {
+    await plano([etapa('a')])
+    const r = await pedirTarefa(`Bearer ${token1}`, AGORA)
+    const t = (r.corpo as { tarefa: { execucaoId: string; conta: string } }).tarefa
+    expect(t.conta).toBe('fabrica')
+    expect(await execucao(t.execucaoId)).toMatchObject({
+      conta: 'fabrica',
+      contaPrevista: 'fabrica',
+    })
+  })
+
+  test('pedirTarefa não entrega tarefa de conta não declarada', async () => {
+    await db.contaDeExecucao.update({ where: { chave: 'fabrica-codex' }, data: { ligada: true } })
+    await registrarContas(w2, 'fabrica', AGORA)
+    await plano([etapa('a')])
+    const r = await pedirTarefa(`Bearer ${token1}`, AGORA, null, null, 'fabrica-codex')
+    // a principal tem cota e é de outro worker: o Codex não entra no lugar dela
+    expect((r.corpo as { tarefa: unknown }).tarefa).toBeNull()
+    expect(await pegarTarefa(w2, AGORA)).toMatchObject({ conta: 'fabrica' })
+  })
+
+  test('principal sem cota, reserva ligada e declarada → execução na reserva com contaPrevista fabrica', async () => {
+    await registrarContas(w1, 'fabrica, fabrica-reserva', AGORA)
+    await plano([etapa('a'), etapa('b')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ conta: 'fabrica' })
+    await semCota(w1, t!.execucaoId, t!.geracao, depois(120))
+
+    const t2 = await pegarTarefa(w1, depois(1))
+    expect(t2).toMatchObject({ conta: 'fabrica-reserva', modelo: 'sonnet', executor: 'claude' })
+    expect(await execucao(t2!.execucaoId)).toMatchObject({
+      conta: 'fabrica-reserva',
+      contaPrevista: 'fabrica',
+    })
+  })
+
+  test('as duas Claude trabalham juntas, cada uma no seu worker, sem contar como troca (D6)', async () => {
+    await registrarContas(w1, 'fabrica', AGORA)
+    await registrarContas(w2, 'fabrica-reserva', AGORA)
+    await plano([etapa('a'), etapa('b')])
+    const a = await pegarTarefa(w1, AGORA)
+    const b = await pegarTarefa(w2, AGORA)
+    expect(a).toMatchObject({ conta: 'fabrica' })
+    expect(b).toMatchObject({ conta: 'fabrica-reserva' })
+    expect(await execucao(b!.execucaoId)).toMatchObject({ contaPrevista: 'fabrica-reserva' })
+  })
+
+  test('worker só da principal espera enquanto ela está sem cota (a reserva é de outro worker)', async () => {
+    await registrarContas(w1, 'fabrica', AGORA)
+    await registrarContas(w2, 'fabrica-reserva', AGORA)
+    await plano([etapa('a'), etapa('b')])
+    const t = await pegarTarefa(w1, AGORA)
+    await semCota(w1, t!.execucaoId, t!.geracao, depois(120))
+    expect(await pegarTarefa(w1, depois(1))).toBeNull()
+    expect(await pegarTarefa(w2, depois(1))).toMatchObject({ conta: 'fabrica-reserva' })
+  })
+
+  test('desligar a conta não cancela a execução aberta; só as próximas deixam de usá-la', async () => {
+    await registrarContas(w1, 'fabrica-reserva', AGORA)
+    await plano([etapa('a'), etapa('b')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ conta: 'fabrica-reserva' })
+    await db.contaDeExecucao.update({
+      where: { chave: 'fabrica-reserva' },
+      data: { ligada: false },
+    })
+    expect(await sinalizar(w1, t!.execucaoId, t!.geracao, depois(1))).toBe('renovado')
+    expect(await execucao(t!.execucaoId)).toMatchObject({ encerradaEm: null })
+    expect(await pegarTarefa(w1, depois(2))).toBeNull()
+  })
+
+  test('nova tentativa de uma etapa que rodou na reserva volta à principal quando ela tem cota', async () => {
+    await registrarContas(w1, 'fabrica,fabrica-reserva', AGORA)
+    await plano([etapa('a')])
+    const linha = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    // a principal avisou, noutra execução já encerrada, que a cota volta em 30 min
+    await db.execucaoOperacional.create({
+      data: {
+        etapaId: linha.id,
+        tentativa: 99,
+        papel: 'backend',
+        executor: 'claude',
+        conta: 'fabrica',
+        modelo: 'sonnet',
+        encerradaEm: AGORA,
+        resultado: { tipo: 'limite_de_uso', retornoEm: depois(30).toISOString() },
+      },
+    })
+    const naReserva = await pegarTarefa(w1, depois(1))
+    expect(naReserva).toMatchObject({ etapaChave: 'a', conta: 'fabrica-reserva' })
+    await receberResultado(
+      w1,
+      {
+        idExterno: 'falha-a',
+        execucaoId: naReserva!.execucaoId,
+        geracao: naReserva!.geracao,
+        resultado: { tipo: 'falha_tecnica', motivo: 'caiu' },
+      },
+      depois(2),
+    )
+    const deNovo = await pegarTarefa(w1, depois(45))
+    expect(deNovo).toMatchObject({ etapaChave: 'a', conta: 'fabrica' })
+    expect(await execucao(deNovo!.execucaoId)).toMatchObject({ contaPrevista: 'fabrica' })
+  })
+
+  test('revisão repetida segue a regra da revisão, não a conta da vez anterior', async () => {
+    await registrarContas(w1, 'fabrica', AGORA)
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    await db.execucaoOperacional.update({
+      where: { id: t!.execucaoId },
+      data: { encerradaEm: AGORA, reservaExpiraEm: null },
+    })
+    // uma revisão que rodou na reserva num worker que caiu (reserva vencida)
+    const revisao = await db.execucaoOperacional.create({
+      data: {
+        etapaId: t!.etapaId,
+        tentativa: 2,
+        papel: 'revisor',
+        finalidade: 'revisar',
+        executor: 'claude',
+        conta: 'fabrica-reserva',
+        contaPrevista: 'fabrica',
+        modelo: 'opus',
+        sha: 'a'.repeat(40),
+        workerId: w2,
+        geracao: 1,
+        reservaExpiraEm: depois(-1),
+        iniciadaEm: depois(-30),
+      },
+    })
+    const repetida = await pegarTarefa(w1, AGORA)
+    expect(repetida).toMatchObject({
+      execucaoId: revisao.id,
+      finalidade: 'revisar',
+      conta: 'fabrica',
+    })
+    expect(await execucao(revisao.id)).toMatchObject({
+      conta: 'fabrica',
+      contaPrevista: 'fabrica',
+      modelo: 'opus',
+      workerId: w1,
+    })
+  })
+
+  test('conta declarada por dois workers fica com o mais antigo', async () => {
+    await registrarContas(w1, 'fabrica-reserva', AGORA)
+    await registrarContas(w2, 'fabrica-reserva', AGORA)
+    await plano([etapa('a'), etapa('b')])
+    expect(await pegarTarefa(w2, AGORA)).toBeNull()
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ conta: 'fabrica-reserva' })
+  })
+
+  test('reconciliar uma execução de outra conta não leva conta (não roda o agente)', async () => {
+    await registrarContas(w1, 'fabrica-reserva', AGORA)
+    await registrarContas(w2, 'fabrica', AGORA)
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ conta: 'fabrica-reserva' })
+    const r = await pegarTarefa(w2, depois(60))
+    expect(r).toMatchObject({ execucaoId: t!.execucaoId, tipo: 'reconciliar', conta: null })
+  })
+})

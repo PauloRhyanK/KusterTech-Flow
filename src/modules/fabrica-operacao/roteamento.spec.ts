@@ -1,7 +1,41 @@
 import { describe, expect, test } from 'vitest'
-import { disponivel, escolher, lerRisco } from './roteamento'
+import {
+  decidir,
+  escolher,
+  lerRisco,
+  paraOWorker,
+  voltaDaCotaClaude,
+  type ContaLigada,
+} from './roteamento'
 
 const AGORA = new Date('2026-11-29T15:00:00Z')
+const DEPOIS = new Date('2026-11-29T19:00:00Z')
+
+const PRINCIPAL: ContaLigada = {
+  chave: 'fabrica',
+  executor: 'claude',
+  ordem: 1,
+  modeloPadrao: 'sonnet',
+  modelos: ['opus', 'sonnet', 'haiku'],
+}
+const RESERVA: ContaLigada = { ...PRINCIPAL, chave: 'fabrica-reserva', ordem: 2 }
+const CODEX: ContaLigada = {
+  chave: 'fabrica-codex',
+  executor: 'codex',
+  ordem: 3,
+  modeloPadrao: 'gpt-6.2-sol',
+  modelos: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-luna'],
+}
+const AGY: ContaLigada = {
+  chave: 'fabrica-agy',
+  executor: 'agy',
+  ordem: 4,
+  modeloPadrao: 'gemini-4-neon-high',
+  modelos: ['gemini-4-neon-high', 'gemini-4-carbon-high', 'gemini-3.8-flash-medium'],
+}
+const TODAS = [AGY, CODEX, RESERVA, PRINCIPAL] // fora de ordem de propósito
+const SEM_NADA = new Map<string, Date>()
+const semCota = (...chaves: string[]) => new Map(chaves.map((c) => [c, DEPOIS]))
 
 describe('escolher', () => {
   test('planejador Opus, crítico Sonnet, revisão Opus, verificação no contêiner', () => {
@@ -30,16 +64,204 @@ describe('lerRisco', () => {
   })
 })
 
-describe('disponivel', () => {
-  const opus = escolher('planejar', 'baixo')
-  test('cota esgotada: espera (sem alternativa autorizada); depois do horário, volta', () => {
-    const sem = new Map([['fabrica', new Date('2026-11-29T16:00:00Z')]])
-    expect(disponivel(opus, sem, AGORA)).toBeNull()
-    expect(disponivel(opus, sem, new Date('2026-11-29T16:00:01Z'))).toEqual(opus)
-    expect(disponivel(opus, new Map(), AGORA)).toEqual(opus)
+describe('decidir', () => {
+  test('principal com cota → fabrica, trocou null', () => {
+    expect(decidir('implementacao', 'medio', TODAS, SEM_NADA, AGORA, null)).toEqual({
+      escolha: { executor: 'claude', conta: 'fabrica', modelo: 'sonnet' },
+      trocou: null,
+    })
   })
-  test('contêiner não depende de cota', () => {
-    const c = escolher('verificar', 'baixo')
-    expect(disponivel(c, new Map([['fabrica', new Date('2099-01-01')]]), AGORA)).toEqual(c)
+
+  test('principal sem cota, reserva ligada → fabrica-reserva, mesmo modelo, troca registrada', () => {
+    expect(decidir('revisar', 'baixo', TODAS, semCota('fabrica'), AGORA, null)).toEqual({
+      escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'opus' },
+      trocou: { de: 'fabrica', motivo: 'sem_cota' },
+    })
+  })
+
+  test('cota de volta depois do horário: principal de novo', () => {
+    const d = decidir('revisar', 'baixo', TODAS, semCota('fabrica'), DEPOIS, null)
+    expect(d).toMatchObject({ escolha: { conta: 'fabrica' }, trocou: null })
+  })
+
+  test('principal desligada (fora da lista) → reserva com motivo desligada', () => {
+    expect(decidir('leitura', 'baixo', [RESERVA], SEM_NADA, AGORA, null)).toEqual({
+      escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+      trocou: { de: 'fabrica', motivo: 'desligada' },
+    })
+  })
+
+  test('implementação com as duas Claude sem cota → Codex com o modelo padrão dele (D1)', () => {
+    expect(
+      decidir('implementacao', 'alto', TODAS, semCota('fabrica', 'fabrica-reserva'), AGORA, null),
+    ).toEqual({
+      escolha: { executor: 'codex', conta: 'fabrica-codex', modelo: 'gpt-6.2-sol' },
+      trocou: { de: 'fabrica', motivo: 'sem_cota' },
+    })
+  })
+
+  test('Codex também sem cota → Antigravity', () => {
+    const sem = semCota('fabrica', 'fabrica-reserva', 'fabrica-codex')
+    expect(decidir('desenho', 'baixo', TODAS, sem, AGORA, null)?.escolha).toEqual({
+      executor: 'agy',
+      conta: 'fabrica-agy',
+      modelo: 'gemini-4-neon-high',
+    })
+  })
+
+  test('revisão com as duas Claude sem cota → null (espera, D1)', () => {
+    const sem = semCota('fabrica', 'fabrica-reserva')
+    expect(decidir('revisar', 'baixo', TODAS, sem, AGORA, null)).toBeNull()
+    expect(decidir('planejar', 'baixo', TODAS, sem, AGORA, null)).toBeNull()
+    expect(decidir('criticar', 'baixo', TODAS, sem, AGORA, null)).toBeNull()
+  })
+
+  test('nenhuma conta ligada → null', () => {
+    expect(decidir('implementacao', 'medio', [], SEM_NADA, AGORA, null)).toBeNull()
+  })
+
+  test('verificar → contêiner sempre, sem conta', () => {
+    expect(decidir('verificar', 'alto', [], semCota('fabrica'), AGORA, null)).toEqual({
+      escolha: { executor: 'conteiner', conta: null, modelo: null },
+      trocou: null,
+    })
+  })
+
+  const DONO_CODEX = { executor: 'codex', conta: 'fabrica-codex', modelo: 'gpt-6.2-astra' } as const
+
+  test('escolhaDoDono com cota → ela mesma, trocou null', () => {
+    expect(decidir('implementacao', 'medio', TODAS, SEM_NADA, AGORA, DONO_CODEX)).toEqual({
+      escolha: DONO_CODEX,
+      trocou: null,
+    })
+  })
+
+  test('escolhaDoDono sem cota → null, nunca troca de executor (D3)', () => {
+    expect(
+      decidir('implementacao', 'medio', TODAS, semCota('fabrica-codex'), AGORA, DONO_CODEX),
+    ).toBeNull()
+  })
+
+  test('escolhaDoDono num executor sem conta ligada → null', () => {
+    expect(decidir('implementacao', 'medio', [PRINCIPAL], SEM_NADA, AGORA, DONO_CODEX)).toBeNull()
+  })
+
+  test('escolhaDoDono Claude: outra conta Claude com o mesmo modelo serve (o modelo não muda)', () => {
+    const dono = { executor: 'claude', conta: 'fabrica', modelo: 'opus' } as const
+    expect(decidir('leitura', 'baixo', TODAS, semCota('fabrica'), AGORA, dono)).toEqual({
+      escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'opus' },
+      trocou: { de: 'fabrica', motivo: 'sem_cota' },
+    })
+  })
+
+  test('escolhaDoDono vale só para implementação, leitura e desenho; revisar ignora (D2)', () => {
+    for (const tarefa of ['revisar', 'planejar', 'criticar'] as const) {
+      expect(decidir(tarefa, 'baixo', TODAS, SEM_NADA, AGORA, DONO_CODEX)?.escolha).toMatchObject({
+        executor: 'claude',
+        conta: 'fabrica',
+      })
+    }
+  })
+
+  test('conta sem o modelo pedido não serve como alternativa do mesmo executor', () => {
+    const reservaSoHaiku = { ...RESERVA, modelos: ['haiku'] }
+    expect(
+      decidir('revisar', 'baixo', [PRINCIPAL, reservaSoHaiku], semCota('fabrica'), AGORA, null),
+    ).toBeNull()
+  })
+})
+
+describe('paraOWorker (D6)', () => {
+  const ligadas = new Set(['fabrica', 'fabrica-reserva', 'fabrica-codex', 'fabrica-agy'])
+  const ver = (
+    tarefa: Parameters<typeof decidir>[0],
+    contas: readonly ContaLigada[],
+    doWorker: string[],
+    sem: Map<string, Date>,
+    lig: ReadonlySet<string> = ligadas,
+  ) =>
+    paraOWorker(
+      decidir(tarefa, 'medio', contas, sem, AGORA, null),
+      contas,
+      new Set(doWorker),
+      lig,
+      sem,
+      AGORA,
+    )
+
+  test('conta da regra é deste worker → ela, sem troca', () => {
+    expect(ver('implementacao', TODAS, ['fabrica'], SEM_NADA)).toEqual({
+      escolha: { executor: 'claude', conta: 'fabrica', modelo: 'sonnet' },
+      contaPrevista: 'fabrica',
+    })
+  })
+
+  test('conta da regra é de outro worker → a reserva deste, sem troca (trabalham juntas)', () => {
+    expect(ver('implementacao', TODAS, ['fabrica-reserva'], SEM_NADA)).toEqual({
+      escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+      contaPrevista: 'fabrica-reserva',
+    })
+  })
+
+  test('principal sem cota → a reserva com troca registrada', () => {
+    expect(ver('revisar', TODAS, ['fabrica-reserva'], semCota('fabrica'))).toMatchObject({
+      escolha: { conta: 'fabrica-reserva' },
+      contaPrevista: 'fabrica',
+    })
+  })
+
+  test('principal ligada mas fora do ar (sem worker) não conta como troca', () => {
+    expect(ver('leitura', [RESERVA, CODEX], ['fabrica-reserva'], SEM_NADA)).toMatchObject({
+      escolha: { conta: 'fabrica-reserva' },
+      contaPrevista: 'fabrica-reserva',
+    })
+  })
+
+  test('principal desligada no Flow conta como troca', () => {
+    const lig = new Set(['fabrica-reserva'])
+    expect(ver('leitura', [RESERVA], ['fabrica-reserva'], SEM_NADA, lig)).toMatchObject({
+      contaPrevista: 'fabrica',
+    })
+  })
+
+  test('a regra quer a reserva e a conta deste worker está sem cota → espera', () => {
+    expect(ver('revisar', TODAS, ['fabrica'], semCota('fabrica'))).toBeNull()
+  })
+
+  test('conta deste worker sem o modelo pedido → espera', () => {
+    const soHaiku = { ...RESERVA, modelos: ['haiku'] }
+    expect(ver('revisar', [PRINCIPAL, soHaiku], ['fabrica-reserva'], SEM_NADA)).toBeNull()
+  })
+
+  test('a regra foi para o Codex de outro worker → este (só Claude) espera', () => {
+    const sem = semCota('fabrica', 'fabrica-reserva')
+    expect(ver('implementacao', TODAS, ['fabrica'], sem)).toBeNull()
+    expect(ver('implementacao', TODAS, ['fabrica-codex'], sem)).toMatchObject({
+      escolha: { executor: 'codex', conta: 'fabrica-codex' },
+      contaPrevista: 'fabrica',
+    })
+  })
+
+  test('verificar → contêiner, sem conta, em qualquer worker', () => {
+    expect(ver('verificar', TODAS, [], SEM_NADA)).toEqual({
+      escolha: { executor: 'conteiner', conta: null, modelo: null },
+      contaPrevista: null,
+    })
+  })
+})
+
+describe('voltaDaCotaClaude', () => {
+  test('com uma conta Claude livre, a fila anda: null', () => {
+    expect(voltaDaCotaClaude(TODAS, semCota('fabrica'), AGORA)).toBeNull()
+  })
+  test('todas as Claude sem cota: a que volta primeiro', () => {
+    const sem = new Map([
+      ['fabrica', DEPOIS],
+      ['fabrica-reserva', new Date('2026-11-29T17:00:00Z')],
+    ])
+    expect(voltaDaCotaClaude(TODAS, sem, AGORA)).toEqual(new Date('2026-11-29T17:00:00Z'))
+  })
+  test('sem conta Claude: null', () => {
+    expect(voltaDaCotaClaude([CODEX], SEM_NADA, AGORA)).toBeNull()
   })
 })

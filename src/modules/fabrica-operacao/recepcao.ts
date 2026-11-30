@@ -20,6 +20,7 @@ import {
   LIMITE_DO_DESENHO,
   ehExecucaoDeDesenho,
   guardarDesenhoDaExecucao,
+  registrarContas,
   registrarToolkit,
   autenticarWorker,
   pegarTarefa,
@@ -171,6 +172,8 @@ export async function pedirTarefa(
   agora: Date,
   capacidades: string | null = null,
   toolkit: string | null = null,
+  /** `X-Fabrica-Contas` (P3): contas com login conferido neste worker; sem ele, só a principal. */
+  contas: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
@@ -185,6 +188,7 @@ export async function pedirTarefa(
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
+    await registrarContas(worker.id, contas, agora)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     const tarefa: TarefaParaWorker | null =
       (planeja || testa || capacidadeDoTeste.temporario
