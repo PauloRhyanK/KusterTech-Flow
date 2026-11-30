@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Primeira demanda testada</title>
+    <meta name="claude:viewport-fit-sides" content="cover" />
+    <style>
+      /* Desenho: uma melhoria pequena numa tela existente do Flow, para ser a primeira demanda com tela
+         que passa sozinha pelo teste no ambiente temporário. Tokens de src/app/globals.css. Dados fictícios.
+         Layout: duas opções; cada uma mostra hoje × proposta, no computador e no celular. */
+      :root {
+        --background: #f5f7fa;
+        --surface: #ffffff;
+        --surface-subtle: #edf2f5;
+        --surface-elevated: #ffffff;
+        --text-primary: #172033;
+        --text-secondary: #607083;
+        --text-tertiary: #8290a1;
+        --text-link: #2d6be4;
+        --border: #dce4ea;
+        --border-strong: #c6d2dc;
+        --action-primary: #2d6be4;
+        --action-foreground: #ffffff;
+        --marca-flow: #138d82;
+        --sucesso: #287a50;
+        --atencao: #a96011;
+        --erro: #b34343;
+        --execucao: #7157a6;
+        --r: 12px;
+        --rc: 8px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --background: #0b1120;
+          --surface: #121a2c;
+          --surface-subtle: #0f1728;
+          --surface-elevated: #1a2338;
+          --text-primary: #e8efff;
+          --text-secondary: #a7b4c9;
+          --text-tertiary: #7e8da6;
+          --text-link: #78a4ff;
+          --border: #26334a;
+          --border-strong: #34445f;
+          --marca-flow: #72d9c3;
+          --sucesso: #72d9a2;
+          --atencao: #f2b85b;
+          --erro: #ff8585;
+          --execucao: #b49ae8;
+          color-scheme: dark;
+        }
+      }
+      :root[data-theme='dark'] {
+        --background: #0b1120;
+        --surface: #121a2c;
+        --surface-subtle: #0f1728;
+        --surface-elevated: #1a2338;
+        --text-primary: #e8efff;
+        --text-secondary: #a7b4c9;
+        --text-tertiary: #7e8da6;
+        --text-link: #78a4ff;
+        --border: #26334a;
+        --border-strong: #34445f;
+        --marca-flow: #72d9c3;
+        --sucesso: #72d9a2;
+        --atencao: #f2b85b;
+        --erro: #ff8585;
+        --execucao: #b49ae8;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--text-primary);
+        font: 14px/1.55 Inter, system-ui, -apple-system, sans-serif;
+        padding-block: 28px 64px;
+        padding-left: max(16px, env(safe-area-inset-left, 0px));
+        padding-right: max(16px, env(safe-area-inset-right, 0px));
+      }
+      h1, h2, h3 { text-wrap: balance; }
+      .capa, .quadro { max-width: 1100px; margin: 0 auto 48px; }
+      .capa { margin-bottom: 32px; }
+      .capa h1 { font-size: 22px; margin: 0 0 4px; }
+      .capa p { margin: 0; color: var(--text-secondary); }
+      .escolhas { margin-top: 14px; display: grid; gap: 8px; max-width: 760px; }
+      .escolha { display: flex; gap: 10px; align-items: baseline; padding: 10px 12px; border-radius: var(--rc);
+        border: 1px solid color-mix(in srgb, var(--atencao) 35%, transparent);
+        background: color-mix(in srgb, var(--atencao) 10%, var(--surface)); }
+      .escolha b.n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+        background: var(--atencao); color: var(--surface); font-size: 12px; }
+      .opcao-cab { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+      .opcao-cab h2 { margin: 0; font-size: 18px; }
+      .rec { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--execucao);
+        border: 1px solid var(--execucao); border-radius: 99px; padding: 1px 8px; }
+      .sub { margin: 0 0 16px; color: var(--text-secondary); }
+      .rotulo { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 8px; }
+      .lado { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+      .lado > div { min-width: 0; }
+      .cartao { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
+      .titulo-secao { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+      .titulo-secao b { font-size: 15px; }
+      .meta { font-size: 12px; color: var(--text-tertiary); }
+      .linha { display: flex; justify-content: space-between; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); }
+      .linha:first-child { border-top: 0; }
+      .linha .meta { white-space: nowrap; }
+      .selo { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid; white-space: nowrap; align-self: center; }
+      .exec { color: var(--execucao); border-color: color-mix(in srgb, var(--execucao) 45%, transparent); }
+      .aviso-t { color: var(--atencao); }
+      .apagado { opacity: 0.55; }
+      .faixa { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 14px;
+        background: color-mix(in srgb, var(--atencao) 12%, var(--surface));
+        border-bottom: 1px solid color-mix(in srgb, var(--atencao) 30%, transparent); }
+      .faixa .ic { width: 26px; height: 26px; border-radius: 50%; background: var(--atencao); color: var(--surface);
+        display: grid; place-items: center; font-weight: 700; flex: none; }
+      .faixa div { flex: 1; min-width: 160px; }
+      .faixa b { display: block; }
+      .faixa span { font-size: 12.5px; color: var(--text-secondary); }
+      .link { color: var(--text-link); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
+      .botao { display: inline-flex; justify-content: center; padding: 7px 12px; border-radius: var(--rc); background: var(--action-primary);
+        color: var(--action-foreground); font: 600 13px Inter, system-ui, sans-serif; border: 0; white-space: nowrap; text-decoration: none; }
+      .esperas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .espera { border-radius: var(--r); border: 1px solid var(--border); padding: 12px;
+        background: color-mix(in srgb, var(--atencao) 10%, var(--surface)); display: grid; gap: 2px; min-width: 0; }
+      .espera.longa { border-color: color-mix(in srgb, var(--erro) 35%, transparent); background: color-mix(in srgb, var(--erro) 9%, var(--surface)); }
+      .espera b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .espera .t { font-size: 12px; color: var(--atencao); }
+      .espera.longa .t { color: var(--erro); font-weight: 600; }
+      .espera .pe { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+      .espera.primeira { grid-column: 1 / -1; }
+      .celular { width: 360px; max-width: 100%; border: 1px solid var(--border-strong); border-radius: 28px; padding: 14px; background: var(--background); margin-top: 16px; }
+      .celular .esperas { grid-template-columns: 1fr; }
+      .celular .espera .pe .botao { flex: 1; }
+      .teste { margin-top: 12px; font-size: 13px; color: var(--text-secondary); }
+      .teste b { color: var(--text-primary); }
+      hr { border: 0; border-top: 1px solid var(--border); max-width: 1100px; margin: 0 auto 40px; }
+      @media (max-width: 760px) { .lado, .esperas { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <header class="capa">
+      <h1>A primeira demanda com tela testada sozinha</h1>
+      <p>Uma melhoria pequena numa tela que já existe. Depois do merge, a Fábrica a testa no navegador num ambiente temporário. Dados fictícios.</p>
+      <div class="escolhas">
+        <div class="escolha"><b class="n">1</b><span><b>Qual opção</b> vira a demanda: A (aviso da Fábrica no Início) ou B (botões no "Esperando você")?</span></div>
+        <div class="escolha"><b class="n">2</b><span><b>Na opção A:</b> depois de quantos minutos sem notícia o aviso aparece? Proposta: 15 min.</span></div>
+      </div>
+    </header>
+
+    <!-- Opção A -->
+    <section class="quadro">
+      <div class="opcao-cab"><h2>A · Início: a Fábrica parou de dar notícias</h2><span class="rec">Recomendada</span></div>
+      <p class="sub">Hoje só um texto pequeno muda de cor. Proposta: uma faixa clara no topo do cartão.</p>
+      <div class="lado">
+        <div>
+          <p class="rotulo">Hoje</p>
+          <div class="titulo-secao"><b>Fábrica agora</b><span class="meta aviso-t">retrato de há 47 min</span></div>
+          <div class="cartao">
+            <div class="linha"><span>Aviso de pedido pronto<br /><span class="meta">Fase 2 de 3 · 1 executando</span></span><span class="selo exec">Ativo</span></div>
+            <div class="linha"><span>Agenda da clínica<br /><span class="meta">Fase 1 de 2</span></span><span class="selo exec">Ativo</span></div>
+          </div>
+        </div>
+        <div>
+          <p class="rotulo">Proposta</p>
+          <div class="titulo-secao"><b>Fábrica agora</b><span class="meta">às 14:02</span></div>
+          <div class="cartao">
+            <div class="faixa">
+              <span class="ic">!</span>
+              <div><b>Sem notícias da Fábrica há 47 min</b><span>Os números abaixo podem estar velhos.</span></div>
+              <a class="link" href="#">Ver a oficina</a>
+            </div>
+            <div class="linha apagado"><span>Aviso de pedido pronto<br /><span class="meta">Fase 2 de 3 · 1 executando</span></span><span class="selo exec">Ativo</span></div>
+            <div class="linha apagado"><span>Agenda da clínica<br /><span class="meta">Fase 1 de 2</span></span><span class="selo exec">Ativo</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="celular">
+        <div class="titulo-secao"><b>Fábrica agora</b><span class="meta">às 14:02</span></div>
+        <div class="cartao">
+          <div class="faixa"><span class="ic">!</span><div><b>Sem notícias há 47 min</b><span>Os números podem estar velhos.</span></div><a class="link" href="#">Ver a oficina</a></div>
+          <div class="linha apagado"><span>Aviso de pedido pronto<br /><span class="meta">Fase 2 de 3</span></span><span class="selo exec">Ativo</span></div>
+        </div>
+      </div>
+      <p class="teste"><b>Para o teste:</b> a semente cria um retrato de 47 min atrás. O teste abre o Início e confere a faixa.</p>
+    </section>
+
+    <hr />
+
+    <!-- Opção B -->
+    <section class="quadro">
+      <div class="opcao-cab"><h2>B · Fábrica: "Esperando você" com o botão da ação</h2></div>
+      <p class="sub">Hoje cada cartão só leva à demanda. Proposta: a espera mais longa no topo e um botão que abre direto no Decidir.</p>
+      <div class="lado">
+        <div>
+          <p class="rotulo">Hoje</p>
+          <div class="titulo-secao"><b>Esperando você</b></div>
+          <div class="esperas">
+            <div class="espera"><b>Aviso de pedido pronto</b><span class="meta">Aprovar desenho · padaria-portal</span><span class="t">esperando você há 35 min</span></div>
+            <div class="espera longa"><b>Agenda da clínica</b><span class="meta">Teste falhou · clinica-agenda</span><span class="t">esperando você há 3 h · passou de 2 h</span></div>
+          </div>
+        </div>
+        <div>
+          <p class="rotulo">Proposta</p>
+          <div class="titulo-secao"><b>Esperando você</b><span class="meta">2</span></div>
+          <div class="esperas">
+            <div class="espera longa primeira">
+              <b>Agenda da clínica</b><span class="meta">clinica-agenda</span>
+              <div class="pe"><span class="t">há 3 h</span><a class="botao" href="#">Ver o teste que falhou</a></div>
+            </div>
+            <div class="espera primeira">
+              <b>Aviso de pedido pronto</b><span class="meta">padaria-portal</span>
+              <div class="pe"><span class="t">há 35 min</span><a class="botao" href="#">Aprovar desenho</a></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="celular">
+        <div class="titulo-secao"><b>Esperando você</b><span class="meta">2</span></div>
+        <div class="esperas">
+          <div class="espera longa"><b>Agenda da clínica</b><div class="pe"><span class="t">há 3 h</span><a class="botao" href="#">Ver o teste</a></div></div>
+          <div class="espera"><b>Aviso de pedido pronto</b><div class="pe"><span class="t">há 35 min</span><a class="botao" href="#">Aprovar desenho</a></div></div>
+        </div>
+      </div>
+      <p class="teste"><b>Para o teste:</b> a semente cria duas demandas esperando. O teste abre a Fábrica e toca no botão.</p>
+    </section>
+  </body>
+</html>
