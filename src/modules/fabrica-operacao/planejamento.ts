@@ -12,6 +12,11 @@ import { ErroDeDominio } from '@/lib/erros'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { termosDaBusca } from '@/modules/conhecimento/model'
 import {
+  reuniaoParaAnexar,
+  reunioesParaOPlanejador,
+  type ReuniaoNoPacote,
+} from '@/modules/conhecimento/reunioes'
+import {
   buscarParaDemanda,
   trechosParaDemanda,
   type ItemParaOPlanejador,
@@ -98,6 +103,8 @@ export interface PacoteDoTurno {
   conhecimento: ItemParaOPlanejador[]
   /** Trechos das fontes do conhecimento (K1) que casam com o pedido, no escopo da demanda. */
   fontes: TrechoParaOPlanejador[]
+  /** Reuniões que o dono anexou na conversa (K2), com a transcrição minuto a minuto. */
+  reunioes: ReuniaoNoPacote[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
   /**
@@ -371,6 +378,16 @@ async function pacote(
       historico: historicoDasVersoes(anteriores, revisao?.numero ?? null),
       conhecimento,
       fontes: await trechosParaDemanda(tx, demandaId, termos),
+      reunioes: await reunioesParaOPlanejador(
+        tx,
+        (
+          await tx.mensagemDoPlanejamento.findMany({
+            where: { demandaId, fonteId: { not: null } },
+            orderBy: { seq: 'asc' },
+            select: { fonteId: true },
+          })
+        ).map((m) => m.fonteId!),
+      ),
       andamento: await andamentoDaDemanda(tx, demandaId),
       estudio: await estudioDaDemanda(tx, d.ideiaId),
     },
@@ -983,6 +1000,17 @@ export async function receberResultadoDoTurno(
  * O dono responde na conversa (texto livre e/ou uma opção da última pergunta). A resposta é a vez do
  * planejador: o próximo pedido de tarefa do worker leva o turno.
  */
+const DIA_E_MES = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'America/Sao_Paulo',
+})
+
+/** A mensagem do dono quando ele só anexou a reunião. */
+export function textoDoAnexo(a: { titulo: string; data: Date }): string {
+  return `Anexei a reunião “${a.titulo}” (${DIA_E_MES.format(a.data)}).`
+}
+
 export async function responderNoPlanejamento(
   sujeito: Sujeito,
   demandaId: string,
@@ -992,7 +1020,17 @@ export async function responderNoPlanejamento(
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const lida = respostaDoDonoSchema.safeParse(entrada)
   if (!lida.success) throw new ErroDeDominio('Escreva uma resposta ou escolha uma opção.')
-  const { texto, opcao } = lida.data
+  const { texto, opcao, fonteId } = lida.data
+  // a reunião anexada (K2): do projeto da demanda, visível para quem anexa e já transcrita
+  let anexo: { titulo: string; data: Date } | null = null
+  if (fonteId !== null) {
+    const projeto = await db.demanda.findUnique({
+      where: { id: demandaId },
+      select: { projetoId: true },
+    })
+    if (!projeto) throw new ErroDeDominio('Demanda não encontrada.')
+    anexo = await reuniaoParaAnexar(sujeito, projeto.projetoId, fonteId)
+  }
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     const d = await tx.demanda.findUnique({
@@ -1024,8 +1062,9 @@ export async function responderNoPlanejamento(
         demandaId,
         autor: 'dono',
         tipo: 'resposta',
-        texto: texto || opcao!,
+        texto: texto || opcao || textoDoAnexo(anexo!),
         opcao,
+        fonteId,
         usuarioId: sujeito.usuarioId,
         criadaEm: agora,
       },

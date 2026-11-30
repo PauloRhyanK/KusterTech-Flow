@@ -35,6 +35,7 @@ const respostaSchema = z.object({
   demandaId: z.uuid({ error: 'Demanda inválida.' }),
   texto: z.string().max(4000).optional().default(''),
   opcao: z.string().max(120).optional(),
+  fonteId: z.uuid({ error: 'Reunião inválida.' }).optional(),
 })
 
 /** Responder a pergunta (por opção ou texto) ou pedir ajuste no plano. */
@@ -47,12 +48,14 @@ export async function responderAction(
     demandaId: form.get('demandaId'),
     texto: form.get('texto') ?? undefined,
     opcao: form.get('opcao') ?? undefined,
+    fonteId: form.get('fonteId') || undefined,
   })
   if (!lido.success) return { erro: 'Resposta inválida.' }
   try {
     await responderNoPlanejamento(sessao.sujeito, lido.data.demandaId, {
       texto: lido.data.texto,
       opcao: lido.data.opcao ?? null,
+      fonteId: lido.data.fonteId ?? null,
     })
     revalidatePath(`/fabrica/planejar/${lido.data.demandaId}`)
     revalidatePath(`/demandas/${lido.data.demandaId}`)

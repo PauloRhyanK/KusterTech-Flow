@@ -22,7 +22,12 @@ export interface MensagemLida {
   pergunta: {
     contexto: string
     opcoes: { rotulo: string; consequencia: string; recomendada: boolean }[]
-    rascunho?: { objetivo?: string; entregas?: string[]; foraDoEscopo?: string[] }
+    rascunho?: {
+      objetivo?: string
+      entregas?: string[]
+      foraDoEscopo?: string[]
+      fontes?: FonteUsada[]
+    }
   } | null
 }
 
@@ -54,6 +59,13 @@ export interface EntradaDaTela {
   aprovada: RevisaoLida | null
 }
 
+/** Uma fonte que o planejador citou (K2): a reunião e o minuto que sustentam um ponto. */
+export interface FonteUsada {
+  fonteId: string
+  inicioSeg: number | null
+  ponto: string
+}
+
 export interface PlanoNaTela {
   /** 0: ainda sem versão, só o rascunho que veio com as perguntas. */
   numero: number
@@ -71,6 +83,8 @@ export interface PlanoNaTela {
   critica: 'espera' | 'aprovada' | 'ajustar'
   achados: string[]
   problemas: string[]
+  /** Reuniões e documentos citados, com o minuto. */
+  fontes: FonteUsada[]
 }
 
 export interface Tela {
@@ -95,6 +109,17 @@ const obj = (v: unknown): Obj =>
 const textos = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 const texto = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+
+/** As fontes citadas, só as bem formadas (o conteúdo já passou pelo esquema, mas vem do banco como JSON). */
+export function fontesUsadas(v: unknown): FonteUsada[] {
+  if (!Array.isArray(v)) return []
+  return v.flatMap((f) => {
+    const o = obj(f)
+    if (typeof o.fonteId !== 'string' || typeof o.ponto !== 'string') return []
+    const inicio = typeof o.inicioSeg === 'number' && o.inicioSeg >= 0 ? o.inicioSeg : null
+    return [{ fonteId: o.fonteId, inicioSeg: inicio, ponto: o.ponto }]
+  })
+}
 
 function planoNaTela(r: RevisaoLida): PlanoNaTela {
   const c = obj(r.conteudo)
@@ -121,6 +146,7 @@ function planoNaTela(r: RevisaoLida): PlanoNaTela {
       r.critica === null ? 'espera' : r.critica.veredito === 'aprovado' ? 'aprovada' : 'ajustar',
     achados: (r.critica?.achados ?? []).map((a) => a.texto),
     problemas: r.problemas,
+    fontes: fontesUsadas(c.fontes),
   }
 }
 
@@ -164,6 +190,7 @@ export function montarTela(e: EntradaDaTela): Tela {
           critica: 'espera',
           achados: [],
           problemas: [],
+          fontes: fontesUsadas(rascunho.fontes),
         }
       : null
   // o dono pediu ajuste que esta versão não leu: ela não é mais o que ele quer aprovar

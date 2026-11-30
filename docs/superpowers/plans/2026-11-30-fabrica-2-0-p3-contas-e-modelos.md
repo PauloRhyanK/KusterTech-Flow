@@ -259,8 +259,8 @@ Igual à D1 em `adaptador_agy.py`, `agy_falso.py`, `testes_adaptador_agy.py`. Co
 
 ## P3f — Tela "Contas e cotas" e avisos (desenho A antes)
 
-- [ ] **Desenho A** `docs/superpowers/specs/2026-12-01-fabrica-p3-contas-e-cotas-desenho.html`: aba "Cotas" na Fábrica; um cartão por conta (nome, executor, estado `livre` / `sem cota até HH:MM` / `sem login` / `desligada`, tokens da Fábrica nas últimas 5 h e 7 dias, tarefas que foram para ela por troca, porcentagem oficial só se houver — D5) e a chave liga/desliga; faixa de aviso na Operação ("Claude principal sem cota até 19:00 — seguindo na reserva") e etiqueta na linha da execução. **Aprovação do dono antes do código.**
-- [ ] **Task F1 — regra pura** `cotas.ts` + spec:
+- [x] **Desenho A** `docs/superpowers/specs/2026-12-01-fabrica-p3-contas-e-cotas-desenho.html`: aba "Cotas" na Fábrica; um cartão por conta (nome, executor, estado `livre` / `sem cota até HH:MM` / `sem login` / `desligada`, tokens da Fábrica nas últimas 5 h e 7 dias, tarefas que foram para ela por troca, porcentagem oficial só se houver — D5) e a chave liga/desliga; faixa de aviso na Operação ("Claude principal sem cota até 19:00 — seguindo na reserva") e etiqueta na linha da execução. **Aprovação do dono antes do código.**
+- [x] **Task F1 — regra pura** `cotas.ts` + spec:
 ```ts
 export interface CartaoDeCota {
   chave: string; rotulo: string; executor: string; ligada: boolean
@@ -272,7 +272,7 @@ export function resumoDasCotas(contas, medidas, semCotaAte, declaradas, agora): 
 export function faixaDeAviso(cartoes: readonly CartaoDeCota[]): string | null
 ```
   Testes: `conta ligada não declarada há 10 min → sem_login`; `tokens5h soma só execuções e turnos encerrados nas últimas 5 h daquela conta`; `trocas7d conta execuções com contaPrevista ≠ conta`; `faixa só aparece com conta ligada sem cota e outra assumindo`; `todas sem cota → faixa diz que a fila espera e quando volta`.
-- [ ] **Task F2 — tela e chaves:** `src/app/(app)/fabrica/cotas/page.tsx` + componente + `.test.tsx`; Server Action `alternarConta(chave)` → `service.alternarConta` com `exigirPermissao(sujeito, 'configuracoes.gerenciar')`, revalida e grava `atualizadaPorId`; aba só com o módulo ligado (catálogo D71). Faixa e etiqueta em `painel-de-operacao.tsx`. Se a P3a provou a porcentagem oficial, o worker a envia no resultado (`usoDaConta`) e ela é guardada na execução. Conferir no navegador. Commit `feat(fabrica): contas e cotas (P3f)`.
+- [x] **Task F2 — tela e chaves:** `src/app/(app)/fabrica/cotas/page.tsx` + componente + `.test.tsx`; Server Action `alternarConta(chave)` → `service.alternarConta` com `exigirPermissao(sujeito, 'configuracoes.gerenciar')`, revalida e grava `atualizadaPorId`; aba só com o módulo ligado (catálogo D71). Faixa e etiqueta em `painel-de-operacao.tsx`. Se a P3a provou a porcentagem oficial, o worker a envia no resultado (`usoDaConta`) e ela é guardada na execução. Conferir no navegador. Commit `feat(fabrica): contas e cotas (P3f)`.
 - [ ] **Aceite AC-P3-3:** dono abre "Cotas", vê as quatro contas, desliga e religa uma, e vê a faixa quando a principal estiver sem cota.
 
 ---

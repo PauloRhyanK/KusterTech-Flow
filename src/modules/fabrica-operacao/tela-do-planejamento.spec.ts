@@ -246,3 +246,30 @@ describe('esperaDoDono', () => {
     expect(esperaDoDono(paraAprovar, { ...datas, revisao: null })).toBeNull()
   })
 })
+
+describe('fontes usadas (K2)', () => {
+  const fonte = { fonteId: 'f1', inicioSeg: 1630, ponto: 'Aviso pelo WhatsApp' }
+  test('a versão do plano mostra as fontes citadas', () => {
+    const t = montarTela(
+      entrada({
+        ultima: revisao({ conteudo: { ...(revisao().conteudo as object), fontes: [fonte] } }),
+      }),
+    )
+    expect(t.plano?.fontes).toEqual([fonte])
+  })
+  test('o rascunho que veio com a pergunta também', () => {
+    const p = pergunta('Sigo com o WhatsApp?')
+    p.pergunta!.rascunho = { objetivo: 'Aviso de pedido pronto', fontes: [fonte] }
+    expect(montarTela(entrada({ mensagens: [p] })).plano?.fontes).toEqual([fonte])
+  })
+  test('fonte mal formada fica de fora', () => {
+    const t = montarTela(
+      entrada({
+        ultima: revisao({
+          conteudo: { ...(revisao().conteudo as object), fontes: [{ fonteId: 3 }, fonte] },
+        }),
+      }),
+    )
+    expect(t.plano?.fontes).toEqual([fonte])
+  })
+})

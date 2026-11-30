@@ -3,7 +3,9 @@ import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
+import { obterCotas } from '@/modules/fabrica-operacao/queries-das-cotas'
 import {
+  alternarConta,
   criarWorker,
   pegarTarefa,
   receberResultado,
@@ -364,6 +366,59 @@ describe('contas de execução (P3b)', () => {
       })
       expect(await db.demanda.findUniqueOrThrow({ where: { id } })).toMatchObject({
         modeloEscolhido: 'claude:opus',
+      })
+    })
+  })
+
+  describe('tela Contas e cotas (P3f)', () => {
+    test('o dono desliga e religa uma conta; fica registrado quem mexeu', async () => {
+      expect(await alternarConta(admin, 'fabrica-reserva', false)).toEqual({
+        rotulo: 'Claude reserva',
+        ligada: false,
+      })
+      expect(
+        await db.contaDeExecucao.findUniqueOrThrow({ where: { chave: 'fabrica-reserva' } }),
+      ).toMatchObject({ ligada: false, atualizadaPorId: admin.usuarioId })
+      await alternarConta(admin, 'fabrica-reserva', true)
+      expect(
+        await db.contaDeExecucao.findUniqueOrThrow({ where: { chave: 'fabrica-reserva' } }),
+      ).toMatchObject({ ligada: true })
+    })
+
+    test('sem configuracoes.gerenciar não liga nem desliga', async () => {
+      const leitor: Sujeito = {
+        usuarioId: admin.usuarioId,
+        papeis: [{ papel: 'LEITOR', clienteId: null }],
+      }
+      await expect(alternarConta(leitor, 'fabrica', false)).rejects.toThrow()
+      expect(
+        await db.contaDeExecucao.findUniqueOrThrow({ where: { chave: 'fabrica' } }),
+      ).toMatchObject({ ligada: true })
+      expect((await obterCotas(leitor, AGORA)).podeAlterar).toBe(false)
+    })
+
+    test('conta que não existe → erro de domínio', async () => {
+      await expect(alternarConta(admin, 'nao-existe', true)).rejects.toThrow(
+        'Conta não encontrada.',
+      )
+    })
+
+    test('principal sem cota e reserva livre: cartões, troca contada e faixa', async () => {
+      await registrarContas(w1, 'fabrica, fabrica-reserva', AGORA)
+      await plano([etapa('a'), etapa('b')])
+      const t = await pegarTarefa(w1, AGORA)
+      await semCota(w1, t!.execucaoId, t!.geracao, depois(120))
+      await pegarTarefa(w1, depois(1))
+
+      const cotas = await obterCotas(admin, depois(2))
+      expect(cotas.podeAlterar).toBe(true)
+      const por = new Map(cotas.cartoes.map((c) => [c.chave, c]))
+      expect(por.get('fabrica')).toMatchObject({ estado: 'sem_cota', voltaEm: depois(120) })
+      expect(por.get('fabrica-reserva')).toMatchObject({ estado: 'livre', trocas7d: 1 })
+      expect(por.get('fabrica-codex')).toMatchObject({ estado: 'desligada' })
+      expect(cotas.faixa).toEqual({
+        tipo: 'atencao',
+        texto: 'Claude principal sem cota até 14:00 — seguindo na reserva.',
       })
     })
   })

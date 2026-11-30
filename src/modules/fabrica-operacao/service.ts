@@ -285,6 +285,29 @@ export async function revogarWorker(sujeito: Sujeito, id: string): Promise<void>
   })
 }
 
+/**
+ * Liga ou desliga uma conta de execução (P3f). Recebe o estado que o dono quer, não um "alternar" às
+ * cegas: dois cliques seguidos não se desfazem. A tarefa que já roda nela termina; as próximas seguem a regra.
+ */
+export async function alternarConta(
+  sujeito: Sujeito,
+  chave: string,
+  ligada: boolean,
+): Promise<{ rotulo: string; ligada: boolean }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave },
+    select: { rotulo: true, ligada: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  if (atual.ligada === ligada) return { rotulo: atual.rotulo, ligada }
+  await db.contaDeExecucao.update({
+    where: { chave },
+    data: { ligada, atualizadaPorId: sujeito.usuarioId },
+  })
+  return { rotulo: atual.rotulo, ligada }
+}
+
 /** O que o worker conferiu do toolkit no último pedido (para a Operação). */
 export async function registrarToolkit(
   workerId: string,

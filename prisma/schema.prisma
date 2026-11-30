@@ -1745,34 +1745,35 @@ model VersaoDoItem {
 
 /// Fonte original do conhecimento (documento, reunião, texto). O conteúdo fica fora do Git (K1).
 model FonteDeConhecimento {
-  id              String                  @id @default(uuid())
-  titulo          String
+  id                      String                   @id @default(uuid())
+  titulo                  String
   /// texto, documento, pdf, audio, video.
-  tipo            String
-  clienteId       String?
-  projetoId       String?
-  demandaId       String?
+  tipo                    String
+  clienteId               String?
+  projetoId               String?
+  demandaId               String?
   /// Áudio ou documento anexado a uma ideia do Estúdio.
-  ideiaId         String?
-  duracaoSeg      Int?
-  dataDoDocumento DateTime?
+  ideiaId                 String?
+  duracaoSeg              Int?
+  dataDoDocumento         DateTime?
   /// interna, confidencial, restrita.
-  classificacao   String                  @default("interna")
+  classificacao           String                   @default("interna")
   /// Quem autorizou o uso (texto livre curto); obrigatório para áudio e vídeo.
-  consentimento   String?
-  retencaoAte     DateTime?
+  consentimento           String?
+  retencaoAte             DateTime?
   /// disponivel, aguardando_processamento, removida.
-  estado          String                  @default("disponivel")
-  criadaPorId     String
-  criadaEm        DateTime                @default(now())
-  removidaEm      DateTime?
-  removidaPorId   String?
-  motivoRemocao   String?
-  cliente         Cliente?                @relation(fields: [clienteId], references: [id], onDelete: Cascade)
-  projeto         Projeto?                @relation(fields: [projetoId], references: [id], onDelete: Cascade)
-  ideia           Ideia?                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
-  revisoes        RevisaoDaFonte[]
-  relacoes        RelacaoDeConhecimento[]
+  estado                  String                   @default("disponivel")
+  criadaPorId             String
+  criadaEm                DateTime                 @default(now())
+  removidaEm              DateTime?
+  removidaPorId           String?
+  motivoRemocao           String?
+  cliente                 Cliente?                 @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  projeto                 Projeto?                 @relation(fields: [projetoId], references: [id], onDelete: Cascade)
+  ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  revisoes                RevisaoDaFonte[]
+  relacoes                RelacaoDeConhecimento[]
+  mensagensDoPlanejamento MensagemDoPlanejamento[]
 
   @@index([projetoId, estado])
   @@index([ideiaId])
@@ -1867,8 +1868,8 @@ model ConsultaDeConhecimento {
 
 /// Conversa de planejamento da Fábrica 2.0 ("Planejar comigo"): dono e Fábrica, uma mensagem por vez.
 model MensagemDoPlanejamento {
-  seq       BigInt   @id @default(autoincrement())
-  id        String   @unique @default(uuid())
+  seq       BigInt               @id @default(autoincrement())
+  id        String               @unique @default(uuid())
   demandaId String
   /// `dono` ou `fabrica`.
   autor     String
@@ -1880,12 +1881,16 @@ model MensagemDoPlanejamento {
   /// Opção escolhida pelo dono (rótulo), quando respondeu por opção.
   opcao     String?
   /// Turno que produziu a mensagem da Fábrica.
-  turnoId   String?  @unique
+  turnoId   String?              @unique
   usuarioId String?
-  criadaEm  DateTime @default(now())
-  demanda   Demanda  @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+  /// Reunião anexada pelo dono (K2): o planejador lê a transcrição com os minutos.
+  fonteId   String?
+  criadaEm  DateTime             @default(now())
+  demanda   Demanda              @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+  fonte     FonteDeConhecimento? @relation(fields: [fonteId], references: [id], onDelete: SetNull)
 
   @@index([demandaId, seq])
+  @@index([fonteId])
 }
 
 /// Uma vez do planejador ou do crítico, rodada pelo worker da oficina com reserva (como as execuções).

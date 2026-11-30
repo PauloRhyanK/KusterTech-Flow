@@ -17,6 +17,8 @@ const NOME: Record<ReturnType<typeof iconeDoTipo>['letra'], string> = {
   F: 'Função nova',
   '?': 'Sem tipo ainda',
   P: 'Publicação',
+  R: 'Reunião',
+  '!': 'Conflito',
 }
 
 /** `nome` troca a dica padrão da letra (o "F" da Fábrica no Decidir não é "Função nova"). */

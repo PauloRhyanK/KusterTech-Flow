@@ -85,6 +85,12 @@ describe('respostaDoDonoSchema', () => {
     expect(respostaDoDonoSchema.safeParse({ texto: 'Prefiro o real' }).success).toBe(true)
     expect(respostaDoDonoSchema.safeParse({ texto: ' ' }).success).toBe(false)
   })
+  test('anexar uma reunião vale sozinho; id fora do formato não', () => {
+    const fonteId = '6f1c2a3b-1111-4222-8333-944455556666'
+    expect(respostaDoDonoSchema.safeParse({ fonteId }).success).toBe(true)
+    expect(respostaDoDonoSchema.safeParse({ texto: 'Veja a reunião', fonteId }).success).toBe(true)
+    expect(respostaDoDonoSchema.safeParse({ fonteId: 'x' }).success).toBe(false)
+  })
 })
 
 describe('historicoDasVersoes', () => {

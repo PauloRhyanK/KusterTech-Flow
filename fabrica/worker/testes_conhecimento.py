@@ -122,6 +122,36 @@ class ItensValidosTest(unittest.TestCase):
         self.assertEqual(conhecimento.itens_validos({"itens": "nada"}, {0}), [])
 
 
+class ConflitoTest(unittest.TestCase):
+    EXISTENTE = "99999999-2222-3333-4444-555555555555"
+
+    def test_contradiz_so_guarda_ids_do_pacote(self):
+        saida = {"itens": [
+            {"tipo": "decisao", "dimensao": "negocio", "titulo": "Preço sobe direto", "resumo": "R",
+             "fragmentos": [0], "contradiz": [self.EXISTENTE, "inventado", self.EXISTENTE]},
+            {"tipo": "regra", "dimensao": "negocio", "titulo": "Sem conflito", "resumo": "R", "fragmentos": [0],
+             "contradiz": []},
+        ]}
+        itens = conhecimento.itens_validos(saida, {0}, {self.EXISTENTE})
+        self.assertEqual(itens[0]["contradiz"], [self.EXISTENTE])
+        self.assertNotIn("contradiz", itens[1])
+
+    def test_sem_existentes_nunca_envia_contradiz(self):
+        saida = {"itens": [{"tipo": "decisao", "dimensao": "negocio", "titulo": "T", "resumo": "R",
+                            "fragmentos": [0], "contradiz": [self.EXISTENTE]}]}
+        self.assertNotIn("contradiz", conhecimento.itens_validos(saida, {0})[0])
+
+    def test_prompt_mostra_os_existentes_como_dado(self):
+        tarefa = tarefa_extrair()
+        tarefa["existentes"] = [{"id": self.EXISTENTE, "tipo": "decisao", "situacao": "confirmado",
+                                 "titulo": "A Marta aprova", "resumo": "Tudo passa pela Marta."}]
+        p = conhecimento.prompt_da_extracao(tarefa)
+        self.assertIn(self.EXISTENTE, p)
+        self.assertIn("A Marta aprova", p)
+        self.assertIn("contradiz", p)
+        self.assertIn("contradiz", conhecimento.SCHEMA_DA_EXTRACAO["properties"]["itens"]["items"]["properties"])
+
+
 class PromptTest(unittest.TestCase):
     def test_o_texto_vai_marcado_como_dado_com_o_minuto(self):
         p = conhecimento.prompt_da_extracao(tarefa_extrair())

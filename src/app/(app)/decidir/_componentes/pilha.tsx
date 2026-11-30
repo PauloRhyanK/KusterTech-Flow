@@ -25,6 +25,11 @@ export function iconeDoItem(item: ItemDaPilha): {
   if (item.ref.tipo === 'planejamento') {
     return { icone: { letra: '?', tom: 'informacao' }, nome: 'Planejamento' }
   }
+  if (item.ref.tipo === 'reuniao')
+    return { icone: { letra: 'R', tom: 'informacao' }, nome: 'Reunião' }
+  if (item.ref.tipo === 'conflito') {
+    return { icone: { letra: '!', tom: 'atencao' }, nome: 'Duas reuniões discordam' }
+  }
   return { icone: iconeDoTipo(item.ref.tipoDeDemanda) }
 }
 

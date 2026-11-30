@@ -108,6 +108,24 @@ else
   backup_de_arquivos "configuração da Fábrica" --tag fabrica --host oficina \
     "${exclusoes[@]}" "${fontes[@]}" ||
     falhar "backup da configuração da Fábrica falhou"
+fi
+
+# 4. Banco do Doop, o editor do Canvas (D85; projeto compose `doop`, em ~devops/doop). Mesmo
+#    caminho do dump do Flow: pg_dump -Fc direto para o restic. Doop parado não é falha.
+doop_db=$(docker ps -q --filter "label=com.docker.compose.project=${OFICINA_PROJETO_DOOP:-doop}" \
+  --filter label=com.docker.compose.service=db | head -1)
+if [[ -z "$doop_db" ]]; then
+  log "Doop não está rodando; sem backup dele"
+elif ((SIMULAR)); then
+  log "[simular] pg_dump do doop -> restic (tag doop)"
+else
+  docker exec "$doop_db" pg_dump -U doop -Fc doop |
+    restic backup --stdin --stdin-filename doop.dump --tag doop --host oficina ||
+    falhar "pg_dump ou envio do dump do Doop falhou"
+fi
+
+# 5. Retenção, conferência e registro do resultado (só na rodada de verdade)
+if ((!SIMULAR)); then
   # retenção: 7 diários, 4 semanais, 6 mensais
   restic forget --host oficina --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune ||
     falhar "restic forget/prune falhou"

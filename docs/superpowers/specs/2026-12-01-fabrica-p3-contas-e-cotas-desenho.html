@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Contas e cotas (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120; --surface: #121a2c; --surface-subtle: #0f1728; --surface-elevated: #1a2338;
+        --text-primary: #e8efff; --text-secondary: #a7b4c9; --text-tertiary: #7e8da6;
+        --border: #26334a; --border-strong: #34445f; --tech: #5b8ff9; --sucesso: #72d9a2;
+        --atencao: #f2b85b; --erro: #f28b82; --execucao: #b49ae8;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--text-primary); font: 14px/1.5 Inter, system-ui, sans-serif; padding: 28px 16px 64px; }
+      .quadro { max-width: 1080px; margin: 0 auto 56px; }
+      .rotulo { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+      .lado { display: grid; grid-template-columns: 1fr 360px; gap: 24px; align-items: start; }
+      h1 { font-size: 22px; margin: 0 0 2px; }
+      .meta { font-size: 12px; color: var(--text-tertiary); }
+      .ajuda { font-size: 12px; color: var(--text-secondary); margin: 4px 0 0; }
+      .abas { display: flex; gap: 18px; border-bottom: 1px solid var(--border); margin: 14px 0 20px; font-size: 14px; color: var(--text-tertiary); overflow-x: auto; }
+      .abas span { padding: 8px 0; white-space: nowrap; }
+      .abas .ativa { color: var(--text-primary); border-bottom: 2px solid var(--tech); }
+      .grade { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+      .conta { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 16px 18px; }
+      .conta.apagada { opacity: .6; }
+      .topo { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+      .nome { font-weight: 600; font-size: 15px; }
+      .estado { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 6px; }
+      .estado i { width: 8px; height: 8px; border-radius: 99px; display: inline-block; }
+      .livre i { background: var(--sucesso); } .livre { color: var(--sucesso); }
+      .semcota i { background: var(--atencao); } .semcota { color: var(--atencao); }
+      .semlogin i { background: var(--erro); } .semlogin { color: var(--erro); }
+      .desligada i { background: var(--text-tertiary); } .desligada { color: var(--text-tertiary); }
+      .chave { width: 44px; height: 26px; border-radius: 99px; background: var(--tech); position: relative; flex: none; }
+      .chave::after { content: ""; position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 99px; background: #0b1120; }
+      .chave.off { background: var(--border-strong); }
+      .chave.off::after { right: auto; left: 3px; background: var(--text-tertiary); }
+      .numeros { display: flex; gap: 22px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+      .numeros b { display: block; font-size: 18px; }
+      .numeros span { font-size: 12px; color: var(--text-tertiary); }
+      .barra { height: 6px; border-radius: 99px; background: var(--surface-elevated); margin-top: 12px; overflow: hidden; }
+      .barra i { display: block; height: 100%; background: var(--atencao); }
+      .faixa { padding: 12px 16px; border-radius: 12px; background: color-mix(in srgb, var(--atencao) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--atencao) 45%, var(--border)); margin-bottom: 18px; }
+      .faixa.erro { background: color-mix(in srgb, var(--erro) 10%, var(--surface)); border-color: color-mix(in srgb, var(--erro) 45%, var(--border)); }
+      .maquina { display: flex; gap: 12px; align-items: center; border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 14px 16px; }
+      .icone { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-elevated); flex: none; }
+      .etiqueta { font-size: 11px; padding: 2px 8px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--atencao) 60%, var(--border)); color: var(--atencao); margin-left: 6px; white-space: nowrap; }
+      .nota { border-left: 3px solid var(--tech); padding: 8px 12px; color: var(--text-secondary); font-size: 13px; background: var(--surface-subtle); border-radius: 0 10px 10px 0; }
+      .celular { width: 360px; border-radius: 28px; border: 1px solid var(--border-strong); background: var(--background); padding: 18px 14px; }
+      .celular .grade { grid-template-columns: 1fr; gap: 10px; }
+      .celular .conta { padding: 12px 14px; }
+      @media (max-width: 900px) { .lado { grid-template-columns: 1fr; } .celular { width: 100%; } .grade { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <!-- 1. Aba Cotas -->
+    <section class="quadro">
+      <p class="rotulo">1 · Fábrica › Cotas — um cartão por conta, com a chave para ligar e desligar</p>
+      <div class="lado">
+        <div>
+          <h1>Fábrica</h1>
+          <div class="abas"><span>Escritório</span><span>Operação</span><span>Desempenho</span><span class="ativa">Cotas</span><span>Avisos</span><span>Erros</span></div>
+
+          <div class="faixa">
+            <strong>Claude principal sem cota até 19:00 — seguindo na reserva.</strong>
+          </div>
+
+          <div class="grade">
+            <div class="conta">
+              <div class="topo">
+                <div><div class="nome">Claude principal</div><div class="meta">Claude</div>
+                  <div class="estado semcota"><i></i>Sem cota até 19:00</div></div>
+                <span class="chave" title="Ligada"></span>
+              </div>
+              <div class="barra"><i style="width:100%"></i></div>
+              <p class="meta" style="margin:4px 0 0">100% da janela de 5 h (o Claude informou)</p>
+              <div class="numeros"><div><b>412 mil</b><span>últimas 5 h</span></div><div><b>3,1 mi</b><span>7 dias</span></div><div><b>0</b><span>trocas</span></div></div>
+            </div>
+
+            <div class="conta">
+              <div class="topo">
+                <div><div class="nome">Claude reserva</div><div class="meta">Claude</div>
+                  <div class="estado livre"><i></i>Livre</div></div>
+                <span class="chave"></span>
+              </div>
+              <div class="numeros"><div><b>96 mil</b><span>últimas 5 h</span></div><div><b>540 mil</b><span>7 dias</span></div><div><b>4</b><span>trocas</span></div></div>
+            </div>
+
+            <div class="conta">
+              <div class="topo">
+                <div><div class="nome">Codex</div><div class="meta">Codex</div>
+                  <div class="estado livre"><i></i>Livre</div></div>
+                <span class="chave"></span>
+              </div>
+              <div class="numeros"><div><b>0</b><span>últimas 5 h</span></div><div><b>210 mil</b><span>7 dias</span></div><div><b>0</b><span>trocas</span></div></div>
+            </div>
+
+            <div class="conta">
+              <div class="topo">
+                <div><div class="nome">Antigravity</div><div class="meta">Antigravity</div>
+                  <div class="estado semlogin"><i></i>Sem login na máquina</div></div>
+                <span class="chave"></span>
+              </div>
+              <div class="numeros"><div><b>0</b><span>últimas 5 h</span></div><div><b>0</b><span>7 dias</span></div><div><b>0</b><span>trocas</span></div></div>
+            </div>
+
+            <div class="conta apagada">
+              <div class="topo">
+                <div><div class="nome">Claude 3</div><div class="meta">Claude</div>
+                  <div class="estado desligada"><i></i>Desligada</div></div>
+                <span class="chave off" title="Desligada"></span>
+              </div>
+              <div class="numeros"><div><b>0</b><span>últimas 5 h</span></div><div><b>0</b><span>7 dias</span></div><div><b>0</b><span>trocas</span></div></div>
+            </div>
+          </div>
+          <p class="meta" style="margin-top:14px">Os números contam só o trabalho da Fábrica. Busca com IA e reuniões usam a conta principal e não entram aqui.</p>
+        </div>
+
+        <div>
+          <div class="nota">
+            <p style="margin:0 0 6px"><b>Livre</b>: pode receber tarefa.</p>
+            <p style="margin:0 0 6px"><b>Sem cota até…</b>: a assinatura chegou no limite; volta sozinha na hora marcada.</p>
+            <p style="margin:0 0 6px"><b>Sem login na máquina</b>: está ligada aqui, mas a oficina não está conseguindo usar. Precisa entrar de novo na conta lá.</p>
+            <p style="margin:0"><b>Desligada</b>: a Fábrica não usa essa conta.</p>
+          </div>
+          <p class="ajuda" style="margin-top:12px"><b>Trocas</b>: tarefas dos últimos 7 dias que foram para esta conta porque a primeira escolha estava sem cota ou desligada.</p>
+          <p class="ajuda" style="margin-top:8px">A barra de porcentagem só aparece quando a própria ferramenta informa quanto já foi usado. Sem essa informação, mostramos só os números.</p>
+          <p class="ajuda" style="margin-top:8px">Ao desligar uma conta, a tarefa que já está rodando nela termina; as próximas vão para outra.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Operação -->
+    <section class="quadro">
+      <p class="rotulo">2 · Fábrica › Operação — faixa no topo e etiqueta na máquina que trabalha em outra conta</p>
+      <div class="lado">
+        <div>
+          <div class="faixa">
+            <strong>Claude principal sem cota até 19:00 — seguindo na reserva.</strong>
+          </div>
+          <div class="maquina">
+            <div class="icone"></div>
+            <div>
+              <div style="font-weight:500">oficina-2</div>
+              <div style="color:var(--text-secondary);font-size:13px">Tela de exportação · Relatório mensal · Sonnet <span class="etiqueta">na reserva</span></div>
+            </div>
+          </div>
+          <p class="meta" style="margin-top:10px">A etiqueta diz para onde a tarefa foi: "na reserva", "no Codex", "no Antigravity".</p>
+
+          <p class="rotulo" style="margin-top:28px">Quando todas estão sem cota</p>
+          <div class="faixa erro">
+            <strong>Todas as contas estão sem cota. A fila espera e volta às 19:00.</strong>
+          </div>
+        </div>
+
+        <div class="celular">
+          <p class="meta" style="margin:0 0 10px">Celular · Cotas</p>
+          <div class="faixa" style="font-size:13px"><strong>Claude principal sem cota até 19:00 — seguindo na reserva.</strong></div>
+          <div class="grade">
+            <div class="conta">
+              <div class="topo"><div><div class="nome">Claude principal</div><div class="estado semcota"><i></i>Sem cota até 19:00</div></div><span class="chave"></span></div>
+              <div class="numeros"><div><b>412 mil</b><span>5 h</span></div><div><b>3,1 mi</b><span>7 dias</span></div><div><b>0</b><span>trocas</span></div></div>
+            </div>
+            <div class="conta">
+              <div class="topo"><div><div class="nome">Claude reserva</div><div class="estado livre"><i></i>Livre</div></div><span class="chave"></span></div>
+              <div class="numeros"><div><b>96 mil</b><span>5 h</span></div><div><b>540 mil</b><span>7 dias</span></div><div><b>4</b><span>trocas</span></div></div>
+            </div>
+            <div class="conta apagada">
+              <div class="topo"><div><div class="nome">Claude 3</div><div class="estado desligada"><i></i>Desligada</div></div><span class="chave off"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </body>
+</html>

@@ -8,6 +8,7 @@ import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
+import { decidirProposta, resolverConflito } from '@/modules/conhecimento/reunioes'
 import { confirmarCartao } from '@/modules/decidir/confirmacao'
 import {
   abrirItem,
@@ -176,4 +177,50 @@ export async function guardarAcao(c: string): Promise<EstadoDoDecidir> {
 
 export async function trazerDeVoltaAcao(c: string): Promise<EstadoDoDecidir> {
   return marca('trazer de volta', (s, k) => trazerDeVolta(s, k))(c)
+}
+
+const acaoNaProposta = z.enum(['confirmar', 'contestar', 'rejeitar'])
+const escolhaDoConflito = z.enum(['nova', 'existente', 'propria'])
+const textoCurto = z.string().max(4000)
+
+/** Confirmar, contestar (com a frase do que está errado) ou rejeitar uma proposta que saiu de uma reunião (K2). */
+export async function decidirPropostaAcao(
+  itemId: string,
+  acao: string,
+  motivo: string = '',
+): Promise<EstadoDoDecidir> {
+  exigirModulo('conhecimento')
+  return executar(
+    'decidir a proposta da reunião',
+    () =>
+      id.safeParse(itemId).success &&
+      acaoNaProposta.safeParse(acao).success &&
+      textoCurto.safeParse(motivo).success,
+    async (s) => {
+      await decidirProposta(s, itemId, acaoNaProposta.parse(acao), motivo, new Date())
+      revalidatePath('/conhecimento', 'layout')
+      return {}
+    },
+  )
+}
+
+/** Duas reuniões discordam: o dono escolhe qual vale ou escreve a regra (AC22). */
+export async function resolverConflitoAcao(
+  relacaoId: string,
+  escolha: string,
+  texto: string = '',
+): Promise<EstadoDoDecidir> {
+  exigirModulo('conhecimento')
+  return executar(
+    'resolver o conflito entre reuniões',
+    () =>
+      id.safeParse(relacaoId).success &&
+      escolhaDoConflito.safeParse(escolha).success &&
+      textoCurto.safeParse(texto).success,
+    async (s) => {
+      await resolverConflito(s, relacaoId, escolhaDoConflito.parse(escolha), texto, new Date())
+      revalidatePath('/conhecimento', 'layout')
+      return {}
+    },
+  )
 }

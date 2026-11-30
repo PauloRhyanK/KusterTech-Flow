@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { EstadoDaEtapa, TipoDaEtapa } from './etapas'
 import { PROTEGIDOS_DA_ETAPA } from './gates-da-etapa'
+import { fontesUsadasSchema } from './contrato-do-planejamento'
 import { casaGlob } from './globs'
 
 /** Revisões que esperam algo (validação, crítica, dono): enquanto houver uma, o plano não admite etapas. */
@@ -90,6 +91,8 @@ export const conteudoDoPlanoSchema = z.object({
   qa: z.array(rotaDeQaSchema).max(10).optional(),
   /** Onde a mudança entra, quando o plano já estava aprovado e em andamento. */
   mudanca: mudancaSchema.optional(),
+  /** Reuniões e documentos que sustentaram o plano, com o minuto (K2). */
+  fontes: fontesUsadasSchema.optional(),
 })
 
 export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>
@@ -325,7 +328,8 @@ const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const igual = (a: unknown, b: unknown) => jsonCanonico(a ?? null) === jsonCanonico(b ?? null)
 
 /** Campos do conteúdo com regra própria; qualquer outro campo que mude é material. */
-const CAMPOS_NAO_MATERIAIS: readonly string[] = ['suposicoes', 'estimativa']
+// as fontes citadas só dizem de onde veio cada ponto (K2): trocar o minuto não pede nova aprovação
+const CAMPOS_NAO_MATERIAIS: readonly string[] = ['suposicoes', 'estimativa', 'fontes']
 
 /**
  * O que mudou de forma material (nomes dos campos/etapas); vazio = ajuste técnico que herda a aprovação.

@@ -94,6 +94,9 @@ describe('ACOES_POR_TIPO', () => {
       // O aviso da publicação não fecha por cartão: resolve-se na tela Publicação.
       publicacao: [],
       planejamento: [],
+      // Reunião e conflito (K2) respondem-se no próprio cartão, sem conversa.
+      reuniao: [],
+      conflito: [],
     })
   })
 })

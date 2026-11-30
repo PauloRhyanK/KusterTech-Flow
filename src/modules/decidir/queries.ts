@@ -10,6 +10,12 @@ import { avisosParaODecidir } from '@/modules/fila-de-publicacao/queries'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
 import { triagemSchema } from '@/modules/demandas/contrato'
+import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import {
+  reunioesParaODecidir,
+  type ConflitoDeReunioes,
+  type ReuniaoComPropostas,
+} from '@/modules/conhecimento/reunioes'
 import {
   planejamentosEsperandoODono,
   type PlanejamentoEsperandoODono,
@@ -185,6 +191,23 @@ export async function planejamentosNaPilha(
   }
 }
 
+/**
+ * O que saiu das reuniões (K2) e espera o dono: decisões e regras por reunião e os conflitos entre reuniões. Só
+ * com o módulo do conhecimento e para quem lê o conhecimento; falha de leitura não derruba a pilha.
+ */
+export async function reunioesNaPilha(
+  sujeito: Sujeito,
+): Promise<{ reunioes: ReuniaoComPropostas[]; conflitos: ConflitoDeReunioes[] }> {
+  const nada = { reunioes: [], conflitos: [] }
+  if (!moduloAtivo('conhecimento') || !autorizar(sujeito, 'conhecimento.ler')) return nada
+  try {
+    return await reunioesParaODecidir(await escopoDoLeitor(sujeito))
+  } catch (erro) {
+    log.error({ erro: resumirErroParaLog(erro) }, 'decidir: reuniões não lidas')
+    return nada
+  }
+}
+
 export interface ItemLocalizado {
   item: ItemDaPilha
   demanda: DemandaEsperando | null
@@ -276,12 +299,14 @@ export interface PilhaDoDecidir {
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
-  const [demandas, recebido, lidas, planejamentosLidos] = await Promise.all([
-    demandasEsperando(),
-    obterRetratoMaisRecente(sujeito),
-    publicacoesNaPilha(agora),
-    planejamentosNaPilha(agora),
-  ])
+  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }] =
+    await Promise.all([
+      demandasEsperando(),
+      obterRetratoMaisRecente(sujeito),
+      publicacoesNaPilha(agora),
+      planejamentosNaPilha(agora),
+      reunioesNaPilha(sujeito),
+    ])
   const publicacoes = lidas ?? []
   const planejamentos = planejamentosLidos ?? []
   const decisoes = decisoesDoRetrato(recebido?.retrato ?? null)
@@ -294,6 +319,8 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     decisoes,
     publicacoes,
     planejamentos,
+    reunioes,
+    conflitos,
     marcas: [],
     agora,
     nomeDoProjeto,
@@ -321,6 +348,8 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     decisoes,
     publicacoes,
     planejamentos,
+    reunioes,
+    conflitos,
     marcas: linhas.map((c) => ({
       chave: c.chave,
       encerrada: c.encerradaEm !== null,
