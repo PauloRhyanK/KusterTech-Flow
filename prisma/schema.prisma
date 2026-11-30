@@ -2063,6 +2063,9 @@ model TelaDoCanvas {
   externoId        String?        @unique
   /// ETag da versão do Doop que o Flow conhece (a última trazida ou enviada).
   versaoExterna    String?
+  /// O HTML que o Doop tem desta tela (o enviado depois da navegação, ou o lido); separa edição do dono de
+  /// mudança só de aprovação ou dos carimbos do Doop.
+  htmlNoDoop       String?
   /// draft | ready_for_dev | needs_review, como o Doop estava na última leitura.
   aprovacaoExterna String?
   removidaNoDoopEm DateTime?

@@ -199,6 +199,27 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     expect(vs[0]!.estado).toBe('proposta')
   })
 
+  test('data-ir, carimbos do Doop e aprovar no Doop não criam versão nova', async () => {
+    doop.carimbar = true
+    const canvas = await novoCanvas()
+    const t1 = await novaTela(canvas.id, 'Escolher horário')
+    const t2 = await novaTela(canvas.id, 'Confirmar')
+    await db.versaoDaTela.update({
+      where: { telaId_numero: { telaId: t1.id, numero: 1 } },
+      data: { html: `<main><button data-ir="${t2.id}">Confirmar</button></main>` },
+    })
+    for (const s of [0, 20, 40]) await sincronizarCanvases(doop, seg(s))
+    const f1 = (await db.telaDoCanvas.findUniqueOrThrow({ where: { id: t1.id } })).externoId!
+    expect(doop.frames.get(f1)!.html).toContain('data-doop-id=')
+    expect(doop.frames.get(f1)!.html).toContain('navigate:')
+    for (const s of [60, 80]) await sincronizarCanvases(doop, seg(s))
+    doop.aprovarNoDoop(f1)
+    for (const s of [100, 120, 140]) await sincronizarCanvases(doop, seg(s))
+    expect(await versoes(t1.id)).toHaveLength(1)
+    expect(await versoes(t2.id)).toHaveLength(1)
+    expect(doop.frames.get(f1)!.aprovacao).toBe('draft')
+  })
+
   test('edição no Doop de tela aprovada não muda a aprovada', async () => {
     const { tela, frameId } = await telaSincronizada()
     await db.versaoDaTela.updateMany({ where: { telaId: tela.id }, data: { estado: 'aprovada' } })

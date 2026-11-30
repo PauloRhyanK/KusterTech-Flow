@@ -128,6 +128,19 @@ export function alvosDeNavegacao(html: string): { telaId?: string; frameId?: str
   return alvos.filter((a) => (a.telaId ?? a.frameId ?? '') !== '')
 }
 
+/**
+ * O HTML como dá para comparar com o que o Doop devolve: sem os `data-doop-id` que ele carimba, sem o
+ * `<link data-doop-webfonts>` que ele injeta e sem diferença de espaços.
+ */
+export function htmlComparavel(html: string): string {
+  return html
+    .replace(/<link\b[^>]*\bdata-doop-webfonts\b[^>]*>/gi, '')
+    .replace(/\sdata-doop-id\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/>\s+</g, '><')
+    .trim()
+}
+
 const ID_DO_DOOP = /^[A-Za-z0-9_-]+$/
 
 /** Link do elemento do Doop: /c/<canvas>?frame=<frame>&element=<id>, só da origem do DOOP_URL_PUBLICA. */

@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import {
+  htmlComparavel,
   normalizarNavegacao,
   planoDaSincronia,
   type AcaoDaSincronia,
@@ -172,7 +173,12 @@ async function criarFrame(cliente: ClienteDoop, canvasId: string, telaId: string
   // o frame nasce vazio; a versão atual vai no ciclo seguinte, com If-Match desta versão
   await db.telaDoCanvas.update({
     where: { id: telaId },
-    data: { externoId: frame.id, versaoExterna: frame.versao, aprovacaoExterna: 'draft' },
+    data: {
+      externoId: frame.id,
+      versaoExterna: frame.versao,
+      htmlNoDoop: '',
+      aprovacaoExterna: 'draft',
+    },
   })
 }
 
@@ -196,6 +202,7 @@ async function trazerTelaNova(
           altura: frame.altura,
           externoId: frame.id,
           versaoExterna: lido.versao,
+          htmlNoDoop: lido.html,
           aprovacaoExterna: frame.aprovacao,
         },
       })
@@ -239,16 +246,27 @@ async function trazerEdicao(
         select: { id: true, numero: true, estado: true, html: true, versaoExterna: true },
       })
       const lembrar = () =>
-        tx.telaDoCanvas.update({ where: { id: telaId }, data: { versaoExterna: lido.versao } })
+        tx.telaDoCanvas.update({
+          where: { id: telaId },
+          data: { versaoExterna: lido.versao, htmlNoDoop: lido.html },
+        })
       if (versoes.some((v) => v.versaoExterna === lido.versao)) return void (await lembrar())
       const validas = versoes.filter((v) => v.estado !== 'recusada')
       const atual = validas[0] ?? null
-      // só a aprovação ou o nome mudou no Doop: o HTML é o da versão atual
-      if (atual && atual.html === lido.html) {
-        await tx.versaoDaTela.update({
-          where: { id: atual.id },
-          data: { versaoExterna: lido.versao },
-        })
+      // só a aprovação, o nome ou os carimbos mudaram no Doop: o conteúdo é o que o Flow já conhece
+      const conhecido = tela.htmlNoDoop ?? atual?.html ?? null
+      if (conhecido !== null && htmlComparavel(conhecido) === htmlComparavel(lido.html)) {
+        if (tela.versaoExterna !== null) {
+          await tx.versaoDaTela.updateMany({
+            where: { telaId, versaoExterna: tela.versaoExterna },
+            data: { versaoExterna: lido.versao },
+          })
+        } else if (atual) {
+          await tx.versaoDaTela.update({
+            where: { id: atual.id },
+            data: { versaoExterna: lido.versao },
+          })
+        }
         return void (await lembrar())
       }
       const pendente = atual && atual.versaoExterna === null ? atual : null
@@ -297,11 +315,8 @@ async function enviarVersao(
   ])
   if (!tela.externoId) return
   const externoDe = new Map(telas.flatMap((t) => (t.externoId ? [[t.id, t.externoId]] : [])))
-  const r = await cliente.gravarHtml(
-    tela.externoId,
-    normalizarNavegacao(versao.html, externoDe),
-    acao.seVersao,
-  )
+  const enviado = normalizarNavegacao(versao.html, externoDe)
+  const r = await cliente.gravarHtml(tela.externoId, enviado, acao.seVersao)
   // conflito: o ciclo seguinte traz a edição do dono e reenvia por cima dela
   if (r.tipo === 'conflito') return
   if (r.tipo === 'sumiu') return marcarRemovida(acao.telaId, agora)
@@ -313,7 +328,7 @@ async function enviarVersao(
     })
     await tx.telaDoCanvas.update({
       where: { id: acao.telaId },
-      data: { versaoExterna: r.versao },
+      data: { versaoExterna: r.versao, htmlNoDoop: enviado },
     })
   })
 }

@@ -35,6 +35,11 @@ export class ClienteDoopFalso implements ClienteDoop {
   readonly edicaoAntesDaGravacao = new Map<string, string>()
   /** Frames cuja próxima aprovação o Doop recusa ("the design is still streaming"). */
   readonly aprovacaoRecusada = new Set<string>()
+  /**
+   * Como o Doop real: ao gravar pelo cliente, carimba `data-doop-id` nas tags e injeta o
+   * `<link data-doop-webfonts>` (o HTML lido de volta não é igual ao enviado).
+   */
+  carimbar = false
   private relogio = 1796057956719
   private ids = 0
 
@@ -104,7 +109,7 @@ export class ClienteDoopFalso implements ClienteDoop {
     }
     if (this.conflitoNaProxima.delete(frameId)) return { tipo: 'conflito' }
     if (seVersao !== null && seVersao !== String(f.versao)) return { tipo: 'conflito' }
-    this.escrever(f, html)
+    this.escrever(f, this.carimbar ? carimbado(html) : html)
     return { tipo: 'ok', versao: String(f.versao) }
   }
 
@@ -162,4 +167,12 @@ export class ClienteDoopFalso implements ClienteDoop {
     f.versao = this.proximaVersao()
     if (f.aprovacao === 'ready_for_dev') f.aprovacao = 'needs_review'
   }
+}
+
+let carimbos = 0
+function carimbado(html: string): string {
+  const comIds = html.replace(/<([A-Za-z][A-Za-z0-9-]*)(?=[\s>])/g, (_m, tag: string) => {
+    return `<${tag} data-doop-id="d${++carimbos}"`
+  })
+  return `<link rel="stylesheet" data-doop-webfonts href="https://fonts.exemplo.invalid/css">${comIds}`
 }

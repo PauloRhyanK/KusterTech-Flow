@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   alvosDeNavegacao,
+  htmlComparavel,
   lerLinkDoElemento,
   mapaDoCanvas,
   normalizarNavegacao,
@@ -362,5 +363,31 @@ describe('planoDaSincronia', () => {
       'espelhar_aprovacao',
       'marcar_removida',
     ])
+  })
+})
+
+describe('htmlComparavel', () => {
+  test('ignora os data-doop-id que o Doop carimba', () => {
+    expect(htmlComparavel('<main data-doop-id="a1"><p data-doop-id=\'b_2\'>Oi</p></main>')).toBe(
+      htmlComparavel('<main><p>Oi</p></main>'),
+    )
+  })
+
+  test('ignora o <link data-doop-webfonts> que o Doop injeta', () => {
+    expect(
+      htmlComparavel(
+        '<link rel="stylesheet" data-doop-webfonts href="https://fonts.exemplo.invalid/css"><main>Oi</main>',
+      ),
+    ).toBe(htmlComparavel('<main>Oi</main>'))
+  })
+
+  test('mudança de texto continua diferente', () => {
+    expect(htmlComparavel('<main data-doop-id="a">Oi</main>')).not.toBe(
+      htmlComparavel('<main>Olá</main>'),
+    )
+  })
+
+  test('espaços nas pontas e repetidos não contam', () => {
+    expect(htmlComparavel('  <main>\n  Oi </main>\n')).toBe(htmlComparavel('<main> Oi </main>'))
   })
 })

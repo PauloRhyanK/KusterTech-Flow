@@ -27,6 +27,7 @@ CREATE TABLE "TelaDoCanvas" (
     "altura" INTEGER NOT NULL DEFAULT 900,
     "externoId" TEXT,
     "versaoExterna" TEXT,
+    "htmlNoDoop" TEXT,
     "aprovacaoExterna" TEXT,
     "removidaNoDoopEm" TIMESTAMP(3),
     "criadaEm" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
