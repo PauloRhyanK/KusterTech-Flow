@@ -37,7 +37,11 @@ import {
 } from './contrato-do-planejamento'
 import type { ResultadoDaExecucao } from './etapas'
 import { encerrarVencidos, expiracao, TRAVA_DO_PLANEJAMENTO } from './turnos-reserva'
-import { aplicarDaConversa, ultimaFalaDoDonoNaIdeia } from '@/modules/estudio/turno'
+import {
+  aplicarDaConversa,
+  devolverPedidosParados,
+  ultimaFalaDoDonoNaIdeia,
+} from '@/modules/estudio/turno'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -666,7 +670,11 @@ async function falhar(
   let doMesmoAssunto: Prisma.TurnoDePlanejamentoWhereInput
   if (turno.ideiaId !== null) {
     desde = await ultimaFalaDoDonoNaIdeia(tx, turno.ideiaId)
-    doMesmoAssunto = { ideiaId: turno.ideiaId, finalidade: 'conversar' }
+    // o `desenhar` conta as falhas dele, separadas das da conversa
+    doMesmoAssunto = {
+      ideiaId: turno.ideiaId,
+      finalidade: turno.finalidade === 'desenhar' ? 'desenhar' : 'conversar',
+    }
   } else {
     const demandaId = demandaDoTurno(turno)
     const doDono = await tx.mensagemDoPlanejamento.findFirst({
@@ -709,6 +717,8 @@ async function falhar(
       resultado: resultado as Prisma.InputJsonValue,
     },
   })
+  // o pedido de mudança do turno volta à fila (ou falha na terceira, com o aviso ao dono)
+  if (turno.finalidade === 'desenhar') await devolverPedidosParados(tx, agora)
 }
 
 async function aplicarDoPlanejador(
@@ -963,11 +973,13 @@ export async function receberResultadoDoTurno(
         const conversa = turno.finalidade === 'conversar'
         const aplicar = conversa
           ? aplicarDaConversa
-          : turno.finalidade === 'planejar'
-            ? aplicarDoPlanejador
-            : turno.finalidade === 'testar'
-              ? aplicarDoTeste
-              : aplicarDoCritico
+          : turno.finalidade === 'desenhar'
+            ? async () => false // aplicarDoDesenho chega na Task 13
+            : turno.finalidade === 'planejar'
+              ? aplicarDoPlanejador
+              : turno.finalidade === 'testar'
+                ? aplicarDoTeste
+                : aplicarDoCritico
         const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({

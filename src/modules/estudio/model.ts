@@ -261,6 +261,28 @@ export function vezDoTurnoDoEstudio(f: FotoDaIdeia, agora: Date): VezDoEstudio |
   return null
 }
 
+/**
+ * A vez do turno `desenhar` (E8a): o pedido de mudança aberto mais antigo da ideia, um turno por ideia por vez,
+ * antes do `conversar` da mesma ideia. Falha recente espera o recuo; depois de 3 falhas seguidas o pedido já
+ * foi dado por falho (e o dono avisado) quando a terceira chegou.
+ */
+export function vezDoDesenho(
+  f: {
+    ideiaExplorando: boolean
+    turnoEmCurso: boolean
+    pedidoAberto: { id: string; criadoEm: Date } | null
+    ultimoTurno: FotoDaIdeia['ultimoTurno']
+    falhasSeguidas: number
+  },
+  agora: Date,
+): { tipo: 'desenhar'; pedidoId: string } | null {
+  if (!f.ideiaExplorando || f.turnoEmCurso || f.pedidoAberto === null) return null
+  if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) return null
+  const t = f.ultimoTurno
+  if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
+  return { tipo: 'desenhar', pedidoId: f.pedidoAberto.id }
+}
+
 // ---------------------------------------------------------------- consolidar
 
 /** O último motivo de `podeConsolidar` antes do motor: a folha de consolidar pede o projeto. */

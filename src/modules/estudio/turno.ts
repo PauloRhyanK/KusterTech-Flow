@@ -17,7 +17,8 @@ import {
   expiracao,
   TRAVA_DO_PLANEJAMENTO,
 } from '@/modules/fabrica-operacao/turnos-reserva'
-import { versaoVigente } from './canvas'
+import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
+import { mapaDoCanvas, versaoVigente } from './canvas'
 import { abrirCanvasNaTx, criarTelaNoCanvas, novaVersaoDaTela } from './canvas-service'
 import {
   aplicarPropostas,
@@ -36,6 +37,7 @@ import {
   lerEscopo,
   lerParceiro,
   MAX_SEGUIDOS_SEM_O_DONO,
+  vezDoDesenho,
   vezDoTurnoDoEstudio,
   type Autonomia,
   type FotoDaIdeia,
@@ -45,7 +47,7 @@ import {
 
 type Tx = Prisma.TransactionClient
 
-export const DO_ESTUDIO = ['conversar'] as const
+export const DO_ESTUDIO = ['conversar', 'desenhar'] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
 export const SEM_TRANSCRICAO = '[áudio sem transcrição]'
@@ -98,6 +100,22 @@ export interface PacoteDaConversa {
       htmlCortado: boolean
     }[]
   } | null
+}
+
+/**
+ * O pacote do turno `desenhar` (E8a): uma tela, o elemento e o pedido. O HTML da versão base vai à parte
+ * (`tarefa.desenho.html`, gravado pelo worker em `tela.html`); nada do Doop (URL, chave, ids) entra aqui.
+ */
+export interface PacoteDoDesenho {
+  ideia: { titulo: string }
+  tela: { id: string; nome: string; trilha: string; largura: number; altura: number }
+  base: { numero: number }
+  elemento: { doopId: string | null; seletor: string; nome: string; texto: string }
+  pedido: string
+  decisoesAprovadas: string[]
+  /** Para a navegação com `data-ir="<id>"`. */
+  outrasTelas: { id: string; nome: string }[]
+  identidade: string | null
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -216,7 +234,8 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
   })
   const encerrados = turnos.filter((t) => t.encerradoEm !== null)
   const ultimoOk = encerrados.find((t) => !t.falhou)
-  const [naoLidas, ultimaDoDono, ultimaDaConversa, ultimoAviso] = await Promise.all([
+  // um turno do Estúdio por ideia por vez: o `desenhar` em curso também segura o `conversar`
+  const [naoLidas, ultimaDoDono, ultimaDaConversa, ultimoAviso, emCurso] = await Promise.all([
     tx.mensagemDaIdeia.findMany({
       where: { ideiaId, autor: 'dono', seq: { gt: ultimoOk?.ateSeq ?? BigInt(0) } },
       select: { texto: true, fonteId: true, ferramentasPedidas: true },
@@ -235,6 +254,9 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
       where: { ideiaId, autor: 'sistema', texto: AVISO_DE_FALHAS },
       orderBy: { seq: 'desc' },
       select: { criadaEm: true },
+    }),
+    tx.turnoDePlanejamento.count({
+      where: { ideiaId, finalidade: { in: [...DO_ESTUDIO] }, encerradoEm: null },
     }),
   ])
   let aguardandoTranscricao = false
@@ -257,7 +279,7 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
     foto: {
       estado: ideia.estado as FotoDaIdeia['estado'],
       autonomia: autonomiaDe(ideia.autonomiaDoPlanejamento),
-      turnoEmCurso: turnos.some((t) => t.encerradoEm === null),
+      turnoEmCurso: emCurso > 0,
       donoNaoLido: naoLidas.length > 0,
       aguardandoTranscricao,
       transcricaoChegou,
@@ -527,6 +549,13 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           WHERE m."ideiaId" = i."id" AND m."autor" = 'dono' AND m."seq" > COALESCE(ok."ateSeq", 0)
         )
         OR ok."resultado"->>'continuar' = 'true'
+        -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
+        OR EXISTS (
+          SELECT 1 FROM "PedidoNaTela" p
+          JOIN "TelaDoCanvas" tc ON tc."id" = p."telaId"
+          JOIN "Canvas" c ON c."id" = tc."canvasId"
+          WHERE c."ideiaId" = i."id" AND p."estado" = 'aberto'
+        )
         -- áudio longo lido sem texto cuja transcrição ficou pronta depois do último turno
         OR EXISTS (
           SELECT 1 FROM "MensagemDaIdeia" m
@@ -542,9 +571,221 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
   return linhas.map((l) => l.id)
 }
 
+// ---------------------------------------------------------------- desenhar
+
+const AVISO_DO_DESENHO_FALHO = (n: number) =>
+  `O parceiro não conseguiu desenhar a tela ${n} depois de três tentativas. Peça de novo.`
+const AVISO_DA_TELA_MUDADA = (n: number) =>
+  `A tela ${n} mudou antes de o parceiro começar; peça de novo.`
+
+/** O número da tela no canvas (1..N, como no mapa e no inspetor). */
+export async function numeroDaTela(tx: Tx | typeof db, telaId: string): Promise<number> {
+  const tela = await tx.telaDoCanvas.findUnique({
+    where: { id: telaId },
+    select: { canvasId: true },
+  })
+  if (!tela) return 0
+  const telas = await tx.telaDoCanvas.findMany({
+    where: { canvasId: tela.canvasId },
+    select: { id: true, nome: true, trilha: true, ordem: true },
+  })
+  return (
+    mapaDoCanvas(telas)
+      .flatMap((g) => g.telas)
+      .find((t) => t.id === telaId)?.n ?? 0
+  )
+}
+
+/** Turnos `desenhar` da ideia desde o pedido: o último e as falhas seguidas (o recuo é o de sempre). */
+async function falhasDoDesenho(
+  tx: Tx,
+  ideiaId: string,
+  desde: Date,
+): Promise<{ ultimoTurno: FotoDaIdeia['ultimoTurno']; falhasSeguidas: number }> {
+  const turnos = await tx.turnoDePlanejamento.findMany({
+    where: {
+      ideiaId,
+      finalidade: 'desenhar',
+      encerradoEm: { not: null },
+      iniciadoEm: { gte: desde },
+    },
+    orderBy: { iniciadoEm: 'desc' },
+    take: 10,
+    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true },
+  })
+  let falhasSeguidas = 0
+  for (const t of turnos) {
+    if (!t.falhou) break
+    falhasSeguidas++
+  }
+  const u = turnos[0]
+  return {
+    ultimoTurno: u
+      ? { falhou: u.falhou, em: u.encerradoEm!, tentarDepoisDe: u.tentarDepoisDe }
+      : null,
+    falhasSeguidas,
+  }
+}
+
 /**
- * O próximo turno de conversa para este worker, se houver: a ideia em conversa há mais tempo sem
- * atividade cuja vez é do parceiro. Nada em execução é tocado; só a ordem da fila muda (decisão 4).
+ * Pedidos `em_curso` cujo turno terminou sem versão (falha, saída inválida, reserva vencida): voltam a `aberto`
+ * para o próximo turno; na terceira falha seguida o pedido é dado por falho e o dono é avisado na conversa.
+ */
+export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void> {
+  const pedidos = await tx.pedidoNaTela.findMany({
+    where: { estado: 'em_curso' },
+    select: {
+      id: true,
+      telaId: true,
+      turnoId: true,
+      criadoEm: true,
+      tela: { select: { canvas: { select: { ideiaId: true } } } },
+    },
+  })
+  if (pedidos.length === 0) return
+  const ativos = new Set(
+    (
+      await tx.turnoDePlanejamento.findMany({
+        where: {
+          id: { in: pedidos.flatMap((p) => (p.turnoId ? [p.turnoId] : [])) },
+          encerradoEm: null,
+        },
+        select: { id: true },
+      })
+    ).map((t) => t.id),
+  )
+  for (const p of pedidos) {
+    if (p.turnoId !== null && ativos.has(p.turnoId)) continue
+    const ideiaId = p.tela.canvas.ideiaId
+    const { falhasSeguidas } = await falhasDoDesenho(tx, ideiaId, p.criadoEm)
+    if (falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
+      await tx.pedidoNaTela.update({ where: { id: p.id }, data: { estado: 'falhou' } })
+      await avisar(tx, ideiaId, AVISO_DO_DESENHO_FALHO(await numeroDaTela(tx, p.telaId)), agora)
+    } else {
+      await tx.pedidoNaTela.update({
+        where: { id: p.id },
+        data: { estado: 'aberto', turnoId: null },
+      })
+    }
+  }
+}
+
+type PedidoLido = Prisma.PedidoNaTelaGetPayload<object>
+
+/**
+ * O pedido aberto mais antigo da ideia, se for a vez dele (`vezDoDesenho`). A base tem de ser a versão vigente da
+ * tela (`versaoVigente`): se outra versão passou à frente antes de o turno começar, o pedido falha com o aviso.
+ */
+async function pedidoDaVez(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  foto: FotoDaIdeia,
+  agora: Date,
+): Promise<{ pedido: PedidoLido; base: { id: string; numero: number } } | null> {
+  const pedido = await tx.pedidoNaTela.findFirst({
+    where: { estado: 'aberto', tela: { canvas: { ideiaId: ideia.id } } },
+    orderBy: { criadoEm: 'asc' },
+  })
+  if (!pedido) return null
+  const vez = vezDoDesenho(
+    {
+      ideiaExplorando: ideia.estado === 'explorando',
+      turnoEmCurso: foto.turnoEmCurso,
+      pedidoAberto: pedido,
+      ...(await falhasDoDesenho(tx, ideia.id, pedido.criadoEm)),
+    },
+    agora,
+  )
+  if (vez === null) return null
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { telaId: pedido.telaId },
+    orderBy: { numero: 'desc' },
+    select: { id: true, numero: true, estado: true },
+  })
+  const vigente = versaoVigente(versoes)
+  if (vigente?.id !== pedido.versaoBaseId) {
+    await tx.pedidoNaTela.update({ where: { id: pedido.id }, data: { estado: 'falhou' } })
+    await avisar(tx, ideia.id, AVISO_DA_TELA_MUDADA(await numeroDaTela(tx, pedido.telaId)), agora)
+    return null
+  }
+  return { pedido, base: vigente }
+}
+
+const textoDe = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
+
+/** O elemento como foi gravado pelo pedido (já validado na entrada); aqui só cortado e tipado. */
+function elementoDoPedido(v: unknown): PacoteDoDesenho['elemento'] {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  return {
+    doopId: typeof o.doopId === 'string' ? o.doopId.slice(0, 80) : null,
+    seletor: textoDe(o.seletor, 400),
+    nome: textoDe(o.nome, 60),
+    texto: textoDe(o.texto, 120),
+  }
+}
+
+async function montarPacoteDoDesenho(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  pedido: PedidoLido,
+  base: { id: string; numero: number },
+): Promise<{ pacote: PacoteDoDesenho; html: string }> {
+  const [tela, versao, decisoes] = await Promise.all([
+    tx.telaDoCanvas.findUniqueOrThrow({
+      where: { id: pedido.telaId },
+      select: {
+        id: true,
+        nome: true,
+        trilha: true,
+        largura: true,
+        altura: true,
+        canvas: {
+          select: {
+            identidade: true,
+            telas: {
+              where: { removidaNoDoopEm: null, id: { not: pedido.telaId } },
+              orderBy: { ordem: 'asc' },
+              select: { id: true, nome: true },
+            },
+          },
+        },
+      },
+    }),
+    tx.versaoDaTela.findUniqueOrThrow({ where: { id: base.id }, select: { html: true } }),
+    tx.registroDaIdeia.findMany({
+      where: { ideiaId: ideia.id, tipo: 'decisao', estado: 'aprovada' },
+      orderBy: { criadoEm: 'asc' },
+      select: { texto: true },
+    }),
+  ])
+  const nome = (tela.canvas.identidade as { nome?: unknown } | null)?.nome
+  return {
+    html: versao.html,
+    pacote: {
+      ideia: { titulo: ideia.titulo },
+      tela: {
+        id: tela.id,
+        nome: tela.nome,
+        trilha: tela.trilha,
+        largura: tela.largura,
+        altura: tela.altura,
+      },
+      base: { numero: base.numero },
+      elemento: elementoDoPedido(pedido.elemento),
+      pedido: pedido.texto,
+      decisoesAprovadas: decisoes.map((d) => d.texto),
+      outrasTelas: tela.canvas.telas,
+      identidade: typeof nome === 'string' && nome.trim() !== '' ? nome : null,
+    },
+  }
+}
+
+// ---------------------------------------------------------------- pegar o turno
+
+/**
+ * O próximo turno do Estúdio para este worker, se houver: a ideia em conversa há mais tempo sem atividade cuja
+ * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto) e depois o `conversar`; um
+ * turno por ideia por vez. Nada em execução é tocado; só a ordem da fila muda (decisão 4).
  */
 export async function pegarTurnoDaConversa(
   workerId: string,
@@ -554,6 +795,7 @@ export async function pegarTurnoDaConversa(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
+    await devolverPedidosParados(tx, agora)
     const candidatas = await candidatasAoTurno(tx)
     const porId = new Map(
       (await tx.ideia.findMany({ where: { id: { in: candidatas } } })).map((i) => [i.id, i]),
@@ -561,38 +803,89 @@ export async function pegarTurnoDaConversa(
     const ideias = candidatas.map((id) => porId.get(id)).filter((i) => i !== undefined)
     let contas: Awaited<ReturnType<typeof contextoDeContas>> | null = null
     let semCota: Map<string, Date> | null = null
-    for (const ideia of ideias) {
-      const lida = await fotografar(tx, ideia)
-      const vez = vezDoTurnoDoEstudio(lida.foto, agora)
-      if (vez === null) continue
-      if (vez.tipo === 'avisar_dono') {
-        await avisar(tx, ideia.id, vez.texto, agora)
-        continue
-      }
-      if (bloqueado('parceiro')) continue
+
+    // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a conta
+    // segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
+    // `contaPrevista`; sem nenhuma que sirva, a ideia espera e avisa
+    const escolherConta = async (ideia: LinhaDaIdeia) => {
+      if (bloqueado('parceiro')) return null
       const parceiro = lerParceiro(ideia.parceiro)
-      if (parceiro === null) continue
+      if (parceiro === null) return null
       contas ??= await contextoDeContas(tx, workerId, agora)
       semCota ??= await semCotaAte(tx, agora)
-      // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a
-      // conta segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
-      // `contaPrevista`; sem nenhuma que sirva, a conversa espera e avisa
       const doDono = lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro
       const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, doDono)
       if (decisao === null) {
         const volta =
           voltaDaCotaClaude(contas.todas, semCota, agora) ?? semCota.get(doDono.conta ?? 'fabrica')
         if (volta !== undefined && volta > agora) await avisarCota(tx, ideia.id, volta, agora)
+        return null
+      }
+      return paraOWorker(decisao, contas.todas, contas.doWorker, contas.ligadas, semCota, agora)
+    }
+
+    for (const ideia of ideias) {
+      const lida = await fotografar(tx, ideia)
+      const desenho = await pedidoDaVez(tx, ideia, lida.foto, agora)
+      if (desenho !== null) {
+        const rotada = await escolherConta(ideia)
+        if (rotada === null) continue
+        const { escolha } = rotada
+        const { pacote, html } = await montarPacoteDoDesenho(
+          tx,
+          ideia,
+          desenho.pedido,
+          desenho.base,
+        )
+        const turno = await tx.turnoDePlanejamento.create({
+          data: {
+            ideiaId: ideia.id,
+            finalidade: 'desenhar',
+            motivo: 'pedido',
+            podePerguntar: false,
+            ferramentas: { liberadas: [], web: false, chamadas: [] },
+            modelo: escolha.modelo,
+            conta: escolha.conta,
+            contaPrevista: rotada.contaPrevista,
+            workerId,
+            reservaExpiraEm: expiracao(agora),
+            iniciadoEm: agora,
+          },
+          select: { id: true },
+        })
+        await tx.pedidoNaTela.update({
+          where: { id: desenho.pedido.id },
+          data: { estado: 'em_curso', turnoId: turno.id },
+        })
+        return {
+          execucaoId: turno.id,
+          etapaId: turno.id,
+          geracao: 1,
+          tipo: 'executar',
+          finalidade: 'desenhar',
+          sha: null,
+          verificacao: '',
+          correcao: null,
+          etapaChave: 'estudio',
+          tipoDaEtapa: 'desenho',
+          instrucoes: '',
+          papel: 'designer',
+          repo: '',
+          prUrl: null,
+          expiraEm: expiracao(agora).toISOString(),
+          desenho: { pacote, html },
+          modelo: escolha.modelo,
+          conta: escolha.conta,
+          executor: escolha.executor,
+        }
+      }
+      const vez = vezDoTurnoDoEstudio(lida.foto, agora)
+      if (vez === null) continue
+      if (vez.tipo === 'avisar_dono') {
+        await avisar(tx, ideia.id, vez.texto, agora)
         continue
       }
-      const rotada = paraOWorker(
-        decisao,
-        contas.todas,
-        contas.doWorker,
-        contas.ligadas,
-        semCota,
-        agora,
-      )
+      const rotada = await escolherConta(ideia)
       if (rotada === null) continue
       const { escolha } = rotada
       const { pacote, ateSeq, ferramentas } = await montarPacote(tx, ideia, vez.motivo, lida)
