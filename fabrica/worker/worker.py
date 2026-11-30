@@ -406,7 +406,7 @@ class Worker:
             cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
         return estudio.turno(
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self.config.claude, modelo,
-            cancelar, self.flow, self.config.prazo_da_conversa_s,
+            cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
         )
 
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:

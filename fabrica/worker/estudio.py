@@ -21,13 +21,34 @@ def montar_pedido() -> str:
     return PROMPT.read_text(encoding="utf-8")
 
 
-def bloqueadas(conversa: dict) -> tuple[str, ...]:
-    web = bool(((conversa or {}).get("ferramentas") or {}).get("web"))
-    return () if web else ad.FERRAMENTAS_DA_WEB
+def web_liberada(conversa: dict) -> bool:
+    return bool(((conversa or {}).get("ferramentas") or {}).get("web"))
+
+
+def servidores_mcp(mcp_config: str | None) -> list[str]:
+    """Os nomes dos servidores na config de MCP do worker (JSON `{"mcpServers": {...}}`); inválida: nenhum."""
+    try:
+        servidores = json.loads(mcp_config or "{}").get("mcpServers") or {}
+    except (ValueError, AttributeError):
+        return []
+    return [n for n in servidores if isinstance(n, str) and n.replace("-", "").replace("_", "").isalnum()]
+
+
+def opcoes_do_agente(conversa: dict, mcp_do_navegador: str | None) -> dict:
+    """Sempre isolado da configuração e dos MCPs do repositório e da conta. Antes de o dono liberar: busca e
+    leitura de páginas bloqueadas, nenhum MCP. Liberada: só elas e o MCP do navegador da config do worker."""
+    if not web_liberada(conversa):
+        return {"isolar": True, "bloquear": ad.FERRAMENTAS_DA_WEB}
+    servidores = servidores_mcp(mcp_do_navegador)
+    return {
+        "isolar": True,
+        "permitir": (*ad.FERRAMENTAS_DA_WEB, *(f"mcp__{n}" for n in servidores)),
+        "mcp_config": mcp_do_navegador if servidores else None,
+    }
 
 
 def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, modelo: str,
-          cancelar: threading.Event, flow, prazo_s: int) -> dict:
+          cancelar: threading.Event, flow, prazo_s: int, mcp_do_navegador: str | None = None) -> dict:
     """`rodar_agente(comando, copia, cancelar, prazo_s=...)`. `flow` fica para as rodadas de ferramenta (E5)."""
     conversa = tarefa.get("conversa") or {}
     repo = conversa.get("repositorio")
@@ -38,7 +59,9 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     try:
         pacote = json.dumps(conversa, ensure_ascii=False, indent=2)
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
-        comando = ad.montar_comando(claude, montar_pedido(), modelo, "leitura", bloquear=bloqueadas(conversa))
+        comando = ad.montar_comando(
+            claude, montar_pedido(), modelo, "leitura", **opcoes_do_agente(conversa, mcp_do_navegador)
+        )
         s = rodar_agente(comando, copia, cancelar, prazo_s=prazo_s)
         falha = gates_do_pr.resultado_de_falha(s)
         if falha is not None:

@@ -70,6 +70,33 @@ class ConversaNoWorkerTest(unittest.TestCase):
         self.assertTrue(set(ad.FERRAMENTAS_DA_WEB) <= set(fechada))
         self.assertFalse(set(ad.FERRAMENTAS_DA_WEB) & set(aberta))
 
+    def test_conversa_ignora_config_e_mcp_do_repositorio_nos_dois_estados(self):
+        mcp = '{"mcpServers": {"navegador": {"command": "npx", "args": ["@playwright/mcp"]}}}'
+        self.config.mcp_do_navegador = mcp
+        f = tw.FlowFalso([self._tarefa(repositorio="dono/repo"), self._tarefa(repositorio="dono/repo", web=True)])
+        w = self.worker(f)
+        w.ciclo()
+        w.ciclo()
+        fechada = f.enviados[0][1]["resultado"]["saida"]
+        aberta = f.enviados[1][1]["resultado"]["saida"]
+        for s in (fechada, aberta):
+            self.assertEqual(s["fontesDeConfiguracao"], "")
+            self.assertTrue(s["mcpEstrito"])
+        # antes de liberar: nenhum MCP, web bloqueada, nada permitido
+        self.assertIsNone(fechada["mcpConfig"])
+        self.assertEqual(fechada["permitidas"], [])
+        # liberada: só a busca, a leitura de páginas e o MCP do navegador da config do worker
+        self.assertEqual(aberta["mcpConfig"], mcp)
+        self.assertEqual(sorted(aberta["permitidas"]), ["WebFetch", "WebSearch", "mcp__navegador"])
+
+    def test_liberada_sem_mcp_do_navegador_so_permite_a_busca(self):
+        self.config.mcp_do_navegador = None
+        f = tw.FlowFalso([self._tarefa(web=True)])
+        self.worker(f).ciclo()
+        s = self._resultado(f)["saida"]
+        self.assertIsNone(s["mcpConfig"])
+        self.assertEqual(sorted(s["permitidas"]), ["WebFetch", "WebSearch"])
+
     def test_resposta_fora_dos_marcadores_e_saida_invalida(self):
         f = tw.FlowFalso([self._tarefa(texto="SEM_MARCADOR")])
         self.worker(f).ciclo()
