@@ -2,6 +2,7 @@
 // Só leitura. Estilos em globals.css (classes op-*); cores só pelos tokens.
 import type { ReactNode } from 'react'
 import type { Icone, Painel } from '@/modules/fabrica-operacao/painel'
+import { FaixaDeCota } from '../_componentes/faixa-de-cota'
 
 const traco = {
   fill: 'none',
@@ -89,6 +90,7 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
   const { situacao, contadores } = painel
   return (
     <div className="space-y-8">
+      <FaixaDeCota faixa={painel.aviso} />
       <div
         className="op-situacao flex flex-wrap items-center gap-5 px-6 py-5"
         data-tipo={situacao.tipo}
@@ -229,6 +231,11 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
                 <div className="min-w-0">
                   <p className="font-medium text-text-primary">{m.nome}</p>
                   <p className="truncate text-sm text-text-secondary">{m.texto}</p>
+                  {m.troca && (
+                    <span className="mt-1 inline-block rounded-full border border-atencao/50 px-2 py-0.5 text-[11px] text-atencao">
+                      {m.troca}
+                    </span>
+                  )}
                   {m.toolkit && (
                     <p
                       className="text-xs text-atencao"

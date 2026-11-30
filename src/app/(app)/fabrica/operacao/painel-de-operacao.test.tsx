@@ -80,4 +80,34 @@ describe('PainelDeOperacao', () => {
     expect(screen.getByText('Nenhuma demanda no motor novo')).toBeInTheDocument()
     expect(screen.queryByText('trabalhando')).not.toBeInTheDocument()
   })
+
+  test('faixa de cota no topo e etiqueta na máquina que trabalha em outra conta (P3f)', () => {
+    render(
+      <PainelDeOperacao
+        painel={montarPainel(
+          {
+            demandas: [],
+            maquinas: [
+              {
+                nome: 'Oficina 2',
+                ultimoSinalEm: AGORA,
+                tarefa: 'tela · Relatório',
+                troca: 'na reserva',
+              },
+            ],
+            noArHoje: [],
+            aviso: {
+              tipo: 'atencao',
+              texto: 'Claude principal sem cota até 19:00 — seguindo na reserva.',
+            },
+          },
+          AGORA,
+        )}
+      />,
+    )
+    expect(
+      screen.getByText('Claude principal sem cota até 19:00 — seguindo na reserva.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('na reserva')).toBeInTheDocument()
+  })
 })

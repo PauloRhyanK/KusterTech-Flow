@@ -2,6 +2,7 @@
  * O que a tela Operação mostra, montado a partir do estado do motor novo. Função pura: datas entram por
  * parâmetro e os textos saem prontos (desenho aprovado em 2026-11-27-fabrica-operacao-desenho.html).
  */
+import type { FaixaDeAviso } from './cotas'
 import type { EstadoDaEtapa } from './etapas'
 import { DURACAO_DA_RESERVA_MS } from './reserva'
 
@@ -23,7 +24,11 @@ export interface DadosDoPainel {
     tarefa: string | null
     /** O que falta do toolkit (`engenheiro: claude`), ou null. */
     toolkit?: string | null
+    /** A tarefa atual foi para outra conta (`na reserva`, `no Codex`), ou null (P3f). */
+    troca?: string | null
   }[]
+  /** Faixa de cota (P3f): uma conta ligada sem cota. */
+  aviso?: FaixaDeAviso | null
   /** Até quando a conta da assinatura está sem cota (M5a): as tarefas esperam. */
   cotaVoltaEm?: Date | null
   noArHoje: { titulo: string }[]
@@ -57,8 +62,11 @@ export interface Painel {
     texto: string
     /** Ferramentas faltando: esses perfis não recebem tarefa nesta máquina. */
     toolkit: string | null
+    /** Etiqueta da troca de conta da tarefa atual (P3f). */
+    troca?: string
   }[]
   noArHoje: string[]
+  aviso: FaixaDeAviso | null
 }
 
 const FEITAS: readonly EstadoDaEtapa[] = ['mergeada', 'concluida']
@@ -154,7 +162,15 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
       const ha = duracao(m.ultimoSinalEm, agora)
       return { nome: m.nome, estado: 'sem_sinal', texto: `Sem sinal ${ha}`, toolkit }
     }
-    if (m.tarefa) return { nome: m.nome, estado: 'ocupada', texto: m.tarefa, toolkit }
+    if (m.tarefa) {
+      return {
+        nome: m.nome,
+        estado: 'ocupada',
+        texto: m.tarefa,
+        toolkit,
+        ...(m.troca ? { troca: m.troca } : {}),
+      }
+    }
     const cota = d.cotaVoltaEm && d.cotaVoltaEm > agora ? d.cotaVoltaEm : null
     return {
       nome: m.nome,
@@ -193,5 +209,6 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
     emAndamento,
     maquinas,
     noArHoje: d.noArHoje.map((x) => x.titulo),
+    aviso: d.aviso ?? null,
   }
 }

@@ -268,3 +268,38 @@ describe('cota (M5a)', () => {
     )
   })
 })
+
+describe('contas e cotas (P3f)', () => {
+  test('máquina ocupada em outra conta leva a etiqueta da troca; a faixa passa adiante', () => {
+    const p = montarPainel(
+      {
+        demandas: [],
+        maquinas: [
+          {
+            nome: 'Oficina 2',
+            ultimoSinalEm: AGORA,
+            tarefa: 'Tela · Relatório',
+            troca: 'na reserva',
+          },
+          { nome: 'Oficina 1', ultimoSinalEm: AGORA, tarefa: 'Banco · Relatório', troca: null },
+        ],
+        noArHoje: [],
+        aviso: {
+          tipo: 'atencao',
+          texto: 'Claude principal sem cota até 19:00 — seguindo na reserva.',
+        },
+      },
+      AGORA,
+    )
+    expect(p.maquinas[0]).toMatchObject({ estado: 'ocupada', troca: 'na reserva' })
+    expect(p.maquinas[1]!.troca).toBeUndefined()
+    expect(p.aviso).toEqual({
+      tipo: 'atencao',
+      texto: 'Claude principal sem cota até 19:00 — seguindo na reserva.',
+    })
+  })
+
+  test('sem aviso → null', () => {
+    expect(montarPainel({ demandas: [], maquinas: [], noArHoje: [] }, AGORA).aviso).toBeNull()
+  })
+})

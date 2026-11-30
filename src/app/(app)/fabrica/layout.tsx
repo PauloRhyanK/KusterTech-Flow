@@ -44,6 +44,7 @@ export default async function LayoutDaFabrica({ children }: { children: ReactNod
             ? [
                 { rotulo: 'Operação', href: '/fabrica/operacao', disponivel: true },
                 { rotulo: 'Desempenho', href: '/fabrica/desempenho', disponivel: true },
+                { rotulo: 'Cotas', href: '/fabrica/cotas', disponivel: true },
               ]
             : []),
           {
