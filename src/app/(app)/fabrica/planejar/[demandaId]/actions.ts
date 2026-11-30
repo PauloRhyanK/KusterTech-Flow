@@ -55,6 +55,7 @@ export async function responderAction(
       opcao: lido.data.opcao ?? null,
     })
     revalidatePath(`/fabrica/planejar/${lido.data.demandaId}`)
+    revalidatePath(`/demandas/${lido.data.demandaId}`)
     return { sucesso: 'Recebido.' }
   } catch (erro) {
     return traduzirErro(erro, 'responder no planejamento')
@@ -82,6 +83,7 @@ export async function aprovarVersaoAction(
   try {
     await aprovarRevisao(sessao.sujeito, { revisaoId: lido.data.revisaoId, hash: lido.data.hash })
     revalidatePath(`/fabrica/planejar/${lido.data.demandaId}`)
+    revalidatePath(`/demandas/${lido.data.demandaId}`)
     revalidatePath('/fabrica/operacao')
     return { sucesso: 'Aprovado. A Fábrica começou.' }
   } catch (erro) {

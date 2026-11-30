@@ -155,6 +155,8 @@ export interface ItemDaPilha {
   planejamento?: {
     contexto: string
     opcoes: Extract<EsperaDoDono, { momento: 'pergunta' }>['opcoes']
+    /** Rótulo do contexto quando não é o padrão (mudança no meio do caminho). */
+    rotulo?: string
   }
   ref: RefDoItem
 }
@@ -565,7 +567,11 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     chave: chaveDoPlanejamento(p.demandaId, espera.momento, espera.desde),
     tipo: 'planejamento',
     titulo: p.titulo,
-    pergunta: naPergunta ? espera.texto : `Aprovo a versão ${espera.numero} do plano?`,
+    pergunta: naPergunta
+      ? espera.texto
+      : espera.mudanca
+        ? `Mudança no plano: aprovo a versão ${espera.numero}?`
+        : `Aprovo a versão ${espera.numero} do plano?`,
     projeto: p.projeto,
     repositorio: p.repositorio,
     linha: `Planejamento · ${formatarIdade(espera.desde, agora)}`,
@@ -574,7 +580,9 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     relato: null,
     planejamento: naPergunta
       ? { contexto: espera.contexto, opcoes: espera.opcoes }
-      : { contexto: espera.objetivo ?? '', opcoes: [] },
+      : espera.mudanca
+        ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
+        : { contexto: espera.objetivo ?? '', opcoes: [] },
     ref: {
       tipo: 'planejamento',
       demandaId: p.demandaId,

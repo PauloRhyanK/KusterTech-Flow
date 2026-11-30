@@ -215,6 +215,7 @@ describe('esperaDoDono', () => {
       momento: 'aprovar',
       numero: 3,
       objetivo: 'Ver o custo.',
+      mudanca: null,
       desde: datas.revisao,
     })
   })

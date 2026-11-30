@@ -115,11 +115,18 @@ export function CabecalhoDoItem({
 
       {item.ref.tipo === 'planejamento' && item.planejamento?.contexto && (
         <section
-          aria-label={item.ref.momento === 'aprovar' ? 'Objetivo do plano' : 'Contexto'}
+          aria-label={
+            item.planejamento.rotulo
+              ? 'Onde entra a mudança'
+              : item.ref.momento === 'aprovar'
+                ? 'Objetivo do plano'
+                : 'Contexto'
+          }
           className="space-y-1 rounded-padrao border border-border bg-surface-subtle px-4 py-3"
         >
           <p className={SUBTITULO}>
-            {item.ref.momento === 'aprovar' ? 'OBJETIVO DO PLANO' : 'CONTEXTO'}
+            {item.planejamento.rotulo ??
+              (item.ref.momento === 'aprovar' ? 'OBJETIVO DO PLANO' : 'CONTEXTO')}
           </p>
           <p className="whitespace-pre-line break-words text-sm leading-relaxed text-text-primary">
             {item.planejamento.contexto}

@@ -77,3 +77,50 @@ export function afetadasPelaPendente(
       .map((a) => a.chave),
   )
 }
+
+export type MarcaNaTela = 'pronta' | 'sem_mudanca' | 'muda' | 'nova' | 'refaz' | 'segurada' | 'sai'
+
+export interface QuadroDaMudanca {
+  resumo: string
+  etapas: { chave: string; nome: string; marca: MarcaNaTela }[]
+}
+
+/** "dados-do-relatorio-v2" → "Dados do relatorio v2". */
+const nomeDaEtapa = (chave: string) => {
+  const t = chave.replace(/[-_]+/g, ' ').trim()
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+/**
+ * O quadro "onde entra a mudança" (página da demanda e tela do planejamento): o que o planejador disse,
+ * conferido com o andamento real. Etapa sem mudança que já está pronta aparece como pronta; etapa cujo
+ * trabalho espera a nova aprovação aparece como segurada.
+ */
+export function quadroDaMudanca(e: {
+  mudanca: Mudanca
+  andamento: readonly Andamento[]
+  seguradas: ReadonlySet<string>
+}): QuadroDaMudanca {
+  const situacao = new Map(e.andamento.map((a) => [a.chave, a.situacao]))
+  return {
+    resumo: e.mudanca.resumo,
+    etapas: e.mudanca.etapas.map(({ chave, efeito }) => ({
+      chave,
+      nome: nomeDaEtapa(chave),
+      marca: e.seguradas.has(chave)
+        ? 'segurada'
+        : efeito === 'sem_mudanca' && situacao.get(chave) === 'pronta'
+          ? 'pronta'
+          : efeito,
+    })),
+  }
+}
+
+/** O que as telas mostram da mudança mais recente do plano. */
+export interface MudancaNaTela {
+  numero: number
+  /** A versão com a mudança ainda espera aprovação. */
+  pendente: boolean
+  aprovar: { revisaoId: string; hash: string; numero: number } | null
+  quadro: QuadroDaMudanca
+}

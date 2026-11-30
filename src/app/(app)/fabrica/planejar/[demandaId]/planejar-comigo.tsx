@@ -10,6 +10,8 @@ import {
   type Tela,
 } from '@/modules/fabrica-operacao/tela-do-planejamento'
 import { aprovarVersaoAction, responderAction, type EstadoDoPlanejamento } from './actions'
+import { OndeEntraAMudanca } from '../../_componentes/onde-entra-a-mudanca'
+import type { MudancaNaTela } from '@/modules/fabrica-operacao/mudanca'
 
 const ROTULO_DO_PASSO: Record<PassoDaTrilha, string> = {
   entender: 'Entender',
@@ -414,7 +416,8 @@ export function PlanejarComigo({
   demanda,
   tela,
   podeAgir,
-}: TelaDoPlanejamento & { podeAgir: boolean }) {
+  mudanca = null,
+}: TelaDoPlanejamento & { podeAgir: boolean; mudanca?: MudancaNaTela | null }) {
   const router = useRouter()
   // no celular, quando é hora de aprovar, abre direto no plano (onde fica o botão)
   const [aba, setAba] = useState<'conversa' | 'plano'>(
@@ -458,7 +461,13 @@ export function PlanejarComigo({
           <Trilha passo={tela.passo} />
         </div>
       </header>
-      {tela.mudou && (
+      {mudanca && (
+        <div className="mb-4">
+          <OndeEntraAMudanca demandaId={demanda.id} mudanca={mudanca} podeAgir={podeAgir} />
+        </div>
+      )}
+      {/* o "onde entra" da mesma versão já diz o que mudou e tem o botão de aprovar */}
+      {tela.mudou && mudanca?.numero !== tela.mudou.nova && (
         <Mudou
           demandaId={demanda.id}
           mudou={tela.mudou}

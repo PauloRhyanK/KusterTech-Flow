@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mudança no meio do caminho (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120; --surface: #121a2c; --surface-subtle: #0f1728; --surface-elevated: #1a2338;
+        --text-primary: #e8efff; --text-secondary: #a7b4c9; --text-tertiary: #7e8da6;
+        --border: #26334a; --border-strong: #34445f; --tech: #5b8ff9; --sucesso: #72d9a2;
+        --atencao: #f2b85b; --erro: #f28b82; --execucao: #b49ae8;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--text-primary); font: 14px/1.5 Inter, system-ui, sans-serif; padding: 28px 16px 64px; }
+      .quadro { max-width: 1080px; margin: 0 auto 64px; }
+      .rotulo { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+      .cartao { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 18px; margin-bottom: 14px; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      h2 { font-size: 15px; margin: 0 0 10px; }
+      .meta { font-size: 12px; color: var(--text-tertiary); }
+      .campo { width: 100%; min-height: 84px; padding: 12px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--text-secondary); font-size: 14px; }
+      .linha { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+      .botao { padding: 8px 14px; border-radius: 10px; background: var(--tech); color: #0b1120; font-weight: 600; font-size: 13px; border: 0; }
+      .botao.fantasma { background: transparent; color: var(--text-primary); border: 1px solid var(--border-strong); }
+      .resumo { padding: 14px 16px; border-radius: 12px; margin-bottom: 14px;
+        background: color-mix(in srgb, var(--tech) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--tech) 40%, var(--border)); }
+      .etapa { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+      .etapa:first-of-type { border-top: 0; }
+      .marca { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; }
+      .pronta { background: color-mix(in srgb, var(--sucesso) 18%, transparent); color: var(--sucesso); }
+      .muda { background: color-mix(in srgb, var(--atencao) 18%, transparent); color: var(--atencao); }
+      .nova { background: color-mix(in srgb, var(--tech) 18%, transparent); color: var(--tech); }
+      .refaz { background: color-mix(in srgb, var(--execucao) 20%, transparent); color: var(--execucao); }
+      .segura { background: color-mix(in srgb, var(--erro) 18%, transparent); color: var(--erro); }
+      .selo { font-size: 11px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text-secondary); white-space: nowrap; }
+      .pilha { display: flex; gap: 12px; align-items: center; }
+      .pilha .icone { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--atencao) 18%, transparent); color: var(--atencao); font-weight: 700; }
+      @media (max-width: 700px) { .etapa { grid-template-columns: 30px 1fr; } .etapa .selo { grid-column: 2; justify-self: start; } }
+    </style>
+  </head>
+  <body>
+    <!-- 1. Pedir -->
+    <section class="quadro">
+      <p class="rotulo">1 · Página da demanda — acrescentar ou mudar (aparece enquanto a demanda não foi entregue)</p>
+      <div class="cartao">
+        <h1>Portal do cliente: relatório mensal</h1>
+        <span class="meta">Desenvolvendo · etapa 2 de 4</span>
+      </div>
+      <div class="cartao">
+        <h2>Acrescentar ou mudar</h2>
+        <div class="campo">O relatório também precisa sair em PDF, com o logo do cliente.</div>
+        <div class="linha"><span class="meta" style="margin-right:auto">A Fábrica lê o plano e o que já foi feito e diz onde isso entra.</span><button class="botao">Enviar à Fábrica</button></div>
+      </div>
+      <div class="cartao"><span class="meta">Depois de enviar</span><h2 style="margin-top:4px">A Fábrica está vendo onde isso entra…</h2><span class="meta">O que já começou continua; nada novo começa até você ver a resposta.</span></div>
+    </section>
+
+    <!-- 2. Onde entra -->
+    <section class="quadro">
+      <p class="rotulo">2 · A resposta — onde entra a mudança (página da demanda e tela do planejamento)</p>
+      <div class="cartao">
+        <div class="resumo"><strong>Entra na etapa 3, que ainda não começou, e cria a etapa 5.</strong><br /><span class="meta">As etapas 1 e 2 já estão prontas e não mudam. Custo a mais: cerca de 1 hora.</span></div>
+        <div class="etapa"><span class="marca pronta">✓</span><div><strong>Dados do relatório</strong><br /><span class="meta">pronta · não muda</span></div><span class="selo">sem mudança</span></div>
+        <div class="etapa"><span class="marca pronta">✓</span><div><strong>Tela do relatório</strong><br /><span class="meta">pronta · não muda</span></div><span class="selo">sem mudança</span></div>
+        <div class="etapa"><span class="marca muda">✎</span><div><strong>Envio por e-mail</strong><br /><span class="meta">ainda não começou · passa a anexar o PDF</span></div><span class="selo">muda</span></div>
+        <div class="etapa"><span class="marca nova">+</span><div><strong>Gerar o PDF com o logo</strong><br /><span class="meta">nova · antes do envio</span></div><span class="selo">nova</span></div>
+        <div class="etapa"><span class="marca segura">‖</span><div><strong>Ajuste do cabeçalho</strong><br /><span class="meta">o trabalho dela estava em revisão e é afetado: espera a sua aprovação</span></div><span class="selo">segurada</span></div>
+        <div class="linha"><button class="botao fantasma">Pedir outro ajuste</button><button class="botao">Aprovar a versão 5 e continuar</button></div>
+      </div>
+      <div class="cartao"><span class="meta">Variação: a mudança mexe no que já foi feito</span>
+        <div class="etapa" style="border-top:0"><span class="marca refaz">↺</span><div><strong>Ajustar a tela do relatório</strong><br /><span class="meta">a etapa 2 já está no ar; esta etapa nova faz a mudança por cima</span></div><span class="selo">refaz</span></div>
+      </div>
+      <div class="cartao"><span class="meta">Variação: "vai sozinho", mudança pequena e sem risco</span><h2 style="margin-top:4px">Mudança aprovada pela regra e já em andamento.</h2><span class="meta">O resumo de onde entrou fica na demanda para você ver depois.</span></div>
+    </section>
+
+    <!-- 3. Decidir -->
+    <section class="quadro" style="max-width: 640px">
+      <p class="rotulo">3 · No Decidir — quando a mudança precisa de você</p>
+      <div class="cartao pilha"><span class="icone">✎</span><div style="flex:1"><strong>Mudança no plano: Portal do cliente</strong><br /><span class="meta">Entra na etapa 3 e cria a etapa 5 · 1 etapa segurada</span></div><button class="botao">Ver e aprovar</button></div>
+    </section>
+
+    <!-- Celular -->
+    <section class="quadro" style="max-width: 390px">
+      <p class="rotulo">Celular</p>
+      <div class="cartao"><div class="resumo"><strong>Entra na etapa 3 e cria a etapa 5.</strong><br /><span class="meta">1 e 2 prontas, não mudam.</span></div>
+        <div class="etapa"><span class="marca muda">✎</span><div><strong>Envio por e-mail</strong><br /><span class="meta">muda</span></div><span class="selo">muda</span></div>
+        <div class="etapa"><span class="marca nova">+</span><div><strong>Gerar o PDF</strong><br /><span class="meta">nova</span></div><span class="selo">nova</span></div>
+        <div class="linha"><button class="botao">Aprovar e continuar</button></div>
+      </div>
+    </section>
+  </body>
+</html>
