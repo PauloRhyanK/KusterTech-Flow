@@ -39,7 +39,16 @@ Regras dos achados:
   risco nem estiver escrito em `riscos`, aponte isso com a gravidade que o risco tem.
 - Fique no que a demanda pede. Melhoria que ninguém pediu é `baixa`.
 
-Aprove só se não houver problema de gravidade alta ou média. Apontamentos curtos, concretos, em português.
+Gravidades:
+
+- `alta`: o plano, como está, entrega algo errado ou perigoso (contraria o dono ou a demanda, quebra o que
+  já funciona, expõe dado ou acesso, não tem como funcionar). Só esse tipo pede outra versão.
+- `media`: um risco real que o dono deve saber antes de aprovar, mas que não impede seguir. Escreva como
+  risco: o que pode dar errado e como perceber.
+- `baixa`: melhoria ou detalhe.
+
+Aprove se não houver achado `alta`; os `media` e `baixa` seguem com o plano como riscos que o dono vê.
+Apontamentos curtos, concretos, em português.
 
 Termine a resposta com um único bloco entre os marcadores abaixo, contendo só JSON:
 

@@ -3,6 +3,7 @@ import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
   proximoTurno,
+  vereditoDaCritica,
   type FotoDoPlanejamento,
 } from './turnos'
 
@@ -129,6 +130,7 @@ describe('aprovavelPelaPolitica', () => {
     temTela: false,
     conteudo: { triagem: { risco: 'baixo' } },
     critica: 'aprovado' as const,
+    achadosMedios: 0,
     etapas: [{ tipo: 'implementacao', arquivos: ['src/rodape/**'], verificacao: 'pnpm test' }],
   }
   test('vai sozinho, baixo risco, sem tela e crítico aprovou', () => {
@@ -142,6 +144,9 @@ describe('aprovavelPelaPolitica', () => {
     )
     expect(aprovavelPelaPolitica({ ...base, conteudo: {} })).toBe(false)
     expect(aprovavelPelaPolitica({ ...base, critica: 'ajustar' })).toBe(false)
+  })
+  test('achado médio do crítico não bloqueia o plano, mas leva a aprovação ao dono', () => {
+    expect(aprovavelPelaPolitica({ ...base, achadosMedios: 1 })).toBe(false)
   })
   test('comandos conhecidos encadeados e busca de texto só leitura passam', () => {
     for (const verificacao of [
@@ -190,5 +195,19 @@ describe('aprovavelPelaPolitica', () => {
         etapas: [{ ...base.etapas[0]!, verificacao: 'pnpm exec vitest run src/rodape' }],
       }),
     ).toBe(true)
+  })
+})
+
+describe('vereditoDaCritica', () => {
+  const achado = (gravidade: 'alta' | 'media' | 'baixa') => ({ gravidade, texto: 'x' })
+  test('só achado alto bloqueia o plano', () => {
+    expect(vereditoDaCritica({ veredito: 'ajustar', achados: [achado('alta')] })).toBe('ajustar')
+    expect(vereditoDaCritica({ veredito: 'aprovado', achados: [achado('alta')] })).toBe('ajustar')
+  })
+  test('médios e baixos viram riscos: o plano segue', () => {
+    expect(
+      vereditoDaCritica({ veredito: 'ajustar', achados: [achado('media'), achado('baixa')] }),
+    ).toBe('aprovado')
+    expect(vereditoDaCritica({ veredito: 'aprovado', achados: [] })).toBe('aprovado')
   })
 })

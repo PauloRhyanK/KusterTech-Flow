@@ -99,6 +99,17 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
 }
 
 /**
+ * Política do crítico: só achado de gravidade alta pede outra versão. Médios e baixos não bloqueiam; ficam
+ * na crítica como riscos que o dono vê ao aprovar. Vale o que os achados dizem, não o veredito do agente.
+ */
+export function vereditoDaCritica(c: {
+  veredito: 'aprovado' | 'ajustar'
+  achados: { gravidade: 'alta' | 'media' | 'baixa' }[]
+}): 'aprovado' | 'ajustar' {
+  return c.achados.some((a) => a.gravidade === 'alta') ? 'ajustar' : 'aprovado'
+}
+
+/**
  * Caminhos que nunca são "baixo risco", diga o planejador o que disser: dados, migrações, autorização,
  * dependências, automação do repositório e infraestrutura. Comparados sem diferenciar maiúsculas.
  */
@@ -141,13 +152,15 @@ export function aprovavelPelaPolitica(e: {
   temTela: boolean
   conteudo: unknown
   critica: 'aprovado' | 'ajustar' | null
+  /** Achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
+  achadosMedios: number
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
 }): boolean {
   const sensivel = e.etapas.some((et) => et.arquivos.some(ehArquivoSensivel))
   const verificacaoConhecida = e.etapas.every(
     (et) => et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim()),
   )
-  if (sensivel || !verificacaoConhecida) return false
+  if (sensivel || !verificacaoConhecida || e.achadosMedios > 0) return false
   const triagem =
     typeof e.conteudo === 'object' && e.conteudo !== null
       ? (e.conteudo as { triagem?: { risco?: unknown } }).triagem
