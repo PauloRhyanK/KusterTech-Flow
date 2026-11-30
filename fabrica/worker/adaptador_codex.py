@@ -1,0 +1,118 @@
+"""Adaptador do Codex (`codex exec`) para o worker da Fábrica 2.0 (P3d): mesmo contrato do adaptador do Claude.
+
+Saída JSONL (provada na P3a): `thread.started.thread_id`, `item.completed` com `item.type = agent_message` (texto),
+`turn.completed.usage` e, na falha, `error`/`turn.failed`. Login só de assinatura (ChatGPT), conferido pelo auxiliar.
+"""
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+import adaptador_claude
+from adaptador_claude import PREFIXO_DO_PEDIDO, Saida
+
+_LIMITE = re.compile(r"usage limit|rate limit|hit your limit|quota|\b429\b", re.IGNORECASE)
+# "try again at 4:20 PM" / "try again at Dec 1st, 2026 4:20 PM": hora local da oficina (formato não visto ao vivo)
+_AS = re.compile(
+    r"try again at\s+(?:([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4}),?\s+)?(\d{1,2}):(\d{2})\s*([AP]M)?",
+    re.IGNORECASE,
+)
+_MESES = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_MODELO = re.compile(r"model .*(not supported|not found|does not exist|invalid)|unknown model", re.IGNORECASE)
+_DURACAO = re.compile(
+    r"\bin\s+(?:(\d+)\s*days?)?[\s,]*(?:(\d+)\s*(?:hours?|h))?[\s,]*(?:(\d+)\s*(?:minutes?|mins?|m))?",
+    re.IGNORECASE,
+)
+_EPOCA = re.compile(r"\"resets_at\"\s*:\s*(\d{10})")
+RETORNO_MAXIMO = timedelta(days=8)
+
+
+def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None) -> list[str]:
+    """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido)."""
+    if modo not in ("leitura", "escrita"):
+        raise ValueError(f"modo desconhecido: {modo!r}")
+    comando = [binario, "exec", "--json", "--model", modelo, "--skip-git-repo-check"]
+    if modo == "leitura":
+        comando += ["--sandbox", "read-only"]
+    else:
+        # o isolamento é o usuário Unix (como no Claude); a rede fica aberta para instalar dependências
+        comando += ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
+    # o pedido vem depois de `--`: um pedido que comece com `--` nunca vira opção
+    return comando + ["--", PREFIXO_DO_PEDIDO + pedido]
+
+
+def _eventos(texto: str) -> list[dict]:
+    return adaptador_claude._eventos(texto)
+
+
+def _as(texto: str, agora: datetime, fuso) -> datetime | None:
+    m = _AS.search(texto)
+    if not m:
+        return None
+    mes, dia, ano, hora, minuto, ampm = m.groups()
+    hora, minuto = int(hora), int(minuto)
+    if ampm:
+        hora = hora % 12 + (12 if ampm.upper() == "PM" else 0)
+    local = agora.astimezone(fuso)
+    try:
+        if mes:
+            instante = datetime(int(ano), _MESES[mes.lower()[:3]], int(dia), hora, minuto, tzinfo=fuso)
+        else:
+            instante = local.replace(hour=hora, minute=minuto, second=0, microsecond=0)
+            if instante <= local:
+                instante += timedelta(days=1)
+    except (KeyError, ValueError):
+        return None
+    return instante
+
+
+def retorno(texto: str, agora: datetime, fuso=None) -> str | None:
+    """Hora de volta da cota: "try again at …" (hora local), "in N days/hours/minutes" ou `resets_at`."""
+    epoca = _EPOCA.search(texto)
+    instante = datetime.fromtimestamp(int(epoca.group(1)), timezone.utc) if epoca else None
+    if instante is None:
+        instante = _as(texto, agora, fuso or datetime.now().astimezone().tzinfo)
+    if instante is None:
+        for m in _DURACAO.finditer(texto):
+            dias, horas, minutos = (int(x) if x else 0 for x in m.groups())
+            if dias or horas or minutos:
+                instante = agora + timedelta(days=dias, hours=horas, minutes=minutos)
+                break
+    if instante is None or instante <= agora or instante - agora > RETORNO_MAXIMO:
+        return None
+    return instante.isoformat()
+
+
+def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
+    eventos = _eventos(saida)
+    sessao = next((e.get("thread_id") for e in eventos if e.get("type") == "thread.started"), None)
+    mensagens = [
+        str((e.get("item") or {}).get("text") or "")
+        for e in eventos
+        if e.get("type") == "item.completed" and (e.get("item") or {}).get("type") == "agent_message"
+    ]
+    texto = mensagens[-1] if mensagens else ""
+    fim = next((e for e in reversed(eventos) if e.get("type") == "turn.completed"), None)
+    falhas = [
+        str(e.get("message") or (e.get("error") or {}).get("message") or "")
+        for e in eventos
+        if e.get("type") in ("error", "turn.failed")
+    ]
+    base = {"sessao": sessao, "uso": (fim or {}).get("usage")}
+    if codigo == 0 and fim is not None and not any(e.get("type") == "turn.failed" for e in eventos):
+        return Saida("ok", texto=texto, **base)
+    mensagem = "\n".join([*falhas, erro])
+    if _LIMITE.search(mensagem):
+        return Saida("limite_de_uso", texto=texto, retorno_em=retorno(mensagem, agora), **base)
+    if _MODELO.search("\n".join(falhas)):
+        return Saida("erro_de_configuracao", texto=texto, motivo=(falhas[-1] if falhas else erro).strip()[:300], **base)
+    if fim is None and not falhas:
+        return Saida("falha_tecnica", texto=texto, motivo=f"o Codex terminou com código {codigo} sem resultado", **base)
+    motivo = (falhas[-1] if falhas else erro).strip()[:300] or f"o Codex terminou com código {codigo}"
+    return Saida("falha_tecnica", texto=texto, motivo=motivo, **base)
+
+
+def tokens(saida: Saida) -> int:
+    """Entrada sem o cache (repete o mesmo contexto) mais a saída."""
+    uso = saida.uso or {}
+    entrada = int(uso.get("input_tokens") or 0) - int(uso.get("cached_input_tokens") or 0)
+    return max(entrada, 0) + int(uso.get("output_tokens") or 0)
