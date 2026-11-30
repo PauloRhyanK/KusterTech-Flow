@@ -39,6 +39,7 @@ import {
 } from './plano'
 import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
+import type { PacoteDaConversa } from '@/modules/estudio/turno'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
 import { lerContasDeclaradas } from './contas'
 import {
@@ -64,7 +65,7 @@ export interface TarefaParaWorker {
   /** `reconciliar`: a reserva anterior venceu; confira sessão, commits e PR antes de repetir qualquer efeito. */
   tipo: 'executar' | 'reconciliar'
   /** `executar` a etapa, ou um gate do PR no `sha`: `verificar` (contêiner) e `revisar` (revisão cega). */
-  finalidade: Finalidade | 'planejar' | 'criticar' | 'testar'
+  finalidade: Finalidade | 'planejar' | 'criticar' | 'testar' | 'conversar'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -78,6 +79,8 @@ export interface TarefaParaWorker {
   expiraEm: string
   /** Só nos turnos de planejamento (`planejar`/`criticar`): o que o agente precisa ler. */
   planejamento?: PacoteDoTurno
+  /** Só no turno `conversar` do Estúdio: o pacote da conversa (memória, escopo e ferramentas). */
+  conversa?: PacoteDaConversa
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
   modelo?: string | null
   /** Conta e executor da execução (P3): o worker roda o agente dessa conta e recusa conta que não tem. */

@@ -75,8 +75,9 @@ export async function obterDesempenho(
         },
       },
     }),
+    // a conversa do Estúdio (sem demanda) não é planejamento da Fábrica
     db.turnoDePlanejamento.findMany({
-      where: { encerradoEm: { gte: desde } },
+      where: { encerradoEm: { gte: desde }, demandaId: { not: null } },
       select: {
         finalidade: true,
         modelo: true,

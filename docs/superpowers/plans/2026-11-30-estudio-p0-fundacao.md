@@ -523,6 +523,20 @@ Regras do `pegarTurnoDaConversa` (uma transação, `TRAVA_DO_PLANEJAMENTO`, `enc
 - `receberResultadoDoTurno` (`planejamento.ts`) precisa despachar `conversar`: hoje qualquer finalidade que não seja `planejar` ou `testar` cai em `aplicarDoCritico`, e nos caminhos de demanda `demandaDoTurno` lança `Error` comum (vira 500 na rota do worker). O despacho de `conversar` vai para o `turno.ts` do Estúdio antes desse `switch`, e `falhar` olha a ideia quando o turno é de ideia. Teste: `resultado de conversar não passa por aplicarDoCritico nem responde 500`.
 - `queries-do-desempenho.ts` (consulta dos turnos, ~linha 79, e `TIPO_DO_TURNO`, ~linha 182) deve filtrar `demandaId: { not: null }` ou ganhar um tipo próprio "conversa"; senão a conversa do Estúdio conta como planejamento no painel de desempenho. Teste: `turno conversar não entra como planejamento no desempenho`.
 
+**Adaptação ao `main` de 30/11 (workers em paralelo #343, contas P3b #349), registrada na execução do E4:**
+- `disponivel(...)` de `roteamento.ts` não existe mais. O turno de conversa usa a regra do P3:
+  `decidir('leitura', 'medio', contas, semCota, agora, lerParceiro(ideia.parceiro))` + `paraOWorker(...)`. O
+  executor e o modelo são os do parceiro escolhido (nunca mudam); a conta segue a regra do P3 (a reserva do
+  mesmo executor e modelo pode atender, e a troca fica registrada em `contaPrevista`). Sem conta que sirva e
+  com a conta do parceiro sem cota, sai o aviso único "A conta principal está sem cota; volto às HH:MM.".
+- Workers em paralelo: cada worker que declara `estudio` pede `pegarTurnoDaConversa` primeiro; a trava
+  `TRAVA_DO_PLANEJAMENTO` serializa a escolha e o turno aberto da ideia impede um segundo turno. Um worker
+  ocupado não é interrompido; o próximo worker livre que pedir tarefa leva a conversa.
+- `turno.ferramentas` guarda `{ liberadas, web, chamadas: [{ nome, refs }] }` (o E5 preenche `chamadas`).
+- Decisão do dono (seção 9): decisão proposta com `ref` de item de conhecimento **confirmado**, devolvida pela
+  ferramenta neste turno, entra `aprovada` com `origem.doCliente = true` e `origem.fonte` (título do item);
+  a tela mostra o selo "Do cliente". Item em proposta e qualquer outra decisão esperam o ok do dono.
+
 - [ ] **Step 1: testes de integração que falham:**
   - `worker com capacidade estudio recebe o turno de conversa antes do turno do planejador e antes de uma etapa pendente`
   - `a etapa que já está executando não é tocada (reserva e estado iguais)`

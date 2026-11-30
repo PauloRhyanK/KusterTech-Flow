@@ -12,6 +12,8 @@ import {
   aplicarConsertosDoRetrato,
   pegarConsertoParaOWorker,
 } from '@/modules/fila-de-publicacao/consertos'
+import { moduloAtivo } from '@/lib/modulos'
+import { pegarTurnoDaConversa } from '@/modules/estudio/turno'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
 import { capacidadesDoTeste } from './teste'
@@ -165,7 +167,8 @@ export async function lerCorpo<T>(
 
 /**
  * `capacidades` vem do cabeçalho `X-Fabrica-Capacidades` (separadas por vírgula): só o worker que declara
- * `planejamento` recebe turnos do planejador e do crítico, e eles vêm antes das etapas (o dono espera).
+ * `planejamento` recebe turnos do planejador e do crítico, e eles vêm antes das etapas (o dono espera);
+ * só o que declara `estudio` recebe o turno de conversa do Estúdio, antes de todos.
  */
 export async function pedirTarefa(
   authorization: string | null,
@@ -190,7 +193,11 @@ export async function pedirTarefa(
     await registrarToolkit(worker.id, faltando)
     await registrarContas(worker.id, contas, agora)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
+    // `estudio`: o worker roda o turno de conversa do Estúdio; ele vem antes de tudo (o dono está na
+    // conversa), mas nada em execução é interrompido (decisão 4)
+    const conversa = declaradas.includes('estudio') && moduloAtivo('estudio')
     const tarefa: TarefaParaWorker | null =
+      (conversa ? await pegarTurnoDaConversa(worker.id, agora, bloqueado) : null) ??
       (planeja || testa || capacidadeDoTeste.temporario
         ? await pegarTurno(
             worker.id,
@@ -201,7 +208,8 @@ export async function pedirTarefa(
             reposDoTeste,
             capacidadeDoTeste.temporario,
           )
-        : null) ?? (await pegarTarefa(worker.id, agora, bloqueado))
+        : null) ??
+      (await pegarTarefa(worker.id, agora, bloqueado))
     return { status: 200, corpo: { tarefa } }
   } catch (erro) {
     return falhaInterna(erro, 'tarefa')
