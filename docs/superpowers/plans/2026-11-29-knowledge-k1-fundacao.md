@@ -146,3 +146,16 @@ a Task 10 fecha o K1.
 ## Aprovação
 
 - 29/11/2026: dono aprovou o plano e o desenho (`docs/superpowers/specs/2026-11-29-knowledge-k1-desenho.html`).
+
+## Aceite (30/11/2026, Flow de produção)
+
+| Critério | Resultado |
+|---|---|
+| Ativação | Módulo `conhecimento` ligado na oficina (`FLOW_MODULOS_EXTRAS`); `.env` anterior guardado para o retorno |
+| Envio pelo proxy | Arquivo enviado pela rota em HTTPS (Tailscale) com a sessão do dono: aceito (a correção da origem pelo host público valeu) |
+| AC24 | Usuário simulado do cliente A (sem conta criada) buscou termo exclusivo do cliente B: nenhum item, trecho, projeto ou fonte do B; o próprio A aparece |
+| AC27 | Fonte do B removida pela tela: estado `removida`, motivo e quem removeu gravados, trechos apagados, arquivo fora do volume, hash mantido |
+| Backup | O `oficina-backup` copia o volume `flow_arquivos` inteiro (inclui `conhecimento/`) toda noite |
+| Limpeza | Clientes, projetos, fontes e arquivos de teste apagados |
+
+Observação: uma página aberta antes de uma troca de versão do Flow falha ao enviar uma Server Action ("Failed to find Server Action"); recarregar resolve (comportamento do Next, não do módulo).
