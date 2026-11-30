@@ -3,7 +3,7 @@ import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
 import { moduloAtivo } from '@/lib/modulos'
 import { lerTextoComLimite } from '@/modules/demandas/recepcao-fabrica'
 import {
-  LIMITE_DO_CORPO_DO_WORKER,
+  LIMITE_DA_LEITURA_DO_RESULTADO,
   receberResultadoDoWorker,
 } from '@/modules/fabrica-operacao/recepcao'
 
@@ -22,7 +22,7 @@ export async function POST(
       authorization: request.headers.get('authorization'),
       contentType: request.headers.get('content-type'),
       contentLength: request.headers.get('content-length'),
-      corpo: () => lerTextoComLimite(request.body, LIMITE_DO_CORPO_DO_WORKER),
+      corpo: () => lerTextoComLimite(request.body, LIMITE_DA_LEITURA_DO_RESULTADO),
     },
     new Date(),
   )

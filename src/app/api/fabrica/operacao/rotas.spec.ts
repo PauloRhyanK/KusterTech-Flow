@@ -4,6 +4,7 @@ vi.mock('@/lib/modulos', () => ({ moduloAtivo: () => false }))
 vi.mock('@/modules/demandas/recepcao-fabrica', () => ({ lerTextoComLimite: vi.fn() }))
 vi.mock('@/modules/fabrica-operacao/recepcao', () => ({
   LIMITE_DO_CORPO_DO_WORKER: 1,
+  LIMITE_DA_LEITURA_DO_RESULTADO: 1,
   pedirTarefa: vi.fn(),
   receberSinal: vi.fn(),
   receberResultadoDoWorker: vi.fn(),

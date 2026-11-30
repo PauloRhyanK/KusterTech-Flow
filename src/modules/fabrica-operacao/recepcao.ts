@@ -35,6 +35,14 @@ export const LIMITE_DO_CORPO_DO_WORKER = 16_384
 export const LIMITE_DO_CORPO_DO_TURNO = 65_536
 /** O desenho traz o HTML inteiro (escapado no JSON pode crescer). */
 export const LIMITE_DO_CORPO_DO_DESENHO = 2 * LIMITE_DO_DESENHO
+/**
+ * Quanto a rota do resultado lê da rede: o maior dos limites. Cada tipo de execução confere o seu em
+ * `lerCorpo`; ler menos cortaria o JSON de um desenho ou de um plano e viraria "corpo inválido".
+ */
+export const LIMITE_DA_LEITURA_DO_RESULTADO = Math.max(
+  LIMITE_DO_CORPO_DO_DESENHO,
+  LIMITE_DO_CORPO_DO_TURNO,
+)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { erro: 'Não autorizado.' }
 const INVALIDO = { status: 422, corpo: { erro: 'Corpo inválido.' } } as const

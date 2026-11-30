@@ -241,6 +241,18 @@ describe('colidem e admitir', () => {
     ).toBe(true)
   })
 
+  test('desenho e leitura não mexem no repositório: não ocupam nem esperam vaga', () => {
+    const desenho = { repo: 'dono/a', arquivos: [], tipo: 'desenho' as const }
+    const codigo = { repo: 'dono/a', arquivos: ['src/**'], tipo: 'implementacao' as const }
+    expect(colidem(desenho, codigo)).toBe(false)
+    expect(colidem(codigo, { ...desenho, tipo: 'leitura' })).toBe(false)
+    // implementação sem arquivos declarados continua valendo pelo repositório inteiro
+    expect(colidem({ ...codigo, arquivos: [] }, codigo)).toBe(true)
+    expect(admitir([etapa('d', { tipo: 'desenho', arquivos: [] })], [etapa('ativa')], 1)).toEqual([
+      'd',
+    ])
+  })
+
   test('repositórios diferentes não colidem', () => {
     expect(
       colidem({ repo: 'dono/a', arquivos: ['src/**'] }, { repo: 'dono/b', arquivos: ['src/**'] }),
