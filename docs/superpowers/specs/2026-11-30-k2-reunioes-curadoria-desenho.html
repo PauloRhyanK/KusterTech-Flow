@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Reuniões no Decidir</title>
+    <meta name="claude:viewport-fit-sides" content="cover" />
+    <style>
+      /* Desenho do K2: revisar o que saiu das reuniões. Tokens copiados de src/app/globals.css (claro e escuro).
+         Dados fictícios. Layout: quadros empilhados; cada quadro é uma tela, computador e depois celular. */
+      :root {
+        --background: #f5f7fa;
+        --surface: #ffffff;
+        --surface-subtle: #edf2f5;
+        --surface-elevated: #ffffff;
+        --text-primary: #172033;
+        --text-secondary: #607083;
+        --text-tertiary: #8290a1;
+        --text-link: #2d6be4;
+        --border: #dce4ea;
+        --border-strong: #c6d2dc;
+        --action-primary: #2d6be4;
+        --action-foreground: #ffffff;
+        --marca-tech: #2d6be4;
+        --marca-flow: #138d82;
+        --sucesso: #287a50;
+        --atencao: #a96011;
+        --erro: #b34343;
+        --execucao: #7157a6;
+        --r: 12px;
+        --rc: 8px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --background: #0b1120;
+          --surface: #121a2c;
+          --surface-subtle: #0f1728;
+          --surface-elevated: #1a2338;
+          --text-primary: #e8efff;
+          --text-secondary: #a7b4c9;
+          --text-tertiary: #7e8da6;
+          --text-link: #78a4ff;
+          --border: #26334a;
+          --border-strong: #34445f;
+          --marca-tech: #5b8ff9;
+          --marca-flow: #72d9c3;
+          --sucesso: #72d9a2;
+          --atencao: #f2b85b;
+          --erro: #ff8585;
+          --execucao: #b49ae8;
+          color-scheme: dark;
+        }
+      }
+      :root[data-theme='dark'] {
+        --background: #0b1120;
+        --surface: #121a2c;
+        --surface-subtle: #0f1728;
+        --surface-elevated: #1a2338;
+        --text-primary: #e8efff;
+        --text-secondary: #a7b4c9;
+        --text-tertiary: #7e8da6;
+        --text-link: #78a4ff;
+        --border: #26334a;
+        --border-strong: #34445f;
+        --marca-tech: #5b8ff9;
+        --marca-flow: #72d9c3;
+        --sucesso: #72d9a2;
+        --atencao: #f2b85b;
+        --erro: #ff8585;
+        --execucao: #b49ae8;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--text-primary);
+        font: 14px/1.55 Inter, system-ui, -apple-system, sans-serif;
+        padding-block: 28px 64px;
+        padding-left: max(16px, env(safe-area-inset-left, 0px));
+        padding-right: max(16px, env(safe-area-inset-right, 0px));
+      }
+      h1, h2, h3 { text-wrap: balance; }
+      .capa { max-width: 1180px; margin: 0 auto 36px; }
+      .capa h1 { font-size: 22px; margin: 0 0 4px; }
+      .capa p { margin: 0; color: var(--text-secondary); }
+      .escolhas { margin-top: 14px; display: grid; gap: 8px; max-width: 760px; }
+      .escolha { display: flex; gap: 10px; align-items: baseline; padding: 10px 12px; border-radius: var(--rc);
+        border: 1px solid color-mix(in srgb, var(--atencao) 35%, transparent);
+        background: color-mix(in srgb, var(--atencao) 10%, var(--surface)); }
+      .escolha b.n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+        background: var(--atencao); color: var(--surface); font-size: 12px; }
+      .quadro { max-width: 1180px; margin: 0 auto 56px; }
+      .rotulo { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 10px; }
+      .nota { color: var(--text-secondary); font-size: 13px; margin: 10px 0 0; max-width: 820px; }
+      .cartao { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); min-width: 0; }
+      .botao { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: var(--rc);
+        background: var(--action-primary); color: var(--action-foreground); font: 600 13px Inter, system-ui, sans-serif; border: 0; }
+      .botao.fantasma { background: transparent; color: var(--text-primary); border: 1px solid var(--border-strong); }
+      .botao.perigo { background: transparent; color: var(--erro); border: 1px solid color-mix(in srgb, var(--erro) 45%, transparent); }
+      .meta { font-size: 12px; color: var(--text-tertiary); }
+      .selo { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid; }
+      .ok { color: var(--sucesso); border-color: color-mix(in srgb, var(--sucesso) 45%, transparent); }
+      .aviso { color: var(--atencao); border-color: color-mix(in srgb, var(--atencao) 45%, transparent); }
+      .ruim { color: var(--erro); border-color: color-mix(in srgb, var(--erro) 45%, transparent); }
+      .neutro { color: var(--text-secondary); border-color: var(--border-strong); }
+
+      /* Decidir: pilha + item (mesma grade do Decidir atual) */
+      .tela { display: grid; grid-template-columns: 250px 1fr; gap: 16px; }
+      .pilha { padding: 14px; align-self: start; }
+      .pilha h3 { margin: 0; font-size: 13px; }
+      .barra { height: 4px; border-radius: 2px; background: var(--surface-subtle); margin: 8px 0 12px; }
+      .barra i { display: block; width: 40%; height: 100%; border-radius: 2px; background: var(--marca-flow); }
+      .pilha ul { margin: 0; padding: 0; display: grid; gap: 2px; }
+      .pilha li { list-style: none; padding: 8px 10px; border-radius: var(--rc); font-size: 13px; color: var(--text-secondary); }
+      .pilha li.ativo { background: var(--surface-elevated); color: var(--text-primary); border: 1px solid var(--border-strong); }
+      .pilha li small { display: block; color: var(--text-tertiary); font-size: 11.5px; }
+      .cab { padding: 20px 22px; border-bottom: 1px solid var(--border); display: grid; gap: 12px; }
+      .linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-secondary); }
+      .chip { border: 1px solid var(--border); background: var(--surface-subtle); border-radius: var(--rc); padding: 1px 8px; font-weight: 550; }
+      .chip::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--marca-tech); margin-right: 6px; }
+      .cab h2 { font-size: 20px; margin: 0; line-height: 1.3; }
+      .preciso { display: flex; gap: 12px; align-items: center; border: 1px solid color-mix(in srgb, var(--atencao) 30%, transparent);
+        background: color-mix(in srgb, var(--atencao) 12%, var(--surface)); border-radius: var(--r); padding: 12px 14px; }
+      .preciso .q { width: 28px; height: 28px; border-radius: 50%; background: var(--atencao); color: var(--surface);
+        display: grid; place-items: center; font-weight: 700; flex: none; }
+      .preciso small { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--atencao); text-transform: uppercase; }
+      .corpo { padding: 20px 22px; display: grid; gap: 14px; }
+      .acoes { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--border); }
+
+      /* O trecho da reunião: o centro desta tela */
+      .trecho { border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-subtle); padding: 14px; display: grid; gap: 10px; min-width: 0; }
+      .tocador { display: flex; align-items: center; gap: 12px; }
+      .play { width: 40px; height: 40px; border-radius: 50%; border: 0; flex: none; background: var(--marca-flow); color: var(--surface);
+        display: grid; place-items: center; font-size: 14px; }
+      .onda { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 2px; }
+      .onda i { flex: 1; border-radius: 2px; background: var(--border-strong); }
+      .onda i.dentro { background: var(--marca-flow); }
+      .tempo { font: 600 12.5px 'JetBrains Mono', ui-monospace, monospace; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .fala { margin: 0; font-size: 14.5px; line-height: 1.6; }
+      .fala mark { background: color-mix(in srgb, var(--marca-flow) 22%, transparent); color: var(--text-primary); border-radius: 3px; padding: 0 2px; }
+      .fala .fora { color: var(--text-tertiary); }
+      .proposta { display: grid; gap: 4px; }
+      .proposta small { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); }
+      .proposta b { font-size: 16px; }
+      .contestar { display: grid; gap: 8px; padding: 12px; border-radius: var(--rc); border: 1px dashed var(--border-strong); }
+      .contestar .campo { padding: 10px 12px; border-radius: var(--rc); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-tertiary); }
+
+      /* Conflito */
+      .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .opcoes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+      .opcao { border: 1px solid var(--border-strong); border-radius: var(--rc); padding: 10px 12px; background: var(--surface-subtle); display: grid; gap: 2px; }
+      .opcao.rec { border-color: var(--execucao); }
+      .opcao .tag { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--execucao); text-transform: uppercase; }
+      .opcao span { color: var(--text-secondary); font-size: 13px; }
+
+      /* Curadoria */
+      .abas { display: flex; flex-wrap: wrap; gap: 18px; border-bottom: 1px solid var(--border); margin-bottom: 16px; font-size: 13px; color: var(--text-secondary); }
+      .abas span { padding: 8px 2px; }
+      .abas .sel { color: var(--text-primary); border-bottom: 2px solid var(--marca-tech); }
+      .grupo { padding: 0; }
+      .grupo-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+      .grupo-cab strong { font-size: 15px; }
+      .grupo-cab .direita { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+      .fato { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--border); }
+      .fato:first-of-type { border-top: 0; }
+      .mini { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--marca-flow); color: var(--marca-flow); display: grid; place-items: center; font-size: 11px; background: transparent; }
+      .fato .acoes-mini { display: flex; gap: 6px; }
+      .fato .acoes-mini .botao { padding: 6px 10px; }
+      .feito { color: var(--sucesso); font-size: 12.5px; }
+
+      /* Planejar comigo */
+      .grade { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+      .conversa { padding: 18px; display: grid; gap: 12px; }
+      .balao { border: 1px solid var(--border); border-radius: var(--r); padding: 12px 14px; background: var(--surface-subtle); max-width: 88%; }
+      .balao.meu { margin-left: auto; background: color-mix(in srgb, var(--marca-tech) 10%, var(--surface)); }
+      .anexo { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: 99px; padding: 4px 10px 4px 6px; font-size: 12.5px; background: var(--surface); }
+      .anexo i { width: 20px; height: 20px; border-radius: 50%; background: var(--marca-flow); color: var(--surface); display: grid; place-items: center; font-style: normal; font-size: 10px; }
+      .compositor { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding: 12px 18px; }
+      .compositor .clipe { position: relative; }
+      .compositor .entrada { flex: 1; min-width: 0; padding: 10px 12px; border-radius: var(--rc); border: 1px solid var(--border-strong); color: var(--text-tertiary); }
+      .menu { margin: 0 18px 12px; max-width: 360px; background: var(--surface-elevated); border: 1px solid var(--border-strong);
+        border-radius: var(--r); padding: 8px; box-shadow: 0 8px 24px color-mix(in srgb, var(--text-primary) 12%, transparent); }
+      .menu p { margin: 4px 8px 6px; }
+      .menu .op { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; border-radius: var(--rc); }
+      .menu .op.sel { background: var(--surface-subtle); }
+      .plano { padding: 18px; display: grid; gap: 14px; align-self: start; }
+      .plano h3 { margin: 0; font-size: 15px; }
+      .bloco small { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-tertiary); margin-bottom: 4px; }
+      .bloco ul { margin: 0; padding-left: 18px; }
+      .fontes { display: grid; gap: 6px; }
+      .fontes a { color: var(--text-link); text-decoration: none; font-size: 13px; }
+
+      /* Celular */
+      .celulares { display: flex; flex-wrap: wrap; gap: 24px; }
+      .celular { width: 360px; max-width: 100%; border: 1px solid var(--border-strong); border-radius: 28px; padding: 14px; background: var(--background); display: grid; gap: 12px; align-content: start; }
+      .celular .cab, .celular .corpo { padding: 14px; }
+      .celular .acoes { padding: 12px 14px; display: grid; grid-template-columns: 1fr 1fr; }
+      .celular .acoes .botao { justify-content: center; }
+      .celular .acoes .botao:first-child { grid-column: 1 / -1; }
+      .faixa { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+      .folha { border-radius: 18px 18px var(--r) var(--r); padding: 14px; display: grid; gap: 8px; }
+      .folha .puxar { width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); margin: 0 auto 4px; }
+
+      @media (max-width: 820px) {
+        .tela, .grade, .duas, .opcoes { grid-template-columns: 1fr; }
+        .fato { grid-template-columns: auto 1fr; }
+        .fato .acoes-mini { grid-column: 1 / -1; }
+        .compositor { flex-wrap: wrap; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="capa">
+      <h1>K2 · Revisar o que saiu das reuniões</h1>
+      <p>Desenho para aprovar. Dados fictícios. O que você precisa escolher:</p>
+      <div class="escolhas">
+        <div class="escolha"><b class="n">1</b><span><b>Fatos simples</b> (quadro 3): você confirma em lote, ou a Fábrica confirma sozinha e você só pode desfazer?</span></div>
+        <div class="escolha"><b class="n">2</b><span><b>Contestar</b> (quadro 1): pedir sempre uma frase do que está errado, ou deixar opcional?</span></div>
+        <div class="escolha"><b class="n">3</b><span><b>Anexar no Planejar comigo</b> (quadro 4): aceitar reunião ainda sem transcrição, ou só as prontas?</span></div>
+      </div>
+    </header>
+
+    <!-- 1. Decidir: uma proposta, ouvindo o trecho -->
+    <section class="quadro">
+      <p class="rotulo">1 · Computador — Decidir: isto foi decidido mesmo?</p>
+      <div class="tela">
+        <aside class="cartao pilha">
+          <h3>Sua pilha</h3>
+          <div class="barra"><i></i></div>
+          <ul>
+            <li class="ativo">Reunião de 18/11<small>2 de 5 · Portal de pedidos</small></li>
+            <li>Duas reuniões discordam<small>Portal de pedidos</small></li>
+            <li>Aprovar desenho<small>Agenda da clínica</small></li>
+          </ul>
+        </aside>
+        <article class="cartao">
+          <div class="cab">
+            <div class="linha"><span class="chip">Padaria Aurora</span><span>Alinhamento do portal · 18/11 · 52 min</span></div>
+            <h2>O cliente aprova cada publicação antes de ir ao ar</h2>
+            <div class="preciso"><div class="q">?</div><div><small>O que preciso de você</small>Isto foi decidido na reunião?</div></div>
+          </div>
+          <div class="corpo">
+            <div class="trecho">
+              <div class="tocador">
+                <button class="play" aria-label="Ouvir o trecho">▶</button>
+                <div class="onda" aria-hidden="true">
+                  <i style="height:30%"></i><i style="height:55%"></i><i style="height:40%"></i><i style="height:70%"></i><i style="height:35%"></i>
+                  <i class="dentro" style="height:80%"></i><i class="dentro" style="height:60%"></i><i class="dentro" style="height:95%"></i><i class="dentro" style="height:50%"></i>
+                  <i class="dentro" style="height:75%"></i><i class="dentro" style="height:65%"></i><i class="dentro" style="height:85%"></i><i class="dentro" style="height:45%"></i>
+                  <i style="height:40%"></i><i style="height:60%"></i><i style="height:30%"></i><i style="height:50%"></i><i style="height:25%"></i>
+                </div>
+                <span class="tempo">12:40 – 13:05</span>
+              </div>
+              <p class="fala">
+                <span class="fora">… então fica assim:</span>
+                <mark>antes de qualquer coisa ir para o site, a Marta olha e dá o ok pelo WhatsApp.</mark>
+                <span class="fora">Se ela não responder no dia…</span>
+              </p>
+            </div>
+            <div class="contestar">
+              <span class="meta">Ao tocar em Contestar, abre:</span>
+              <div class="campo">O que está errado? (ex.: "só vale para preços")</div>
+            </div>
+          </div>
+          <div class="acoes">
+            <button class="botao">Confirmar</button>
+            <button class="botao fantasma">Contestar</button>
+            <button class="botao perigo">Rejeitar</button>
+            <span class="meta" style="margin-left:auto;align-self:center">← → próxima</span>
+          </div>
+        </article>
+      </div>
+      <p class="nota">Só decisões de negócio e regras vêm ao Decidir. Uma por vez, agrupadas por reunião. ▶ toca só o trecho; tocar de novo continua a reunião.</p>
+    </section>
+
+    <!-- 2. Conflito -->
+    <section class="quadro">
+      <p class="rotulo">2 · Computador — Decidir: duas reuniões discordam</p>
+      <article class="cartao">
+        <div class="cab">
+          <div class="linha"><span class="chip">Padaria Aurora</span><span>Portal de pedidos</span><span class="selo ruim">conflito</span></div>
+          <h2>Quem aprova a publicação no portal?</h2>
+          <div class="preciso"><div class="q">?</div><div><small>O que preciso de você</small>Qual das duas vale daqui para frente?</div></div>
+        </div>
+        <div class="corpo">
+          <div class="duas">
+            <div class="trecho">
+              <span class="meta">18/11 · Alinhamento do portal</span>
+              <div class="tocador"><button class="play" aria-label="Ouvir">▶</button><span class="tempo">12:40 – 13:05</span></div>
+              <p class="fala"><mark>A Marta olha e dá o ok</mark> antes de ir para o site.</p>
+            </div>
+            <div class="trecho">
+              <span class="meta">25/11 · Revisão semanal</span>
+              <div class="tocador"><button class="play" aria-label="Ouvir">▶</button><span class="tempo">04:12 – 04:30</span></div>
+              <p class="fala">Preço pode subir direto, <mark>não precisa esperar a Marta</mark>.</p>
+            </div>
+          </div>
+          <div class="opcoes">
+            <div class="opcao rec"><span class="tag">Recomendada</span><b>As duas, por tipo</b><span>Preço sobe direto; o resto passa pela Marta.</span></div>
+            <div class="opcao"><b>Vale a de 25/11</b><span>Nada espera a Marta.</span></div>
+            <div class="opcao"><b>Vale a de 18/11</b><span>Tudo passa pela Marta.</span></div>
+          </div>
+        </div>
+        <div class="acoes"><button class="botao">Escolher</button><button class="botao fantasma">Responder com as minhas palavras</button></div>
+      </article>
+      <p class="nota">Nenhuma reunião apaga a outra sozinha. A que você escolher vira a regra vigente; a outra fica no histórico.</p>
+    </section>
+
+    <!-- 3. Curadoria: fatos simples -->
+    <section class="quadro">
+      <p class="rotulo">3 · Computador — Conhecimento › Curadoria: fatos simples de uma reunião</p>
+      <div class="abas"><span>Visão</span><span>Busca</span><span>Fontes</span><span class="sel">Curadoria · 4</span></div>
+      <article class="cartao grupo">
+        <div class="grupo-cab">
+          <div>
+            <strong>Alinhamento do portal</strong><br />
+            <span class="meta">18/11 · 52 min · 3 fatos aqui · 2 perguntas foram ao Decidir</span>
+          </div>
+          <div class="direita"><button class="botao">Confirmar os 3</button></div>
+        </div>
+        <div class="fato">
+          <button class="mini" aria-label="Ouvir 03:15">▶</button>
+          <div><b>O portal abre às 6h</b><br /><span class="meta">03:15 · "a loja abre seis horas, o site também"</span></div>
+          <div class="acoes-mini"><button class="botao fantasma">Confirmar</button><button class="botao fantasma">Rejeitar</button></div>
+        </div>
+        <div class="fato">
+          <button class="mini" aria-label="Ouvir 21:02">▶</button>
+          <div><b>Pedidos mínimos de R$ 30</b><br /><span class="meta">21:02 · "abaixo de trinta não compensa entregar"</span></div>
+          <div class="acoes-mini"><button class="botao fantasma">Confirmar</button><button class="botao fantasma">Rejeitar</button></div>
+        </div>
+        <div class="fato">
+          <button class="mini" aria-label="Ouvir 38:47">▶</button>
+          <div><b>Entrega só no bairro Centro</b><br /><span class="meta">38:47 · "por enquanto só aqui no Centro"</span></div>
+          <div class="acoes-mini"><button class="botao fantasma">Confirmar</button><button class="botao fantasma">Rejeitar</button></div>
+        </div>
+      </article>
+      <p class="nota">Alternativa da escolha 1: a Fábrica confirma estes sozinha e cada linha mostra <span class="feito">✓ confirmado pela Fábrica · Desfazer</span>.</p>
+    </section>
+
+    <!-- 4. Planejar comigo: anexar reunião -->
+    <section class="quadro">
+      <p class="rotulo">4 · Computador — Planejar comigo: anexar uma reunião na conversa</p>
+      <div class="grade">
+        <div class="cartao">
+          <div class="conversa">
+            <div class="balao meu">Quero o aviso de pedido pronto. Foi falado na reunião com a padaria.
+              <div style="margin-top:8px"><span class="anexo"><i>▶</i>Alinhamento do portal · 18/11</span></div>
+            </div>
+            <div class="balao">Li a reunião. Aos 27:10 ficou combinado <b>avisar pelo WhatsApp</b>, não por e-mail. Sigo com isso?</div>
+          </div>
+          <div class="menu">
+                <p class="meta">Reuniões da Padaria Aurora</p>
+                <div class="op sel"><b>Alinhamento do portal</b><span class="selo ok">pronta</span><span class="meta">18/11 · 52 min · 5 itens</span></div>
+                <div class="op"><b>Revisão semanal</b><span class="selo ok">pronta</span><span class="meta">25/11 · 31 min · 2 itens</span></div>
+                <div class="op"><b>Visita à loja</b><span class="selo aviso">transcreve à noite</span><span class="meta">29/11 · 1 h 04</span></div>
+          </div>
+          <div class="compositor">
+            <div class="clipe">
+              <button class="botao fantasma" aria-label="Anexar">＋ Reunião</button>
+            </div>
+            <div class="entrada">Responda ou anexe uma reunião</div>
+            <button class="botao">Enviar</button>
+          </div>
+        </div>
+        <div class="cartao plano">
+          <h3>Plano em construção</h3>
+          <div class="bloco"><small>O que vai ser entregue</small><ul><li>Aviso de pedido pronto pelo WhatsApp</li></ul></div>
+          <div class="bloco">
+            <small>Fontes usadas</small>
+            <div class="fontes">
+              <a href="#">▶ Alinhamento do portal · 27:10</a>
+              <a href="#">▶ Revisão semanal · 04:12</a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="nota">O plano mostra de onde veio cada ponto; tocar abre o trecho no minuto certo.</p>
+    </section>
+
+    <!-- 5. Celular -->
+    <section class="quadro">
+      <p class="rotulo">5 · Celular — Decidir com o trecho, e anexar reunião</p>
+      <div class="celulares">
+        <div class="celular">
+          <div class="faixa"><span>Decidir</span><span>2 de 5 · reunião 18/11</span></div>
+          <article class="cartao">
+            <div class="cab">
+              <div class="linha"><span class="chip">Padaria Aurora</span></div>
+              <h2 style="font-size:18px">O cliente aprova cada publicação antes de ir ao ar</h2>
+              <div class="preciso"><div class="q">?</div><div>Isto foi decidido?</div></div>
+            </div>
+            <div class="corpo">
+              <div class="trecho">
+                <div class="tocador">
+                  <button class="play" aria-label="Ouvir o trecho">▶</button>
+                  <div class="onda" aria-hidden="true"><i style="height:40%"></i><i class="dentro" style="height:80%"></i><i class="dentro" style="height:60%"></i><i class="dentro" style="height:95%"></i><i class="dentro" style="height:55%"></i><i style="height:35%"></i><i style="height:50%"></i></div>
+                  <span class="tempo">12:40</span>
+                </div>
+                <p class="fala"><mark>A Marta olha e dá o ok pelo WhatsApp.</mark></p>
+              </div>
+            </div>
+            <div class="acoes">
+              <button class="botao">Confirmar</button>
+              <button class="botao fantasma">Contestar</button>
+              <button class="botao perigo">Rejeitar</button>
+            </div>
+          </article>
+        </div>
+        <div class="celular">
+          <div class="faixa"><span>Planejar comigo</span><span>Conversa · Plano</span></div>
+          <div class="balao meu" style="max-width:100%">Foi falado na reunião com a padaria.</div>
+          <article class="cartao folha">
+            <div class="puxar"></div>
+            <b>Anexar reunião</b>
+            <div class="fato" style="padding:10px 0"><span class="mini">▶</span><div><b>Alinhamento do portal</b><br /><span class="meta">18/11 · 52 min</span></div></div>
+            <div class="fato" style="padding:10px 0"><span class="mini">▶</span><div><b>Revisão semanal</b><br /><span class="meta">25/11 · 31 min</span></div></div>
+            <div class="fato" style="padding:10px 0"><span class="mini" style="opacity:.5">…</span><div><b>Visita à loja</b><br /><span class="meta">transcreve à noite</span></div></div>
+          </article>
+        </div>
+      </div>
+      <p class="nota">No celular, os três botões ficam embaixo, ao alcance do polegar. Anexar abre uma folha de baixo para cima.</p>
+    </section>
+  </body>
+</html>
