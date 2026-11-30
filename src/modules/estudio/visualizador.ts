@@ -89,7 +89,7 @@ export const SCRIPT_DO_VISUALIZADOR = `(function (cfg) {
       var el = ev.target;
       if (marcado) { marcado.style.outline = ''; marcado.style.outlineOffset = ''; }
       marcado = el;
-      el.style.outline = '2px solid #2563eb';
+      el.style.outline = '2px solid Highlight';
       el.style.outlineOffset = '2px';
       var comId = closest.call(el, '[data-doop-id]');
       postar({
