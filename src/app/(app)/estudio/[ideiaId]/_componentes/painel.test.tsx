@@ -127,6 +127,21 @@ describe('Painel', () => {
     )
   })
 
+  test('com Desenhos, as abas rolam dentro da lista e não alargam a página', () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={PAINEL}
+        desenhos={{ telas: 0, aprovadas: 0, emRevisao: 0, lista: [] }}
+      />,
+    )
+    const lista = screen.getByRole('tablist', { name: 'Painel do planejamento' })
+    expect(lista).toHaveClass('overflow-x-auto')
+    for (const aba of screen.getAllByRole('tab')) {
+      expect(aba).toHaveClass('shrink-0', 'whitespace-nowrap')
+    }
+  })
+
   test('materiais com o selo do tipo', async () => {
     render(<Painel ideiaId="i-1" painel={PAINEL} />)
     await userEvent.click(screen.getByRole('tab', { name: /Materiais\s*1/ }))

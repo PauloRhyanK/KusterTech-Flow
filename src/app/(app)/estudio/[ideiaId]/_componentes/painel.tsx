@@ -115,7 +115,7 @@ export function Painel({
       <div
         role="tablist"
         aria-label="Painel do planejamento"
-        className="flex border-b border-border"
+        className="flex overflow-x-auto border-b border-border"
       >
         {abas.map((a) => (
           <button
@@ -127,7 +127,7 @@ export function Painel({
             aria-controls={`painel-${a.id}`}
             onClick={() => setAba(a.id)}
             className={cn(
-              'inline-flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+              'inline-flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-2 py-2.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
               aba === a.id
                 ? 'border-action-primary font-semibold text-text-primary'
                 : 'border-transparent text-text-secondary hover:text-text-primary',
