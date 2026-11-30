@@ -1,3 +1,4 @@
+import json
 import pathlib
 import sys
 import unittest
@@ -318,6 +319,23 @@ class LerRepositorioTest(unittest.TestCase):
         r = self._ler(["atalho.md", "dentro.md"])
         self.assertEqual(r["arquivos"], [])
         self.assertEqual(sorted(r["recusados"]), ["atalho.md", "dentro.md"])
+
+    def test_recusa_nomes_de_segredo(self):
+        segredos = [".env", ".env.local", "config/chave.pem", "deploy.key", "id_rsa", "id_rsa.pub",
+                    "cert.p12", "credentials.json", ".npmrc", ".pypirc"]
+        self._commit({c: b"segredo\n" for c in segredos})
+        r = self._ler(segredos[:5])
+        self.assertEqual(r["arquivos"], [])
+        self.assertEqual(sorted(r["recusados"]), sorted(segredos[:5]))
+        r = self._ler(segredos[5:])
+        self.assertEqual(r["arquivos"], [])
+        self.assertEqual(sorted(r["recusados"]), sorted(segredos[5:]))
+        self.assertNotIn("segredo", json.dumps(r))
+
+    def test_arquivo_com_nul_volta_binario_sem_conteudo(self):
+        self._commit({"logo.png": b"\x89PNG\x00\x01dados"})
+        r = self._ler(["logo.png"])
+        self.assertEqual(r["arquivos"], [{"caminho": "logo.png", "binario": True}])
 
     def test_no_maximo_5_arquivos(self):
         r = self._ler(["LEIA.md"] * 7)
