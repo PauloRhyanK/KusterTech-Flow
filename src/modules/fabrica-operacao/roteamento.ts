@@ -1,3 +1,5 @@
+import { lerModeloEscolhido } from './contas'
+
 /**
  * Quem executa cada tarefa (M5a): regra fixa sobre o tipo da tarefa, o perfil e o risco da triagem.
  * A matriz é versionada aqui; a primeira linha que casa vence. Cada execução registra o executor, a conta
@@ -171,4 +173,40 @@ export function voltaDaCotaClaude(
     .filter((d) => d !== undefined && d > agora)
   if (claude.length === 0 || voltas.length < claude.length) return null
   return new Date(Math.min(...voltas.map((d) => d!.getTime())))
+}
+
+/** As contas como o roteamento as vê para um worker (P3b, D6). */
+export interface ContasDoWorker {
+  /** Ligadas no Flow e declaradas por algum worker ativo. */
+  todas: readonly ContaLigada[]
+  /** As deste worker. */
+  doWorker: ReadonlySet<string>
+  /** Todas as ligadas no Flow, declaradas ou não. */
+  ligadas: ReadonlySet<string>
+}
+
+/**
+ * Quem roda a tarefa neste worker agora; null: espera. `modeloEscolhido`: o `executor:modelo` que o dono
+ * escolheu na demanda (P3e); vale só para implementação, leitura e desenho (D2) e, sem conta ligada e
+ * declarada que o tenha, a tarefa espera em vez de cair na regra (D3).
+ */
+export function rotear(
+  tarefa: TipoDeTarefa,
+  risco: Risco,
+  contas: ContasDoWorker,
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+  modeloEscolhido: string | null,
+): Rotada | null {
+  const vale = modeloEscolhido !== null && PODE_TROCAR_DE_EXECUTOR.includes(tarefa)
+  const escolhaDoDono = vale ? lerModeloEscolhido(modeloEscolhido, contas.todas) : null
+  if (vale && escolhaDoDono === null) return null
+  return paraOWorker(
+    decidir(tarefa, risco, contas.todas, semCotaAte, agora, escolhaDoDono),
+    contas.todas,
+    contas.doWorker,
+    contas.ligadas,
+    semCotaAte,
+    agora,
+  )
 }

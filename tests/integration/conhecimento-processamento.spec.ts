@@ -338,4 +338,21 @@ describe('rotas do worker', () => {
       (await receberResultadoDoWorker(tarefa.id, entrada(auth, transcricao(5)), AGORA)).status,
     ).toBe(409)
   })
+
+  test('pedido aceita transcrever_curto (até 3 tipos); reunião de projeto não é curta', async () => {
+    await enviarAudio()
+    const { token } = await criarWorker(admin, 'oficina-k2-curto')
+    const auth = `Bearer ${token}`
+    const curto = await pegarTarefaDoWorker(
+      entrada(auth, { tipos: ['transcrever_curto', 'extrair'] }),
+      AGORA,
+    )
+    expect(curto).toEqual({ status: 200, corpo: { tarefa: null } })
+    const todos = await pegarTarefaDoWorker(
+      entrada(auth, { tipos: ['transcrever', 'transcrever_curto', 'extrair'] }),
+      AGORA,
+    )
+    expect((todos.corpo as { tarefa: { tipo: string } }).tarefa.tipo).toBe('transcrever')
+    expect((await pegarTarefaDoWorker(entrada(auth, { tipos: ['outro'] }), AGORA)).status).toBe(422)
+  })
 })

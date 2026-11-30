@@ -110,6 +110,7 @@ async function conhecimento(
       Prisma.sql`(fo."ideiaId" = ${ideia.id} OR (fo."ideiaId" IS NULL AND (${ondeNoEscopo('fo', ideia.escopo)})))`,
       termos,
       MAX_TRECHOS,
+      ideia.id,
     ),
   ])
   const clientes = await clientesDosProjetos(tx, [

@@ -7,6 +7,7 @@ import { SemPermissao } from '@/lib/ui/sem-permissao'
 import { diaEMes } from '@/modules/demandas/apresentacao'
 import { obterPaginaDaDemanda } from '@/modules/demandas/queries'
 import { obterMudancaDaDemanda } from '@/modules/fabrica-operacao/queries-do-planejamento'
+import { obterModeloDaDemanda } from '@/modules/fabrica-operacao/queries-do-modelo'
 import { moduloAtivo } from '@/lib/modulos'
 import { AcrescentarOuMudar } from '@/app/(app)/fabrica/_componentes/acrescentar-ou-mudar'
 import { OndeEntraAMudanca } from '@/app/(app)/fabrica/_componentes/onde-entra-a-mudanca'
@@ -16,6 +17,7 @@ import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
 import { FaixaDaEspera } from '../_componentes/faixa-da-espera'
 import { FaixaDaRessalva } from '../_componentes/faixa-da-ressalva'
+import { EsperaDoModelo, EtiquetaDoModelo } from '../_componentes/modelo-escolhido'
 import { FaixaDoQueFalta } from '../_componentes/faixa-do-que-falta'
 import { HistoricoDaDemanda } from '../_componentes/historico-da-demanda'
 import { PartesDaDemanda } from '../_componentes/partes-da-demanda'
@@ -46,6 +48,10 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
   // mudança no meio do caminho: só com a Fábrica 2.0 e plano em andamento
   const comFabrica = moduloAtivo('fabrica-operacao') && p.planejamento
   const mudanca = comFabrica ? await obterMudancaDaDemanda(sessao.sujeito, p.id) : null
+  // quem faz o trabalho, se o dono escolheu (P3e)
+  const modelo = moduloAtivo('fabrica-operacao')
+    ? await obterModeloDaDemanda(p.id, new Date())
+    : null
   const podeMudar =
     Boolean(comFabrica) &&
     p.aberta &&
@@ -63,6 +69,7 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
             {p.titulo}
           </h1>
           <span className="text-[13px] text-text-tertiary">{p.subtitulo}</span>
+          {modelo && <EtiquetaDoModelo situacao={modelo.situacao} />}
           {/* Com ressalva aberta não há selo verde: quem fala é a faixa. */}
           {p.entrega && (!p.ressalva || p.ressalva.conferidaEm) && (
             <span className="ml-auto inline-flex items-center rounded-[6px] border border-sucesso/30 bg-tonal-sucesso px-2.5 py-0.5 text-[12.5px] font-[600] text-sucesso">
@@ -100,6 +107,11 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       )}
 
       <DesfazerConferencia demandaId={p.id} desfazer={p.desfazer} />
+
+      {/* só enquanto há etapa do modelo escolhido esperando (o plano e a revisão são do Claude) */}
+      {modelo?.temEtapaEsperando && p.aberta && !p.entrega && (
+        <EsperaDoModelo situacao={modelo.situacao} agora={new Date()} />
+      )}
 
       {p.descartada && (
         <p

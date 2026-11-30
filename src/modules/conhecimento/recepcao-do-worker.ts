@@ -8,7 +8,7 @@ import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { lerCorpo } from '@/modules/fabrica-operacao/recepcao'
 import { autenticarWorker } from '@/modules/fabrica-operacao/service'
 import { resumirErroParaLog } from '@/modules/github/model'
-import { resultadoDoWorkerSchema, TIPOS_DA_TAREFA } from './extracao'
+import { resultadoDoWorkerSchema, TIPOS_DO_PEDIDO } from './extracao'
 import {
   originalDaTarefa,
   pegarTarefaDeConhecimento,
@@ -22,7 +22,7 @@ export const LIMITE_DO_RESULTADO = 2 * 1024 * 1024
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { status: 401, corpo: { erro: 'Não autorizado.' } }
 const NAO_ENCONTRADA = { status: 404, corpo: { erro: 'Tarefa não encontrada.' } }
-const pedidoSchema = z.strictObject({ tipos: z.array(z.enum(TIPOS_DA_TAREFA)).min(1).max(2) })
+const pedidoSchema = z.strictObject({ tipos: z.array(z.enum(TIPOS_DO_PEDIDO)).min(1).max(3) })
 
 function falhaInterna(erro: unknown, o: string): Saida {
   log.error({ erro: resumirErroParaLog(erro) }, `recepção do conhecimento falhou: ${o}`)

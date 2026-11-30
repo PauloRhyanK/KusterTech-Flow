@@ -264,6 +264,19 @@ describe('ferramenta conhecimento: só o escopo da ideia', () => {
     expect(r.trechos.map((t) => t.ref)).toContain(`fonte:${propria}#0`)
   })
 
+  test('fonte de outra ideia com o mesmo cliente do escopo também não volta', async () => {
+    await ideia()
+    const outra = (
+      await criarIdeia(admin, { origem: 'ideia', texto: 'Outra', clienteId: clinica }, min(-90))
+    ).ideiaId
+    await fonte('Áudio da outra ideia', 'o retorno da outra', {
+      ideiaId: outra,
+      clienteId: clinica,
+    })
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.trechos).toEqual([])
+  })
+
   test('toda consulta fica registrada com a finalidade estudio', async () => {
     const id = await item('Retorno em até 30 dias', { clienteId: clinica })
     await ideia()

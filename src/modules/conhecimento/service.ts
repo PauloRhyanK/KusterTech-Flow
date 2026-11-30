@@ -131,13 +131,16 @@ export type LinhaDoTrecho = TrechoParaOPlanejador & {
 
 /**
  * Trechos de fontes não removidas e não restritas que passam no filtro de escopo `onde` (sobre o alias
- * `fo`), os que mais casam com os termos. Sem termos, nada.
+ * `fo`), os que mais casam com os termos. Fonte de ideia só volta para a própria ideia (`ideiaId`); sem
+ * ideia, nunca (E4c). Sem termos, nada.
  */
 export async function trechosNoEscopo(
   c: Cliente,
   onde: Prisma.Sql,
   termos: string[],
   limite: number,
+  /** A ideia que consulta: só ela vê as próprias fontes; sem ideia, fonte de ideia nunca volta. */
+  ideiaId: string | null = null,
 ): Promise<LinhaDoTrecho[]> {
   if (termos.length === 0) return []
   const q = consultaDosTermos(termos)
@@ -151,6 +154,7 @@ export async function trechosNoEscopo(
     WHERE fr.busca @@ ${q}
       AND fo.estado <> 'removida'
       AND fo.classificacao <> 'restrita'
+      AND (fo."ideiaId" IS NULL OR fo."ideiaId" = ${ideiaId ?? ''})
       AND ${onde}
     ORDER BY ts_rank(fr.busca, ${q}) DESC
     LIMIT ${limite}`
