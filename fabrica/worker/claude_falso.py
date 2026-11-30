@@ -45,6 +45,21 @@ if "_FABRICA_PLANEJAMENTO.json" in pedido:
             "opcoes": [{"rotulo": "Os dois", "recomendada": True}, {"rotulo": "Só o real"}],
         }
     fim("investiguei.\nFABRICA_RESPOSTA_INICIO\n```json\n" + json.dumps(resposta) + "\n```\nFABRICA_RESPOSTA_FIM")
+CONHECIMENTO = {"ferramenta": "conhecimento", "consulta": "retorno"}
+if "Resultados das ferramentas" in pedido:
+    # continuação do Estúdio (--resume): devolve o que recebeu e o que vê na pasta
+    pacote = json.loads(pathlib.Path("_ESTUDIO_TURNO.json").read_text())
+    ultima = (pacote.get("mensagens") or [{}])[-1].get("texto", "")
+    resposta = {
+        "mensagem": "com os resultados",
+        "sessao": sessao,
+        "tamanho": len(pedido),
+        "resultados": pedido[:3000],
+        "arquivos": sorted(p for p in os.listdir(".") if p != "_ESTUDIO_TURNO.json"),
+    }
+    if "SEMPRE_PEDE" in ultima:
+        resposta["pedidosDeFerramenta"] = [CONHECIMENTO] * 5
+    fim("FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
 if "_ESTUDIO_TURNO.json" in pedido:
     # turno do parceiro do Estúdio: o comportamento sai da última mensagem do dono no pacote
     pacote = json.loads(pathlib.Path("_ESTUDIO_TURNO.json").read_text())
@@ -59,6 +74,15 @@ if "_ESTUDIO_TURNO.json" in pedido:
         "arquivos": sorted(p for p in os.listdir(".") if p != "_ESTUDIO_TURNO.json"),
         "bloqueadas": [b for b in bloqueadas if not b.startswith("--")],
     }
+    if "PEDE_FERRAMENTA" in ultima:
+        resposta["pedidosDeFerramenta"] = [CONHECIMENTO]
+    if "SEMPRE_PEDE" in ultima:
+        resposta["pedidosDeFerramenta"] = [CONHECIMENTO] * 5
+    if "PEDE_PROJETO" in ultima:
+        resposta["pedidosDeFerramenta"] = [{
+            "ferramenta": "ler_projeto", "projetoId": "33333333-aaaa-4bbb-8ccc-000000000003",
+            "caminhos": ["LEIA.md", "../fora.txt"],
+        }]
     if "GRANDE" in ultima:
         resposta["mensagem"] = "x" * 70_000
     fim("pensei.\nFABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")

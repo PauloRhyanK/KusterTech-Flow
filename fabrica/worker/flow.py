@@ -19,6 +19,10 @@ class ResultadoRecusado(Exception):
     """Definitivo: o Flow recusou o corpo (4xx); reenviar não adianta."""
 
 
+class TurnoObsoleto(Exception):
+    """O turno não é mais deste worker (encerrado, vencido ou de outro): pare a execução."""
+
+
 TRANSITORIOS = (401, 408, 429)
 # o worker sabe rodar turnos do planejador e do crítico; worker antigo não declara e não os recebe
 CAPACIDADES = "planejamento,estudio"
@@ -216,3 +220,18 @@ class ClienteFlow:
         if status in (400, 413, 415, 422):
             raise ResultadoRecusado(f"POST resultado de conhecimento: HTTP {status}")
         raise FlowIndisponivel(f"POST resultado de conhecimento: HTTP {status}")
+
+    # ------------------------------------------------------------ ferramentas do Estúdio (E5)
+
+    def usar_ferramenta(self, turno_id: str, pedido: dict) -> dict:
+        """Executa no Flow um pedido de ferramenta do parceiro. 200: o resultado; 403/429 (e pedido fora
+        do contrato, 413/422): `{"negado": erro}` para o agente; 409: `TurnoObsoleto`; outro: indisponível."""
+        status, r = self._chamar("POST", f"/api/estudio/worker/turnos/{turno_id}/ferramentas", pedido)
+        if status == 200 and isinstance(r, dict):
+            return r
+        if status in (403, 413, 422, 429):
+            erro = r.get("erro") if isinstance(r, dict) else None
+            return {"negado": erro if isinstance(erro, str) and erro else f"HTTP {status}"}
+        if status == 409:
+            raise TurnoObsoleto("POST ferramenta: o turno não é mais deste worker")
+        raise FlowIndisponivel(f"POST ferramenta: HTTP {status}")

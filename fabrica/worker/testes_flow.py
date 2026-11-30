@@ -122,5 +122,35 @@ class BuscasTest(unittest.TestCase):
         with self.assertRaises(flow.FlowIndisponivel):
             c.responder_busca("b1", {"id": "r"})
 
+    # ------------------------------------------------------------ ferramentas do Estúdio (E5)
+
+    def test_usar_ferramenta_200_devolve_o_corpo(self):
+        c, t = cliente((200, {"ferramenta": "conhecimento", "itens": [], "trechos": []}))
+        pedido = {"ferramenta": "conhecimento", "consulta": "retorno"}
+        self.assertEqual(c.usar_ferramenta("t1", pedido)["ferramenta"], "conhecimento")
+        metodo, url, headers, corpo = t.chamadas[0]
+        self.assertEqual((metodo, url), ("POST", "http://flow.local/api/estudio/worker/turnos/t1/ferramentas"))
+        self.assertEqual(corpo, pedido)
+        self.assertEqual(headers["Authorization"], "Bearer fw_abc")
+
+    def test_usar_ferramenta_403_e_429_viram_negado(self):
+        c, _ = cliente((403, {"erro": "Fora do escopo."}), (429, {"erro": "Limite."}), (422, {"erro": "Corpo inválido."}))
+        self.assertEqual(c.usar_ferramenta("t1", {}), {"negado": "Fora do escopo."})
+        self.assertEqual(c.usar_ferramenta("t1", {}), {"negado": "Limite."})
+        self.assertEqual(c.usar_ferramenta("t1", {}), {"negado": "Corpo inválido."})
+
+    def test_usar_ferramenta_409_e_turno_obsoleto(self):
+        c, _ = cliente((409, {"resultado": "obsoleto"}))
+        with self.assertRaises(flow.TurnoObsoleto):
+            c.usar_ferramenta("t1", {})
+
+    def test_usar_ferramenta_500_e_flow_indisponivel(self):
+        c, _ = cliente((500, {"erro": "Falha interna."}), (200, ["lista"]))
+        with self.assertRaises(flow.FlowIndisponivel):
+            c.usar_ferramenta("t1", {})
+        with self.assertRaises(flow.FlowIndisponivel):
+            c.usar_ferramenta("t1", {})
+
+
 if __name__ == "__main__":
     unittest.main()
