@@ -189,6 +189,35 @@ describe('sincronizar-execucoes-warren', () => {
     expect(tudo).not.toContain('ghs_')
   })
 
+  test('`.fabrica/config.json` com `qa` marca qaNaConfig; sem `qa` desmarca; config que falha ao ler mantém', async () => {
+    const { repo } = await prepararAutomacao()
+    const comQa = JSON.stringify({ qa: { imagem: 'node:22', subir: 'npm start', porta: 3000 } })
+    const config = (texto: string | null) =>
+      fonteQueLe((caminho, original) => (caminho === '.fabrica/config.json' ? texto : original))
+    await sincronizarExecucoesWarren(config(comQa), t0, INTERVALO)
+    expect(
+      (await db.repositorioGitHub.findUniqueOrThrow({ where: { id: repo.id } })).qaNaConfig,
+    ).toBe(true)
+    const base = criarFonteFixtures()
+    const quebrada: FonteGitHub = {
+      ...base,
+      async lerArquivo(r, caminho) {
+        if (caminho === '.fabrica/config.json') throw new Error('rede')
+        return base.lerArquivo(r, caminho)
+      },
+    }
+    const t1 = new Date(t0.getTime() + INTERVALO)
+    await sincronizarExecucoesWarren(quebrada, t1, INTERVALO)
+    expect(
+      (await db.repositorioGitHub.findUniqueOrThrow({ where: { id: repo.id } })).qaNaConfig,
+    ).toBe(true)
+    const t2 = new Date(t1.getTime() + INTERVALO)
+    await sincronizarExecucoesWarren(config(JSON.stringify({ protegidos: [] })), t2, INTERVALO)
+    expect(
+      (await db.repositorioGitHub.findUniqueOrThrow({ where: { id: repo.id } })).qaNaConfig,
+    ).toBe(false)
+  })
+
   test('portal vinculado (sem .seeds, PRs humanos): seedsEncontrado false, 0 seeds, 0 execuções', async () => {
     const fonte = criarFonteFixtures()
     await sincronizarCatalogo(fonte, t0)

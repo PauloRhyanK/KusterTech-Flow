@@ -155,6 +155,137 @@ def _validar_conteiner(conteiner) -> dict:
     }
 
 
+# ---------------------------------------------------------------- config `qa` (teste em ambiente temporário)
+
+_CHAVES_DO_QA = {
+    "imagem", "preparo", "subir", "porta", "servicos", "semente", "usuario", "login", "env", "memoria", "cpus", "shell",
+}
+LOGIN_PADRAO = {"rota": "/entrar", "campoEmail": "E-mail", "campoSenha": "Senha", "botao": "Entrar"}
+# o usuário do ambiente é falso: só e-mail de domínio reservado para teste (RFC 2606/6761)
+_EMAIL_DE_TESTE = re.compile(
+    r"[^@\s]{1,64}@([a-z0-9-]+\.)*([a-z0-9-]+\.(test|invalid|example|localhost)|example\.(com|org|net))"
+)
+_LIMITE_DO_TEXTO = 200
+NOME_DO_APP = "app"
+
+
+class ConfigDeQaInvalida(Exception):
+    pass
+
+
+def _comando(qa: dict, campo: str, obrigatorio: bool = False) -> str:
+    valor = qa.get(campo, "")
+    if not isinstance(valor, str) or "\0" in valor or (obrigatorio and not valor.strip()):
+        raise ConfigDeQaInvalida(campo)
+    return valor.strip()
+
+
+def _porta(valor, campo: str) -> int:
+    if not isinstance(valor, int) or isinstance(valor, bool) or not 1 <= valor <= 65535:
+        raise ConfigDeQaInvalida(campo)
+    return valor
+
+
+def _texto_curto(valor, campo: str) -> str:
+    if not isinstance(valor, str) or not valor.strip() or "\0" in valor or len(valor) > _LIMITE_DO_TEXTO:
+        raise ConfigDeQaInvalida(campo)
+    return valor
+
+
+def validar_qa(qa) -> dict:
+    """A config `qa` normalizada ou `ConfigDeQaInvalida` com o nome do campo.
+
+    Tudo aqui é falso e só do ambiente: o `env` aceita nomes como SECRET e PASSWORD (o valor está no
+    repositório), mas nunca uma credencial da Fábrica; o e-mail do `usuario` é de domínio de teste.
+    """
+    if not isinstance(qa, dict):
+        raise ConfigDeQaInvalida("qa")
+    for chave in qa:
+        if chave not in _CHAVES_DO_QA:
+            raise ConfigDeQaInvalida(str(chave))
+    imagem = qa.get("imagem")
+    if not isinstance(imagem, str) or _IMAGEM.fullmatch(imagem) is None:
+        raise ConfigDeQaInvalida("imagem")
+    subir = _comando(qa, "subir", obrigatorio=True)
+    porta = _porta(qa.get("porta"), "porta")
+    memoria = qa.get("memoria", "3g")
+    if not isinstance(memoria, str) or _MEMORIA.fullmatch(memoria) is None:
+        raise ConfigDeQaInvalida("memoria")
+    cpus = qa.get("cpus", "2")
+    if not isinstance(cpus, str) or _CPUS.fullmatch(cpus) is None or float(cpus) <= 0:
+        raise ConfigDeQaInvalida("cpus")
+    shell = qa.get("shell", "bash")
+    if shell not in ("bash", "sh"):
+        raise ConfigDeQaInvalida("shell")
+    try:
+        env = _env_valido(qa.get("env", {}), "env", True)
+    except _ConfigInvalida as erro:
+        raise ConfigDeQaInvalida(str(erro)) from None
+
+    servicos = qa.get("servicos", [])
+    if not isinstance(servicos, list):
+        raise ConfigDeQaInvalida("servicos")
+    nomes = {NOME_DO_APP}
+    normalizados = []
+    for indice, servico in enumerate(servicos):
+        campo = "servicos[%d]" % indice
+        if not isinstance(servico, dict) or set(servico) - {"nome", "imagem", "env", "porta"}:
+            raise ConfigDeQaInvalida(campo)
+        nome = servico.get("nome")
+        if not isinstance(nome, str) or _NOME_SERVICO.fullmatch(nome) is None or nome in nomes:
+            raise ConfigDeQaInvalida(campo + ".nome")
+        nomes.add(nome)
+        imagem_servico = servico.get("imagem")
+        if not isinstance(imagem_servico, str) or _IMAGEM.fullmatch(imagem_servico) is None:
+            raise ConfigDeQaInvalida(campo + ".imagem")
+        try:
+            env_servico = _env_valido(servico.get("env", {}), campo + ".env", True)
+        except _ConfigInvalida as erro:
+            raise ConfigDeQaInvalida(str(erro)) from None
+        porta_servico = servico.get("porta")
+        normalizados.append(
+            {
+                "nome": nome,
+                "imagem": imagem_servico,
+                "env": env_servico,
+                "porta": None if porta_servico is None else _porta(porta_servico, campo + ".porta"),
+            }
+        )
+
+    usuario = qa.get("usuario")
+    if usuario is not None:
+        if not isinstance(usuario, dict) or set(usuario) - {"email", "senha"}:
+            raise ConfigDeQaInvalida("usuario")
+        email = usuario.get("email")
+        if not isinstance(email, str) or _EMAIL_DE_TESTE.fullmatch(email) is None:
+            raise ConfigDeQaInvalida("usuario.email")
+        usuario = {"email": email, "senha": _texto_curto(usuario.get("senha"), "usuario.senha")}
+
+    login = qa.get("login", {})
+    if not isinstance(login, dict) or set(login) - set(LOGIN_PADRAO):
+        raise ConfigDeQaInvalida("login")
+    login = {**LOGIN_PADRAO, **login}
+    for campo, valor in login.items():
+        _texto_curto(valor, "login." + campo)
+    if not login["rota"].startswith("/") or login["rota"].startswith("//") or login["rota"] == "/":
+        raise ConfigDeQaInvalida("login.rota")
+
+    return {
+        "imagem": imagem,
+        "preparo": _comando(qa, "preparo"),
+        "subir": subir,
+        "porta": porta,
+        "servicos": normalizados,
+        "semente": _comando(qa, "semente"),
+        "usuario": usuario,
+        "login": login,
+        "env": env,
+        "memoria": memoria,
+        "cpus": cpus,
+        "shell": shell,
+    }
+
+
 FILTRO_VAZIO = "No projects matched the filters"
 AVISO_FILTRO_VAZIO = (
     "verificação reprovada: o --filter do pnpm não achou nenhum pacote, então nenhum teste rodou. "

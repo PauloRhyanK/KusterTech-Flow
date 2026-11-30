@@ -37,6 +37,7 @@ import {
   type TarefaParaWorker,
 } from './service'
 import { disponivel, escolher } from './roteamento'
+import { parteDoTeste } from './teste'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -336,8 +337,10 @@ export async function pegarTurno(
   bloqueado: (perfil: string) => boolean = () => false,
   testa = false,
   planeja = true,
-  /** Repositórios que este worker sabe testar (null: todos). */
+  /** Sites que este worker sabe testar (null: todos). */
   reposDoTeste: readonly string[] | null = null,
+  /** O worker sobe o app do commit num ambiente temporário (projetos com `qa` na config). */
+  testaTemporario = false,
 ): Promise<TarefaParaWorker | null> {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
@@ -398,14 +401,12 @@ export async function pegarTurno(
         modelo: escolha.modelo,
       }
     }
-    return testa ? oferecerTeste(tx, workerId, agora, reposDoTeste) : null
+    return testa || testaTemporario
+      ? oferecerTeste(tx, workerId, agora, testa ? reposDoTeste : false, testaTemporario)
+      : null
   })
 }
 
-/**
- * Teste no navegador (M5b): a demanda chegou em "testada", o repositório se publica sozinho e a versão
- * conferida no ar já é a do merge. Um turno por commit; falha técnica tenta de novo com recuo (até 3).
- */
 /** Desde quando contam as tentativas do teste: a última vez que o dono retomou ou destravou a demanda. */
 export async function inicioDasTentativas(tx: Tx | typeof db, demandaId: string): Promise<Date> {
   const e = await tx.eventoDaDemanda.findFirst({
@@ -419,11 +420,19 @@ export async function inicioDasTentativas(tx: Tx | typeof db, demandaId: string)
 /** Erro de configuração do teste (login, endereço, site subindo) espera antes de gastar outra tentativa. */
 const ESPERA_DA_CONFIGURACAO_DO_TESTE_MS = 15 * 60_000
 
+/**
+ * Teste no navegador: a demanda chegou em "testada" com as telas do plano (`conteudo.qa`). Com `qa` na
+ * config do repositório, o worker sobe o commit mergeado num ambiente temporário (não espera o ar);
+ * sem ela, o repositório que se publica sozinho é testado no site, quando a versão no ar já tem o merge.
+ * Um turno por commit; falha técnica tenta de novo com recuo (até 3).
+ */
 async function oferecerTeste(
   tx: Tx,
   workerId: string,
   agora: Date,
-  repos: readonly string[] | null,
+  /** Sites que o worker testa (null: todos; false: nenhum). */
+  sites: readonly string[] | null | false,
+  temporario: boolean,
 ): Promise<TarefaParaWorker | null> {
   const candidatas = await tx.demanda.findMany({
     // `entregueEm` já existe aqui: todas as partes feitas e a versão no ar vêm antes do teste
@@ -441,6 +450,7 @@ async function oferecerTeste(
           repositorio: {
             select: {
               nomeCompleto: true,
+              qaNaConfig: true,
               configuracaoDePublicacao: { select: { deployAutomatico: true, versaoNoAr: true } },
             },
           },
@@ -459,24 +469,24 @@ async function oferecerTeste(
     },
   })
   for (const d of candidatas) {
-    // a parte que chega ao ar sozinha (com várias partes, não é necessariamente a de entrada)
-    const parte = d.partes.find(
-      (p) => p.chegaAoAr === 'VERSAO' && p.repositorio.configuracaoDePublicacao?.deployAutomatico,
+    const escolha = parteDoTeste(
+      d.partes.map((p) => ({
+        ...p,
+        deployAutomatico: p.repositorio.configuracaoDePublicacao?.deployAutomatico === true,
+        qaNaConfig: p.repositorio.qaNaConfig,
+      })),
     )
-    const config = parte?.repositorio.configuracaoDePublicacao
     const rotas = (d.planoOperacional?.revisoes[0]?.conteudo as { qa?: unknown } | null)?.qa
-    if (
-      !parte?.commitAlvo ||
-      !config?.deployAutomatico ||
+    if (!escolha?.parte.commitAlvo || !Array.isArray(rotas) || rotas.length === 0) continue
+    const { parte, modo } = escolha
+    if (modo === 'ambiente' && !temporario) continue // outro worker sobe o ambiente
+    if (modo === 'site') {
+      const config = parte.repositorio.configuracaoDePublicacao
       // no ar: a versão conferida contém o commit (pode ser mais nova, com outras demandas depois)
-      (parte.estado !== 'NO_AR' && config.versaoNoAr !== parte.commitAlvo) ||
-      !Array.isArray(rotas) ||
-      rotas.length === 0
-    ) {
-      continue
+      if (parte.estado !== 'NO_AR' && config?.versaoNoAr !== parte.commitAlvo) continue
+      if (sites === false) continue
+      if (sites !== null && !sites.includes(parte.repositorio.nomeCompleto)) continue // outro worker testa
     }
-    if (parte.chegaAoAr !== 'VERSAO') continue
-    if (repos !== null && !repos.includes(parte.repositorio.nomeCompleto)) continue // outro worker testa
     const motivo = `commit:${parte.commitAlvo}`
     // retomar ou destravar a demanda recomeça as tentativas no mesmo commit
     const desde = await inicioDasTentativas(tx, d.id)
@@ -517,7 +527,10 @@ async function oferecerTeste(
       repo: parte.repositorio.nomeCompleto,
       prUrl: null,
       expiraEm: expiracao(agora).toISOString(),
-      qa: { rotas: rotas as { rota: string; conferir: string }[] },
+      qa: {
+        rotas: rotas as { rota: string; conferir: string }[],
+        ...(modo === 'ambiente' ? { ambiente: true } : {}),
+      },
       modelo: null,
     }
   }

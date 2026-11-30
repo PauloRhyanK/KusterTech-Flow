@@ -26,21 +26,29 @@ def _versao_instalada(qa_dir) -> str | None:
         return None
 
 
+def _playwright_certo(config) -> bool:
+    return _versao_instalada(config.qa_dir) == VERSAO_DO_PLAYWRIGHT
+
+
 def disponivel(config) -> bool:
-    """O worker só declara a capacidade `teste` com tudo no lugar (e a versão certa do Playwright)."""
+    """Teste no site no ar: tudo no lugar (endereços, credenciais e a versão certa do Playwright)."""
     return bool(
         config.qa_sites
         and config.qa_credenciais
         and pathlib.Path(config.qa_credenciais).is_file()
-        and _versao_instalada(config.qa_dir) == VERSAO_DO_PLAYWRIGHT
+        and _playwright_certo(config)
     )
 
 
 def capacidade(config) -> str | None:
-    """`teste=dono/repo;dono/outro`: só os repositórios que este worker sabe testar."""
-    if not disponivel(config):
-        return None
-    return "teste=" + ";".join(sorted(config.qa_sites))
+    """`teste=dono/repo;dono/outro` (só os sites que este worker sabe testar) e `teste-temporario` (sobe o app
+    do commit num ambiente com dados falsos; basta o Playwright, a config vem do repositório)."""
+    partes = []
+    if disponivel(config):
+        partes.append("teste=" + ";".join(sorted(config.qa_sites)))
+    if _playwright_certo(config):
+        partes.append("teste-temporario")
+    return ",".join(partes) or None
 
 
 def _credenciais(caminho) -> tuple[str, str]:
@@ -51,6 +59,7 @@ def _credenciais(caminho) -> tuple[str, str]:
 
 
 def testar(tarefa: dict, config, flow, rodar=subprocess.run) -> dict:
+    """Teste no site no ar (repositório que se publica sozinho), com o usuário só de leitura do worker."""
     base = (config.qa_sites or {}).get(tarefa["repo"])
     if not base:
         return {"tipo": "erro_de_configuracao", "motivo": f"sem endereço de QA para {tarefa['repo']}"}
@@ -58,23 +67,54 @@ def testar(tarefa: dict, config, flow, rodar=subprocess.run) -> dict:
         email, senha = _credenciais(config.qa_credenciais)
     except (OSError, ValueError) as erro:
         return {"tipo": "erro_de_configuracao", "motivo": f"credenciais do QA: {type(erro).__name__}"}
+    # a rede do host é porque o site responde só em 127.0.0.1
+    return navegar(tarefa, config, flow, base=base, rede="host", email=email, senha=senha, rodar=rodar)
+
+
+def navegar(
+    tarefa: dict,
+    config,
+    flow,
+    *,
+    base: str,
+    rede: str,
+    email: str | None,
+    senha: str | None,
+    login: dict | None = None,
+    prazo_s: int = PRAZO_S,
+    nome: str | None = None,
+    rotulos: list | tuple = (),
+    memoria: str | None = None,
+    rodar=subprocess.run,
+) -> dict:
+    """Abre as rotas do plano em `base` (computador e celular) e manda as capturas; sem `email`, não faz login.
+
+    `rede` é a rede do contêiner do navegador (`host` no site no ar; `container:<app>` no ambiente
+    temporário). Com `nome`, quem chamou consegue remover o contêiner se o prazo estourar.
+    """
     qa_dir = pathlib.Path(config.qa_dir)
     saida = qa_dir / "saida"
     shutil.rmtree(saida, ignore_errors=True)
     saida.mkdir(parents=True, exist_ok=True)
-    entrada = json.dumps({"base": base, "email": email, "senha": senha, "rotas": tarefa["qa"]["rotas"]})
+    entrada = json.dumps(
+        {"base": base, "email": email, "senha": senha, "login": login, "rotas": tarefa["qa"]["rotas"]}
+    )
     # o site testado é código novo: navegador sem root (com o sandbox do Chromium ligado), só a pasta de
-    # saída gravável; a rede do host é porque o site responde só em 127.0.0.1
-    comando = [
-        "docker", "run", "--rm", "-i", "--network", "host", "--shm-size", "1g",
-        "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp",
-        "-v", f"{qa_dir / 'node_modules'}:/qa/node_modules:ro",
-        "-v", f"{SCRIPT}:/qa/qa_navegador.mjs:ro",
-        "-v", f"{saida}:/qa/saida",
-        "-w", "/qa", config.qa_imagem, "node", "/qa/qa_navegador.mjs",
-    ]
+    # saída gravável
+    comando = (
+        ["docker", "run", "--rm", "-i"]
+        + (["--name", nome] if nome else [])
+        + list(rotulos)
+        + ["--network", rede, "--shm-size", "1g"]
+        + (["--memory", memoria] if memoria else [])
+        + ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
+        + ["-v", f"{qa_dir / 'node_modules'}:/qa/node_modules:ro"]
+        + ["-v", f"{SCRIPT}:/qa/qa_navegador.mjs:ro"]
+        + ["-v", f"{saida}:/qa/saida"]
+        + ["-w", "/qa", config.qa_imagem, "node", "/qa/qa_navegador.mjs"]
+    )
     try:
-        r = rodar(comando, input=entrada.encode(), capture_output=True, timeout=PRAZO_S, check=False)
+        r = rodar(comando, input=entrada.encode(), capture_output=True, timeout=prazo_s, check=False)
     except subprocess.TimeoutExpired:
         return {"tipo": "falha_tecnica", "motivo": "o teste no navegador passou do prazo"}
     if r.returncode != 0:

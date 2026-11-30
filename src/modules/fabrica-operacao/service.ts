@@ -71,7 +71,8 @@ export interface TarefaParaWorker {
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
   modelo?: string | null
   /** Só no teste no navegador (M5b): as telas que o worker abre. */
-  qa?: { rotas: { rota: string; conferir: string }[] }
+  /** `ambiente`: o worker sobe o commit num ambiente temporário (o projeto tem `qa` na config). */
+  qa?: { rotas: { rota: string; conferir: string }[]; ambiente?: true }
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */

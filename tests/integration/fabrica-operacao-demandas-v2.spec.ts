@@ -237,6 +237,33 @@ describe('sincronizarDemandasV2', () => {
     await expect(conferirTelasPeloPaulo(admin, id)).rejects.toThrow(/conferência das telas/)
   })
 
+  test('demanda com tela em projeto com `qa` na config: não trava para o dono, espera o teste', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    // projeto de cliente: não se publica sozinho
+    await db.configuracaoDePublicacao.updateMany({ data: { deployAutomatico: false } })
+    await db.parteDaDemanda.updateMany({ data: { chegaAoAr: 'PUBLICACAO' } })
+    await db.repositorioGitHub.update({ where: { id: repositorioId }, data: { qaNaConfig: true } })
+    await db.revisaoDoPlano.updateMany({
+      data: { conteudo: { objetivo: 'x', qa: [{ rota: '/painel', conferir: 'abre' }] } },
+    })
+    await db.demanda.update({
+      where: { id },
+      data: {
+        temTela: true,
+        etapaAtual: 'testada',
+        concluidas: ['recebida', 'planejada', 'desenho', 'desenvolvida'],
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    expect(
+      await db.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { espera: true, etapaAtual: true },
+      }),
+    ).toEqual({ espera: null, etapaAtual: 'testada' })
+  })
+
   test('planejar comigo: o plano aprovado pelo dono conclui a etapa planejada em nome dele', async () => {
     const id = await demandaComPlano('planejar_comigo')
     await sincronizarDemandasV2(AGORA)

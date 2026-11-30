@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import type { FonteGitHub } from '@/modules/github/fonte'
 import { paraErroDeIntegracao } from '@/modules/github/reconciliacao'
+import { CONFIG_DA_FABRICA } from '@/modules/decidir/cartao'
+import { temQaNaConfig } from '@/modules/fabrica-operacao/teste'
 import {
   derivarExecucoes,
   estadoDaExecucao,
@@ -73,6 +75,20 @@ async function lerRepositorio(
     githubId: repo.githubId,
     instalacaoId: repo.instalacaoId,
     nomeCompleto: repo.nomeCompleto,
+  }
+
+  // `qa` na config da Fábrica: o teste no navegador sobe o app num ambiente temporário. Leitura à parte:
+  // se falhar, fica o valor anterior e as seeds seguem
+  try {
+    const qaNaConfig = temQaNaConfig(await fonte.lerArquivo(ref, CONFIG_DA_FABRICA))
+    if (qaNaConfig !== repo.qaNaConfig) {
+      await db.repositorioGitHub.update({ where: { id: repo.id }, data: { qaNaConfig } })
+    }
+  } catch (erro) {
+    log.warn(
+      { repositorio: repo.nomeCompleto, erro: paraErroDeIntegracao(erro).message },
+      'config da Fábrica não lida',
+    )
   }
 
   try {
