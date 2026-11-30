@@ -10,8 +10,10 @@ const MIGRATION_DE_DEMANDAS = 'prisma/migrations/20261120120000_demandas/migrati
 const MARCADOR_DO_MODELO_PADRAO = '-- Modelo padrão'
 const MIGRATION_DO_NO_AR = 'prisma/migrations/20261126120100_etapa_no_ar/migration.sql'
 const MARCADOR_DO_NO_AR = '-- Etapa "No ar"'
+const MIGRATION_DAS_CONTAS = 'prisma/migrations/20261202100000_p3_contas/migration.sql'
+const MARCADOR_DAS_CONTAS = '-- Contas de execução'
 
-/** Limpa todas as tabelas e reaplica o modelo de etapas padrão que a migration semeia. */
+/** Limpa todas as tabelas e reaplica o que as migrations semeiam (modelo de etapas e contas de execução). */
 export async function limparBanco(): Promise<void> {
   const tabelas = await db.$queryRaw<LinhaTabela[]>`
     SELECT table_name
@@ -36,6 +38,7 @@ export async function limparBanco(): Promise<void> {
 export async function semearModeloPadrao(): Promise<void> {
   await executarTrecho(MIGRATION_DE_DEMANDAS, MARCADOR_DO_MODELO_PADRAO)
   await executarTrecho(MIGRATION_DO_NO_AR, MARCADOR_DO_NO_AR)
+  await executarTrecho(MIGRATION_DAS_CONTAS, MARCADOR_DAS_CONTAS)
 }
 
 async function executarTrecho(arquivo: string, marcador: string): Promise<void> {
