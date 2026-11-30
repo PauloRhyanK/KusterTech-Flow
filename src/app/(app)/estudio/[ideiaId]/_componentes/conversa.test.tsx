@@ -116,6 +116,7 @@ const TELA: TelaDaConversa = {
   consolidar: { ok: false, motivo: 'Escolha o projeto onde a demanda vai nascer.' },
   ferramentasManuais: [{ nome: 'conhecimento', rotulo: 'Base de conhecimento' }],
   desenhos: 'nao',
+  cartaoDoCanvas: null,
 }
 
 const com = (extra: Partial<TelaDaConversa>, ideia: Partial<TelaDaConversa['ideia']> = {}) => ({
@@ -336,5 +337,44 @@ describe('Conversa', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enviar arquivo' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Esta ideia já virou demanda.')
     expect(corpoEnviado(enviar).tipo).toBe('text/markdown')
+  })
+})
+
+describe('desenhos da resposta na conversa (E9)', () => {
+  const MATERIAL = '33333333-3333-4333-8333-333333333333'
+  const comDesenhos = com({
+    mensagens: [
+      {
+        ...TELA.mensagens[1]!,
+        id: 'm9',
+        pergunta: null,
+        aberta: false,
+        ferramentas: [
+          {
+            nome: 'diagramas_e_telas',
+            resumo: 'Telas e diagramas desta resposta',
+            fontes: [],
+            desenhos: {
+              telas: 2,
+              diagramas: [{ materialId: MATERIAL, titulo: 'Diagrama da jornada' }],
+            },
+          },
+        ],
+      },
+    ],
+    cartaoDoCanvas: { telas: 4, aprovadas: 3, emRevisao: 1, versao: 3 },
+  })
+
+  test('mostra os cartões do Canvas e do diagrama, sem o "Consultei"', () => {
+    render(<Conversa tela={comDesenhos} />)
+    expect(screen.getByRole('link', { name: /Canvas · 4 telas · v3/ })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/canvas`,
+    )
+    expect(screen.getByRole('link', { name: /Diagrama da jornada/ })).toHaveAttribute(
+      'target',
+      '_blank',
+    )
+    expect(screen.queryByText(/Consultei/)).toBeNull()
   })
 })
