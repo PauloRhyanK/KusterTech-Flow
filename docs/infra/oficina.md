@@ -38,6 +38,7 @@ ssh -i ~/.ssh/id_ed25519_dev_agents -o IdentitiesOnly=yes <usuario>@<ip-da-tails
 | Disco por dono              | `oficina-disco.timer`, a cada hora (ver [Arquivos de `/var/lib/oficina`](#arquivos-de-varliboficina))         |
 | Backup externo              | `oficina-backup.timer`, às 03:30, ativo desde 18/11/2026 (ver [Backup](#backup-externo))       |
 | KusterTech Flow             | preparado, ainda não publicado (ver [KusterTech Flow](#kustertech-flow))                                       |
+| Doop (editor do Canvas, D85) | projeto compose `doop` em `~devops/doop`, rede sem saída, Tailscale Serve na 8445 (ver [Doop](#doop-editor-do-canvas)) |
 
 ## Status da Fábrica
 
@@ -360,12 +361,152 @@ sudo systemctl daemon-reload && sudo systemctl enable --now oficina-flow-atualiz
 
 Se a imagem for privada, faça `docker login ghcr.io` como root (o timer roda como root). Testes do script: `bash scripts/infra/testes_atualizar_flow.sh`.
 
+## Doop (editor do Canvas)
+
+O Doop é o editor visual das telas do Canvas do Estúdio (D85). O Flow guarda as telas, as versões e as aprovações; o Doop só edita. Ele roda isolado, num projeto compose próprio (`doop`), com os arquivos de [`scripts/infra/doop/`](../../scripts/infra/doop/). Medições e endpoints: [relatório P1a](../superpowers/specs/2026-11-30-estudio-p1a-doop.md); desenho: [plano P1](../superpowers/plans/2026-11-30-estudio-p1-canvas.md), decisões 2 a 6.
+
+**Rede:**
+
+```text
+navegador (tailnet) --https :8445--> Tailscale Serve --> 127.0.0.1:4420 --> borda (Caddy) --> doop:4400 --> db:5432
+                                                                              |                  ^
+                                                       rede doop_borda (saída) |                  | rede doop_interno
+                                                                                                  |  (internal: sem saída)
+                                                                  worker do Flow (DOOP_CHAVE) ----+
+```
+
+- `doop` e `db` ficam só na rede `doop_interno` (`internal: true`): sem saída para a internet. Isso corta o Chromium que gera as imagens falando com o Google e garante que o Doop não chama nenhum serviço de fora.
+- A `borda` (Caddy) é o único caminho da tailnet até o editor. Publica só `127.0.0.1:4420`, responde **404** em `/api/v1/*`, `/mcp*` e `/cli/*` (a chave de agente só funciona de dentro da rede interna) e põe `Content-Security-Policy: frame-ancestors <origem do Flow>`, para só o Flow embutir o editor.
+- O endereço é o mesmo host HTTPS da Tailscale do Flow, em outra porta: **8445** (a 8443 é do Beszel e a 8444 do Uptime Kuma). Mesmo host quer dizer mesmo site, então o cookie de login do Doop (`SameSite=Lax`) vai dentro do iframe do Flow.
+- Só o contêiner `worker` do Flow entra em `doop_interno` (pelo `docker-compose.oficina.yml`) e chama `http://doop:4400` com a `DOOP_CHAVE`. A `web` não entra na rede e não conhece a chave; ela só conhece `DOOP_URL_PUBLICA`, o endereço do iframe.
+- Banco próprio (`postgres:16-alpine`, cerca de 45 MiB), fora da rede do Postgres do Flow.
+- Imagem: o `Dockerfile` oficial do commit fixado `0c34510e6e158e68104e6a5173613e43ecbe2991`, construído **sem modificação** e sem `--build-arg` (licença AGPL-3.0: uso interno sem mudar o código). O compose só tem `image:`, nunca `build:`; atualizar o Doop é um runbook novo com outro commit. O código usado fica em `~devops/doop/fonte`.
+- Limites: `doop` 900 MiB (swap até 1200 MiB) e `RENDER_CONCURRENCY=1`; `db` 256 MiB; `borda` 64 MiB. Medido no Mac: cerca de 200 MiB parado e 540 MiB depois da primeira imagem gerada.
+- Sem IA paga, sem telemetria e sem e-mail: nada de `ANTHROPIC_API_KEY`, `POSTHOG_*`, `SMTP_*` ou `STRIPE_*`.
+
+**Onde fica cada coisa (na oficina):** `~devops/doop`: `compose.yml`, `Caddyfile`, `gerar-env.sh`, `gravar-chave.sh`, o `.env` (0600, gerado na máquina, nunca no repositório) e `fonte/` (o código do commit fixado). A chave do worker fica no `.env` do Flow (`~devops/flow/.env`, `DOOP_CHAVE`).
+
+### Instalar (runbook)
+
+Executado pelo orquestrador, como `devops`, depois do merge. Segredos nunca no chat, em argumento de comando nem em log. Nos comandos, `<host>` é o nome da oficina na tailnet (o mesmo do Flow) e `<dominio-do-dono>` é o domínio do e-mail do dono (sem `@`).
+
+1. **Folga e portas livres.** Parar e avisar o dono se faltar algo.
+   ```bash
+   free -m                                   # disponível >= 2500 MiB
+   df -h /                                   # livre >= 6 GB
+   systemctl --user list-units 'fabrica-worker*'   # e a fila no Flow: nenhuma execução no meio
+   tailscale serve status                    # 443 -> 13000, 8443 Beszel, 8444 Kuma; a 8445 precisa estar livre
+   ss -ltn 'sport = :4420' | tail -n +2      # vazio
+   ```
+2. **Código do commit fixado e imagem** (sem modificar nada, sem `--build-arg`):
+   ```bash
+   mkdir -p ~devops/doop && cd ~devops/doop
+   COMMIT=0c34510e6e158e68104e6a5173613e43ecbe2991
+   git clone https://github.com/doop-design/doop fonte && git -C fonte checkout --detach "$COMMIT"
+   test "$(git -C fonte rev-parse HEAD)" = "$COMMIT" && test -z "$(git -C fonte status --porcelain)"
+   docker build -t doop-local:0c34510 --label org.opencontainers.image.revision="$COMMIT" fonte
+   docker image inspect doop-local:0c34510 --format '{{.Size}}'   # ~2,1 GB
+   ```
+3. **Fixar as outras imagens por digest:**
+   ```bash
+   docker pull postgres:16-alpine && docker pull caddy:2-alpine
+   docker image inspect -f '{{index .RepoDigests 0}}' postgres:16-alpine   # postgres@sha256:…
+   docker image inspect -f '{{index .RepoDigests 0}}' caddy:2-alpine       # caddy@sha256:…
+   ```
+4. **Arquivos e `.env`** (copiados do `main`; `<repo>` é um clone atualizado do Flow):
+   ```bash
+   cp <repo>/scripts/infra/doop/{compose.yml,Caddyfile,gerar-env.sh,gravar-chave.sh} ~devops/doop/
+   cd ~devops/doop
+   bash gerar-env.sh https://<host> https://<host>:8445 <dominio-do-dono>
+   sed -i -e 's|^DOOP_IMAGEM=.*|DOOP_IMAGEM=doop-local:0c34510|' \
+     -e 's|^POSTGRES_IMAGEM=.*|POSTGRES_IMAGEM=postgres@sha256:<digest>|' \
+     -e 's|^CADDY_IMAGEM=.*|CADDY_IMAGEM=caddy@sha256:<digest>|' .env
+   stat -c %a .env                           # 600
+   grep -c troque-me .env                    # 0
+   docker compose -p doop config -q          # sem erro
+   ```
+5. **Subir e conferir:**
+   ```bash
+   docker compose -p doop up -d
+   docker compose -p doop ps                                                # doop healthy, db healthy, borda up
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4420/          # 200
+   curl -sI http://127.0.0.1:4420/ | grep -i 'frame-ancestors https://<host>'
+   for r in /api/v1/frames/x/html /mcp /cli/doop.mjs; do
+     curl -s -o /dev/null -w "$r %{http_code}\n" "http://127.0.0.1:4420$r"  # 404 nos três
+   done
+   docker exec doop-doop-1 node -e "fetch('https://www.google.com').then(()=>process.exit(1),()=>process.exit(0))" \
+     && echo 'sem saída: ok'
+   docker stats --no-stream doop-doop-1 doop-db-1 doop-borda-1             # anotar
+   ```
+6. **Tailscale:**
+   ```bash
+   sudo tailscale serve --bg --https=8445 http://127.0.0.1:4420
+   tailscale serve status                    # 443 -> 13000, 8443, 8444 e 8445 -> 127.0.0.1:4420
+   ```
+   Do Mac: `curl -sI https://<host>:8445/` responde 200 com o `frame-ancestors`.
+7. **Conta do dono (uma só) e cadastro fechado.** O `.env` gerado só aceita cadastro com e-mail do domínio do dono. O dono abre `https://<host>:8445`, cria a conta dele e avisa. Então:
+   ```bash
+   docker exec doop-db-1 psql -U doop -d doop -tAc 'select count(*) from "user"'   # 1 (só a do dono)
+   sed -i 's|^SIGNUP_EMAIL_DOMAINS=.*|SIGNUP_EMAIL_DOMAINS=fechado.invalid|' .env
+   docker compose -p doop up -d doop
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' \
+     -H 'Origin: https://<host>:8445' \
+     -d '{"email":"teste@exemplo.invalid","password":"nao-e-segredo-123","name":"Teste"}' \
+     http://127.0.0.1:4420/api/auth/sign-up/email                              # 400 ou 403: recusado (nunca 200)
+   docker exec doop-db-1 psql -U doop -d doop -tAc 'select count(*) from "user"'   # continua 1
+   ```
+   Se o count der mais de 1 antes de fechar, pare e avise o dono antes de seguir.
+8. **Chave do worker.** O dono cria em **Settings → Agent keys** a chave `flow-worker` e roda ele mesmo, pelo SSH, `bash ~devops/doop/gravar-chave.sh ~devops/flow/.env` (cola sem eco). Conferir sem mostrar a chave: `grep -c '^DOOP_CHAVE=dpk_' ~devops/flow/.env` = 1 e `stat -c %a ~devops/flow/.env` = 600.
+9. **Flow:** acrescentar em `~devops/flow/.env` `DOOP_URL_INTERNA=http://doop:4400` e `DOOP_URL_PUBLICA=https://<host>:8445`; copiar `docker-compose.yml` e `docker-compose.oficina.yml` do `main` para `~devops/flow` (guardar antes a cópia antiga do oficina como `docker-compose.oficina.yml.antes-doop`); subir:
+   ```bash
+   cd ~devops/flow
+   C="docker compose -f docker-compose.yml -f docker-compose.oficina.yml"
+   test -s .imagem-atual && FLOW_IMAGEM=ghcr.io/paulorhyank/kustertech-flow@$(cat .imagem-atual) $C up -d web worker
+   $C exec -T worker node -e "fetch(process.env.DOOP_URL_INTERNA+'/healthz').then(r=>console.log(r.status))"   # 200
+   $C exec -T web node -e "fetch('http://doop:4400/healthz').then(()=>console.log('ALCANÇOU'),()=>console.log('fora da rede: ok'))"
+   $C exec -T web printenv DOOP_CHAVE DOOP_URL_INTERNA; echo "rc=$?"   # nada impresso, rc=1
+   curl -s http://127.0.0.1:13000/api/saude                            # "status":"ok"
+   ```
+10. **Backup:**
+    ```bash
+    sudo install -m 0755 <repo>/scripts/infra/backup-oficina.sh /opt/oficina/backup-oficina.sh
+    sudo /opt/oficina/backup-oficina.sh --simular | grep 'tag doop'
+    ```
+    Depois da rodada da noite: `sudo bash -c 'set -a; . /etc/oficina/backup.env; restic snapshots --tag doop --host oficina'` mostra um snapshot.
+11. **Medir de novo depois de 24 h** (`docker stats --no-stream`, `free -m`) e registrar nesta seção por PR.
+
+### Reverter
+
+```bash
+cd ~devops/doop && docker compose -p doop down          # mantém volume, imagem e .env
+sudo tailscale serve --https=8445 off
+# no ~devops/flow/.env: apagar as linhas DOOP_URL_INTERNA, DOOP_URL_PUBLICA e DOOP_CHAVE
+cd ~devops/flow && cp docker-compose.oficina.yml.antes-doop docker-compose.oficina.yml
+test -s .imagem-atual && FLOW_IMAGEM=ghcr.io/paulorhyank/kustertech-flow@$(cat .imagem-atual) \
+  docker compose -f docker-compose.yml -f docker-compose.oficina.yml up -d web worker
+```
+
+O Canvas continua com o visualizador próprio do Flow: todas as versões estão no Flow. A ordem importa: derrubar o Doop antes de tirar a rede do `docker-compose.oficina.yml` do Flow deixa o `up` do Flow falhando (a rede `doop_interno` some com o `down`); por isso a cópia antiga do compose volta antes do `up`. Apagar o volume (`down -v`), a imagem e `fonte/` só com o ok do dono.
+
+### Backup e restauração do Doop
+
+O [`backup-oficina.sh`](../../scripts/infra/backup-oficina.sh) faz `pg_dump -Fc` do banco do Doop (contêiner `db` do projeto `doop`) direto para o restic, com a tag `doop`. Doop parado não é falha: o log diz "Doop não está rodando; sem backup dele". Restaurar:
+
+```bash
+sudo -s
+set -a; . /etc/oficina/backup.env; set +a
+restic dump latest --tag doop /doop.dump | docker exec -i doop-db-1 pg_restore -U doop -d doop --clean --if-exists
+```
+
+O `.env` do Doop não vai para o backup. Sem a `SECRETS_ENCRYPTION_KEYS` dele, só as credenciais guardadas no Doop se perdem (o Doop não guarda nenhuma nesta instalação); a senha do banco pode ser gerada de novo.
+
 ## Backup externo
 
 O script é [`scripts/infra/backup-oficina.sh`](../../scripts/infra/backup-oficina.sh) e usa restic, com criptografia no cliente, retenção de 7 diários, 4 semanais e 6 mensais, e `restic check` de 5% dos dados aos domingos. O backup leva:
 
 - o Postgres da KusterTech: `pg_dump -Fc` direto para o restic, quando o contêiner do projeto `kustertech-flow` está rodando;
 - os arquivos das demandas: o volume `flow_arquivos` (`kustertech-flow_flow_arquivos`), lido pelo ponto de montagem do Docker, sem os `.parcial`, com a tag `flow-arquivos`; os desenhos aprovados ficam para sempre e só existem ali;
+- o banco do Doop (editor do Canvas): `pg_dump -Fc` com a tag `doop`, quando o projeto `doop` está rodando (ver [Doop](#doop-editor-do-canvas));
 - a configuração da Fábrica: `~/fabrica` sem os clones de repositório, sem travas e sem arquivos de token, mais as units da Fábrica e da oficina e as configurações de Docker, journald e sysctl.
 
 Um arquivo que some ou não pode ser lido no meio do backup (a limpeza do worker apagando uma captura, por exemplo) faz o restic terminar com o código 3. Nos arquivos das demandas e na configuração da Fábrica isso é só um aviso no log e no syslog (`user.warning`): o snapshot foi gravado, o resto da noite segue, e o `backup-ultimo.json` conta os avisos em `avisos`. No dump do Postgres, o código 3 continua sendo falha.

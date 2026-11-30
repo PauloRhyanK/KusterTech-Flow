@@ -1,0 +1,76 @@
+# Doop isolado na oficina: o editor visual do Canvas do Estúdio (D85). Ver docs/infra/oficina.md,
+# seção "Doop (editor do Canvas)". Fica em ~devops/doop com o .env gerado por gerar-env.sh.
+#
+#   docker compose -p doop up -d
+#
+# - Imagem: o Dockerfile oficial do commit fixado (0c34510e6e158e68104e6a5173613e43ecbe2991, AGPL-3.0),
+#   construído SEM modificação e sem --build-arg no runbook (tag doop-local:0c34510). Só `image:`,
+#   nunca `build:`: nada se reconstrói sozinho. Atualizar o Doop = runbook novo com outro commit.
+# - Rede: doop e db só em doop_interno (internal: true, sem saída para a internet: corta o Chromium
+#   que gera as imagens falando com o Google). A borda (Caddy) é o único caminho da tailnet até o
+#   editor; o worker do Flow entra em doop_interno pelo docker-compose.oficina.yml do Flow.
+# - Sem IA paga e sem telemetria: nada de ANTHROPIC_API_KEY, POSTHOG_*, SMTP_*, STRIPE_*, OAuth.
+name: doop
+
+services:
+  doop:
+    image: ${DOOP_IMAGEM:?defina DOOP_IMAGEM no .env}
+    environment:
+      DATABASE_URL: postgres://doop:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}@db:5432/doop
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?defina BETTER_AUTH_SECRET no .env}
+      # Endereço público do editor (https://<host-da-oficina>.<tailnet>.ts.net:<porta>).
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?defina BETTER_AUTH_URL no .env}
+      SECRETS_ENCRYPTION_KEYS: ${SECRETS_ENCRYPTION_KEYS:?defina SECRETS_ENCRYPTION_KEYS no .env}
+      # Só o domínio do e-mail do dono enquanto ele cria a conta; depois, fechado.invalid.
+      SIGNUP_EMAIL_DOMAINS: ${SIGNUP_EMAIL_DOMAINS:?defina SIGNUP_EMAIL_DOMAINS no .env}
+      REQUIRE_EMAIL_VERIFICATION: 'false' # sem SMTP
+      DEFAULT_LOCALE: pt-BR
+      RENDER_CONCURRENCY: '1'
+    networks: [interno] # sem ports: só a borda e o worker do Flow chegam nele
+    mem_limit: 900m
+    memswap_limit: 1200m
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: ${POSTGRES_IMAGEM:?defina POSTGRES_IMAGEM no .env} # postgres@sha256:… (16-alpine)
+    environment:
+      POSTGRES_USER: doop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: doop
+    volumes:
+      - doop-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U doop -d doop']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [interno]
+    mem_limit: 256m
+    restart: unless-stopped
+
+  borda:
+    image: ${CADDY_IMAGEM:?defina CADDY_IMAGEM no .env} # caddy@sha256:… (2-alpine)
+    environment:
+      # Origem do Flow, a única que pode embutir o editor (frame-ancestors).
+      FLOW_ORIGEM: ${FLOW_ORIGEM:?defina FLOW_ORIGEM no .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - '127.0.0.1:4420:4420' # a Tailscale Serve aponta para cá
+    networks: [interno, borda]
+    mem_limit: 64m
+    depends_on: [doop]
+    restart: unless-stopped
+
+networks:
+  interno:
+    name: doop_interno
+    internal: true
+  borda:
+    name: doop_borda
+
+volumes:
+  doop-pg:
