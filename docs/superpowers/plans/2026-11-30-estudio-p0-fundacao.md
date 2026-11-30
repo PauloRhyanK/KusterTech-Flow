@@ -518,6 +518,11 @@ Regras do `pegarTurnoDaConversa` (uma transação, `TRAVA_DO_PLANEJAMENTO`, `enc
 
 `pedirTarefa` em `recepcao.ts`: `const conversa = declaradas.includes('estudio') && moduloAtivo('estudio')`; ordem `(conversa ? pegarTurnoDaConversa : null) ?? (pegarTurno…) ?? pegarTarefa`.
 
+
+**Notas da revisão do PR #345 (E1+E2):**
+- `receberResultadoDoTurno` (`planejamento.ts`) precisa despachar `conversar`: hoje qualquer finalidade que não seja `planejar` ou `testar` cai em `aplicarDoCritico`, e nos caminhos de demanda `demandaDoTurno` lança `Error` comum (vira 500 na rota do worker). O despacho de `conversar` vai para o `turno.ts` do Estúdio antes desse `switch`, e `falhar` olha a ideia quando o turno é de ideia. Teste: `resultado de conversar não passa por aplicarDoCritico nem responde 500`.
+- `queries-do-desempenho.ts` (consulta dos turnos, ~linha 79, e `TIPO_DO_TURNO`, ~linha 182) deve filtrar `demandaId: { not: null }` ou ganhar um tipo próprio "conversa"; senão a conversa do Estúdio conta como planejamento no painel de desempenho. Teste: `turno conversar não entra como planejamento no desempenho`.
+
 - [ ] **Step 1: testes de integração que falham:**
   - `worker com capacidade estudio recebe o turno de conversa antes do turno do planejador e antes de uma etapa pendente`
   - `a etapa que já está executando não é tocada (reserva e estado iguais)`
