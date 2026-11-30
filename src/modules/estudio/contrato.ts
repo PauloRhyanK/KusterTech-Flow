@@ -47,10 +47,21 @@ export const ARQUIVO_DE_DIAGRAMA = /^saida\/diagramas\/[a-z0-9-]{1,60}\.html$/
 const ARQUIVO_DE_SAIDA = /^saida\/(?:telas|diagramas)\/[a-z0-9-]{1,60}\.html$/
 export const MAX_ARQUIVOS_DA_SAIDA = 8
 
+/** O HTML do Archify traz fontes e o visualizador embutidos: um diagrama pode ser bem maior que uma tela. */
+export const LIMITE_DO_DIAGRAMA = 1_200_000
+
 /** O que o worker leu de `saida/` (caminho → HTML), só os citados na resposta. HTML é dado de fora. */
 export const arquivosDaSaidaSchema = z
-  .record(z.string().regex(ARQUIVO_DE_SAIDA), z.string().min(1).max(LIMITE_DO_HTML_DA_TELA))
+  .record(z.string().regex(ARQUIVO_DE_SAIDA), z.string().min(1).max(LIMITE_DO_DIAGRAMA))
   .refine((a) => Object.keys(a).length <= MAX_ARQUIVOS_DA_SAIDA, 'arquivos demais')
+  .refine(
+    (a) =>
+      Object.entries(a).every(
+        ([caminho, html]) =>
+          !ARQUIVO_DE_TELA.test(caminho) || html.length <= LIMITE_DO_HTML_DA_TELA,
+      ),
+    'tela grande demais',
+  )
 export type ArquivosDaSaida = z.infer<typeof arquivosDaSaidaSchema>
 
 export const respostaDoParceiroSchema = z.object({

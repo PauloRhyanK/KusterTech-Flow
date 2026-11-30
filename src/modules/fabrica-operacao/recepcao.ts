@@ -39,10 +39,10 @@ export const LIMITE_DO_CORPO_DO_TURNO = 65_536
 /** O desenho traz o HTML inteiro (escapado no JSON pode crescer). */
 export const LIMITE_DO_CORPO_DO_DESENHO = 2 * LIMITE_DO_DESENHO
 /**
- * Turno do Estúdio com "Diagramas e Canvas" liberada (E9): a resposta traz até 8 HTML de `saida/`; o worker
- * corta o JSON dos arquivos em 2 MB (o mesmo número de `estudio.py`).
+ * Turno do Estúdio com "Diagramas e Canvas" liberada (E9): a resposta traz até 8 HTML de `saida/` (o do Archify
+ * passa de 800 KB); o worker corta o JSON dos arquivos em 4 MB (o mesmo número de `estudio.py`).
  */
-export const LIMITE_DOS_ARQUIVOS_DO_TURNO = 2_000_000
+export const LIMITE_DOS_ARQUIVOS_DO_TURNO = 4_000_000
 export const LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS =
   LIMITE_DO_CORPO_DO_TURNO + LIMITE_DOS_ARQUIVOS_DO_TURNO
 /**

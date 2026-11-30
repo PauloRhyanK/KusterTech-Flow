@@ -552,6 +552,15 @@ class DesenhosDaConversaTest(unittest.TestCase):
         self.assertFalse(entrada.parent.exists())
         self.assertNotIn("brands", argv)
 
+    def test_diagrama_do_archify_maior_que_uma_tela_cabe(self):
+        grande = "<html>" + "a" * 900_000 + "</html>"
+
+        def renderizar(argv, kw):
+            pathlib.Path(argv[argv.index("render") + 3]).write_text(grande, encoding="utf-8")
+
+        r, _, _, _ = self._com_archify({"saida/diagramas/fluxo.workflow.json": "{}"}, self._diagrama(), renderizar)
+        self.assertEqual(r["arquivos"], {"saida/diagramas/fluxo.html": grande})
+
     def test_especificacao_com_url_e_recusada(self):
         for espec in ({"brand": {"url": "logo"}}, {"nodes": [{"label": "veja https://exemplo.test"}]}):
             r, _, chamadas, _ = self._com_archify(

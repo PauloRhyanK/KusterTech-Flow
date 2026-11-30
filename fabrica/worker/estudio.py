@@ -17,7 +17,7 @@ Archify em `saida/diagramas/<nome>.<tipo>.json` (ou um HTML simples). O agente n
 turno, o **worker** renderiza cada especificação citada (`archify render`, sem navegador), numa pasta
 temporária dele, com ambiente mínimo, sem rede (`unshare -rn` quando a máquina deixa; especificação com URL é
 recusada), com prazo e limite de tamanho. O Archify só é usado se a pasta for de root e ninguém mais puder
-escrever nela. Tudo é lido por `ler_saida`: até 8 arquivos citados, cada um até o limite do desenho, UTF-8,
+escrever nela. Tudo é lido por `ler_saida`: até 8 arquivos citados, cada um até o limite (tela ou diagrama), UTF-8,
 sem atalho, nome no padrão.
 """
 import fnmatch
@@ -56,7 +56,8 @@ PASTAS_DA_SAIDA = ("saida/telas", "saida/diagramas")
 ARQUIVO_DA_SAIDA = re.compile(r"^saida/(?:telas|diagramas)/[a-z0-9-]{1,60}\.html$")
 MAX_ARQUIVOS_DA_SAIDA = 8
 LIMITE_DO_DESENHO = 250_000  # o mesmo de worker.py e do Flow (LIMITE_DO_HTML_DA_TELA)
-LIMITE_DOS_ARQUIVOS_NO_ENVIO = 2_000_000  # json.dumps dos arquivos, como o flow.py envia
+LIMITE_DO_DIAGRAMA = 1_200_000  # o HTML do Archify traz fontes e o visualizador (o mesmo do Flow)
+LIMITE_DOS_ARQUIVOS_NO_ENVIO = 4_000_000  # json.dumps dos arquivos, como o flow.py envia
 # escrita só em saida/ (caminho relativo à pasta do agente), sem shell; o resto é negado (dontAsk)
 FERRAMENTAS_DOS_DESENHOS = ("Read", "Glob", "Grep", "Write(./saida/**)", "Edit(./saida/**)")
 # Archify (rodado pelo worker, nunca pelo agente)
@@ -210,7 +211,7 @@ def _renderizar(archify: str, tipo: str, especificacao: pathlib.Path) -> str | N
             return None
         if resultado.is_symlink() or not resultado.is_file():
             return None
-        if not 0 < resultado.lstat().st_size <= LIMITE_DO_DESENHO:
+        if not 0 < resultado.lstat().st_size <= LIMITE_DO_DIAGRAMA:
             return None
         return resultado.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError):
@@ -235,9 +236,10 @@ def ler_saida(pasta: pathlib.Path, saida, renderizados: dict[str, str] | None = 
     for arquivo in citados:
         if len(lidos) >= MAX_ARQUIVOS_DA_SAIDA:
             break
+        limite = LIMITE_DO_DIAGRAMA if arquivo.startswith("saida/diagramas/") else LIMITE_DO_DESENHO
         if arquivo in renderizados:
             html = renderizados[arquivo]
-            if 0 < len(html) <= LIMITE_DO_DESENHO and len(json.dumps({**lidos, arquivo: html})) <= LIMITE_DOS_ARQUIVOS_NO_ENVIO:
+            if 0 < len(html) <= limite and len(json.dumps({**lidos, arquivo: html})) <= LIMITE_DOS_ARQUIVOS_NO_ENVIO:
                 lidos[arquivo] = html
             continue
         alvo = pasta / arquivo
@@ -247,12 +249,12 @@ def ler_saida(pasta: pathlib.Path, saida, renderizados: dict[str, str] | None = 
             if any(p.is_symlink() for p in alvo.parents if raiz in p.resolve().parents):
                 continue
             tamanho = alvo.lstat().st_size  # antes de ler: o agente não decide quanto o worker carrega
-            if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
+            if tamanho == 0 or tamanho > limite:
                 continue
             html = alvo.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        if len(html) > LIMITE_DO_DESENHO:
+        if len(html) > limite:
             continue
         if len(json.dumps({**lidos, arquivo: html})) > LIMITE_DOS_ARQUIVOS_NO_ENVIO:
             continue

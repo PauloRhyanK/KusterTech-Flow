@@ -4,6 +4,7 @@ import {
   aplicarPropostas,
   pedidoDeFerramentaSchema,
   arquivosDaSaidaSchema,
+  LIMITE_DO_DIAGRAMA,
   refSchema,
   respostaDoParceiroSchema,
   telasDaConversa,
@@ -473,6 +474,15 @@ describe('telas e diagramas da conversa (E9)', () => {
     expect(arquivosDaSaidaSchema.safeParse({ 'saida/x/../a.html': 'a' }).success).toBe(false)
     expect(
       arquivosDaSaidaSchema.safeParse({ 'saida/telas/a.html': 'a'.repeat(250_001) }).success,
+    ).toBe(false)
+    // o HTML do Archify é maior que o de uma tela (as fontes e o visualizador vêm embutidos)
+    expect(
+      arquivosDaSaidaSchema.safeParse({ 'saida/diagramas/a.html': 'a'.repeat(900_000) }).success,
+    ).toBe(true)
+    expect(
+      arquivosDaSaidaSchema.safeParse({
+        'saida/diagramas/a.html': 'a'.repeat(LIMITE_DO_DIAGRAMA + 1),
+      }).success,
     ).toBe(false)
     const nove = Object.fromEntries(
       Array.from({ length: 9 }, (_, i) => [`saida/telas/t-${i}.html`, 'a']),
