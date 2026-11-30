@@ -1,0 +1,18 @@
+# Worker extra da Fábrica 2.0 (o N em fabrica-worker@N). Ver "Mais de um worker" em fabrica/worker/README.md.
+# Cada um tem token do Flow, pasta (FABRICA_RAIZ) e usuário de agente próprios, em ~/fabrica-2/worker-N.env.
+[Unit]
+Description=Worker extra da Fábrica 2.0 (%i)
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/fabrica-2/worker-%i.env
+ExecStart=/usr/bin/python3 -I -B %h/fabrica-2/kit/fabrica/worker/worker.py
+KillMode=mixed
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=30
+Nice=5
+
+[Install]
+WantedBy=default.target

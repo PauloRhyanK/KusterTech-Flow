@@ -66,6 +66,13 @@ class QaTest(unittest.TestCase):
         (self.dir / "node_modules" / "playwright" / "package.json").write_text('{"version": "1.50.0"}')
         self.assertIsNone(qa.capacidade(self.config))
 
+    def test_worker_extra_sem_ambiente_temporario(self):
+        # só o worker principal sobe ambiente temporário: a pasta de saída e a limpeza são da máquina toda
+        self.config.qa_temporario = False
+        self.assertEqual(qa.capacidade(self.config), "teste=dono/flow")
+        self.config.qa_sites = None
+        self.assertIsNone(qa.capacidade(self.config))
+
     def test_navegar_sem_usuario_e_com_login_do_projeto(self):
         login = {"rota": "/login", "campoEmail": "Email", "campoSenha": "Password", "botao": "Sign in"}
         qa.navegar(

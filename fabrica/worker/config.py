@@ -36,6 +36,8 @@ class Config:
     qa_sites: dict | None = None
     qa_credenciais: str | None = None
     qa_dir: str = str(pathlib.Path("~/fabrica-2/qa").expanduser())
+    # teste em ambiente temporário: só num worker por máquina (a limpeza na partida é da máquina toda)
+    qa_temporario: bool = True
     qa_imagem: str = "mcr.microsoft.com/playwright:v1.64.1-noble"
     # conhecimento (K2): Python do venv com faster-whisper (sem ele, não transcreve), janela noturna (hora local)
     whisper_python: str | None = None
@@ -68,6 +70,7 @@ def do_ambiente(env=os.environ) -> Config:
         qa_sites=json.loads(env["FABRICA_QA_SITES"]) if env.get("FABRICA_QA_SITES") else None,
         qa_credenciais=env.get("FABRICA_QA_CREDENCIAIS_ARQUIVO") or None,
         qa_dir=str(pathlib.Path(env.get("FABRICA_QA_DIR", "~/fabrica-2/qa")).expanduser()),
+        qa_temporario=env.get("FABRICA_QA_TEMPORARIO", "1") != "0",
         whisper_python=str(pathlib.Path(env["FABRICA_WHISPER_PYTHON"]).expanduser())
         if env.get("FABRICA_WHISPER_PYTHON") else None,
         janela_da_transcricao=env.get("FABRICA_JANELA_DA_TRANSCRICAO", "22-6"),

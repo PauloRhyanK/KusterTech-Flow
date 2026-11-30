@@ -46,6 +46,17 @@ class Recusado(Exception):
     pass
 
 
+_USUARIO = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+
+
+def base_do_usuario(nome: str) -> str:
+    """Pasta-mãe do agente (0700, dele): o `fabrica` original fica em BASE; cada outro agente, com o seu
+    próprio worker em paralelo, tem a sua (`/srv/fabrica-agente-<usuário>`)."""
+    if not _USUARIO.fullmatch(nome or "") or nome == "root":
+        raise Recusado("usuário do agente inválido")
+    return BASE if nome == "fabrica" else f"{BASE}-{nome}"
+
+
 def pasta_da_execucao(base: str, execucao_id: str) -> str:
     if not _ID.fullmatch(execucao_id or ""):
         raise Recusado("id de execução inválido")
@@ -246,7 +257,7 @@ def principal(args: list[str], base: str = BASE) -> int:
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        sys.exit(principal(sys.argv[1:]))
+        sys.exit(principal(sys.argv[1:], base=base_do_usuario(pwd.getpwuid(os.getuid()).pw_name)))
     except Recusado as erro:
         print(f"fabrica-agente: {erro}", file=sys.stderr)
         sys.exit(2)
