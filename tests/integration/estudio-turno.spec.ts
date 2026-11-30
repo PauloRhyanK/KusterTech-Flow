@@ -609,6 +609,55 @@ describe('ideia fechada e decisões do cliente', () => {
     expect(turno).toMatchObject({ falhou: false, resultado: { tipo: 'obsoleto' } })
     expect(turno.encerradoEm).not.toBeNull()
   })
+
+  test('decisão do cliente com substitui fica proposta e não troca a decisão do dono', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const doDonoAprovada = await db.registroDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: 'decisao',
+        texto: 'Retorno em 60 dias.',
+        estado: 'aprovada',
+        origem: {},
+      },
+    })
+    const item = await db.itemDeConhecimento.create({
+      data: {
+        chave: 'retorno',
+        camada: 'empresa',
+        clienteId: clinica,
+        titulo: 'Retorno em 30 dias',
+        resumo: 'Retorno em 30 dias',
+        versao: '1',
+        situacao: 'confirmado',
+      },
+    })
+    const ref = `item:${item.id}@1`
+    const t = await pedir()
+    await db.turnoDePlanejamento.update({
+      where: { id: t!.execucaoId },
+      data: {
+        ferramentas: {
+          liberadas: ['conhecimento'],
+          web: false,
+          chamadas: [{ nome: 'conhecimento', refs: [ref] }],
+        },
+      },
+    })
+    await responder(t!, {
+      mensagem: 'O cliente diz outra coisa.',
+      propostas: {
+        decisoes: [{ texto: 'Retorno em 30 dias.', ref, substitui: doDonoAprovada.id }],
+      },
+    })
+    const nova = await db.registroDaIdeia.findFirstOrThrow({
+      where: { ideiaId, texto: 'Retorno em 30 dias.' },
+    })
+    expect(nova).toMatchObject({ estado: 'proposta', substituiId: doDonoAprovada.id })
+    expect(
+      (await db.registroDaIdeia.findUniqueOrThrow({ where: { id: doDonoAprovada.id } })).estado,
+    ).toBe('aprovada')
+  })
 })
 
 describe('cota e autonomia', () => {

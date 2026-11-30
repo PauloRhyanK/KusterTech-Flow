@@ -539,7 +539,8 @@ export async function aplicarDaConversa(
   for (const d of r.novasDecisoes) {
     const itemId = /^item:([0-9a-f-]{36})@/i.exec(d.ref ?? '')?.[1]
     const fonte = itemId !== undefined ? confirmados.get(itemId) : undefined
-    const doCliente = fonte !== undefined
+    // a do cliente entra valendo, mas nunca troca sozinha uma decisão do dono: com `substitui`, é proposta
+    const doCliente = fonte !== undefined && d.substituiId === null
     await tx.registroDaIdeia.create({
       data: {
         ideiaId,
@@ -556,12 +557,6 @@ export async function aplicarDaConversa(
         criadoEm: agora,
       },
     })
-    if (doCliente && d.substituiId !== null) {
-      await tx.registroDaIdeia.updateMany({
-        where: { id: d.substituiId, estado: 'aprovada' },
-        data: { estado: 'substituida' },
-      })
-    }
   }
   for (const p of r.novasPendencias) {
     await tx.registroDaIdeia.create({
