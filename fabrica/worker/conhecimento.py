@@ -2,8 +2,9 @@
 
 Uma tarefa por vez, numa linha própria do worker (como a busca com IA):
 
-- `transcrever`: baixa o original, roda `transcrever.py` (faster-whisper num venv à parte) com `nice -n 19`, só
-  na janela noturna, junta os segmentos em fragmentos de ~1 min com início e fim em segundos e envia;
+- `transcrever`: baixa o original, roda `transcrever.py` (faster-whisper num venv à parte) com `nice -n 19`, na
+  janela noturna (fora dela só `transcrever_curto`: áudio de ideia do Estúdio com até 3 min, que o Flow entrega
+  como `transcrever`), junta os segmentos em fragmentos de ~1 min com início e fim em segundos e envia;
 - `extrair`: manda os fragmentos ao `claude -p` da assinatura com esquema JSON, rodando como o agente isolado
   (o usuário do worker não tem login no Claude) sob a trava do agente, e envia os itens válidos, que o Flow grava
   como `proposta` com o trecho que os comprova.
@@ -287,10 +288,13 @@ class LinhaDoConhecimento:
     def passo(self) -> str:
         try:
             if self._pendente is None:
-                transcreve = bool(self.whisper_python) and na_janela(self.relogio(), self.janela)
+                # na janela, qualquer áudio; fora dela, só o áudio curto do Estúdio (até 3 min, decisão 5)
+                transcricao = []
+                if self.whisper_python:
+                    transcricao = ["transcrever"] if na_janela(self.relogio(), self.janela) else ["transcrever_curto"]
                 com_trava = self.trava.acquire(blocking=False)
                 try:
-                    tipos = (["transcrever"] if transcreve else []) + (["extrair"] if com_trava else [])
+                    tipos = transcricao + (["extrair"] if com_trava else [])
                     if not tipos:
                         return "agente_ocupado"
                     tarefa = self.cliente.pegar_tarefa_de_conhecimento(tipos)

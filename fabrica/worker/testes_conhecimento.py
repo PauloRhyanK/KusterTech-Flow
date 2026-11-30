@@ -132,10 +132,37 @@ class PromptTest(unittest.TestCase):
 
 
 class PassoTest(unittest.TestCase):
-    def test_fora_da_janela_pede_so_extracao(self):
+    def test_fora_da_janela_pede_transcrever_curto_e_extrair(self):
         f = FlowFalso()
         self.assertEqual(linha(f, hora=12).passo(), "sem_tarefa")
-        self.assertEqual(f.pedidos, [["extrair"]])
+        self.assertEqual(f.pedidos, [["transcrever_curto", "extrair"]])
+
+    def test_dentro_da_janela_pede_transcrever_e_extrair(self):
+        f = FlowFalso()
+        linha(f, hora=2).passo()
+        self.assertEqual(f.pedidos, [["transcrever", "extrair"]])
+
+    def test_sem_whisper_nao_pede_transcricao_nenhuma(self):
+        f = FlowFalso()
+        linha(f, hora=12, whisper=None).passo()
+        linha(f, hora=23, whisper="").passo()
+        self.assertEqual(f.pedidos, [["extrair"], ["extrair"]])
+
+    def test_tarefa_curta_e_transcrita_e_enviada_como_transcrever(self):
+        f = FlowFalso([tarefa_transcrever()])
+        l = linha(f, hora=12, transcrever=lambda c: [{"inicio": 0, "fim": 41.5, "texto": "Quero a agenda."}])
+        self.assertEqual(l.passo(), "enviou")
+        self.assertEqual(f.pedidos, [["transcrever_curto", "extrair"]])
+        self.assertEqual(f.enviados[0][1], {
+            "tentativa": 2, "fragmentos": [{"ordem": 0, "inicioSeg": 0, "fimSeg": 42, "texto": "Quero a agenda."}],
+        })
+
+    def test_agente_ocupado_fora_da_janela_ainda_pede_o_curto(self):
+        trava = threading.Lock()
+        trava.acquire()
+        f = FlowFalso()
+        self.assertEqual(linha(f, hora=12, trava=trava).passo(), "sem_tarefa")
+        self.assertEqual(f.pedidos, [["transcrever_curto"]])
 
     def test_sem_whisper_configurado_nunca_pede_transcricao(self):
         f = FlowFalso()
@@ -251,10 +278,10 @@ class PassoTest(unittest.TestCase):
         self.assertEqual([c[0] for c in agente.chamadas], ["receber", "comando", "limpar"])
         self.assertFalse(trava.locked())
 
-    def test_agente_ocupado_fora_da_janela_espera(self):
+    def test_agente_ocupado_sem_whisper_espera(self):
         trava = threading.Lock()
         f = FlowFalso([tarefa_extrair()])
-        l = linha(f, hora=12, agente=AgenteFalso(), trava=trava)
+        l = linha(f, hora=12, whisper=None, agente=AgenteFalso(), trava=trava)
         trava.acquire()
         try:
             self.assertEqual(l.passo(), "agente_ocupado")
