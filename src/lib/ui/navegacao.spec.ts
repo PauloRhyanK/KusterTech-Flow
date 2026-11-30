@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Inbox,
   LayoutDashboard,
+  Lightbulb,
   MessageSquareMore,
   Rocket,
   Server,
@@ -23,6 +24,7 @@ describe('navegacao', () => {
         'Trabalho',
         [
           ['Início', '/'],
+          ['Estúdio', '/estudio'],
           ['Decidir', '/decidir'],
           ['Demandas', '/demandas'],
           ['Tickets', '/tickets'],
@@ -43,6 +45,7 @@ describe('navegacao', () => {
     const itens = GRUPOS_DE_NAVEGACAO.flatMap((g) => g.itens)
     expect(itens.map((i) => i.icone)).toEqual([
       LayoutDashboard,
+      Lightbulb,
       MessageSquareMore,
       Inbox,
       Ticket,
@@ -56,6 +59,18 @@ describe('navegacao', () => {
     for (const item of itens) {
       expect(item.descricao).toBeTruthy()
     }
+  })
+
+  it('Estúdio vem logo depois de Início e só aparece com o módulo estudio', () => {
+    const estudio = GRUPOS_DE_NAVEGACAO.flatMap((g) => g.itens).find((i) => i.href === '/estudio')
+    expect(estudio).toEqual({
+      rotulo: 'Estúdio',
+      href: '/estudio',
+      icone: Lightbulb,
+      descricao: 'Ideias, conversa e plano antes da Fábrica',
+      modulo: 'estudio',
+    })
+    expect(itemAtivo('/estudio/nova')?.rotulo).toBe('Estúdio')
   })
 
   it('Configurações não está nos grupos e é a entrada secundária', () => {

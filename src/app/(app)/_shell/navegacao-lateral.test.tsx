@@ -94,4 +94,17 @@ describe('NavegacaoLateral', () => {
     render(<NavegacaoLateral usuario={usuario} modulosAtivos={['demandas']} />)
     expect(screen.queryByRole('link', { name: /Decidir/ })).toBeNull()
   })
+
+  it('navegação mostra Estúdio só com o módulo ativo', () => {
+    pathnameMock = '/'
+    const { unmount } = render(
+      <NavegacaoLateral usuario={usuario} modulosAtivos={['demandas', 'decidir']} />,
+    )
+    expect(screen.queryByRole('link', { name: 'Estúdio' })).toBeNull()
+    unmount()
+
+    render(<NavegacaoLateral usuario={usuario} modulosAtivos={['demandas', 'estudio']} />)
+    const links = screen.getAllByRole('link').map((l) => l.getAttribute('href'))
+    expect(links.indexOf('/estudio')).toBe(links.indexOf('/') + 1)
+  })
 })
