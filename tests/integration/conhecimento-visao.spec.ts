@@ -1,7 +1,12 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { obterVisaoDoProjeto } from '@/modules/conhecimento/queries'
+import {
+  listarCuradoria,
+  listarFontes,
+  listarProjetosDoLeitor,
+  obterVisaoDoProjeto,
+} from '@/modules/conhecimento/queries'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -76,6 +81,23 @@ describe('visão do projeto (K1)', () => {
     expect(v.lacunas.map((i) => i.titulo).sort()).toEqual(['hipotese-aberta', 'regra-proposta'])
     expect(v.contestados.map((i) => i.titulo)).toEqual(['em-disputa'])
     expect(v.fontesRecentes.map((f) => f.titulo)).toEqual(['Ata'])
+  })
+
+  test('listas das telas: projetos, fontes (com a removida) e curadoria, só do escopo', async () => {
+    expect((await listarProjetosDoLeitor(admin)).map((p) => p.nome)).toEqual(['P'])
+    expect(await listarProjetosDoLeitor(doB)).toEqual([])
+    expect((await listarFontes(admin, projetoA)).map((f) => [f.titulo, f.estado])).toEqual(
+      expect.arrayContaining([
+        ['Ata', 'disponivel'],
+        ['Removida', 'removida'],
+      ]),
+    )
+    expect(await listarFontes(doB)).toEqual([])
+    expect((await listarCuradoria(admin)).map((i) => i.titulo).sort()).toEqual([
+      'em-disputa',
+      'regra-proposta',
+    ])
+    expect(await listarCuradoria(doB)).toEqual([])
   })
 
   test('projeto de outro cliente: acesso negado', async () => {

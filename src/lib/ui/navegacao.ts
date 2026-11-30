@@ -1,5 +1,6 @@
 import type { ModuloId } from '@/lib/modulos'
 import {
+  BookOpen,
   Bot,
   Building2,
   FolderKanban,
@@ -68,6 +69,13 @@ export const GRUPOS_DE_NAVEGACAO: readonly GrupoDeNavegacao[] = [
         href: '/fabrica',
         icone: Bot,
         descricao: 'Agentes, fila e execuções',
+      },
+      {
+        rotulo: 'Conhecimento',
+        href: '/conhecimento',
+        icone: BookOpen,
+        descricao: 'Regras, decisões e fontes de cada projeto',
+        modulo: 'conhecimento',
       },
     ],
   },
