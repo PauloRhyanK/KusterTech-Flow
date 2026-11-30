@@ -407,9 +407,19 @@ class Worker:
             base = self.github.branch_padrao(repo)
             url = self.config.url_do_repo.format(repo=repo)
             cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
+
+        def config_git(repo_lido: str):
+            # ferramenta `ler_projeto` (E5): o repositório autorizado pelo Flow, lido numa cópia do worker
+            return (
+                self.config.url_do_repo.format(repo=repo_lido),
+                self.github.branch_padrao(repo_lido),
+                workspace_.cabecalho_do_token(self.config.token_do_github),
+            )
+
         return estudio.turno(
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
+            config_git=config_git,
         )
 
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:
