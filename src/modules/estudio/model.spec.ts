@@ -5,7 +5,11 @@ import {
   escopoPermitido,
   esperaDaConversa,
   podeVerIdeia,
+  lerEscopo,
   lerParceiro,
+  nivelDaTela,
+  nivelDoBanco,
+  parceirosDaTela,
   podeConsolidar,
   resumoDaIdeia,
   vezDoTurnoDoEstudio,
@@ -444,5 +448,52 @@ describe('podeVerIdeia', () => {
   })
   it('leitor restrito não vê ideia sem cliente nem projeto', () => {
     expect(podeVerIdeia({ clienteId: null, projetoId: null }, restrito)).toBe(false)
+  })
+})
+
+describe('parceirosDaTela', () => {
+  it('Opus e Sonnet ligados; Codex e Antigravity desligados com o aviso de Contas e cotas', () => {
+    expect(parceirosDaTela()).toEqual([
+      {
+        valor: 'claude:opus',
+        rotulo: 'Claude Code · Opus',
+        ajuda: 'Assinatura principal. O mais cuidadoso.',
+        ligado: true,
+      },
+      {
+        valor: 'claude:sonnet',
+        rotulo: 'Claude Code · Sonnet',
+        ajuda: 'Mais rápido, gasta menos cota.',
+        ligado: true,
+      },
+      {
+        valor: 'codex:gpt',
+        rotulo: 'Codex · GPT',
+        ajuda: 'Conta desligada em Contas e cotas.',
+        ligado: false,
+      },
+      {
+        valor: 'antigravity:gemini',
+        rotulo: 'Antigravity · Gemini',
+        ajuda: 'Conta desligada em Contas e cotas.',
+        ligado: false,
+      },
+    ])
+  })
+})
+
+describe('lerEscopo e nível', () => {
+  it('conversa é sempre true, ids repetidos e estranhos saem', () => {
+    expect(
+      lerEscopo({ conversa: false, clientes: ['a', 'a', 3], projetos: 'x', padroes: 'sim' }),
+    ).toEqual({ conversa: true, clientes: ['a'], projetos: [], padroes: false })
+    expect(lerEscopo(null)).toEqual({ conversa: true, clientes: [], projetos: [], padroes: false })
+  })
+
+  it('nível ida e volta entre a tela e o banco', () => {
+    expect(nivelDoBanco('vai_sozinho')).toBe('VAI_SOZINHO')
+    expect(nivelDoBanco('aprovar_desenho')).toBe('APROVAR_DESENHO')
+    expect(nivelDaTela('VAI_SOZINHO')).toBe('vai_sozinho')
+    expect(nivelDaTela('PLANEJAR_COMIGO')).toBe('aprovar_desenho')
   })
 })
