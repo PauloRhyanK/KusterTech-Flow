@@ -12,8 +12,12 @@ import {
   sinalizar,
   type EtapaDoPlano,
 } from '@/modules/fabrica-operacao/service'
+import { criarDemanda } from '@/modules/demandas/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+
+// a escolha do modelo só vale com a Fábrica 2.0 ligada (o catálogo lê isto na primeira consulta)
+process.env.FLOW_MODULOS_EXTRAS = 'fabrica-operacao'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
 const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
@@ -280,5 +284,87 @@ describe('contas de execução (P3b)', () => {
     expect(t).toMatchObject({ conta: 'fabrica-reserva' })
     const r = await pegarTarefa(w2, depois(60))
     expect(r).toMatchObject({ execucaoId: t!.execucaoId, tipo: 'reconciliar', conta: null })
+  })
+
+  describe('modelo escolhido pelo dono (P3e)', () => {
+    beforeEach(async () => {
+      await db.contaDeExecucao.update({ where: { chave: 'fabrica-codex' }, data: { ligada: true } })
+      await db.demanda.update({
+        where: { id: demandaId },
+        data: { modeloEscolhido: 'codex:gpt-6.2-astra' },
+      })
+    })
+
+    test('a etapa vai para o modelo escolhido, sem contar como troca', async () => {
+      await registrarContas(w1, 'fabrica,fabrica-codex', AGORA)
+      await plano([etapa('a')])
+      const t = await pegarTarefa(w1, AGORA)
+      expect(t).toMatchObject({
+        conta: 'fabrica-codex',
+        executor: 'codex',
+        modelo: 'gpt-6.2-astra',
+      })
+      expect(await execucao(t!.execucaoId)).toMatchObject({ contaPrevista: 'fabrica-codex' })
+    })
+
+    test('modelo escolhido sem cota: a etapa espera e nada troca (D3)', async () => {
+      await registrarContas(w1, 'fabrica,fabrica-codex', AGORA)
+      await plano([etapa('a')])
+      const linha = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+      await db.execucaoOperacional.create({
+        data: {
+          etapaId: linha.id,
+          tentativa: 99,
+          papel: 'backend',
+          executor: 'codex',
+          conta: 'fabrica-codex',
+          modelo: 'gpt-6.2-astra',
+          encerradaEm: AGORA,
+          resultado: { tipo: 'limite_de_uso', retornoEm: depois(60).toISOString() },
+        },
+      })
+      expect(await pegarTarefa(w1, depois(1))).toBeNull()
+      expect(await pegarTarefa(w1, depois(61))).toMatchObject({ conta: 'fabrica-codex' })
+    })
+
+    test('conta do modelo desligada: a etapa espera em vez de ir para o Claude', async () => {
+      await db.contaDeExecucao.update({
+        where: { chave: 'fabrica-codex' },
+        data: { ligada: false },
+      })
+      await registrarContas(w1, 'fabrica,fabrica-codex', AGORA)
+      await plano([etapa('a')])
+      expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    })
+
+    test('criar demanda com modelo de conta desligada é recusado', async () => {
+      await db.contaDeExecucao.update({
+        where: { chave: 'fabrica-codex' },
+        data: { ligada: false },
+      })
+      await expect(
+        criarDemanda(admin, {
+          projetoId: (await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).projetoId,
+          repositorioId,
+          titulo: 'Com modelo',
+          descricao: null,
+          temTela: false,
+          anexos: [],
+          modeloEscolhido: 'codex:gpt-6.2-astra',
+        }),
+      ).rejects.toThrow('Esse modelo não está disponível')
+      const { id } = await criarDemanda(admin, {
+        projetoId: (await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).projetoId,
+        repositorioId,
+        titulo: 'Com modelo do Claude',
+        descricao: null,
+        temTela: false,
+        anexos: [],
+        modeloEscolhido: 'claude:opus',
+      })
+      expect(await db.demanda.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        modeloEscolhido: 'claude:opus',
+      })
+    })
   })
 })
