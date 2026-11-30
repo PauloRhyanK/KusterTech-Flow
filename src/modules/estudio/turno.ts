@@ -83,9 +83,25 @@ export interface PacoteDaConversa {
   limites: { rodadasDeFerramenta: 3; pedidosPorRodada: 3 }
   /** Repositório copiado só leitura como pasta do agente (projeto da ideia no escopo); null: pasta vazia. */
   repositorio: string | null
-  /** Telas do Canvas da ideia (E9): o parceiro navega com `data-ir="<id>"` e versiona pelo nome. */
-  canvas: { telas: { id: string; nome: string; trilha: string }[] } | null
+  /**
+   * Telas do Canvas da ideia (E9): o parceiro navega com `data-ir="<id>"`, versiona pelo nome e trabalha sobre
+   * o HTML atual (`versao` é a mais nova não recusada; o HTML vem cortado em `LIMITE_DO_HTML_NO_PACOTE`).
+   */
+  canvas: {
+    telas: {
+      id: string
+      nome: string
+      trilha: string
+      versao: number | null
+      html: string
+      htmlCortado: boolean
+    }[]
+  } | null
 }
+
+/** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
+export const LIMITE_DO_HTML_NO_PACOTE = 15_000
+export const LIMITE_DOS_HTML_NO_PACOTE = 60_000
 
 /** O que o turno guarda em `ferramentas`: o que foi liberado e o que o Flow executou (E5). */
 export interface FerramentasDoTurno {
@@ -334,7 +350,17 @@ async function montarPacote(
         telas: {
           where: { removidaNoDoopEm: null },
           orderBy: { ordem: 'asc' },
-          select: { id: true, nome: true, trilha: true },
+          select: {
+            id: true,
+            nome: true,
+            trilha: true,
+            versoes: {
+              where: { estado: { not: 'recusada' } },
+              orderBy: { numero: 'desc' },
+              take: 1,
+              select: { numero: true, html: true },
+            },
+          },
         },
       },
     }),
@@ -409,9 +435,34 @@ async function montarPacote(
       ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
-      canvas: canvas ? { telas: canvas.telas } : null,
+      canvas: canvas ? { telas: telasNoPacote(canvas.telas) } : null,
     },
   }
+}
+
+function telasNoPacote(
+  telas: {
+    id: string
+    nome: string
+    trilha: string
+    versoes: { numero: number; html: string }[]
+  }[],
+): NonNullable<PacoteDaConversa['canvas']>['telas'] {
+  let restante = LIMITE_DOS_HTML_NO_PACOTE
+  return telas.map((t) => {
+    const atual = t.versoes[0]
+    const limite = Math.min(LIMITE_DO_HTML_NO_PACOTE, restante)
+    const html = (atual?.html ?? '').slice(0, limite)
+    restante -= html.length
+    return {
+      id: t.id,
+      nome: t.nome,
+      trilha: t.trilha,
+      versao: atual?.numero ?? null,
+      html,
+      htmlCortado: (atual?.html.length ?? 0) > html.length,
+    }
+  })
 }
 
 // ---------------------------------------------------------------- pegar
@@ -748,7 +799,12 @@ async function aplicarTelas(
     await criarTelaNoCanvas(tx, canvasId, { ...n, autor: 'conversa' })
   }
   for (const v of t.versoes) {
-    await novaVersaoDaTela(tx, v.telaId, { html: v.html, resumo: v.resumo, autor: 'conversa' })
+    await novaVersaoDaTela(tx, v.telaId, {
+      html: v.html,
+      resumo: v.resumo,
+      autor: 'conversa',
+      sobre: v.sobre,
+    })
   }
   return t.novas.length + t.versoes.length
 }

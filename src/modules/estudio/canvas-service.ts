@@ -112,12 +112,16 @@ export async function criarTelaNoCanvas(
 /**
  * Interno (E9): versão nova (proposta) de uma tela que já existe, sobre a mais nova não recusada. As propostas
  * anteriores sem decisão viram `antiga`; a aprovada nunca muda (só o dono troca, no Flow).
+ *
+ * Decisão 14: se a mais nova é uma edição do dono no Doop e a versão nova não foi feita sobre ela (`sobre`, o
+ * número da base que o parceiro recebeu), a edição do dono vence: a nova entra `antiga`, com a nota, e a do
+ * dono continua como está.
  */
 export async function novaVersaoDaTela(
   tx: Tx,
   telaId: string,
-  e: { html: string; autor: AutorDaVersao; resumo: string },
-): Promise<{ versaoId: string; numero: number }> {
+  e: { html: string; autor: AutorDaVersao; resumo: string; sobre?: number },
+): Promise<{ versaoId: string; numero: number; desatualizada: boolean }> {
   if (e.html.length > LIMITE_DO_HTML_DA_TELA) {
     throw new ErroDeDominio('A tela passou do tamanho aceito.')
   }
@@ -125,10 +129,26 @@ export async function novaVersaoDaTela(
   const versoes = await tx.versaoDaTela.findMany({
     where: { telaId },
     orderBy: { numero: 'desc' },
-    select: { id: true, numero: true, estado: true },
+    select: { id: true, numero: true, estado: true, autor: true },
   })
   const numero = (versoes[0]?.numero ?? 0) + 1
   const base = versoes.find((v) => v.estado !== 'recusada') ?? null
+  if (base?.autor === 'dono_no_doop' && e.autor !== 'dono_no_doop' && e.sobre !== base.numero) {
+    const antiga = await tx.versaoDaTela.create({
+      data: {
+        telaId,
+        numero,
+        html: e.html,
+        autor: e.autor,
+        resumo: e.resumo,
+        estado: 'antiga',
+        baseId: base.id,
+        observacao: `Feita sobre uma versão desatualizada: o dono editou a tela no Doop (v${base.numero}). O parceiro precisa refazer sobre ela.`,
+      },
+      select: { id: true },
+    })
+    return { versaoId: antiga.id, numero, desatualizada: true }
+  }
   const versao = await tx.versaoDaTela.create({
     data: {
       telaId,
@@ -145,7 +165,7 @@ export async function novaVersaoDaTela(
     where: { telaId, estado: 'proposta', id: { not: versao.id } },
     data: { estado: 'antiga' },
   })
-  return { versaoId: versao.id, numero }
+  return { versaoId: versao.id, numero, desatualizada: false }
 }
 
 export async function renomearTela(

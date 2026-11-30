@@ -10,6 +10,7 @@ import {
   receberResultadoDoWorker,
 } from '@/modules/fabrica-operacao/recepcao'
 import { criarWorker, type TarefaParaWorker } from '@/modules/fabrica-operacao/service'
+import { LIMITE_DO_HTML_NO_PACOTE } from '@/modules/estudio/turno'
 import { limparBanco } from './banco-de-teste'
 
 vi.mock('@/lib/modulos', async (original) => {
@@ -310,5 +311,89 @@ describe('a conversa entrega telas e diagramas (E9)', () => {
     await ideiaEmConversa({ diagramas_e_telas: 'nao' })
     const sem = await pedir(min(1))
     expect((await receberResultadoDoWorker(sem.execucaoId, envio(), min(1))).status).toBe(413)
+  })
+
+  describe('a edição do dono no Doop vence (decisão 14)', () => {
+    async function comEdicaoDoDono() {
+      const ideiaId = await ideiaEmConversa()
+      await responder(await pedir(), DUAS_TELAS, ARQUIVOS)
+      const tela = await db.telaDoCanvas.findFirstOrThrow({ where: { nome: 'Confirmar' } })
+      await db.versaoDaTela.updateMany({ where: { telaId: tela.id }, data: { estado: 'antiga' } })
+      await db.versaoDaTela.create({
+        data: {
+          telaId: tela.id,
+          numero: 2,
+          html: '<main>Confirmar do dono</main>',
+          autor: 'dono_no_doop',
+          estado: 'proposta',
+          resumo: 'Editada no Doop',
+        },
+      })
+      await db.mensagemDaIdeia.create({
+        data: { ideiaId, autor: 'dono', texto: 'Mude o botão.', criadaEm: min(1) },
+      })
+      return { ideiaId, tela, t: await pedir(min(2)) }
+    }
+    const mudanca = (sobre?: number) => ({
+      mensagem: 'Mudei o botão.',
+      propostas: {
+        telas: [{ ...tela('Confirmar', 'saida/telas/confirmar.html', 'Botão maior'), sobre }],
+      },
+    })
+    const novo = { 'saida/telas/confirmar.html': '<main>Confirmar do parceiro</main>' }
+
+    test('o pacote leva o HTML atual de cada tela e a versão', async () => {
+      const { t } = await comEdicaoDoDono()
+      const confirmar = t.conversa?.canvas?.telas.find((x) => x.nome === 'Confirmar')
+      expect(confirmar).toMatchObject({ versao: 2, html: '<main>Confirmar do dono</main>' })
+    })
+
+    test('versão da conversa feita sem a edição do dono entra antiga com a nota', async () => {
+      const { tela: confirmar, t } = await comEdicaoDoDono()
+      expect(await responder(t, mudanca(), novo, min(3))).toBe('aplicado')
+      const versoes = await db.versaoDaTela.findMany({
+        where: { telaId: confirmar.id },
+        orderBy: { numero: 'asc' },
+      })
+      expect(versoes.map((v) => [v.numero, v.autor, v.estado])).toEqual([
+        [1, 'conversa', 'antiga'],
+        [2, 'dono_no_doop', 'proposta'],
+        [3, 'conversa', 'antiga'],
+      ])
+      expect(versoes[2]!.observacao).toBe(
+        'Feita sobre uma versão desatualizada: o dono editou a tela no Doop (v2). O parceiro precisa refazer sobre ela.',
+      )
+    })
+
+    test('versão feita sobre a edição do dono entra proposta', async () => {
+      const { tela: confirmar, t } = await comEdicaoDoDono()
+      await responder(t, mudanca(2), novo, min(3))
+      const versoes = await db.versaoDaTela.findMany({
+        where: { telaId: confirmar.id },
+        orderBy: { numero: 'asc' },
+      })
+      expect(versoes.map((v) => [v.numero, v.estado])).toEqual([
+        [1, 'antiga'],
+        [2, 'antiga'],
+        [3, 'proposta'],
+      ])
+      expect(versoes[2]!.baseId).toBe(versoes[1]!.id)
+    })
+  })
+
+  test('HTML grande no pacote vai cortado', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const grande = '<main>' + 'a'.repeat(40_000) + '</main>'
+    await responder(await pedir(), DUAS_TELAS, {
+      ...ARQUIVOS,
+      'saida/telas/escolher-horario.html': grande,
+    })
+    await db.mensagemDaIdeia.create({
+      data: { ideiaId, autor: 'dono', texto: 'Segue.', criadaEm: min(1) },
+    })
+    const telas = (await pedir(min(2))).conversa!.canvas!.telas
+    expect(telas[0]!.html.length).toBe(LIMITE_DO_HTML_NO_PACOTE)
+    expect(telas[0]!.htmlCortado).toBe(true)
+    expect(telas[1]).toMatchObject({ html: '<main>Confirmar</main>', htmlCortado: false })
   })
 })

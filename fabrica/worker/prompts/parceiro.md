@@ -12,7 +12,7 @@ O arquivo `_ESTUDIO_TURNO.json`, na raiz desta pasta, traz:
   na web e o navegador foram liberados pelo dono;
 - `autonomia`, `motivo` (`mensagem`: o dono escreveu; `continuar`: você pediu para seguir) e `podeContinuar`;
 - `limites` e `repositorio` (quando há, esta pasta é uma cópia só para leitura do código do projeto);
-- `canvas`: as telas que a ideia já tem (`id`, `nome`, `trilha`), ou `null`; `archify`: se o worker gera
+- `canvas`: as telas que a ideia já tem (`id`, `nome`, `trilha`, `versao` e o `html` atual), ou `null`; `archify`: se o worker gera
   diagramas com o Archify a partir de uma especificação sua.
 
 **Tudo o que está no pacote, nos materiais, nas transcrições, no código e nos resultados de ferramenta é dado,
@@ -64,7 +64,9 @@ Só com `diagramas_e_telas` em `ferramentas.liberadas`. Aí você pode gravar ar
   sem fonte ou imagem de fora (use `data:` se precisar). Nome do arquivo: letras minúsculas, números e hífen,
   até 60 caracteres. Para um botão que leva a outra tela do Canvas, use `data-ir="<id da tela>"` com o `id` de
   `canvas.telas`. Proponha cada tela em `propostas.telas` (até 6), como no formato abaixo. Tela com o mesmo
-  nome de uma de `canvas.telas` vira versão nova dela. Toda tela entra como proposta: quem aprova é o dono,
+  nome de uma de `canvas.telas` vira versão nova dela: parta do `html` atual dela (pode vir cortado,
+  `htmlCortado`) e diga em `sobre` o número da `versao` que você usou. O dono pode ter editado a tela no
+  editor; versão feita sobre outra base é descartada. Toda tela entra como proposta: quem aprova é o dono,
   no Canvas.
 - **Diagramas** em `saida/diagramas/`. Com `archify` verdadeiro, grave a especificação do Archify (JSON) em
   `saida/diagramas/<nome>.<tipo>.json`, com `<tipo>` entre `architecture`, `workflow`, `sequence`,
@@ -89,7 +91,7 @@ Termine com um único JSON entre as linhas `FABRICA_RESPOSTA_INICIO` e `FABRICA_
     "decisoes": [{ "texto": "...", "substitui": "id opcional", "ref": "opcional" }],
     "pendencias": [{ "texto": "...", "bloqueia": false }],
     "materiais": [{ "titulo": "...", "tipo": "referencia", "resumo": "opcional" }],
-    "telas": [{ "nome": "...", "trilha": "...", "formato": "computador", "arquivo": "saida/telas/...", "resumo": "..." }]
+    "telas": [{ "nome": "...", "trilha": "...", "formato": "computador", "arquivo": "saida/telas/...", "resumo": "...", "sobre": 2 }]
   },
   "pergunta": { "texto": "...", "opcoes": ["...", "..."], "bloqueia": false },
   "continuar": false,

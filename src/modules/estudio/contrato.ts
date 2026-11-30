@@ -105,6 +105,8 @@ export const respostaDoParceiroSchema = z.object({
             formato: z.enum(['computador', 'celular']).default('computador'),
             arquivo: z.string().regex(ARQUIVO_DE_TELA),
             resumo: texto(1, 120),
+            /** Número da versão (de `canvas.telas[].versao`) sobre a qual esta foi feita. */
+            sobre: z.number().int().min(1).optional(),
           }),
         )
         .max(6)
@@ -281,7 +283,7 @@ export function telasDaConversa(e: {
     html: string
     resumo: string
   }[]
-  versoes: { telaId: string; html: string; resumo: string }[]
+  versoes: { telaId: string; html: string; resumo: string; sobre?: number }[]
   descartes: string[]
 } {
   const existentes = new Map(e.telasExistentes.map((t) => [normalizado(t.nome), t.id]))
@@ -302,8 +304,15 @@ export function telasDaConversa(e: {
     }
     vistas.add(chave)
     const telaId = existentes.get(chave)
-    if (telaId !== undefined) versoes.push({ telaId, html, resumo: t.resumo })
-    else novas.push({ nome: t.nome, trilha: t.trilha, formato: t.formato, html, resumo: t.resumo })
+    if (telaId !== undefined) {
+      versoes.push({
+        telaId,
+        html,
+        resumo: t.resumo,
+        ...(t.sobre !== undefined ? { sobre: t.sobre } : {}),
+      })
+    } else
+      novas.push({ nome: t.nome, trilha: t.trilha, formato: t.formato, html, resumo: t.resumo })
   }
   return { novas, versoes, descartes }
 }

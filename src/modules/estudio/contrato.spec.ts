@@ -427,6 +427,7 @@ describe('telas e diagramas da conversa (E9)', () => {
             nome: 'confirmar  CONSULTA',
             trilha: 'Paciente',
             formato: 'celular',
+            sobre: 4,
             arquivo: 'saida/telas/confirmar.html',
             resumo: 'Botão maior',
           },
@@ -453,7 +454,7 @@ describe('telas e diagramas da conversa (E9)', () => {
       },
     ])
     expect(r.versoes).toEqual([
-      { telaId: 't-1', html: '<main>confirmar</main>', resumo: 'Botão maior' },
+      { telaId: 't-1', html: '<main>confirmar</main>', resumo: 'Botão maior', sobre: 4 },
     ])
     expect(r.descartes).toEqual(['tela repetida: Escolher horário'])
   })
