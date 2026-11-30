@@ -12,7 +12,8 @@ import { TAMANHO_DO_CURTO } from '@/modules/conhecimento/extracao'
 import { adicionarFonte, MIMES_DA_FONTE, removerFonte } from '@/modules/conhecimento/fontes'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { resumirErroParaLog } from '@/modules/github/model'
-import { podeVerIdeia } from './model'
+import { confereAssinatura, espiar } from './assinatura'
+import { DURACAO_DO_AUDIO_CURTO_S, podeVerIdeia } from './model'
 import { TRAVA_DA_IDEIA } from './service'
 
 export const LIMITE_DO_AUDIO_CURTO = TAMANHO_DO_CURTO
@@ -21,6 +22,9 @@ export const SEM_CONSENTIMENTO = 'Diga quem autorizou a gravação.'
 export const IMAGEM_RECUSADA =
   'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.'
 const MAX_DURACAO_S = 24 * 3600
+export const CONTEUDO_DIFERENTE = 'O conteúdo do arquivo não bate com o tipo dele.'
+/** O que o MediaRecorder dos navegadores grava (Chrome/Firefox: webm/ogg; Safari: mp4). */
+const MIMES_DA_GRAVACAO = ['audio/webm', 'audio/ogg', 'audio/mp4']
 
 export interface AnexoDaIdeia {
   mime: string
@@ -55,8 +59,15 @@ export async function anexarNaIdeia(
   const nome = e.nome.trim().slice(0, 200)
   if (nome === '') throw new ErroDeDominio('O arquivo precisa de um nome.')
   const gravacao = genero === 'audio' || genero === 'video'
+  // "gravado no Estúdio" só vale para o que o gravador produz: áudio do navegador de até 3 min
+  const doGravador =
+    e.gravadoNoEstudio &&
+    MIMES_DA_GRAVACAO.includes(mime) &&
+    e.duracaoSeg !== null &&
+    e.duracaoSeg >= 0 &&
+    e.duracaoSeg <= DURACAO_DO_AUDIO_CURTO_S
   const consentimento = gravacao
-    ? e.gravadoNoEstudio
+    ? doGravador
       ? CONSENTIMENTO_DO_ESTUDIO
       : e.consentimento?.trim().slice(0, 200) || null
     : null
@@ -74,6 +85,13 @@ export async function anexarNaIdeia(
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
   estadoQueAceita(ideia.estado)
 
+  // o tipo vem do navegador: os primeiros bytes têm de bater com ele
+  const espiado = await espiar(e.stream)
+  if (!confereAssinatura(mime, espiado.inicio)) {
+    await espiado.stream.cancel().catch(() => undefined)
+    throw new ErroDeDominio(CONTEUDO_DIFERENTE)
+  }
+
   // a fonte leva o cliente e o projeto da ideia (permissão e remoção seguem o escopo dela)
   const fonte = await adicionarFonte(
     s,
@@ -86,7 +104,7 @@ export async function anexarNaIdeia(
       duracaoSeg,
       classificacao: 'interna',
       consentimento,
-      arquivo: { nome, mime, stream: e.stream },
+      arquivo: { nome, mime, stream: espiado.stream },
     },
     agora,
   )

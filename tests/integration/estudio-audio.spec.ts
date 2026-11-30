@@ -106,11 +106,15 @@ afterAll(async () => {
 })
 
 const bytes = (texto: string) => new Blob([texto]).stream()
+/** Começo de um WebM (EBML) e de um MP3 (ID3): a assinatura confere com o tipo declarado. */
+const EBML = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
+const webm = (texto: string) => new Blob([EBML, texto]).stream()
+const mp3 = (texto: string) => new Blob(['ID3', texto]).stream()
 
 type Anexo = Parameters<typeof anexarNaIdeia>[2]
 const gravacao = (extra: Partial<Anexo> = {}): Anexo => ({
   mime: 'audio/webm;codecs=opus',
-  stream: bytes(`áudio falso ${randomUUID()}`),
+  stream: webm(`áudio falso ${randomUUID()}`),
   nome: 'Gravação de 30/11 12:00',
   duracaoSeg: 42,
   gravadoNoEstudio: true,
@@ -118,6 +122,10 @@ const gravacao = (extra: Partial<Anexo> = {}): Anexo => ({
   comoMensagem: true,
   ...extra,
 })
+
+/** Áudio longo vem como arquivo (a gravação do Estúdio para em 3 min): pede quem autorizou. */
+const longo = (extra: Partial<Anexo> = {}): Anexo =>
+  gravacao({ duracaoSeg: 600, gravadoNoEstudio: false, consentimento: 'Cliente (teste)', ...extra })
 
 const documento = (nome: string, mime: string, texto: string, comoMensagem = false): Anexo => ({
   mime,
@@ -233,7 +241,12 @@ describe('anexar na ideia', () => {
       anexarNaIdeia(
         admin,
         ideiaId,
-        gravacao({ gravadoNoEstudio: false, consentimento: '  ', mime: 'audio/mpeg' }),
+        gravacao({
+          gravadoNoEstudio: false,
+          consentimento: '  ',
+          mime: 'audio/mpeg',
+          stream: mp3('som'),
+        }),
         AGORA,
       ),
     ).rejects.toEqual(new ErroDeDominio('Diga quem autorizou a gravação.'))
@@ -245,11 +258,42 @@ describe('anexar na ideia', () => {
         gravadoNoEstudio: false,
         consentimento: 'Cliente na reunião',
         mime: 'audio/mpeg',
+        stream: mp3('som'),
       }),
       AGORA,
     )
     expect(await db.fonteDeConhecimento.findFirstOrThrow({ where: { ideiaId } })).toMatchObject({
       consentimento: 'Cliente na reunião',
+    })
+  })
+
+  test('conteúdo que não bate com o tipo declarado é recusado', async () => {
+    const ideiaId = await ideia()
+    await expect(
+      anexarNaIdeia(admin, ideiaId, gravacao({ stream: bytes('%PDF-1.7 disfarçado') }), AGORA),
+    ).rejects.toEqual(new ErroDeDominio('O conteúdo do arquivo não bate com o tipo dele.'))
+    expect(await db.fonteDeConhecimento.count()).toBe(0)
+  })
+
+  test('"gravado no Estúdio" só vale para gravação webm/ogg/mp4 de até 180 s', async () => {
+    const ideiaId = await ideia()
+    for (const extra of [
+      { duracaoSeg: 600 },
+      { duracaoSeg: null },
+      { mime: 'audio/mpeg', stream: mp3('som') },
+    ]) {
+      await expect(anexarNaIdeia(admin, ideiaId, gravacao(extra), AGORA)).rejects.toEqual(
+        new ErroDeDominio('Diga quem autorizou a gravação.'),
+      )
+    }
+    await anexarNaIdeia(
+      admin,
+      ideiaId,
+      gravacao({ mime: 'audio/ogg', stream: new Blob(['OggS', 'som']).stream() }),
+      AGORA,
+    )
+    expect(await db.fonteDeConhecimento.findFirstOrThrow({ where: { ideiaId } })).toMatchObject({
+      consentimento: CONSENTIMENTO_DO_ESTUDIO,
     })
   })
 
@@ -374,8 +418,8 @@ describe('isolamento da fonte de ideia (Review Focus 1)', () => {
     const a = await ideia()
     const b = await ideia()
     const mesmo = 'mesmo áudio'
-    await anexarNaIdeia(admin, a, gravacao({ stream: bytes(mesmo) }), AGORA)
-    await anexarNaIdeia(admin, b, gravacao({ stream: bytes(mesmo) }), AGORA)
+    await anexarNaIdeia(admin, a, gravacao({ stream: webm(mesmo) }), AGORA)
+    await anexarNaIdeia(admin, b, gravacao({ stream: webm(mesmo) }), AGORA)
     const fontes = await db.fonteDeConhecimento.findMany({ select: { ideiaId: true } })
     expect(fontes.map((f) => f.ideiaId).sort()).toEqual([a, b].sort())
   })
@@ -462,7 +506,7 @@ describe('transcrever_curto (decisão 5)', () => {
 
   test('transcrever_curto entrega áudio de ideia com 120 s e não entrega com 600 s nem o de uma reunião de projeto', async () => {
     await reuniaoDeProjeto()
-    await anexarNaIdeia(admin, await ideia(), gravacao({ duracaoSeg: 600 }), AGORA)
+    await anexarNaIdeia(admin, await ideia(), longo(), AGORA)
     await anexarNaIdeia(
       admin,
       await ideia(),
@@ -486,7 +530,9 @@ describe('transcrever_curto (decisão 5)', () => {
     await anexarNaIdeia(
       admin,
       await ideia(),
-      gravacao({ stream: new Blob([new Uint8Array(LIMITE_DO_AUDIO_CURTO + 1)]).stream() }),
+      gravacao({
+        stream: new Blob([EBML, new Uint8Array(LIMITE_DO_AUDIO_CURTO + 1)]).stream(),
+      }),
       AGORA,
     )
     expect(await pegarTarefaDeConhecimento(['transcrever_curto'], AGORA)).toBeNull()
@@ -494,7 +540,7 @@ describe('transcrever_curto (decisão 5)', () => {
 
   test('transcrever (janela) continua entregando todos', async () => {
     await reuniaoDeProjeto()
-    await anexarNaIdeia(admin, await ideia(), gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(admin, await ideia(), longo(), min(1))
     await anexarNaIdeia(admin, await ideia(), gravacao({ duracaoSeg: 60 }), min(2))
     for (let i = 0; i < 3; i++) {
       expect(await pegarTarefaDeConhecimento(['transcrever'], min(3))).not.toBeNull()
@@ -606,7 +652,7 @@ describe('áudio na conversa', () => {
   test('áudio longo ou sem duração aparece como "transcreve à noite"', async () => {
     const ideiaId = await ideia()
     await emConversa(ideiaId)
-    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(admin, ideiaId, longo(), min(1))
     await anexarNaIdeia(
       admin,
       ideiaId,
@@ -625,7 +671,7 @@ describe('áudio na conversa', () => {
     await emConversa(ideiaId)
     const t1 = await pedir()
     await responder(t1!, { mensagem: 'Conte mais.' })
-    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(admin, ideiaId, longo(), min(1))
     const p = conversa(await pedir(min(2)))
     expect(p.motivo).toBe('mensagem')
     expect(p.mensagens.at(-1)).toMatchObject({
@@ -639,7 +685,7 @@ describe('áudio na conversa', () => {
     await emConversa(ideiaId)
     const t1 = await pedir()
     await responder(t1!, { mensagem: 'Conte mais.' })
-    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(admin, ideiaId, longo(), min(1))
     await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 30 }), min(1))
     expect(await pedir(min(2))).toBeNull()
   })
@@ -649,7 +695,7 @@ describe('áudio na conversa', () => {
     await emConversa(ideiaId)
     const t1 = await pedir()
     await responder(t1!, { mensagem: 'Conte mais.' })
-    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(admin, ideiaId, longo(), min(1))
     const t2 = await pedir(min(2))
     await responder(t2!, { mensagem: 'Vou esperar o áudio.' }, min(3))
     expect(await pedir(min(4))).toBeNull()

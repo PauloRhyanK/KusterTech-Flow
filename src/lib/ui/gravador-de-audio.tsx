@@ -51,6 +51,7 @@ export function GravadorDeAudio({
   const gravador = useRef<MediaRecorder | null>(null)
   const inicio = useRef(0)
   const relogio = useRef<ReturnType<typeof setInterval> | null>(null)
+  const montado = useRef(true)
   const terminar = useRef(aoTerminar)
   const avisar = useRef(aoMensagem)
   useEffect(() => {
@@ -62,14 +63,15 @@ export function GravadorDeAudio({
   const mostrarAviso = (texto: string) =>
     avisar.current ? avisar.current({ tipo: 'aviso', texto }) : setAviso(texto)
 
-  // saiu da tela gravando: solta o microfone
-  useEffect(
-    () => () => {
+  // saiu da tela gravando: solta o microfone e descarta o áudio (ninguém mais vai recebê-lo)
+  useEffect(() => {
+    montado.current = true
+    return () => {
+      montado.current = false
       if (relogio.current) clearInterval(relogio.current)
       if (gravador.current?.state === 'recording') gravador.current.stop()
-    },
-    [],
-  )
+    }
+  }, [])
 
   if (!suportado) return null
 
@@ -92,14 +94,27 @@ export function GravadorDeAudio({
       )
       return
     }
+    // saiu da tela enquanto o navegador pedia o microfone
+    if (!montado.current) {
+      stream.getTracks().forEach((t) => t.stop())
+      return
+    }
     const partes: Blob[] = []
-    const g = new MediaRecorder(stream)
+    let g: MediaRecorder
+    try {
+      g = new MediaRecorder(stream)
+    } catch {
+      stream.getTracks().forEach((t) => t.stop())
+      mostrarErro(NAO_GRAVOU)
+      return
+    }
     gravador.current = g
     g.ondataavailable = (e) => {
       if (e.data.size > 0) partes.push(e.data)
     }
     g.onstop = () => {
       stream.getTracks().forEach((t) => t.stop())
+      if (!montado.current) return
       setGravando(false)
       const duracaoSeg = Math.min(maximoSeg, Math.round((Date.now() - inicio.current) / 1000))
       const mime = g.mimeType || partes[0]?.type || 'audio/webm'

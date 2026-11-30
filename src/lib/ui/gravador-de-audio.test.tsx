@@ -107,4 +107,32 @@ describe('GravadorDeAudio', () => {
     })
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  test('desmontar gravando solta o microfone e não entrega o áudio', async () => {
+    const aoTerminar = vi.fn()
+    const { unmount } = render(<GravadorDeAudio aoTerminar={aoTerminar} />)
+    await comecar()
+    act(() => vi.advanceTimersByTime(5_000))
+    unmount()
+    expect(parar).toHaveBeenCalled()
+    expect(aoTerminar).not.toHaveBeenCalled()
+  })
+
+  test('MediaRecorder que falha ao criar solta o microfone e avisa', async () => {
+    vi.stubGlobal(
+      'MediaRecorder',
+      class {
+        constructor() {
+          throw new Error('sem codec')
+        }
+      },
+    )
+    render(<GravadorDeAudio aoTerminar={vi.fn()} />)
+    await comecar()
+    expect(parar).toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Não foi possível gravar agora. Tente de novo.',
+    )
+    expect(screen.getByRole('button', { name: 'Gravar áudio' })).toBeInTheDocument()
+  })
 })
