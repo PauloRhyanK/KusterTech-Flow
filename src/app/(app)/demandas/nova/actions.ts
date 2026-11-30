@@ -91,6 +91,7 @@ export async function criarDemandaAction(
         anexos,
         temTela: parse.data.temTela === 'sim',
         planejamentoPesado: parse.data.planejamentoPesado === 'sim',
+        modeloEscolhido: parse.data.modeloEscolhido,
       }))
     } catch (erro) {
       if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }

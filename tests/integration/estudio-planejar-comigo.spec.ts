@@ -1,9 +1,29 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { obterConsolidacao } from '@/modules/estudio/queries'
-import { criarIdeia, criarIdeiaDaDemanda, IMAGEM_NO_FORMULARIO } from '@/modules/estudio/service'
+import {
+  CONSENTIMENTO_DO_FORMULARIO,
+  criarIdeia,
+  criarIdeiaDaDemanda,
+  IMAGEM_NO_FORMULARIO,
+} from '@/modules/estudio/service'
 import { limparBanco } from './banco-de-teste'
+
+vi.mock('@/lib/modulos', async (original) => {
+  const real = await original<typeof import('@/lib/modulos')>()
+  return {
+    ...real,
+    moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
+      id === 'estudio' || id === 'conhecimento' ? true : real.moduloAtivo(id),
+  }
+})
+
+const anterior = process.env.FLOW_ARQUIVOS_DIR
+let dir: string
 
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
 
@@ -12,6 +32,8 @@ let clinica: string
 let portal: string
 
 beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'flow-planejar-comigo-'))
+  process.env.FLOW_ARQUIVOS_DIR = dir
   await limparBanco()
   const usuario = await db.usuario.create({
     data: { email: 'admin-planejar@local.test', nome: 'Paulo', senhaHash: 'x' },
@@ -34,7 +56,13 @@ beforeEach(async () => {
   ).id
 })
 
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
 afterAll(async () => {
+  if (anterior === undefined) delete process.env.FLOW_ARQUIVOS_DIR
+  else process.env.FLOW_ARQUIVOS_DIR = anterior
   await db.$disconnect()
 })
 
@@ -81,6 +109,44 @@ describe('Planejar comigo abre o Estúdio', () => {
       planejamentoPesado: true,
     })
     expect((await obterConsolidacao(admin, ideiaId))?.temTela).toBe(false)
+  })
+
+  test('áudio do formulário vira material da ideia', async () => {
+    // começo de um WebM (EBML): a assinatura confere com o tipo declarado
+    const audio = new File(
+      [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), 'áudio falso'],
+      'recado.webm',
+      {
+        type: 'audio/webm',
+      },
+    )
+    const { ideiaId } = await criarIdeiaDaDemanda(admin, entrada([audio]), AGORA)
+    expect(await db.materialDaIdeia.findMany({ where: { ideiaId } })).toMatchObject([
+      { tipo: 'audio', titulo: 'recado.webm' },
+    ])
+    expect(await db.fonteDeConhecimento.findFirstOrThrow({ where: { ideiaId } })).toMatchObject({
+      tipo: 'audio',
+      consentimento: CONSENTIMENTO_DO_FORMULARIO,
+    })
+    // só a mensagem do título e dos detalhes: o anexo é material, não fala do dono
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId } })).toBe(1)
+  })
+
+  test('anexo que falha desfaz a ideia', async () => {
+    const disfarcado = new File(['%PDF-1.7'], 'recado.webm', { type: 'audio/webm' })
+    await expect(criarIdeiaDaDemanda(admin, entrada([disfarcado]), AGORA)).rejects.toThrow()
+    expect(await db.ideia.count()).toBe(0)
+  })
+
+  test('"Quem faz o trabalho" do formulário fica na ideia', async () => {
+    const { ideiaId } = await criarIdeiaDaDemanda(
+      admin,
+      { ...entrada(), modeloEscolhido: 'claude:opus' },
+      AGORA,
+    )
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).modeloEscolhido).toBe(
+      'claude:opus',
+    )
   })
 
   test('imagem é recusada com a mensagem', async () => {

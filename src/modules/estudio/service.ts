@@ -6,7 +6,9 @@ import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { removerFonte } from '@/modules/conhecimento/fontes'
 import { criarDemanda } from '@/modules/demandas/service'
+import { anexarNaIdeia } from './audio'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -549,8 +551,8 @@ async function fotoDaConsolidacao(
  * dono escolheu para depois do plano (nunca `planejar_comigo`: a conversa já aconteceu) e a descrição das
  * decisões. Dentro da mesma transação a ideia é travada, conferida de novo e marcada `consolidada`; a
  * segunda chamada (clique duplo) falha com "Esta ideia já virou demanda." e desfaz a demanda dela.
- * O modelo da demanda fica com a Fábrica (`modeloEscolhido` vazio): o parceiro da conversa não escolhe
- * quem executa.
+ * O modelo da demanda é o que o dono escolheu no formulário (`Ideia.modeloEscolhido`) ou, vazio, a escolha da
+ * Fábrica: o parceiro da conversa nunca decide quem executa.
  */
 export async function consolidarIdeia(
   s: Sujeito,
@@ -569,6 +571,7 @@ export async function consolidarIdeia(
       projetoId: true,
       nivelDeExecucao: true,
       planejamentoPesado: true,
+      modeloEscolhido: true,
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
@@ -599,6 +602,8 @@ export async function consolidarIdeia(
       descricao: antes.descricao,
       nivel: nivelDaTela(ideia.nivelDeExecucao),
       planejamentoPesado: ideia.planejamentoPesado,
+      // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
+      modeloEscolhido: ideia.modeloEscolhido,
       temTela: e.temTela,
       anexos: [],
       ideiaId,
@@ -668,8 +673,7 @@ async function semProjeto(ideiaId: string, agora: Date) {
 
 // ---------------------------------------------------------------- Planejar comigo
 
-export const ANEXO_NO_FORMULARIO =
-  'Os anexos ainda não vão pelo formulário: comece a conversa e anexe no Estúdio.'
+export const CONSENTIMENTO_DO_FORMULARIO = 'Enviado pelo dono no formulário'
 export const IMAGEM_NO_FORMULARIO =
   'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.'
 
@@ -689,6 +693,8 @@ export async function criarIdeiaDaDemanda(
     temTela: boolean
     /** "Planejamento pesado" do formulário: vai para a demanda consolidada. */
     planejamentoPesado: boolean
+    /** "Quem faz o trabalho" (P3e): vai para a demanda consolidada; vazio, a Fábrica escolhe. */
+    modeloEscolhido?: string | null
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -702,10 +708,6 @@ export async function criarIdeiaDaDemanda(
   }
   if (e.anexos.some((a) => a.type.toLowerCase().startsWith('image/'))) {
     throw new ErroDeDominio(IMAGEM_NO_FORMULARIO)
-  }
-  if (e.anexos.length > 0) {
-    // os anexos da ideia (E4c) ainda não chegaram: o dono anexa na conversa
-    throw new ErroDeDominio(ANEXO_NO_FORMULARIO)
   }
   const projeto = await db.projeto.findFirst({
     where: { id: e.projetoId, arquivadoEm: null },
@@ -723,6 +725,7 @@ export async function criarIdeiaDaDemanda(
         origem: 'evolucao',
         temTela: e.temTela,
         planejamentoPesado: e.planejamentoPesado,
+        modeloEscolhido: e.modeloEscolhido || null,
         clienteId: clientes.length === 1 ? clientes[0]! : null,
         projetoId: e.projetoId,
         escopo: { ...escopo },
@@ -738,5 +741,36 @@ export async function criarIdeiaDaDemanda(
     })
     return criada
   })
+  // áudio do formulário vira material da ideia (não fala do dono); se um falhar, a ideia inteira sai
+  try {
+    for (const anexo of e.anexos) {
+      await anexarNaIdeia(
+        s,
+        ideia.id,
+        {
+          mime: anexo.type,
+          stream: anexo.stream(),
+          nome: anexo.name || 'anexo',
+          duracaoSeg: null,
+          gravadoNoEstudio: false,
+          consentimento: CONSENTIMENTO_DO_FORMULARIO,
+          comoMensagem: false,
+        },
+        agora,
+      )
+    }
+  } catch (erro) {
+    await removerIdeiaQueNaoNasceu(s, ideia.id)
+    throw erro
+  }
   return { ideiaId: ideia.id }
+}
+
+/** Desfaz a ideia recém-criada (e as fontes de áudio que já entraram) quando um anexo falha. */
+async function removerIdeiaQueNaoNasceu(s: Sujeito, ideiaId: string): Promise<void> {
+  const fontes = await db.fonteDeConhecimento.findMany({ where: { ideiaId }, select: { id: true } })
+  for (const f of fontes) {
+    await removerFonte(s, f.id, 'anexo do formulário falhou').catch(() => undefined)
+  }
+  await db.ideia.delete({ where: { id: ideiaId } })
 }

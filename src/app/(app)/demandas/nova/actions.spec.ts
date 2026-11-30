@@ -115,6 +115,7 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
           descricao: 'Pelo celular.',
           temTela: 'nao',
           planejamentoPesado: 'sim',
+          modeloEscolhido: 'codex:gpt-6.2-astra',
         }),
       ),
     ).rejects.toThrow('NEXT_REDIRECT:/estudio/nova?ideia=i1')
@@ -125,6 +126,7 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
       anexos: [],
       temTela: false,
       planejamentoPesado: true,
+      modeloEscolhido: 'codex:gpt-6.2-astra',
     })
     expect(criarDemandaMock).not.toHaveBeenCalled()
   })

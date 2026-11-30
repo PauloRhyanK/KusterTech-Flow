@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import {
@@ -8,6 +8,15 @@ import {
   criarIdeia,
 } from '@/modules/estudio/service'
 import { limparBanco } from './banco-de-teste'
+
+vi.mock('@/lib/modulos', async (original) => {
+  const real = await original<typeof import('@/lib/modulos')>()
+  return {
+    ...real,
+    moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
+      id === 'fabrica-operacao' ? true : real.moduloAtivo(id),
+  }
+})
 
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
 const min = (n: number) => new Date(AGORA.getTime() + n * 60_000)
@@ -158,6 +167,15 @@ describe('consolidar a ideia', () => {
     expect(
       (await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).planejamentoPesado,
     ).toBe(true)
+  })
+
+  test('o modelo escolhido no formulário vai para a demanda (nenhuma troca calada)', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await db.ideia.update({ where: { id: ideiaId }, data: { modeloEscolhido: 'claude:opus' } })
+    const { demandaId } = await consolidar(ideiaId)
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).modeloEscolhido).toBe(
+      'claude:opus',
+    )
   })
 
   test('a ideia vira consolidada', async () => {
