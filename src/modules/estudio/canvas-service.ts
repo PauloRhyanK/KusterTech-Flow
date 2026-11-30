@@ -1,0 +1,123 @@
+/**
+ * Escritas do Canvas (P1). Toda escrita exige `configuracoes.gerenciar` e revalida o estado na transação (A16).
+ * O Doop é opcional: sem `DOOP_URL_PUBLICA` o canvas nasce `flow` (só o visualizador próprio); a sincronia do
+ * worker o passa a `doop` quando o Doop estiver configurado.
+ */
+import type { Prisma } from '@prisma/client'
+import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { ErroDeDominio } from '@/lib/erros'
+import { LIMITE_DO_HTML_DA_TELA, TAMANHOS_DE_TELA, type AutorDaVersao } from './canvas'
+import { urlPublicaDoDoop } from './doop'
+
+type Tx = Prisma.TransactionClient
+
+const MAX_NOME_DA_TELA = 120
+const MAX_TRILHA = 60
+
+export async function abrirCanvas(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<{ canvasId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const editor = urlPublicaDoDoop() ? 'doop' : 'flow'
+  const abrir = () =>
+    db.$transaction(async (tx) => {
+      const ideia = await tx.ideia.findUnique({
+        where: { id: ideiaId },
+        select: {
+          titulo: true,
+          estado: true,
+          cliente: { select: { nome: true } },
+          projeto: { select: { nome: true } },
+          canvas: { select: { id: true } },
+        },
+      })
+      if (!ideia) throw new ErroDeDominio('Ideia não encontrada.')
+      if (ideia.canvas) return { canvasId: ideia.canvas.id }
+      if (ideia.estado === 'rascunho' || ideia.estado === 'arquivada') {
+        throw new ErroDeDominio('Comece a conversa antes de abrir o Canvas.')
+      }
+      const nome = ideia.cliente?.nome ?? ideia.projeto?.nome ?? null
+      const canvas = await tx.canvas.create({
+        data: {
+          ideiaId,
+          titulo: ideia.titulo,
+          editor,
+          identidade: nome ? { nome } : undefined,
+          criadoEm: agora,
+        },
+        select: { id: true },
+      })
+      return { canvasId: canvas.id }
+    })
+  try {
+    return await abrir()
+  } catch (e) {
+    // dois cliques ao mesmo tempo: o único de ideiaId segura e o segundo devolve o mesmo canvas
+    if ((e as { code?: string }).code === 'P2002') return abrir()
+    throw e
+  }
+}
+
+/** Interno (E9 e testes): tela nova no fim do canvas, com a v1 proposta. */
+export async function criarTelaNoCanvas(
+  tx: Tx,
+  canvasId: string,
+  e: {
+    nome: string
+    trilha: string
+    formato: 'computador' | 'celular'
+    html: string
+    autor: AutorDaVersao
+    resumo: string
+  },
+): Promise<{ telaId: string; versaoId: string }> {
+  if (e.html.length > LIMITE_DO_HTML_DA_TELA) {
+    throw new ErroDeDominio('A tela passou do tamanho aceito.')
+  }
+  const { nome, trilha } = conferirNome(e)
+  const ultima = await tx.telaDoCanvas.aggregate({ where: { canvasId }, _max: { ordem: true } })
+  const tamanho = TAMANHOS_DE_TELA[e.formato]
+  const tela = await tx.telaDoCanvas.create({
+    data: {
+      canvasId,
+      nome,
+      trilha,
+      ordem: (ultima._max.ordem ?? 0) + 1,
+      largura: tamanho.largura,
+      altura: tamanho.altura,
+    },
+    select: { id: true },
+  })
+  const versao = await tx.versaoDaTela.create({
+    data: { telaId: tela.id, numero: 1, html: e.html, autor: e.autor, resumo: e.resumo },
+    select: { id: true },
+  })
+  return { telaId: tela.id, versaoId: versao.id }
+}
+
+export async function renomearTela(
+  s: Sujeito,
+  telaId: string,
+  e: { nome: string; trilha: string },
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const { nome, trilha } = conferirNome(e)
+  await db.$transaction(async (tx) => {
+    const tela = await tx.telaDoCanvas.findUnique({ where: { id: telaId }, select: { id: true } })
+    if (!tela) throw new ErroDeDominio('Tela não encontrada.')
+    await tx.telaDoCanvas.update({ where: { id: telaId }, data: { nome, trilha } })
+  })
+}
+
+function conferirNome(e: { nome: string; trilha: string }): { nome: string; trilha: string } {
+  const nome = e.nome.trim()
+  const trilha = e.trilha.trim()
+  if (nome === '') throw new ErroDeDominio('Dê um nome à tela.')
+  if (nome.length > MAX_NOME_DA_TELA || trilha.length > MAX_TRILHA) {
+    throw new ErroDeDominio('O nome da tela ou da jornada ficou longo demais.')
+  }
+  return { nome, trilha }
+}
