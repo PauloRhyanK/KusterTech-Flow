@@ -201,6 +201,8 @@ export interface AberturaDeDemanda {
   fonteId?: string
   chaveDaFonte?: string
   usuarioId?: string
+  /** Ideia do Estúdio que virou esta demanda. */
+  ideiaId?: string
 }
 
 /**
@@ -252,6 +254,7 @@ export async function abrirDemanda(
       fonteId: e.fonteId ?? null,
       chaveDaFonte: e.fonteId ? (e.chaveDaFonte ?? null) : null,
       criadaPorId: e.usuarioId ?? null,
+      ideiaId: e.ideiaId ?? null,
       modeloId: modelo.modeloId,
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],
@@ -332,7 +335,11 @@ export async function criarDemanda(
     anexos: File[]
     /** Vinda do "Resolver": a demanda com aviso que esta resolve. */
     resolve?: string | null
+    /** Vinda do Estúdio: a ideia consolidada nesta demanda. */
+    ideiaId?: string
   },
+  /** Roda na mesma transação, depois de abrir a demanda; qualquer falha desfaz a demanda. */
+  naTransacao?: (tx: Prisma.TransactionClient, demandaId: string) => Promise<void>,
 ): Promise<{ id: string }> {
   exigirPermissao(sujeito, 'projetos.gerenciar')
 
@@ -391,10 +398,12 @@ export async function criarDemanda(
         temTela: e.temTela,
         origem: 'flow',
         usuarioId: sujeito.usuarioId,
+        ...(e.ideiaId ? { ideiaId: e.ideiaId } : {}),
       },
       agora,
     )
     if (e.resolve) await anotarResolucao(tx, e.resolve, criada.id, sujeito.usuarioId, agora)
+    if (naTransacao) await naTransacao(tx, criada.id)
     return criada
   })
 

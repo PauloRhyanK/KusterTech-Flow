@@ -1,0 +1,249 @@
+import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { configurarIdeia, consolidarIdeia, criarIdeia } from '@/modules/estudio/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-11-30T15:00:00.000Z')
+const min = (n: number) => new Date(AGORA.getTime() + n * 60_000)
+
+let admin: Sujeito
+let clinica: string
+let portal: string
+let repo: string
+
+async function repositorio(projetoId: string, n: number): Promise<string> {
+  return (
+    await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(7700 + n),
+        instalacaoId: BigInt(1),
+        nomeCompleto: `exemplo/portal-${n}`,
+        urlHtml: `https://github.com/exemplo/portal-${n}`,
+        privado: false,
+        projetoId,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+  ).id
+}
+
+beforeEach(async () => {
+  await limparBanco()
+  const usuario = await db.usuario.create({
+    data: { email: 'admin-consolidar@local.test', nome: 'Paulo', senhaHash: 'x' },
+  })
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  clinica = (
+    await db.cliente.create({
+      data: { nome: 'Clínica Exemplo', nomeNormalizado: 'clinica exemplo' },
+    })
+  ).id
+  portal = (
+    await db.projeto.create({
+      data: {
+        nome: 'Portal Exemplo',
+        nomeNormalizado: 'portal exemplo',
+        motorPadrao: 'v2',
+        clientes: { create: { clienteId: clinica } },
+      },
+    })
+  ).id
+  repo = await repositorio(portal, 1)
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+/** Ideia em conversa, com decisões, pendência e material no painel. */
+async function ideiaEmConversa(
+  o: { projetoId?: string | null; nivel?: 'aprovar_desenho' | 'vai_sozinho' } = {},
+): Promise<string> {
+  const { ideiaId } = await criarIdeia(
+    admin,
+    {
+      origem: 'ideia',
+      texto: 'Agenda online da Clínica Exemplo',
+      clienteId: clinica,
+      projetoId: o.projetoId === undefined ? portal : o.projetoId,
+    },
+    min(-60),
+  )
+  await configurarIdeia(
+    admin,
+    ideiaId,
+    {
+      parceiro: 'claude:opus',
+      autonomiaDoPlanejamento: 'assistido',
+      aprovacaoVisual: 'cada_tela',
+      nivelDeExecucao: o.nivel ?? 'aprovar_desenho',
+      escopo: { clientes: [clinica], projetos: [], padroes: false },
+      ferramentas: {},
+    },
+    min(-60),
+  )
+  const registro = (texto: string, tipo: string, estado: string, bloqueia = false) =>
+    db.registroDaIdeia.create({
+      data: { ideiaId, tipo, texto, estado, bloqueia, origem: { ref: 'teste' } },
+    })
+  await registro('Paciente marca pelo celular.', 'decisao', 'aprovada')
+  await registro('Retorno só até 30 dias.', 'decisao', 'aprovada')
+  await registro('Cobrar taxa de marcação.', 'decisao', 'recusada')
+  await registro('Lembrete por SMS.', 'decisao', 'proposta')
+  await registro('Quem pode cancelar?', 'pendencia', 'aberta')
+  await db.materialDaIdeia.create({
+    data: { ideiaId, tipo: 'referencia', titulo: 'Caderno da recepção', origem: { ref: 'x' } },
+  })
+  return ideiaId
+}
+
+const consolidar = (ideiaId: string, extra: Partial<Parameters<typeof consolidarIdeia>[2]> = {}) =>
+  consolidarIdeia(
+    admin,
+    ideiaId,
+    { projetoId: null, repositorioId: null, temTela: true, ...extra },
+    AGORA,
+  )
+
+describe('consolidar a ideia', () => {
+  test('consolidar cria a demanda v2 com ideiaId, nível da ideia e a descrição das decisões', async () => {
+    const ideiaId = await ideiaEmConversa({ nivel: 'vai_sozinho' })
+    const { demandaId } = await consolidar(ideiaId)
+    const d = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
+    expect(d).toMatchObject({
+      ideiaId,
+      motor: 'v2',
+      nivel: 'VAI_SOZINHO',
+      projetoId: portal,
+      repositorioId: repo,
+      temTela: true,
+      titulo: 'Agenda online da Clínica Exemplo',
+      criadaPorId: admin.usuarioId,
+      // a conversa não escolhe o executor da demanda: o modelo continua com a Fábrica
+      modeloEscolhido: null,
+    })
+    expect(d.descricao).toContain('- Paciente marca pelo celular.')
+    expect(d.descricao).toContain('- Retorno só até 30 dias.')
+    expect(d.descricao).toContain('Ficou em aberto:\n- Quem pode cancelar?')
+    expect(d.descricao).toContain('Materiais:\n- Caderno da recepção')
+    expect(d.descricao).not.toContain('Cobrar taxa')
+    expect(d.descricao).not.toContain('Lembrete por SMS')
+  })
+
+  test('nunca nasce planejar_comigo e aceita outro título', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const { demandaId } = await consolidar(ideiaId, { titulo: 'Agenda online', temTela: false })
+    expect(await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).toMatchObject({
+      nivel: 'APROVAR_DESENHO',
+      titulo: 'Agenda online',
+      temTela: false,
+    })
+  })
+
+  test('a ideia vira consolidada', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await consolidar(ideiaId)
+    expect(await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).toMatchObject({
+      estado: 'consolidada',
+    })
+  })
+
+  test('segunda chamada → "Esta ideia já virou demanda." e uma demanda só', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const [a, b] = await Promise.allSettled([consolidar(ideiaId), consolidar(ideiaId)])
+    const falhas = [a, b].filter((r) => r.status === 'rejected')
+    expect(falhas).toHaveLength(1)
+    expect((falhas[0] as PromiseRejectedResult).reason.message).toBe('Esta ideia já virou demanda.')
+    await expect(consolidar(ideiaId)).rejects.toThrow('Esta ideia já virou demanda.')
+    expect(await db.demanda.count({ where: { ideiaId } })).toBe(1)
+  })
+
+  test('pendência que bloqueia impede, sem criar demanda', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await db.registroDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: 'pendencia',
+        texto: 'Precisa de pagamento?',
+        estado: 'aberta',
+        bloqueia: true,
+        origem: { ref: 'teste' },
+      },
+    })
+    await expect(consolidar(ideiaId)).rejects.toThrow(
+      'Responda o que está esperando você antes de consolidar.',
+    )
+    expect(await db.demanda.count()).toBe(0)
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).toBe('explorando')
+  })
+
+  test('projeto legado → motivo de podeConsolidar', async () => {
+    await db.projeto.update({ where: { id: portal }, data: { motorPadrao: 'legado' } })
+    const ideiaId = await ideiaEmConversa()
+    await expect(consolidar(ideiaId)).rejects.toThrow(
+      'Este projeto ainda usa o motor antigo; mude o motor do projeto para consolidar.',
+    )
+    expect(await db.demanda.count()).toBe(0)
+  })
+
+  test('ideia sem projeto e sem projetoId → "Escolha o projeto onde a demanda vai nascer."', async () => {
+    const ideiaId = await ideiaEmConversa({ projetoId: null })
+    await expect(consolidar(ideiaId)).rejects.toThrow(
+      'Escolha o projeto onde a demanda vai nascer.',
+    )
+    expect(await db.demanda.count()).toBe(0)
+  })
+
+  test('ideia sem projeto: o projeto escolhido fica na ideia e na demanda', async () => {
+    const ideiaId = await ideiaEmConversa({ projetoId: null })
+    const { demandaId } = await consolidar(ideiaId, { projetoId: portal })
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).projetoId).toBe(
+      portal,
+    )
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).projetoId).toBe(portal)
+  })
+
+  test('projeto de outro cliente é recusado', async () => {
+    const loja = await db.cliente.create({
+      data: { nome: 'Loja Exemplo', nomeNormalizado: 'loja exemplo' },
+    })
+    const vitrine = await db.projeto.create({
+      data: {
+        nome: 'Vitrine Exemplo',
+        nomeNormalizado: 'vitrine exemplo',
+        motorPadrao: 'v2',
+        clientes: { create: { clienteId: loja.id } },
+      },
+    })
+    await repositorio(vitrine.id, 2)
+    const ideiaId = await ideiaEmConversa({ projetoId: null })
+    await expect(consolidar(ideiaId, { projetoId: vitrine.id })).rejects.toThrow(
+      'O projeto não é desse cliente.',
+    )
+    expect(await db.demanda.count()).toBe(0)
+  })
+
+  test('projeto com dois repositórios pede o repositório', async () => {
+    const outro = await repositorio(portal, 3)
+    const ideiaId = await ideiaEmConversa()
+    await expect(consolidar(ideiaId)).rejects.toThrow('Escolha o repositório da demanda.')
+    const { demandaId } = await consolidar(ideiaId, { repositorioId: outro })
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).repositorioId).toBe(
+      outro,
+    )
+  })
+
+  test('quem não gerencia não consolida', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const leitor: Sujeito = {
+      usuarioId: admin.usuarioId,
+      papeis: [{ papel: 'LEITOR', clienteId: null }],
+    }
+    await expect(
+      consolidarIdeia(leitor, ideiaId, { projetoId: null, repositorioId: null, temTela: true }),
+    ).rejects.toThrow()
+    expect(await db.demanda.count()).toBe(0)
+  })
+})

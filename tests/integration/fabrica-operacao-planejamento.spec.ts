@@ -505,3 +505,55 @@ describe('planejamento (M4b)', () => {
     expect(await pegarTurno(w1, AGORA)).toBeNull()
   })
 })
+
+describe('pacote do planejador com o Estúdio (E6)', () => {
+  test('o pacote do primeiro turno do planejador traz estudio com as decisões aprovadas e não traz as recusadas', async () => {
+    const ideia = await db.ideia.create({
+      data: {
+        titulo: 'Relatório de custos',
+        origem: 'ideia',
+        estado: 'consolidada',
+        escopo: { conversa: true, clientes: [], projetos: [], padroes: false },
+        ferramentas: {},
+      },
+    })
+    const registro = (texto: string, tipo: string, estado: string, bloqueia = false) =>
+      db.registroDaIdeia.create({
+        data: { ideiaId: ideia.id, tipo, texto, estado, bloqueia, origem: { ref: 'teste' } },
+      })
+    await registro('Mostrar o custo real e o estimado.', 'decisao', 'aprovada')
+    await registro('Exportar em PDF.', 'decisao', 'recusada')
+    await registro('Agrupar por mês.', 'decisao', 'proposta')
+    await registro('Por semana.', 'decisao', 'substituida')
+    await registro('Quem vê o relatório?', 'pendencia', 'aberta')
+    await registro('Moeda?', 'pendencia', 'resolvida')
+    await db.materialDaIdeia.create({
+      data: {
+        ideiaId: ideia.id,
+        tipo: 'referencia',
+        titulo: 'Planilha de custos',
+        origem: { ref: 'x', resumo: 'A planilha de hoje.' },
+      },
+    })
+    await db.demanda.update({
+      where: { id: demandaId },
+      data: { ideiaId: ideia.id, nivel: 'APROVAR_DESENHO' },
+    })
+    const t = await pegarTurno(w1, AGORA)
+    expect(t?.planejamento?.estudio).toEqual({
+      decisoes: ['Mostrar o custo real e o estimado.'],
+      pendencias: ['Quem vê o relatório?'],
+      materiais: [
+        { titulo: 'Planilha de custos', tipo: 'referencia', resumo: 'A planilha de hoje.' },
+      ],
+    })
+    // a demanda consolidada não pergunta de novo: o nível nunca é planejar_comigo
+    expect(t?.planejamento?.podePerguntar).toBe(false)
+  })
+
+  test('demanda sem ideia continua com estudio: null', async () => {
+    const t = await pegarTurno(w1, AGORA)
+    expect(t?.planejamento?.estudio).toBeNull()
+    expect(t?.planejamento?.podePerguntar).toBe(true)
+  })
+})

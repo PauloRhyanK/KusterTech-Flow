@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { criarDemanda } from '@/modules/demandas/service'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -16,16 +17,20 @@ import {
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
+  descricaoDaIdeia,
   ehOrigem,
   escopoPadrao,
   lerEscopo,
   lerParceiro,
   NIVEIS_DE_EXECUCAO,
+  nivelDaTela,
   nivelDoBanco,
+  podeConsolidar,
   podeLerOEscopoMarcado,
   podeVerIdeia,
   type AprovacaoVisual,
   type Autonomia,
+  type EstadoDaIdeia,
   type EscopoDaIdeia,
   type ModoDaFerramenta,
   type NivelDeExecucao,
@@ -443,4 +448,161 @@ export async function liberarWeb(
       data: { webLiberadaEm: agora },
     })
   })
+}
+
+// ---------------------------------------------------------------- consolidar
+
+export interface Consolidacao {
+  /** Obrigatório quando a ideia não tem projeto. */
+  projetoId: string | null
+  /** Obrigatório quando o projeto tem mais de um repositório. */
+  repositorioId: string | null
+  temTela: boolean
+  /** Padrão: o título da ideia. */
+  titulo?: string
+}
+
+/** O que a consolidação confere e o que a descrição da demanda leva, lidos com a mesma conexão. */
+async function fotoDaConsolidacao(tx: Tx | typeof db, ideiaId: string, projetoId: string) {
+  // em sequência: dentro da transação as consultas usam uma conexão só
+  const ideia = await tx.ideia.findUniqueOrThrow({
+    where: { id: ideiaId },
+    select: { estado: true },
+  })
+  const registros = await tx.registroDaIdeia.findMany({
+    where: { ideiaId },
+    orderBy: { criadoEm: 'asc' },
+    select: { tipo: true, texto: true, estado: true, bloqueia: true },
+  })
+  const materiais = await tx.materialDaIdeia.findMany({
+    where: { ideiaId },
+    orderBy: { criadoEm: 'asc' },
+    select: { titulo: true },
+  })
+  const mensagensDoDono = await tx.mensagemDaIdeia.count({ where: { ideiaId, autor: 'dono' } })
+  const turnosEmCurso = await tx.turnoDePlanejamento.count({
+    where: { ideiaId, encerradoEm: null },
+  })
+  const projeto = await tx.projeto.findUnique({
+    where: { id: projetoId },
+    select: { motorPadrao: true },
+  })
+  const abertas = registros.filter((r) => r.tipo === 'pendencia' && r.estado === 'aberta')
+  return {
+    pode: podeConsolidar({
+      estado: ideia.estado as EstadoDaIdeia,
+      turnoEmCurso: turnosEmCurso > 0,
+      mensagensDoDono,
+      pendenciasQueBloqueiam: abertas.filter((r) => r.bloqueia).length,
+      projeto,
+    }),
+    descricao: descricaoDaIdeia({
+      decisoes: registros
+        .filter((r) => r.tipo === 'decisao' && r.estado === 'aprovada')
+        .map((r) => r.texto),
+      pendencias: abertas.map((r) => r.texto),
+      materiais: materiais.map((m) => m.titulo),
+    }),
+  }
+}
+
+/**
+ * "Consolidar plano": a ideia vira uma demanda do motor v2 pelo `criarDemanda` de hoje, com o nível que o
+ * dono escolheu para depois do plano (nunca `planejar_comigo`: a conversa já aconteceu) e a descrição das
+ * decisões. Dentro da mesma transação a ideia é travada, conferida de novo e marcada `consolidada`; a
+ * segunda chamada (clique duplo) falha com "Esta ideia já virou demanda." e desfaz a demanda dela.
+ * O modelo da demanda fica com a Fábrica (`modeloEscolhido` vazio): o parceiro da conversa não escolhe
+ * quem executa.
+ */
+export async function consolidarIdeia(
+  s: Sujeito,
+  ideiaId: string,
+  e: Consolidacao,
+  agora: Date = new Date(),
+): Promise<{ demandaId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: {
+      titulo: true,
+      estado: true,
+      clienteId: true,
+      projetoId: true,
+      nivelDeExecucao: true,
+    },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  if (ideia.projetoId !== null && e.projetoId !== null && e.projetoId !== ideia.projetoId) {
+    throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
+  }
+  const projetoId = ideia.projetoId ?? e.projetoId
+  if (projetoId === null) {
+    // o mesmo motivo de `podeConsolidar`, depois dos que vêm antes dele
+    const r = podeConsolidar({ ...(await semProjeto(ideiaId)), projeto: null })
+    throw new ErroDeDominio(r.ok ? 'Escolha o projeto onde a demanda vai nascer.' : r.motivo)
+  }
+  if (ideia.projetoId === null) {
+    await conferirEscopo({ clienteId: ideia.clienteId, projetoId })
+  }
+  // confere antes de abrir a demanda (mensagem certa sem custo); a conferência que vale é a da transação
+  const antes = await fotoDaConsolidacao(db, ideiaId, projetoId)
+  if (!antes.pode.ok) throw new ErroDeDominio(antes.pode.motivo)
+  const titulo = (e.titulo ?? ideia.titulo).trim().slice(0, MAX_TITULO)
+
+  const { id } = await criarDemanda(
+    s,
+    {
+      projetoId,
+      repositorioId: e.repositorioId,
+      titulo,
+      descricao: antes.descricao,
+      nivel: nivelDaTela(ideia.nivelDeExecucao),
+      temTela: e.temTela,
+      anexos: [],
+      ideiaId,
+    },
+    async (tx, demandaId) => {
+      // a mesma trava de quem escreve na conversa, e a linha da ideia presa até o fim. NO KEY UPDATE: a
+      // demanda já inserida segura a ideia em KEY SHARE (chave estrangeira); FOR UPDATE travaria com ela
+      await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+      await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+      const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId)
+      if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
+      if (agoraNaTrava.descricao !== antes.descricao) {
+        // uma decisão mudou entre a leitura e a trava: a demanda leva o painel de agora
+        await tx.demanda.update({
+          where: { id: demandaId },
+          data: { descricao: agoraNaTrava.descricao },
+        })
+      }
+      await tx.ideia.update({
+        where: { id: ideiaId },
+        data: {
+          estado: 'consolidada',
+          ...(ideia.projetoId === null ? { projetoId } : {}),
+          atualizadaEm: agora,
+        },
+      })
+    },
+  )
+  return { demandaId: id }
+}
+
+/** Os campos de `podeConsolidar` que não dependem do projeto. */
+async function semProjeto(ideiaId: string) {
+  const [ideia, mensagensDoDono, turnosEmCurso, bloqueiam] = await Promise.all([
+    db.ideia.findUniqueOrThrow({ where: { id: ideiaId }, select: { estado: true } }),
+    db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'dono' } }),
+    db.turnoDePlanejamento.count({ where: { ideiaId, encerradoEm: null } }),
+    db.registroDaIdeia.count({
+      where: { ideiaId, tipo: 'pendencia', estado: 'aberta', bloqueia: true },
+    }),
+  ])
+  return {
+    estado: ideia.estado as EstadoDaIdeia,
+    turnoEmCurso: turnosEmCurso > 0,
+    mensagensDoDono,
+    pendenciasQueBloqueiam: bloqueiam,
+  }
 }

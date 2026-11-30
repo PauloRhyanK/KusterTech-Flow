@@ -100,6 +100,48 @@ export interface PacoteDoTurno {
   fontes: TrechoParaOPlanejador[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
+  /**
+   * Demanda consolidada no Estúdio (E6): as decisões que o dono aprovou na conversa, as pendências que
+   * ficaram abertas (nenhuma bloqueia) e os materiais da ideia. `null` para as demais demandas.
+   */
+  estudio: EstudioNoPacote | null
+}
+
+export interface EstudioNoPacote {
+  decisoes: string[]
+  pendencias: string[]
+  materiais: { titulo: string; tipo: string; resumo: string | null }[]
+}
+
+/** O que a ideia ligada à demanda leva ao planejador. */
+async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<EstudioNoPacote | null> {
+  if (ideiaId === null) return null
+  const [registros, materiais] = await Promise.all([
+    tx.registroDaIdeia.findMany({
+      where: {
+        ideiaId,
+        OR: [
+          { tipo: 'decisao', estado: 'aprovada' },
+          { tipo: 'pendencia', estado: 'aberta' },
+        ],
+      },
+      orderBy: { criadoEm: 'asc' },
+      select: { tipo: true, texto: true },
+    }),
+    tx.materialDaIdeia.findMany({
+      where: { ideiaId },
+      orderBy: { criadoEm: 'asc' },
+      select: { titulo: true, tipo: true, origem: true },
+    }),
+  ])
+  return {
+    decisoes: registros.filter((r) => r.tipo === 'decisao').map((r) => r.texto),
+    pendencias: registros.filter((r) => r.tipo === 'pendencia').map((r) => r.texto),
+    materiais: materiais.map((m) => {
+      const resumo = (m.origem as { resumo?: unknown } | null)?.resumo
+      return { titulo: m.titulo, tipo: m.tipo, resumo: typeof resumo === 'string' ? resumo : null }
+    }),
+  }
 }
 
 export type ResultadoDoTurno =
@@ -238,6 +280,7 @@ async function pacote(
       tipo: true,
       nivel: true,
       temTela: true,
+      ideiaId: true,
       repositorioId: true,
       repositorio: { select: { nomeCompleto: true } },
       projeto: { select: { repositorios: { select: { id: true, nomeCompleto: true } } } },
@@ -312,6 +355,7 @@ async function pacote(
       conhecimento,
       fontes: await trechosParaDemanda(tx, demandaId, termos),
       andamento: await andamentoDaDemanda(tx, demandaId),
+      estudio: await estudioDaDemanda(tx, d.ideiaId),
     },
   }
 }
