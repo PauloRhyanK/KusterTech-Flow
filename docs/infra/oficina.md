@@ -444,7 +444,7 @@ Executado pelo orquestrador, como `devops`, depois do merge. Segredos nunca no c
    tailscale serve status                    # 443 -> 13000, 8443, 8444 e 8445 -> 127.0.0.1:4420
    ```
    Do Mac: `curl -sI https://<host>:8445/` responde 200 com o `frame-ancestors`.
-7. **Conta do dono (uma só) e cadastro fechado.** O `.env` gerado só aceita cadastro com e-mail do domínio do dono. O dono abre `https://<host>:8445`, cria a conta dele e avisa. Então:
+7. **Conta do dono (uma só) e cadastro fechado.** O `.env` gerado só aceita cadastro com e-mail do domínio do dono. O dono abre `https://<host>:8445`, cria a conta dele e avisa. **Feche o cadastro logo em seguida**, sem deixar a janela aberta: enquanto ela está aberta, qualquer e-mail do mesmo domínio pode criar conta (se o domínio for público, como gmail.com, qualquer pessoa na tailnet). Antes de fechar, confira que existe exatamente uma conta (`count = 1`):
    ```bash
    docker exec doop-db-1 psql -U doop -d doop -tAc 'select count(*) from "user"'   # 1 (só a do dono)
    sed -i 's|^SIGNUP_EMAIL_DOMAINS=.*|SIGNUP_EMAIL_DOMAINS=fechado.invalid|' .env
