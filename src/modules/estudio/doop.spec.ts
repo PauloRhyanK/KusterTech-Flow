@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { clienteDoop, doopConfigurado, ErroDoDoop, urlPublicaDoDoop } from './doop'
+import { LIMITE_DO_HTML_DA_TELA } from './canvas'
+import { clienteDoop, doopConfigurado, ErroDoDoop, TETO_DO_JSON, urlPublicaDoDoop } from './doop'
 import getCanvas from './__fixtures__/doop/mcp-get_canvas.json'
 import getCanvasAprovada from './__fixtures__/doop/mcp-get_canvas-aprovada.json'
 import getCanvasInexistente from './__fixtures__/doop/mcp-get_canvas-inexistente.json'
@@ -273,5 +274,26 @@ describe('cliente do Doop', () => {
         DOOP_URL_PUBLICA: 'https://oficina.exemplo.ts.net:8443/',
       } as unknown as NodeJS.ProcessEnv),
     ).toBe('https://oficina.exemplo.ts.net:8443')
+  })
+
+  test('lerHtml acima do limite da tela → ErroDoDoop grande_demais', async () => {
+    const { f } = fetchFalso(
+      { status: 200, headers: { etag: '"1"' }, body: 'a'.repeat(LIMITE_DO_HTML_DA_TELA + 1) },
+      { status: 200, headers: { etag: '"1"' }, body: 'é'.repeat(LIMITE_DO_HTML_DA_TELA) },
+    )
+    const c = clienteDoop(ENV, f)
+    await expect(c.lerHtml('x')).rejects.toMatchObject({ tipo: 'grande_demais' })
+    expect((await c.lerHtml('x'))!.html).toHaveLength(LIMITE_DO_HTML_DA_TELA)
+  })
+
+  test('resposta JSON acima do teto → resposta_invalida, sem ler tudo', async () => {
+    const { f } = fetchFalso({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: ' '.repeat(TETO_DO_JSON + 1),
+    })
+    await expect(clienteDoop(ENV, f).lerCanvas('x')).rejects.toMatchObject({
+      tipo: 'resposta_invalida',
+    })
   })
 })

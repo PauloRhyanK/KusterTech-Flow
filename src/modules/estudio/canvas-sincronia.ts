@@ -8,6 +8,8 @@ import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import {
   htmlComparavel,
+  MAX_NOME_DA_TELA,
+  MAX_TRILHA,
   normalizarNavegacao,
   planoDaSincronia,
   type AcaoDaSincronia,
@@ -24,6 +26,8 @@ const MENSAGEM_DO_ERRO: Record<TipoDeErroDoDoop, string> = {
   limite: 'O Doop pediu para esperar; tento de novo em seguida.',
   resposta_invalida:
     'O Doop respondeu de um jeito inesperado; mostrando as telas guardadas no Flow.',
+  grande_demais:
+    'Uma tela no Doop passou do tamanho aceito; diminua-a lá para voltar a sincronizar.',
 }
 const CANVAS_APAGADO = 'O canvas foi apagado no Doop; as telas continuam guardadas no Flow.'
 const ERRO_INTERNO = 'A sincronia com o Doop falhou; mostrando as telas guardadas no Flow.'
@@ -195,8 +199,8 @@ async function trazerTelaNova(
       const tela = await tx.telaDoCanvas.create({
         data: {
           canvasId,
-          nome: frame.nome,
-          trilha: frame.pagina,
+          nome: frame.nome.trim().slice(0, MAX_NOME_DA_TELA) || 'Tela sem nome',
+          trilha: frame.pagina.trim().slice(0, MAX_TRILHA),
           ordem: (ultima._max.ordem ?? 0) + 1,
           largura: frame.largura,
           altura: frame.altura,

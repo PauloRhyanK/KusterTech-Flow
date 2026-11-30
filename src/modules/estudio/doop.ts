@@ -19,6 +19,7 @@
  * Nunca registra cabeçalhos nem corpo; as mensagens de erro são fixas (nunca levam a chave).
  */
 import { z } from 'zod'
+import { LIMITE_DO_HTML_DA_TELA } from './canvas'
 
 export interface FrameNoDoop {
   id: string
@@ -52,7 +53,8 @@ export interface ClienteDoop {
   ): Promise<{ versao: string } | null>
 }
 
-export type TipoDeErroDoDoop = 'fora_do_ar' | 'chave_recusada' | 'resposta_invalida' | 'limite'
+export type TipoDeErroDoDoop =
+  'fora_do_ar' | 'chave_recusada' | 'resposta_invalida' | 'limite' | 'grande_demais'
 
 export class ErroDoDoop extends Error {
   constructor(
@@ -66,6 +68,34 @@ export class ErroDoDoop extends Error {
 
 const AGENTE = 'flow-worker'
 const TEMPO_LIMITE_MS = 10_000
+/** Teto das respostas JSON do Doop (o get_canvas de 20 telas tem poucos KB). */
+export const TETO_DO_JSON = 2_000_000
+/** O HTML da tela é limitado em caracteres; em bytes, UTF-8 usa até 4 por caractere. */
+const TETO_DO_HTML_EM_BYTES = LIMITE_DO_HTML_DA_TELA * 4
+
+/** Lê o corpo em partes e para no teto, sem carregar o resto. */
+async function lerComTeto(r: Response, teto: number, erro: () => ErroDoDoop): Promise<string> {
+  if (!r.body) return ''
+  const leitor = r.body.getReader()
+  const partes: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    let parte: ReadableStreamReadResult<Uint8Array>
+    try {
+      parte = await leitor.read()
+    } catch {
+      throw new ErroDoDoop('fora_do_ar', 'O Doop não respondeu.')
+    }
+    if (parte.done) break
+    total += parte.value.byteLength
+    if (total > teto) {
+      await leitor.cancel().catch(() => undefined)
+      throw erro()
+    }
+    partes.push(parte.value)
+  }
+  return new TextDecoder().decode(Buffer.concat(partes))
+}
 
 const texto = (v: string | undefined): string => v?.trim() ?? ''
 
@@ -124,6 +154,9 @@ const respostaRpc = z.object({
 })
 
 const invalida = () => new ErroDoDoop('resposta_invalida', 'O Doop respondeu fora do combinado.')
+const grandeDemais = () =>
+  new ErroDoDoop('grande_demais', 'A tela no Doop passou do tamanho aceito.')
+const lerJsonComTeto = async (r: Response) => lerJson(await lerComTeto(r, TETO_DO_JSON, invalida))
 
 function analisar<T>(esquema: z.ZodType<T>, valor: unknown): T {
   const r = esquema.safeParse(valor)
@@ -193,7 +226,7 @@ export function clienteDoop(
       }),
     })
     if (!r.ok) throw invalida()
-    const corpo = await r.text()
+    const corpo = await lerComTeto(r, TETO_DO_JSON, invalida)
     const tipo = r.headers.get('content-type') ?? ''
     const json = tipo.includes('text/event-stream')
       ? lerJson(
@@ -266,7 +299,7 @@ export function clienteDoop(
         body: '',
       })
       if (r.status !== 201 && r.status !== 200) throw invalida()
-      const { frame } = analisar(frameGravado, lerJson(await r.text()))
+      const { frame } = analisar(frameGravado, await lerJsonComTeto(r))
       return { id: frame.id, versao: frame.version }
     },
 
@@ -276,7 +309,9 @@ export function clienteDoop(
       if (!r.ok) throw invalida()
       const versao = (r.headers.get('etag') ?? '').replace(/^W\//, '').replace(/^"|"$/g, '')
       if (!/^\d+$/.test(versao)) throw invalida()
-      return { html: await r.text(), versao }
+      const html = await lerComTeto(r, TETO_DO_HTML_EM_BYTES, grandeDemais)
+      if (html.length > LIMITE_DO_HTML_DA_TELA) throw grandeDemais()
+      return { html, versao }
     },
 
     async gravarHtml(frameId, html, seVersao) {
@@ -291,7 +326,7 @@ export function clienteDoop(
       if (r.status === 409) return { tipo: 'conflito' }
       if (r.status === 404) return { tipo: 'sumiu' }
       if (!r.ok) throw invalida()
-      return { tipo: 'ok', versao: analisar(frameGravado, lerJson(await r.text())).frame.version }
+      return { tipo: 'ok', versao: analisar(frameGravado, await lerJsonComTeto(r)).frame.version }
     },
 
     async definirAprovacao(frameId, estado) {

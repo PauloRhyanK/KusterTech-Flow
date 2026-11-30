@@ -21,6 +21,8 @@ export const TAMANHOS_DE_TELA = {
 } as const
 /** O mesmo `LIMITE_DO_DESENHO` de `fabrica-operacao/service.ts` (igualdade conferida na integração). */
 export const LIMITE_DO_HTML_DA_TELA = 250_000
+export const MAX_NOME_DA_TELA = 120
+export const MAX_TRILHA = 60
 
 const SEM_JORNADA = 'Sem jornada'
 

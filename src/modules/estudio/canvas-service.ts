@@ -7,13 +7,16 @@ import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
-import { LIMITE_DO_HTML_DA_TELA, TAMANHOS_DE_TELA, type AutorDaVersao } from './canvas'
+import {
+  LIMITE_DO_HTML_DA_TELA,
+  MAX_NOME_DA_TELA,
+  MAX_TRILHA,
+  TAMANHOS_DE_TELA,
+  type AutorDaVersao,
+} from './canvas'
 import { urlPublicaDoDoop } from './doop'
 
 type Tx = Prisma.TransactionClient
-
-const MAX_NOME_DA_TELA = 120
-const MAX_TRILHA = 60
 
 export async function abrirCanvas(
   s: Sujeito,

@@ -340,6 +340,31 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     ])
   })
 
+  test('tela criada no Doop com nome e página longos é cortada em 120 e 60', async () => {
+    const { canvas } = await telaSincronizada()
+    const c = await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })
+    doop.criarNoDoop(c.externoId!, {
+      nome: 'N'.repeat(500),
+      pagina: 'P'.repeat(500),
+      html: '<p></p>',
+    })
+    await sincronizarCanvases(doop, seg(60))
+    const nova = await db.telaDoCanvas.findFirstOrThrow({
+      where: { canvasId: canvas.id, ordem: 2 },
+    })
+    expect(nova.nome).toHaveLength(120)
+    expect(nova.trilha).toHaveLength(60)
+  })
+
+  test('tela grande demais no Doop grava o aviso no canvas', async () => {
+    const { canvas } = await telaSincronizada()
+    doop.erro = 'grande_demais'
+    await sincronizarCanvases(doop, seg(60))
+    expect((await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })).erroDeSincronia).toBe(
+      'Uma tela no Doop passou do tamanho aceito; diminua-a lá para voltar a sincronizar.',
+    )
+  })
+
   test('Doop fora do ar grava "O Doop não respondeu; mostrando as telas guardadas no Flow." e falhasDeSincronia 1', async () => {
     const { canvas } = await telaSincronizada()
     doop.erro = 'fora_do_ar'
