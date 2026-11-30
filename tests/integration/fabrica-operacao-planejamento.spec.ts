@@ -1,3 +1,4 @@
+import { obterMudancaDaDemanda } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -244,6 +245,19 @@ describe('planejamento (M4b)', () => {
       orderBy: { numero: 'desc' },
     })
     expect(v3.estado).toBe('validada')
+    // telas: o quadro "onde entra" da versão 3, ainda sem crítica (sem botão de aprovar)
+    expect(await obterMudancaDaDemanda(admin, demandaId)).toMatchObject({
+      numero: 3,
+      pendente: true,
+      aprovar: null,
+      quadro: {
+        resumo: expect.stringMatching(/Cria a etapa pdf/),
+        etapas: [
+          { chave: 'custos', marca: 'pronta' },
+          { chave: 'pdf', marca: 'nova' },
+        ],
+      },
+    })
 
     // etapa pronta redefinida de forma material sem avisar: recusada mesmo marcada "sem_mudanca"
     await responderNoPlanejamento(admin, demandaId, { texto: 'E mude o teste.' }, depois(10))

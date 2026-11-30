@@ -1,7 +1,10 @@
 /** Leituras da conversa de planejamento: a tela "Planejar comigo" e o que espera o dono. */
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { pedidoNaoLidoPelaVersao } from './service'
+import type { TipoDaEtapa } from './etapas'
+import { afetadasPelaPendente, quadroDaMudanca, type MudancaNaTela } from './mudanca'
+import { mudancaSchema, type DefinicaoDaEtapa } from './plano'
+import { andamentoDaDemanda, pedidoNaoLidoPelaVersao } from './service'
 import {
   esperaDoDono,
   montarTela,
@@ -185,4 +188,79 @@ export async function planejamentosEsperandoODono(): Promise<PlanejamentoEsperan
     })
   }
   return esperando
+}
+
+/**
+ * A mudança mais recente do plano para as telas ("onde entra"): a última versão com `conteudo.mudanca`,
+ * conferida com o andamento. Some quando a demanda é entregue ou não há mudança.
+ */
+export async function obterMudancaDaDemanda(
+  sujeito: Sujeito,
+  demandaId: string,
+): Promise<MudancaNaTela | null> {
+  exigirPermissao(sujeito, 'desenvolvimento.ler')
+  const d = await db.demanda.findUnique({
+    where: { id: demandaId },
+    select: { motor: true, encerrada: true, entregueEm: true },
+  })
+  if (!d || d.motor !== 'v2' || d.encerrada !== null || d.entregueEm !== null) return null
+  const revisoes = await db.revisaoDoPlano.findMany({
+    where: { plano: { demandaId }, estado: { in: ['validada', 'criticada', 'aprovada'] } },
+    orderBy: { numero: 'desc' },
+    take: 5,
+    select: {
+      id: true,
+      numero: true,
+      estado: true,
+      hash: true,
+      conteudo: true,
+      etapasPropostas: true,
+    },
+  })
+  const comMudanca = revisoes.find(
+    (r) => mudancaSchema.safeParse((r.conteudo as { mudanca?: unknown } | null)?.mudanca).success,
+  )
+  if (!comMudanca) return null
+  const mudanca = mudancaSchema.parse((comMudanca.conteudo as { mudanca: unknown }).mudanca)
+  const andamento = (await andamentoDaDemanda(db, demandaId)) ?? []
+  const pendente = comMudanca.estado !== 'aprovada'
+  let seguradas = new Set<string>()
+  if (pendente && Array.isArray(comMudanca.etapasPropostas)) {
+    const aprovada = await db.revisaoDoPlano.findFirst({
+      where: { plano: { demandaId }, aprovadaEm: { not: null } },
+      orderBy: { numero: 'desc' },
+      select: {
+        etapas: {
+          select: {
+            chave: true,
+            tipo: true,
+            papel: true,
+            instrucoes: true,
+            verificacao: true,
+            repositorioId: true,
+            arquivos: true,
+            dependeDe: true,
+            prioridade: true,
+          },
+        },
+      },
+    })
+    const emAndamento = new Set(
+      andamento.filter((a) => a.situacao === 'em_andamento').map((a) => a.chave),
+    )
+    const afetadas = afetadasPelaPendente(
+      (aprovada?.etapas ?? []).map((e) => ({ ...e, tipo: e.tipo as TipoDaEtapa })),
+      comMudanca.etapasPropostas as unknown as DefinicaoDaEtapa[],
+    )
+    seguradas = new Set([...afetadas].filter((c) => emAndamento.has(c)))
+  }
+  return {
+    numero: comMudanca.numero,
+    pendente,
+    aprovar:
+      comMudanca.estado === 'criticada'
+        ? { revisaoId: comMudanca.id, hash: comMudanca.hash, numero: comMudanca.numero }
+        : null,
+    quadro: quadroDaMudanca({ mudanca, andamento, seguradas }),
+  }
 }

@@ -115,3 +115,12 @@ export function quadroDaMudanca(e: {
     })),
   }
 }
+
+/** O que as telas mostram da mudança mais recente do plano. */
+export interface MudancaNaTela {
+  numero: number
+  /** A versão com a mudança ainda espera aprovação. */
+  pendente: boolean
+  aprovar: { revisaoId: string; hash: string; numero: number } | null
+  quadro: QuadroDaMudanca
+}

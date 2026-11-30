@@ -6,6 +6,10 @@ import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
 import { SemPermissao } from '@/lib/ui/sem-permissao'
 import { diaEMes } from '@/modules/demandas/apresentacao'
 import { obterPaginaDaDemanda } from '@/modules/demandas/queries'
+import { obterMudancaDaDemanda } from '@/modules/fabrica-operacao/queries-do-planejamento'
+import { moduloAtivo } from '@/lib/modulos'
+import { AcrescentarOuMudar } from '@/app/(app)/fabrica/_componentes/acrescentar-ou-mudar'
+import { OndeEntraAMudanca } from '@/app/(app)/fabrica/_componentes/onde-entra-a-mudanca'
 import { CanvasDoDesenho } from '../_componentes/canvas-do-desenho'
 import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
@@ -38,6 +42,14 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
   const { id } = await params
   const p = await obterPaginaDaDemanda(sessao.sujeito, id, new Date())
   if (!p) notFound()
+  // mudança no meio do caminho: só com a Fábrica 2.0 e plano em andamento
+  const comFabrica = moduloAtivo('fabrica-operacao') && p.planejamento
+  const mudanca = comFabrica ? await obterMudancaDaDemanda(sessao.sujeito, p.id) : null
+  const podeMudar =
+    Boolean(comFabrica) &&
+    !p.entrega &&
+    !p.descartada &&
+    autorizar(sessao.sujeito, 'configuracoes.gerenciar')
 
   return (
     <div className="space-y-5">
@@ -115,6 +127,9 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
           pilulas={p.impacto.pilulas}
         />
       )}
+
+      {mudanca && <OndeEntraAMudanca demandaId={p.id} mudanca={mudanca} podeAgir={podeMudar} />}
+      {podeMudar && <AcrescentarOuMudar demandaId={p.id} />}
 
       <PartesDaDemanda ordem={p.ordem} partes={p.partes} />
 

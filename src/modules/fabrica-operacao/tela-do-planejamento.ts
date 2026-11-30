@@ -61,6 +61,8 @@ export interface PlanoNaTela {
   /** O plano ainda depende da pergunta aberta. */
   dependeDaResposta: boolean
   objetivo: string | null
+  /** Com o plano em andamento: o resumo de onde a mudança entra. */
+  mudanca: string | null
   entregas: string[]
   foraDoEscopo: string[]
   riscos: string[]
@@ -102,6 +104,7 @@ function planoNaTela(r: RevisaoLida): PlanoNaTela {
     rascunho: r.estado !== 'aprovada' && r.estado !== 'criticada',
     dependeDaResposta: false,
     objetivo: texto(c.objetivo),
+    mudanca: texto(obj(c.mudanca).resumo),
     entregas: textos(c.entregas),
     foraDoEscopo: textos(c.foraDoEscopo),
     riscos: textos(c.riscos),
@@ -152,6 +155,7 @@ export function montarTela(e: EntradaDaTela): Tela {
           rascunho: true,
           dependeDaResposta: pergunta !== null,
           objetivo: rascunho.objetivo || null,
+          mudanca: null,
           entregas: rascunho.entregas ?? [],
           foraDoEscopo: rascunho.foraDoEscopo ?? [],
           riscos: [],
@@ -215,7 +219,14 @@ export type EsperaDoDono =
       opcoes: NonNullable<MensagemLida['pergunta']>['opcoes']
       desde: Date
     }
-  | { momento: 'aprovar'; numero: number; objetivo: string | null | undefined; desde: Date }
+  | {
+      momento: 'aprovar'
+      numero: number
+      objetivo: string | null | undefined
+      /** Versão com mudança no meio do caminho: onde ela entra. */
+      mudanca: string | null
+      desde: Date
+    }
 
 /** O que a conversa espera do dono agora e desde quando; null quando não espera nada dele. */
 export function esperaDoDono(
@@ -240,6 +251,7 @@ export function esperaDoDono(
     momento: 'aprovar',
     numero: tela.aprovar.numero,
     objetivo: tela.plano?.objetivo,
+    mudanca: tela.plano?.mudanca ?? null,
     desde: datas.revisao,
   }
 }

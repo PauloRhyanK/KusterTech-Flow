@@ -669,7 +669,13 @@ describe('planejamento na pilha', () => {
   const naAprovacao: PlanejamentoEsperandoODono = {
     ...naPergunta,
     demandaId: 'd2',
-    espera: { momento: 'aprovar', numero: 3, objetivo: 'Avisar por e-mail.', desde: DESDE },
+    espera: {
+      momento: 'aprovar',
+      numero: 3,
+      objetivo: 'Avisar por e-mail.',
+      mudanca: null,
+      desde: DESDE,
+    },
   }
   const chave = chaveDoPlanejamento('d1', 'pergunta', DESDE)
 
@@ -729,6 +735,21 @@ describe('planejamento na pilha', () => {
       ref: { momento: 'aprovar', href: '/fabrica/planejar/d2' },
     })
     expect(PERGUNTAS.planejamento).not.toBe('')
+  })
+
+  it('mudança no meio do caminho: pergunta pela mudança e mostra onde ela entra', () => {
+    const mudou: PlanejamentoEsperandoODono = {
+      ...naAprovacao,
+      espera: { ...naAprovacao.espera, mudanca: 'Entra na etapa 3 e cria a etapa 5.' } as never,
+    }
+    const { itens } = pilha({ planejamentos: [mudou] })
+    expect(itens[0]).toMatchObject({
+      pergunta: 'Mudança no plano: aprovo a versão 3?',
+      planejamento: {
+        contexto: 'Entra na etapa 3 e cria a etapa 5.',
+        rotulo: 'ONDE ENTRA A MUDANÇA',
+      },
+    })
   })
 
   it.each([
