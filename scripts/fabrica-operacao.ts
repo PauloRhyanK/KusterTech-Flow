@@ -6,15 +6,21 @@
 //   conhecimento-listar <projeto|todos> --email <admin>     id, camada, situação, versão e título
 //   conhecimento-confirmar <id> --email <admin>             proposta vira conhecimento confirmado
 //   conhecimento-desatualizar <id> --email <admin>
+//   conhecimento-enviar <arquivo> --projeto <nome> --titulo <t> --consentimento <quem autorizou> --email <admin>
+//                                                         fonte de áudio, vídeo ou texto (K2: vai para a fila)
+//   conhecimento-reprocessar <fonteId> --etapa transcrever|extrair --email <admin>
 //   qa-usuario-criar <email-do-qa> --email <admin>        usuário só de leitura do teste no navegador;
 //                                                         mostra a senha uma única vez (arquivo 0600 do worker)
-import { readFileSync } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
+import { extname } from 'node:path'
+import { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 
 const USO =
   'Uso: fabrica-operacao worker-criar <nome> | worker-revogar <nome> | plano <arquivo.json> | ' +
   'conhecimento-importar <arquivo.json> | conhecimento-listar <projeto|todos> | ' +
-  'conhecimento-confirmar <id> | conhecimento-desatualizar <id> | qa-usuario-criar <email> --email <admin>'
+  'conhecimento-confirmar <id> | conhecimento-desatualizar <id> | conhecimento-enviar <arquivo> | ' +
+  'conhecimento-reprocessar <fonteId> | qa-usuario-criar <email> --email <admin>'
 
 async function principal(): Promise<void> {
   if (!process.env.DATABASE_URL && typeof process.loadEnvFile === 'function') {
@@ -26,7 +32,13 @@ async function principal(): Promise<void> {
   }
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { email: { type: 'string' } },
+    options: {
+      email: { type: 'string' },
+      projeto: { type: 'string' },
+      titulo: { type: 'string' },
+      consentimento: { type: 'string' },
+      etapa: { type: 'string' },
+    },
   })
   const [comando, argumento] = positionals
   if (!comando || !argumento || !values.email?.trim()) {
@@ -102,6 +114,49 @@ async function principal(): Promise<void> {
       const situacao = comando === 'conhecimento-confirmar' ? 'confirmado' : 'desatualizado'
       await conhecimento.marcarConhecimento(sujeito, argumento, situacao)
       console.error(`Item ${argumento}: ${situacao}.`)
+    } else if (comando === 'conhecimento-enviar') {
+      const { adicionarFonte } = await import('@/modules/conhecimento/fontes')
+      const mimes: Record<string, string> = {
+        '.mp3': 'audio/mpeg',
+        '.m4a': 'audio/mp4',
+        '.ogg': 'audio/ogg',
+        '.wav': 'audio/wav',
+        '.webm': 'audio/webm',
+        '.mp4': 'video/mp4',
+        '.mov': 'video/quicktime',
+        '.txt': 'text/plain',
+        '.md': 'text/markdown',
+      }
+      const mime = mimes[extname(argumento).toLowerCase()]
+      if (!mime) throw new Error('Extensão não aceita.')
+      const projeto = await db.projeto.findFirst({
+        where: { nome: values.projeto ?? '' },
+        select: { id: true },
+      })
+      if (!projeto) throw new Error('Projeto não encontrado (use --projeto <nome>).')
+      const r = await adicionarFonte(sujeito, {
+        titulo: values.titulo ?? '',
+        tipo: mime.startsWith('audio/')
+          ? 'audio'
+          : mime.startsWith('video/')
+            ? 'video'
+            : 'documento',
+        projetoId: projeto.id,
+        classificacao: 'confidencial',
+        consentimento: values.consentimento ?? null,
+        arquivo: {
+          nome: argumento,
+          mime,
+          stream: Readable.toWeb(createReadStream(argumento)) as ReadableStream<Uint8Array>,
+        },
+      })
+      process.stdout.write(`${r.fonteId}\n`)
+      console.error(r.nova ? 'Fonte enviada; vai para a fila.' : 'Mesmo conteúdo: nada novo.')
+    } else if (comando === 'conhecimento-reprocessar') {
+      const { reprocessarFonte } = await import('@/modules/conhecimento/processamento')
+      const etapa = values.etapa === 'transcrever' ? 'transcrever' : 'extrair'
+      await reprocessarFonte(sujeito, argumento, etapa)
+      console.error(`Fonte ${argumento}: ${etapa} reaberta.`)
     } else {
       console.error(USO)
       process.exitCode = 1
