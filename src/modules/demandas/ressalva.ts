@@ -7,8 +7,24 @@ export const CAUDA_DA_PUBLICACAO = 'Retomar publica mesmo assim; Encerrar não p
 /** O evento "Conferi, funciona". */
 export const EVENTO_RESSALVA_CONFERIDA = 'ressalva_conferida'
 
+/** O "Desfazer conferência" da ressalva e o de uma parte. */
+export const EVENTO_RESSALVA_REABERTA = 'ressalva_reaberta'
+export const EVENTO_CONFERENCIA_DESFEITA = 'conferencia_desfeita'
+
+/** O que é só do Flow: não volta para a Fábrica. */
+export const EVENTOS_SO_DO_FLOW = [
+  EVENTO_RESSALVA_CONFERIDA,
+  EVENTO_RESSALVA_REABERTA,
+  EVENTO_CONFERENCIA_DESFEITA,
+]
+
 /** Os tipos de evento que decidem a ressalva (é o que as consultas precisam trazer). */
-export const EVENTOS_DA_RESSALVA = ['travada', 'retomada', EVENTO_RESSALVA_CONFERIDA]
+export const EVENTOS_DA_RESSALVA = [
+  'travada',
+  'retomada',
+  EVENTO_RESSALVA_CONFERIDA,
+  EVENTO_RESSALVA_REABERTA,
+]
 
 export interface Ressalva {
   motivo: string
@@ -52,7 +68,18 @@ export function ressalvaDaDemanda(eventos: readonly EventoDaRessalva[]): Ressalv
       segurada = null
     } else if (e.tipo === EVENTO_RESSALVA_CONFERIDA && ressalva) {
       ressalva = { ...ressalva, conferidaEm: e.em }
+    } else if (e.tipo === EVENTO_RESSALVA_REABERTA && ressalva) {
+      ressalva = { ...ressalva, conferidaEm: null }
     }
   }
   return ressalva
+}
+
+/** O que fazer diante do aviso, pela forma como a Fábrica o escreve. */
+export function recomendacao(motivo: string): string {
+  if (motivo.startsWith('Testado só contra')) return 'Teste você no sistema real antes de marcar.'
+  if (motivo.startsWith('O back-end mudou')) {
+    return 'O contrato com o servidor mudou. Peça à Fábrica para atualizar antes de testar.'
+  }
+  return 'Falta construir o que o aviso cita. Peça à Fábrica antes de testar.'
 }

@@ -4,12 +4,16 @@ import { obterSessao } from '@/lib/auth/sessao'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
 import { EstadoVazio } from '@/lib/ui/estado-vazio'
 import { SemPermissao } from '@/lib/ui/sem-permissao'
-import { obterFormularioDeDemanda } from '@/modules/demandas/queries'
+import { obterFormularioDeDemanda, obterResolucao } from '@/modules/demandas/queries'
 import { FormularioNovaDemanda } from '../_componentes/formulario-nova-demanda'
 
 const TRILHAS = [{ rotulo: 'Demandas', href: '/demandas' }, { rotulo: 'Nova demanda' }]
 
-export default async function PaginaNovaDemanda() {
+export default async function PaginaNovaDemanda({
+  searchParams,
+}: {
+  searchParams: Promise<{ resolver?: string | string[] }>
+}) {
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -25,6 +29,9 @@ export default async function PaginaNovaDemanda() {
   }
 
   const { projetos } = await obterFormularioDeDemanda(sessao.sujeito)
+  const { resolver } = await searchParams
+  const inicial =
+    typeof resolver === 'string' ? await obterResolucao(sessao.sujeito, resolver) : null
 
   return (
     <div className="space-y-6">
@@ -36,7 +43,7 @@ export default async function PaginaNovaDemanda() {
           descricao="Vincule um repositório a um projeto para abrir demandas."
         />
       ) : (
-        <FormularioNovaDemanda projetos={projetos} />
+        <FormularioNovaDemanda projetos={projetos} inicial={inicial ?? undefined} />
       )}
     </div>
   )

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { ehTravaDePublicacao, motivoDaRessalva, ressalvaDaDemanda } from './ressalva'
+import { ehTravaDePublicacao, motivoDaRessalva, recomendacao, ressalvaDaDemanda } from './ressalva'
 
 const CAUDA = 'Retomar publica mesmo assim; Encerrar não publica.'
 const MOTIVO = `O relatório final pede para não publicar: o servidor não tem as rotas. ${CAUDA}`
@@ -59,5 +59,25 @@ describe('ressalva da demanda', () => {
   test('publicar de novo com ressalva pede nova conferência', () => {
     const eventos = [trava(22), retomada(23), conferida(24), trava(25), retomada(26)]
     expect(ressalvaDaDemanda(eventos)?.conferidaEm).toBeNull()
+  })
+})
+
+describe('desfazer e recomendação', () => {
+  test('reaberta volta a pedir conferência', () => {
+    const reaberta = { tipo: 'ressalva_reaberta', dados: {}, em: dia(29) }
+    const r = ressalvaDaDemanda([trava(24), retomada(25), conferida(28), reaberta])
+    expect(r?.conferidaEm).toBeNull()
+  })
+
+  test('a recomendação depende do aviso', () => {
+    expect(recomendacao('Testado só contra a simulação do back-end.')).toBe(
+      'Teste você no sistema real antes de marcar.',
+    )
+    expect(recomendacao('O back-end mudou: rota.')).toBe(
+      'O contrato com o servidor mudou. Peça à Fábrica para atualizar antes de testar.',
+    )
+    expect(recomendacao('O relatório final pede para não publicar: x.')).toBe(
+      'Falta construir o que o aviso cita. Peça à Fábrica antes de testar.',
+    )
   })
 })

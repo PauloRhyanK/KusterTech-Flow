@@ -153,3 +153,21 @@ describe('FormularioNovaDemanda', () => {
     expect(form.get('planejamentoPesado')).toBe('sim')
   })
 })
+
+describe('Resolver uma ressalva', () => {
+  test('vem preenchida e pede para escolher onde está o que falta', async () => {
+    render(
+      <FormularioNovaDemanda
+        projetos={PROJETOS}
+        inicial={{ titulo: 'Resolver: Editor', descricao: 'Falta a rota.' }}
+      />,
+    )
+    expect(screen.getByLabelText('O que você quer')).toHaveValue('Resolver: Editor')
+    expect(screen.getByLabelText('Detalhes (opcional)')).toHaveValue('Falta a rota.')
+    const projeto = screen.getByLabelText('Onde está o que falta?')
+    expect(projeto).toHaveValue('')
+    expect(projeto).toBeRequired()
+    await userEvent.selectOptions(projeto, 'p-beta')
+    expect(screen.getByLabelText('Repositório')).toBeInTheDocument()
+  })
+})

@@ -401,7 +401,7 @@ export async function conferirNoArPeloPaulo(
     await travarDemandas(tx, [demandaId])
     const demanda = await tx.demanda.findUnique({
       where: { id: demandaId },
-      select: { encerrada: true },
+      select: { encerrada: true, naoChegouDesde: true },
     })
     if (!demanda) throw new ErroDeDominio('Demanda não encontrada.')
     if (demanda.encerrada) throw new ErroDeDominio('A demanda já está encerrada.')
@@ -440,7 +440,15 @@ export async function conferirNoArPeloPaulo(
         tipo: 'parte_conferida_pelo_paulo',
         origem: 'paulo',
         usuarioId: sujeito.usuarioId,
-        dados: { chave },
+        // `antes` é o que o "Desfazer conferência" devolve.
+        dados: {
+          chave,
+          antes: {
+            estado: parte.estado,
+            motivo: parte.motivo,
+            naoChegouDesde: demanda.naoChegouDesde?.toISOString() ?? null,
+          },
+        },
         em: agora,
       },
     })

@@ -12,6 +12,8 @@ import type { FormularioDeDemanda } from '@/modules/demandas/queries'
 
 export interface FormularioNovaDemandaProps {
   projetos: FormularioDeDemanda['projetos']
+  /** Vindo do "Resolver": texto pronto e o projeto por escolher. */
+  inicial?: { titulo: string; descricao: string }
 }
 
 const CLASSE_CAMPO =
@@ -152,15 +154,15 @@ function Pilulas({
   )
 }
 
-export function FormularioNovaDemanda({ projetos }: FormularioNovaDemandaProps) {
+export function FormularioNovaDemanda({ projetos, inicial }: FormularioNovaDemandaProps) {
   const [estado, criar, criando] = useActionState(criarDemandaAction, {})
-  const [projetoId, setProjetoId] = useState(projetos[0]?.id ?? '')
+  const [projetoId, setProjetoId] = useState(inicial ? '' : (projetos[0]?.id ?? ''))
   const [nivelEscolhido, setNivelEscolhido] = useState<string | null>(null)
   const [temTela, setTemTela] = useState('sim')
   const [planejamentoPesado, setPlanejamentoPesado] = useState(false)
   // Controlados: o React 19 limpa campos não controlados ao fim da ação, mesmo quando ela volta com erro.
-  const [titulo, setTitulo] = useState('')
-  const [descricao, setDescricao] = useState('')
+  const [titulo, setTitulo] = useState(inicial?.titulo ?? '')
+  const [descricao, setDescricao] = useState(inicial?.descricao ?? '')
   const [anexos, setAnexos] = useState<File[]>([])
   const [erroDosAnexos, setErroDosAnexos] = useState<string | null>(null)
 
@@ -201,7 +203,7 @@ export function FormularioNovaDemanda({ projetos }: FormularioNovaDemandaProps) 
 
       <div className="space-y-1">
         <label htmlFor="nova-demanda-projeto" className={CLASSE_ROTULO}>
-          Projeto
+          {inicial ? 'Onde está o que falta?' : 'Projeto'}
         </label>
         <select
           id="nova-demanda-projeto"
@@ -214,6 +216,11 @@ export function FormularioNovaDemanda({ projetos }: FormularioNovaDemandaProps) 
           }}
           className={CLASSE_CAMPO}
         >
+          {inicial && (
+            <option value="" disabled>
+              Escolha o projeto
+            </option>
+          )}
           {projetos.map((p) => (
             <option key={p.id} value={p.id}>
               {p.nome}

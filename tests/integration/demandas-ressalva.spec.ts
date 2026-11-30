@@ -5,8 +5,15 @@ import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { buscarDemandasParaAFabrica } from '@/modules/demandas/recepcao-fabrica'
 import { criarFonteDaFabrica } from '@/modules/fabrica/service'
-import { obterListaDeDemandas, obterPaginaDaDemanda } from '@/modules/demandas/queries'
-import { conferirRessalvaPeloPaulo } from '@/modules/demandas/ressalva-service'
+import {
+  obterListaDeDemandas,
+  obterPaginaDaDemanda,
+  obterResolucao,
+} from '@/modules/demandas/queries'
+import {
+  conferirRessalvaPeloPaulo,
+  reabrirRessalvaPeloPaulo,
+} from '@/modules/demandas/ressalva-service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -123,4 +130,23 @@ test('a conferência não volta para a Fábrica', async () => {
   await conferirRessalvaPeloPaulo(admin, id)
   const depois = await buscarDemandasParaAFabrica(`Bearer ${token}`, cursor, new Date())
   expect((depois.corpo as { demandas: unknown[] }).demandas).toEqual([])
+})
+
+test('desfazer traz a ressalva de volta', async () => {
+  await conferirRessalvaPeloPaulo(admin, id)
+  expect((await obterPaginaDaDemanda(admin, id, new Date()))!.desfazer.ressalva).toBe(true)
+  await reabrirRessalvaPeloPaulo(admin, id)
+  expect((await linhaNoAr()).estado.texto).toBe('No ar com ressalva')
+  await expect(reabrirRessalvaPeloPaulo(admin, id)).rejects.toThrow(
+    'Esta demanda não tem conferência a desfazer.',
+  )
+})
+
+test('Resolver preenche a demanda nova com o aviso', async () => {
+  const r = await obterResolucao(admin, id)
+  expect(r).toEqual({
+    titulo: 'Resolver: Editor de telas',
+    descricao:
+      'A demanda “Editor de telas” foi publicada com aviso: O servidor não tem as rotas. Entregar o que falta para ela funcionar.',
+  })
 })

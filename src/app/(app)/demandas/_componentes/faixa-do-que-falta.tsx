@@ -5,6 +5,7 @@ import { MensagensDeEstado } from '@/app/(app)/projetos/_componentes/mensagens-d
 import { Button } from '@/components/ui/button'
 import type { FaixaDoQueFalta as Falta } from '@/modules/demandas/apresentacao'
 import { conferirNoArAction, type EstadoDaDecisao } from '../[id]/actions'
+import { ConfirmarTeste } from './confirmar-teste'
 
 /** A faixa "Falta": a parte mais atrasada em destaque e, quando cabe, a ação "Conferi no ar". */
 export function FaixaDoQueFalta({ demandaId, falta }: { demandaId: string; falta: Falta }) {
@@ -12,6 +13,7 @@ export function FaixaDoQueFalta({ demandaId, falta }: { demandaId: string; falta
   const [estado, setEstado] = useState<EstadoDaDecisao>({})
   const [enviando, iniciar] = useTransition()
   const conferir = falta.conferir
+  const [confirmando, setConfirmando] = useState(false)
 
   return (
     <section
@@ -30,18 +32,22 @@ export function FaixaDoQueFalta({ demandaId, falta }: { demandaId: string; falta
         </h2>
         <span className="block text-[12.5px] text-text-secondary">{falta.contexto}</span>
       </div>
-      {conferir && (
-        <Button
-          type="button"
-          disabled={enviando}
-          onClick={() =>
-            iniciar(async () => {
-              setEstado(await conferirNoArAction(demandaId, conferir))
-            })
-          }
-        >
+      {conferir && !confirmando && (
+        <Button type="button" onClick={() => setConfirmando(true)}>
           Conferi no ar
         </Button>
+      )}
+      {conferir && confirmando && (
+        <ConfirmarTeste
+          enviando={enviando}
+          aoDesistir={() => setConfirmando(false)}
+          aoConfirmar={() =>
+            iniciar(async () => {
+              setEstado(await conferirNoArAction(demandaId, conferir))
+              setConfirmando(false)
+            })
+          }
+        />
       )}
       <div className={estado.erro || estado.sucesso ? 'basis-full' : 'sr-only'}>
         <MensagensDeEstado estado={estado} />
