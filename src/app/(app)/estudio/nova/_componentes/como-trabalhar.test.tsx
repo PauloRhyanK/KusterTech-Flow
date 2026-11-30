@@ -20,7 +20,12 @@ const PROPS: PropsDoComoTrabalhar = {
     aprovacaoVisual: 'cada_tela',
     nivelDeExecucao: 'aprovar_desenho',
     escopo: { conversa: true, clientes: ['c-1'], projetos: [], padroes: false },
-    ferramentas: { conhecimento: 'auto', demandas_parecidas: 'auto', ler_projeto: 'auto' },
+    ferramentas: {
+      conhecimento: 'auto',
+      demandas_parecidas: 'auto',
+      ler_projeto: 'auto',
+      diagramas_e_telas: 'auto',
+    },
   },
   clientes: [
     { id: 'c-1', nome: 'Clínica Exemplo' },
@@ -86,7 +91,6 @@ describe('Como vamos trabalhar', () => {
     expect(screen.queryByText(/Pesquisa na web/)).toBeNull()
     expect(screen.queryByText(/Navegador/)).toBeNull()
     expect(screen.queryByText(/Especialistas/)).toBeNull()
-    expect(screen.queryByText(/Diagramas/)).toBeNull()
   })
 
   test('escopo: o que eu mandar fixo, um cartão por cliente e projeto, padrões', () => {
@@ -149,5 +153,18 @@ describe('Como vamos trabalhar', () => {
     expect(form.get('padroes')).toBe('sim')
     expect(form.get('ferramenta.conhecimento')).toBe('auto')
     expect(form.get('ferramenta.demandas_parecidas')).toBe('manual')
+  })
+
+  test('Como trabalhar mostra "Diagramas e Canvas" com Auto e Manual', async () => {
+    const acao = vi.mocked(configurarIdeiaAction)
+    acao.mockClear()
+    render(<ComoTrabalhar {...PROPS} />)
+    expect(screen.getByText('Diagramas e Canvas')).toBeInTheDocument()
+    expect(screen.getByText('Archify, telas e protótipos')).toBeInTheDocument()
+    const grupo = screen.getByRole('radiogroup', { name: 'Diagramas e Canvas' })
+    expect(within(grupo).getByRole('radio', { name: 'Auto' })).toBeChecked()
+    await userEvent.click(within(grupo).getByRole('radio', { name: 'Manual' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
+    expect(acao.mock.calls[0]![1].get('ferramenta.diagramas_e_telas')).toBe('manual')
   })
 })

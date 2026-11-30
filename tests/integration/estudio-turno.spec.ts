@@ -283,7 +283,7 @@ describe('pacote da conversa', () => {
       padroes: true,
     })
     expect(p.ferramentas).toEqual({
-      liberadas: ['conhecimento', 'demandas_parecidas', 'ler_projeto'],
+      liberadas: ['conhecimento', 'demandas_parecidas', 'ler_projeto', 'diagramas_e_telas'],
       web: false,
     })
     expect(p.limites).toEqual({ rodadasDeFerramenta: 3, pedidosPorRodada: 3 })

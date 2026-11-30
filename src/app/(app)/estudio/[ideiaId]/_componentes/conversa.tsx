@@ -227,6 +227,7 @@ export function Conversa({
           <Compositor
             ideiaId={ideia.id}
             ferramentasManuais={tela.ferramentasManuais}
+            desenhos={tela.desenhos}
             webLiberada={ideia.webLiberada}
             fechada={fechada}
           />

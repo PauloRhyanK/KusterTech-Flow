@@ -158,7 +158,7 @@ describe('o dono na conversa', () => {
         .ferramentasPedidas,
     ).toEqual(['conhecimento'])
     const t = await pegarTurnoDaConversa(workerId, min(1))
-    expect(t?.conversa?.ferramentas.liberadas).toEqual(['conhecimento'])
+    expect(t?.conversa?.ferramentas.liberadas).toEqual(['conhecimento', 'diagramas_e_telas'])
   })
 
   test('ideia em rascunho não aceita mensagem', async () => {

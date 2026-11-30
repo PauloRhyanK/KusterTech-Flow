@@ -59,8 +59,8 @@
       "nome": "archify",
       "versao": "a definir",
       "origem": "skill",
-      "perfis": ["planejador"],
-      "permissoes": "só leitura",
+      "perfis": ["planejador", "parceiro"],
+      "permissoes": "só leitura; no parceiro roda local, sem rede, e grava só em saida/ da pasta do agente",
       "requisitos": "não instalado na oficina; testar antes de depender",
       "opcional": true,
       "verificar": null
@@ -102,6 +102,16 @@
       "modoPadrao": "auto",
       "custo": "segundos",
       "permissoes": "o worker consulta o Flow filtrado pelo escopo da ideia; o agente não tem credencial",
+      "opcional": true,
+      "verificar": null
+    },
+    {
+      "nome": "diagramas-e-telas",
+      "origem": "worker: pasta saida/ do agente",
+      "perfis": ["parceiro"],
+      "modoPadrao": "auto",
+      "custo": "minutos",
+      "permissoes": "o agente escreve só HTML em saida/; o worker lê com limite",
       "opcional": true,
       "verificar": null
     }

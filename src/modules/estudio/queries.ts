@@ -281,6 +281,8 @@ export interface TelaDaConversa {
   espera: string | null
   consolidar: ReturnType<typeof podeConsolidar>
   ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
+  /** Modo de "Diagramas e Canvas" (chips Diagrama e Desenhar tela). */
+  desenhos: ModoDaFerramenta
 }
 
 const MENSAGENS_NA_TELA = 200
@@ -581,6 +583,7 @@ export async function obterConversa(
     ferramentasManuais: FERRAMENTAS_DO_PARCEIRO.filter(
       (f) => f.naConfiguracao && modos[f.nome] === 'manual',
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
+    desenhos: modos.diagramas_e_telas,
   }
 }
 

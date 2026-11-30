@@ -39,13 +39,18 @@ async function exigirSessao() {
 }
 
 const id = z.uuid({ error: 'Ideia inválida.' })
-const FERRAMENTAS = ['conhecimento', 'demandas_parecidas', 'ler_projeto'] as const
+const FERRAMENTAS = [
+  'conhecimento',
+  'demandas_parecidas',
+  'ler_projeto',
+  'diagramas_e_telas',
+] as const
 
 const respostaSchema = z.object({
   ideiaId: id,
   texto: z.string().max(MAX_TEXTO_DA_MENSAGEM, { error: 'O texto passou do limite.' }),
   opcao: z.string().max(120).nullable(),
-  ferramentasPedidas: z.array(z.enum(FERRAMENTAS)).max(3),
+  ferramentasPedidas: z.array(z.enum(FERRAMENTAS)).max(4),
 })
 
 /** O dono escreve na conversa (texto, opção da pergunta e ferramentas pedidas por chip). */
