@@ -4,6 +4,7 @@ import {
   escolher,
   lerRisco,
   paraOWorker,
+  rotear,
   voltaDaCotaClaude,
   type ContaLigada,
 } from './roteamento'
@@ -263,5 +264,44 @@ describe('voltaDaCotaClaude', () => {
   })
   test('sem conta Claude: null', () => {
     expect(voltaDaCotaClaude([CODEX], SEM_NADA, AGORA)).toBeNull()
+  })
+})
+
+describe('rotear (P3e)', () => {
+  const contas = {
+    todas: TODAS,
+    doWorker: new Set(['fabrica', 'fabrica-codex']),
+    ligadas: new Set(TODAS.map((c) => c.chave)),
+  }
+
+  test('a etapa vai para o modelo escolhido', () => {
+    expect(
+      rotear('implementacao', 'medio', contas, SEM_NADA, AGORA, 'codex:gpt-6.2-astra'),
+    ).toEqual({
+      escolha: { executor: 'codex', conta: 'fabrica-codex', modelo: 'gpt-6.2-astra' },
+      contaPrevista: 'fabrica-codex',
+    })
+  })
+
+  test('revisão e plano ignoram a escolha do dono (D2)', () => {
+    for (const tarefa of ['revisar', 'planejar', 'criticar'] as const) {
+      expect(
+        rotear(tarefa, 'medio', contas, SEM_NADA, AGORA, 'codex:gpt-6.2-astra')?.escolha,
+      ).toMatchObject({ executor: 'claude', conta: 'fabrica' })
+    }
+  })
+
+  test('modelo escolhido sem conta ligada e declarada: espera, não cai na regra (D3)', () => {
+    expect(rotear('implementacao', 'medio', contas, SEM_NADA, AGORA, 'codex:gpt-9')).toBeNull()
+    const semCodex = { ...contas, todas: TODAS.filter((c) => c.executor !== 'codex') }
+    expect(
+      rotear('implementacao', 'medio', semCodex, SEM_NADA, AGORA, 'codex:gpt-6.2-astra'),
+    ).toBeNull()
+  })
+
+  test('modelo escolhido sem cota: espera', () => {
+    expect(
+      rotear('leitura', 'medio', contas, semCota('fabrica-codex'), AGORA, 'codex:gpt-6.2-astra'),
+    ).toBeNull()
   })
 })

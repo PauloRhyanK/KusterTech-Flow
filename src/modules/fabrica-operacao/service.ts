@@ -42,13 +42,12 @@ import type { PacoteDoTurno } from './planejamento'
 import type { PacoteDaConversa } from '@/modules/estudio/turno'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
 import { lerContasDeclaradas } from './contas'
+import { contasLigadas } from './contas-do-banco'
 import {
-  decidir,
   lerRisco,
-  paraOWorker,
+  rotear,
   type ContaLigada,
   type Rotada,
-  type Escolha,
   type Executor,
   type TipoDeTarefa,
 } from './roteamento'
@@ -126,7 +125,6 @@ export async function semCotaAte(tx: Tx | typeof db, agora: Date): Promise<Map<s
 
 /** Por quanto tempo as contas que um worker declarou valem para os outros (uma execução dura até 1 h). */
 const VALIDADE_DAS_CONTAS_MS = 2 * 60 * 60_000
-const EXECUTORES_DE_CONTA = new Set(['claude', 'codex', 'agy'])
 
 /** O que o worker declarou em `X-Fabrica-Contas`; sem cabeçalho (worker antigo), só a principal. */
 function contasDoRegistro(registro: unknown): string[] {
@@ -164,7 +162,7 @@ export async function contextoDeContas(
   agora: Date,
 ): Promise<ContextoDeContas> {
   const [linhas, workers] = await Promise.all([
-    tx.contaDeExecucao.findMany({ where: { ligada: true } }),
+    contasLigadas(tx),
     tx.workerDaFabrica.findMany({
       where: { revogadoEm: null, pausado: false },
       select: { id: true, contas: true, ultimoSinalEm: true },
@@ -189,25 +187,19 @@ export async function contextoDeContas(
     lista.forEach((c) => declaradas.add(c))
   }
   const minhas = new Set(doWorker.filter((c) => (dona.get(c) ?? workerId) === workerId))
-  const todas = linhas
-    .filter((l) => declaradas.has(l.chave) && EXECUTORES_DE_CONTA.has(l.executor))
-    .map((l) => ({
-      chave: l.chave,
-      executor: l.executor as ContaLigada['executor'],
-      ordem: l.ordem,
-      modeloPadrao: l.modeloPadrao,
-      modelos: Array.isArray(l.modelos)
-        ? l.modelos.filter((m): m is string => typeof m === 'string')
-        : [],
-    }))
+  const todas = linhas.filter((l) => declaradas.has(l.chave))
   return { todas, doWorker: minhas, ligadas: new Set(linhas.map((l) => l.chave)) }
 }
 
-/** Quem roda a tarefa neste worker agora; null: espera (sem cota, ou a conta é de outro worker). */
+/**
+ * Quem roda a tarefa neste worker agora; null: espera (sem cota, ou a conta é de outro worker).
+ * `modeloEscolhido`: o `executor:modelo` que o dono escolheu na demanda (P3e); vale só para a etapa
+ * (D2) e, sem conta ligada e declarada que o tenha, a etapa espera em vez de trocar (D3).
+ */
 export type Rota = (
   tarefa: TipoDeTarefa,
   triagem: unknown,
-  escolhaDoDono?: Escolha | null,
+  modeloEscolhido?: string | null,
 ) => Rotada | null
 
 export function rotaCom(
@@ -215,15 +207,8 @@ export function rotaCom(
   semCota: ReadonlyMap<string, Date>,
   agora: Date,
 ): Rota {
-  return (tarefa, triagem, escolhaDoDono = null) =>
-    paraOWorker(
-      decidir(tarefa, lerRisco(triagem), contas.todas, semCota, agora, escolhaDoDono),
-      contas.todas,
-      contas.doWorker,
-      contas.ligadas,
-      semCota,
-      agora,
-    )
+  return (tarefa, triagem, modeloEscolhido = null) =>
+    rotear(tarefa, lerRisco(triagem), contas, semCota, agora, modeloEscolhido)
 }
 
 /** A rota deste worker agora, com a cota e as contas lidas do banco. */
@@ -1157,12 +1142,22 @@ export async function pegarTarefa(
       (
         await tx.revisaoDoPlano.findMany({
           where: { id: { in: [...new Set(linhas.map((l) => l.revisaoId))] } },
-          select: { id: true, conteudo: true },
+          select: {
+            id: true,
+            conteudo: true,
+            plano: { select: { demanda: { select: { modeloEscolhido: true } } } },
+          },
         })
-      ).map((r) => [r.id, r.conteudo]),
+      ).map((r) => [r.id, r]),
     )
-    const escolhaDa = (l: LinhaDaEtapa) =>
-      rota(l.tipo as TipoDaEtapa, triagemDe(conteudos.get(l.revisaoId)))
+    const escolhaDa = (l: LinhaDaEtapa) => {
+      const r = conteudos.get(l.revisaoId)
+      return rota(
+        l.tipo as TipoDaEtapa,
+        triagemDe(r?.conteudo),
+        r?.plano.demanda.modeloEscolhido ?? null,
+      )
+    }
     const porRevisao = new Map<string, LinhaDaEtapa[]>()
     for (const l of linhas) porRevisao.set(l.revisaoId, [...(porRevisao.get(l.revisaoId) ?? []), l])
     const candidatas: Etapa[] = []
