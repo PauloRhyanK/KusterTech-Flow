@@ -171,6 +171,18 @@ class AgenteIsoladoTest(unittest.TestCase):
         self.chamadas.append((list(args), k.get("input")))
         return subprocess.CompletedProcess(args, 0, b"PACOTE", b"")
 
+    def test_conferir_pede_ao_auxiliar_da_conta_e_le_so_os_booleanos(self):
+        def responder(args, *a, **k):
+            self.chamadas.append(list(args))
+            return subprocess.CompletedProcess(args, 0, b'{"login": true, "assinatura": "sim", "x": 1}', b"")
+
+        reserva = workspace.AgenteIsolado("fabrica-reserva", auxiliar="/usr/local/sbin/fabrica-agente")
+        with mock.patch.object(workspace.subprocess, "run", responder):
+            self.assertEqual(reserva.conferir("claude"), {"login": True, "assinatura": False})
+        self.assertEqual(
+            self.chamadas, [["sudo", "-n", "-u", "fabrica-reserva", "/usr/local/sbin/fabrica-agente", "conferir", "claude"]]
+        )
+
     def test_tudo_passa_pelo_auxiliar_via_sudo(self):
         with mock.patch.object(workspace.subprocess, "run", self.espiar):
             self.agente.receber(EX1, b"tar")

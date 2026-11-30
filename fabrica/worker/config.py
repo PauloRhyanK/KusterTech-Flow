@@ -3,6 +3,7 @@ import dataclasses
 import json
 import os
 import pathlib
+import re
 
 MODELOS_PADRAO = {
     "engenheiro": "sonnet",
@@ -14,6 +15,50 @@ MODELOS_PADRAO = {
     "extrator": "sonnet",
     "_": "sonnet",
 }
+
+
+MODELOS_DO_CLAUDE = ("opus", "sonnet", "haiku")
+EXECUTORES = ("claude", "codex", "agy")
+_CHAVE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+
+
+@dataclasses.dataclass(frozen=True)
+class Conta:
+    """Conta de execução (P3): um usuário Unix com o login de uma assinatura, o binário e os modelos dela."""
+
+    chave: str
+    executor: str
+    binario: str
+    modelos: tuple[str, ...]
+
+
+def contas_do_ambiente(env, claude: str) -> dict[str, "Conta"]:
+    """`FABRICA_CONTAS` (JSON `{chave: {executor, binario, modelos}}`); sem ela, a conta é o usuário do agente
+    (ou `fabrica`), com o Claude da config. Cada conta é de um worker só: o auxiliar mata os processos dela."""
+    if not env.get("FABRICA_CONTAS"):
+        chave = env.get("FABRICA_USUARIO_DO_AGENTE") or "fabrica"
+        return {chave: Conta(chave, "claude", claude, MODELOS_DO_CLAUDE)}
+    try:
+        lidas = json.loads(env["FABRICA_CONTAS"])
+    except ValueError:
+        raise ValueError("FABRICA_CONTAS não é JSON (use aspas simples em volta no .env)") from None
+    contas = {}
+    for chave, c in lidas.items():
+        if not _CHAVE.fullmatch(chave) or chave == "root" or not isinstance(c, dict):
+            raise ValueError(f"conta inválida em FABRICA_CONTAS: {chave!r}")
+        if c.get("executor") not in EXECUTORES or not c.get("binario") or not c.get("modelos"):
+            raise ValueError(f"a conta {chave} precisa de executor (claude, codex ou agy), binario e modelos")
+        contas[chave] = Conta(chave, c["executor"], str(c["binario"]), tuple(str(m) for m in c["modelos"]))
+    conta_padrao(contas)
+    return contas
+
+
+def conta_padrao(contas: dict) -> str:
+    """A primeira conta do Claude: é dela a busca com IA, a extração e o conserto (só rodam no Claude)."""
+    for chave, conta in contas.items():
+        if conta.executor == "claude":
+            return chave
+    raise ValueError("o worker precisa de ao menos uma conta do Claude")
 
 
 @dataclasses.dataclass
@@ -43,6 +88,14 @@ class Config:
     whisper_python: str | None = None
     janela_da_transcricao: str = "22-6"
     extracao_max_usd: float = 2.0
+    # contas de execução (P3c); vazio: a do usuário do agente (ou `fabrica`) com o Claude acima
+    contas: dict = dataclasses.field(default_factory=dict)
+
+    def contas_efetivas(self) -> dict[str, "Conta"]:
+        if self.contas:
+            return self.contas
+        chave = self.usuario_do_agente or "fabrica"
+        return {chave: Conta(chave, "claude", self.claude, MODELOS_DO_CLAUDE)}
 
     def modelo(self, papel: str) -> str:
         return self.modelos.get(papel) or self.modelos["_"]
@@ -75,4 +128,5 @@ def do_ambiente(env=os.environ) -> Config:
         if env.get("FABRICA_WHISPER_PYTHON") else None,
         janela_da_transcricao=env.get("FABRICA_JANELA_DA_TRANSCRICAO", "22-6"),
         extracao_max_usd=float(env.get("FABRICA_EXTRACAO_MAX_USD", "2.0")),
+        contas=contas_do_ambiente(env, env.get("FABRICA_CLAUDE", "claude")),
     )

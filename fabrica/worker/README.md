@@ -64,6 +64,28 @@ systemctl --user daemon-reload
 # ligar só depois dos exercícios: systemctl --user enable --now fabrica-worker
 ```
 
+### Contas de execução (P3)
+
+Cada usuário de agente é uma **conta de execução** (`ContaDeExecucao` no Flow): `fabrica` (Claude principal),
+`fabrica-reserva` (Claude reserva), `fabrica-codex`, `fabrica-agy`. O worker confere o login de cada conta sua com
+`fabrica-agente conferir <executor>` (só "tem login" e "é de assinatura", nunca o conteúdo; chave de API paga fica de
+fora), refaz isso a cada 10 min e declara as boas no cabeçalho `X-Fabrica-Contas`. O Flow só entrega a ele tarefa de
+conta declarada e diz na tarefa qual conta usar. Sem `FABRICA_CONTAS`, a conta do worker é o
+`FABRICA_USUARIO_DO_AGENTE` com o Claude de `FABRICA_CLAUDE`. Com ela (JSON), um worker pode ter várias:
+
+```bash
+FABRICA_CONTAS='{"fabrica":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"]}}'
+```
+
+A primeira conta do Claude é a padrão: dela são a busca com IA, a extração de reuniões e o conserto de
+publicação. O auxiliar só roda binário de `/opt/{claude,codex,agy}` que seja todo do root (arquivo e pastas acima,
+sem escrita de grupo ou de outros) e só se o login da conta for de assinatura. **Instale o auxiliar novo antes de
+atualizar o worker** (o worker novo com o auxiliar antigo não declara contas e segue como antes).
+
+**Cada conta é de um worker só** (o auxiliar mata todos os processos do usuário antes e depois de cada execução).
+Se dois workers declararem a mesma, o Flow a dá ao mais antigo. Conta nova no worker precisa da linha no sudoers
+(abaixo) e do login feito pelo dono como aquele usuário.
+
 ### Mais de um worker
 
 Cada worker extra roda uma tarefa por vez, em paralelo com os outros. Ele precisa de um **usuário de agente
