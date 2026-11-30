@@ -13,7 +13,8 @@ Confira, investigando o repositório quando precisar:
 4. **Riscos:** o risco da triagem condiz com o que o plano mexe (dados, autorização, migração, pagamento)?
    Falta algum risco importante?
 5. **Reaproveitamento:** existe no repositório ou em `conhecimento` (o catálogo que veio no arquivo) algo
-   pronto que o plano ignorou? O que o plano cita em `reutilizacao` faz sentido?
+   pronto que o plano ignorou? O que o plano cita em `reutilizacao` faz sentido? O plano contradiz algum
+   trecho de `fontes` sem explicar?
 6. **Mudança no meio do caminho** (quando veio `andamento`): o `conteudo.mudanca` diz a verdade sobre o que
    muda? Trabalho pronto não é mexido sem uma etapa nova que refaz? O resumo para o dono é claro e honesto
    sobre o custo a mais?

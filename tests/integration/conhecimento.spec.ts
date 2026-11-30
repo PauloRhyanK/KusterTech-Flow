@@ -87,6 +87,26 @@ async function catalogo() {
         ...mais,
       },
     })
+  // fontes (K1): um trecho de A e outro de B com a mesma palavra
+  const fonte = async (titulo: string, clienteId: string) => {
+    const f = await db.fonteDeConhecimento.create({
+      data: { titulo, tipo: 'texto', clienteId, criadaPorId: admin.usuarioId },
+    })
+    const r = await db.revisaoDaFonte.create({
+      data: {
+        fonteId: f.id,
+        numero: 1,
+        hash: titulo.padEnd(64, '0'),
+        tamanho: 1,
+        mime: 'text/plain',
+      },
+    })
+    await db.fragmento.create({
+      data: { revisaoId: r.id, ordem: 0, texto: `Os custos combinados com ${titulo}.` },
+    })
+  }
+  await fonte('Ata do cliente A', a.id)
+  await fonte('Ata sigilosa do B', b.id)
   return {
     empresa: await item('empresa', { camada: 'empresa' }),
     deA: await item('de-a', { clienteId: a.id }),
@@ -132,6 +152,9 @@ describe('catálogo de conhecimento (M4d)', () => {
     expect(noPacote).not.toContain(c.deOutroProjeto.id)
     expect(noPacote).not.toContain(c.desatualizado.id)
     expect(JSON.stringify(turno)).not.toContain('Custos de-b')
+    // K1: trechos das fontes no pacote só do escopo da demanda
+    expect(turno!.planejamento!.fontes.map((f) => f.fonte)).toEqual(['Ata do cliente A'])
+    expect(JSON.stringify(turno)).not.toContain('sigilosa')
   })
 
   test('AC05: reaproveitamento citado com item visível e versão certa passa; de outro cliente ou versão errada não', async () => {

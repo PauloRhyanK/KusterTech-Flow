@@ -68,8 +68,12 @@ export async function exigirArmazenamento(): Promise<string> {
   return dir
 }
 
-/** Subpasta do volume: as demandas e as conversas do Decidir (`<dir>/<pasta>/<dono>/<arquivo>`). */
-export type Pasta = 'demandas' | 'conversas'
+/**
+ * Subpasta do volume: as demandas, as conversas do Decidir e as fontes do conhecimento
+ * (`<dir>/<pasta>/<dono>/<arquivo>`).
+ */
+export type Pasta = 'demandas' | 'conversas' | 'conhecimento'
+const PASTAS: readonly Pasta[] = ['demandas', 'conversas', 'conhecimento']
 
 /** `<dir>/<pasta>/<demandaId>/<arquivoId>`; só ids uuid entram no caminho (nunca o nome enviado). */
 export function caminhoDoArquivo(
@@ -80,7 +84,7 @@ export function caminhoDoArquivo(
   if (!UUID.test(demandaId) || !UUID.test(arquivoId)) {
     throw new Error('Identificador de arquivo inválido.')
   }
-  if (pasta !== 'demandas' && pasta !== 'conversas') throw new Error('Pasta de arquivos inválida.')
+  if (!PASTAS.includes(pasta)) throw new Error('Pasta de arquivos inválida.')
   const raiz = resolve(/* turbopackIgnore: true */ diretorioDosArquivos())
   const caminho = resolve(raiz, pasta, demandaId, arquivoId)
   if (!caminho.startsWith(raiz + sep)) throw new Error('Caminho fora do diretório de arquivos.')

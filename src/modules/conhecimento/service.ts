@@ -4,6 +4,7 @@
  * aprendizado criada na entrega.
  */
 import { Prisma } from '@prisma/client'
+import { guardarVersao } from './versoes'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
@@ -24,8 +25,6 @@ export interface ItemParaOPlanejador {
 
 /** O planejador lê o que foi confirmado ou marcado como hipótese; proposta (texto da IA) só depois da curadoria. */
 const SITUACOES_UTEIS = ['confirmado', 'hipotese'] as const
-/** Antes de pontuar, quantos itens trazer (confirmados primeiro, depois os mais recentes). */
-const CANDIDATOS = 500
 
 /** Situação útil e dentro da validade: o que o planejador pode ler e citar. */
 const ondeUtil = (agora: Date): Prisma.ItemDeConhecimentoWhereInput => ({
@@ -43,17 +42,6 @@ async function escopoDaDemanda(c: Cliente, demandaId: string): Promise<EscopoDaD
   return { projetoId: d.projetoId, clientes: d.projeto.clientes.map((x) => x.clienteId) }
 }
 
-/** Filtro do banco equivalente a `visivelPara` (que ainda é conferido item a item depois). */
-function ondeVisivel(e: EscopoDaDemanda): Prisma.ItemDeConhecimentoWhereInput {
-  const clienteOk: Prisma.ItemDeConhecimentoWhereInput = {
-    OR: [{ clienteId: null }, { clienteId: { in: e.clientes } }],
-  }
-  const projetoOk: Prisma.ItemDeConhecimentoWhereInput = {
-    OR: [{ projetoId: null }, { projetoId: e.projetoId }],
-  }
-  return { AND: [clienteOk, projetoOk] }
-}
-
 /**
  * Itens que o planejador desta demanda pode ler: escopo da demanda, situação útil e dentro da validade.
  * Com termos, os que mais casam vêm primeiro; o projeto da demanda desempata.
@@ -67,35 +55,27 @@ export async function buscarParaDemanda(
 ): Promise<ItemParaOPlanejador[]> {
   const escopo = await escopoDaDemanda(c, demandaId)
   if (escopo === null) return []
-  const linhas = await c.itemDeConhecimento.findMany({
-    where: { AND: [ondeVisivel(escopo), ondeUtil(agora)] },
-    // 'confirmado' vem antes de 'hipotese' na ordem alfabética
-    orderBy: [{ situacao: 'asc' }, { atualizadoEm: 'desc' }],
-    take: CANDIDATOS,
-    select: {
-      id: true,
-      camada: true,
-      titulo: true,
-      resumo: true,
-      origemUrl: true,
-      versao: true,
-      situacao: true,
-      clienteId: true,
-      projetoId: true,
-    },
-  })
-  const pontos = (l: (typeof linhas)[number]) => {
-    const alvo = `${l.titulo} ${l.resumo}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-    return (
-      termos.filter((t) => alvo.includes(t)).length * 2 + (l.projetoId === escopo.projetoId ? 1 : 0)
-    )
-  }
+  const clientes = escopo.clientes.length > 0 ? escopo.clientes : ['']
+  // busca textual do K1: os que casam com os termos primeiro; o projeto da demanda desempata
+  const ordem =
+    termos.length > 0
+      ? Prisma.sql`(i.busca @@ ${consultaDosTermos(termos)}) DESC, ts_rank(i.busca, ${consultaDosTermos(termos)}) DESC,`
+      : Prisma.empty
+  const linhas = await c.$queryRaw<
+    (ItemParaOPlanejador & { clienteId: string | null; projetoId: string | null })[]
+  >`
+    SELECT i.id, i.camada, i.titulo, i.resumo, i."origemUrl", i.versao, i.situacao, i."clienteId", i."projetoId"
+    FROM "ItemDeConhecimento" i
+    WHERE i.situacao IN (${Prisma.join([...SITUACOES_UTEIS])})
+      AND i.sensibilidade <> 'restrita'
+      AND (i."validoAte" IS NULL OR i."validoAte" > ${agora})
+      AND (i."clienteId" IS NULL OR i."clienteId" IN (${Prisma.join(clientes)}))
+      AND (i."projetoId" IS NULL OR i."projetoId" = ${escopo.projetoId})
+    ORDER BY ${ordem} (i."projetoId" IS NOT NULL) DESC, i.situacao ASC, i."atualizadoEm" DESC
+    LIMIT ${limite}`
   return linhas
     .filter((l) => visivelPara(l, escopo))
-    .map((l) => ({ l, p: pontos(l) }))
-    .sort((a, b) => b.p - a.p)
-    .slice(0, limite)
-    .map(({ l }) => ({
+    .map((l) => ({
       id: l.id,
       camada: l.camada,
       titulo: l.titulo,
@@ -103,6 +83,58 @@ export async function buscarParaDemanda(
       origemUrl: l.origemUrl,
       versao: l.versao,
       situacao: l.situacao,
+    }))
+}
+
+/** "a or b or c" na busca do Postgres, normalizada como o índice. */
+const consultaDosTermos = (termos: string[]) =>
+  Prisma.sql`websearch_to_tsquery('portuguese', conhecimento_normalizar(${termos.join(' or ')}))`
+
+export interface TrechoParaOPlanejador {
+  fonte: string
+  revisao: number
+  pagina: number | null
+  inicioSeg: number | null
+  trecho: string
+}
+
+/**
+ * Trechos das fontes que o planejador desta demanda pode ler (escopo da demanda, fonte não removida e não
+ * restrita), os que mais casam com os termos. Sem termos, nada.
+ */
+export async function trechosParaDemanda(
+  c: Cliente,
+  demandaId: string,
+  termos: string[],
+  limite = 5,
+): Promise<TrechoParaOPlanejador[]> {
+  const escopo = await escopoDaDemanda(c, demandaId)
+  if (escopo === null || termos.length === 0) return []
+  const clientes = escopo.clientes.length > 0 ? escopo.clientes : ['']
+  const q = consultaDosTermos(termos)
+  const linhas = await c.$queryRaw<
+    (TrechoParaOPlanejador & { clienteId: string | null; projetoId: string | null })[]
+  >`
+    SELECT fo.titulo AS fonte, r.numero AS revisao, fr.pagina, fr."inicioSeg", fo."clienteId", fo."projetoId",
+      ts_headline('portuguese', fr.texto, ${q}, 'MaxWords=40, MinWords=15, MaxFragments=1') AS trecho
+    FROM "Fragmento" fr
+    JOIN "RevisaoDaFonte" r ON r.id = fr."revisaoId"
+    JOIN "FonteDeConhecimento" fo ON fo.id = r."fonteId"
+    WHERE fr.busca @@ ${q}
+      AND fo.estado <> 'removida'
+      AND fo.classificacao <> 'restrita'
+      AND (fo."clienteId" IS NULL OR fo."clienteId" IN (${Prisma.join(clientes)}))
+      AND (fo."projetoId" IS NULL OR fo."projetoId" = ${escopo.projetoId})
+    ORDER BY ts_rank(fr.busca, ${q}) DESC
+    LIMIT ${limite}`
+  return linhas
+    .filter((l) => visivelPara(l, escopo))
+    .map((l) => ({
+      fonte: l.fonte,
+      revisao: l.revisao,
+      pagina: l.pagina,
+      inicioSeg: l.inicioSeg,
+      trecho: l.trecho,
     }))
 }
 
@@ -178,10 +210,32 @@ export async function importarConhecimento(
     }
     const existente = await db.itemDeConhecimento.findFirst({
       where: { chave: it.chave, ...escopo },
-      select: { id: true },
+      select: {
+        id: true,
+        camada: true,
+        titulo: true,
+        resumo: true,
+        origemUrl: true,
+        versao: true,
+        situacao: true,
+        validoAte: true,
+      },
     })
     if (existente) {
-      await db.itemDeConhecimento.update({ where: { id: existente.id }, data: dados })
+      const mudou =
+        existente.camada !== dados.camada ||
+        existente.titulo !== dados.titulo ||
+        existente.resumo !== dados.resumo ||
+        existente.origemUrl !== (dados.origemUrl ?? null) ||
+        existente.versao !== dados.versao ||
+        existente.situacao !== dados.situacao ||
+        (existente.validoAte?.getTime() ?? null) !== (dados.validoAte?.getTime() ?? null)
+      if (!mudou) continue
+      // reimportar não apaga o histórico: a versão anterior fica guardada (K1)
+      await db.$transaction(async (tx) => {
+        await guardarVersao(tx, existente.id, { autorId: sujeito.usuarioId, motivo: 'importação' })
+        await tx.itemDeConhecimento.update({ where: { id: existente.id }, data: dados })
+      })
       atualizados++
     } else {
       await db.itemDeConhecimento.create({ data: { chave: it.chave, ...escopo, ...dados } })

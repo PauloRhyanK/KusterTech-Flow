@@ -212,6 +212,8 @@ export interface PropostaDeRevisao {
   etapas: unknown
   origem: 'planejador' | 'dono'
   modeloPlanejador?: string | null
+  /** Itens de conhecimento (id e versão) que o pacote do planejador trouxe (K1). */
+  conhecimentoConsultado?: { itemId: string; versao: string }[]
 }
 
 export interface RevisaoProposta {
@@ -519,6 +521,9 @@ export async function proporRevisaoNa(
       estado: problemas.length > 0 ? 'invalida' : 'validada',
       problemas: problemas.length > 0 ? problemas : Prisma.DbNull,
       modeloPlanejador: e.modeloPlanejador ?? null,
+      conhecimentoConsultado: e.conhecimentoConsultado
+        ? (e.conhecimentoConsultado as Prisma.InputJsonValue)
+        : Prisma.DbNull,
     },
     select: { id: true },
   })

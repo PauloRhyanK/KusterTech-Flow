@@ -1855,6 +1855,8 @@ model TurnoDePlanejamento {
   podePerguntar   Boolean          @default(false)
   /// Conta da assinatura escolhida pela regra (M5a).
   conta           String?
+  /// Itens de conhecimento (id e versão) que o pacote deste turno levou ao planejador (K1).
+  conhecimento    Json?
   tokens          Int?
   /// Última mensagem (seq) que foi no pacote: o que o dono escrever depois ainda não foi lido.
   ateSeq          BigInt?
