@@ -115,6 +115,7 @@ const TELA: TelaDaConversa = {
   espera: null,
   consolidar: { ok: false, motivo: 'Escolha o projeto onde a demanda vai nascer.' },
   ferramentasManuais: [{ nome: 'conhecimento', rotulo: 'Base de conhecimento' }],
+  canvas: null,
 }
 
 const com = (extra: Partial<TelaDaConversa>, ideia: Partial<TelaDaConversa['ideia']> = {}) => ({
