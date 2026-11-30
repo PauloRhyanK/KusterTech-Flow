@@ -1146,4 +1146,6 @@ export interface PaginaDaDemanda {
   descartada: boolean
   /** "Encerrar demanda": quem gerencia, com a demanda ainda aberta. */
   podeEncerrar: boolean
+  /** Ainda não encerrada (no ar, entregue, orientada ou descartada). */
+  aberta: boolean
 }

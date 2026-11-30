@@ -644,6 +644,7 @@ export async function obterPaginaDaDemanda(
     podeAgir,
     descartada: d.encerrada === 'descartada',
     podeEncerrar: podeAgir && d.encerrada === null,
+    aberta: d.encerrada === null,
   }
 }
 

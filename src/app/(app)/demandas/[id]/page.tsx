@@ -47,8 +47,8 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
   const mudanca = comFabrica ? await obterMudancaDaDemanda(sessao.sujeito, p.id) : null
   const podeMudar =
     Boolean(comFabrica) &&
+    p.aberta &&
     !p.entrega &&
-    !p.descartada &&
     autorizar(sessao.sujeito, 'configuracoes.gerenciar')
 
   return (

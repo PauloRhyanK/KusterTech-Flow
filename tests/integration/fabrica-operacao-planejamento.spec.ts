@@ -289,6 +289,8 @@ describe('planejamento (M4b)', () => {
     })
     expect(v4.estado).toBe('invalida')
     expect(JSON.stringify(v4.problemas)).toMatch(/custos.*já está pronta/)
+    // a versão mais nova (inválida) não tem quadro: a mudança da versão 3 não fala por ela
+    expect(await obterMudancaDaDemanda(admin, demandaId)).toBeNull()
     const ultima = await db.mensagemDoPlanejamento.findFirstOrThrow({
       where: { demandaId, tipo: 'plano', texto: { startsWith: 'Versão 3' } },
     })

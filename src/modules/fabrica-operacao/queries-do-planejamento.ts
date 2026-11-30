@@ -201,9 +201,15 @@ export async function obterMudancaDaDemanda(
   exigirPermissao(sujeito, 'desenvolvimento.ler')
   const d = await db.demanda.findUnique({
     where: { id: demandaId },
-    select: { motor: true, encerrada: true, entregueEm: true },
+    select: { motor: true, encerrada: true, entregueEm: true, temTela: true },
   })
   if (!d || d.motor !== 'v2' || d.encerrada !== null || d.entregueEm !== null) return null
+  // só a versão mais nova do plano: uma mudança antiga não fala por uma versão posterior
+  const maisNova = await db.revisaoDoPlano.findFirst({
+    where: { plano: { demandaId } },
+    orderBy: { numero: 'desc' },
+    select: { id: true },
+  })
   const revisoes = await db.revisaoDoPlano.findMany({
     where: { plano: { demandaId }, estado: { in: ['validada', 'criticada', 'aprovada'] } },
     orderBy: { numero: 'desc' },
@@ -220,9 +226,10 @@ export async function obterMudancaDaDemanda(
   const comMudanca = revisoes.find(
     (r) => mudancaSchema.safeParse((r.conteudo as { mudanca?: unknown } | null)?.mudanca).success,
   )
-  if (!comMudanca) return null
+  if (!comMudanca || comMudanca.id !== maisNova?.id) return null
   const mudanca = mudancaSchema.parse((comMudanca.conteudo as { mudanca: unknown }).mudanca)
   const andamento = (await andamentoDaDemanda(db, demandaId)) ?? []
+  const tela = await lerTela(demandaId, d.temTela, false)
   const pendente = comMudanca.estado !== 'aprovada'
   let seguradas = new Set<string>()
   if (pendente && Array.isArray(comMudanca.etapasPropostas)) {
@@ -257,10 +264,8 @@ export async function obterMudancaDaDemanda(
   return {
     numero: comMudanca.numero,
     pendente,
-    aprovar:
-      comMudanca.estado === 'criticada'
-        ? { revisaoId: comMudanca.id, hash: comMudanca.hash, numero: comMudanca.numero }
-        : null,
+    // o botão segue a regra da tela do planejamento (turno rodando, pedido do dono não lido…)
+    aprovar: pendente && tela.aprovar?.revisaoId === comMudanca.id ? tela.aprovar : null,
     quadro: quadroDaMudanca({ mudanca, andamento, seguradas }),
   }
 }
