@@ -144,4 +144,40 @@ describe('Planejar comigo abre o Estúdio', () => {
       ],
     })
   })
+
+  test('ideia sem cliente: a folha lista só projetos de todos os clientes marcados no escopo', async () => {
+    const repo = (projetoId: string, n: number) =>
+      db.repositorioGitHub.create({
+        data: {
+          githubId: BigInt(8900 + n),
+          instalacaoId: BigInt(1),
+          nomeCompleto: `exemplo/s-${n}`,
+          urlHtml: `https://github.com/exemplo/s-${n}`,
+          privado: false,
+          projetoId,
+          vinculadoEm: AGORA,
+          catalogadoEm: AGORA,
+        } as never,
+      })
+    await repo(portal, 1)
+    const loja = await db.cliente.create({
+      data: { nome: 'Loja Exemplo', nomeNormalizado: 'loja exemplo' },
+    })
+    const vitrine = await db.projeto.create({
+      data: {
+        nome: 'Vitrine Exemplo',
+        nomeNormalizado: 'vitrine exemplo',
+        motorPadrao: 'v2',
+        clientes: { create: { clienteId: loja.id } },
+      },
+    })
+    await repo(vitrine.id, 2)
+    const { ideiaId } = await criarIdeia(admin, { origem: 'ideia', texto: 'Agenda' }, AGORA)
+    await db.ideia.update({
+      where: { id: ideiaId },
+      data: { escopo: { conversa: true, clientes: [clinica], projetos: [], padroes: false } },
+    })
+    const dados = await obterConsolidacao(admin, ideiaId)
+    expect(dados?.projetos.map((p) => p.nome)).toEqual(['Portal Exemplo'])
+  })
 })

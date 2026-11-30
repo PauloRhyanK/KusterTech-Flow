@@ -27,6 +27,7 @@ import {
   nivelDoBanco,
   podeConsolidar,
   podeLerOEscopoMarcado,
+  projetoServeAoEscopo,
   podeVerIdeia,
   type AprovacaoVisual,
   type Autonomia,
@@ -452,6 +453,29 @@ export async function liberarWeb(
 
 // ---------------------------------------------------------------- consolidar
 
+export const CLIENTES_FORA_DO_PROJETO =
+  'Este projeto não é de todos os clientes que a conversa leu. Escolha um projeto desses clientes ou desmarque o cliente em "Como vamos trabalhar".'
+
+/** Ideia sem projeto: o projeto escolhido tem de ser de todos os clientes do escopo da ideia. */
+async function conferirClientesDoEscopo(
+  tx: Tx | typeof db,
+  ideiaId: string,
+  projetoId: string,
+): Promise<void> {
+  const ideia = await tx.ideia.findUniqueOrThrow({
+    where: { id: ideiaId },
+    select: { escopo: true },
+  })
+  const projeto = await tx.projeto.findUniqueOrThrow({
+    where: { id: projetoId },
+    select: { clientes: { select: { clienteId: true } } },
+  })
+  const clientes = projeto.clientes.map((c) => c.clienteId)
+  if (!projetoServeAoEscopo(lerEscopo(ideia.escopo), clientes)) {
+    throw new ErroDeDominio(CLIENTES_FORA_DO_PROJETO)
+  }
+}
+
 export interface Consolidacao {
   /** Obrigatório quando a ideia não tem projeto. */
   projetoId: string | null
@@ -544,6 +568,7 @@ export async function consolidarIdeia(
   }
   if (ideia.projetoId === null) {
     await conferirEscopo({ clienteId: ideia.clienteId, projetoId })
+    await conferirClientesDoEscopo(db, ideiaId, projetoId)
   }
   // confere antes de abrir a demanda (mensagem certa sem custo); a conferência que vale é a da transação
   const antes = await fotoDaConsolidacao(db, ideiaId, projetoId)
@@ -572,6 +597,8 @@ export async function consolidarIdeia(
       await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
       const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId)
       if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
+      // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência
+      if (ideia.projetoId === null) await conferirClientesDoEscopo(tx, ideiaId, projetoId)
       if (agoraNaTrava.descricao !== antes.descricao) {
         // uma decisão mudou entre a leitura e a trava: a demanda leva o painel de agora
         await tx.demanda.update({

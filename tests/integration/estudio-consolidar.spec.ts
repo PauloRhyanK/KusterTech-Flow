@@ -1,7 +1,12 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { configurarIdeia, consolidarIdeia, criarIdeia } from '@/modules/estudio/service'
+import {
+  CLIENTES_FORA_DO_PROJETO,
+  configurarIdeia,
+  consolidarIdeia,
+  criarIdeia,
+} from '@/modules/estudio/service'
 import { limparBanco } from './banco-de-teste'
 
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
@@ -59,14 +64,18 @@ afterAll(async () => {
 
 /** Ideia em conversa, com decisões, pendência e material no painel. */
 async function ideiaEmConversa(
-  o: { projetoId?: string | null; nivel?: 'aprovar_desenho' | 'vai_sozinho' } = {},
+  o: {
+    projetoId?: string | null
+    clienteId?: string | null
+    nivel?: 'aprovar_desenho' | 'vai_sozinho'
+  } = {},
 ): Promise<string> {
   const { ideiaId } = await criarIdeia(
     admin,
     {
       origem: 'ideia',
       texto: 'Agenda online da Clínica Exemplo',
-      clienteId: clinica,
+      clienteId: o.clienteId === undefined ? clinica : o.clienteId,
       projetoId: o.projetoId === undefined ? portal : o.projetoId,
     },
     min(-60),
@@ -203,6 +212,32 @@ describe('consolidar a ideia', () => {
       portal,
     )
     expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).projetoId).toBe(portal)
+  })
+
+  test('ideia sem cliente nem projeto não leva o que leu de um cliente para o projeto de outro', async () => {
+    const loja = await db.cliente.create({
+      data: { nome: 'Loja Exemplo', nomeNormalizado: 'loja exemplo' },
+    })
+    const vitrine = await db.projeto.create({
+      data: {
+        nome: 'Vitrine Exemplo',
+        nomeNormalizado: 'vitrine exemplo',
+        motorPadrao: 'v2',
+        clientes: { create: { clienteId: loja.id } },
+      },
+    })
+    await repositorio(vitrine.id, 4)
+    // a conversa leu o conhecimento da Clínica (escopo), mas a ideia não tem cliente
+    const ideiaId = await ideiaEmConversa({ projetoId: null, clienteId: null })
+    await expect(consolidar(ideiaId, { projetoId: vitrine.id })).rejects.toThrow(
+      CLIENTES_FORA_DO_PROJETO,
+    )
+    expect(await db.demanda.count()).toBe(0)
+    // o projeto da Clínica serve
+    const { demandaId } = await consolidar(ideiaId, { projetoId: portal })
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).projetoId).toBe(
+      portal,
+    )
   })
 
   test('projeto de outro cliente é recusado', async () => {

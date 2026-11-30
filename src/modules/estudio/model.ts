@@ -253,6 +253,15 @@ export function vezDoTurnoDoEstudio(f: FotoDaIdeia, agora: Date): VezDoEstudio |
 /** O último motivo de `podeConsolidar` antes do motor: a folha de consolidar pede o projeto. */
 export const MOTIVO_SEM_PROJETO = 'Escolha o projeto onde a demanda vai nascer.'
 
+/**
+ * Ideia sem projeto consolida só num projeto de todos os clientes que a conversa leu (`escopo.clientes`):
+ * decisões e materiais de um cliente nunca vão para a demanda de outro.
+ */
+export const projetoServeAoEscopo = (
+  escopo: { clientes: readonly string[] },
+  clientesDoProjeto: readonly string[],
+): boolean => escopo.clientes.every((c) => clientesDoProjeto.includes(c))
+
 export function podeConsolidar(f: {
   estado: EstadoDaIdeia
   turnoEmCurso: boolean

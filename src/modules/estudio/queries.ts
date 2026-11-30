@@ -17,6 +17,7 @@ import {
   parceirosDaTela,
   podeConsolidar,
   podeVerIdeia,
+  projetoServeAoEscopo,
   resumoDaIdeia,
   ROTULO_DA_ORIGEM,
   rotuloDoParceiro,
@@ -587,6 +588,7 @@ export async function obterConsolidacao(
       titulo: true,
       clienteId: true,
       projetoId: true,
+      escopo: true,
       projeto: { select: { id: true, nome: true } },
     },
   })
@@ -607,6 +609,7 @@ export async function obterConsolidacao(
     select: {
       id: true,
       nome: true,
+      clientes: { select: { clienteId: true } },
       repositorios: { orderBy: { nomeCompleto: 'asc' }, select: { id: true, nomeCompleto: true } },
     },
   })
@@ -615,6 +618,15 @@ export async function obterConsolidacao(
     projetoDaIdeia: ideia.projeto,
     projetos: projetos
       .filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor))
+      // a mesma regra do service: só projeto de todos os clientes que a conversa leu
+      .filter(
+        (p) =>
+          ideia.projetoId !== null ||
+          projetoServeAoEscopo(
+            lerEscopo(ideia.escopo),
+            p.clientes.map((c) => c.clienteId),
+          ),
+      )
       .map((p) => ({
         id: p.id,
         nome: p.nome,

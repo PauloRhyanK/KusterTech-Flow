@@ -13,6 +13,7 @@ import {
   parceirosDaTela,
   podeLerOEscopoMarcado,
   podeConsolidar,
+  projetoServeAoEscopo,
   resumoDaIdeia,
   vezDoTurnoDoEstudio,
   type EscopoDaIdeia,
@@ -543,5 +544,14 @@ describe('configuracaoAberta', () => {
     expect(configuracaoAberta('explorando')).toBe(true)
     expect(configuracaoAberta('consolidada')).toBe(false)
     expect(configuracaoAberta('arquivada')).toBe(false)
+  })
+})
+
+describe('projetoServeAoEscopo', () => {
+  it('projeto serve só se for de todos os clientes que a conversa leu', () => {
+    expect(projetoServeAoEscopo({ clientes: ['a'] }, ['a', 'b'])).toBe(true)
+    expect(projetoServeAoEscopo({ clientes: ['a', 'b'] }, ['a'])).toBe(false)
+    expect(projetoServeAoEscopo({ clientes: ['a'] }, ['b'])).toBe(false)
+    expect(projetoServeAoEscopo({ clientes: [] }, ['b'])).toBe(true)
   })
 })
