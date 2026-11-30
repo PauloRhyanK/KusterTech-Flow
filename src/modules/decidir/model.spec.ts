@@ -807,3 +807,58 @@ describe('planejamento na pilha', () => {
     }
   })
 })
+
+describe('reuniões na pilha (K2)', () => {
+  const fonte = {
+    id: 'f1',
+    titulo: 'Alinhamento do portal',
+    data: new Date('2026-11-18T15:00:00Z'),
+    duracaoSeg: 3120,
+    projeto: 'Portal de pedidos',
+  }
+  const proposta = (itemId: string) => ({
+    itemId,
+    tipo: 'decisao',
+    situacao: 'proposta',
+    titulo: `Proposta ${itemId}`,
+    resumo: 'R',
+    trecho: null,
+  })
+  it('uma reunião vira um item com as propostas; sem propostas, nada', () => {
+    const { itens } = pilha({
+      reunioes: [
+        { fonte, propostas: [proposta('a'), proposta('b')], foramAoDecidir: 0 },
+        { fonte: { ...fonte, id: 'f2' }, propostas: [], foramAoDecidir: 0 },
+      ],
+    })
+    expect(itens).toHaveLength(1)
+    expect(itens[0]).toMatchObject({
+      chave: 'reuniao:f1',
+      tipo: 'reuniao',
+      titulo: 'Reunião de 18/11',
+      projeto: 'Portal de pedidos',
+      pergunta: 'Isto foi decidido na reunião?',
+    })
+    expect(itens[0]!.linha).toMatch(/^Alinhamento do portal · 2 propostas/)
+  })
+  it('o conflito vem antes das demandas comuns e a reunião depois dos pedidos', () => {
+    const lado = { ...proposta('x'), fonte }
+    const { itens } = pilha({
+      demandas: [demanda({ id: 'p' })],
+      reunioes: [{ fonte, propostas: [proposta('a')], foramAoDecidir: 0 }],
+      conflitos: [
+        {
+          relacaoId: 'r1',
+          desde: new Date('2026-11-25T12:00:00Z'),
+          nova: lado,
+          existente: { ...lado, itemId: 'y' },
+        },
+      ],
+    })
+    expect(itens.map((i) => i.tipo)).toEqual(['conflito', 'pedido', 'reuniao'])
+    expect(itens[0]).toMatchObject({
+      chave: 'conflito:r1',
+      pergunta: 'Qual das duas vale daqui para frente?',
+    })
+  })
+})

@@ -17,6 +17,7 @@ import {
   pegarTarefa,
   type EtapaDoPlano,
 } from '@/modules/fabrica-operacao/service'
+import { fontesUsadasNaTela, reunioesDoProjeto } from '@/modules/conhecimento/reunioes'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -594,5 +595,92 @@ describe('pacote do planejador com o Estúdio (E6)', () => {
     expect(estudio?.materiais).toHaveLength(30)
     expect(estudio?.materiais[0]?.titulo).toBe('Material 31')
     expect(estudio?.omitidos).toEqual({ decisoes: 2, pendencias: 0, materiais: 2 })
+  })
+})
+
+describe('anexar reunião no Planejar comigo (K2)', () => {
+  async function reuniao(projetoId: string, transcrita: boolean) {
+    const f = await db.fonteDeConhecimento.create({
+      data: {
+        titulo: 'Alinhamento fictício',
+        tipo: 'audio',
+        projetoId,
+        estado: transcrita ? 'disponivel' : 'aguardando_processamento',
+        dataDoDocumento: new Date('2026-11-18T12:00:00Z'),
+        consentimento: 'teste',
+        criadaPorId: admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: `h-${Math.random()}`,
+            tamanho: 10,
+            mime: 'audio/ogg',
+            caminho: null,
+            fragmentos: transcrita
+              ? {
+                  create: [
+                    { ordem: 0, inicioSeg: 0, fimSeg: 60, texto: 'Abertura da reunião.' },
+                    { ordem: 1, inicioSeg: 1620, fimSeg: 1680, texto: 'Avisar pelo WhatsApp.' },
+                  ],
+                }
+              : undefined,
+          },
+        },
+      },
+    })
+    return f.id
+  }
+
+  test('a reunião anexada vai ao pacote do planejador e o plano mostra a fonte com o minuto', async () => {
+    const projetoId = (await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).projetoId
+    const pronta = await reuniao(projetoId, true)
+    const aguardando = await reuniao(projetoId, false)
+    const outro = await db.projeto.create({ data: { nome: 'Outro', nomeNormalizado: 'outro' } })
+    const deOutro = await reuniao(outro.id, true)
+
+    await expect(
+      responderNoPlanejamento(admin, demandaId, { fonteId: aguardando }),
+    ).rejects.toThrow(/ainda não foi transcrita/)
+    await expect(responderNoPlanejamento(admin, demandaId, { fonteId: deOutro })).rejects.toThrow(
+      /não encontrada/,
+    )
+    await responderNoPlanejamento(admin, demandaId, { fonteId: pronta }, AGORA)
+    const m = await db.mensagemDoPlanejamento.findFirstOrThrow({ where: { demandaId } })
+    expect([m.texto, m.fonteId]).toEqual([
+      'Anexei a reunião “Alinhamento fictício” (18/11).',
+      pronta,
+    ])
+
+    const t = await pegarTurno(w1, depois(1))
+    expect(t?.planejamento?.reunioes).toEqual([
+      {
+        fonteId: pronta,
+        titulo: 'Alinhamento fictício',
+        data: '2026-11-18',
+        cortada: false,
+        trechos: [
+          { inicioSeg: 0, fimSeg: 60, texto: 'Abertura da reunião.' },
+          { inicioSeg: 1620, fimSeg: 1680, texto: 'Avisar pelo WhatsApp.' },
+        ],
+      },
+    ])
+
+    const usadas = await fontesUsadasNaTela(admin, projetoId, [
+      { fonteId: pronta, inicioSeg: 1630, ponto: 'Aviso pelo WhatsApp' },
+      { fonteId: deOutro, inicioSeg: 10, ponto: 'De outro projeto' },
+    ])
+    expect(usadas).toHaveLength(1)
+    expect(usadas[0]).toMatchObject({
+      titulo: 'Alinhamento fictício',
+      ponto: 'Aviso pelo WhatsApp',
+      trecho: { inicioSeg: 1630, fimSeg: 1680, texto: 'Avisar pelo WhatsApp.', audio: false },
+    })
+    const lista = await reunioesDoProjeto(admin, projetoId)
+    expect(lista.map((r) => [r.id, r.pronta])).toEqual(
+      expect.arrayContaining([
+        [pronta, true],
+        [aguardando, false],
+      ]),
+    )
   })
 })

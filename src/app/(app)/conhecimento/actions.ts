@@ -10,6 +10,7 @@ import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { adicionarFonte, removerFonte } from '@/modules/conhecimento/fontes'
 import { mudarSituacao } from '@/modules/conhecimento/itens'
+import { confirmarFatosEmLote, decidirProposta } from '@/modules/conhecimento/reunioes'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDoConhecimento {
@@ -114,5 +115,52 @@ export async function decidirItemAction(
     return { sucesso: 'Feito.' }
   } catch (erro) {
     return traduzir(erro, 'decidir o item')
+  }
+}
+
+const loteSchema = z.object({
+  fonteId: z.uuid(),
+  itemIds: z.array(z.uuid()).min(1).max(100),
+})
+
+/** Confirma de uma vez os fatos simples de uma reunião (K2); cada um é conferido de novo no servidor. */
+export async function confirmarFatosAction(
+  fonteId: string,
+  itemIds: string[],
+): Promise<EstadoDoConhecimento> {
+  const s = await sessao()
+  const lido = loteSchema.safeParse({ fonteId, itemIds })
+  if (!lido.success) return { erro: 'Dados inválidos.' }
+  try {
+    const r = await confirmarFatosEmLote(s.sujeito, lido.data.fonteId, lido.data.itemIds)
+    revalidatePath('/conhecimento', 'layout')
+    revalidatePath('/decidir')
+    return {
+      sucesso:
+        r.ficaram === 0
+          ? `Confirmados: ${r.confirmados}.`
+          : `Confirmados: ${r.confirmados}. Já tinham mudado e ficaram como estavam: ${r.ficaram}.`,
+    }
+  } catch (erro) {
+    return traduzir(erro, 'confirmar os fatos da reunião')
+  }
+}
+
+const fatoSchema = z.object({ itemId: z.uuid(), acao: z.enum(['confirmar', 'rejeitar']) })
+
+/** Confirmar ou rejeitar um fato simples de reunião. */
+export async function decidirFatoAction(
+  itemId: string,
+  acao: string,
+): Promise<EstadoDoConhecimento> {
+  const s = await sessao()
+  const lido = fatoSchema.safeParse({ itemId, acao })
+  if (!lido.success) return { erro: 'Dados inválidos.' }
+  try {
+    await decidirProposta(s.sujeito, lido.data.itemId, lido.data.acao)
+    revalidatePath('/conhecimento', 'layout')
+    return { sucesso: lido.data.acao === 'confirmar' ? 'Confirmado.' : 'Rejeitado.' }
+  } catch (erro) {
+    return traduzir(erro, 'decidir o fato da reunião')
   }
 }

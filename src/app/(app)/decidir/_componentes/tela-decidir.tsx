@@ -25,6 +25,7 @@ import {
 import { Compositor, type EnvioDoCompositor } from './compositor'
 import { Conversa, type MensagemNaTela, type RespostaDoFlow } from './conversa'
 import { FaixaDoCelular, Guardados, Pilha, textoDaPosicao } from './pilha'
+import { ItemDaReuniao, ItemDoConflito } from './reuniao'
 import { Rodape } from './rodape'
 
 /** Intervalo da consulta da conversa enquanto a aba está visível. */
@@ -213,6 +214,20 @@ export function TelaDecidir({
             key={item.chave}
             item={item}
             repositorioId={item.ref.repositorioId}
+            podeAgir={podeAgir}
+            aposSair={aposSair}
+          />
+        ) : item.ref.tipo === 'reuniao' ? (
+          <ItemDaReuniao
+            key={item.chave}
+            item={{ ...item, ref: item.ref }}
+            podeAgir={podeAgir}
+            aposSair={aposSair}
+          />
+        ) : item.ref.tipo === 'conflito' ? (
+          <ItemDoConflito
+            key={item.chave}
+            item={{ ...item, ref: item.ref }}
             podeAgir={podeAgir}
             aposSair={aposSair}
           />

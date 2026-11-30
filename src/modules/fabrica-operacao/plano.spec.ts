@@ -296,6 +296,24 @@ describe('conteudoDoPlanoSchema', () => {
   })
 })
 
+describe('fontes usadas no plano (K2)', () => {
+  const fonte = {
+    fonteId: '6f1c2a3b-1111-4222-8333-944455556666',
+    inicioSeg: 1630,
+    ponto: 'Aviso pelo WhatsApp',
+  }
+  test('o plano cita a reunião e o minuto', () => {
+    expect(conteudoDoPlanoSchema.safeParse({ ...conteudo, fontes: [fonte] }).success).toBe(true)
+  })
+  test('minuto negativo, id inventado ou mais de 10 fontes: recusa', () => {
+    const com = (fontes: unknown) =>
+      conteudoDoPlanoSchema.safeParse({ ...conteudo, fontes }).success
+    expect(com([{ ...fonte, inicioSeg: -1 }])).toBe(false)
+    expect(com([{ ...fonte, fonteId: 'F1' }])).toBe(false)
+    expect(com(Array.from({ length: 11 }, () => fonte))).toBe(false)
+  })
+})
+
 describe('lerEtapasDoPlano', () => {
   const boa = {
     chave: 'a',

@@ -2,7 +2,7 @@
 // Tela "Planejar comigo" (desenho aprovado em docs/superpowers/specs/2026-11-28-planejar-comigo-desenho.html).
 // Estilos em globals.css (classes pc-*); cores só pelos tokens.
 import { useRouter } from 'next/navigation'
-import { useActionState, useEffect, useState, type ReactNode } from 'react'
+import { useActionState, useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { TelaDoPlanejamento } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import {
   PASSOS,
@@ -12,6 +12,14 @@ import {
 import { aprovarVersaoAction, responderAction, type EstadoDoPlanejamento } from './actions'
 import { OndeEntraAMudanca } from '../../_componentes/onde-entra-a-mudanca'
 import type { MudancaNaTela } from '@/modules/fabrica-operacao/mudanca'
+import {
+  detalheDaReuniao,
+  diaDa,
+  FontesUsadas,
+  SeletorDeReuniao,
+  type FonteUsadaNoPlano,
+  type ReuniaoNaLista,
+} from './anexar-reuniao'
 
 const ROTULO_DO_PASSO: Record<PassoDaTrilha, string> = {
   entender: 'Entender',
@@ -98,18 +106,50 @@ interface PropsDaParte {
   podeAgir: boolean
 }
 
+/** As reuniões anexadas na conversa (K2). */
+function Anexadas({ reunioes }: { reunioes: readonly ReuniaoNaLista[] }) {
+  if (reunioes.length === 0) return null
+  return (
+    <ul className="mb-4 flex flex-wrap gap-2" aria-label="Reuniões anexadas">
+      {reunioes.map((r) => (
+        <li key={r.id} className="pc-selo">
+          <b aria-hidden>▶</b> {r.titulo} · {diaDa(r.data)}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function Conversa({
   demandaId,
   tela,
   podeAgir,
   parado,
   atualizar,
-}: PropsDaParte & { parado: boolean; atualizar: () => void }) {
+  reunioes,
+  anexadas,
+}: PropsDaParte & {
+  parado: boolean
+  atualizar: () => void
+  /** Reuniões do projeto para anexar; `null` sem o módulo do conhecimento ou sem leitura. */
+  reunioes: readonly ReuniaoNaLista[] | null
+  anexadas: readonly ReuniaoNaLista[]
+}) {
   const [estado, responder, enviando] = useActionState(responderAction, {})
+  const [anexo, setAnexo] = useState<ReuniaoNaLista | null>(null)
+  const [escolhendo, setEscolhendo] = useState(false)
+  const fechar = useCallback(() => setEscolhendo(false), [])
+  // enviado com sucesso: o anexo já foi junto
+  const [estadoVisto, setEstadoVisto] = useState(estado)
+  if (estado !== estadoVisto) {
+    setEstadoVisto(estado)
+    if (estado.sucesso) setAnexo(null)
+  }
   const p = tela.pergunta
   return (
     <section className="pc-cartao" aria-label="Conversa">
       <Selos respondidas={tela.respondidas} />
+      <Anexadas reunioes={anexadas} />
       {tela.ultimoAviso && (
         <div className="pc-preciso mb-4" role="status">
           <span className="pc-icone" aria-hidden>
@@ -173,24 +213,68 @@ function Conversa({
       {podeAgir &&
         !tela.encerrada &&
         (tela.passo === 'aprovado' || tela.pensando || p || tela.aprovar || tela.ultimoAviso) && (
-          <form action={responder} className="mt-3.5 flex gap-2">
+          <form action={responder} className="relative mt-3.5 grid gap-2">
             <input type="hidden" name="demandaId" value={demandaId} />
-            <label className="sr-only" htmlFor="pc-texto">
-              {p ? 'Sua resposta' : 'Pedir ajuste'}
-            </label>
-            <input
-              id="pc-texto"
-              name="texto"
-              required
-              maxLength={4000}
-              className="pc-campo"
-              placeholder={
-                p ? 'Ou responda com as suas palavras' : 'Quer mudar alguma coisa? Escreva aqui'
-              }
-            />
-            <button type="submit" className="pc-botao" disabled={enviando}>
-              {p ? 'Enviar' : 'Pedir ajuste'}
-            </button>
+            {anexo && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="fonteId" value={anexo.id} />
+                <span className="pc-selo">
+                  <b aria-hidden>▶</b> {anexo.titulo} · {detalheDaReuniao(anexo)}
+                  <button
+                    type="button"
+                    className="ml-1 text-text-tertiary hover:text-text-primary"
+                    aria-label={`Tirar a reunião ${anexo.titulo}`}
+                    onClick={() => setAnexo(null)}
+                  >
+                    ×
+                  </button>
+                </span>
+              </div>
+            )}
+            <div className="flex gap-2">
+              {reunioes !== null && (
+                <button
+                  type="button"
+                  className="pc-botao shrink-0"
+                  aria-expanded={escolhendo}
+                  onClick={() => setEscolhendo((a) => !a)}
+                >
+                  ＋ Reunião
+                </button>
+              )}
+              <label className="sr-only" htmlFor="pc-texto">
+                {p ? 'Sua resposta' : 'Pedir ajuste'}
+              </label>
+              <input
+                id="pc-texto"
+                name="texto"
+                required={anexo === null}
+                maxLength={4000}
+                className="pc-campo"
+                placeholder={
+                  anexo
+                    ? 'Diga o que olhar na reunião (opcional)'
+                    : p
+                      ? reunioes !== null
+                        ? 'Responda ou anexe uma reunião'
+                        : 'Ou responda com as suas palavras'
+                      : 'Quer mudar alguma coisa? Escreva aqui'
+                }
+              />
+              <button type="submit" className="pc-botao" disabled={enviando}>
+                {p || anexo ? 'Enviar' : 'Pedir ajuste'}
+              </button>
+            </div>
+            {escolhendo && reunioes !== null && (
+              <SeletorDeReuniao
+                reunioes={reunioes}
+                onFechar={fechar}
+                onEscolher={(r) => {
+                  setAnexo(r)
+                  setEscolhendo(false)
+                }}
+              />
+            )}
           </form>
         )}
       <Mensagem estado={estado} />
@@ -207,7 +291,12 @@ function Bloco({ titulo, children }: { titulo: string; children: ReactNode }) {
   )
 }
 
-function Plano({ demandaId, tela, podeAgir }: PropsDaParte) {
+function Plano({
+  demandaId,
+  tela,
+  podeAgir,
+  fontes,
+}: PropsDaParte & { fontes: readonly FonteUsadaNoPlano[] }) {
   const [estado, aprovar, aprovando] = useActionState(aprovarVersaoAction, {})
   const plano = tela.plano
   return (
@@ -275,6 +364,7 @@ function Plano({ demandaId, tela, podeAgir }: PropsDaParte) {
               </ul>
             </Bloco>
           )}
+          <FontesUsadas fontes={fontes} />
           {plano.foraDoEscopo.length > 0 && (
             <Bloco titulo="Fica de fora">
               <ul className="list-disc pl-5 text-text-tertiary">
@@ -417,7 +507,19 @@ export function PlanejarComigo({
   tela,
   podeAgir,
   mudanca = null,
-}: TelaDoPlanejamento & { podeAgir: boolean; mudanca?: MudancaNaTela | null }) {
+  anexadas = [],
+  reunioes = null,
+  fontesUsadas = [],
+}: Omit<TelaDoPlanejamento, 'anexadas'> & {
+  podeAgir: boolean
+  mudanca?: MudancaNaTela | null
+  /** Ids das reuniões anexadas na conversa (K2). */
+  anexadas?: readonly string[]
+  /** Reuniões do projeto para anexar; `null` sem o módulo do conhecimento. */
+  reunioes?: readonly ReuniaoNaLista[] | null
+  /** As fontes que o plano citou, prontas para tocar. */
+  fontesUsadas?: readonly FonteUsadaNoPlano[]
+}) {
   const router = useRouter()
   // no celular, quando é hora de aprovar, abre direto no plano (onde fica o botão)
   const [aba, setAba] = useState<'conversa' | 'plano'>(
@@ -500,10 +602,12 @@ export function PlanejarComigo({
             podeAgir={podeAgir}
             parado={parado}
             atualizar={atualizar}
+            reunioes={reunioes}
+            anexadas={(reunioes ?? []).filter((r) => anexadas.includes(r.id))}
           />
         </div>
         <div className={aba === 'plano' ? '' : 'max-md:hidden'}>
-          <Plano demandaId={demanda.id} tela={tela} podeAgir={podeAgir} />
+          <Plano demandaId={demanda.id} tela={tela} podeAgir={podeAgir} fontes={fontesUsadas} />
         </div>
       </div>
     </div>

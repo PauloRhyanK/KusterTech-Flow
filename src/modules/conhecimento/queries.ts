@@ -190,7 +190,11 @@ export async function listarCuradoria(s: Sujeito): Promise<ItemNaCuradoria[]> {
   exigirPermissao(s, 'conhecimento.ler')
   const escopo = await escopoDoLeitor(s)
   const itens = await db.itemDeConhecimento.findMany({
-    where: { situacao: { in: ['contestado', 'proposta', 'em_revisao'] } },
+    where: {
+      situacao: { in: ['contestado', 'proposta', 'em_revisao'] },
+      // proposta que saiu de reunião vai ao Decidir ou aos fatos da reunião (K2), não aqui
+      NOT: { situacao: 'proposta', chave: { startsWith: 'fonte-' } },
+    },
     orderBy: [{ situacao: 'asc' }, { atualizadoEm: 'desc' }],
     take: 200,
     select: {

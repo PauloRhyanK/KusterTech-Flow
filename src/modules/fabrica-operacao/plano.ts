@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { EstadoDaEtapa, TipoDaEtapa } from './etapas'
 import { PROTEGIDOS_DA_ETAPA } from './gates-da-etapa'
+import { fontesUsadasSchema } from './contrato-do-planejamento'
 import { casaGlob } from './globs'
 
 /** Revisões que esperam algo (validação, crítica, dono): enquanto houver uma, o plano não admite etapas. */
@@ -90,6 +91,8 @@ export const conteudoDoPlanoSchema = z.object({
   qa: z.array(rotaDeQaSchema).max(10).optional(),
   /** Onde a mudança entra, quando o plano já estava aprovado e em andamento. */
   mudanca: mudancaSchema.optional(),
+  /** Reuniões e documentos que sustentaram o plano, com o minuto (K2). */
+  fontes: fontesUsadasSchema.optional(),
 })
 
 export type ConteudoDoPlano = z.infer<typeof conteudoDoPlanoSchema>

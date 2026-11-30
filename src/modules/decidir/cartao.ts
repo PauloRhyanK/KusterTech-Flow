@@ -30,6 +30,8 @@ export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   concluir_etapa: ['concluir'],
   publicacao: [],
   planejamento: [],
+  reuniao: [],
+  conflito: [],
 }
 
 /** A ação cabe na espera da demanda: entregar o que funciona só no teste que falhou. */

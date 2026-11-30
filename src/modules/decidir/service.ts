@@ -325,8 +325,8 @@ async function lerContexto(l: ItemLocalizado, fonte: FonteGitHub | null): Promis
     }
   }
 
-  // O contexto do planejamento já vem no item; nada a ler no GitHub.
-  if (ref.tipo === 'planejamento') {
+  // O contexto do planejamento já vem no item; nada a ler no GitHub. Reunião e conflito (K2) não têm conversa.
+  if (ref.tipo === 'planejamento' || ref.tipo === 'reuniao' || ref.tipo === 'conflito') {
     return {
       contexto: { pr: null, relato: l.item.planejamento?.contexto || null },
       corpo: null,
@@ -485,6 +485,9 @@ ${leitura.prDaTrava}`
       return flow(`${item.relato?.resumo ?? item.titulo}. ${item.pergunta}`)
     case 'planejamento':
       return flow([item.planejamento?.contexto, item.pergunta].filter(Boolean).join('\n\n'))
+    case 'reuniao':
+    case 'conflito':
+      return flow(item.pergunta)
     case 'decisao_da_fabrica': {
       if (leitura.aviso !== null) return flow(leitura.aviso)
       const corpo = leitura.corpo?.trim()

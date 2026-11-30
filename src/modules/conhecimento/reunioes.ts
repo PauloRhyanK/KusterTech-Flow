@@ -501,3 +501,229 @@ export async function originalParaOuvir(
     tamanho: r.tamanho,
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// "Planejar comigo" (K2): anexar uma reunião na conversa e mostrar as fontes que o plano usou.
+
+export interface ReuniaoParaAnexar {
+  id: string
+  titulo: string
+  data: Date
+  duracaoSeg: number | null
+  /** Pronta: transcrita (com trechos). Senão, ainda espera a transcrição da noite. */
+  pronta: boolean
+  itens: number
+}
+
+const TIPOS_DE_REUNIAO = ['audio', 'video', 'texto', 'documento']
+
+/** As reuniões do projeto que o leitor pode ver; só as prontas podem ser anexadas (escolha 3 do desenho). */
+export async function reunioesDoProjeto(
+  s: Sujeito,
+  projetoId: string,
+): Promise<ReuniaoParaAnexar[]> {
+  exigirPermissao(s, 'conhecimento.ler')
+  const escopo = await escopoDoLeitor(s)
+  const fontes = await db.fonteDeConhecimento.findMany({
+    where: {
+      projetoId,
+      ideiaId: null,
+      estado: { not: 'removida' },
+      tipo: { in: TIPOS_DE_REUNIAO },
+    },
+    orderBy: [{ dataDoDocumento: 'desc' }, { criadaEm: 'desc' }],
+    take: 30,
+    select: {
+      id: true,
+      titulo: true,
+      estado: true,
+      dataDoDocumento: true,
+      criadaEm: true,
+      duracaoSeg: true,
+      clienteId: true,
+      projetoId: true,
+      revisoes: {
+        orderBy: { numero: 'desc' },
+        take: 1,
+        select: {
+          _count: { select: { fragmentos: true, evidencias: true } },
+          fragmentos: { orderBy: { ordem: 'desc' }, take: 1, select: { fimSeg: true } },
+        },
+      },
+    },
+  })
+  return fontes
+    .filter((f) => podeLer(f, escopo))
+    .map((f) => {
+      const r = f.revisoes[0]
+      return {
+        id: f.id,
+        titulo: f.titulo,
+        data: f.dataDoDocumento ?? f.criadaEm,
+        duracaoSeg: f.duracaoSeg ?? r?.fragmentos[0]?.fimSeg ?? null,
+        pronta: f.estado === 'disponivel' && (r?._count.fragmentos ?? 0) > 0,
+        itens: r?._count.evidencias ?? 0,
+      }
+    })
+}
+
+/** Confere a reunião que o dono quer anexar: do projeto da demanda, visível para ele e já transcrita. */
+export async function reuniaoParaAnexar(
+  s: Sujeito,
+  projetoId: string,
+  fonteId: string,
+): Promise<{ titulo: string; data: Date }> {
+  const r = (await reunioesDoProjeto(s, projetoId)).find((f) => f.id === fonteId)
+  if (!r) throw new ErroDeDominio('Reunião não encontrada neste projeto.')
+  if (!r.pronta) throw new ErroDeDominio('Esta reunião ainda não foi transcrita.')
+  return { titulo: r.titulo, data: r.data }
+}
+
+export interface ReuniaoNoPacote {
+  fonteId: string
+  titulo: string
+  data: string
+  trechos: { inicioSeg: number | null; fimSeg: number | null; texto: string }[]
+  /** A transcrição passou do limite do pacote: os trechos do fim ficaram de fora. */
+  cortada: boolean
+}
+
+/** Teto da transcrição que vai ao planejador, somando todas as reuniões anexadas. */
+export const LIMITE_DAS_REUNIOES_NO_PACOTE = 60_000
+
+/**
+ * As reuniões anexadas na conversa, com a transcrição minuto a minuto, para o planejador (texto é dado). Uma
+ * fonte removida depois de anexada não vai mais.
+ */
+export async function reunioesParaOPlanejador(
+  c: Tx | typeof db,
+  fonteIds: readonly string[],
+): Promise<ReuniaoNoPacote[]> {
+  const ids = [...new Set(fonteIds)].slice(-3)
+  let resta = LIMITE_DAS_REUNIOES_NO_PACOTE
+  const saida: ReuniaoNoPacote[] = []
+  for (const fonteId of ids) {
+    const f = await c.fonteDeConhecimento.findUnique({
+      where: { id: fonteId },
+      select: {
+        titulo: true,
+        estado: true,
+        dataDoDocumento: true,
+        criadaEm: true,
+        revisoes: {
+          orderBy: { numero: 'desc' },
+          take: 1,
+          select: {
+            fragmentos: {
+              orderBy: { ordem: 'asc' },
+              select: { inicioSeg: true, fimSeg: true, texto: true },
+            },
+          },
+        },
+      },
+    })
+    if (!f || f.estado === 'removida') continue
+    const trechos: ReuniaoNoPacote['trechos'] = []
+    let cortada = false
+    for (const t of f.revisoes[0]?.fragmentos ?? []) {
+      if (t.texto.length > resta) {
+        cortada = true
+        break
+      }
+      resta -= t.texto.length
+      trechos.push(t)
+    }
+    saida.push({
+      fonteId,
+      titulo: f.titulo,
+      data: (f.dataDoDocumento ?? f.criadaEm).toISOString().slice(0, 10),
+      trechos,
+      cortada,
+    })
+  }
+  return saida
+}
+
+export interface FonteUsadaNaTela {
+  fonteId: string
+  titulo: string
+  ponto: string
+  inicioSeg: number | null
+  /** O trecho daquele minuto, para tocar; `null` quando a fonte não tem minuto. */
+  trecho: TrechoParaOuvir | null
+}
+
+/**
+ * As fontes que o plano citou, prontas para a tela: só as do projeto que o leitor pode ver; o trecho é o do
+ * minuto citado na revisão mais recente.
+ */
+export async function fontesUsadasNaTela(
+  s: Sujeito,
+  projetoId: string,
+  citadas: readonly { fonteId: string; inicioSeg: number | null; ponto: string }[],
+): Promise<FonteUsadaNaTela[]> {
+  if (citadas.length === 0) return []
+  exigirPermissao(s, 'conhecimento.ler')
+  const escopo = await escopoDoLeitor(s)
+  const fontes = await db.fonteDeConhecimento.findMany({
+    where: {
+      id: { in: [...new Set(citadas.map((c) => c.fonteId))] },
+      projetoId,
+      ideiaId: null,
+      estado: { not: 'removida' },
+    },
+    select: {
+      id: true,
+      titulo: true,
+      clienteId: true,
+      projetoId: true,
+      revisoes: {
+        orderBy: { numero: 'desc' },
+        take: 1,
+        select: {
+          id: true,
+          caminho: true,
+          mime: true,
+          fragmentos: {
+            orderBy: { ordem: 'asc' },
+            select: { inicioSeg: true, fimSeg: true, texto: true },
+          },
+        },
+      },
+    },
+  })
+  const porId = new Map(fontes.filter((f) => podeLer(f, escopo)).map((f) => [f.id, f]))
+  return citadas.flatMap((c) => {
+    const f = porId.get(c.fonteId)
+    if (!f) return []
+    const r = f.revisoes[0]
+    const frag =
+      c.inicioSeg === null
+        ? undefined
+        : (r?.fragmentos.find(
+            (x) =>
+              x.inicioSeg !== null &&
+              x.fimSeg !== null &&
+              x.inicioSeg <= c.inicioSeg! &&
+              c.inicioSeg! <= x.fimSeg,
+          ) ?? r?.fragmentos.find((x) => x.inicioSeg !== null && x.inicioSeg >= c.inicioSeg!))
+    return [
+      {
+        fonteId: f.id,
+        titulo: f.titulo,
+        ponto: c.ponto,
+        inicioSeg: c.inicioSeg,
+        trecho:
+          r && c.inicioSeg !== null
+            ? {
+                revisaoId: r.id,
+                inicioSeg: c.inicioSeg,
+                fimSeg: frag?.fimSeg ?? null,
+                texto: frag?.texto.slice(0, 600) ?? '',
+                audio: r.caminho !== null && ouvivel(r.mime),
+              }
+            : null,
+      },
+    ]
+  })
+}
