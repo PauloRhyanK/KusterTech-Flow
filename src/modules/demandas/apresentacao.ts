@@ -24,7 +24,13 @@ import {
   type Parte,
   type PontoAteOAr,
 } from './partes'
-import { ehTravaDePublicacao, motivoDaRessalva, type Ressalva } from './ressalva'
+import {
+  ehTravaDePublicacao,
+  motivoDaRessalva,
+  situacaoDaResolucao,
+  type Ressalva,
+  type SituacaoDaResolucao,
+} from './ressalva'
 
 export type TomDaDemanda = 'erro' | 'atencao' | 'informacao' | 'execucao' | 'sucesso' | 'neutro'
 
@@ -52,6 +58,8 @@ export interface DemandaNaLista {
   desenhoAprovado: number | null
   /** Publicada apesar de a Fábrica pedir para não publicar. */
   ressalva?: Ressalva | null
+  /** A demanda pedida para resolver a ressalva, enquanto vale. */
+  resolucao?: Resolucao
 }
 
 export type TomDaParte = 'ok' | 'andando' | 'nao' | 'neutro'
@@ -321,9 +329,47 @@ function desdeDe(d: DemandaNaLista, grupo: GrupoDeDemandas['chave']): Date {
 const ressalvaAberta = (d: DemandaNaLista) =>
   d.encerrada === 'no_ar' && d.ressalva && !d.ressalva.conferidaEm ? d.ressalva.motivo : undefined
 
+export interface Resolucao {
+  demandaId: string
+  titulo: string
+  situacao: SituacaoDaResolucao
+  /** Em que pé ela está, na frase da lista. */
+  andamento: string
+  /** O que ela pede do Paulo; `null` quando não há nada a fazer. */
+  pede: 'espera' | 'no_ar' | 'aviso' | null
+}
+
+export function resolucaoDe(filha: DemandaNaLista, agora: Date): Resolucao | undefined {
+  const situacao = situacaoDaResolucao(filha)
+  if (!situacao) return undefined
+  const grupo = grupoAteOAr(filha, agora)
+  const comAviso = Boolean(ressalvaAberta(filha))
+  // Não chegou ao ar, ou parte por versão esperando o "Conferi no ar".
+  const parada =
+    grupo === 'nao_chegou' || (!filha.encerrada && (filha.partes ?? []).some(conferivelPeloPaulo))
+  const pede = comAviso ? 'aviso' : grupo === 'espera_voce' ? 'espera' : parada ? 'no_ar' : null
+  return {
+    demandaId: filha.id,
+    titulo: filha.titulo,
+    situacao,
+    andamento: comAviso ? 'no ar com ressalva' : fraseDaLinha(filha, grupo ?? 'no_ar').texto,
+    pede,
+  }
+}
+
+function estadoComRessalva(r: Resolucao | undefined): LinhaDeDemanda['estado'] {
+  if (r?.situacao === 'resolvendo') return { texto: 'Ressalva · resolvendo', tom: 'informacao' }
+  const texto = r ? 'Ressalva · pronto para testar' : 'No ar com ressalva'
+  return { texto, tom: 'atencao' }
+}
+
+/** A ressalva que ainda pede algo do Paulo: aberta e sem resolução em curso. */
+const ressalvaPendente = (d: DemandaNaLista) =>
+  d.resolucao?.situacao === 'resolvendo' ? undefined : ressalvaAberta(d)
+
 function linhaDe(d: DemandaNaLista, grupo: GrupoDeDemandas['chave'], agora: Date): LinhaDeDemanda {
   const desde = desdeDe(d, grupo)
-  const ressalva = ressalvaAberta(d)
+  const ressalva = ressalvaPendente(d)
   return {
     id: d.id,
     href: `/demandas/${d.id}`,
@@ -331,7 +377,7 @@ function linhaDe(d: DemandaNaLista, grupo: GrupoDeDemandas['chave'], agora: Date
     projeto: d.projeto,
     partes: chipsDasPartes(d.partes),
     trilho: trilhoDaDemanda(d),
-    estado: ressalva ? { texto: 'No ar com ressalva', tom: 'atencao' } : fraseDaLinha(d, grupo),
+    estado: ressalvaAberta(d) ? estadoComRessalva(d.resolucao) : fraseDaLinha(d, grupo),
     ...(ressalva ? { ressalva } : {}),
     idade:
       grupo === 'no_ar' && ehDeHoje(desde, agora) ? 'hoje' : semHa(formatarIdade(desde, agora)),
@@ -485,7 +531,7 @@ export function quadrosAteOAr(demandas: readonly DemandaNaLista[], agora: Date):
         .sort((a, b) => a.getTime() - b.getTime())[0]
       meta = maisAntiga ? haQuantosDias(maisAntiga, agora) : 'nada esperando'
     }
-    const comRessalva = doGrupo.filter((d) => ressalvaAberta(d)).length
+    const comRessalva = doGrupo.filter((d) => ressalvaPendente(d)).length
     return {
       chave: q.chave,
       numero: doGrupo.length,
@@ -1021,6 +1067,7 @@ const TEXTO_DO_EVENTO: Record<string, string> = {
   criada: 'Demanda aberta',
   ressalva_conferida: 'Conferida por você: funciona',
   ressalva_reaberta: 'Conferência desfeita por você',
+  ressalva_em_resolucao: 'Resolução pedida por você',
   conferencia_desfeita: 'Conferência no ar desfeita por você',
   anexo: 'Anexo recebido',
   triagem: 'Triagem feita',
@@ -1134,7 +1181,7 @@ export interface PaginaDaDemanda {
   /** Só na fechada: "✓ No ar · c5c01ba" (ou "✓ Entregue · …" nas antigas). */
   entrega: string | null
   /** Só na fechada no ar que foi publicada com aviso da Fábrica. */
-  ressalva: (Ressalva & { feitaEm: Date | null; noArEm: Date | null }) | null
+  ressalva: (Ressalva & { feitaEm: Date | null; noArEm: Date | null; resolucao?: Resolucao }) | null
   /** As conferências do Paulo que ainda dá para desfazer. */
   desfazer: { ressalva: boolean; partes: string[] }
   trilho: PontoAteOAr[]

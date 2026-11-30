@@ -20,7 +20,8 @@ import {
 } from './arquivos'
 import { hashDoTokenDaFabrica, validarNomeDaFonteDaFabrica } from '@/modules/fabrica/model'
 import { aplicarEventoDeParte, conferirPartesDaEtapa, criarParteDeEntrada } from './partes-service'
-import { fecharDemandaSeNoAr } from './partes-no-ar'
+import { fecharDemandaSeNoAr, travarDemandas } from './partes-no-ar'
+import { EVENTOS_DA_RESSALVA, EVENTO_RESSALVA_EM_RESOLUCAO, ressalvaDaDemanda } from './ressalva'
 import { DESTINOS, NIVEIS, TIPOS, PREFIXO_DO_TOKEN_DE_DEMANDAS } from './contrato'
 import {
   retomadaComDesfecho,
@@ -277,6 +278,40 @@ export async function abrirDemanda(
   return { id: demanda.id, repetida: false }
 }
 
+/** Liga a demanda nova à que ela resolve; sem aviso aberto lá, não há o que ligar. */
+async function anotarResolucao(
+  tx: Prisma.TransactionClient,
+  demandaId: string,
+  resolucaoId: string,
+  usuarioId: string,
+  agora: Date,
+): Promise<void> {
+  const demanda = await tx.demanda.findUnique({
+    where: { id: demandaId },
+    select: {
+      encerrada: true,
+      eventos: {
+        where: { tipo: { in: EVENTOS_DA_RESSALVA } },
+        orderBy: { seq: 'asc' },
+        select: { tipo: true, dados: true, em: true },
+      },
+    },
+  })
+  const ressalva = demanda?.encerrada === 'no_ar' ? ressalvaDaDemanda(demanda.eventos) : null
+  if (!ressalva || ressalva.conferidaEm) return
+  await tx.eventoDaDemanda.create({
+    data: {
+      idExterno: randomUUID(),
+      demandaId,
+      tipo: EVENTO_RESSALVA_EM_RESOLUCAO,
+      origem: 'paulo',
+      usuarioId,
+      dados: { demandaId: resolucaoId },
+      em: agora,
+    },
+  })
+}
+
 function textoOuNulo(v: string | null, maximo: number, campo: string): string | null {
   const t = v?.trim() ?? ''
   if (t === '') return null
@@ -295,6 +330,8 @@ export async function criarDemanda(
     planejamentoPesado?: boolean
     temTela: boolean
     anexos: File[]
+    /** Vinda do "Resolver": a demanda com aviso que esta resolve. */
+    resolve?: string | null
   },
 ): Promise<{ id: string }> {
   exigirPermissao(sujeito, 'projetos.gerenciar')
@@ -337,8 +374,11 @@ export async function criarDemanda(
   }
   if (e.anexos.length > 0) await exigirArmazenamento()
 
-  const { id } = await db.$transaction((tx) =>
-    abrirDemanda(
+  const { id } = await db.$transaction(async (tx) => {
+    const agora = new Date()
+    // A trava da demanda com aviso vem antes da dos eventos, como em todo o módulo.
+    if (e.resolve) await travarDemandas(tx, [e.resolve])
+    const criada = await abrirDemanda(
       tx,
       {
         projetoId: e.projetoId,
@@ -352,9 +392,11 @@ export async function criarDemanda(
         origem: 'flow',
         usuarioId: sujeito.usuarioId,
       },
-      new Date(),
-    ),
-  )
+      agora,
+    )
+    if (e.resolve) await anotarResolucao(tx, e.resolve, criada.id, sujeito.usuarioId, agora)
+    return criada
+  })
 
   for (const anexo of e.anexos) {
     const r = await guardarArquivo({

@@ -79,3 +79,52 @@ describe('mensagem depois de conferir', () => {
     expect(screen.queryByText('Conferida.')).toBeNull()
   })
 })
+
+describe('resolução em curso', () => {
+  const resolucao = {
+    demandaId: 'd9',
+    titulo: 'Resolver: Editor',
+    situacao: 'resolvendo' as const,
+    andamento: 'planejando',
+    pede: null,
+  }
+  const mostrar = (parcial: object = {}) =>
+    render(
+      <FaixaDaRessalva
+        demandaId="d1"
+        ressalva={{ ...ressalva, resolucao: { ...resolucao, ...parcial } }}
+        podeAgir
+      />,
+    )
+
+  test('resolvendo: só acompanhar', () => {
+    mostrar()
+    expect(screen.getByRole('heading', { name: 'Resolvendo' })).toBeInTheDocument()
+    expect(screen.getByText(/Você não precisa fazer nada agora/)).toBeInTheDocument()
+    expect(screen.getByText('Resolver: Editor · planejando')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Acompanhar' })).toHaveAttribute('href', '/demandas/d9')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Resolver' })).toBeNull()
+  })
+
+  test.each([
+    ['espera', /está esperando você/],
+    ['no_ar', /ainda não chegou ao ar/],
+    ['aviso', /também saiu com aviso/],
+  ])('pede %s: não diz que não há o que fazer', (pede, frase) => {
+    mostrar({ pede })
+    expect(screen.getByText(frase)).toBeInTheDocument()
+    expect(screen.queryByText(/não precisa fazer nada/)).toBeNull()
+  })
+
+  test('pronta: testar ou pedir de novo', () => {
+    mostrar({ situacao: 'pronta' })
+    expect(screen.getByRole('heading', { name: 'Pronto para testar' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ainda não funciona: pedir de novo' })).toHaveAttribute(
+      'href',
+      '/demandas/nova?resolver=d1',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Já testei, funciona' }))
+    expect(screen.getByText('Você abriu o sistema e usou a função?')).toBeInTheDocument()
+  })
+})

@@ -11,11 +11,15 @@ export const EVENTO_RESSALVA_CONFERIDA = 'ressalva_conferida'
 export const EVENTO_RESSALVA_REABERTA = 'ressalva_reaberta'
 export const EVENTO_CONFERENCIA_DESFEITA = 'conferencia_desfeita'
 
+/** A demanda aberta pelo "Resolver", anotada na que tem o aviso. */
+export const EVENTO_RESSALVA_EM_RESOLUCAO = 'ressalva_em_resolucao'
+
 /** O que é só do Flow: não volta para a Fábrica. */
 export const EVENTOS_SO_DO_FLOW = [
   EVENTO_RESSALVA_CONFERIDA,
   EVENTO_RESSALVA_REABERTA,
   EVENTO_CONFERENCIA_DESFEITA,
+  EVENTO_RESSALVA_EM_RESOLUCAO,
 ]
 
 /** Os tipos de evento que decidem a ressalva (é o que as consultas precisam trazer). */
@@ -24,6 +28,7 @@ export const EVENTOS_DA_RESSALVA = [
   'retomada',
   EVENTO_RESSALVA_CONFERIDA,
   EVENTO_RESSALVA_REABERTA,
+  EVENTO_RESSALVA_EM_RESOLUCAO,
 ]
 
 export interface Ressalva {
@@ -31,6 +36,8 @@ export interface Ressalva {
   seguradaEm: Date
   publicadaEm: Date
   conferidaEm: Date | null
+  /** As demandas abertas pelo "Resolver", da mais antiga à mais nova. */
+  resolucoes?: string[]
 }
 
 export interface EventoDaRessalva {
@@ -70,6 +77,11 @@ export function ressalvaDaDemanda(eventos: readonly EventoDaRessalva[]): Ressalv
       ressalva = { ...ressalva, conferidaEm: e.em }
     } else if (e.tipo === EVENTO_RESSALVA_REABERTA && ressalva) {
       ressalva = { ...ressalva, conferidaEm: null }
+    } else if (e.tipo === EVENTO_RESSALVA_EM_RESOLUCAO && ressalva) {
+      const filha = (e.dados as { demandaId?: unknown } | null)?.demandaId
+      if (typeof filha === 'string') {
+        ressalva = { ...ressalva, resolucoes: [...(ressalva.resolucoes ?? []), filha] }
+      }
     }
   }
   return ressalva
@@ -82,4 +94,42 @@ export function recomendacao(motivo: string): string {
     return 'O contrato com o servidor mudou. Peça à Fábrica para atualizar antes de testar.'
   }
   return 'Falta construir o que o aviso cita. Peça à Fábrica antes de testar.'
+}
+
+/**
+ * Onde está o que falta: o primeiro outro projeto citado pelo nome no aviso (no empate, o nome
+ * mais longo);
+ * sem nenhum citado, o projeto da própria demanda.
+ */
+export function projetoDoAviso(
+  motivo: string,
+  projetos: readonly { id: string; nome: string }[],
+  daDemanda: string,
+): string {
+  const citados = projetos
+    .filter((p) => p.id !== daDemanda)
+    .map((p) => {
+      const nome = p.nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const onde = new RegExp(`(?<![\\p{L}\\p{N}])${nome}(?![\\p{L}\\p{N}])`, 'iu')
+      return { id: p.id, posicao: motivo.search(onde), tamanho: p.nome.length }
+    })
+    .filter((p) => p.posicao >= 0)
+    .sort((a, b) => a.posicao - b.posicao || b.tamanho - a.tamanho)
+  return citados[0]?.id ?? daDemanda
+}
+
+export type SituacaoDaResolucao = 'resolvendo' | 'pronta'
+
+/**
+ * Onde está a resolução, pelo que aconteceu com a demanda pedida; `null` quando ela acabou sem
+ * publicar. Publicada com aviso próprio, ainda não resolveu.
+ */
+export function situacaoDaResolucao(filha: {
+  encerrada: string | null
+  ressalva?: { conferidaEm: Date | null } | null
+}): SituacaoDaResolucao | null {
+  if (filha.encerrada === 'no_ar') {
+    return filha.ressalva && !filha.ressalva.conferidaEm ? 'resolvendo' : 'pronta'
+  }
+  return filha.encerrada === null || filha.encerrada === 'entregue' ? 'resolvendo' : null
 }

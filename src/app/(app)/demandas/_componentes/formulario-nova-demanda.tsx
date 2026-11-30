@@ -12,8 +12,8 @@ import type { FormularioDeDemanda } from '@/modules/demandas/queries'
 
 export interface FormularioNovaDemandaProps {
   projetos: FormularioDeDemanda['projetos']
-  /** Vindo do "Resolver": texto pronto e o projeto por escolher. */
-  inicial?: { titulo: string; descricao: string }
+  /** Vindo do "Resolver": texto pronto e o projeto onde está o que falta. */
+  inicial?: { titulo: string; descricao: string; projetoId: string; demandaId: string }
 }
 
 const CLASSE_CAMPO =
@@ -156,7 +156,12 @@ function Pilulas({
 
 export function FormularioNovaDemanda({ projetos, inicial }: FormularioNovaDemandaProps) {
   const [estado, criar, criando] = useActionState(criarDemandaAction, {})
-  const [projetoId, setProjetoId] = useState(inicial ? '' : (projetos[0]?.id ?? ''))
+  // Projeto sem repositório não está na lista: aí o Paulo escolhe.
+  const [projetoId, setProjetoId] = useState(() =>
+    inicial
+      ? (projetos.find((p) => p.id === inicial.projetoId)?.id ?? '')
+      : (projetos[0]?.id ?? ''),
+  )
   const [nivelEscolhido, setNivelEscolhido] = useState<string | null>(null)
   const [temTela, setTemTela] = useState('sim')
   const [planejamentoPesado, setPlanejamentoPesado] = useState(false)
@@ -200,6 +205,7 @@ export function FormularioNovaDemanda({ projetos, inicial }: FormularioNovaDeman
       className="max-w-[620px] space-y-5 rounded-padrao border border-border bg-surface p-6"
     >
       <MensagensDeEstado estado={estado} />
+      {inicial && <input type="hidden" name="resolver" value={inicial.demandaId} />}
 
       <div className="space-y-1">
         <label htmlFor="nova-demanda-projeto" className={CLASSE_ROTULO}>

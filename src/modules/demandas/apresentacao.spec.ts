@@ -1007,6 +1007,29 @@ describe('no ar com ressalva', () => {
     })
   })
 
+  const resolucao = (situacao: 'resolvendo' | 'pronta') => ({
+    demandaId: 'd9',
+    titulo: 'Resolver: Editor',
+    situacao,
+    andamento: 'planejando',
+    pede: null,
+  })
+
+  test('resolvendo: selo azul, sem a faixa amarela e fora da contagem', () => {
+    const d = noAr({ ressalva: RESSALVA, resolucao: resolucao('resolvendo') })
+    const linha = linhasNoAr(d)[0]!
+    expect(linha.estado).toEqual({ texto: 'Ressalva · resolvendo', tom: 'informacao' })
+    expect(linha.ressalva).toBeUndefined()
+    const quadro = quadrosAteOAr([d], AGORA).find((q) => q.chave === 'no_ar')!
+    expect(quadro.comRessalva).toBeUndefined()
+  })
+
+  test('pronta para testar volta a pedir a sua atenção', () => {
+    const linha = linhasNoAr(noAr({ ressalva: RESSALVA, resolucao: resolucao('pronta') }))[0]!
+    expect(linha.estado).toEqual({ texto: 'Ressalva · pronto para testar', tom: 'atencao' })
+    expect(linha.ressalva).toBe('O servidor não tem as rotas.')
+  })
+
   test('o histórico conta a conferência', () => {
     expect(textoDoEvento('ressalva_conferida', {})).toBe('Conferida por você: funciona')
   })

@@ -38,6 +38,8 @@ const schema = z.object({
   temTela: z.enum(['sim', 'nao'], { error: 'Diga se a demanda tem tela.' }),
   // Caixa marcada chega como 'sim'; desmarcada não chega.
   planejamentoPesado: z.literal('sim', { error: DADOS_INVALIDOS }).nullable(),
+  // Vinda do "Resolver".
+  resolver: z.uuid({ error: DADOS_INVALIDOS }).nullable(),
 })
 
 export async function criarDemandaAction(
@@ -57,6 +59,7 @@ export async function criarDemandaAction(
     nivel: form.get('nivel'),
     temTela: form.get('temTela'),
     planejamentoPesado: form.get('planejamentoPesado'),
+    resolver: form.get('resolver'),
   })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? DADOS_INVALIDOS }
 
@@ -75,6 +78,7 @@ export async function criarDemandaAction(
       planejamentoPesado: parse.data.planejamentoPesado === 'sim',
       temTela: parse.data.temTela === 'sim',
       anexos,
+      resolve: parse.data.resolver,
     }))
   } catch (erro) {
     if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }

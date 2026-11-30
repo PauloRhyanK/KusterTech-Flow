@@ -155,11 +155,46 @@ describe('FormularioNovaDemanda', () => {
 })
 
 describe('Resolver uma ressalva', () => {
+  test('envia qual demanda está sendo resolvida', async () => {
+    render(
+      <FormularioNovaDemanda
+        projetos={PROJETOS}
+        inicial={{ titulo: 'Resolver: X', descricao: 'Y', projetoId: 'p-alfa', demandaId: 'd1' }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await waitFor(() => expect(criarDemandaAction).toHaveBeenCalled())
+    const form = vi.mocked(criarDemandaAction).mock.calls.at(-1)![1] as FormData
+    expect(form.get('resolver')).toBe('d1')
+  })
+
+  test('vem com o projeto selecionado e o nível padrão dele', () => {
+    render(
+      <FormularioNovaDemanda
+        projetos={PROJETOS}
+        inicial={{
+          titulo: 'Resolver: Editor',
+          descricao: 'Falta a rota.',
+          projetoId: 'p-beta',
+          demandaId: 'd1',
+        }}
+      />,
+    )
+    expect(screen.getByLabelText('Onde está o que falta?')).toHaveValue('p-beta')
+    expect(screen.getByLabelText('Repositório')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Vai sozinho' })).toBeChecked()
+  })
+
   test('vem preenchida e pede para escolher onde está o que falta', async () => {
     render(
       <FormularioNovaDemanda
         projetos={PROJETOS}
-        inicial={{ titulo: 'Resolver: Editor', descricao: 'Falta a rota.' }}
+        inicial={{
+          titulo: 'Resolver: Editor',
+          descricao: 'Falta a rota.',
+          projetoId: 'p-sumiu',
+          demandaId: 'd1',
+        }}
       />,
     )
     expect(screen.getByLabelText('O que você quer')).toHaveValue('Resolver: Editor')

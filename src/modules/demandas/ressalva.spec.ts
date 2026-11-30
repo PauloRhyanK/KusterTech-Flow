@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest'
-import { ehTravaDePublicacao, motivoDaRessalva, recomendacao, ressalvaDaDemanda } from './ressalva'
+import {
+  ehTravaDePublicacao,
+  motivoDaRessalva,
+  projetoDoAviso,
+  recomendacao,
+  ressalvaDaDemanda,
+  situacaoDaResolucao,
+} from './ressalva'
 
 const CAUDA = 'Retomar publica mesmo assim; Encerrar não publica.'
 const MOTIVO = `O relatório final pede para não publicar: o servidor não tem as rotas. ${CAUDA}`
@@ -79,5 +86,67 @@ describe('desfazer e recomendação', () => {
     expect(recomendacao('O relatório final pede para não publicar: x.')).toBe(
       'Falta construir o que o aviso cita. Peça à Fábrica antes de testar.',
     )
+  })
+})
+
+describe('onde está o que falta', () => {
+  const projetos = [
+    { id: 'loja', nome: 'Loja' },
+    { id: 'motor', nome: 'Motor.ia' },
+    { id: 'porta', nome: 'Porta' },
+  ]
+
+  test('o outro projeto citado no aviso', () => {
+    expect(projetoDoAviso('O motor.ia ainda não devolve o campo.', projetos, 'loja')).toBe('motor')
+  })
+
+  test('citando dois, vale o primeiro do texto', () => {
+    expect(projetoDoAviso('A Porta e o Motor.ia não publicaram.', projetos, 'loja')).toBe('porta')
+  })
+
+  test('sem citar outro, é o projeto da própria demanda', () => {
+    expect(projetoDoAviso('A Loja não tem a rota; a importação falhou.', projetos, 'loja')).toBe(
+      'loja',
+    )
+  })
+
+  test('um nome dentro do outro: vale o mais longo', () => {
+    const parecidos = [...projetos, { id: 'v2', nome: 'Porta v2' }]
+    expect(projetoDoAviso('A Porta v2 não publicou.', parecidos, 'loja')).toBe('v2')
+  })
+
+  test('nome dentro de outra palavra não conta', () => {
+    expect(projetoDoAviso('O suporta falhou.', projetos, 'loja')).toBe('loja')
+  })
+})
+
+describe('resolução da ressalva', () => {
+  const pedida = (n: number, demandaId: string) => ({
+    tipo: 'ressalva_em_resolucao',
+    dados: { demandaId },
+    em: dia(n),
+  })
+
+  test('guarda as demandas pedidas para resolver, na ordem', () => {
+    const r = ressalvaDaDemanda([trava(24), retomada(25), pedida(26, 'a'), pedida(27, 'b')])
+    expect(r?.resolucoes).toEqual(['a', 'b'])
+  })
+
+  test('publicar de novo com aviso esquece a resolução anterior', () => {
+    const eventos = [trava(22), retomada(23), pedida(24, 'a'), trava(25), retomada(26)]
+    expect(ressalvaDaDemanda(eventos)?.resolucoes).toBeUndefined()
+  })
+
+  test('a situação vem do que aconteceu com a demanda pedida', () => {
+    const aviso = { conferidaEm: null }
+    expect(situacaoDaResolucao({ encerrada: null })).toBe('resolvendo')
+    expect(situacaoDaResolucao({ encerrada: 'entregue' })).toBe('resolvendo')
+    expect(situacaoDaResolucao({ encerrada: 'no_ar' })).toBe('pronta')
+    expect(situacaoDaResolucao({ encerrada: 'no_ar', ressalva: aviso })).toBe('resolvendo')
+    expect(situacaoDaResolucao({ encerrada: 'no_ar', ressalva: { conferidaEm: dia(28) } })).toBe(
+      'pronta',
+    )
+    expect(situacaoDaResolucao({ encerrada: 'descartada' })).toBeNull()
+    expect(situacaoDaResolucao({ encerrada: 'orientada' })).toBeNull()
   })
 })

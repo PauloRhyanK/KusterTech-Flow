@@ -14,6 +14,7 @@ import {
   conferirRessalvaPeloPaulo,
   reabrirRessalvaPeloPaulo,
 } from '@/modules/demandas/ressalva-service'
+import { criarDemanda } from '@/modules/demandas/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -144,9 +145,62 @@ test('desfazer traz a ressalva de volta', async () => {
 
 test('Resolver preenche a demanda nova com o aviso', async () => {
   const r = await obterResolucao(admin, id)
+  const { projetoId } = await db.demanda.findUniqueOrThrow({ where: { id } })
   expect(r).toEqual({
+    demandaId: id,
+    projetoId,
     titulo: 'Resolver: Editor de telas',
     descricao:
       'A demanda “Editor de telas” foi publicada com aviso: O servidor não tem as rotas. Entregar o que falta para ela funcionar.',
   })
+})
+
+test('a demanda aberta pelo Resolver fica ligada e muda o que se vê na original', async () => {
+  const { projetoId, repositorioId } = await db.demanda.findUniqueOrThrow({ where: { id } })
+  const { id: filha } = await criarDemanda(admin, {
+    projetoId,
+    repositorioId,
+    titulo: 'Resolver: Editor de telas',
+    descricao: null,
+    temTela: false,
+    anexos: [],
+    resolve: id,
+  })
+  const original = async () => (await obterPaginaDaDemanda(admin, id, new Date()))!.ressalva!
+  expect((await original()).resolucao).toMatchObject({ demandaId: filha, situacao: 'resolvendo' })
+  expect((await linhaNoAr()).estado.texto).toBe('Ressalva · resolvendo')
+
+  await db.demanda.update({ where: { id: filha }, data: { encerrada: 'no_ar', noArEm: AGORA } })
+  expect((await original()).resolucao?.situacao).toBe('pronta')
+
+  await db.demanda.update({ where: { id: filha }, data: { encerrada: 'descartada' } })
+  expect((await original()).resolucao).toBeUndefined()
+  expect((await linhaNoAr()).estado.texto).toBe('No ar com ressalva')
+})
+
+test('pedido repetido e descartado não esconde o primeiro; projeto arquivado volta ao aviso', async () => {
+  const { projetoId, repositorioId } = await db.demanda.findUniqueOrThrow({ where: { id } })
+  const outro = await db.projeto.create({ data: { nome: 'Beta', nomeNormalizado: 'beta' } })
+  const pedir = async () =>
+    (
+      await criarDemanda(admin, {
+        projetoId,
+        repositorioId,
+        titulo: 'Resolver: Editor de telas',
+        descricao: null,
+        temTela: false,
+        anexos: [],
+        resolve: id,
+      })
+    ).id
+  const primeira = await pedir()
+  const segunda = await pedir()
+  await db.demanda.update({ where: { id: segunda }, data: { encerrada: 'descartada' } })
+  const resolucao = async () =>
+    (await obterPaginaDaDemanda(admin, id, new Date()))!.ressalva!.resolucao
+  expect((await resolucao())?.demandaId).toBe(primeira)
+
+  await db.demanda.update({ where: { id: primeira }, data: { projetoId: outro.id } })
+  await db.projeto.update({ where: { id: outro.id }, data: { arquivadoEm: AGORA } })
+  expect(await resolucao()).toBeUndefined()
 })
