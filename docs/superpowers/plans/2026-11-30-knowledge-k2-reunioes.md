@@ -131,3 +131,14 @@ desiste); fontes enviadas antes do K2 entram na fila pela migração e ganham o 
 tentativas não volta mais a zero ao reabrir (campo `teto`), então resultado antigo continua obsoleto; aplicar
 resultado e remover fonte travam a fonte; o worker corta títulos contando UTF-16 como o Flow. Aceito: o ponto
 da proposta editada (acima).
+
+## Aceite na oficina (30/11/2026, Flow de produção, áudio sintético)
+
+| Critério | Resultado |
+|---|---|
+| Instalação | `python3-venv` + venv `~/fabrica-2/whisper-venv` (faster-whisper 1.2.1, `av==16.1.0`; o av 19 quebra); modelo `large-v3-turbo` 1,6 GB em `~/.cache/huggingface`; worker com `FABRICA_WHISPER_PYTHON` e janela 22–6 (`worker.env.antes-k2` guardado) |
+| Recursos | 7,7 GB de RAM (5,8 GB disponíveis), 36 GB livres; 23 s de áudio transcritos em 24 s com o carregamento do modelo |
+| Transcrição | áudio falso (voz do macOS, texto fictício) enviado pelo CLI: 1 fragmento 0–23 s com o texto certo, fonte disponível |
+| Extração | esperou o agente terminar a tarefa da Fábrica; 3 itens `proposta` (decisão, regra, hipótese) com evidência no fragmento; custo informado US$ 0,01 |
+| AC21 | reprocessar a extração: continuam 3 itens; o título que mudou ("18 horas" → "18h") substituiu a proposta antiga, sem duplicar; tentativa 2 com teto 4 |
+| Limpeza | projeto, fonte, itens, arquivo e temporários de teste apagados |
