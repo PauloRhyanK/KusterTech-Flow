@@ -12,7 +12,14 @@ import {
   jsonCanonico,
   type EventoAplicavel,
 } from './transicoes'
-import { MODELO_PADRAO, estadoInicial, type Ator, type EstadoDaDemanda, type Nivel } from './model'
+import {
+  MODELO_PADRAO,
+  MOTIVO_CONFERIR_TELAS,
+  estadoInicial,
+  type Ator,
+  type EstadoDaDemanda,
+  type Nivel,
+} from './model'
 
 const triagemDados = (destino: string, extra: object = {}) => ({
   tipo: 'ajuste',
@@ -538,6 +545,39 @@ describe('entrega parcial (o Paulo entrega o que funciona)', () => {
   test('só o Paulo entrega em parte', () => {
     expect(ap(parada(), filha, 'fabrica').ok).toBe(false)
     expect(ap(parada(), filha, 'sessao').ok).toBe(false)
+  })
+})
+
+describe('telas conferidas pelo Paulo (projeto sem teste no navegador)', () => {
+  const conferi = { tipo: 'telas_conferidas', dados: {} } as EventoAplicavel
+  const travadaNaTestada = () =>
+    est({
+      etapaAtual: 'testada',
+      concluidas: ['recebida', 'planejada', 'desenho', 'desenvolvida'],
+      espera: 'travada',
+      esperaMotivo: MOTIVO_CONFERIR_TELAS,
+    })
+
+  test('na testada travada para conferir as telas, conclui a testada e segue para a entrega', () => {
+    const e = ok(ap(travadaNaTestada(), conferi, 'paulo'))
+    expect(e.etapaAtual).toBe('entregue')
+    expect(e.concluidas).toContain('testada')
+    expect(e.espera).toBeNull()
+  })
+
+  test('fora dessa trava é recusado; só o Paulo confere', () => {
+    expect(
+      ap(est({ etapaAtual: 'testada', espera: 'travada', esperaMotivo: 'outra' }), conferi, 'paulo')
+        .ok,
+    ).toBe(false)
+    expect(
+      ap(
+        est({ etapaAtual: 'desenvolvida', espera: 'travada', esperaMotivo: MOTIVO_CONFERIR_TELAS }),
+        conferi,
+        'paulo',
+      ).ok,
+    ).toBe(false)
+    expect(ap(travadaNaTestada(), conferi, 'fabrica').ok).toBe(false)
   })
 })
 

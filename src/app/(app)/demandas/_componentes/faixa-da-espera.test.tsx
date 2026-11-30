@@ -9,6 +9,7 @@ vi.mock('../[id]/actions', () => ({
   retomarDemandaAction: vi.fn(async () => ({})),
   encerrarDemandaAction: vi.fn(async () => ({})),
   concluirEtapaAction: vi.fn(async () => ({})),
+  conferirTelasAction: vi.fn(async () => ({})),
 }))
 
 const ID = '6f1c2b8e-0000-4000-8000-000000000001'
@@ -95,6 +96,23 @@ describe('FaixaDaEspera', () => {
       />,
     )
     expect(screen.getByRole('button', { name: 'Concluir etapa' })).toBeInTheDocument()
+    rerender(
+      <FaixaDaEspera
+        demandaId={ID}
+        versao={0}
+        etapaAtual="testada"
+        podeAgir
+        faixa={{
+          titulo: 'Confira as telas desta demanda',
+          contexto: '',
+          acoes: ['conferir_telas'],
+        }}
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: 'Conferi as telas, pode seguir' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull()
   })
 
   test('travada: campo opcional de resposta com contador e link "Abrir PR"', () => {

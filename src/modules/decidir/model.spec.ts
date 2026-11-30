@@ -1,3 +1,4 @@
+import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import { describe, expect, it } from 'vitest'
 import {
   pedidoDaDemanda,
@@ -644,6 +645,18 @@ describe('texto da trava de publicação', () => {
     ).toBe(
       'Sem as rotas.\n\nPublicar mesmo assim: coloca no ar agora, com o aviso acima ainda valendo. Encerrar sem publicar: a demanda é encerrada e nada vai ao ar.',
     )
+  })
+})
+
+describe('trava para conferir as telas', () => {
+  it('sem respostas rápidas e com o caminho na pergunta', () => {
+    expect(textoDaTrava('travada', MOTIVO_CONFERIR_TELAS)).toMatch(/Conferi as telas, pode seguir/)
+    expect(
+      respostasDoItem({
+        tipo: 'trava',
+        ref: { tipo: 'demanda', demandaId: 'd', espera: 'travada', conferirTelas: true } as never,
+      }),
+    ).toEqual([])
   })
 })
 

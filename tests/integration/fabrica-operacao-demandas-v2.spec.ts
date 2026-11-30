@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { abrirDemanda, retomarDemanda } from '@/modules/demandas/service'
+import { abrirDemanda, conferirTelasPeloPaulo, retomarDemanda } from '@/modules/demandas/service'
+import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import type { FonteGitHub } from '@/modules/github/fonte'
@@ -204,6 +205,36 @@ describe('sincronizarDemandasV2', () => {
     expect(d.noArEm).not.toBeNull()
     expect(d.encerrada).toBe('no_ar')
     expect(await db.pedidoDePublicacao.count()).toBe(0)
+  })
+
+  test('demanda com tela sem teste no navegador: trava para o dono conferir; "conferi as telas" libera', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.demanda.update({
+      where: { id },
+      data: {
+        temTela: true,
+        etapaAtual: 'testada',
+        concluidas: ['recebida', 'planejada', 'desenho', 'desenvolvida'],
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    expect(
+      await db.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { espera: true, esperaMotivo: true },
+      }),
+    ).toEqual({
+      espera: 'travada',
+      esperaMotivo: MOTIVO_CONFERIR_TELAS,
+    })
+    await conferirTelasPeloPaulo(admin, id)
+    const d = await db.demanda.findUniqueOrThrow({
+      where: { id },
+      select: { espera: true, etapaAtual: true },
+    })
+    expect(d).toEqual({ espera: null, etapaAtual: 'entregue' })
+    await expect(conferirTelasPeloPaulo(admin, id)).rejects.toThrow(/conferência das telas/)
   })
 
   test('planejar comigo: o plano aprovado pelo dono conclui a etapa planejada em nome dele', async () => {

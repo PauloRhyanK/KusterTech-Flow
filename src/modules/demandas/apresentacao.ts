@@ -12,6 +12,7 @@ import {
   type Nivel,
   type Origem,
   type TipoDeDemanda,
+  MOTIVO_CONFERIR_TELAS,
 } from './model'
 import {
   MOTIVOS,
@@ -769,7 +770,8 @@ export function avisosDoImpacto(triagem: TriagemDaDemanda | null): {
   return { podeQuebrar: [...triagem.impacto.podeQuebrar], pilulas }
 }
 
-export type AcaoDaFaixa = 'aprovar' | 'ajuste' | 'destino' | 'retomar' | 'concluir'
+export type AcaoDaFaixa =
+  'aprovar' | 'ajuste' | 'destino' | 'retomar' | 'concluir' | 'conferir_telas'
 
 export interface FaixaDaEspera {
   titulo: string
@@ -896,6 +898,15 @@ export function faixaDaEspera(d: DemandaEmEspera, agora: Date): FaixaDaEspera | 
           encerrar: 'Encerrar sem publicar',
           aviso:
             'Sem clicar, continua esperando. Publicada assim, aparece como “No ar com ressalva”.',
+        }
+      }
+      if (d.esperaMotivo === MOTIVO_CONFERIR_TELAS) {
+        return {
+          titulo: 'Confira as telas desta demanda',
+          contexto:
+            'Este projeto ainda não tem teste automático no navegador. Abra a prévia ou o site, confira as telas do plano e libere a entrega.',
+          acoes: ['conferir_telas'],
+          ...(prUrl ? { prUrl } : {}),
         }
       }
       const pergunta = d.esperaMotivo?.startsWith(PREFIXO_DA_PERGUNTA) === true
@@ -1029,6 +1040,7 @@ const TEXTO_DO_EVENTO: Record<string, string> = {
   entregue: 'Entregue',
   encerrada_pelo_paulo: 'Demanda encerrada',
   entrega_parcial: 'Entregar o que funciona; o que faltou virou uma demanda nova',
+  telas_conferidas: 'Telas conferidas pelo Paulo',
   no_ar: 'No ar',
   migrada: 'Demanda migrada',
   partes_planejadas: 'Partes planejadas',

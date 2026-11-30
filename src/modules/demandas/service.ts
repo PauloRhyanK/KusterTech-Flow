@@ -909,6 +909,11 @@ export async function concluirEtapaPeloPaulo(
   await decisaoDoPaulo(sujeito, demandaId, { tipo: 'etapa_concluida_pelo_paulo', dados: { chave } })
 }
 
+/** Projeto sem teste no navegador: o Paulo conferiu as telas e libera a etapa "Testada". */
+export async function conferirTelasPeloPaulo(sujeito: Sujeito, demandaId: string): Promise<void> {
+  await decisaoDoPaulo(sujeito, demandaId, { tipo: 'telas_conferidas', dados: {} })
+}
+
 /** Modelo e nível padrão do projeto; as demandas existentes seguem com o retrato que já têm. */
 export async function definirDemandasDoProjeto(
   sujeito: Sujeito,
