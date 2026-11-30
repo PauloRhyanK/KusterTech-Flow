@@ -248,6 +248,30 @@ describe('Conversa', () => {
     expect(within(painel).queryByRole('tab', { name: /Desenhos/ })).toBeNull()
   })
 
+  test('botão Canvas só com canvas, e leva ao Canvas da ideia', () => {
+    const { unmount } = render(<Conversa tela={TELA} />)
+    expect(screen.queryByRole('link', { name: 'Canvas' })).toBeNull()
+    unmount()
+    render(
+      <Conversa
+        tela={com({
+          canvas: {
+            telas: 1,
+            aprovadas: 0,
+            emRevisao: 1,
+            lista: [{ id: 't1', n: 1, nome: 'Seus dados', rotulo: 'v1 em revisão', bola: 'warn' }],
+          },
+        })}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Canvas' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/canvas`,
+    )
+    const painel = screen.getByRole('complementary', { name: 'Painel do planejamento' })
+    expect(within(painel).getByRole('tab', { name: /Desenhos\s*1/ })).toBeInTheDocument()
+  })
+
   test('mensagem do sistema aparece como aviso discreto', () => {
     render(
       <Conversa

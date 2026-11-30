@@ -8,9 +8,11 @@ import {
 } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { BadgeDeEstado } from '@/lib/ui/badge-de-estado'
 import { cn } from '@/lib/utils'
+import type { DesenhosDaConversa } from '@/modules/estudio/canvas-queries'
 import type { RegistroNoPainel, TelaDaConversa } from '@/modules/estudio/queries'
+import { Desenhos } from './desenhos'
 
-type Aba = 'decisoes' | 'pendencias' | 'materiais'
+type Aba = 'decisoes' | 'pendencias' | 'materiais' | 'desenhos'
 
 const BOTAO =
   'inline-flex items-center rounded-compacto border border-border-strong bg-surface px-2.5 py-1 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60'
@@ -91,13 +93,22 @@ function Vazio({ children }: { children: string }) {
   return <p className="py-4 text-[13px] text-text-secondary">{children}</p>
 }
 
-/** Decisões, pendências e materiais da ideia (Desenhos chega no P1). */
-export function Painel({ ideiaId, painel }: { ideiaId: string; painel: TelaDaConversa['painel'] }) {
+/** Decisões, pendências e materiais da ideia; Desenhos quando a ideia tem Canvas. */
+export function Painel({
+  ideiaId,
+  painel,
+  desenhos = null,
+}: {
+  ideiaId: string
+  painel: TelaDaConversa['painel']
+  desenhos?: DesenhosDaConversa | null
+}) {
   const [aba, setAba] = useState<Aba>('decisoes')
   const abas: { id: Aba; rotulo: string; n: number }[] = [
     { id: 'decisoes', rotulo: 'Decisões', n: painel.decisoes.length },
     { id: 'pendencias', rotulo: 'Pendências', n: painel.pendencias.length },
     { id: 'materiais', rotulo: 'Materiais', n: painel.materiais.length },
+    ...(desenhos ? [{ id: 'desenhos' as const, rotulo: 'Desenhos', n: desenhos.telas }] : []),
   ]
   return (
     <div>
@@ -170,6 +181,7 @@ export function Painel({ ideiaId, painel }: { ideiaId: string; painel: TelaDaCon
             </ul>
           )
         ) : null}
+        {aba === 'desenhos' && desenhos ? <Desenhos ideiaId={ideiaId} desenhos={desenhos} /> : null}
       </div>
     </div>
   )
