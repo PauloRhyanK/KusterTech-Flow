@@ -11,6 +11,9 @@
 # - O volume flow_arquivos (arquivos das demandas) vem do compose base em web e worker; a lista
 #   de volumes do web aqui se soma à do base (o /oficina não substitui o flow_arquivos).
 # - Limite de memória por contêiner, com o heap do Node abaixo do limite para o GC agir antes do OOM.
+# - Doop (editor do Canvas, D85): só o worker entra na rede doop_interno, criada pelo projeto `doop`.
+#   Instale o Doop (docs/infra/oficina.md, seção "Doop (editor do Canvas)") antes de copiar este
+#   arquivo para a oficina: sem a rede `doop_interno`, o `up` falha.
 services:
   postgres:
     ports: !override
@@ -56,3 +59,10 @@ services:
     memswap_limit: 512m
     environment:
       NODE_OPTIONS: --max-old-space-size=256
+    # default: Postgres e saída para a internet; doop: só para chamar http://doop:4400 (D85).
+    networks: [default, doop]
+
+networks:
+  doop:
+    external: true
+    name: doop_interno
