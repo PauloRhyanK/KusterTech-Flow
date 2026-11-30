@@ -5,8 +5,9 @@ import { db } from '@/lib/db'
 import { abrirCanvas, criarTelaNoCanvas } from '@/modules/estudio/canvas-service'
 import { limparBanco } from './banco-de-teste'
 
-const { obterSessaoMock } = vi.hoisted(() => ({
+const { obterSessaoMock, modulos } = vi.hoisted(() => ({
   obterSessaoMock: vi.fn<() => Promise<SessaoAtual | null>>(),
+  modulos: { estudio: true },
 }))
 vi.mock('@/lib/auth/sessao', () => ({ obterSessao: obterSessaoMock }))
 vi.mock('@/lib/modulos', async (original) => {
@@ -14,7 +15,7 @@ vi.mock('@/lib/modulos', async (original) => {
   return {
     ...real,
     moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
-      id === 'estudio' ? true : real.moduloAtivo(id),
+      id === 'estudio' ? modulos.estudio : real.moduloAtivo(id),
   }
 })
 
@@ -36,6 +37,7 @@ const sessaoDe = (sujeito: Sujeito): SessaoAtual => ({
 })
 
 beforeEach(async () => {
+  modulos.estudio = true
   await limparBanco()
   const usuario = await db.usuario.create({
     data: { email: 'admin-canvas-html@local.test', nome: 'Dono Exemplo', senhaHash: 'x' },
@@ -116,6 +118,24 @@ describe('rota do HTML da versão (E7b)', () => {
     const { ideiaId, versaoId } = await versao()
     obterSessaoMock.mockResolvedValue(null)
     expect((await pedir(ideiaId, versaoId)).status).toBe(401)
+  })
+
+  test('módulo estudio desligado → 404, sem dizer nada da versão', async () => {
+    const { ideiaId, versaoId } = await versao()
+    modulos.estudio = false
+    const r = await pedir(ideiaId, versaoId, 'selecionar')
+    expect(r.status).toBe(404)
+    expect(await r.json()).toEqual({ erro: 'Não encontrado.' })
+  })
+
+  test('usuário sem desenvolvimento.ler → 403', async () => {
+    const { ideiaId, versaoId } = await versao()
+    obterSessaoMock.mockResolvedValue(
+      sessaoDe({ usuarioId: admin.usuarioId, papeis: [{ papel: 'APROVADOR', clienteId: null }] }),
+    )
+    const r = await pedir(ideiaId, versaoId)
+    expect(r.status).toBe(403)
+    expect(await r.json()).toEqual({ erro: 'Sem permissão.' })
   })
 
   test('leitor sem acesso à ideia → 404', async () => {
