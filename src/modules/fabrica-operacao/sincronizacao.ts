@@ -225,6 +225,7 @@ async function fotografar(demandaId: string): Promise<{
         objetivo: p.objetivo ?? undefined,
         ordem: p.ordem,
         dependeDe: p.dependeDe,
+        semPublicacao: p.repositorio.configuracaoDePublicacao === null,
       })),
       reposComMerge: [
         ...new Set(
@@ -301,7 +302,6 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     return lido.revisaoId !== null && (await decidirDesenhoDaEtapa(lido.revisaoId, passo.decisao))
   }
   if (passo.tipo === 'publicar') {
-    if (lido.aprovadaPorId === null) return false
     // a parte que publica (M5c: cada repositório a sua); sem nome, a de entrada
     const alvo = passo.parte ? lido.partes.get(passo.parte) : undefined
     const parteId = alvo?.id ?? lido.parteId
@@ -324,6 +324,8 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
       })
       return count > 0
     }
+    // a fila registra o pedido em nome de quem aprovou; sem responsável, não pede
+    if (lido.aprovadaPorId === null) return false
     await registrarChegada(
       repositorioId,
       { usuarioId: lido.aprovadaPorId },

@@ -169,6 +169,11 @@ describe('sincronizarDemandasV2', () => {
   test('repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6)', async () => {
     await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
     const id = await demandaComPlano()
+    // plano aprovado pela política e demanda sem autor: no ar ao mergear não precisa de responsável
+    await db.revisaoDoPlano.updateMany({
+      data: { aprovadaPorId: null, aprovadaPelaPolitica: true },
+    })
+    await db.demanda.update({ where: { id }, data: { criadaPorId: null } })
     await sincronizarDemandasV2(AGORA)
     await db.etapaOperacional.updateMany({ data: { estado: 'mergeada', prUrl: PR } })
     await db.pullRequestGitHub.create({
