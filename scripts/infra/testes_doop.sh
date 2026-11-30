@@ -58,6 +58,7 @@ confere "nenhuma variável ANTHROPIC, POSTHOG, SMTP, STRIPE ou OPENAI no doop" s
 confere "doop com SIGNUP_EMAIL_DOMAINS definido (cadastro restrito)" sim "$(cd_json 'd["services"]["doop"]["environment"].get("SIGNUP_EMAIL_DOMAINS")')"
 confere "compose não tem build:" nao "$(sim_nao grep -Eq '^[[:space:]]*build:' "$DOOP/compose.yml")"
 confere "todas as imagens vêm do .env" 0 "$(grep -E '^[[:space:]]*image:' "$DOOP/compose.yml" | grep -vc '\${')"
+confere "doop tem healthcheck em /healthz e a borda espera ele saudável" sim "$(cd_json '"/healthz" in " ".join(d["services"]["doop"]["healthcheck"]["test"]) and d["services"]["borda"]["depends_on"]["doop"]["condition"]=="service_healthy"')"
 confere "projeto se chama doop (o backup procura o db dele)" sim "$(cd_json 'd["name"]=="doop"')"
 
 # ---------------------------------------------------------------- Caddyfile

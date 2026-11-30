@@ -27,6 +27,18 @@ services:
       DEFAULT_LOCALE: pt-BR
       RENDER_CONCURRENCY: '1'
     networks: [interno] # sem ports: só a borda e o worker do Flow chegam nele
+    healthcheck: # o mesmo do Dockerfile oficial, explícito aqui
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:4400/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
     mem_limit: 900m
     memswap_limit: 1200m
     depends_on:
@@ -62,7 +74,9 @@ services:
       - '127.0.0.1:4420:4420' # a Tailscale Serve aponta para cá
     networks: [interno, borda]
     mem_limit: 64m
-    depends_on: [doop]
+    depends_on:
+      doop:
+        condition: service_healthy
     restart: unless-stopped
 
 networks:

@@ -428,7 +428,7 @@ Executado pelo orquestrador, como `devops`, depois do merge. Segredos nunca no c
 5. **Subir e conferir:**
    ```bash
    docker compose -p doop up -d
-   docker compose -p doop ps                                                # doop healthy, db healthy, borda up
+   docker compose -p doop ps                                                # doop e db "(healthy)", borda "Up"; esperar até 1 min
    curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4420/          # 200
    curl -sI http://127.0.0.1:4420/ | grep -i 'frame-ancestors https://<host>'
    for r in /api/v1/frames/x/html /mcp /cli/doop.mjs; do
