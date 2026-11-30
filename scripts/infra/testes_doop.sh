@@ -196,6 +196,30 @@ rc=$?
 confere "backup sem Doop rodando só registra" sim "$(sim_nao grep -qF 'Doop não está rodando; sem backup dele' <<<"$saida")"
 confere "backup sem Doop rodando não falha" 0 "$rc"
 
+# ---------------------------------------------------------------- Flow: só o worker conhece o Doop
+# Só `docker compose config`: nenhuma rede é criada (a doop_interno é externa e não precisa existir).
+flow_json() { # arquivos do compose...
+  local args=() f
+  for f in "$@"; do args+=(-f "$RAIZ/$f"); done
+  POSTGRES_PASSWORD=teste docker compose "${args[@]}" --env-file /dev/null config --format json 2>"$TMP/flow.err" ||
+    cat "$TMP/flow.err" >&2
+}
+for combo in "docker-compose.yml" "docker-compose.yml docker-compose.oficina.yml"; do
+  # shellcheck disable=SC2086
+  flow_json $combo >"$TMP/flow.json"
+  fj() { json_sim "$1" <"$TMP/flow.json"; }
+  confere "[$combo] DOOP_CHAVE só aparece no serviço worker" sim "$(fj '[s for s,v in d["services"].items() if "DOOP_CHAVE" in (v.get("environment") or {})]==["worker"]')"
+  confere "[$combo] DOOP_URL_INTERNA só no worker" sim "$(fj '[s for s,v in d["services"].items() if "DOOP_URL_INTERNA" in (v.get("environment") or {})]==["worker"]')"
+  confere "[$combo] web tem DOOP_URL_PUBLICA" sim "$(fj '"DOOP_URL_PUBLICA" in d["services"]["web"]["environment"]')"
+  confere "[$combo] nenhum valor do compose contém dpk_" sim "$(fj '"dpk_" not in json.dumps(d)')"
+done
+flow_json docker-compose.yml docker-compose.oficina.yml >"$TMP/flow.json"
+confere "oficina: só o worker está na rede doop_interno" sim "$(json_sim '[s for s,v in d["services"].items() if "doop" in (v.get("networks") or {})]==["worker"]' <"$TMP/flow.json")"
+confere "oficina: worker continua na rede default" sim "$(json_sim '"default" in d["services"]["worker"]["networks"]' <"$TMP/flow.json")"
+confere "oficina: doop_interno é externa (criada pelo projeto doop)" sim "$(json_sim 'd["networks"]["doop"].get("external") is True and d["networks"]["doop"]["name"]=="doop_interno"' <"$TMP/flow.json")"
+confere "compose base não usa a rede do Doop (dev sem Doop sobe)" sim "$(flow_json docker-compose.yml | json_sim '"doop" not in (d.get("networks") or {})')"
+confere ".env.example traz as três variáveis sem valor" 3 "$(grep -Ec '^# (DOOP_URL_INTERNA|DOOP_URL_PUBLICA|DOOP_CHAVE)=' "$RAIZ/.env.example")"
+
 echo
 echo "$((TOTAL - FALHAS))/$TOTAL ok"
 [[ "$FALHAS" -eq 0 ]]
