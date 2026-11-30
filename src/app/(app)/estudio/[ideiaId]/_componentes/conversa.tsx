@@ -158,7 +158,7 @@ export function Conversa({ tela }: { tela: TelaDaConversa }) {
   const fechada = ideia.estado === 'consolidada' || ideia.estado === 'arquivada'
 
   return (
-    <div className="-mx-4 -my-6 flex min-h-[calc(100dvh-3.5rem)] sm:-mx-6 lg:-mx-8">
+    <div className="-m-6 flex min-h-[calc(100dvh-3.5rem)] [contain:inline-size] md:min-h-dvh">
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-4 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
