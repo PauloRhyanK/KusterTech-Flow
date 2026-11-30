@@ -38,7 +38,11 @@ export const FERRAMENTAS_DO_PARCEIRO: readonly FerramentaDoParceiro[] = [
   },
 ]
 
-export const MODOS_DA_FERRAMENTA: readonly ModoDaFerramenta[] = ['auto', 'manual', 'nao']
+export const MODOS_DA_FERRAMENTA = [
+  'auto',
+  'manual',
+  'nao',
+] as const satisfies readonly ModoDaFerramenta[]
 
 export const ehModoDaFerramenta = (v: unknown): v is ModoDaFerramenta =>
   (MODOS_DA_FERRAMENTA as readonly unknown[]).includes(v)
