@@ -330,6 +330,22 @@ describe('planoDaSincronia', () => {
     ).toEqual([{ tipo: 'espelhar_aprovacao', telaId: 't1', frameId: 'f1', estado: 'draft' }])
   })
 
+  test('frame vazio órfão com o nome de uma tela sem frame → vincular_frame, sem tela fantasma nem frame novo', () => {
+    const orfao = frame({ id: 'f7', vazio: true })
+    const t = tela({ externoId: null, versaoExterna: null })
+    expect(planoDaSincronia({ canvas, telas: [t], doop: { frames: [orfao] } })).toEqual([
+      { tipo: 'vincular_frame', telaId: 't1', frame: orfao },
+    ])
+  })
+
+  test('frame com conteúdo e o mesmo nome não é vinculado (é tela nova do dono)', () => {
+    const doDono = frame({ id: 'f7', vazio: false })
+    const t = tela({ externoId: null, versaoExterna: null })
+    expect(
+      planoDaSincronia({ canvas, telas: [t], doop: { frames: [doDono] } }).map((a) => a.tipo),
+    ).toEqual(['criar_frame', 'trazer_tela_nova'])
+  })
+
   test('tela com frame que sumiu do Doop → marcar_removida', () => {
     expect(planoDaSincronia({ canvas, telas: [tela()], doop: { frames: [] } })).toEqual([
       { tipo: 'marcar_removida', telaId: 't1' },

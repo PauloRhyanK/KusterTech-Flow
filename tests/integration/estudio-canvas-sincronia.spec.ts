@@ -412,6 +412,12 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     const c = await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })
     doop.canvases.delete(c.externoId!)
     await sincronizarCanvases(doop, seg(60))
+    // uma leitura só não basta: confere de novo no ciclo seguinte
+    expect(await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })).toMatchObject({
+      editor: 'doop',
+      erroDeSincronia: 'O Doop não encontrou o canvas; confiro de novo no próximo ciclo.',
+    })
+    await sincronizarCanvases(doop, seg(70))
     expect(await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })).toMatchObject({
       editor: 'flow',
       erroDeSincronia: 'O canvas foi apagado no Doop; as telas continuam guardadas no Flow.',
@@ -419,6 +425,40 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     const chamadas = doop.chamadas.length
     expect(await sincronizarCanvases(doop, seg(80))).toMatchObject({ canvases: 0 })
     expect(doop.chamadas).toHaveLength(chamadas)
+  })
+
+  test('canvas que some numa leitura e volta na seguinte continua sincronizando', async () => {
+    const { canvas } = await telaSincronizada()
+    const c = await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })
+    const guardado = doop.canvases.get(c.externoId!)!
+    doop.canvases.delete(c.externoId!)
+    await sincronizarCanvases(doop, seg(60))
+    doop.canvases.set(c.externoId!, guardado)
+    await sincronizarCanvases(doop, seg(80))
+    expect(await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })).toMatchObject({
+      editor: 'doop',
+      erroDeSincronia: null,
+    })
+  })
+
+  test('frame criado no Doop sem a resposta chegar ao Flow é vinculado, sem tela fantasma', async () => {
+    const canvas = await novoCanvas()
+    const tela = await novaTela(canvas.id)
+    await sincronizarCanvases(doop, seg(0))
+    const c = await db.canvas.findUniqueOrThrow({ where: { id: canvas.id } })
+    // o POST criou o frame vazio, mas a gravação no Flow se perdeu
+    const orfao = doop.criarNoDoop(c.externoId!, {
+      nome: 'Escolher horário',
+      pagina: 'Paciente',
+      html: '',
+    })
+    for (const s of [20, 40, 60]) await sincronizarCanvases(doop, seg(s))
+    expect(await db.telaDoCanvas.count({ where: { canvasId: canvas.id } })).toBe(1)
+    expect((await db.telaDoCanvas.findUniqueOrThrow({ where: { id: tela.id } })).externoId).toBe(
+      orfao,
+    )
+    expect(doop.frames.size).toBe(1)
+    expect(doop.frames.get(orfao)!.html).toBe('<main>v1</main>')
   })
 
   test('até 20 canvases por ciclo, os mais antigos em sincronizadoEm primeiro', async () => {

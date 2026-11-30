@@ -15,6 +15,8 @@
  *   `result.isError` (ex.: canvas inexistente; aprovar logo depois de gravar: "the design is still streaming").
  * - **Aprovar muda a versão do frame** (o `updatedAt` anda); por isso `definirAprovacao` devolve a versão nova.
  * - Chave inválida: 401 no REST e no MCP.
+ * - A versão é o `updatedAt` em milissegundos (é o que o próprio Doop compara no `If-Match`). Duas gravações no
+ *   mesmo milissegundo teriam a mesma versão; o risco é do Doop e vale igual para o editor dele.
  *
  * Nunca registra cabeçalhos nem corpo; as mensagens de erro são fixas (nunca levam a chave).
  */
@@ -30,6 +32,8 @@ export interface FrameNoDoop {
   /** A versão do frame (a mesma do `ETag`). */
   versao: string | null
   aprovacao: 'draft' | 'ready_for_dev' | 'needs_review'
+  /** Frame sem HTML (htmlBytes 0): o que o Flow cria antes de enviar a versão. */
+  vazio?: boolean
 }
 
 export type ResultadoDaGravacao =
@@ -134,6 +138,7 @@ const canvasLido = z.object({
       width: z.number(),
       height: z.number(),
       updatedAt: z.iso.datetime(),
+      htmlBytes: z.number().optional(),
     }),
   ),
 })
@@ -172,8 +177,8 @@ function lerJson(corpo: string): unknown {
   }
 }
 
-/** Resultado de uma ferramenta MCP: `{ erro: true }` quando o Doop recusou (`isError`). */
-type ResultadoDaFerramenta = { erro: false; valor: unknown } | { erro: true }
+/** Resultado de uma ferramenta MCP: `{ erro: texto }` quando o Doop recusou (`isError`). */
+type ResultadoDaFerramenta = { erro: false; valor: unknown } | { erro: string }
 
 export function clienteDoop(
   env: NodeJS.ProcessEnv = process.env,
@@ -239,15 +244,18 @@ export function clienteDoop(
       : lerJson(corpo)
     const rpc = analisar(respostaRpc, json)
     if (rpc.error !== undefined || !rpc.result) throw invalida()
-    if (rpc.result.isError) return { erro: true }
     const conteudo = rpc.result.content.find((c) => c.type === 'text')?.text
+    if (rpc.result.isError) return { erro: conteudo ?? '' }
     if (conteudo === undefined) throw invalida()
     return { erro: false, valor: lerJson(conteudo) }
   }
 
   async function lerCanvasCru(canvasId: string) {
     const r = await ferramenta('get_canvas', { canvas_id: canvasId })
-    return r.erro ? null : analisar(canvasLido, r.valor)
+    if (r.erro === false) return analisar(canvasLido, r.valor)
+    // só "no canvas with id" quer dizer canvas apagado; outra recusa é resposta fora do combinado
+    if (r.erro.includes('no canvas with id')) return null
+    throw invalida()
   }
 
   return {
@@ -270,6 +278,7 @@ export function clienteDoop(
           altura: fr.height,
           versao: versaoDe(fr.updatedAt),
           aprovacao: fr.approvalStatus,
+          vazio: fr.htmlBytes === 0,
         })),
       }
     },

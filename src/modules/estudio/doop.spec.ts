@@ -126,6 +126,7 @@ describe('cliente do Doop', () => {
           altura: 900,
           versao: '1796057956719',
           aprovacao: 'draft',
+          vazio: false,
         },
       ],
     })
@@ -145,6 +146,24 @@ describe('cliente do Doop', () => {
   test('lerCanvas de canvas apagado no Doop → null', async () => {
     const { f } = fetchFalso(getCanvasInexistente)
     expect(await clienteDoop(ENV, f).lerCanvas('nao-existe')).toBeNull()
+  })
+
+  test('outro erro de ferramenta no get_canvas não vira "canvas apagado"', async () => {
+    const outro = structuredClone(getCanvasInexistente)
+    outro.body = outro.body.replace('no canvas with id nao-existe', 'database is busy')
+    const { f } = fetchFalso(outro)
+    await expect(clienteDoop(ENV, f).lerCanvas('x')).rejects.toMatchObject({
+      tipo: 'resposta_invalida',
+    })
+  })
+
+  test('lerCanvas marca o frame vazio (htmlBytes 0)', async () => {
+    const vazio = structuredClone(getCanvas)
+    vazio.body = vazio.body.replace('htmlBytes\\\": 34', 'htmlBytes\\\": 0')
+    const { f } = fetchFalso(getCanvas, vazio)
+    const c = clienteDoop(ENV, f)
+    expect((await c.lerCanvas('x'))!.frames[0]!.vazio).toBe(false)
+    expect((await c.lerCanvas('x'))!.frames[0]!.vazio).toBe(true)
   })
 
   test('criarCanvas devolve o id', async () => {

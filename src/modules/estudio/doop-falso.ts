@@ -74,6 +74,7 @@ export class ClienteDoopFalso implements ClienteDoop {
         altura: f.altura,
         versao: String(f.versao),
         aprovacao: f.aprovacao,
+        vazio: f.html === '',
       }))
     return { frames }
   }

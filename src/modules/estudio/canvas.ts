@@ -185,6 +185,8 @@ export interface TelaParaSincronia {
 export type AcaoDaSincronia =
   | { tipo: 'criar_canvas' }
   | { tipo: 'criar_frame'; telaId: string }
+  /** Frame vazio órfão (o POST criou, a resposta não chegou ao Flow) com o nome de uma tela sem frame. */
+  | { tipo: 'vincular_frame'; telaId: string; frame: FrameNoDoop }
   | { tipo: 'trazer_tela_nova'; frame: FrameNoDoop }
   | { tipo: 'trazer_edicao'; telaId: string; frameId: string }
   | { tipo: 'enviar_versao'; telaId: string; versaoId: string; seVersao: string | null }
@@ -198,6 +200,7 @@ export type AcaoDaSincronia =
 
 const ORDEM_DAS_ACOES: Record<AcaoDaSincronia['tipo'], number> = {
   criar_canvas: 0,
+  vincular_frame: 1,
   criar_frame: 1,
   trazer_tela_nova: 2,
   trazer_edicao: 2,
@@ -221,12 +224,29 @@ export function planoDaSincronia(e: {
   const frames = new Map(e.doop.frames.map((f) => [f.id, f]))
   const conhecidos = new Set(e.telas.flatMap((t) => (t.externoId ? [t.externoId] : [])))
   const acoes: AcaoDaSincronia[] = []
+  const vinculadas = new Set<string>()
 
   for (const f of e.doop.frames) {
-    if (!conhecidos.has(f.id)) acoes.push({ tipo: 'trazer_tela_nova', frame: f })
+    if (conhecidos.has(f.id)) continue
+    const orfaDe = f.vazio
+      ? e.telas.find(
+          (t) =>
+            t.externoId === null &&
+            !t.removidaNoDoop &&
+            !vinculadas.has(t.id) &&
+            t.nome === f.nome &&
+            (t.trilha === '' || t.trilha === f.pagina),
+        )
+      : undefined
+    if (orfaDe) {
+      vinculadas.add(orfaDe.id)
+      acoes.push({ tipo: 'vincular_frame', telaId: orfaDe.id, frame: f })
+    } else {
+      acoes.push({ tipo: 'trazer_tela_nova', frame: f })
+    }
   }
   for (const t of e.telas) {
-    if (t.removidaNoDoop) continue
+    if (t.removidaNoDoop || vinculadas.has(t.id)) continue
     if (t.externoId === null) {
       acoes.push({ tipo: 'criar_frame', telaId: t.id })
       continue

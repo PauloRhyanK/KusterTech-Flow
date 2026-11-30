@@ -29,6 +29,7 @@ const MENSAGEM_DO_ERRO: Record<TipoDeErroDoDoop, string> = {
   grande_demais:
     'Uma tela no Doop passou do tamanho aceito; diminua-a lá para voltar a sincronizar.',
 }
+const CANVAS_NAO_ENCONTRADO = 'O Doop não encontrou o canvas; confiro de novo no próximo ciclo.'
 const CANVAS_APAGADO = 'O canvas foi apagado no Doop; as telas continuam guardadas no Flow.'
 const ERRO_INTERNO = 'A sincronia com o Doop falhou; mostrando as telas guardadas no Flow.'
 
@@ -51,7 +52,7 @@ export async function sincronizarCanvases(
     where: { OR: [{ editor: 'doop' }, { editor: 'flow', externoId: null }] },
     orderBy: [{ sincronizadoEm: { sort: 'asc', nulls: 'first' } }, { criadoEm: 'asc' }],
     take: CANVASES_POR_CICLO,
-    select: { id: true, titulo: true, externoId: true },
+    select: { id: true, titulo: true, externoId: true, erroDeSincronia: true },
   })
   const resumo = { canvases: 0, acoes: 0, falhas: 0 }
   for (const canvas of canvases) {
@@ -86,7 +87,7 @@ export async function sincronizarCanvases(
 /** Uma rodada de um canvas; devolve quantas ações executou, ou null quando o canvas sumiu do Doop. */
 async function sincronizarUm(
   cliente: ClienteDoop,
-  canvas: { id: string; titulo: string; externoId: string | null },
+  canvas: { id: string; titulo: string; externoId: string | null; erroDeSincronia: string | null },
   agora: Date,
 ): Promise<number | null> {
   if (canvas.externoId === null) {
@@ -95,6 +96,18 @@ async function sincronizarUm(
     return 1
   }
   const doop = await cliente.lerCanvas(canvas.externoId)
+  if (doop === null && canvas.erroDeSincronia !== CANVAS_NAO_ENCONTRADO) {
+    // uma leitura só não basta para dar o canvas por apagado: confere de novo no próximo ciclo
+    await db.canvas.update({
+      where: { id: canvas.id },
+      data: {
+        erroDeSincronia: CANVAS_NAO_ENCONTRADO,
+        falhasDeSincronia: { increment: 1 },
+        sincronizadoEm: agora,
+      },
+    })
+    return null
+  }
   if (doop === null) {
     await db.canvas.update({
       where: { id: canvas.id },
@@ -147,6 +160,8 @@ async function executar(
   switch (acao.tipo) {
     case 'criar_canvas':
       return
+    case 'vincular_frame':
+      return vincularFrame(acao.telaId, acao.frame)
     case 'criar_frame':
       return criarFrame(cliente, canvasId, acao.telaId)
     case 'trazer_tela_nova':
@@ -184,6 +199,23 @@ async function criarFrame(cliente: ClienteDoop, canvasId: string, telaId: string
       aprovacaoExterna: 'draft',
     },
   })
+}
+
+/** O frame vazio que o Flow criou e não chegou a gravar: vira o frame da tela (o envio vem no ciclo seguinte). */
+async function vincularFrame(telaId: string, frame: FrameNoDoop): Promise<void> {
+  try {
+    await db.telaDoCanvas.updateMany({
+      where: { id: telaId, externoId: null },
+      data: {
+        externoId: frame.id,
+        versaoExterna: frame.versao,
+        htmlNoDoop: '',
+        aprovacaoExterna: frame.aprovacao,
+      },
+    })
+  } catch (e) {
+    if (!ehUnicoViolado(e)) throw e
+  }
 }
 
 async function trazerTelaNova(
