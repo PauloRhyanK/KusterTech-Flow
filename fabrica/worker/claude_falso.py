@@ -68,8 +68,22 @@ if "_ESTUDIO_TURNO.json" in pedido:
         fim("Claude AI usage limit reached. Resets in 2 hours.", erro=True, codigo=1)
     if "SEM_MARCADOR" in ultima:
         fim("respondi sem os marcadores")
-    bloqueadas = args[args.index("--disallowedTools") + 1:] if "--disallowedTools" in args else []
+    def lista(opcao):
+        if opcao not in args:
+            return []
+        valores = []
+        for a in args[args.index(opcao) + 1:]:
+            if a.startswith("--"):
+                break
+            valores.append(a)
+        return valores
+
+    bloqueadas = lista("--disallowedTools")
     resposta = {
+        "fontesDeConfiguracao": args[args.index("--setting-sources") + 1] if "--setting-sources" in args else None,
+        "mcpEstrito": "--strict-mcp-config" in args,
+        "mcpConfig": args[args.index("--mcp-config") + 1] if "--mcp-config" in args else None,
+        "permitidas": lista("--allowedTools"),
         "mensagem": f"Sobre {pacote['ideia']['titulo']}",
         "arquivos": sorted(p for p in os.listdir(".") if p != "_ESTUDIO_TURNO.json"),
         "bloqueadas": [b for b in bloqueadas if not b.startswith("--")],

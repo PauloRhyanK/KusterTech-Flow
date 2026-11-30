@@ -42,6 +42,23 @@ class MontarComandoTest(unittest.TestCase):
             self.assertIn(f, negadas)
         self.assertNotIn("WebSearch", ad.montar_comando("claude", "x", "opus", "leitura"))
 
+    def test_isolar_ignora_configuracao_e_mcp_do_repositorio_e_da_conta(self):
+        c = ad.montar_comando("claude", "x", "opus", "leitura", isolar=True)
+        self.assertEqual(c[c.index("--setting-sources") + 1], "")
+        self.assertIn("--strict-mcp-config", c)
+        self.assertNotIn("--mcp-config", c)
+        self.assertNotIn("--setting-sources", ad.montar_comando("claude", "x", "opus", "leitura"))
+
+    def test_permitir_e_mcp_config_proprio(self):
+        c = ad.montar_comando(
+            "claude", "x", "opus", "leitura", isolar=True, permitir=("WebSearch", "mcp__navegador"),
+            mcp_config='{"mcpServers": {}}',
+        )
+        self.assertEqual(c[c.index("--mcp-config") + 1], '{"mcpServers": {}}')
+        permitidas = c[c.index("--allowedTools") + 1 :]
+        self.assertIn("WebSearch", permitidas)
+        self.assertIn("mcp__navegador", permitidas)
+
     def test_resume_so_com_sessao(self):
         self.assertNotIn("--resume", ad.montar_comando("claude", "x", "m", "escrita"))
         c = ad.montar_comando("claude", "x", "m", "escrita", sessao="s1")

@@ -45,8 +45,11 @@ class Saida:
 
 
 def montar_comando(
-    claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = ()
+    claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
+    isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,
 ) -> list[str]:
+    """`isolar`: ignora configuração (hooks, permissões, MCP) do repositório e da conta e qualquer MCP fora de
+    `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas no modo leitura."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -54,8 +57,14 @@ def montar_comando(
     comando = [claude, "-p", PREFIXO_DO_PEDIDO + pedido, "--model", modelo, "--output-format", "stream-json", "--verbose"]
     if sessao:
         comando += ["--resume", sessao]
+    if isolar:
+        comando += ["--setting-sources", "", "--strict-mcp-config"]
+    if mcp_config:
+        comando += ["--mcp-config", mcp_config]
     if modo == "leitura":
         comando += ["--permission-mode", "plan", "--disallowedTools", *FERRAMENTAS_DE_ESCRITA, *bloquear]
+        if permitir:
+            comando += ["--allowedTools", *permitir]
     else:
         comando += ["--permission-mode", "acceptEdits", "--allowedTools", *FERRAMENTAS_PERMITIDAS]
     return comando

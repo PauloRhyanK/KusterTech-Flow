@@ -381,6 +381,36 @@ async function avisarCota(tx: Tx, ideiaId: string, volta: Date, agora: Date): Pr
 }
 
 /**
+ * Ideias que podem ter a vez do parceiro, filtradas no banco (a escolha roda sob a trava global a cada
+ * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
+ * bom pedindo para continuar. A regra fina continua em `vezDoTurnoDoEstudio`.
+ */
+async function candidatasAoTurno(tx: Tx): Promise<string[]> {
+  const linhas = await tx.$queryRaw<{ id: string }[]>`
+    SELECT i."id"
+    FROM "Ideia" i
+    LEFT JOIN LATERAL (
+      SELECT t."ateSeq", t."resultado"
+      FROM "TurnoDePlanejamento" t
+      WHERE t."ideiaId" = i."id" AND t."finalidade" = 'conversar'
+        AND t."falhou" = false AND t."encerradoEm" IS NOT NULL
+      ORDER BY t."iniciadoEm" DESC
+      LIMIT 1
+    ) ok ON true
+    WHERE i."estado" = 'explorando'
+      AND (
+        EXISTS (
+          SELECT 1 FROM "MensagemDaIdeia" m
+          WHERE m."ideiaId" = i."id" AND m."autor" = 'dono' AND m."seq" > COALESCE(ok."ateSeq", 0)
+        )
+        OR ok."resultado"->>'continuar' = 'true'
+      )
+    ORDER BY i."atualizadaEm" ASC, i."id" ASC
+  `
+  return linhas.map((l) => l.id)
+}
+
+/**
  * O próximo turno de conversa para este worker, se houver: a ideia em conversa há mais tempo sem
  * atividade cuja vez é do parceiro. Nada em execução é tocado; só a ordem da fila muda (decisão 4).
  */
@@ -392,10 +422,11 @@ export async function pegarTurnoDaConversa(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
-    const ideias = await tx.ideia.findMany({
-      where: { estado: 'explorando' },
-      orderBy: [{ atualizadaEm: 'asc' }, { id: 'asc' }],
-    })
+    const candidatas = await candidatasAoTurno(tx)
+    const porId = new Map(
+      (await tx.ideia.findMany({ where: { id: { in: candidatas } } })).map((i) => [i.id, i]),
+    )
+    const ideias = candidatas.map((id) => porId.get(id)).filter((i) => i !== undefined)
     let contas: Awaited<ReturnType<typeof contextoDeContas>> | null = null
     let semCota: Map<string, Date> | null = null
     for (const ideia of ideias) {
@@ -494,6 +525,15 @@ export async function aplicarDaConversa(
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
+  // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
+  const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
+  if (ideia?.estado !== 'explorando') {
+    await tx.turnoDePlanejamento.update({
+      where: { id: turno.id },
+      data: { resultado: json({ tipo: 'obsoleto', motivo: 'a ideia saiu da conversa', modelo }) },
+    })
+    return true
+  }
   const lido = respostaDoParceiroSchema.safeParse(saida)
   if (!lido.success) return false
   const painel = await lerPainel(tx, ideiaId)
@@ -530,7 +570,8 @@ export async function aplicarDaConversa(
   for (const d of r.novasDecisoes) {
     const itemId = /^item:([0-9a-f-]{36})@/i.exec(d.ref ?? '')?.[1]
     const fonte = itemId !== undefined ? confirmados.get(itemId) : undefined
-    const doCliente = fonte !== undefined
+    // a do cliente entra valendo, mas nunca troca sozinha uma decisão do dono: com `substitui`, é proposta
+    const doCliente = fonte !== undefined && d.substituiId === null
     await tx.registroDaIdeia.create({
       data: {
         ideiaId,
@@ -547,12 +588,6 @@ export async function aplicarDaConversa(
         criadoEm: agora,
       },
     })
-    if (doCliente && d.substituiId !== null) {
-      await tx.registroDaIdeia.updateMany({
-        where: { id: d.substituiId, estado: 'aprovada' },
-        data: { estado: 'substituida' },
-      })
-    }
   }
   for (const p of r.novasPendencias) {
     await tx.registroDaIdeia.create({

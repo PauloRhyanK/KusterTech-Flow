@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { configurarIdeia, criarIdeia } from '@/modules/estudio/service'
+import { arquivarIdeia, configurarIdeia, criarIdeia } from '@/modules/estudio/service'
 import type { PacoteDaConversa } from '@/modules/estudio/turno'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { obterDesempenho } from '@/modules/fabrica-operacao/queries-do-desempenho'
@@ -571,6 +571,108 @@ describe('resultado do turno', () => {
         }),
       ]),
     )
+  })
+})
+
+describe('ideia fechada e decisões do cliente', () => {
+  test('resultado de conversa para ideia arquivada não grava nada', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t = await pedir()
+    await arquivarIdeia(admin, ideiaId)
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t!.execucaoId },
+    })
+    expect(turno.encerradoEm).not.toBeNull()
+    expect(turno.resultado).toMatchObject({ tipo: 'obsoleto' })
+    expect(
+      await responder(t!, {
+        mensagem: 'Tarde demais.',
+        propostas: { decisoes: [{ texto: 'X.' }] },
+      }),
+    ).toBe('obsoleto')
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'parceiro' } })).toBe(0)
+    expect(await db.registroDaIdeia.count({ where: { ideiaId } })).toBe(0)
+  })
+
+  test('resultado tardio para ideia que saiu de explorando encerra o turno sem gravar', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t = await pedir()
+    await db.ideia.update({ where: { id: ideiaId }, data: { estado: 'consolidada' } })
+    expect(
+      await responder(t!, { mensagem: 'Oi.', propostas: { decisoes: [{ texto: 'X.' }] } }),
+    ).toBe('aplicado')
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'parceiro' } })).toBe(0)
+    expect(await db.registroDaIdeia.count({ where: { ideiaId } })).toBe(0)
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t!.execucaoId },
+    })
+    expect(turno).toMatchObject({ falhou: false, resultado: { tipo: 'obsoleto' } })
+    expect(turno.encerradoEm).not.toBeNull()
+  })
+
+  test('decisão do cliente com substitui fica proposta e não troca a decisão do dono', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const doDonoAprovada = await db.registroDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: 'decisao',
+        texto: 'Retorno em 60 dias.',
+        estado: 'aprovada',
+        origem: {},
+      },
+    })
+    const item = await db.itemDeConhecimento.create({
+      data: {
+        chave: 'retorno',
+        camada: 'empresa',
+        clienteId: clinica,
+        titulo: 'Retorno em 30 dias',
+        resumo: 'Retorno em 30 dias',
+        versao: '1',
+        situacao: 'confirmado',
+      },
+    })
+    const ref = `item:${item.id}@1`
+    const t = await pedir()
+    await db.turnoDePlanejamento.update({
+      where: { id: t!.execucaoId },
+      data: {
+        ferramentas: {
+          liberadas: ['conhecimento'],
+          web: false,
+          chamadas: [{ nome: 'conhecimento', refs: [ref] }],
+        },
+      },
+    })
+    await responder(t!, {
+      mensagem: 'O cliente diz outra coisa.',
+      propostas: {
+        decisoes: [{ texto: 'Retorno em 30 dias.', ref, substitui: doDonoAprovada.id }],
+      },
+    })
+    const nova = await db.registroDaIdeia.findFirstOrThrow({
+      where: { ideiaId, texto: 'Retorno em 30 dias.' },
+    })
+    expect(nova).toMatchObject({ estado: 'proposta', substituiId: doDonoAprovada.id })
+    expect(
+      (await db.registroDaIdeia.findUniqueOrThrow({ where: { id: doDonoAprovada.id } })).estado,
+    ).toBe('aprovada')
+  })
+
+  test('com muitas ideias paradas, só a que tem a vez gera turno', async () => {
+    const paradas: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const id = await ideiaEmConversa()
+      const t = await pedir(min(i))
+      await responder(t!, { mensagem: 'Oi.' }, min(i))
+      paradas.push(id)
+    }
+    expect(await pedir(min(10))).toBeNull()
+    await doDono(paradas[3]!, 'Continua.', min(11))
+    const t = await pedir(min(12))
+    expect(t?.finalidade).toBe('conversar')
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno.ideiaId).toBe(paradas[3])
   })
 })
 

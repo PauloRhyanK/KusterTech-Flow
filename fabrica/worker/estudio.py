@@ -6,9 +6,10 @@ arquivo dentro da pasta do agente; a resposta é o JSON do último bloco entre o
 Flow com o contrato do parceiro. Pesquisa na web e navegador ficam bloqueados até o dono liberar.
 
 Ferramentas (E5): "o agente pede, o worker busca". Quando a resposta traz `pedidosDeFerramenta`, o worker
-os executa no Flow (com o token dele, que o agente nunca vê) e retoma a mesma sessão (`claude --resume`)
-com os resultados, até 3 rodadas de até 3 pedidos. `ler_projeto`: o Flow só autoriza e diz os repositórios;
-o worker lê os arquivos numa cópia própria, que nunca vai à pasta do agente e é apagada no fim.
+os executa no Flow (com o token dele, que o agente nunca vê) e retoma a mesma sessão (`claude --resume`,
+com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de até 3 pedidos. `ler_projeto`:
+o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
+do agente e é apagada no fim.
 """
 import json
 import pathlib
@@ -40,9 +41,30 @@ def montar_pedido() -> str:
     return PROMPT.read_text(encoding="utf-8")
 
 
-def bloqueadas(conversa: dict) -> tuple[str, ...]:
-    web = bool(((conversa or {}).get("ferramentas") or {}).get("web"))
-    return () if web else ad.FERRAMENTAS_DA_WEB
+def web_liberada(conversa: dict) -> bool:
+    return bool(((conversa or {}).get("ferramentas") or {}).get("web"))
+
+
+def servidores_mcp(mcp_config: str | None) -> list[str]:
+    """Os nomes dos servidores na config de MCP do worker (JSON `{"mcpServers": {...}}`); inválida: nenhum."""
+    try:
+        servidores = json.loads(mcp_config or "{}").get("mcpServers") or {}
+    except (ValueError, AttributeError):
+        return []
+    return [n for n in servidores if isinstance(n, str) and n.replace("-", "").replace("_", "").isalnum()]
+
+
+def opcoes_do_agente(conversa: dict, mcp_do_navegador: str | None) -> dict:
+    """Sempre isolado da configuração e dos MCPs do repositório e da conta. Antes de o dono liberar: busca e
+    leitura de páginas bloqueadas, nenhum MCP. Liberada: só elas e o MCP do navegador da config do worker."""
+    if not web_liberada(conversa):
+        return {"isolar": True, "bloquear": ad.FERRAMENTAS_DA_WEB}
+    servidores = servidores_mcp(mcp_do_navegador)
+    return {
+        "isolar": True,
+        "permitir": (*ad.FERRAMENTAS_DA_WEB, *(f"mcp__{n}" for n in servidores)),
+        "mcp_config": mcp_do_navegador if servidores else None,
+    }
 
 
 # ------------------------------------------------------------------ ler o projeto (lado do worker)
@@ -132,10 +154,14 @@ def _continuacao(resultados: list[dict]) -> str:
     return CONTINUACAO.format(resultados=texto)
 
 
+def _sem_git(repo):
+    raise RuntimeError("leitura de projeto indisponível neste worker")
+
+
 # ------------------------------------------------------------------ turno
 
 def _resposta(s) -> dict:
-    """A resposta do agente, ou a falha classificada (com `tipo`)."""
+    """A resposta do agente, ou a falha classificada."""
     falha = gates_do_pr.resultado_de_falha(s)
     if falha is not None:
         return {"falha": falha}
@@ -153,7 +179,8 @@ def _pedidos(saida) -> list:
 
 
 def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, modelo: str,
-          cancelar: threading.Event, flow, prazo_s: int, config_git=None) -> dict:
+          cancelar: threading.Event, flow, prazo_s: int, mcp_do_navegador: str | None = None,
+          config_git=None) -> dict:
     """`rodar_agente(comando, copia, cancelar, prazo_s=...)`; `config_git(repo) -> (url, base, cabecalho)`
     para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta)."""
     conversa = tarefa.get("conversa") or {}
@@ -166,8 +193,9 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     try:
         pacote = json.dumps(conversa, ensure_ascii=False, indent=2)
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
-        bloquear = bloqueadas(conversa)
-        s = rodar_agente(ad.montar_comando(claude, montar_pedido(), modelo, "leitura", bloquear=bloquear),
+        # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas
+        opcoes = opcoes_do_agente(conversa, mcp_do_navegador)
+        s = rodar_agente(ad.montar_comando(claude, montar_pedido(), modelo, "leitura", **opcoes),
                          copia, cancelar, prazo_s=prazo_s)
         r = _resposta(s)
         rodadas = 0
@@ -179,8 +207,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             except flow_.TurnoObsoleto:
                 return {"tipo": "cancelada"}
             rodadas += 1
-            comando = ad.montar_comando(claude, _continuacao(resultados), modelo, "leitura",
-                                        sessao=s.sessao, bloquear=bloquear)
+            comando = ad.montar_comando(claude, _continuacao(resultados), modelo, "leitura", sessao=s.sessao, **opcoes)
             s = rodar_agente(comando, copia, cancelar, prazo_s=prazo_s)
             r = _resposta(s)
         if "falha" in r:
@@ -192,7 +219,3 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         return {"tipo": "turno", "modelo": modelo, "saida": saida}
     finally:
         ws.limpar(copia)
-
-
-def _sem_git(repo):
-    raise RuntimeError("leitura de projeto indisponível neste worker")
