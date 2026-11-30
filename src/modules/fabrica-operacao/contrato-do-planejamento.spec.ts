@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
+  historicoDasVersoes,
+  VERSOES_NO_HISTORICO,
   respostaDoCriticoSchema,
   respostaDoDonoSchema,
   respostaDoPlanejadorSchema,
@@ -82,5 +84,65 @@ describe('respostaDoDonoSchema', () => {
     expect(respostaDoDonoSchema.safeParse({ opcao: 'Os dois' }).success).toBe(true)
     expect(respostaDoDonoSchema.safeParse({ texto: 'Prefiro o real' }).success).toBe(true)
     expect(respostaDoDonoSchema.safeParse({ texto: ' ' }).success).toBe(false)
+  })
+})
+
+describe('historicoDasVersoes', () => {
+  const critica = (texto: string) => ({
+    veredito: 'ajustar',
+    resumo: 'falta algo',
+    achados: [{ gravidade: 'media', texto }],
+  })
+  const versao = (numero: number, extra: { problemas?: unknown; critica?: unknown } = {}) => ({
+    numero,
+    estado: 'substituida',
+    problemas: null,
+    critica: null,
+    ...extra,
+  })
+
+  test('traz as versões anteriores à atual, em ordem, com a crítica e os problemas de cada uma', () => {
+    const h = historicoDasVersoes(
+      [
+        versao(3, { critica: critica('c3') }),
+        versao(1, { problemas: ['objetivo grande demais'] }),
+        versao(2, { critica: critica('c2') }),
+      ],
+      3,
+    )
+    expect(h).toEqual([
+      { numero: 1, estado: 'substituida', problemas: ['objetivo grande demais'], critica: null },
+      {
+        numero: 2,
+        estado: 'substituida',
+        problemas: [],
+        critica: {
+          veredito: 'ajustar',
+          resumo: 'falta algo',
+          achados: [{ gravidade: 'media', texto: 'c2' }],
+        },
+      },
+    ])
+  })
+
+  test('versão sem crítica nem problema não entra; crítica fora do formato vira nula', () => {
+    const h = historicoDasVersoes(
+      [versao(1), versao(2, { critica: { veredito: 'talvez' }, problemas: ['x'] }), versao(3)],
+      3,
+    )
+    expect(h).toEqual([{ numero: 2, estado: 'substituida', problemas: ['x'], critica: null }])
+  })
+
+  test('guarda só as mais recentes', () => {
+    const muitas = Array.from({ length: VERSOES_NO_HISTORICO + 3 }, (_, i) =>
+      versao(i + 1, { critica: critica(`c${i + 1}`) }),
+    )
+    const h = historicoDasVersoes(muitas, VERSOES_NO_HISTORICO + 4)
+    expect(h).toHaveLength(VERSOES_NO_HISTORICO)
+    expect(h.at(-1)!.numero).toBe(VERSOES_NO_HISTORICO + 3)
+  })
+
+  test('sem versão atual, não há histórico', () => {
+    expect(historicoDasVersoes([versao(1, { critica: critica('c') })], null)).toEqual([])
   })
 })

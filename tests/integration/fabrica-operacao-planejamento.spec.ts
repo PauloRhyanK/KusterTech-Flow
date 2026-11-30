@@ -415,6 +415,40 @@ describe('planejamento (M4b)', () => {
     expect(await pegarTurno(w1, passo())).toMatchObject({ planejamento: { motivo: 'resposta' } })
   })
 
+  test('o planejador e o crítico recebem as críticas das versões anteriores', async () => {
+    let agora = AGORA
+    const passo = () => (agora = new Date(agora.getTime() + 60_000))
+    const ajustar = {
+      veredito: 'ajustar',
+      resumo: 'falta o teste',
+      achados: [{ gravidade: 'media', texto: 'Falta teste em src/custos.ts:10.' }],
+    }
+    const t1 = await pegarTurno(w1, agora)
+    expect(t1!.planejamento!.historico).toEqual([])
+    await responder(t1!.execucaoId, saida(plano('medio')), passo())
+    const c1 = await pegarTurno(w1, passo())
+    expect(c1).toMatchObject({ finalidade: 'criticar', planejamento: { historico: [] } })
+    await responder(c1!.execucaoId, { tipo: 'turno', modelo: 'sonnet', saida: ajustar }, passo())
+
+    const t2 = await pegarTurno(w1, passo())
+    expect(t2).toMatchObject({
+      finalidade: 'planejar',
+      planejamento: { motivo: 'ajuste_do_critico', revisao: { numero: 1 }, historico: [] },
+    })
+    await responder(t2!.execucaoId, saida(plano('medio')), passo())
+    const c2 = await pegarTurno(w1, passo())
+    expect(c2).toMatchObject({ finalidade: 'criticar', planejamento: { revisao: { numero: 2 } } })
+    expect(c2!.planejamento!.historico).toEqual([
+      { numero: 1, estado: 'substituida', problemas: [], critica: ajustar },
+    ])
+    await responder(c2!.execucaoId, { tipo: 'turno', modelo: 'sonnet', saida: ajustar }, passo())
+
+    const t3 = await pegarTurno(w1, passo())
+    expect(t3!.planejamento!.historico).toEqual([
+      { numero: 1, estado: 'substituida', problemas: [], critica: ajustar },
+    ])
+  })
+
   test('saída fora do formato é falha com recuo; reserva vencida libera um turno novo', async () => {
     const t1 = await pegarTurno(w1, AGORA)
     await responder(t1!.execucaoId, saida({ tipo: 'sei la' }))
