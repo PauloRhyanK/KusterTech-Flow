@@ -27,7 +27,9 @@ import re
 import os
 import shutil
 import stat
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -141,25 +143,52 @@ _SEM_REDE: list[str] | None = None
 
 
 def prefixo_sem_rede() -> list[str]:
-    """`unshare -rn` (rede vazia) quando a máquina permite; senão nada (o ambiente mínimo e a recusa de URL
-    continuam valendo)."""
+    """`unshare -rn` (rede vazia) quando a máquina permite; senão nada, com um aviso no log (o ambiente mínimo
+    e a recusa de URL continuam valendo)."""
     global _SEM_REDE
     if _SEM_REDE is None:
         _SEM_REDE = []
         unshare = shutil.which("unshare")
+        ok = False
         if unshare:
             try:
                 ok = subprocess.run([unshare, "-rn", "true"], capture_output=True, timeout=10).returncode == 0
             except (OSError, subprocess.SubprocessError):
                 ok = False
-            if ok:
-                _SEM_REDE = [unshare, "-rn"]
+        if ok:
+            _SEM_REDE = [unshare, "-rn"]
+        else:
+            print("archify: unshare -rn indisponível; o render roda com rede (só ambiente mínimo e "
+                  "especificação sem URL)", file=sys.stderr)
     return _SEM_REDE
 
 
-def rodar_archify(argv: list[str], **kw):
-    return subprocess.run([*prefixo_sem_rede(), *argv], stdin=subprocess.DEVNULL, capture_output=True,
-                          check=False, **kw)
+def rodar_archify(argv: list[str], *, cwd: str, env: dict, timeout: float) -> None:
+    """Roda num grupo de processos próprio; no prazo, o grupo inteiro morre (nada do Archify sobra rodando).
+    A saída do Archify é descartada (o worker só lê o HTML gerado)."""
+    proc = subprocess.Popen([*prefixo_sem_rede(), *argv], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()
+        raise
+
+
+def preparar_saida(pasta: pathlib.Path) -> None:
+    """`saida/` nova e vazia na cópia: um `saida` do repositório (atalho ou pasta versionada) nunca é seguido nem
+    lido como se fosse do agente."""
+    saida = pasta / "saida"
+    if saida.is_symlink() or saida.is_file():
+        saida.unlink()
+    elif saida.exists():
+        shutil.rmtree(saida)
+    for p in PASTAS_DA_SAIDA:
+        (pasta / p).mkdir(parents=True)
 
 
 def renderizar_diagramas(pasta: pathlib.Path, saida, archify: str | None) -> dict[str, str]:
@@ -452,8 +481,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             archify = archify_seguro(archify)
             opcoes = {**opcoes, "escrita_permitida": FERRAMENTAS_DOS_DESENHOS}
             pacote_do_agente["archify"] = archify is not None
-            for pasta in PASTAS_DA_SAIDA:
-                (copia.limpa / pasta).mkdir(parents=True, exist_ok=True)
+            preparar_saida(copia.limpa)
         pacote = json.dumps(pacote_do_agente, ensure_ascii=False, indent=2)
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
         s = rodar_agente(ad.montar_comando(claude, montar_pedido(), modelo, modo, **opcoes),

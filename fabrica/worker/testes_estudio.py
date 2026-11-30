@@ -1,5 +1,9 @@
+import io
 import json
 import os
+import tempfile
+import time
+from unittest import mock
 import pathlib
 import shutil
 import subprocess
@@ -643,3 +647,55 @@ class DesenhosDaConversaTest(unittest.TestCase):
         self.assertIn("saida/telas/", p)
         self.assertIn("saida/diagramas/", p)
         self.assertIn("data-ir", p)
+
+
+class ArchifySemRedeTest(unittest.TestCase):
+    """Sugestões da 2ª revisão: aviso sem `unshare`, grupo de processos morto no prazo, `saida` do repositório."""
+
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
+        estudio._SEM_REDE = None
+        self.addCleanup(setattr, estudio, "_SEM_REDE", None)
+
+    def test_sem_unshare_avisa_que_o_render_roda_com_rede(self):
+        erros = io.StringIO()
+        with mock.patch.object(estudio.shutil, "which", return_value=None), \
+                mock.patch.object(estudio.sys, "stderr", erros):
+            self.assertEqual(estudio.prefixo_sem_rede(), [])
+            estudio.prefixo_sem_rede()  # uma vez só por processo
+        self.assertEqual(erros.getvalue().count("unshare"), 1)
+        self.assertIn("com rede", erros.getvalue())
+
+    def test_prazo_mata_o_grupo_inteiro(self):
+        estudio._SEM_REDE = []
+        marca = self.base / "neto-vivo"
+        # o filho cria um neto que sobreviveria ao filho; no prazo, o grupo todo morre
+        neto = self.base / "neto.py"
+        neto.write_text(f"import time, pathlib\ntime.sleep(3)\npathlib.Path({str(marca)!r}).write_text('x')\n")
+        filho = self.base / "filho.py"
+        filho.write_text(f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, {str(neto)!r}])\n"
+                         "time.sleep(30)\n")
+        codigo = str(filho)
+        inicio = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            estudio.rodar_archify([sys.executable, codigo], cwd=str(self.base), env=dict(os.environ),
+                                  timeout=1)
+        self.assertLess(time.monotonic() - inicio, 10)
+        time.sleep(4)
+        self.assertFalse(marca.exists())
+
+    def test_saida_do_repositorio_nunca_e_seguida(self):
+        fora = self.base / "fora"
+        fora.mkdir()
+        pasta = self.base / "copia"
+        pasta.mkdir()
+        (pasta / "saida").symlink_to(fora)
+        estudio.preparar_saida(pasta)
+        self.assertFalse((pasta / "saida").is_symlink())
+        self.assertTrue((pasta / "saida" / "telas").is_dir())
+        self.assertEqual(list(fora.iterdir()), [])
+        # uma pasta saida/ versionada também some: só o que o agente gravar neste turno é lido
+        (pasta / "saida" / "telas" / "velha.html").write_text("<main>do repositório</main>")
+        estudio.preparar_saida(pasta)
+        self.assertEqual(list((pasta / "saida" / "telas").iterdir()), [])
