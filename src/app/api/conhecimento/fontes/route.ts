@@ -4,6 +4,7 @@ import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
 import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
+import { mesmaOrigem } from '@/lib/mesma-origem'
 import { moduloAtivo } from '@/lib/modulos'
 import { adicionarFonte, MIMES_DA_FONTE } from '@/modules/conhecimento/fontes'
 
@@ -33,10 +34,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!moduloAtivo('conhecimento')) return respostaDeApiNaoEncontrada()
   const sessao = await obterSessao()
   if (!sessao) return resposta(401, { erro: 'Sessão necessária.' })
-  const origem = request.headers.get('origin')
-  if (origem === null || origem !== new URL(request.url).origin) {
-    return resposta(403, { erro: 'Origem recusada.' })
-  }
+  if (!mesmaOrigem(request.headers)) return resposta(403, { erro: 'Origem recusada.' })
   let meta: z.infer<typeof metaSchema>
   try {
     meta = metaSchema.parse(JSON.parse(decodeURIComponent(request.headers.get('x-fonte') ?? '')))

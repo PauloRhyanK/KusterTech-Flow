@@ -5,6 +5,22 @@ import { useActionState, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { adicionarTextoAction } from '../actions'
 
+/** O navegador às vezes não diz o tipo (.md, .m4a): a extensão completa. */
+const POR_EXTENSAO: Record<string, string> = {
+  md: 'text/markdown',
+  txt: 'text/plain',
+  pdf: 'application/pdf',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  webm: 'audio/webm',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+}
+const tipoDoArquivo = (a: File) =>
+  a.type || POR_EXTENSAO[a.name.split('.').pop()?.toLowerCase() ?? ''] || 'application/octet-stream'
+
 const CAMPO =
   'rounded-md border border-border bg-surface-subtle px-3 py-2 text-sm text-text-primary'
 
@@ -21,7 +37,7 @@ export function FormularioDaFonte({ projetos }: { projetos: { id: string; nome: 
     const r = await fetch('/api/conhecimento/fontes', {
       method: 'POST',
       headers: {
-        'content-type': arquivo.type || 'application/octet-stream',
+        'content-type': tipoDoArquivo(arquivo),
         'x-fonte': encodeURIComponent(
           JSON.stringify({
             titulo: dados.get('titulo'),
