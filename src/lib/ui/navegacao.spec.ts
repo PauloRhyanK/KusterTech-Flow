@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ENTRADAS_SECUNDARIAS, GRUPOS_DE_NAVEGACAO, itemAtivo } from './navegacao'
 import {
+  BookOpen,
   Bot,
   Building2,
   FolderKanban,
@@ -27,6 +28,7 @@ describe('navegacao', () => {
           ['Tickets', '/tickets'],
           ['Publicação', '/publicacao'],
           ['Fábrica', '/fabrica'],
+          ['Conhecimento', '/conhecimento'],
         ],
       ],
       [
@@ -46,6 +48,7 @@ describe('navegacao', () => {
       Ticket,
       Rocket,
       Bot,
+      BookOpen,
       Building2,
       FolderKanban,
       Server,

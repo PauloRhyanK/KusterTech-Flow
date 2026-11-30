@@ -33,6 +33,13 @@ export const MIMES_DA_FONTE: Record<string, 'texto' | 'pdf' | 'audio' | 'video'>
   'audio/webm': 'audio',
   'audio/ogg': 'audio',
   'audio/wav': 'audio',
+  // nomes que os navegadores também usam (gravações do iPhone, .wav)
+  'audio/x-m4a': 'audio',
+  'audio/m4a': 'audio',
+  'audio/aac': 'audio',
+  'audio/x-wav': 'audio',
+  'audio/wave': 'audio',
+  'audio/mp3': 'audio',
   'video/mp4': 'video',
   'video/webm': 'video',
   'video/quicktime': 'video',

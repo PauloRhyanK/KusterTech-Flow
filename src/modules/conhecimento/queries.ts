@@ -113,3 +113,103 @@ export async function obterVisaoDoProjeto(
       })),
   }
 }
+
+/** Projetos que o leitor pode abrir no Conhecimento (para o seletor da visão). */
+export async function listarProjetosDoLeitor(s: Sujeito): Promise<{ id: string; nome: string }[]> {
+  exigirPermissao(s, 'conhecimento.ler')
+  const escopo = await escopoDoLeitor(s)
+  const projetos = await db.projeto.findMany({
+    where: { arquivadoEm: null },
+    orderBy: { nome: 'asc' },
+    select: { id: true, nome: true },
+  })
+  return projetos.filter((p) => podeLer({ clienteId: null, projetoId: p.id }, escopo))
+}
+
+export interface FonteNaLista {
+  id: string
+  titulo: string
+  tipo: string
+  estado: string
+  classificacao: string
+  dataDoDocumento: Date | null
+  criadaEm: Date
+  trechos: number
+  revisoes: number
+  removidaEm: Date | null
+  motivoRemocao: string | null
+}
+
+/** Fontes visíveis (as removidas ficam com a trilha, sem conteúdo). */
+export async function listarFontes(s: Sujeito, projetoId?: string): Promise<FonteNaLista[]> {
+  exigirPermissao(s, 'conhecimento.ler')
+  const escopo = await escopoDoLeitor(s)
+  const fontes = await db.fonteDeConhecimento.findMany({
+    where: projetoId ? { projetoId } : {},
+    orderBy: { criadaEm: 'desc' },
+    take: 200,
+    select: {
+      id: true,
+      titulo: true,
+      tipo: true,
+      estado: true,
+      classificacao: true,
+      dataDoDocumento: true,
+      criadaEm: true,
+      removidaEm: true,
+      motivoRemocao: true,
+      clienteId: true,
+      projetoId: true,
+      revisoes: { select: { _count: { select: { fragmentos: true } } } },
+    },
+  })
+  return fontes
+    .filter((f) => podeLer(f, escopo))
+    .map((f) => ({
+      id: f.id,
+      titulo: f.titulo,
+      tipo: f.tipo,
+      estado: f.estado,
+      classificacao: f.classificacao,
+      dataDoDocumento: f.dataDoDocumento,
+      criadaEm: f.criadaEm,
+      trechos: f.revisoes.reduce((n, r) => n + r._count.fragmentos, 0),
+      revisoes: f.revisoes.length,
+      removidaEm: f.removidaEm,
+      motivoRemocao: f.motivoRemocao,
+    }))
+}
+
+export interface ItemNaCuradoria extends ItemNaVisao {
+  evidencias: number
+}
+
+/** O que precisa de alguém: contestados primeiro, depois propostas e itens em revisão. */
+export async function listarCuradoria(s: Sujeito): Promise<ItemNaCuradoria[]> {
+  exigirPermissao(s, 'conhecimento.ler')
+  const escopo = await escopoDoLeitor(s)
+  const itens = await db.itemDeConhecimento.findMany({
+    where: { situacao: { in: ['contestado', 'proposta', 'em_revisao'] } },
+    orderBy: [{ situacao: 'asc' }, { atualizadoEm: 'desc' }],
+    take: 200,
+    select: {
+      ...CAMPOS,
+      clienteId: true,
+      projetoId: true,
+      _count: { select: { evidencias: true } },
+    },
+  })
+  return itens
+    .filter((i) => podeLer(i, escopo))
+    .map((i) => ({
+      id: i.id,
+      titulo: i.titulo,
+      resumo: i.resumo,
+      tipo: i.tipo,
+      situacao: i.situacao,
+      versao: i.versao,
+      aprovadoEm: i.aprovadoEm,
+      atualizadoEm: i.atualizadoEm,
+      evidencias: i._count.evidencias,
+    }))
+}
