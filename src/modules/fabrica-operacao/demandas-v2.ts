@@ -16,6 +16,8 @@ export interface ParteNaFoto {
   objetivo?: string
   ordem?: number
   dependeDe?: string[]
+  /** Repositório sem publicação configurada: no ar ao mergear (M6), sem fila nem responsável. */
+  semPublicacao?: boolean
 }
 
 export interface FotoDaDemandaV2 {
@@ -225,7 +227,11 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
     f.semResponsavel === true &&
     f.marco === 'entregue' &&
     partesDa(f).some(
-      (p) => p.chegaAoAr === 'PUBLICACAO' && p.pedidoId === null && p.estado === 'FEITA',
+      (p) =>
+        p.chegaAoAr === 'PUBLICACAO' &&
+        p.pedidoId === null &&
+        p.estado === 'FEITA' &&
+        p.semPublicacao !== true,
     )
   ) {
     return 'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.'

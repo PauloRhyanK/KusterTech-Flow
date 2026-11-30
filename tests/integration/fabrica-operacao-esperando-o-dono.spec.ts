@@ -174,6 +174,7 @@ describe('planejamentosEsperandoODono', () => {
           momento: 'aprovar',
           numero: 1,
           objetivo: 'Ver o custo de cada cliente.',
+          mudanca: null,
           desde: r.criadaEm,
         },
       },

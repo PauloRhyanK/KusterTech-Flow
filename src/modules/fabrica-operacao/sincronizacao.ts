@@ -5,6 +5,7 @@
  * no ar dos repositórios que se publicam sozinhos, para a fila fechar as partes que chegam por versão.
  */
 import type { EventoAplicavel } from '@/modules/demandas/transicoes'
+import { fecharDemandaSeNoAr } from '@/modules/demandas/partes-no-ar'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
@@ -224,6 +225,7 @@ async function fotografar(demandaId: string): Promise<{
         objetivo: p.objetivo ?? undefined,
         ordem: p.ordem,
         dependeDe: p.dependeDe,
+        semPublicacao: p.repositorio.configuracaoDePublicacao === null,
       })),
       reposComMerge: [
         ...new Set(
@@ -300,7 +302,6 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     return lido.revisaoId !== null && (await decidirDesenhoDaEtapa(lido.revisaoId, passo.decisao))
   }
   if (passo.tipo === 'publicar') {
-    if (lido.aprovadaPorId === null) return false
     // a parte que publica (M5c: cada repositório a sua); sem nome, a de entrada
     const alvo = passo.parte ? lido.partes.get(passo.parte) : undefined
     const parteId = alvo?.id ?? lido.parteId
@@ -309,6 +310,22 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
       where: { repositorioId },
       select: { modoPadrao: true, baseRedefinidaEm: true },
     })
+    // repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6). A parte fica no ar
+    // com o commit do merge; a demanda fecha pelo mesmo caminho da fila (`fecharDemandaSeNoAr`).
+    if (config === null) {
+      const { count } = await db.parteDaDemanda.updateMany({
+        where: { id: parteId, estado: { in: ['FEITA', 'PUBLICANDO'] } },
+        data: {
+          estado: 'NO_AR',
+          noArEm: agora,
+          commitNoAr: passo.commit,
+          motivo: 'no ar ao mergear (repositório sem publicação configurada)',
+        },
+      })
+      return count > 0
+    }
+    // a fila registra o pedido em nome de quem aprovou; sem responsável, não pede
+    if (lido.aprovadaPorId === null) return false
     await registrarChegada(
       repositorioId,
       { usuarioId: lido.aprovadaPorId },
@@ -436,6 +453,8 @@ export async function sincronizarDemandasV2(
     try {
       await destravarEtapasRetomadas(id)
       for (let i = 0; i < PASSOS_POR_CICLO && (await aplicarPasso(id, agora)); i++) passos++
+      // no ar ao mergear: com todas as partes no ar, a demanda fecha como faria a fila
+      await db.$transaction((tx) => fecharDemandaSeNoAr(tx, id, agora))
     } catch (erro) {
       log.warn(
         { demandaId: id, erro: resumirErroParaLog(erro) },
