@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Testes da instalação do Doop na oficina (D85): compose, Caddyfile, scripts de segredo e backup.
 # Precisa de docker (só `docker compose config`, que não sobe nada) e python3.
-# A conferência ao vivo do Caddyfile só roda se a imagem do Caddy já estiver na máquina
-# (CADDY_TESTE_IMAGEM, padrão caddy:2-alpine); o teste nunca baixa imagem.
+# A conferência ao vivo do Caddyfile usa uma imagem caddy:2* que já esteja na máquina
+# (ou CADDY_TESTE_IMAGEM); sem nenhuma, baixa caddy:2-alpine. Se mesmo assim não rodar, o teste
+# termina com código 2 e um aviso: pulo não conta como sucesso.
 # Roda em bash 3.2 (macOS) e em bash 5 (Debian): bash scripts/infra/testes_doop.sh
 set -u
 AQUI="$(cd "$(dirname "$0")" && pwd)"
@@ -12,6 +13,7 @@ FALHAS=0
 TOTAL=0
 TMP="$(mktemp -d)"
 LIMPAR=()
+PULADOS=()
 limpar() {
   local item
   for item in ${LIMPAR[@]+"${LIMPAR[@]}"}; do eval "$item" >/dev/null 2>&1; done
@@ -77,8 +79,13 @@ confere "Caddyfile põe frame-ancestors da origem do Flow" sim "$(sim_nao grep -
 confere "Caddyfile sem API de administração" sim "$(sim_nao grep -Eq '^[[:space:]]*admin off' "$CADDY")"
 confere "Caddyfile tem um só reverse_proxy, para doop:4400" "reverse_proxy doop:4400" "$(grep -E '^[[:space:]]*reverse_proxy' "$CADDY" | tr -s ' \t' ' ' | sed 's/^ //')"
 
-IMG_CADDY="${CADDY_TESTE_IMAGEM:-caddy:2-alpine}"
+IMG_CADDY="${CADDY_TESTE_IMAGEM:-$(docker image ls --format '{{.Repository}}:{{.Tag}}' 'caddy:2*' 2>/dev/null | head -1)}"
+if [[ -z "$IMG_CADDY" ]]; then
+  IMG_CADDY=caddy:2-alpine
+  docker pull -q "$IMG_CADDY" >/dev/null 2>&1 || true
+fi
 if docker image inspect "$IMG_CADDY" >/dev/null 2>&1; then
+  echo "(conferência ao vivo com $IMG_CADDY)"
   rede="doop-teste-$$"
   docker network create "$rede" >/dev/null && LIMPAR+=("docker network rm $rede")
   falso=$(docker run -d --rm --network "$rede" --network-alias doop "$IMG_CADDY" \
@@ -107,7 +114,7 @@ if docker image inspect "$IMG_CADDY" >/dev/null 2>&1; then
     confere "ao vivo: $rota continua chegando no editor" 200 "$(codigo "$rota")"
   done
 else
-  echo "pulado: conferência ao vivo do Caddyfile (imagem $IMG_CADDY não está na máquina)"
+  PULADOS+=("conferência ao vivo do Caddyfile (sem imagem caddy:2* e sem conseguir baixar)")
 fi
 
 # ---------------------------------------------------------------- gerar-env.sh
@@ -275,7 +282,7 @@ if [[ -n "${DOOP_TESTE_PROJETO:-}" ]]; then
     docker exec -i "$doop_t" node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>fetch("http://127.0.0.1:4400/api/v1/frames/x/html",{headers:{authorization:"Bearer "+s.trim()}}).then(r=>console.log(r.status)))'
   }
   if [[ -n "$(echo "select id from agent_keys where name = 'flow-worker';" | sql_t)" ]]; then
-    echo "pulado: criar-chave.sh ao vivo (já existe uma flow-worker em $DOOP_TESTE_PROJETO)"
+    PULADOS+=("criar-chave.sh ao vivo (já existe uma flow-worker em $DOOP_TESTE_PROJETO)")
   else
     LIMPAR+=("echo \"delete from agent_keys where name = 'flow-worker';\" | docker exec -i $db_t sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -qtA'")
     V="$TMP/vivo"
@@ -297,8 +304,15 @@ if [[ -n "${DOOP_TESTE_PROJETO:-}" ]]; then
     confere "ao vivo: --trocar revoga a anterior (401) e a nova vale (404)" "401 404" "$(printf '%s' "$k1" | aceita) $(printf '%s' "$k2" | aceita)"
     confere "ao vivo: uma flow-worker só" 1 "$(echo "select count(*) from agent_keys where name = 'flow-worker';" | sql_t)"
   fi
+else
+  echo "nota: criar-chave.sh ao vivo não rodou (defina DOOP_TESTE_PROJETO com um Doop de teste rodando)"
 fi
 
 echo
 echo "$((TOTAL - FALHAS))/$TOTAL ok"
-[[ "$FALHAS" -eq 0 ]]
+[[ "$FALHAS" -eq 0 ]] || exit 1
+if [[ ${#PULADOS[@]} -gt 0 ]]; then
+  for p in "${PULADOS[@]}"; do echo "AVISO: pulado: $p"; done
+  echo "AVISO: ${#PULADOS[@]} bloco(s) pulado(s); isto não é sucesso completo"
+  exit 2
+fi
