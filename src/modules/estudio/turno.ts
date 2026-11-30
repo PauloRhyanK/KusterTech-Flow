@@ -5,7 +5,8 @@
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
-import { decidir, paraOWorker } from '@/modules/fabrica-operacao/roteamento'
+import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
+import { decidir, paraOWorker, voltaDaCotaClaude } from '@/modules/fabrica-operacao/roteamento'
 import {
   contextoDeContas,
   semCotaAte,
@@ -410,10 +411,14 @@ export async function pegarTurnoDaConversa(
       if (parceiro === null) continue
       contas ??= await contextoDeContas(tx, workerId, agora)
       semCota ??= await semCotaAte(tx, agora)
-      // o parceiro escolhido pelo dono (executor e modelo fixos); a conta segue a regra do P3
-      const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, parceiro)
+      // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a
+      // conta segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
+      // `contaPrevista`; sem nenhuma que sirva, a conversa espera e avisa
+      const doDono = lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro
+      const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, doDono)
       if (decisao === null) {
-        const volta = semCota.get(parceiro.conta)
+        const volta =
+          voltaDaCotaClaude(contas.todas, semCota, agora) ?? semCota.get(doDono.conta ?? 'fabrica')
         if (volta !== undefined && volta > agora) await avisarCota(tx, ideia.id, volta, agora)
         continue
       }

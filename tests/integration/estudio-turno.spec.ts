@@ -597,6 +597,35 @@ describe('cota e autonomia', () => {
     expect((await pedir(min(91)))?.finalidade).toBe('conversar')
   })
 
+  test('conta fabrica sem cota e a reserva no worker: a conversa vai para a reserva, registrada', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await criarDemandaV2(agenda, repositorioId)
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'cancelada' } as never })
+    await db.turnoDePlanejamento.create({
+      data: {
+        demandaId,
+        finalidade: 'planejar',
+        conta: 'fabrica',
+        iniciadoEm: min(-10),
+        encerradoEm: min(-1),
+        falhou: true,
+        resultado: { tipo: 'limite_de_uso', retornoEm: '2026-11-30T16:30:00.000Z' },
+      },
+    })
+    const r = await pedirTarefa(
+      `Bearer ${token}`,
+      AGORA,
+      'planejamento,estudio',
+      null,
+      'fabrica,fabrica-reserva',
+    )
+    const t = (r.corpo as { tarefa: TarefaParaWorker | null }).tarefa
+    expect(t).toMatchObject({ finalidade: 'conversar', conta: 'fabrica-reserva', modelo: 'opus' })
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno).toMatchObject({ conta: 'fabrica-reserva', contaPrevista: 'fabrica', ideiaId })
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId, autor: 'sistema' } })).toBe(0)
+  })
+
   test('autônomo com continuar gera o próximo turno sem mensagem do dono; com pergunta aberta não gera', async () => {
     await ideiaEmConversa({ autonomiaDoPlanejamento: 'autonomo' })
     const t1 = await pedir()

@@ -525,7 +525,9 @@ Regras do `pegarTurnoDaConversa` (uma transação, `TRAVA_DO_PLANEJAMENTO`, `enc
 
 **Adaptação ao `main` de 30/11 (workers em paralelo #343, contas P3b #349), registrada na execução do E4:**
 - `disponivel(...)` de `roteamento.ts` não existe mais. O turno de conversa usa a regra do P3:
-  `decidir('leitura', 'medio', contas, semCota, agora, lerParceiro(ideia.parceiro))` + `paraOWorker(...)`. O
+  `decidir('leitura', 'medio', contas, semCota, agora, lerModeloEscolhido(ideia.parceiro, contas) ?? lerParceiro(...))`
+  + `paraOWorker(...)`, gravando `conta` e `contaPrevista` no turno (`lerParceiro` continua decidindo quais
+  parceiros o P0 aceita). O
   executor e o modelo são os do parceiro escolhido (nunca mudam); a conta segue a regra do P3 (a reserva do
   mesmo executor e modelo pode atender, e a troca fica registrada em `contaPrevista`). Sem conta que sirva e
   com a conta do parceiro sem cota, sai o aviso único "A conta principal está sem cota; volto às HH:MM.".
