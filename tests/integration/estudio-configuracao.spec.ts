@@ -263,6 +263,15 @@ describe('obterConfiguracao', () => {
     expect(propria?.projetos.map((x) => x.nome)).toEqual(['Agenda Exemplo'])
   })
 
+  test('evolução de um cliente lista só os projetos desse cliente', async () => {
+    const id = await nova({ origem: 'evolucao', clienteId: clinica })
+    const c = await obterConfiguracao(admin, id)
+    expect(c?.projetos.map((x) => x.nome)).toEqual(['Agenda Exemplo'])
+    // fora da evolução, todos os que o leitor lê
+    const solta = await obterConfiguracao(admin, await nova({ clienteId: clinica }))
+    expect(solta?.projetos.map((x) => x.nome)).toEqual(['Agenda Exemplo', 'Vitrine Exemplo'])
+  })
+
   test('ideia inexistente devolve null', async () => {
     expect(await obterConfiguracao(admin, 'nao-existe')).toBeNull()
   })

@@ -186,7 +186,13 @@ export async function obterConfiguracao(
       select: { id: true, nome: true },
     }),
     db.projeto.findMany({
-      where: { arquivadoEm: null },
+      // evolução de um cliente: o projeto a evoluir e os marcáveis são só os desse cliente
+      where: {
+        arquivadoEm: null,
+        ...(i.origem === 'evolucao' && i.clienteId !== null
+          ? { clientes: { some: { clienteId: i.clienteId } } }
+          : {}),
+      },
       orderBy: { nome: 'asc' },
       select: { id: true, nome: true },
     }),
