@@ -658,6 +658,22 @@ describe('ideia fechada e decisões do cliente', () => {
       (await db.registroDaIdeia.findUniqueOrThrow({ where: { id: doDonoAprovada.id } })).estado,
     ).toBe('aprovada')
   })
+
+  test('com muitas ideias paradas, só a que tem a vez gera turno', async () => {
+    const paradas: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const id = await ideiaEmConversa()
+      const t = await pedir(min(i))
+      await responder(t!, { mensagem: 'Oi.' }, min(i))
+      paradas.push(id)
+    }
+    expect(await pedir(min(10))).toBeNull()
+    await doDono(paradas[3]!, 'Continua.', min(11))
+    const t = await pedir(min(12))
+    expect(t?.finalidade).toBe('conversar')
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno.ideiaId).toBe(paradas[3])
+  })
 })
 
 describe('cota e autonomia', () => {
