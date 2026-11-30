@@ -404,14 +404,16 @@ export async function obterConversa(
       })
     ).map((u) => [u.id, u.nome]),
   )
-  const fontes = new Map(
-    (
-      await db.fonteDeConhecimento.findMany({
-        where: { id: { in: mensagens.map((m) => m.fonteId).filter((f): f is string => !!f) } },
-        select: { id: true, duracaoSeg: true },
-      })
-    ).map((f) => [f.id, f.duracaoSeg ?? 0]),
-  )
+  const fontesLidas = await db.fonteDeConhecimento.findMany({
+    where: {
+      id: {
+        in: [...mensagens, ...materiais].map((m) => m.fonteId).filter((f): f is string => !!f),
+      },
+    },
+    select: { id: true, duracaoSeg: true, tipo: true },
+  })
+  const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
+  const tipoDaFonte = new Map(fontesLidas.map((f) => [f.id, f.tipo]))
   const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
   const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
   const ultimaPergunta = [...mensagens]
@@ -542,7 +544,10 @@ export async function obterConversa(
       materiais: materiais.map((m) => ({
         id: m.id,
         titulo: m.titulo,
-        selo: SELO_DO_MATERIAL[m.tipo] ?? m.tipo,
+        selo:
+          m.fonteId !== null && tipoDaFonte.get(m.fonteId) === 'pdf'
+            ? 'PDF ainda não é lido'
+            : (SELO_DO_MATERIAL[m.tipo] ?? m.tipo),
       })),
     },
     espera,

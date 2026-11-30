@@ -10,12 +10,16 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { moduloAtivo } from '@/lib/modulos'
 import { caminhoDoArquivo } from '@/modules/demandas/arquivos'
 import {
   chaveDaProposta,
+  DURACAO_DO_CURTO_S,
   PREFIXO_DA_PROPOSTA,
+  TAMANHO_DO_CURTO,
   type ResultadoDoWorker,
   type TipoDaTarefa,
+  type TipoDoPedido,
 } from './extracao'
 import { exigirNoEscopo } from './fontes'
 import { guardarVersao } from './versoes'
@@ -27,6 +31,8 @@ export const PRAZO_DA_TAREFA: Record<TipoDaTarefa, number> = {
   extrair: 30 * 60_000,
 }
 export const MAX_TENTATIVAS = 3
+/** Áudio curto do Estúdio preso (worker caiu): volta à fila logo, a conversa espera por ele. */
+export const PRAZO_DO_CURTO = 30 * 60_000
 
 export interface TarefaParaOWorker {
   id: string
@@ -62,24 +68,35 @@ export async function travarFonte(tx: Tx, fonteId: string): Promise<void> {
   await tx.$queryRaw`SELECT 1 FROM "FonteDeConhecimento" WHERE "id" = ${fonteId} FOR UPDATE`
 }
 
+/**
+ * A próxima tarefa dos tipos pedidos. `transcrever_curto` (fora da janela noturna) entrega só a transcrição de
+ * áudio de ideia do Estúdio com até 180 s e 3 MiB, com o Estúdio ligado; a tarefa continua `transcrever`.
+ */
 export async function pegarTarefaDeConhecimento(
-  tipos: readonly TipoDaTarefa[],
+  tipos: readonly TipoDoPedido[],
   agora: Date,
 ): Promise<TarefaParaOWorker | null> {
-  if (tipos.length === 0) return null
+  const curto = tipos.includes('transcrever_curto') && moduloAtivo('estudio')
+  const inteiros = tipos.filter((t): t is TipoDaTarefa => t !== 'transcrever_curto')
+  if (inteiros.length === 0 && !curto) return null
   const vencidaT = new Date(agora.getTime() - PRAZO_DA_TAREFA.transcrever)
   const vencidaE = new Date(agora.getTime() - PRAZO_DA_TAREFA.extrair)
+  const vencidaC = new Date(agora.getTime() - PRAZO_DO_CURTO)
   const pega = await db.$transaction(async (tx) => {
     for (;;) {
       const [c] = await tx.$queryRaw<{ id: string; tentativas: number; teto: number }[]>`
         SELECT t."id", t."tentativas", t."teto" FROM "TarefaDeConhecimento" t
         JOIN "RevisaoDaFonte" r ON r."id" = t."revisaoId"
         JOIN "FonteDeConhecimento" f ON f."id" = r."fonteId"
-        WHERE t."tipo" = ANY(${[...tipos]}::text[])
+        WHERE (t."tipo" = ANY(${inteiros}::text[]) OR (${curto} AND t."tipo" = 'transcrever'
+            AND f."ideiaId" IS NOT NULL AND f."duracaoSeg" <= ${DURACAO_DO_CURTO_S}
+            AND r."tamanho" <= ${TAMANHO_DO_CURTO}))
           AND f."estado" <> 'removida'
           AND (t."tipo" <> 'transcrever' OR r."caminho" IS NOT NULL)
           AND (t."estado" = 'aberta' OR (t."estado" = 'em_curso' AND (
             (t."tipo" = 'transcrever' AND t."pegaEm" < ${vencidaT}) OR
+            (t."tipo" = 'transcrever' AND f."ideiaId" IS NOT NULL
+              AND f."duracaoSeg" <= ${DURACAO_DO_CURTO_S} AND t."pegaEm" < ${vencidaC}) OR
             (t."tipo" = 'extrair' AND t."pegaEm" < ${vencidaE}))))
         ORDER BY t."criadaEm" ASC, t."id" ASC
         LIMIT 1
@@ -220,7 +237,7 @@ async function aplicarTranscricao(
   await travarFonte(tx, r.fonteId)
   const fonte = await tx.fonteDeConhecimento.findUniqueOrThrow({
     where: { id: r.fonteId },
-    select: { estado: true },
+    select: { estado: true, ideiaId: true },
   })
   const ultima = await tx.revisaoDaFonte.findFirst({
     where: { fonteId: r.fonteId },
@@ -232,7 +249,8 @@ async function aplicarTranscricao(
   await tx.fragmento.deleteMany({ where: { revisaoId } })
   await tx.fragmento.createMany({ data: fragmentos.map((f) => ({ revisaoId, ...f })) })
   await tx.fonteDeConhecimento.update({ where: { id: r.fonteId }, data: { estado: 'disponivel' } })
-  await abrirTarefa(tx, revisaoId, 'extrair')
+  // fonte de ideia do Estúdio não vira proposta de conhecimento (fica só na ideia)
+  if (fonte.ideiaId === null) await abrirTarefa(tx, revisaoId, 'extrair')
 }
 
 type ItemExtraido = Extract<ResultadoDoWorker, { itens: unknown }>['itens'][number]
@@ -252,13 +270,20 @@ async function aplicarExtracao(
     where: { id: revisaoId },
     select: {
       fonte: {
-        select: { id: true, clienteId: true, projetoId: true, classificacao: true, estado: true },
+        select: {
+          id: true,
+          clienteId: true,
+          projetoId: true,
+          classificacao: true,
+          estado: true,
+          ideiaId: true,
+        },
       },
       fragmentos: { select: { id: true, ordem: true } },
     },
   })
   const fonte = r.fonte
-  if (fonte.estado === 'removida') return 0
+  if (fonte.estado === 'removida' || fonte.ideiaId !== null) return 0
   const porOrdem = new Map(r.fragmentos.map((f) => [f.ordem, f.id]))
   const escopo = { clienteId: fonte.clienteId, projetoId: fonte.projetoId }
   const existentes = await tx.itemDeConhecimento.findMany({
@@ -329,6 +354,7 @@ export async function reprocessarFonte(
       projetoId: true,
       tipo: true,
       estado: true,
+      ideiaId: true,
       revisoes: {
         orderBy: { numero: 'desc' },
         take: 1,
@@ -340,6 +366,9 @@ export async function reprocessarFonte(
   await exigirNoEscopo(s, 'conhecimento.curar', fonte)
   const revisao = fonte.revisoes[0]
   if (fonte.estado === 'removida' || !revisao) throw new ErroDeDominio('A fonte foi removida.')
+  if (etapa === 'extrair' && fonte.ideiaId !== null) {
+    throw new ErroDeDominio('Fonte de ideia do Estúdio não vira conhecimento.')
+  }
   if (etapa === 'transcrever') {
     if (fonte.tipo !== 'audio' && fonte.tipo !== 'video')
       throw new ErroDeDominio('Só áudio e vídeo são transcritos.')

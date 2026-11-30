@@ -228,9 +228,14 @@ export async function proporRelacao(
   if (e.fonteId) {
     const fonte = await db.fonteDeConhecimento.findUnique({
       where: { id: e.fonteId },
-      select: { clienteId: true, projetoId: true, estado: true },
+      select: { clienteId: true, projetoId: true, estado: true, ideiaId: true },
     })
-    if (!fonte || fonte.estado === 'removida' || !(await compativeis(origem, fonte))) {
+    if (
+      !fonte ||
+      fonte.estado === 'removida' ||
+      fonte.ideiaId !== null ||
+      !(await compativeis(origem, fonte))
+    ) {
       throw new ErroDeDominio('Fonte não encontrada.')
     }
   }

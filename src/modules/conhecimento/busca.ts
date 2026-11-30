@@ -94,6 +94,7 @@ export async function buscarConhecimento(
     JOIN "FonteDeConhecimento" fo ON fo.id = r."fonteId"
     WHERE fr.busca @@ ${consultaSql}
       AND fo.estado <> 'removida'
+      AND fo."ideiaId" IS NULL
       AND ${ondeEscopo(escopo, 'fo')} ${porProjetoFonte}
     ORDER BY ts_rank(fr.busca, ${consultaSql}) DESC, fo."criadaEm" DESC
     LIMIT ${LIMITE}`
