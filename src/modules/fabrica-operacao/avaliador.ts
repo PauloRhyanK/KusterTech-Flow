@@ -141,7 +141,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   const r = decidirGates({
     head: pr.head,
     ci: estadoDoCi(resumirChecks(checks), status),
-    verificacao: doHead('verificacao') as { codigo: number } | null,
+    verificacao: doHead('verificacao') as { codigo: number; saida?: unknown } | null,
     revisao: doHead('revisao') as { resultado: string } | null,
     arquivos: pr.arquivos,
     aprovadaPelaPolitica: l.revisao.aprovadaPelaPolitica,

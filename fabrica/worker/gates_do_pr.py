@@ -6,6 +6,7 @@ da etapa e o diff, nunca a justificativa de quem executou.
 import json
 import os
 import pathlib
+import re
 import sys
 import threading
 
@@ -18,6 +19,13 @@ import adaptador_claude as ad  # noqa: E402
 ARQUIVO_DO_DIFF = "_FABRICA_DIFF_DO_PR.patch"
 LIMITE_DO_DIFF = 400_000
 MAX_ACHADOS = 50
+# o fim da saída de uma verificação vermelha vai a quem corrige: é ali que o erro aparece
+LIMITE_DA_SAIDA = 4000
+# o resultado inteiro cabe nos 16 KiB que o Flow lê; acento e aspas crescem no JSON (\u00e7, \")
+LIMITE_DA_SAIDA_NO_JSON = 8000
+TAMANHO_MINIMO_SEGREDO = 8
+# o que o contrato do Flow recusa num texto: caractere de controle fora de \n e \t
+_CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def _branch(tarefa: dict) -> str:
@@ -35,6 +43,28 @@ def resultado_de_falha(s: ad.Saida) -> dict | None:
     return None
 
 
+def _unidades_utf16(texto: str) -> int:
+    return len(texto.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def trecho_da_saida(saida, segredos=()) -> str | None:
+    """O fim da saída, sem caractere de controle e com os segredos conhecidos trocados por `***`; vazio vira None."""
+    if not isinstance(saida, str):
+        return None
+    conhecidos = {x for x in segredos if isinstance(x, str) and len(x) >= TAMANHO_MINIMO_SEGREDO}
+    texto = _CONTROLE.sub("", saida)
+    # o mais longo primeiro, para um segredo que contém outro sair inteiro
+    for segredo in sorted(conhecidos, key=len, reverse=True):
+        texto = texto.replace(segredo, "***")
+    texto = texto.strip()[-LIMITE_DA_SAIDA:]
+    # o Flow conta em UTF-16: um emoji vale 2
+    while _unidades_utf16(texto) > LIMITE_DA_SAIDA:
+        texto = texto[max(1, _unidades_utf16(texto) - LIMITE_DA_SAIDA):]
+    while len(json.dumps(texto)) > LIMITE_DA_SAIDA_NO_JSON:
+        texto = texto[len(texto) // 4:]
+    return texto.strip() or None
+
+
 def _ler_config(pasta: pathlib.Path) -> dict:
     try:
         dados = json.loads((pasta / ".fabrica" / "config.json").read_text())
@@ -47,7 +77,9 @@ def _ler_config(pasta: pathlib.Path) -> dict:
 HEAD_MUDOU = {"tipo": "cancelada"}
 
 
-def verificar(tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo=_ler_config) -> dict:
+def verificar(
+    tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo=_ler_config, segredos=()
+) -> dict:
     verificador = verificador or verificacao_do_kit.verificar
     copia = ws.preparar(url, tarefa["repo"], _branch(tarefa), base, tarefa["execucaoId"], cabecalho)
     try:
@@ -61,7 +93,11 @@ def verificar(tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo
         if r.get("interno") or r.get("imagemIndisponivel"):
             # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código
             return {"tipo": "falha_tecnica", "motivo": f"verificador: {str(r.get('saida') or '')[:300]}".strip()}
-        return {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": int(r["codigo"])}
+        resultado = {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": int(r["codigo"])}
+        trecho = trecho_da_saida(r.get("saida"), segredos) if resultado["codigo"] != 0 else None
+        if trecho:
+            resultado["saida"] = trecho
+        return resultado
     finally:
         ws.limpar(copia)
 

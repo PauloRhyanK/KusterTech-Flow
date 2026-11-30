@@ -1,8 +1,9 @@
 /**
  * Quem executa cada tarefa (M5a): regra fixa sobre o tipo da tarefa, o perfil e o risco da triagem.
  * A matriz é versionada aqui; a primeira linha que casa vence. Cada execução registra o executor, a conta
- * e o modelo escolhidos, e nada troca sozinho: cota esgotada faz a tarefa esperar (a alternativa
- * autorizada fica desligada até o dono confirmar os termos das assinaturas, P3).
+ * e o modelo escolhidos. P3: quando a conta da regra está sem cota ou desligada, `decidir` usa outra
+ * conta ligada do mesmo executor (mesmo modelo); se nenhuma serve, só implementação, leitura e desenho
+ * vão para outro executor (D1). Toda troca volta registrada (`trocou`), nunca é silenciosa.
  */
 
 export type TipoDeTarefa =
@@ -10,11 +11,34 @@ export type TipoDeTarefa =
 
 export type Risco = 'baixo' | 'medio' | 'alto'
 
+export type Executor = 'claude' | 'codex' | 'agy' | 'conteiner'
+
 export interface Escolha {
-  executor: 'claude' | 'conteiner'
+  executor: Executor
   conta: string | null
   modelo: string | null
 }
+
+/** Conta de execução ligada no Flow e declarada por algum worker (usuário Unix na oficina). */
+export interface ContaLigada {
+  chave: string
+  executor: Exclude<Executor, 'conteiner'>
+  ordem: number
+  modeloPadrao: string
+  modelos: readonly string[]
+}
+
+/** Tarefas que podem sair do executor da regra quando as contas dele acabam (D1); também as únicas em
+ * que vale o modelo escolhido pelo dono (D2). */
+export const PODE_TROCAR_DE_EXECUTOR: readonly TipoDeTarefa[] = [
+  'implementacao',
+  'leitura',
+  'desenho',
+]
+
+export type Decisao =
+  | { escolha: Escolha; trocou: null }
+  | { escolha: Escolha; trocou: { de: string; motivo: 'sem_cota' | 'desligada' } }
 
 interface Linha {
   tarefa: TipoDeTarefa
@@ -40,9 +64,6 @@ export const MATRIZ: readonly Linha[] = [
   { tarefa: 'leitura', escolha: CLAUDE('sonnet') },
 ]
 
-/** Alternativa quando a conta da escolha está sem cota: desligada até a P3 (troca nunca é silenciosa). */
-export const ALTERNATIVA_AUTORIZADA: Escolha | null = null
-
 export function lerRisco(triagem: unknown): Risco {
   const r = (triagem as { risco?: unknown } | null)?.risco
   // sem risco declarado, o mais cuidadoso dos comuns
@@ -55,16 +76,99 @@ export function escolher(tarefa: TipoDeTarefa, risco: Risco): Escolha {
 }
 
 /**
- * A conta está disponível agora? `semCotaAte`: até quando a última execução avisou que a cota acabou.
- * Contêiner não usa cota. Sem conta disponível, a tarefa espera (devolve null).
+ * Quem roda a tarefa agora. `contas`: ligadas no Flow e declaradas por algum worker; `semCotaAte`: até
+ * quando cada conta avisou que a cota acabou. A escolha do dono (D2) só vale para implementação, leitura e
+ * desenho, nunca muda de executor nem de modelo (D3). Sem conta que sirva, a tarefa espera (null).
  */
-export function disponivel(
-  e: Escolha,
+export function decidir(
+  tarefa: TipoDeTarefa,
+  risco: Risco,
+  contas: readonly ContaLigada[],
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
-): Escolha | null {
-  if (e.conta === null) return e
-  const ate = semCotaAte.get(e.conta)
-  if (ate === undefined || ate <= agora) return e
-  return ALTERNATIVA_AUTORIZADA
+  escolhaDoDono: Escolha | null,
+): Decisao | null {
+  const doDono = escolhaDoDono !== null && PODE_TROCAR_DE_EXECUTOR.includes(tarefa)
+  const base = doDono ? escolhaDoDono : escolher(tarefa, risco)
+  if (base.executor === 'conteiner' || base.conta === null) return { escolha: base, trocou: null }
+
+  const livre = (c: ContaLigada) => {
+    const ate = semCotaAte.get(c.chave)
+    return ate === undefined || ate <= agora
+  }
+  const ordenadas = [...contas].sort((a, b) => a.ordem - b.ordem)
+  const servem = ordenadas.filter(
+    (c) =>
+      c.executor === base.executor && (base.modelo === null || c.modelos.includes(base.modelo)),
+  )
+  const daRegra = servem.find((c) => c.chave === base.conta)
+  if (daRegra && livre(daRegra)) return { escolha: base, trocou: null }
+
+  const trocou = { de: base.conta, motivo: daRegra ? 'sem_cota' : 'desligada' } as const
+  const mesmoExecutor = servem.find(livre)
+  if (mesmoExecutor) return { escolha: { ...base, conta: mesmoExecutor.chave }, trocou }
+  if (doDono || !PODE_TROCAR_DE_EXECUTOR.includes(tarefa)) return null
+
+  const outra = ordenadas.find((c) => c.executor !== base.executor && livre(c))
+  if (!outra) return null
+  return {
+    escolha: { executor: outra.executor, conta: outra.chave, modelo: outra.modeloPadrao },
+    trocou,
+  }
+}
+
+export interface Rotada {
+  escolha: Escolha
+  /** A conta que a regra queria: igual a `escolha.conta`, salvo troca por cota ou conta desligada. */
+  contaPrevista: string | null
+}
+
+/**
+ * A decisão vista por um worker (D6): ele só roda conta que declarou (`doWorker`). Se a regra escolheu
+ * uma conta de outro worker, outra deste, do mesmo executor, com o mesmo modelo e com cota, serve. Isso
+ * não é troca: as contas do mesmo executor trabalham juntas. Também não é troca a conta da regra estar
+ * só fora do ar (ligada no Flow, mas sem worker que a declare agora). Sem conta que sirva, null.
+ */
+export function paraOWorker(
+  decisao: Decisao | null,
+  contas: readonly ContaLigada[],
+  doWorker: ReadonlySet<string>,
+  ligadas: ReadonlySet<string>,
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+): Rotada | null {
+  if (decisao === null) return null
+  const { escolha, trocou } = decisao
+  if (escolha.conta === null) return { escolha, contaPrevista: null }
+  const troca = trocou !== null && !(trocou.motivo === 'desligada' && ligadas.has(trocou.de))
+  const prevista = (conta: string) => (troca ? trocou!.de : conta)
+  if (doWorker.has(escolha.conta)) return { escolha, contaPrevista: prevista(escolha.conta) }
+  const aqui = [...contas]
+    .sort((a, b) => a.ordem - b.ordem)
+    .find(
+      (c) =>
+        doWorker.has(c.chave) &&
+        c.executor === escolha.executor &&
+        (escolha.modelo === null || c.modelos.includes(escolha.modelo)) &&
+        (semCotaAte.get(c.chave)?.getTime() ?? 0) <= agora.getTime(),
+    )
+  if (aqui === undefined) return null
+  return { escolha: { ...escolha, conta: aqui.chave }, contaPrevista: prevista(aqui.chave) }
+}
+
+/**
+ * Quando a fila de agentes Claude volta: a hora da conta que volta primeiro, só se todas as contas Claude
+ * em uso estão sem cota (com uma livre, a fila anda). Sem conta Claude, null.
+ */
+export function voltaDaCotaClaude(
+  contas: readonly ContaLigada[],
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+): Date | null {
+  const claude = contas.filter((c) => c.executor === 'claude')
+  const voltas = claude
+    .map((c) => semCotaAte.get(c.chave))
+    .filter((d) => d !== undefined && d > agora)
+  if (claude.length === 0 || voltas.length < claude.length) return null
+  return new Date(Math.min(...voltas.map((d) => d!.getTime())))
 }

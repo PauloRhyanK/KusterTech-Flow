@@ -13,6 +13,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     new Date(),
     request.headers.get('x-fabrica-capacidades'),
     request.headers.get('x-fabrica-toolkit'),
+    request.headers.get('x-fabrica-contas'),
   )
   return NextResponse.json(corpo, { status })
 }
