@@ -123,6 +123,10 @@ export function lerEscopo(v: unknown): EscopoDaIdeia {
   }
 }
 
+/** "Como vamos trabalhar" só abre para ideia em rascunho ou explorando (as outras dão 404). */
+export const configuracaoAberta = (estado: EstadoDaIdeia): boolean =>
+  estado === 'rascunho' || estado === 'explorando'
+
 /** "Claude · Opus" para a tela; valor desconhecido aparece como veio. */
 export function rotuloDoParceiro(valor: string): string {
   const p = lerParceiro(valor)

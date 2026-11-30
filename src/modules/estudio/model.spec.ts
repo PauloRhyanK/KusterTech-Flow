@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  configuracaoAberta,
   descricaoDaIdeia,
   escopoPadrao,
   escopoPermitido,
@@ -533,5 +534,14 @@ describe('podeLerOEscopoMarcado', () => {
       false,
     )
     expect(podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [] })).toBe(true)
+  })
+})
+
+describe('configuracaoAberta', () => {
+  it('só rascunho e explorando abrem "Como vamos trabalhar"', () => {
+    expect(configuracaoAberta('rascunho')).toBe(true)
+    expect(configuracaoAberta('explorando')).toBe(true)
+    expect(configuracaoAberta('consolidada')).toBe(false)
+    expect(configuracaoAberta('arquivada')).toBe(false)
   })
 })
