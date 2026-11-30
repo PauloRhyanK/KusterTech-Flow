@@ -109,6 +109,42 @@ class PassoTest(unittest.TestCase):
         self.assertEqual(b.passo(), "erro")
 
 
+class AgenteFalso:
+    isolado = True
+
+    def __init__(self):
+        self.chamadas = []
+
+    def receber(self, execucao_id, pacote):
+        self.chamadas.append(("receber", execucao_id))
+
+    def comando(self, execucao_id, comando):
+        self.chamadas.append(("comando", execucao_id))
+        return ["sudo", "rodar", execucao_id, *comando], "/"
+
+    def limpar(self, execucao_id):
+        self.chamadas.append(("limpar", execucao_id))
+
+
+class AgenteIsoladoTest(unittest.TestCase):
+    def test_a_busca_roda_pelo_agente_isolado_com_a_trava_e_limpa_a_pasta(self):
+        import threading
+
+        agente, trava, vistos = AgenteFalso(), threading.Lock(), []
+
+        def executar(argv, **kw):
+            vistos.append((argv[:3], kw.get("cwd"), trava.locked()))
+            saida = {"structured_output": {"candidatas": [], "resumo": "Nada."}, "total_cost_usd": 0.0, "usage": {}}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(saida), "")
+
+        f = FlowFalso([busca()])
+        b = buscador.Buscador(f, "haiku", 0.5, agente=agente, trava=trava, executar=executar)
+        self.assertEqual(b.passo(), "respondeu")
+        self.assertEqual(vistos, [(["sudo", "rodar", "b1"], "/", True)])
+        self.assertEqual([c[0] for c in agente.chamadas], ["receber", "comando", "limpar"])
+        self.assertFalse(trava.locked())
+
+
 class LinhaDaBuscaTest(unittest.TestCase):
     def test_roda_seguido_enquanto_responde_e_espera_quando_nao_ha_busca(self):
         import threading

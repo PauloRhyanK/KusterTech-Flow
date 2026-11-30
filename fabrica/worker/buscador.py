@@ -15,7 +15,10 @@ mesmo `id`, e o Flow reconhece a repetição. Spec: docs/superpowers/specs/2026-
 import json
 import os
 import re
+import io
 import subprocess
+import tarfile
+import threading
 import uuid
 
 import adaptador_claude
@@ -30,6 +33,16 @@ LIMITE_DO_MODELO = 80
 RECUSADA = "o Flow recusou a resposta da Fábrica"
 FORA_DO_FORMATO = "resposta do modelo fora do formato"
 _CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _tar_vazio() -> bytes:
+    dados = io.BytesIO()
+    with tarfile.open(fileobj=dados, mode="w"):
+        pass
+    return dados.getvalue()
+
+
+_TAR_VAZIO = _tar_vazio()
 
 SISTEMA = (
     "Você ajuda o Paulo a achar demandas de software já registradas. Responda só com o JSON pedido, em "
@@ -97,16 +110,21 @@ def _texto(v, limite):
 
 
 def rodar_claude(prompt, schema, *, modelo, max_custo_usd, binario="claude", timeout_s=TETO_DA_CHAMADA_S,
-                 executar=subprocess.run, ambiente=None):
-    """Uma chamada ao `claude -p` com saída estruturada. Devolve a saída, o custo e os tokens."""
+                 executar=subprocess.run, ambiente=None, embrulhar=None):
+    """Uma chamada ao `claude -p` com saída estruturada. Devolve a saída, o custo e os tokens.
+
+    `embrulhar(argv) -> (argv, cwd)` roda pelo agente isolado (o usuário do worker não tem login no Claude)."""
     argv = [
         binario, "-p", "--model", modelo, "--output-format", "json", "--json-schema", json.dumps(schema),
         "--tools", "", "--no-session-persistence", "--max-budget-usd", str(max_custo_usd),
         "--setting-sources", "", "--strict-mcp-config", "--system-prompt", SISTEMA,
     ]
     env = adaptador_claude.ambiente_do_agente(ambiente if ambiente is not None else os.environ)
+    cwd = None
+    if embrulhar is not None:
+        argv, cwd = embrulhar(argv)
     try:
-        feito = executar(argv, input=prompt, capture_output=True, text=True, timeout=timeout_s, env=env)
+        feito = executar(argv, input=prompt, capture_output=True, text=True, timeout=timeout_s, env=env, cwd=cwd)
     except subprocess.TimeoutExpired:
         raise FalhaDaChamada("passou de %d s" % timeout_s) from None
     except (FileNotFoundError, PermissionError):
@@ -224,12 +242,33 @@ def executar_busca(busca, cliente, modelo, max_custo_usd, chamar):
 class Buscador:
     """Uma busca por passo. `passo` nunca levanta: devolve o que aconteceu."""
 
-    def __init__(self, cliente, modelo: str, max_custo_usd: float, chamar=None, binario: str = "claude"):
+    def __init__(self, cliente, modelo: str, max_custo_usd: float, chamar=None, binario: str = "claude",
+                 agente=None, trava=None, executar=subprocess.run):
+        """`agente`: o agente isolado do worker (a busca roda como ele, numa pasta vazia descartável).
+        `trava`: a mesma do worker; segura o `matar` do agente enquanto a busca roda."""
         self.cliente = cliente
         self.modelo = modelo
         self.max_custo_usd = max_custo_usd
-        self.chamar = chamar or (lambda p, s, **kw: rodar_claude(p, s, binario=binario, **kw))
+        self.agente = agente if agente is not None and getattr(agente, "isolado", False) else None
+        self.trava = trava or threading.Lock()
+        self._embrulhar = None
+        self.chamar = chamar or (
+            lambda p, s, **kw: rodar_claude(p, s, binario=binario, executar=executar, embrulhar=self._embrulhar, **kw)
+        )
         self._pendente: tuple[str, dict] | None = None  # (buscaId, corpo) ainda não recebido pelo Flow
+
+    def _executar(self, busca: dict) -> dict:
+        with self.trava:
+            if self.agente is None:
+                return executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar)
+            pasta = busca["id"]
+            try:
+                self.agente.receber(pasta, _TAR_VAZIO)
+                self._embrulhar = lambda argv: self.agente.comando(pasta, argv)
+                return executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar)
+            finally:
+                self._embrulhar = None
+                self.agente.limpar(pasta)
 
     def _enviar(self) -> str:
         while self._pendente is not None:
@@ -248,7 +287,7 @@ class Buscador:
                 busca = self.cliente.buscar_busca()
                 if busca is None:
                     return "sem_busca"
-                self._pendente = (busca["id"], executar_busca(busca, self.cliente, self.modelo, self.max_custo_usd, self.chamar))
+                self._pendente = (busca["id"], self._executar(busca))
             return self._enviar()
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
