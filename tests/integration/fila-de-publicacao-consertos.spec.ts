@@ -5,6 +5,8 @@ import type { RetratoV1 } from '@/modules/fabrica/contrato'
 import exemplo from '@/modules/fabrica/retrato-exemplo.json'
 import { receberRetratoDaFabrica } from '@/modules/fabrica/recepcao'
 import { criarFonteDaFabrica } from '@/modules/fabrica/service'
+import { pegarConsertoDoWorker, receberConsertoDoWorker } from '@/modules/fabrica-operacao/recepcao'
+import { criarWorker } from '@/modules/fabrica-operacao/service'
 import { MOTIVOS } from '@/modules/fila-de-publicacao/model'
 import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import { criarUsuario } from '@/modules/usuarios/service'
@@ -23,6 +25,7 @@ const EXECUCAO_URL = `https://github.com/${PORTAL}/actions/runs/1`
 type Reportado = NonNullable<RetratoV1['consertos']>[number]
 
 let token: string
+let admin: Sujeito
 let repositorioId: string
 let consertoId: string
 
@@ -137,7 +140,7 @@ beforeEach(async () => {
     senha: 'senha-super-segura-123',
     papeis: [{ papel: 'ADMIN', clienteId: null }],
   })
-  const admin: Sujeito = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
   token = (await criarFonteDaFabrica(admin, 'Máquina de agentes')).token
   await abrirConserto()
 })
@@ -279,6 +282,65 @@ describe('consertos pela resposta do retrato', () => {
     const r = await enviar(minutos(1), [reportado({ estado: 'com_pr', prUrl: null })])
     expect((await conserto()).estado).toBe('ABERTO')
     expect(r.corpo).toMatchObject({ consertos: [{ id: consertoId }] })
+  })
+})
+
+describe('conserto pelo worker do motor novo (M6)', () => {
+  const corpo = (dados: unknown, auth: string) => {
+    const texto = JSON.stringify(dados)
+    return {
+      authorization: auth,
+      contentType: 'application/json',
+      contentLength: String(Buffer.byteLength(texto)),
+      corpo: async () => texto,
+    }
+  }
+
+  test('pega o conserto ABERTO (uma vez só), e o resultado com_pr leva ao mesmo caminho do retrato', async () => {
+    const { token: fw } = await criarWorker(admin, 'oficina-conserto')
+    const auth = `Bearer ${fw}`
+    expect((await pegarConsertoDoWorker('Bearer ruim', AGORA)).status).toBe(401)
+    const pego = await pegarConsertoDoWorker(auth, AGORA)
+    expect(pego).toMatchObject({
+      status: 200,
+      corpo: { conserto: { id: consertoId, repositorio: PORTAL, commit: COMMIT } },
+    })
+    expect(await conserto()).toMatchObject({ estado: 'EM_CURSO', pegoEm: AGORA })
+    expect((await pegarConsertoDoWorker(auth, minutos(1))).corpo).toEqual({ conserto: null })
+
+    const r = await receberConsertoDoWorker(
+      consertoId,
+      corpo({ estado: 'com_pr', prUrl: PR_URL, motivo: null }, auth),
+      minutos(2),
+    )
+    expect(r.status).toBe(200)
+    expect(await conserto()).toMatchObject({ estado: 'COM_PR', prUrl: PR_URL })
+  })
+
+  test('desistiu para a fila; corpo torto é 422; token da fonte antiga não serve', async () => {
+    const { token: fw } = await criarWorker(admin, 'oficina-conserto')
+    const auth = `Bearer ${fw}`
+    await pegarConsertoDoWorker(auth, AGORA)
+    expect(
+      (await receberConsertoDoWorker(consertoId, corpo({ estado: 'resolvido' }, auth), AGORA))
+        .status,
+    ).toBe(422)
+    expect(
+      (
+        await receberConsertoDoWorker(
+          consertoId,
+          corpo({ estado: 'desistiu', prUrl: null, motivo: 'x' }, `Bearer ${token}`),
+          AGORA,
+        )
+      ).status,
+    ).toBe(401)
+    await receberConsertoDoWorker(
+      consertoId,
+      corpo({ estado: 'desistiu', prUrl: null, motivo: 'não achei a causa' }, auth),
+      minutos(3),
+    )
+    expect(await conserto()).toMatchObject({ estado: 'DESISTIU', motivo: 'não achei a causa' })
+    expect((await config()).situacao).toBe('PARADO')
   })
 })
 

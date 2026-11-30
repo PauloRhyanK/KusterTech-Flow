@@ -1,6 +1,6 @@
 """Cliente HTTP do worker para a API de operação do Flow (só biblioteca padrão).
 
-Só três chamadas: pedir tarefa, sinal (heartbeat) e resultado. Qualquer falha de rede, 401, 5xx ou
+Pedir tarefa, sinal (heartbeat), resultado e as rotas da busca com IA (M6). Qualquer falha de rede, 401, 5xx ou
 resposta inesperada vira `FlowIndisponivel`; a mensagem nunca leva o token nem o texto da exceção.
 """
 import json
@@ -103,3 +103,63 @@ class ClienteFlow:
         if resultado not in ("aplicado", "repetido", "conflito", "obsoleto"):
             raise FlowIndisponivel("resultado inesperado")
         return resultado
+
+    # ------------------------------------------------------------ busca com IA (M6)
+
+    def _chamar(self, metodo: str, caminho: str, corpo: dict | None = None) -> tuple[int, object]:
+        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
+        dados = None
+        if corpo is not None:
+            headers["Content-Type"] = "application/json"
+            dados = json.dumps(corpo, ensure_ascii=False).encode()
+        try:
+            status, _, bruto = self._transporte(metodo, self.base + caminho, headers, dados)
+        except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe
+            raise FlowIndisponivel(f"{metodo} {caminho}: {type(erro).__name__}") from None
+        try:
+            return status, json.loads(bruto or b"{}")
+        except ValueError:
+            return status, None
+
+    def buscar_busca(self) -> dict | None:
+        status, r = self._chamar("GET", "/api/fabrica/buscas")
+        if status != 200 or not isinstance(r, dict):
+            raise FlowIndisponivel(f"GET buscas: HTTP {status}")
+        b = r.get("busca")
+        return b if isinstance(b, dict) else None
+
+    def textos_da_busca(self, busca_id: str, ids: list[str]) -> list[dict]:
+        status, r = self._chamar("GET", f"/api/fabrica/buscas/{busca_id}/demandas?ids=" + ",".join(ids))
+        if status != 200 or not isinstance(r, dict) or not isinstance(r.get("demandas"), list):
+            raise FlowIndisponivel(f"GET textos da busca: HTTP {status}")
+        return [
+            {"id": d["id"], "titulo": d["titulo"], "texto": d["texto"]}
+            for d in r["demandas"]
+            if isinstance(d, dict) and all(isinstance(d.get(k), str) for k in ("id", "titulo", "texto"))
+        ]
+
+    def responder_busca(self, busca_id: str, corpo: dict) -> str:
+        """`aplicado` (201), `repetido` (200), `recusado` (409/422) ou `encerrada` (404/410)."""
+        status, _ = self._chamar("POST", f"/api/fabrica/buscas/{busca_id}/respostas", corpo)
+        por_status = {201: "aplicado", 200: "repetido", 409: "recusado", 422: "recusado", 404: "encerrada", 410: "encerrada"}
+        if status not in por_status:
+            raise FlowIndisponivel(f"POST resposta da busca: HTTP {status}")
+        return por_status[status]
+
+    # ------------------------------------------------------------ consertos de publicação (M6)
+
+    def pegar_conserto(self) -> dict | None:
+        status, r = self._chamar("POST", "/api/fabrica/operacao/consertos")
+        if status != 200 or not isinstance(r, dict):
+            raise FlowIndisponivel(f"POST consertos: HTTP {status}")
+        c = r.get("conserto")
+        return c if isinstance(c, dict) else None
+
+    def enviar_conserto(self, conserto_id: str, resultado: dict) -> None:
+        """`{estado: com_pr|desistiu, prUrl, motivo}`. 4xx é definitivo: reenviar não adianta."""
+        status, _ = self._chamar("POST", f"/api/fabrica/operacao/consertos/{conserto_id}/resultado", resultado)
+        if status == 200:
+            return
+        if 400 <= status < 500 and status not in TRANSITORIOS:
+            raise ResultadoRecusado(f"POST resultado do conserto: HTTP {status}")
+        raise FlowIndisponivel(f"POST resultado do conserto: HTTP {status}")

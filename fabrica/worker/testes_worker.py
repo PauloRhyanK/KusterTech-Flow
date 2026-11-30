@@ -18,8 +18,11 @@ def git(*args, cwd):
 
 
 class FlowFalso:
-    def __init__(self, tarefas, sinal="renovado"):
+    def __init__(self, tarefas, sinal="renovado", consertos=()):
         self.tarefas = list(tarefas)
+        self.consertos = list(consertos)
+        self.consertos_enviados = []
+        self.conserto_fora = 0
         self.enviados = []
         self.sinais = 0
         self.resposta_do_sinal = sinal
@@ -31,6 +34,15 @@ class FlowFalso:
         if self.fora:
             raise flow.FlowIndisponivel("fora")
         return self.tarefas.pop(0) if self.tarefas else None
+
+    def pegar_conserto(self):
+        return self.consertos.pop(0) if self.consertos else None
+
+    def enviar_conserto(self, conserto_id, resultado):
+        if self.conserto_fora:
+            self.conserto_fora -= 1
+            raise flow.FlowIndisponivel("fora")
+        self.consertos_enviados.append((conserto_id, resultado))
 
     def sinal(self, execucao_id, geracao):
         self.sinais += 1
@@ -79,6 +91,20 @@ def tarefa(**extra):
     }
     t.update(extra)
     return t
+
+
+def conserto(log="Error: build quebrou"):
+    return {
+        "id": "33333333-aaaa-4bbb-8ccc-000000000003",
+        "repositorio": "dono/repo",
+        "commit": "a" * 40,
+        "execucaoUrl": "https://github.com/dono/repo/actions/runs/1",
+        "trechoDoLog": log,
+        "abertoEm": "2026-11-30T12:00:00Z",
+        "demanda": None,
+        "parte": None,
+        "objetivo": None,
+    }
 
 
 class WorkerTest(unittest.TestCase):
@@ -320,6 +346,40 @@ class WorkerTest(unittest.TestCase):
         self.assertTrue(p.startswith("Faça o rodapé."))
         self.assertIn("git push", p)
         self.assertIn("não altere", worker.montar_pedido(tarefa(tipoDaEtapa="leitura")).lower())
+
+
+    # ------------------------------------------------------------ consertos de publicação (M6)
+
+    def test_sem_tarefa_pega_o_conserto_e_abre_o_pr(self):
+        f, gh = FlowFalso([], consertos=[conserto("ESCREVE: falta a variável")]), GitHubFalso()
+        self.assertEqual(self.worker(f, gh).ciclo(), "consertou")
+        self.assertEqual(
+            f.consertos_enviados,
+            [("33333333-aaaa-4bbb-8ccc-000000000003", {"estado": "com_pr", "prUrl": "https://github.com/dono/repo/pull/9", "motivo": None})],
+        )
+        repo, branch, base, titulo = gh.abertos[0]
+        self.assertEqual((repo, branch, base), ("dono/repo", "fabrica/conserto-33333333", "main"))
+        self.assertIn("publicação", titulo)
+        self.assertEqual(git("ls-tree", "--name-only", branch, cwd=self.remoto).split(), ["LEIA.md", "feito.txt"])
+
+    def test_conserto_sem_mudanca_desiste_com_o_motivo(self):
+        f = FlowFalso([], consertos=[conserto()])
+        self.assertEqual(self.worker(f).ciclo(), "consertou")
+        conserto_id, resultado = f.consertos_enviados[0]
+        self.assertEqual((resultado["estado"], resultado["prUrl"]), ("desistiu", None))
+        self.assertTrue(resultado["motivo"])
+
+    def test_resultado_do_conserto_que_nao_chegou_vai_no_ciclo_seguinte_sem_rodar_de_novo(self):
+        f, gh = FlowFalso([], consertos=[conserto("ESCREVE")]), GitHubFalso()
+        f.conserto_fora = 1
+        w = self.worker(f, gh)
+        self.assertEqual(w.ciclo(), "flow_indisponivel")
+        self.assertEqual(w.ciclo(), "consertou")
+        self.assertEqual(len(gh.abertos), 1)
+        self.assertEqual(f.consertos_enviados[0][1]["estado"], "com_pr")
+
+    def test_sem_tarefa_e_sem_conserto_continua_sem_tarefa(self):
+        self.assertEqual(self.worker(FlowFalso([])).ciclo(), "sem_tarefa")
 
 
 if __name__ == "__main__":

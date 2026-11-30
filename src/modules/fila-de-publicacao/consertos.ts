@@ -46,6 +46,54 @@ const noContrato = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z')
 const paraModelo = (e: EstadoDoPedidoDeConserto) => e.toLowerCase() as EstadoDoConserto
 const paraBanco = (e: EstadoDoConserto) => e.toUpperCase() as EstadoDoPedidoDeConserto
 
+/**
+ * O worker do motor novo pega o conserto ABERTO mais antigo (M6): passa a EM_CURSO com `pegoEm`, como o
+ * `em_curso` do retrato. Dois pedidos ao mesmo tempo não levam o mesmo. Os prazos seguem no `decidirConserto`.
+ */
+export async function pegarConsertoParaOWorker(agora: Date): Promise<ConsertoParaAFabrica | null> {
+  if (!moduloAtivo('fila-de-publicacao')) return null
+  const pegos = await db.$queryRaw<{ id: string }[]>`
+    UPDATE "PedidoDeConserto" SET "estado" = 'EM_CURSO', "pegoEm" = ${agora}
+    WHERE "id" = (
+      SELECT "id" FROM "PedidoDeConserto" WHERE "estado" = 'ABERTO'
+      ORDER BY "abertoEm" ASC, "id" ASC
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING "id"`
+  const pego = pegos[0]
+  if (!pego) return null
+  const c = await db.pedidoDeConserto.findUniqueOrThrow({
+    where: { id: pego.id },
+    include: {
+      repositorio: { select: { nomeCompleto: true } },
+      parte: { select: { chave: true, objetivo: true } },
+    },
+  })
+  return paraAFabrica(c)
+}
+
+type ConsertoComLigacoes = Prisma.PedidoDeConsertoGetPayload<{
+  include: {
+    repositorio: { select: { nomeCompleto: true } }
+    parte: { select: { chave: true; objetivo: true } }
+  }
+}>
+
+function paraAFabrica(c: ConsertoComLigacoes): ConsertoParaAFabrica {
+  return {
+    id: c.id,
+    repositorio: c.repositorio.nomeCompleto,
+    commit: c.commit,
+    execucaoUrl: c.execucaoUrl,
+    trechoDoLog: c.trechoDoLog,
+    abertoEm: noContrato(c.abertoEm),
+    demanda: c.demandaId,
+    parte: c.parte?.chave ?? null,
+    objetivo: c.parte?.objetivo ?? null,
+  }
+}
+
 /** Os consertos que a Fábrica ainda precisa atender ou acompanhar, do mais antigo ao mais novo. */
 export async function consertosParaAFabrica(): Promise<ConsertoParaAFabrica[]> {
   if (!moduloAtivo('fila-de-publicacao')) return []
@@ -58,17 +106,7 @@ export async function consertosParaAFabrica(): Promise<ConsertoParaAFabrica[]> {
       parte: { select: { chave: true, objetivo: true } },
     },
   })
-  return linhas.map((c) => ({
-    id: c.id,
-    repositorio: c.repositorio.nomeCompleto,
-    commit: c.commit,
-    execucaoUrl: c.execucaoUrl,
-    trechoDoLog: c.trechoDoLog,
-    abertoEm: noContrato(c.abertoEm),
-    demanda: c.demandaId,
-    parte: c.parte?.chave ?? null,
-    objetivo: c.parte?.objetivo ?? null,
-  }))
+  return linhas.map(paraAFabrica)
 }
 
 async function pararAFila(tx: Tx, repositorioId: string, motivo: string, agora: Date) {

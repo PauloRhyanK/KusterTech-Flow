@@ -85,5 +85,32 @@ class ClienteFlowTest(unittest.TestCase):
         self.assertNotIn("fw_abc", str(ctx.exception))
 
 
+
+class BuscasTest(unittest.TestCase):
+    def test_buscar_faz_get_e_devolve_a_busca_ou_none(self):
+        c, t = cliente((200, {"busca": {"id": "b1", "pergunta": "p", "fichas": [], "candidatas": 10}}), (200, {"busca": None}))
+        self.assertEqual(c.buscar_busca()["id"], "b1")
+        self.assertIsNone(c.buscar_busca())
+        metodo, url, headers, _ = t.chamadas[0]
+        self.assertEqual((metodo, url), ("GET", "http://flow.local/api/fabrica/buscas"))
+        self.assertEqual(headers["Authorization"], "Bearer fw_abc")
+
+    def test_textos_da_busca_manda_os_ids(self):
+        c, t = cliente((200, {"demandas": [{"id": "d1", "titulo": "T", "texto": "x"}]}))
+        self.assertEqual(c.textos_da_busca("b1", ["d1", "d2"]), [{"id": "d1", "titulo": "T", "texto": "x"}])
+        self.assertEqual(t.chamadas[0][1], "http://flow.local/api/fabrica/buscas/b1/demandas?ids=d1,d2")
+
+    def test_responder_busca_classifica_o_codigo(self):
+        c, _ = cliente((201, {}), (200, {}), (422, {}), (410, {}))
+        self.assertEqual(c.responder_busca("b1", {"id": "r"}), "aplicado")
+        self.assertEqual(c.responder_busca("b1", {"id": "r"}), "repetido")
+        self.assertEqual(c.responder_busca("b1", {"id": "r"}), "recusado")
+        self.assertEqual(c.responder_busca("b1", {"id": "r"}), "encerrada")
+
+    def test_responder_busca_com_flow_fora_e_transitorio(self):
+        c, _ = cliente((503, {}))
+        with self.assertRaises(flow.FlowIndisponivel):
+            c.responder_busca("b1", {"id": "r"})
+
 if __name__ == "__main__":
     unittest.main()

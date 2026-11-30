@@ -17,6 +17,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import adaptador_claude  # noqa: E402
+import buscador as buscador_  # noqa: E402
 import caixa as caixa_  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
@@ -37,6 +38,7 @@ REGRAS_DE_ESCRITA = (
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
+PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 LIMITE_DO_DESENHO = 250_000
 REGRAS_DO_DESENHO = (
     f"Regras da Fábrica: desenhe a tela num único arquivo `{ARQUIVO_DO_DESENHO}` na raiz desta pasta (HTML e CSS "
@@ -58,6 +60,21 @@ def montar_pedido(tarefa: dict) -> str:
             + tarefa["correcao"].strip()
         )
     return "\n\n".join([*partes, regras])
+
+
+def _desistiu(motivo: str) -> dict:
+    return {"estado": "desistiu", "prUrl": None, "motivo": (motivo.strip() or "sem motivo")[:300]}
+
+
+def pedido_do_conserto(c: dict) -> str:
+    """O log vem do repositório do cliente: sem os delimitadores e só o fim dele."""
+    log = (c.get("trechoDoLog") or "").replace("----- ", "-- ")[-8000:]
+    parte = f"A publicação era da parte `{c['parte']}`: {c['objetivo']}\n" if c.get("parte") else ""
+    modelo = (PROMPTS / "consertar.md").read_text(encoding="utf-8")
+    return modelo.format(
+        repositorio=c["repositorio"], commit=c["commit"], execucao=c.get("execucaoUrl") or "sem link",
+        parte=parte, log=log,
+    ) + "\n\n" + REGRAS_DE_ESCRITA
 
 
 def _motivo(texto: str) -> str:
@@ -87,6 +104,7 @@ class Worker:
         self.parar = threading.Event()
         self._tokens: int | None = None
         self._cancelar_atual: threading.Event | None = None
+        self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
 
     # ------------------------------------------------------------ ciclo
 
@@ -111,7 +129,7 @@ class Worker:
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
         if tarefa is None:
-            return "sem_tarefa"
+            return self._ciclo_do_conserto()
 
         cancelar = threading.Event()
         self._cancelar_atual = cancelar
@@ -221,6 +239,62 @@ class Worker:
         finally:
             self.workspace.limpar(copia)
 
+
+    # ------------------------------------------------------------ consertos de publicação (M6)
+
+    def _ciclo_do_conserto(self) -> str:
+        """Sem tarefa, o worker atende a publicação que falhou: um conserto por vez, entre as tarefas."""
+        try:
+            if self._conserto_pendente is None:
+                c = self.flow.pegar_conserto()
+                if c is None:
+                    return "sem_tarefa"
+                self._conserto_pendente = (c["id"], self.consertar(c))
+            conserto_id, resultado = self._conserto_pendente
+            try:
+                self.flow.enviar_conserto(conserto_id, resultado)
+            except flow_.ResultadoRecusado as erro:
+                print(f"resultado do conserto {conserto_id} recusado pelo Flow: {erro}", file=sys.stderr)
+            self._conserto_pendente = None
+            return "consertou"
+        except flow_.FlowIndisponivel:
+            return "flow_indisponivel"
+
+    def consertar(self, c: dict) -> dict:
+        """Roda o agente numa cópia da branch padrão; com mudança, entrega a branch e abre o PR."""
+        repo = c["repositorio"]
+        branch = f"fabrica/conserto-{c['id'][:8]}"
+        execucao_id = c["id"]  # o nome da pasta aceita só o formato do id
+        try:
+            base = self.github.branch_padrao(repo)
+            url = self.config.url_do_repo.format(repo=repo)
+            cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
+            copia = self.workspace.preparar(url, repo, base, base, execucao_id, cabecalho)
+        except Exception as erro:  # noqa: BLE001 - sem cópia não há conserto; o motivo é curto
+            return _desistiu(f"não consegui copiar o repositório: {type(erro).__name__}")
+        try:
+            self.workspace.levar_ao_agente(copia)
+            comando = adaptador_claude.montar_comando(
+                self.config.claude, pedido_do_conserto(c), self.config.modelo("engenheiro"), "escrita"
+            )
+            saida = self._rodar_agente(comando, copia, threading.Event())
+            falha = gates_do_pr.resultado_de_falha(saida)
+            if falha is not None:
+                return _desistiu(falha.get("motivo") or f"o agente terminou com {falha['tipo']}")
+            if not self.workspace.tem_mudancas(copia):
+                return _desistiu((saida.texto or "").strip()[-300:] or "o agente não achou o que corrigir")
+            self.workspace.entregar(copia, branch, f"fabrica: conserta a publicação de {c['commit'][:7]}", url, cabecalho)
+            pr = self.github.abrir_pr(
+                repo, branch, base, f"fabrica: conserta a publicação ({c['commit'][:7]})",
+                f"A publicação do commit {c['commit']} falhou e a Fábrica corrigiu.\n\nExecução: "
+                f"{c.get('execucaoUrl') or 'sem link'}",
+            )
+            return {"estado": "com_pr", "prUrl": pr, "motivo": None}
+        except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira desistência com motivo curto
+            return _desistiu(f"erro no worker: {type(erro).__name__}")
+        finally:
+            self.workspace.limpar(copia)
+
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:
         """O modelo escolhido pela regra do Flow (M5a), se for um que este worker conhece; sem escolha, o da
         config do papel. Modelo desconhecido nunca é trocado por outro em silêncio: vira erro de configuração."""
@@ -277,6 +351,13 @@ class Worker:
         )
 
 
+
+def linha_da_busca(busca, parar: threading.Event, intervalo_s: float = buscador_.INTERVALO_S) -> None:
+    """A busca com IA corre ao lado das tarefas: uma tarefa longa não segura a busca do dono."""
+    while not parar.is_set():
+        if busca.passo() != "respondeu":
+            parar.wait(intervalo_s)
+
 def main() -> int:
     config = config_.do_ambiente()
     w = Worker(
@@ -299,6 +380,8 @@ def main() -> int:
             w._cancelar_atual.set()  # cancela a execução atual; o resultado `cancelada` vai à caixa
 
     w.workspace.limpar_tudo()
+    busca = buscador_.Buscador(w.flow, config.modelo("buscador"), config.busca_max_usd, binario=config.claude)
+    threading.Thread(target=linha_da_busca, args=(busca, w.parar), daemon=True).start()
     signal.signal(signal.SIGTERM, encerrar)
     signal.signal(signal.SIGINT, encerrar)
     while not w.parar.is_set():

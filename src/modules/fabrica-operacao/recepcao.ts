@@ -7,6 +7,11 @@ import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { guardarArquivo } from '@/modules/demandas/service'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
+import { urlGithub } from '@/modules/fabrica/contrato'
+import {
+  aplicarConsertosDoRetrato,
+  pegarConsertoParaOWorker,
+} from '@/modules/fila-de-publicacao/consertos'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
 import { bloqueia, lerToolkit } from './toolkit'
@@ -288,5 +293,57 @@ export async function receberCapturaDoTeste(
     return { status: r.status, corpo: r.corpo }
   } catch (erro) {
     return falhaInterna(erro, 'captura')
+  }
+}
+
+// ---------------------------------------------------------------- consertos de publicação (M6)
+
+const resultadoDoConsertoSchema = z.strictObject({
+  estado: z.enum(['com_pr', 'desistiu']),
+  prUrl: urlGithub.nullable(),
+  motivo: z.string().min(1).max(300).nullable(),
+})
+
+const instanteDoContrato = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z')
+
+/** O worker pega o conserto de publicação aberto mais antigo; `{ conserto: null }` sem nenhum. */
+export async function pegarConsertoDoWorker(
+  authorization: string | null,
+  agora: Date,
+): Promise<Saida<200 | 401 | 500>> {
+  try {
+    if ((await autenticarWorker(authorization)) === null) {
+      return { status: 401, corpo: NAO_AUTORIZADO }
+    }
+    return { status: 200, corpo: { conserto: await pegarConsertoParaOWorker(agora) } }
+  } catch (erro) {
+    return falhaInterna(erro, 'conserto')
+  }
+}
+
+/**
+ * O que o worker fez com o conserto: `com_pr` (com o PR) ou `desistiu`. Segue o mesmo caminho do retrato
+ * do kit antigo (`aplicarConsertosDoRetrato`): só avança, e id desconhecido é ignorado.
+ */
+export async function receberConsertoDoWorker(
+  consertoId: string,
+  e: EntradaDaRecepcao,
+  agora: Date,
+): Promise<Saida<200 | 401 | 404 | 413 | 415 | 422 | 500>> {
+  try {
+    if ((await autenticarWorker(e.authorization)) === null) {
+      return { status: 401, corpo: NAO_AUTORIZADO }
+    }
+    if (!UUID.test(consertoId)) return { status: 404, corpo: { erro: 'Conserto não encontrado.' } }
+    const lido = await lerCorpo(e, resultadoDoConsertoSchema)
+    if ('erro' in lido) return lido.erro
+    if (lido.dados.estado === 'com_pr' && lido.dados.prUrl === null) return INVALIDO
+    await aplicarConsertosDoRetrato(
+      [{ id: consertoId, runId: null, em: instanteDoContrato(agora), ...lido.dados }],
+      agora,
+    )
+    return { status: 200, corpo: { resultado: 'aplicado' } }
+  } catch (erro) {
+    return falhaInterna(erro, 'resultado do conserto')
   }
 }
