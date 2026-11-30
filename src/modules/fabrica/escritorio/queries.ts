@@ -8,6 +8,7 @@ import { obterRetratoMaisRecente, type RetratoRecebido } from '../queries'
 import { type DadosDaGestao, montarGestao } from './gestao'
 import { gastoPorPlano, lerHistorico, lerLinhasDosPlanos } from './intervalos'
 import { type DemandaDaTela, type Escritorio, montarEscritorio } from './model'
+import { combinarRetratos, lerMotorNovo, retratoDoMotorNovo } from './motor-novo'
 
 export interface DadosDoEscritorio {
   escritorio: Escritorio
@@ -24,8 +25,9 @@ export async function obterEscritorio(sujeito: Sujeito, agora: Date): Promise<Da
   exigirPermissao(sujeito, 'desenvolvimento.ler')
 
   // a fila de publicação não depende do resto: lê junto com o retrato e as demandas
-  const [recebido, linhas, tela] = await Promise.all([
+  const [legado, motorNovo, linhas, tela] = await Promise.all([
     obterRetratoMaisRecente(sujeito),
+    lerMotorNovo(agora),
     db.demanda.findMany({
       where: { encerrada: null },
       select: {
@@ -45,6 +47,14 @@ export async function obterEscritorio(sujeito: Sujeito, agora: Date): Promise<Da
     }),
     moduloAtivo('fila-de-publicacao') ? obterTelaDePublicacao(sujeito, agora) : null,
   ])
+  // M6: o escritório lê o motor novo; o retrato do Warren entra junto enquanto existir
+  const novo = retratoDoMotorNovo(motorNovo, agora)
+  const recebido: RetratoRecebido | null =
+    legado !== null
+      ? { ...legado, retrato: combinarRetratos(legado.retrato, novo) }
+      : novo.planos.length > 0 || novo.execucoes.length > 0 || motorNovo.workers > 0
+        ? { retrato: novo, versaoOriginal: 2, geradoEm: agora, recebidoEm: agora }
+        : null
   const demandas: DemandaDaTela[] = linhas.map((d) => ({
     id: d.id,
     titulo: d.titulo,

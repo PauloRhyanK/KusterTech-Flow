@@ -19,6 +19,11 @@ vi.mock('../queries', () => ({
   })),
 }))
 vi.mock('@/lib/modulos', () => ({ moduloAtivo: vi.fn(() => true) }))
+// M6: o motor novo sem nada em andamento (o retrato do Warren continua sendo o do teste)
+vi.mock('./motor-novo', async (original) => ({
+  ...(await original<typeof import('./motor-novo')>()),
+  lerMotorNovo: vi.fn(async () => ({ workers: 0, demandas: [], execucoes: [], turnos: [] })),
+}))
 vi.mock('@/modules/fila-de-publicacao/queries', () => ({
   obterTelaDePublicacao: vi.fn(async () => ({ linhas: [{ id: 'l1' }], podeGerenciar: true })),
 }))
