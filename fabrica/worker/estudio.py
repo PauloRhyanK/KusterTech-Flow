@@ -68,6 +68,15 @@ LIMITE_DA_ESPECIFICACAO = 200_000
 PRAZO_DO_ARCHIFY_S = 60
 DONO_DO_ARCHIFY = 0  # root: o agente não pode trocar o código que o worker executa
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://|^www\.|\bdata:", re.IGNORECASE)
+# MCP do navegador (Playwright), só com a web liberada: navegar e ler; nunca rodar código no processo do MCP
+NAVEGADOR_PERMITIDO = (
+    "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_click", "browser_hover",
+    "browser_type", "browser_press_key", "browser_select_option", "browser_take_screenshot", "browser_wait_for",
+    "browser_tabs", "browser_resize", "browser_close",
+)
+NAVEGADOR_NEGADO = (
+    "browser_evaluate", "browser_run_code", "browser_run_code_unsafe", "browser_file_upload", "browser_install",
+)
 # nomes de arquivo de segredo: nunca lidos, mesmo versionados
 NOMES_DE_SEGREDO = (".env*", "*.pem", "*.key", "id_rsa*", "*.p12", "credentials*", ".npmrc", ".pypirc")
 CONTINUACAO = ("Resultados das ferramentas que você pediu, entre <<DADOS-{codigo}>> e <<FIM-{codigo}>>. "
@@ -264,13 +273,16 @@ def ler_saida(pasta: pathlib.Path, saida, renderizados: dict[str, str] | None = 
 
 def opcoes_do_agente(conversa: dict, mcp_do_navegador: str | None) -> dict:
     """Sempre isolado da configuração e dos MCPs do repositório e da conta. Antes de o dono liberar: busca e
-    leitura de páginas bloqueadas, nenhum MCP. Liberada: só elas e o MCP do navegador da config do worker."""
+    leitura de páginas bloqueadas, nenhum MCP. Liberada: só elas e, do MCP do navegador da config do worker, as
+    ferramentas de navegar e ler (`NAVEGADOR_PERMITIDO`); as que executam código são negadas."""
     if not web_liberada(conversa):
         return {"isolar": True, "bloquear": ad.FERRAMENTAS_DA_WEB}
     servidores = servidores_mcp(mcp_do_navegador)
     return {
         "isolar": True,
-        "permitir": (*ad.FERRAMENTAS_DA_WEB, *(f"mcp__{n}" for n in servidores)),
+        # nomes explícitos, nunca `mcp__<servidor>` inteiro: as ferramentas que rodam código ficam de fora
+        "permitir": (*ad.FERRAMENTAS_DA_WEB, *(f"mcp__{n}__{f}" for n in servidores for f in NAVEGADOR_PERMITIDO)),
+        "bloquear": tuple(f"mcp__{n}__{f}" for n in servidores for f in NAVEGADOR_NEGADO),
         "mcp_config": mcp_do_navegador if servidores else None,
     }
 

@@ -91,9 +91,21 @@ class ConversaNoWorkerTest(unittest.TestCase):
         # antes de liberar: nenhum MCP, web bloqueada, nada permitido
         self.assertIsNone(fechada["mcpConfig"])
         self.assertEqual(fechada["permitidas"], [])
-        # liberada: só a busca, a leitura de páginas e o MCP do navegador da config do worker
+        # liberada: só a busca, a leitura de páginas e, do MCP do navegador da config do worker, só as
+        # ferramentas de navegar e ler; as que rodam código no processo do MCP ficam negadas
         self.assertEqual(aberta["mcpConfig"], mcp)
-        self.assertEqual(sorted(aberta["permitidas"]), ["WebFetch", "WebSearch", "mcp__navegador"])
+        self.assertEqual(
+            sorted(aberta["permitidas"]),
+            sorted(["WebFetch", "WebSearch", *(f"mcp__navegador__{f}" for f in estudio.NAVEGADOR_PERMITIDO)]),
+        )
+        self.assertNotIn("mcp__navegador", aberta["permitidas"])
+        for f in ("browser_evaluate", "browser_run_code", "browser_run_code_unsafe", "browser_file_upload",
+                  "browser_install"):
+            self.assertIn(f"mcp__navegador__{f}", aberta["bloqueadas"])
+            self.assertNotIn(f"mcp__navegador__{f}", aberta["permitidas"])
+        for f in ("browser_navigate", "browser_snapshot", "browser_click", "browser_type",
+                  "browser_take_screenshot", "browser_wait_for", "browser_tabs"):
+            self.assertIn(f"mcp__navegador__{f}", aberta["permitidas"])
 
     def test_liberada_sem_mcp_do_navegador_so_permite_a_busca(self):
         self.config.mcp_do_navegador = None
