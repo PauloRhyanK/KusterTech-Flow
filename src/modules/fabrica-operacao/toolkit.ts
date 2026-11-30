@@ -44,7 +44,14 @@ export function bloqueia(faltando: Faltando | null, perfil: string): boolean {
 }
 
 /** Perfis do manifesto (`fabrica/toolkit/manifesto.json`). */
-const PERFIS = new Set(['planejador', 'critico', 'engenheiro', 'revisor', 'verificador'])
+const PERFIS = new Set([
+  'planejador',
+  'critico',
+  'engenheiro',
+  'revisor',
+  'verificador',
+  'parceiro',
+])
 
 /**
  * O perfil que executa uma etapa: o `papel` do plano é texto livre (`backend`, `frontend`…); só vale quando

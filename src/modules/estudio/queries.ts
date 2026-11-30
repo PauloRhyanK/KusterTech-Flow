@@ -2,7 +2,25 @@
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
-import { ESTADOS_DA_IDEIA, podeVerIdeia, resumoDaIdeia, type EstadoDaIdeia } from './model'
+import { podeLer } from '@/modules/conhecimento/escopo'
+import { modosDasFerramentas } from './ferramentas'
+import {
+  APROVACOES_VISUAIS,
+  AUTONOMIAS,
+  ESTADOS_DA_IDEIA,
+  lerEscopo,
+  nivelDaTela,
+  parceirosDaTela,
+  podeVerIdeia,
+  resumoDaIdeia,
+  type AprovacaoVisual,
+  type Autonomia,
+  type EscopoDaIdeia,
+  type EstadoDaIdeia,
+  type ModoDaFerramenta,
+  type NivelDeExecucao,
+  type NomeDaFerramenta,
+} from './model'
 
 export interface IdeiaNaCentral {
   id: string
@@ -110,4 +128,91 @@ export async function listarIdeias(
       ),
     }
   })
+}
+
+export interface ConfiguracaoDaTela {
+  ideia: {
+    id: string
+    titulo: string
+    origem: string
+    estado: EstadoDaIdeia
+    clienteId: string | null
+    projetoId: string | null
+    parceiro: string
+    autonomiaDoPlanejamento: Autonomia
+    aprovacaoVisual: AprovacaoVisual
+    nivelDeExecucao: NivelDeExecucao
+    escopo: EscopoDaIdeia
+    ferramentas: Record<NomeDaFerramenta, ModoDaFerramenta>
+  }
+  clientes: { id: string; nome: string }[]
+  projetos: { id: string; nome: string }[]
+  parceiros: { valor: string; rotulo: string; ajuda: string; ligado: boolean }[]
+}
+
+/**
+ * "Como vamos trabalhar": a ideia (só se o leitor pode vê-la, `podeVerIdeia`; senão `null`, a página dá
+ * 404 sem dizer se existe), os clientes e projetos ativos que o leitor lê e os parceiros.
+ */
+export async function obterConfiguracao(
+  s: Sujeito,
+  ideiaId: string,
+): Promise<ConfiguracaoDaTela | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const i = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: {
+      id: true,
+      titulo: true,
+      origem: true,
+      estado: true,
+      clienteId: true,
+      projetoId: true,
+      parceiro: true,
+      autonomiaDoPlanejamento: true,
+      aprovacaoVisual: true,
+      nivelDeExecucao: true,
+      escopo: true,
+      ferramentas: true,
+    },
+  })
+  if (!i || !podeVerIdeia(i, leitor)) return null
+
+  const [clientes, projetos] = await Promise.all([
+    db.cliente.findMany({
+      where: { arquivadoEm: null },
+      orderBy: { nome: 'asc' },
+      select: { id: true, nome: true },
+    }),
+    db.projeto.findMany({
+      // evolução de um cliente: o projeto a evoluir e os marcáveis são só os desse cliente
+      where: {
+        arquivadoEm: null,
+        ...(i.origem === 'evolucao' && i.clienteId !== null
+          ? { clientes: { some: { clienteId: i.clienteId } } }
+          : {}),
+      },
+      orderBy: { nome: 'asc' },
+      select: { id: true, nome: true },
+    }),
+  ])
+  return {
+    ideia: {
+      ...i,
+      estado: estadoDe(i.estado),
+      autonomiaDoPlanejamento: (AUTONOMIAS as readonly string[]).includes(i.autonomiaDoPlanejamento)
+        ? (i.autonomiaDoPlanejamento as Autonomia)
+        : 'assistido',
+      aprovacaoVisual: (APROVACOES_VISUAIS as readonly string[]).includes(i.aprovacaoVisual)
+        ? (i.aprovacaoVisual as AprovacaoVisual)
+        : 'cada_tela',
+      nivelDeExecucao: nivelDaTela(i.nivelDeExecucao),
+      escopo: lerEscopo(i.escopo),
+      ferramentas: modosDasFerramentas(i.ferramentas),
+    },
+    clientes: clientes.filter((c) => podeLer({ clienteId: c.id, projetoId: null }, leitor)),
+    projetos: projetos.filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor)),
+    parceiros: parceirosDaTela(),
+  }
 }

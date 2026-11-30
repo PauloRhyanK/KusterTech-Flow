@@ -1,0 +1,153 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, test, vi } from 'vitest'
+
+vi.mock('@/app/(app)/estudio/nova/actions', () => ({
+  configurarIdeiaAction: vi.fn(async () => ({})),
+}))
+
+import { configurarIdeiaAction } from '@/app/(app)/estudio/nova/actions'
+import { ComoTrabalhar, type PropsDoComoTrabalhar } from './como-trabalhar'
+
+const PROPS: PropsDoComoTrabalhar = {
+  ideia: {
+    id: 'i-1',
+    origem: 'ideia',
+    estado: 'rascunho',
+    projetoId: null,
+    parceiro: 'claude:opus',
+    autonomiaDoPlanejamento: 'assistido',
+    aprovacaoVisual: 'cada_tela',
+    nivelDeExecucao: 'aprovar_desenho',
+    escopo: { conversa: true, clientes: ['c-1'], projetos: [], padroes: false },
+    ferramentas: { conhecimento: 'auto', demandas_parecidas: 'auto', ler_projeto: 'auto' },
+  },
+  clientes: [
+    { id: 'c-1', nome: 'Clínica Exemplo' },
+    { id: 'c-2', nome: 'Loja Exemplo' },
+  ],
+  projetos: [{ id: 'p-1', nome: 'Portal Exemplo' }],
+  parceiros: [
+    {
+      valor: 'claude:opus',
+      rotulo: 'Claude Code · Opus',
+      ajuda: 'Assinatura principal. O mais cuidadoso.',
+      ligado: true,
+    },
+    {
+      valor: 'claude:sonnet',
+      rotulo: 'Claude Code · Sonnet',
+      ajuda: 'Mais rápido, gasta menos cota.',
+      ligado: true,
+    },
+    {
+      valor: 'codex:gpt',
+      rotulo: 'Codex · GPT',
+      ajuda: 'Conta desligada em Contas e cotas.',
+      ligado: false,
+    },
+    {
+      valor: 'antigravity:gemini',
+      rotulo: 'Antigravity · Gemini',
+      ajuda: 'Conta desligada em Contas e cotas.',
+      ligado: false,
+    },
+  ],
+}
+
+const com = (ideia: Partial<PropsDoComoTrabalhar['ideia']>): PropsDoComoTrabalhar => ({
+  ...PROPS,
+  ideia: { ...PROPS.ideia, ...ideia },
+})
+
+describe('Como vamos trabalhar', () => {
+  test('título e Opus vem marcado e recomendado', () => {
+    render(<ComoTrabalhar {...PROPS} />)
+    expect(screen.getByRole('heading', { level: 1, name: 'Como vamos trabalhar' })).toBeVisible()
+    expect(screen.getByText('Dá para mudar a qualquer momento da conversa.')).toBeVisible()
+    const opus = screen.getByRole('radio', { name: /Claude Code · Opus/ })
+    expect(opus).toBeChecked()
+    expect(opus.closest('label')).toHaveTextContent('Recomendado')
+  })
+
+  test('Codex desabilitado com "Conta desligada em Contas e cotas."', () => {
+    render(<ComoTrabalhar {...PROPS} />)
+    const codex = screen.getByRole('radio', { name: /Codex · GPT/ })
+    expect(codex).toBeDisabled()
+    expect(codex.closest('label')).toHaveTextContent('Conta desligada em Contas e cotas.')
+    expect(codex.closest('label')).toHaveTextContent('Desligado')
+    expect(screen.getByRole('radio', { name: /Antigravity · Gemini/ })).toBeDisabled()
+  })
+
+  test('não mostra Pesquisa na web nem Navegador', () => {
+    render(<ComoTrabalhar {...PROPS} />)
+    expect(screen.getByRole('radiogroup', { name: 'Base de conhecimento' })).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: 'Demandas parecidas' })).toBeInTheDocument()
+    expect(screen.queryByText(/Pesquisa na web/)).toBeNull()
+    expect(screen.queryByText(/Navegador/)).toBeNull()
+    expect(screen.queryByText(/Especialistas/)).toBeNull()
+    expect(screen.queryByText(/Diagramas/)).toBeNull()
+  })
+
+  test('escopo: o que eu mandar fixo, um cartão por cliente e projeto, padrões', () => {
+    render(<ComoTrabalhar {...PROPS} />)
+    const fixo = screen.getByRole('checkbox', { name: /O que eu mandar/ })
+    expect(fixo).toBeChecked()
+    expect(fixo).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Conhecimento da Clínica Exemplo/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Conhecimento da Loja Exemplo/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Projeto: Portal Exemplo/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Padrões da KusterTech/ })).not.toBeChecked()
+  })
+
+  test('evolução sem projeto pede o projeto', () => {
+    const { unmount } = render(<ComoTrabalhar {...com({ origem: 'evolucao' })} />)
+    const qual = screen.getByRole('combobox', { name: 'Qual projeto?' })
+    expect(qual).toBeRequired()
+    expect(within(qual).getByRole('option', { name: 'Portal Exemplo' })).toBeInTheDocument()
+    unmount()
+    render(<ComoTrabalhar {...com({ origem: 'evolucao', projetoId: 'p-1' })} />)
+    expect(screen.queryByRole('combobox', { name: 'Qual projeto?' })).toBeNull()
+  })
+
+  test('rascunho mostra Começar a conversa; ideia em explorando mostra Salvar', () => {
+    const { unmount } = render(<ComoTrabalhar {...PROPS} />)
+    expect(screen.getByRole('button', { name: 'Começar a conversa' })).toBeVisible()
+    expect(screen.getByText('Tudo pela assinatura. Sem custo extra.')).toBeVisible()
+    unmount()
+    render(<ComoTrabalhar {...com({ estado: 'explorando' })} />)
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Começar a conversa' })).toBeNull()
+  })
+
+  test('envia autonomia, escopo e modos no FormData', async () => {
+    const acao = vi.mocked(configurarIdeiaAction)
+    acao.mockClear()
+    render(<ComoTrabalhar {...PROPS} />)
+    await userEvent.click(screen.getByText('Claude Code · Sonnet'))
+    await userEvent.click(screen.getByText('Autônomo'))
+    await userEvent.click(screen.getByText('Aprovo o conjunto'))
+    await userEvent.click(screen.getByText('Vai sozinho se o risco for baixo'))
+    await userEvent.click(screen.getByText('Projeto: Portal Exemplo'))
+    await userEvent.click(screen.getByText('Padrões da KusterTech'))
+    await userEvent.click(
+      within(screen.getByRole('radiogroup', { name: 'Demandas parecidas' })).getByRole('radio', {
+        name: 'Manual',
+      }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
+
+    expect(acao).toHaveBeenCalledTimes(1)
+    const form = acao.mock.calls[0]![1]
+    expect(form.get('ideiaId')).toBe('i-1')
+    expect(form.get('parceiro')).toBe('claude:sonnet')
+    expect(form.get('autonomiaDoPlanejamento')).toBe('autonomo')
+    expect(form.get('aprovacaoVisual')).toBe('conjunto')
+    expect(form.get('nivelDeExecucao')).toBe('vai_sozinho')
+    expect(form.getAll('clientes')).toEqual(['c-1'])
+    expect(form.getAll('projetos')).toEqual(['p-1'])
+    expect(form.get('padroes')).toBe('sim')
+    expect(form.get('ferramenta.conhecimento')).toBe('auto')
+    expect(form.get('ferramenta.demandas_parecidas')).toBe('manual')
+  })
+})
