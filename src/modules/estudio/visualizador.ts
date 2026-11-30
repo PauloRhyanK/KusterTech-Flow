@@ -5,8 +5,11 @@
  * script do Flow, com o nonce da resposta (o `<script>` e o `onclick` do desenho continuam bloqueados).
  *
  * Sem `frame-ancestors 'self'`: num documento com CSP `sandbox` a origem é opaca e o `'self'` nunca casa com a
- * página do Flow (o navegador bloqueia o quadro em silêncio). Embutir de outro site não traz nada: o cookie da
- * sessão é `SameSite=Lax` e não vai num iframe de outro site.
+ * página do Flow (o navegador bloqueia o quadro em silêncio). Sem ele, outra origem do mesmo site (outra porta
+ * ou subdomínio do host da tailnet, onde o cookie `SameSite=Lax` da sessão vai) pode embutir esta rota e mostrar
+ * uma tela a quem tem sessão; de outro site o cookie não vai. O impacto é baixo: a rota só exibe (GET, sem efeito,
+ * sem dado além do próprio desenho), o quadro é sandbox sem `allow-same-origin` e o que ele posta só vale para a
+ * página-mãe que tem o token do quadro.
  *
  * Toda `<meta http-equiv>` sai do HTML antes de servir (em qualquer modo): um `refresh` levaria o quadro para fora
  * do Flow, e o site de lá poderia postar mensagens com o mesmo `source`. Além disso, cada quadro tem um token
