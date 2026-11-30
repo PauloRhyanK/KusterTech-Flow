@@ -11,6 +11,7 @@ import { moduloAtivo } from '@/lib/modulos'
 import { AcrescentarOuMudar } from '@/app/(app)/fabrica/_componentes/acrescentar-ou-mudar'
 import { OndeEntraAMudanca } from '@/app/(app)/fabrica/_componentes/onde-entra-a-mudanca'
 import { CanvasDoDesenho } from '../_componentes/canvas-do-desenho'
+import { DesfazerConferencia } from '../_componentes/desfazer-conferencia'
 import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
 import { FaixaDaEspera } from '../_componentes/faixa-da-espera'
@@ -97,6 +98,8 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       {p.ressalva && (
         <FaixaDaRessalva demandaId={p.id} ressalva={p.ressalva} podeAgir={p.podeAgir} />
       )}
+
+      <DesfazerConferencia demandaId={p.id} desfazer={p.desfazer} />
 
       {p.descartada && (
         <p

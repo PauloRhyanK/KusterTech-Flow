@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { EVENTO_RESSALVA_CONFERIDA } from './ressalva'
+import { EVENTOS_SO_DO_FLOW } from './ressalva'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { ARMAZENAMENTO_NAO_CONFIGURADO, ArmazenamentoNaoConfigurado } from './arquivos'
@@ -90,10 +90,10 @@ export async function buscarDemandasParaAFabrica(
       return tx.eventoDaDemanda.groupBy({
         by: ['demandaId'],
         // demandas do motor novo (Fábrica 2.0) nunca vão ao kit legado
-        // A conferência da ressalva é só do Flow: não reabre a demanda no kit.
+        // Conferir e desfazer são só do Flow: não reabrem a demanda no kit.
         where: {
           seq: { gt: inicio },
-          tipo: { not: EVENTO_RESSALVA_CONFERIDA },
+          tipo: { notIn: EVENTOS_SO_DO_FLOW },
           demanda: { motor: 'legado' },
         },
         _min: { seq: true },
@@ -141,7 +141,7 @@ export async function buscarDemandasParaAFabrica(
               {
                 seq: { gt: inicio, lte: cursor },
                 origem: { in: ORIGENS_PARA_A_FABRICA },
-                tipo: { not: EVENTO_RESSALVA_CONFERIDA },
+                tipo: { notIn: EVENTOS_SO_DO_FLOW },
               },
               { tipo: 'ajuste_pedido' },
             ],

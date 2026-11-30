@@ -39,6 +39,8 @@ describe('FaixaDoQueFalta', () => {
     )
     expect(screen.getAllByRole('button')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Conferi no ar' }))
+    expect(conferirNoArAction).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, testei e funciona' }))
     await waitFor(() => expect(conferirNoArAction).toHaveBeenCalledWith(ID, 'alfa'))
     expect(await screen.findByText('Parte no ar.')).toBeInTheDocument()
   })

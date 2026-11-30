@@ -1,11 +1,14 @@
 'use client'
 
+import Link from 'next/link'
 import { useId, useState, useTransition } from 'react'
 import { MensagensDeEstado } from '@/app/(app)/projetos/_componentes/mensagens-de-estado'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { diaEMes, type PaginaDaDemanda } from '@/modules/demandas/apresentacao'
 import { cn } from '@/lib/utils'
+import { recomendacao } from '@/modules/demandas/ressalva'
 import { conferirRessalvaAction, type EstadoDaDecisao } from '../[id]/actions'
+import { ConfirmarTeste } from './confirmar-teste'
 
 type RessalvaNaPagina = NonNullable<PaginaDaDemanda['ressalva']>
 
@@ -31,6 +34,7 @@ export function FaixaDaRessalva({
   const id = useId()
   const [estado, setEstado] = useState<EstadoDaDecisao>({})
   const [enviando, iniciar] = useTransition()
+  const [confirmando, setConfirmando] = useState(false)
 
   if (ressalva.conferidaEm) {
     return (
@@ -60,21 +64,40 @@ export function FaixaDaRessalva({
           </h2>
           <p className="break-words text-[13px] text-text-secondary">{ressalva.motivo}</p>
         </div>
-        {podeAgir && (
-          <Button
-            type="button"
-            size="lg"
-            disabled={enviando}
-            onClick={() =>
+        <p className="basis-full rounded-compacto bg-surface px-3 py-2.5 text-[13px] text-text-primary">
+          <span className="block text-[11px] font-[700] uppercase tracking-[0.06em] text-atencao">
+            Recomendação
+          </span>
+          {recomendacao(ressalva.motivo)}
+        </p>
+        {podeAgir && !confirmando && (
+          <div className="flex basis-full flex-wrap gap-2.5">
+            <Link
+              href={`/demandas/nova?resolver=${demandaId}`}
+              className={buttonVariants({ size: 'lg' })}
+            >
+              Resolver
+            </Link>
+            <Button type="button" size="lg" variant="outline" onClick={() => setConfirmando(true)}>
+              Já testei, funciona
+            </Button>
+          </div>
+        )}
+        {podeAgir && confirmando && (
+          <ConfirmarTeste
+            enviando={enviando}
+            aoDesistir={() => setConfirmando(false)}
+            aoConfirmar={() =>
               iniciar(async () => {
-                setEstado(await conferirRessalvaAction(demandaId))
+                // Só o erro fica: um sucesso guardado reapareceria depois de desfazer.
+                const { erro } = await conferirRessalvaAction(demandaId)
+                setEstado({ erro })
+                setConfirmando(false)
               })
             }
-          >
-            Conferi, funciona
-          </Button>
+          />
         )}
-        <div className={estado.erro || estado.sucesso ? 'basis-full' : 'sr-only'}>
+        <div className={estado.erro ? 'basis-full' : 'sr-only'}>
           <MensagensDeEstado estado={estado} />
         </div>
       </section>

@@ -1009,6 +1009,8 @@ export function chipDoPr(prs: readonly string[]): string | null {
 const TEXTO_DO_EVENTO: Record<string, string> = {
   criada: 'Demanda aberta',
   ressalva_conferida: 'Conferida por você: funciona',
+  ressalva_reaberta: 'Conferência desfeita por você',
+  conferencia_desfeita: 'Conferência no ar desfeita por você',
   anexo: 'Anexo recebido',
   triagem: 'Triagem feita',
   triagem_falhou: 'A triagem falhou',
@@ -1121,6 +1123,8 @@ export interface PaginaDaDemanda {
   entrega: string | null
   /** Só na fechada no ar que foi publicada com aviso da Fábrica. */
   ressalva: (Ressalva & { feitaEm: Date | null; noArEm: Date | null }) | null
+  /** As conferências do Paulo que ainda dá para desfazer. */
+  desfazer: { ressalva: boolean; partes: string[] }
   trilho: PontoAteOAr[]
   etapaAtual: string
   faixa: FaixaDaEspera | null

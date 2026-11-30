@@ -17,7 +17,11 @@ import {
   retomarDemanda,
 } from '@/modules/demandas/service'
 import { conferirNoArPeloPaulo } from '@/modules/demandas/partes-service'
-import { conferirRessalvaPeloPaulo } from '@/modules/demandas/ressalva-service'
+import { desfazerConferenciaDaParte } from '@/modules/demandas/desfazer-service'
+import {
+  conferirRessalvaPeloPaulo,
+  reabrirRessalvaPeloPaulo,
+} from '@/modules/demandas/ressalva-service'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDaDecisao {
@@ -182,5 +186,26 @@ export async function conferirRessalvaAction(demandaIdBruto: string): Promise<Es
     return { sucesso: 'Conferida.' }
   } catch (erro) {
     return traduzirErro(erro, 'conferir a ressalva')
+  }
+}
+
+/** "Desfazer conferência": de uma parte (`chave`) ou, sem chave, da ressalva. */
+export async function desfazerConferenciaAction(
+  demandaIdBruto: string,
+  chaveBruta: string | null,
+): Promise<EstadoDaDecisao> {
+  const sessao = await exigirSessao()
+  const parse = z
+    .object({ demandaId, chave: chaveDaParte.nullable() })
+    .safeParse({ demandaId: demandaIdBruto, chave: chaveBruta })
+  if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
+  const { demandaId: id, chave } = parse.data
+  try {
+    if (chave === null) await reabrirRessalvaPeloPaulo(sessao.sujeito, id)
+    else await desfazerConferenciaDaParte(sessao.sujeito, id, chave)
+    revalidar(id)
+    return { sucesso: 'Conferência desfeita.' }
+  } catch (erro) {
+    return traduzirErro(erro, 'desfazer a conferência')
   }
 }

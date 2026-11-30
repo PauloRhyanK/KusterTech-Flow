@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
+import { conferirRessalvaAction } from '../[id]/actions'
 import { FaixaDaRessalva } from './faixa-da-ressalva'
 
 vi.mock('../[id]/actions', () => ({ conferirRessalvaAction: vi.fn(async () => ({})) }))
@@ -14,12 +15,17 @@ const ressalva = {
 }
 
 describe('FaixaDaRessalva', () => {
-  test('aberta: motivo, passos e "Conferi, funciona"', () => {
+  test('aberta: motivo, passos, recomendação e os dois caminhos', () => {
     render(<FaixaDaRessalva demandaId="d1" ressalva={ressalva} podeAgir />)
     expect(screen.getByRole('heading', { name: 'No ar com ressalva' })).toBeInTheDocument()
     expect(screen.getByText('O servidor não tem as rotas.')).toBeInTheDocument()
     expect(screen.getByText('Você publicou mesmo assim')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Conferi, funciona' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: 'Resolver' })).toHaveAttribute(
+      'href',
+      '/demandas/nova?resolver=d1',
+    )
+    expect(screen.getByText(/Falta construir o que o aviso cita/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Já testei, funciona' })).toBeEnabled()
   })
 
   test('sem permissão não oferece conferir', () => {
@@ -45,5 +51,31 @@ describe('passos sem data', () => {
     render(<FaixaDaRessalva demandaId="d1" ressalva={{ ...ressalva, feitaEm: null }} podeAgir />)
     expect(screen.queryByText('Feita')).toBeNull()
     expect(screen.getByText('Código no ar')).toBeInTheDocument()
+  })
+})
+
+describe('confirmação antes de marcar', () => {
+  test('pergunta se testou; só o "sim" registra', async () => {
+    render(<FaixaDaRessalva demandaId="d1" ressalva={ressalva} podeAgir />)
+    fireEvent.click(screen.getByRole('button', { name: 'Já testei, funciona' }))
+    expect(screen.getByText('Você abriu o sistema e usou a função?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ainda não testei' }))
+    expect(conferirRessalvaAction).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Já testei, funciona' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, testei e funciona' }))
+    await waitFor(() => expect(conferirRessalvaAction).toHaveBeenCalledWith('d1'))
+  })
+})
+
+describe('mensagem depois de conferir', () => {
+  test('não guarda o "Conferida." que ficaria na tela depois de desfazer', async () => {
+    vi.mocked(conferirRessalvaAction).mockResolvedValueOnce({ sucesso: 'Conferida.' })
+    render(<FaixaDaRessalva demandaId="d1" ressalva={ressalva} podeAgir />)
+    fireEvent.click(screen.getByRole('button', { name: 'Já testei, funciona' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, testei e funciona' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Já testei, funciona' })).toBeInTheDocument(),
+    )
+    expect(screen.queryByText('Conferida.')).toBeNull()
   })
 })

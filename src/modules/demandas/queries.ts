@@ -608,6 +608,13 @@ export async function obterPaginaDaDemanda(
         ? `✓ ${partes.length > 0 ? fraseDaDemanda(partes).texto : 'No ar'}`
         : null,
     ressalva: ressalva && { ...ressalva, feitaEm: feitaEm ?? null, noArEm: d.noArEm },
+    desfazer: {
+      ressalva: podeAgir && Boolean(ressalva?.conferidaEm),
+      partes:
+        podeAgir && (d.encerrada === null || d.encerrada === 'no_ar')
+          ? d.partes.filter((p) => p.conferidaPorId && p.estado === 'NO_AR').map((p) => p.chave)
+          : [],
+    },
     trilho: trilhoDaDemanda(naLista),
     etapaAtual: d.etapaAtual,
     faixa,
@@ -676,6 +683,33 @@ export interface FormularioDeDemanda {
     nivelPadrao: Nivel
     repositorios: { id: string; nomeCompleto: string }[]
   }[]
+}
+
+/** O título e a descrição da demanda que resolve uma ressalva; null sem ressalva aberta. */
+export async function obterResolucao(
+  sujeito: Sujeito,
+  demandaId: string,
+): Promise<{ titulo: string; descricao: string } | null> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  if (!UUID.test(demandaId)) return null
+  const d = await db.demanda.findUnique({
+    where: { id: demandaId },
+    select: {
+      titulo: true,
+      encerrada: true,
+      eventos: {
+        where: { tipo: { in: EVENTOS_DA_RESSALVA } },
+        orderBy: { seq: 'asc' },
+        select: { tipo: true, dados: true, em: true },
+      },
+    },
+  })
+  const ressalva = d?.encerrada === 'no_ar' ? ressalvaDaDemanda(d.eventos) : null
+  if (!d || !ressalva || ressalva.conferidaEm) return null
+  return {
+    titulo: `Resolver: ${d.titulo}`.slice(0, 120),
+    descricao: `A demanda “${d.titulo}” foi publicada com aviso: ${ressalva.motivo} Entregar o que falta para ela funcionar.`,
+  }
 }
 
 /** O que o formulário "Nova demanda" oferece: projetos ativos com repositório, e o nível padrão de cada um. */

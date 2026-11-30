@@ -1,0 +1,55 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KusterTech Flow — Resolver e desfazer (desenho 29/11)</title><style>
+  :root{--bg:#f5f7fa;--s:#fff;--t:#172033;--t2:#607083;--b:#dce4ea;--b2:#c6d2dc;--azul:#2d6be4;--ok:#287a50;--at:#a96011}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,sans-serif;background:#dfe5ec;color:var(--t);font-size:14px;line-height:1.4;padding:16px}
+  .tela{max-width:760px;margin:0 auto 18px;background:var(--bg);border-radius:14px;padding:18px 16px;box-shadow:0 6px 24px rgba(11,17,32,.14)}
+  .num{font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--t2);margin-bottom:10px}
+  .caixa{background:#fbf5ee;border:1px solid #ecd6bc;border-left:6px solid var(--at);border-radius:12px;padding:16px}
+  .branca{background:var(--s);border:1px solid var(--b);border-radius:12px;padding:16px}
+  h2{margin:0 0 4px;font-size:18px}
+  p{margin:0;color:var(--t2)}
+  .rec{background:#fff;border-radius:8px;padding:10px 12px;margin-top:12px;color:var(--t)}
+  .rec small{display:block;font-weight:700;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--at)}
+  .acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  button{font:inherit;font-weight:600;border:1px solid var(--b2);background:#fff;border-radius:8px;padding:9px 16px}
+  button.p{background:var(--azul);border-color:var(--azul);color:#fff}
+  label{display:block;font-size:12.5px;font-weight:600;color:var(--t2);margin:10px 0 4px}
+  .campo{border:1px solid var(--b2);border-radius:8px;padding:9px 11px;background:#fff}
+  .selo{display:inline-block;border-radius:999px;padding:3px 12px;font-size:12.5px;font-weight:600;color:var(--ok);background:#eef7f1;border:1px solid #c5e3d1}
+</style></head><body>
+
+<div class="tela"><div class="num">1 · A demanda com ressalva</div>
+  <div class="caixa">
+    <h2>No ar com ressalva</h2>
+    <p>O servidor ainda não publicou as rotas. A aba não aparece.</p>
+    <div class="rec"><small>Recomendação</small>Falta construir o que o aviso cita. Peça à Fábrica antes de testar.</div>
+    <div class="acoes"><button class="p">Resolver</button><button>Já testei, funciona</button></div>
+  </div>
+</div>
+
+<div class="tela"><div class="num">2 · Ao clicar em Resolver: demanda nova já preenchida</div>
+  <div class="branca">
+    <h2>Nova demanda</h2>
+    <label>Onde está o que falta?</label><div class="campo">Escolha o repositório ▾</div>
+    <label>Título</label><div class="campo">Resolver: Editor de telas conectado</div>
+    <label>Descrição</label><div class="campo">A demanda “Editor de telas conectado” foi publicada com aviso: o servidor ainda não publicou as rotas. A aba não aparece. Entregar o que falta para ela funcionar.</div>
+    <div class="acoes"><button class="p">Criar demanda</button><button>Cancelar</button></div>
+  </div>
+</div>
+
+<div class="tela"><div class="num">3 · Antes de marcar como funcionando</div>
+  <div class="caixa">
+    <h2>Você abriu o sistema e usou a função?</h2>
+    <p>Marque só se viu funcionando. Publicar o código não é o mesmo que funcionar.</p>
+    <div class="acoes"><button class="p">Ainda não testei</button><button>Sim, testei e funciona</button></div>
+  </div>
+</div>
+
+<div class="tela"><div class="num">4 · Marcou sem querer: desfazer</div>
+  <div class="branca">
+    <span class="selo">✓ No ar · conferida por você em 29/11</span>
+    <div class="acoes"><button>Desfazer conferência</button></div>
+    <p style="margin-top:8px">Volta ao estado de antes. Nada é publicado nem retirado do ar.</p>
+  </div>
+</div>
+</body></html>
