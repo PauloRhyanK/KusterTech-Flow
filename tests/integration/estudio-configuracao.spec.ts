@@ -147,6 +147,33 @@ describe('configurarIdeia', () => {
     expect((erro as Error).message).not.toContain('proj-sumido')
   })
 
+  test('cliente ou projeto arquivado é recusado como não encontrado', async () => {
+    const id = await nova()
+    await db.cliente.update({ where: { id: loja }, data: { arquivadoEm: AGORA } })
+    await db.projeto.update({ where: { id: agenda }, data: { arquivadoEm: AGORA } })
+    await expect(
+      configurarIdeia(
+        admin,
+        id,
+        configuracao({ escopo: { clientes: [loja], projetos: [], padroes: false } }),
+      ),
+    ).rejects.toThrow(new ErroDeDominio('Cliente não encontrado.'))
+    await expect(
+      configurarIdeia(
+        admin,
+        id,
+        configuracao({ escopo: { clientes: [], projetos: [agenda], padroes: false } }),
+      ),
+    ).rejects.toThrow(new ErroDeDominio('Projeto não encontrado.'))
+    const evolucao = await nova({ origem: 'evolucao' })
+    await expect(
+      configurarIdeia(admin, evolucao, configuracao({ projetoId: agenda })),
+    ).rejects.toThrow(new ErroDeDominio('Projeto não encontrado.'))
+    await expect(nova({ clienteId: loja })).rejects.toThrow(
+      new ErroDeDominio('Cliente não encontrado.'),
+    )
+  })
+
   test('escopo.conversa é sempre true', async () => {
     const id = await nova()
     await configurarIdeia(admin, id, {

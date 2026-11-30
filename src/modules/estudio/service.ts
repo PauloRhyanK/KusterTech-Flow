@@ -51,17 +51,21 @@ export function tituloDaIdeia(texto: string, agora: Date): string {
   return primeira.length > MAX_TITULO ? `${primeira.slice(0, MAX_TITULO - 1)}…` : primeira
 }
 
+/** Cliente e projeto ativos (arquivado conta como não encontrado). */
 async function conferirEscopo(e: {
   clienteId: string | null
   projetoId: string | null
 }): Promise<void> {
   if (e.clienteId !== null) {
-    const c = await db.cliente.findUnique({ where: { id: e.clienteId }, select: { id: true } })
+    const c = await db.cliente.findFirst({
+      where: { id: e.clienteId, arquivadoEm: null },
+      select: { id: true },
+    })
     if (!c) throw new ErroDeDominio('Cliente não encontrado.')
   }
   if (e.projetoId !== null) {
-    const p = await db.projeto.findUnique({
-      where: { id: e.projetoId },
+    const p = await db.projeto.findFirst({
+      where: { id: e.projetoId, arquivadoEm: null },
       select: { clientes: { select: { clienteId: true } } },
     })
     if (!p) throw new ErroDeDominio('Projeto não encontrado.')
@@ -146,12 +150,12 @@ const umDe = <T extends string>(lista: readonly T[], v: string): v is T =>
  */
 async function conferirEscopoDaIdeia(s: Sujeito, e: EscopoDaIdeia): Promise<void> {
   const clientes = await db.cliente.findMany({
-    where: { id: { in: e.clientes } },
+    where: { id: { in: e.clientes }, arquivadoEm: null },
     select: { id: true },
   })
   if (clientes.length !== e.clientes.length) throw new ErroDeDominio('Cliente não encontrado.')
   const projetos = await db.projeto.findMany({
-    where: { id: { in: e.projetos } },
+    where: { id: { in: e.projetos }, arquivadoEm: null },
     select: { clientes: { select: { clienteId: true } } },
   })
   if (projetos.length !== e.projetos.length) throw new ErroDeDominio('Projeto não encontrado.')
