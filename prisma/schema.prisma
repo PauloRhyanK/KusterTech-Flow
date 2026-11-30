@@ -52,6 +52,7 @@ model Usuario {
   buscasDeDemandas          BuscaDeDemandas[]
   revisoesAprovadas         RevisaoDoPlano[]        @relation("RevisaoAprovadaPor")
   workersCriados            WorkerDaFabrica[]       @relation("WorkerCriadoPor")
+  ideiasCriadas             Ideia[]
 }
 
 // Atenção: no Postgres NULLs são distintos no UNIQUE, então dois (usuario, ADMIN, NULL) passariam no banco.
@@ -101,6 +102,7 @@ model Cliente {
   projetos             ProjetoCliente[]
   conhecimento         ItemDeConhecimento[]
   fontesDeConhecimento FonteDeConhecimento[]
+  ideias               Ideia[]
   papeis               UsuarioPapel[]
   milestones           MilestoneCliente[]
   homologacoes         Homologacao[]
@@ -132,6 +134,7 @@ model Projeto {
   modeloDeEtapas          ModeloDeEtapas?          @relation(fields: [modeloDeEtapasId], references: [id], onDelete: SetNull)
   demandas                Demanda[]
   sistemasConectados      SistemaConectado[]
+  ideias                  Ideia[]
 }
 
 model ProjetoCliente {
@@ -1137,6 +1140,8 @@ model Demanda {
   chaveDaFonte            String?
   criadaPorId             String?
   modeloId                String?
+  /// Ideia do Estúdio que virou esta demanda.
+  ideiaId                 String?
   etapas                  Json
   etapaAtual              String
   concluidas              String[]
@@ -1174,10 +1179,12 @@ model Demanda {
   planoOperacional        PlanoOperacional?
   mensagensDoPlanejamento MensagemDoPlanejamento[]
   turnosDePlanejamento    TurnoDePlanejamento[]
+  ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: SetNull)
 
   @@unique([fonteId, chaveDaFonte])
   @@index([encerrada, espera])
   @@index([projetoId, criadaEm])
+  @@index([ideiaId])
 }
 
 model EventoDaDemanda {
@@ -1719,6 +1726,9 @@ model FonteDeConhecimento {
   clienteId       String?
   projetoId       String?
   demandaId       String?
+  /// Áudio ou documento anexado a uma ideia do Estúdio.
+  ideiaId         String?
+  duracaoSeg      Int?
   dataDoDocumento DateTime?
   /// interna, confidencial, restrita.
   classificacao   String                  @default("interna")
@@ -1734,10 +1744,12 @@ model FonteDeConhecimento {
   motivoRemocao   String?
   cliente         Cliente?                @relation(fields: [clienteId], references: [id], onDelete: Cascade)
   projeto         Projeto?                @relation(fields: [projetoId], references: [id], onDelete: Cascade)
+  ideia           Ideia?                  @relation(fields: [ideiaId], references: [id], onDelete: SetNull)
   revisoes        RevisaoDaFonte[]
   relacoes        RelacaoDeConhecimento[]
 
   @@index([projetoId, estado])
+  @@index([ideiaId])
 }
 
 model RevisaoDaFonte {
@@ -1853,7 +1865,12 @@ model MensagemDoPlanejamento {
 /// Uma vez do planejador ou do crítico, rodada pelo worker da oficina com reserva (como as execuções).
 model TurnoDePlanejamento {
   id              String           @id @default(uuid())
-  demandaId       String
+  /// Nulo quando o turno é de uma ideia do Estúdio (`ideiaId`).
+  demandaId       String?
+  /// Ideia do Estúdio (turno `conversar`).
+  ideiaId         String?
+  /// Ferramentas que o Flow executou para o parceiro neste turno (Estúdio).
+  ferramentas     Json?
   /// `planejar` ou `criticar`.
   finalidade      String
   revisaoId       String?
@@ -1874,11 +1891,13 @@ model TurnoDePlanejamento {
   tentarDepoisDe  DateTime?
   iniciadoEm      DateTime         @default(now())
   encerradoEm     DateTime?
-  demanda         Demanda          @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+  demanda         Demanda?         @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+  ideia           Ideia?           @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
   worker          WorkerDaFabrica? @relation(fields: [workerId], references: [id], onDelete: SetNull)
 
   @@index([encerradoEm, reservaExpiraEm])
   @@index([demandaId, iniciadoEm])
+  @@index([ideiaId, iniciadoEm])
 }
 
 /// Trilha idempotente da operação: o mesmo `idExterno` com o mesmo conteúdo é `repetido`.
@@ -1930,4 +1949,105 @@ model TarefaDeConhecimento {
 
   @@unique([revisaoId, tipo])
   @@index([estado, tipo, criadaEm])
+}
+
+// Estúdio de Planejamento (P0): ideia, conversa com o parceiro e painel.
+
+model Ideia {
+  id                      String                @id @default(uuid())
+  titulo                  String
+  /// ideia, projeto_novo, evolucao, reuniao, documento.
+  origem                  String
+  clienteId               String?
+  projetoId               String?
+  /// rascunho, explorando, consolidada, arquivada.
+  estado                  String                @default("rascunho")
+  parceiro                String                @default("claude:opus")
+  /// colaborativo, assistido, autonomo.
+  autonomiaDoPlanejamento String                @default("assistido")
+  /// cada_tela, conjunto.
+  aprovacaoVisual         String                @default("cada_tela")
+  nivelDeExecucao         NivelDeAcompanhamento @default(APROVAR_DESENHO)
+  /// EscopoDaIdeia: { conversa, clientes[], projetos[], padroes }.
+  escopo                  Json
+  /// Modo de cada ferramenta do parceiro: auto, manual ou nao.
+  ferramentas             Json
+  webLiberadaEm           DateTime?
+  criadaPorId             String?
+  criadaEm                DateTime              @default(now())
+  atualizadaEm            DateTime              @updatedAt
+  cliente                 Cliente?              @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  projeto                 Projeto?              @relation(fields: [projetoId], references: [id], onDelete: SetNull)
+  criadaPor               Usuario?              @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
+  mensagens               MensagemDaIdeia[]
+  registros               RegistroDaIdeia[]
+  materiais               MaterialDaIdeia[]
+  turnos                  TurnoDePlanejamento[]
+  demandas                Demanda[]
+  fontes                  FonteDeConhecimento[]
+
+  @@index([estado, atualizadaEm])
+}
+
+model MensagemDaIdeia {
+  seq                BigInt   @id @default(autoincrement())
+  id                 String   @unique @default(uuid())
+  ideiaId            String
+  /// dono, parceiro, sistema.
+  autor              String
+  /// Vazio enquanto o áudio não foi transcrito.
+  texto              String
+  /// FerramentaNaMensagem[].
+  ferramentas        Json?
+  /// { texto, opcoes: string[], bloqueia: boolean }.
+  pergunta           Json?
+  opcao              String?
+  /// Ferramentas que o dono pediu por chip (modo manual).
+  ferramentasPedidas String[] @default([])
+  /// Áudio do dono (FonteDeConhecimento).
+  fonteId            String?
+  turnoId            String?  @unique
+  usuarioId          String?
+  criadaEm           DateTime @default(now())
+  ideia              Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+
+  @@index([ideiaId, seq])
+}
+
+model RegistroDaIdeia {
+  id            String    @id @default(uuid())
+  ideiaId       String
+  /// decisao, pendencia.
+  tipo          String
+  texto         String
+  /// decisao: proposta, aprovada, recusada, substituida; pendencia: aberta, resolvida.
+  estado        String
+  bloqueia      Boolean   @default(false)
+  /// { mensagemId } | { ref } | { pergunta: mensagemId }.
+  origem        Json
+  substituiId   String?
+  /// Pendência resolvida: o que o dono respondeu.
+  resposta      String?
+  decididoPorId String?
+  decididoEm    DateTime?
+  criadoEm      DateTime  @default(now())
+  ideia         Ideia     @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+
+  @@index([ideiaId, tipo, estado])
+}
+
+model MaterialDaIdeia {
+  id       String   @id @default(uuid())
+  ideiaId  String
+  /// audio, documento, referencia, pesquisa.
+  tipo     String
+  titulo   String
+  /// FonteDeConhecimento (áudio, documento).
+  fonteId  String?
+  /// { ref, resumo } para referência e pesquisa.
+  origem   Json?
+  criadoEm DateTime @default(now())
+  ideia    Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+
+  @@index([ideiaId])
 }
