@@ -20,6 +20,7 @@ import {
   LIMITE_DO_DESENHO,
   ehExecucaoDeDesenho,
   guardarDesenhoDaExecucao,
+  registrarContas,
   registrarToolkit,
   autenticarWorker,
   pegarTarefa,
@@ -49,6 +50,14 @@ const INVALIDO = { status: 422, corpo: { erro: 'Corpo inválido.' } } as const
 const texto = (max: number) => z.string().min(1).max(max)
 const geracao = z.number().int().min(1)
 const SHA = z.string().regex(/^[0-9a-f]{40}$/)
+/** O fim da saída de uma verificação vermelha; o worker já cortou e tirou os caracteres de controle. */
+export const LIMITE_DA_SAIDA_DA_VERIFICACAO = 4000
+const semControle = (t: string) =>
+  [...t].every((c) => {
+    const n = c.charCodeAt(0)
+    return c === '\n' || c === '\t' || (n >= 0x20 && n !== 0x7f)
+  })
+const saidaDaVerificacao = texto(LIMITE_DA_SAIDA_DA_VERIFICACAO).refine(semControle)
 
 export const resultadoSchema = z.discriminatedUnion('tipo', [
   z.strictObject({
@@ -68,7 +77,12 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
   z.strictObject({ tipo: z.literal('saida_invalida'), motivo: texto(500) }),
   z.strictObject({ tipo: z.literal('cancelada') }),
   z.strictObject({ tipo: z.literal('incerto') }),
-  z.strictObject({ tipo: z.literal('verificacao'), sha: SHA, codigo: z.number().int() }),
+  z.strictObject({
+    tipo: z.literal('verificacao'),
+    sha: SHA,
+    codigo: z.number().int(),
+    saida: saidaDaVerificacao.optional(),
+  }),
   // etapa de desenho: o HTML vem no envio e vira arquivo da demanda antes de virar resultado
   z.strictObject({ tipo: z.literal('desenho'), html: z.string().min(1).max(LIMITE_DO_DESENHO) }),
   z.strictObject({
@@ -158,6 +172,8 @@ export async function pedirTarefa(
   agora: Date,
   capacidades: string | null = null,
   toolkit: string | null = null,
+  /** `X-Fabrica-Contas` (P3): contas com login conferido neste worker; sem ele, só a principal. */
+  contas: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
@@ -172,6 +188,7 @@ export async function pedirTarefa(
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
+    await registrarContas(worker.id, contas, agora)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     const tarefa: TarefaParaWorker | null =
       (planeja || testa || capacidadeDoTeste.temporario

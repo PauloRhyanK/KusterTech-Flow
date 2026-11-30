@@ -40,7 +40,17 @@ import {
 import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
-import { disponivel, escolher, lerRisco, type Escolha, type TipoDeTarefa } from './roteamento'
+import { lerContasDeclaradas } from './contas'
+import {
+  decidir,
+  lerRisco,
+  paraOWorker,
+  type ContaLigada,
+  type Rotada,
+  type Escolha,
+  type Executor,
+  type TipoDeTarefa,
+} from './roteamento'
 import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
@@ -70,6 +80,9 @@ export interface TarefaParaWorker {
   planejamento?: PacoteDoTurno
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
   modelo?: string | null
+  /** Conta e executor da execução (P3): o worker roda o agente dessa conta e recusa conta que não tem. */
+  conta?: string | null
+  executor?: Executor | null
   /** Só no teste no navegador (M5b): as telas que o worker abre. */
   /** `ambiente`: o worker sobe o commit num ambiente temporário (o projeto tem `qa` na config). */
   qa?: { rotas: { rota: string; conferir: string }[]; ambiente?: true }
@@ -108,11 +121,115 @@ export async function semCotaAte(tx: Tx | typeof db, agora: Date): Promise<Map<s
   return mapa
 }
 
-/** A escolha da regra para a tarefa, se a conta dela tem cota agora (senão a tarefa espera). */
-type Rota = (tarefa: TipoDeTarefa, triagem: unknown) => Escolha | null
+/** Por quanto tempo as contas que um worker declarou valem para os outros (uma execução dura até 1 h). */
+const VALIDADE_DAS_CONTAS_MS = 2 * 60 * 60_000
+const EXECUTORES_DE_CONTA = new Set(['claude', 'codex', 'agy'])
 
-function rotaCom(semCota: ReadonlyMap<string, Date>, agora: Date): Rota {
-  return (tarefa, triagem) => disponivel(escolher(tarefa, lerRisco(triagem)), semCota, agora)
+/** O que o worker declarou em `X-Fabrica-Contas`; sem cabeçalho (worker antigo), só a principal. */
+function contasDoRegistro(registro: unknown): string[] {
+  const contas = (registro as { contas?: unknown } | null)?.contas
+  return Array.isArray(contas)
+    ? contas.filter((c): c is string => typeof c === 'string')
+    : ['fabrica']
+}
+
+/** Guarda as contas com login conferido que o worker declarou neste pedido (P3). */
+export async function registrarContas(
+  workerId: string,
+  cabecalho: string | null,
+  agora: Date,
+): Promise<void> {
+  const contas = cabecalho === null ? null : [...lerContasDeclaradas(cabecalho)]
+  await db.workerDaFabrica.update({
+    where: { id: workerId },
+    data: { contas: { contas, em: agora.toISOString() } },
+  })
+}
+
+export interface ContextoDeContas {
+  /** Ligadas no Flow e declaradas por algum worker ativo: é com elas que a regra decide. */
+  todas: ContaLigada[]
+  /** As deste worker: ele só recebe tarefa de conta que tem. */
+  doWorker: ReadonlySet<string>
+  /** Todas as ligadas no Flow, declaradas ou não. */
+  ligadas: ReadonlySet<string>
+}
+
+export async function contextoDeContas(
+  tx: Tx | typeof db,
+  workerId: string,
+  agora: Date,
+): Promise<ContextoDeContas> {
+  const [linhas, workers] = await Promise.all([
+    tx.contaDeExecucao.findMany({ where: { ligada: true } }),
+    tx.workerDaFabrica.findMany({
+      where: { revogadoEm: null, pausado: false },
+      select: { id: true, contas: true, ultimoSinalEm: true },
+      orderBy: { criadoEm: 'asc' },
+    }),
+  ])
+  const desde = agora.getTime() - VALIDADE_DAS_CONTAS_MS
+  const declaradas = new Set<string>()
+  // cada conta é de um worker só (o auxiliar mata os processos do usuário do agente): numa declaração
+  // repetida, fica com o worker mais antigo; o worker antigo sem cabeçalho não disputa (vale `fabrica`)
+  const dona = new Map<string, string>()
+  let doWorker: string[] = []
+  for (const w of workers) {
+    const lista = contasDoRegistro(w.contas)
+    const explicita = Array.isArray((w.contas as { contas?: unknown } | null)?.contas)
+    const emTexto = (w.contas as { em?: unknown } | null)?.em
+    const em = typeof emTexto === 'string' ? new Date(emTexto) : w.ultimoSinalEm
+    const viva = w.id === workerId || (em !== null && em.getTime() >= desde)
+    if (!viva) continue
+    if (explicita) for (const c of lista) if (!dona.has(c)) dona.set(c, w.id)
+    if (w.id === workerId) doWorker = lista
+    lista.forEach((c) => declaradas.add(c))
+  }
+  const minhas = new Set(doWorker.filter((c) => (dona.get(c) ?? workerId) === workerId))
+  const todas = linhas
+    .filter((l) => declaradas.has(l.chave) && EXECUTORES_DE_CONTA.has(l.executor))
+    .map((l) => ({
+      chave: l.chave,
+      executor: l.executor as ContaLigada['executor'],
+      ordem: l.ordem,
+      modeloPadrao: l.modeloPadrao,
+      modelos: Array.isArray(l.modelos)
+        ? l.modelos.filter((m): m is string => typeof m === 'string')
+        : [],
+    }))
+  return { todas, doWorker: minhas, ligadas: new Set(linhas.map((l) => l.chave)) }
+}
+
+/** Quem roda a tarefa neste worker agora; null: espera (sem cota, ou a conta é de outro worker). */
+export type Rota = (
+  tarefa: TipoDeTarefa,
+  triagem: unknown,
+  escolhaDoDono?: Escolha | null,
+) => Rotada | null
+
+export function rotaCom(
+  contas: ContextoDeContas,
+  semCota: ReadonlyMap<string, Date>,
+  agora: Date,
+): Rota {
+  return (tarefa, triagem, escolhaDoDono = null) =>
+    paraOWorker(
+      decidir(tarefa, lerRisco(triagem), contas.todas, semCota, agora, escolhaDoDono),
+      contas.todas,
+      contas.doWorker,
+      contas.ligadas,
+      semCota,
+      agora,
+    )
+}
+
+/** A rota deste worker agora, com a cota e as contas lidas do banco. */
+export async function rotaDoWorker(tx: Tx, workerId: string, agora: Date): Promise<Rota> {
+  const [contas, semCota] = await Promise.all([
+    contextoDeContas(tx, workerId, agora),
+    semCotaAte(tx, agora),
+  ])
+  return rotaCom(contas, semCota, agora)
 }
 
 const triagemDe = (conteudo: unknown) => (conteudo as { triagem?: unknown } | null)?.triagem
@@ -121,7 +238,7 @@ export type Finalidade = 'executar' | 'verificar' | 'revisar'
 
 /** Evidência de um gate no SHA exato. */
 export type ResultadoDeGate =
-  | { tipo: 'verificacao'; sha: string; codigo: number }
+  | { tipo: 'verificacao'; sha: string; codigo: number; saida?: string }
   | {
       tipo: 'revisao'
       sha: string
@@ -735,13 +852,12 @@ async function reatribuirVencida(
   workerId: string,
   agora: Date,
   bloqueado: (perfil: string) => boolean,
-  semCota: ReadonlyMap<string, Date>,
+  rota: Rota,
 ): Promise<TarefaParaWorker | null> {
-  const fabricaSemCota = (semCota.get('fabrica')?.getTime() ?? 0) > agora.getTime()
-  // perfil sem ferramenta, ou revisão com a conta sem cota: pula para a próxima vencida (verificar e
-  // reconciliar não usam cota)
+  // perfil sem ferramenta, ou revisão sem conta (cota, ou nenhuma deste worker): pula para a próxima
+  // vencida (verificar e reconciliar não usam cota)
   const semPerfil = (Object.keys(PERFIL_DO_GATE) as (keyof typeof PERFIL_DO_GATE)[]).filter(
-    (f) => bloqueado(PERFIL_DO_GATE[f]) || (f === 'revisar' && fabricaSemCota),
+    (f) => bloqueado(PERFIL_DO_GATE[f]) || (f === 'revisar' && rota('revisar', null) === null),
   )
   const vencida = await tx.execucaoOperacional.findFirst({
     where: {
@@ -750,7 +866,14 @@ async function reatribuirVencida(
       ...(semPerfil.length > 0 ? { finalidade: { notIn: semPerfil } } : {}),
     },
     orderBy: { reservaExpiraEm: 'asc' },
-    include: { etapa: { include: { repositorio: { select: { nomeCompleto: true } } } } },
+    include: {
+      etapa: {
+        include: {
+          repositorio: { select: { nomeCompleto: true } },
+          revisao: { select: { conteudo: true } },
+        },
+      },
+    },
   })
   if (!vencida) return null
   if (vencida.geracao >= MAX_GERACOES) {
@@ -772,11 +895,13 @@ async function reatribuirVencida(
     })
     return null
   }
-  // revisão repetida usa a mesma conta: sem cota, espera (reconciliar uma execução não roda o agente)
-  if (vencida.finalidade === 'revisar') {
-    const ate = semCota.get(vencida.conta ?? 'fabrica')
-    if (ate !== undefined && ate > agora) return null
-  }
+  // revisão repetida segue a regra da revisão de novo, não a conta da vez anterior (reconciliar uma
+  // execução não roda o agente; verificar roda no contêiner)
+  const deNovo =
+    vencida.finalidade === 'revisar'
+      ? rota('revisar', triagemDe(vencida.etapa.revisao.conteudo))
+      : null
+  if (vencida.finalidade === 'revisar' && deNovo === null) return null
   // condicional: um resultado gravado entre a leitura e aqui encerra a execução e ela não reabre
   const { count } = await tx.execucaoOperacional.updateMany({
     where: {
@@ -785,7 +910,19 @@ async function reatribuirVencida(
       geracao: vencida.geracao,
       reservaExpiraEm: { lte: agora },
     },
-    data: { geracao: vencida.geracao + 1, workerId, reservaExpiraEm: expiracao(agora) },
+    data: {
+      geracao: vencida.geracao + 1,
+      workerId,
+      reservaExpiraEm: expiracao(agora),
+      ...(deNovo
+        ? {
+            executor: deNovo.escolha.executor,
+            conta: deNovo.escolha.conta,
+            contaPrevista: deNovo.contaPrevista,
+            modelo: deNovo.escolha.modelo,
+          }
+        : {}),
+    },
   })
   if (count === 0) return null
   const atualizada = await tx.execucaoOperacional.findUniqueOrThrow({ where: { id: vencida.id } })
@@ -809,7 +946,10 @@ async function reatribuirVencida(
     repo: vencida.etapa.repositorio.nomeCompleto,
     prUrl: vencida.etapa.prUrl,
     expiraEm: atualizada.reservaExpiraEm!.toISOString(),
-    modelo: vencida.modelo,
+    modelo: atualizada.modelo,
+    // reconciliar só lê o GitHub, não roda o agente: nenhuma conta (pode ser de outro worker)
+    conta: vencida.finalidade === 'executar' ? null : atualizada.conta,
+    executor: vencida.finalidade === 'executar' ? null : (atualizada.executor as Executor | null),
   }
 }
 
@@ -844,8 +984,9 @@ async function oferecerGate(
       revisao: doHead('revisao') ? {} : null,
     })
     if (finalidade === null || bloqueado(PERFIL_DO_GATE[finalidade])) continue
-    const escolha = rota(finalidade, triagemDe(etapa.revisao.conteudo))
-    if (escolha === null) continue // a conta está sem cota: espera
+    const rotada = rota(finalidade, triagemDe(etapa.revisao.conteudo))
+    if (rotada === null) continue // sem conta com cota neste worker: espera
+    const { escolha } = rotada
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -855,6 +996,7 @@ async function oferecerGate(
         finalidade,
         executor: escolha.executor,
         conta: escolha.conta,
+        contaPrevista: rotada.contaPrevista,
         modelo: escolha.modelo,
         sha: head,
         workerId,
@@ -880,6 +1022,8 @@ async function oferecerGate(
       prUrl: etapa.prUrl,
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
+      conta: escolha.conta,
+      executor: escolha.executor,
     }
   }
   return null
@@ -922,7 +1066,10 @@ async function aplicarResultadoDeGate(
           sha: execucao.sha!,
           dados: (resultado.tipo === 'revisao'
             ? resultado.veredito
-            : { codigo: resultado.codigo }) as Prisma.InputJsonValue,
+            : {
+                codigo: resultado.codigo,
+                ...(resultado.saida ? { saida: resultado.saida } : {}),
+              }) as Prisma.InputJsonValue,
           execucaoId: execucao.id,
         },
       ],
@@ -994,9 +1141,8 @@ export async function pegarTarefa(
     await tx.$executeRaw(TRAVA_DA_ADMISSAO)
     await tx.workerDaFabrica.update({ where: { id: workerId }, data: { ultimoSinalEm: agora } })
 
-    const semCota = await semCotaAte(tx, agora)
-    const rota = rotaCom(semCota, agora)
-    const reconciliar = await reatribuirVencida(tx, workerId, agora, bloqueado, semCota)
+    const rota = await rotaDoWorker(tx, workerId, agora)
+    const reconciliar = await reatribuirVencida(tx, workerId, agora, bloqueado, rota)
     if (reconciliar) return reconciliar
 
     // gates primeiro: destravam merges e liberam a vaga das etapas
@@ -1044,7 +1190,7 @@ export async function pegarTarefa(
       data: { estado: 'executando', motivo: null, proximaTentativaEm: null },
     })
     if (tomada.count === 0) return null
-    const escolha = escolhaDa(linha)!
+    const { escolha, contaPrevista } = escolhaDa(linha)!
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: linha.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -1053,6 +1199,7 @@ export async function pegarTarefa(
         papel: linha.papel,
         executor: escolha.executor,
         conta: escolha.conta,
+        contaPrevista,
         modelo: escolha.modelo,
         workerId,
         geracao: 1,
@@ -1077,6 +1224,8 @@ export async function pegarTarefa(
       prUrl: linha.prUrl,
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
+      conta: escolha.conta,
+      executor: escolha.executor,
     }
   })
 }

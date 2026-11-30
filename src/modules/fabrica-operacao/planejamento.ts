@@ -36,10 +36,10 @@ import {
   aprovarRevisaoNa,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
-  semCotaAte,
+  rotaDoWorker,
+  type Rota,
   type TarefaParaWorker,
 } from './service'
-import { disponivel, escolher } from './roteamento'
 import { parteDoTeste } from './teste'
 import {
   MAX_PERGUNTAS,
@@ -344,8 +344,8 @@ export async function pegarTurno(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
-    let cota: Map<string, Date> | null = null
-    const semCota = async () => (cota ??= await semCotaAte(tx, agora))
+    let rotaLida: Rota | null = null
+    const rota = async () => (rotaLida ??= await rotaDoWorker(tx, workerId, agora))
     for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
       if (foto === null) continue
@@ -357,10 +357,11 @@ export async function pegarTurno(
       }
       // este worker não tem as ferramentas do perfil: deixa para outro
       if (bloqueado(decisao.tipo === 'planejar' ? 'planejador' : 'critico')) continue
-      // quem pensa é escolhido pela regra; sem cota na conta, a vez espera (nada troca sozinho)
-      // planejar e criticar não dependem do risco na matriz de hoje (o risco só sai do plano que vai nascer)
-      const escolha = disponivel(escolher(decisao.tipo, 'medio'), await semCota(), agora)
-      if (escolha === null) continue
+      // quem pensa é escolhido pela regra; sem conta Claude com cota neste worker, a vez espera (planejar
+      // e criticar nunca saem do Claude, D1); o risco só sai do plano que vai nascer
+      const rotada = (await rota())(decisao.tipo, { risco: 'medio' })
+      if (rotada === null) continue
+      const { escolha } = rotada
       const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
@@ -374,6 +375,7 @@ export async function pegarTurno(
           conhecimento: p.conhecimento.map((c) => ({ itemId: c.id, versao: c.versao })),
           modelo: escolha.modelo,
           conta: escolha.conta,
+          contaPrevista: rotada.contaPrevista,
           workerId,
           reservaExpiraEm: expiracao(agora),
           iniciadoEm: agora,
@@ -398,6 +400,8 @@ export async function pegarTurno(
         expiraEm: expiracao(agora).toISOString(),
         planejamento: p,
         modelo: escolha.modelo,
+        conta: escolha.conta,
+        executor: escolha.executor,
       }
     }
     return testa || testaTemporario

@@ -75,6 +75,26 @@ class VerificarTest(Base):
         r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"sha": self.sha, "codigo": 3})
         self.assertEqual(r["codigo"], 3)
 
+    def test_falha_leva_o_fim_da_saida_para_quem_corrige(self):
+        saida = "começo que some\n" + "x" * 5000 + "\nFAIL grep achou o nome antigo"
+        r = gates.verificar(
+            self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"sha": self.sha, "codigo": 1, "saida": saida}
+        )
+        self.assertEqual(r["codigo"], 1)
+        self.assertTrue(r["saida"].endswith("FAIL grep achou o nome antigo"))
+        self.assertLessEqual(len(r["saida"]), gates.LIMITE_DA_SAIDA)
+        self.assertNotIn("começo que some", r["saida"])
+
+    def test_saida_da_falha_mascara_o_token_e_nao_vai_quando_passa(self):
+        verificador = lambda *a, **k: {"sha": self.sha, "codigo": 1, "saida": "token ghs_SEGREDO123456 vazou"}
+        r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador, segredos=("ghs_SEGREDO123456",))
+        self.assertEqual(r["saida"], "token *** vazou")
+        ok = gates.verificar(
+            self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"sha": self.sha, "codigo": 0, "saida": "ok"}
+        )
+        self.assertNotIn("saida", ok)
+
+
     def test_falha_do_proprio_verificador_e_falha_tecnica(self):
         r = gates.verificar(
             self.tarefa(), self.ws, self.url, "main", None,
@@ -89,6 +109,34 @@ class VerificarTest(Base):
     def test_sem_config_de_verificacao_e_erro_de_configuracao(self):
         r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: 1 / 0, config_do_repo=lambda p: {})
         self.assertEqual(r["tipo"], "erro_de_configuracao")
+
+
+class TrechoDaSaidaTest(unittest.TestCase):
+    def test_tira_caracteres_de_controle_e_mantem_quebras(self):
+        self.assertEqual(gates.trecho_da_saida("\x1b[31merro\x1b[0m\r\n\tlinha\x00"), "[31merro[0m\n\tlinha")
+
+    def test_corta_pelo_fim(self):
+        t = gates.trecho_da_saida("a" * 10 + "b" * gates.LIMITE_DA_SAIDA)
+        self.assertEqual(t, "b" * gates.LIMITE_DA_SAIDA)
+
+    def test_cabe_no_corpo_mesmo_com_texto_que_cresce_no_json(self):
+        t = gates.trecho_da_saida("ção\"" * 4000)
+        self.assertLessEqual(len(json.dumps(t)), gates.LIMITE_DA_SAIDA_NO_JSON)
+        self.assertTrue(t.endswith("ção\""))
+
+    def test_conta_como_o_flow_caractere_fora_do_plano_basico(self):
+        t = gates.trecho_da_saida("a" * 3990 + "\U0001F600" * 10)
+        self.assertLessEqual(len(t.encode("utf-16-le")) // 2, gates.LIMITE_DA_SAIDA)
+        self.assertTrue(t.endswith("\U0001F600"))
+
+    def test_vazia_vira_none(self):
+        self.assertIsNone(gates.trecho_da_saida(None))
+        self.assertIsNone(gates.trecho_da_saida(" \n\x07 "))
+        self.assertIsNone(gates.trecho_da_saida(123))
+
+    def test_mascara_o_segredo_mais_longo_primeiro_e_ignora_curto(self):
+        t = gates.trecho_da_saida("abcdefghij-XYZ e abc", segredos=("abcdefghij", "abcdefghij-XYZ", "abc", None))
+        self.assertEqual(t, "*** e abc")
 
 
 class OrigemTest(Base):

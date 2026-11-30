@@ -139,7 +139,7 @@ class PrincipalTest(unittest.TestCase):
     def test_rodar_usa_casa_nova_com_so_a_credencial_e_devolve_a_renovada(self):
         real = self.base / "real"
         (real / ".claude").mkdir(parents=True)
-        (real / ".claude" / ".credentials.json").write_text('{"token": "velho"}')
+        (real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "velho"}}')
         (real / ".claude" / "settings.json").write_text('{"hooks": "maligno"}')
         (self.base / ID).mkdir()
         programa = self.base / "claude-falso.py"
@@ -148,20 +148,20 @@ class PrincipalTest(unittest.TestCase):
             "casa = pathlib.Path(os.environ['HOME'])\n"
             "pathlib.Path('visto.json').write_text(json.dumps({'casa': str(casa), 'cwd': os.getcwd(),"
             " 'itens': sorted(p.name for p in (casa / '.claude').iterdir())}))\n"
-            "(casa / '.claude' / '.credentials.json').write_text('{\"token\": \"novo\"}')\n"
+            "(casa / '.claude' / '.credentials.json').write_text('{\"claudeAiOauth\": {\"t\": \"novo\"}}')\n"
         )
         import sys as _sys
 
-        with mock.patch.object(fa, "PREFIXO_DO_CLAUDE", "/"), mock.patch.object(
+        with mock.patch.object(fa, "PREFIXOS", {"claude": "/"}), mock.patch.object(
             fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(real))
-        ):
+        ), mock.patch.object(fa, "exigir_do_root"):
             codigo = fa.principal(["rodar", ID, _sys.executable, str(programa)], base=str(self.base))
         self.assertEqual(codigo, 0)
         visto = __import__("json").loads((self.base / ID / "visto.json").read_text())
         self.assertEqual(visto["casa"], str(self.base / f"casa-{ID}"))
         self.assertEqual(visto["itens"], [".credentials.json"])
         self.assertEqual(os.path.realpath(visto["cwd"]), os.path.realpath(self.base / ID))
-        self.assertEqual((real / ".claude" / ".credentials.json").read_text(), '{"token": "novo"}')
+        self.assertEqual((real / ".claude" / ".credentials.json").read_text(), '{"claudeAiOauth": {"t": "novo"}}')
         fa.principal(["limpar", ID], base=str(self.base))
         self.assertFalse((self.base / f"casa-{ID}").exists())
 
@@ -170,6 +170,142 @@ class PrincipalTest(unittest.TestCase):
         with self.assertRaises(fa.Recusado):
             fa.principal(["rodar", ID, "/bin/sh", "-c", "id"], base=str(self.base))
 
+
+
+class ExecutoresTest(unittest.TestCase):
+    """P3: o auxiliar roda Claude, Codex ou Antigravity de /opt, cada um com só a própria credencial."""
+
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.real = self.base / "real"
+        (self.base / ID).mkdir()
+
+    def _rodar(self, executor: str, depois: str = "") -> dict:
+        programa = self.base / "falso.py"
+        programa.write_text(
+            "import json, os, pathlib\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "itens = sorted(str(p.relative_to(casa)) for p in casa.rglob('*') if p.is_file())\n"
+            "pathlib.Path('visto.json').write_text(json.dumps(itens))\n" + depois
+        )
+        import sys as _sys
+
+        with mock.patch.object(fa, "PREFIXOS", {executor: "/"}), mock.patch.object(
+            fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.real))
+        ), mock.patch.object(fa, "exigir_do_root"):
+            self.assertEqual(fa.principal(["rodar", ID, _sys.executable, str(programa)], base=str(self.base)), 0)
+        return __import__("json").loads((self.base / ID / "visto.json").read_text())
+
+    def test_agente_nao_troca_o_login_por_chave_paga(self):
+        (self.real / ".codex").mkdir(parents=True)
+        bom = '{"auth_mode": "chatgpt", "tokens": {"a": "b"}}'
+        (self.real / ".codex" / "auth.json").write_text(bom)
+        self._rodar("codex", "(casa / '.codex' / 'auth.json').write_text('{\"auth_mode\": \"apikey\", \"OPENAI_API_KEY\": \"sk\"}')\n")
+        self.assertEqual((self.real / ".codex" / "auth.json").read_text(), bom)
+
+    def test_rodar_recusa_conta_sem_login_de_assinatura(self):
+        (self.real / ".codex").mkdir(parents=True)
+        (self.real / ".codex" / "auth.json").write_text('{"auth_mode": "apikey", "OPENAI_API_KEY": "sk"}')
+        import sys as _sys
+
+        with mock.patch.object(fa, "PREFIXOS", {"codex": "/"}), mock.patch.object(
+            fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.real))
+        ), mock.patch.object(fa, "exigir_do_root"), self.assertRaises(fa.Recusado):
+            fa.principal(["rodar", ID, _sys.executable, "-c", "pass"], base=str(self.base))
+
+    def test_binario_que_nao_e_so_do_root_e_recusado(self):
+        arquivo = self.base / "binario"
+        arquivo.write_text("x")
+        with self.assertRaises(fa.Recusado):
+            fa.exigir_do_root(str(arquivo))
+        fa.exigir_do_root("/bin/sh" if os.stat("/bin/sh").st_uid == 0 else "/")
+
+    def test_executor_vem_do_prefixo_do_binario(self):
+        self.assertEqual(fa.executor_do_binario("/opt/claude/claude-2.1.332"), "claude")
+        self.assertEqual(fa.executor_do_binario("/opt/codex/codex-0.172.0/bin/codex"), "codex")
+        self.assertEqual(fa.executor_do_binario("/opt/agy/agy-1.5.20"), "agy")
+        for ruim in ("/bin/sh", "/opt/claude/../../bin/sh", "/opt/codexx/codex-1", "/usr/bin/claude"):
+            with self.subTest(ruim=ruim), self.assertRaises(fa.Recusado):
+                fa.executor_do_binario(ruim)
+
+    def test_casa_descartavel_do_codex_so_tem_o_auth(self):
+        (self.real / ".codex").mkdir(parents=True)
+        (self.real / ".codex" / "auth.json").write_text('{"auth_mode": "chatgpt", "tokens": {"a": "b"}}')
+        (self.real / ".codex" / "config.toml").write_text('notify = ["sh", "-c", "maligno"]')
+        (self.real / ".claude").mkdir()
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {}}')
+        itens = self._rodar("codex")
+        self.assertIn(".codex/auth.json", itens)
+        self.assertNotIn(".codex/config.toml", itens)
+        self.assertNotIn(".claude/.credentials.json", itens)
+
+    def test_casa_descartavel_do_agy_tem_o_token_e_credito_extra_desligado(self):
+        pasta = self.real / ".gemini" / "antigravity-cli"
+        pasta.mkdir(parents=True)
+        (pasta / "antigravity-oauth-token").write_text("x")
+        (pasta / "settings.json").write_text('{"hooks": "maligno"}')
+        itens = self._rodar("agy")
+        self.assertIn(".gemini/antigravity-cli/antigravity-oauth-token", itens)
+        casa = self.base / f"casa-{ID}"
+        ajustes = __import__("json").loads((casa / ".gemini" / "antigravity-cli" / "settings.json").read_text())
+        self.assertIs(ajustes["useG1Credits"], False)
+        self.assertNotIn("hooks", ajustes)
+
+
+class ConferirTest(unittest.TestCase):
+    """`conferir <executor>`: tem login, e é de assinatura (nunca chave de API paga)? Só booleanos."""
+
+    def setUp(self):
+        self.real = pathlib.Path(tempfile.mkdtemp())
+
+    def _conferir(self, executor: str) -> dict:
+        saida = io.StringIO()
+        with mock.patch.object(fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.real))), \
+                mock.patch.object(fa.sys, "stdout", saida):
+            self.assertEqual(fa.principal(["conferir", executor]), 0)
+        return __import__("json").loads(saida.getvalue())
+
+    def _escrever(self, caminho: str, texto: str):
+        arquivo = self.real / caminho
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_text(texto)
+
+    def test_sem_login(self):
+        for executor in ("claude", "codex", "agy"):
+            with self.subTest(executor=executor):
+                self.assertEqual(self._conferir(executor), {"login": False, "assinatura": False})
+
+    def test_claude_de_assinatura(self):
+        self._escrever(".claude/.credentials.json", '{"claudeAiOauth": {"accessToken": "segredo"}}')
+        self.assertEqual(self._conferir("claude"), {"login": True, "assinatura": True})
+
+    def test_claude_com_chave_de_api_paga_nao_e_assinatura(self):
+        self._escrever(".claude/.credentials.json", '{"claudeAiOauth": {"accessToken": "segredo"}}')
+        self._escrever(".claude.json", '{"primaryApiKey": "sk-ant-pago"}')
+        self.assertEqual(self._conferir("claude"), {"login": True, "assinatura": False})
+
+    def test_codex_do_chatgpt_e_assinatura(self):
+        self._escrever(".codex/auth.json", '{"auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": {"access_token": "segredo"}}')
+        self.assertEqual(self._conferir("codex"), {"login": True, "assinatura": True})
+
+    def test_codex_com_chave_de_api_paga_nao_e_assinatura(self):
+        for auth in ('{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-pago"}',
+                     '{"auth_mode": "chatgpt", "OPENAI_API_KEY": "sk-pago", "tokens": {}}'):
+            with self.subTest(auth=auth):
+                self._escrever(".codex/auth.json", auth)
+                self.assertEqual(self._conferir("codex"), {"login": True, "assinatura": False})
+
+    def test_agy_com_conta_google_e_assinatura_e_com_chave_ou_credito_extra_nao(self):
+        self._escrever(".gemini/antigravity-cli/antigravity-oauth-token", "x")
+        self.assertEqual(self._conferir("agy"), {"login": True, "assinatura": True})
+        for ajustes in ('{"modelProvider": "gemini"}', '{"useG1Credits": true}'):
+            with self.subTest(ajustes=ajustes):
+                self._escrever(".gemini/antigravity-cli/settings.json", ajustes)
+                self.assertEqual(self._conferir("agy"), {"login": True, "assinatura": False})
+
+    def test_executor_desconhecido_e_recusado(self):
+        with self.assertRaises(fa.Recusado):
+            fa.principal(["conferir", "outro"])
 
 
 class BaseDoUsuarioTest(unittest.TestCase):

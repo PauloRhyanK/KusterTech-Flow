@@ -115,10 +115,16 @@ async function evidencias(
   verificacao: number | null,
   revisao: 'aprovado' | 'correcoes' | null,
   sha = SHA,
+  saida?: string,
 ) {
   if (verificacao !== null) {
     await db.evidenciaDaEtapa.create({
-      data: { etapaId, tipo: 'verificacao', sha, dados: { codigo: verificacao } },
+      data: {
+        etapaId,
+        tipo: 'verificacao',
+        sha,
+        dados: { codigo: verificacao, ...(saida ? { saida } : {}) },
+      },
     })
   }
   if (revisao !== null) {
@@ -285,6 +291,26 @@ describe('avaliarEtapasEmGates', () => {
     })
     await avaliarEtapasEmGates(como(f), AGORA)
     expect((await etapa()).correcoes).toBe(1)
+  })
+
+  test('verificação vermelha leva o fim do erro ao pedido de correção e ao motivo do bloqueio', async () => {
+    const f = fonte()
+    const saida = 'FAIL: grep achou nomeAntigo em src/a.ts'
+    const esperado = `verificação falhou (código 1). Fim da saída do comando:\n${saida}`
+    await evidencias(1, null, SHA, saida)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await etapa()).toMatchObject({
+      estado: 'pendente',
+      motivo: esperado,
+      pedidoDeCorrecao: esperado,
+    })
+
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'aguardando_gates', correcoes: 2 },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await etapa()).toMatchObject({ estado: 'bloqueada', motivo: `escalar: ${esperado}` })
   })
 
   test('revisão pede correções com os achados', async () => {

@@ -561,6 +561,34 @@ describe('gates do PR', () => {
     expect(await pegarTarefa(w1, AGORA)).toBeNull()
   })
 
+  test('verificação vermelha pela rede guarda o fim da saída; texto sujo ou longo é recusado', async () => {
+    await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    const pelaRede = (resultado: object, idExterno: string) => {
+      const texto = JSON.stringify({ idExterno, geracao: 1, resultado })
+      return receberResultadoDoWorker(
+        v!.execucaoId,
+        {
+          authorization: `Bearer ${token1}`,
+          contentType: 'application/json',
+          contentLength: String(Buffer.byteLength(texto)),
+          corpo: async () => texto,
+        },
+        AGORA,
+      )
+    }
+    const base = { tipo: 'verificacao', sha: SHA, codigo: 1 }
+    expect((await pelaRede({ ...base, saida: 'erro\u0000' }, 'v0')).status).toBe(422)
+    expect((await pelaRede({ ...base, saida: 'x'.repeat(4001) }, 'v1')).status).toBe(422)
+    const saida = 'FAIL nomeAntigo ainda aparece em src/a.ts\n\tlinha 3'
+    expect(await pelaRede({ ...base, saida }, 'v2')).toEqual({
+      status: 200,
+      corpo: { resultado: 'aplicado' },
+    })
+    const ev = await db.evidenciaDaEtapa.findFirstOrThrow()
+    expect(ev.dados).toEqual({ codigo: 1, saida })
+  })
+
   test('evidência de outro SHA não vale e conta como falha', async () => {
     await emGates()
     const v = await pegarTarefa(w1, AGORA)

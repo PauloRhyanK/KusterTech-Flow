@@ -38,6 +38,15 @@ class ClienteFlowTest(unittest.TestCase):
         c.pedir_tarefa("verificador:docker")
         self.assertEqual(t.chamadas[0][2]["X-Fabrica-Toolkit"], "verificador:docker")
 
+    def test_pedir_tarefa_declara_as_contas(self):
+        c, t = cliente((200, {"tarefa": None}), (200, {"tarefa": None}), (200, {"tarefa": None}))
+        c.pedir_tarefa(contas="fabrica,fabrica-reserva")
+        self.assertEqual(t.chamadas[0][2]["X-Fabrica-Contas"], "fabrica,fabrica-reserva")
+        c.pedir_tarefa(contas="")
+        self.assertEqual(t.chamadas[1][2]["X-Fabrica-Contas"], "")
+        c.pedir_tarefa()
+        self.assertNotIn("X-Fabrica-Contas", t.chamadas[2][2])
+
     def test_sem_tarefa_devolve_none(self):
         c, _ = cliente((200, {"tarefa": None}))
         self.assertIsNone(c.pedir_tarefa())

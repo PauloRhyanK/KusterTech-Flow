@@ -34,6 +34,13 @@
 | D4 | Quais modelos aparecem na lista de cada executor? | A P3a lista o que cada assinatura oferece; **você escolhe 2–3 por executor** |
 | D5 | A tela de cotas pode mostrar só o que a Fábrica mediu (tokens nas últimas 5 h e 7 dias, quando acabou e quando volta) quando o executor não informa a porcentagem oficial? | **Sim**: porcentagem só aparece se o próprio executor informar; nada inventado |
 
+**Respostas do dono (30/11/2026, depois da P3a):** D1–D5 como recomendado acima. Conta reserva confirmada (assinatura
+de outra pessoa, com o acordo dela). **D6 (nova):** o segundo worker já usava a reserva em paralelo (PR #343); o dono
+escolheu que as contas Claude **trabalham juntas**, cada uma no seu worker, e que a troca registrada e avisada é só
+quando a conta que a regra queria está sem cota ou desligada. Por isso a migration já nasce com a reserva ligada, e
+cada conta pertence a um worker só (o auxiliar mata os processos do usuário do agente). Relatório:
+`docs/superpowers/specs/2026-12-01-fabrica-p3a-prova.md`.
+
 **Riscos (e o que o plano faz com cada um):**
 
 - **Troca silenciosa** é proibida: toda troca fica registrada na execução, aparece com a etiqueta "na reserva" (ou "no Codex") na Operação e gera uma faixa de aviso enquanto durar.
@@ -190,7 +197,7 @@ Migration insere `fabrica` (ligada **true**, é a de hoje), `fabrica-reserva`, `
 **Interfaces — Produces:**
 ```python
 # fabrica_agente.py
-def base_do_usuario(nome: str) -> str            # '/srv/<nome>-agente'; 'fabrica' → '/srv/fabrica-agente' (o de hoje)
+def base_do_usuario(nome: str) -> str            # '/srv/fabrica-agente-<nome>' (PR #343); 'fabrica' → '/srv/fabrica-agente'
 PREFIXOS = {"claude": "/opt/claude/claude-", "codex": "/opt/codex/codex-", "agy": "/opt/agy/agy-"}
 CREDENCIAIS = {"claude": (".claude/.credentials.json",), "codex": (".codex/auth.json",), "agy": (...)}  # agy: caminho da P3a
 # novo comando: `fabrica-agente conferir <executor>` → JSON {"login": bool, "assinatura": bool}, sem conteúdo
