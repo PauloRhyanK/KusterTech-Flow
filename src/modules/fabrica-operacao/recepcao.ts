@@ -288,6 +288,7 @@ export async function receberCapturaDoTeste(
     })
     if (
       !turno ||
+      turno.demandaId === null ||
       turno.workerId !== worker.id ||
       turno.encerradoEm !== null ||
       turno.finalidade !== 'testar'

@@ -24,7 +24,8 @@ export const MAX_ITENS = 40
 
 export const PREFIXO_DA_PROPOSTA = (fonteId: string) => `fonte-${fonteId}-`
 
-const normalizado = (t: string) =>
+/** Sem acento, caixa ou espaços repetidos: para comparar textos. */
+export const normalizado = (t: string) =>
   t
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')

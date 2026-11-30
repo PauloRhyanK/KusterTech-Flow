@@ -7,6 +7,7 @@ import {
   Inbox,
   LayoutDashboard,
   type LucideIcon,
+  Lightbulb,
   MessageSquareMore,
   Rocket,
   Server,
@@ -37,6 +38,13 @@ export const GRUPOS_DE_NAVEGACAO: readonly GrupoDeNavegacao[] = [
         href: '/',
         icone: LayoutDashboard,
         descricao: 'O que espera você e o resumo dos projetos',
+      },
+      {
+        rotulo: 'Estúdio',
+        href: '/estudio',
+        icone: Lightbulb,
+        descricao: 'Ideias, conversa e plano antes da Fábrica',
+        modulo: 'estudio',
       },
       {
         rotulo: 'Decidir',

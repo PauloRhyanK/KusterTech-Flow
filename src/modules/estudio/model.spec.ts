@@ -1,0 +1,448 @@
+import { describe, expect, it } from 'vitest'
+import {
+  descricaoDaIdeia,
+  escopoPadrao,
+  escopoPermitido,
+  esperaDaConversa,
+  podeVerIdeia,
+  lerParceiro,
+  podeConsolidar,
+  resumoDaIdeia,
+  vezDoTurnoDoEstudio,
+  type EscopoDaIdeia,
+  type FotoDaIdeia,
+  type PedidoDeLeitura,
+} from './model'
+
+const AGORA = new Date('2026-11-30T12:00:00.000Z')
+const antes = (min: number) => new Date(AGORA.getTime() - min * 60_000)
+const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
+
+describe('lerParceiro', () => {
+  it('claude:opus e claude:sonnet são da conta fabrica', () => {
+    expect(lerParceiro('claude:opus')).toEqual({
+      executor: 'claude',
+      conta: 'fabrica',
+      modelo: 'opus',
+    })
+    expect(lerParceiro('claude:sonnet')).toEqual({
+      executor: 'claude',
+      conta: 'fabrica',
+      modelo: 'sonnet',
+    })
+  })
+  it('outro executor ou modelo fora do P0 → null', () => {
+    expect(lerParceiro('codex:gpt')).toBeNull()
+    expect(lerParceiro('claude:haiku')).toBeNull()
+    expect(lerParceiro('')).toBeNull()
+  })
+})
+
+describe('escopoPadrao', () => {
+  it('marca o cliente e o projeto informados, sem padrões', () => {
+    expect(escopoPadrao({ clienteId: 'c1', projetoId: 'p1' })).toEqual({
+      conversa: true,
+      clientes: ['c1'],
+      projetos: ['p1'],
+      padroes: false,
+    })
+    expect(escopoPadrao({ clienteId: null, projetoId: null })).toEqual({
+      conversa: true,
+      clientes: [],
+      projetos: [],
+      padroes: false,
+    })
+  })
+})
+
+describe('escopoPermitido', () => {
+  const escopo = (e: Partial<EscopoDaIdeia> = {}): EscopoDaIdeia => ({
+    conversa: true,
+    clientes: ['c1'],
+    projetos: ['p1'],
+    padroes: false,
+    ...e,
+  })
+  const ideia = (e: Partial<EscopoDaIdeia> = {}) => ({ id: 'i1', escopo: escopo(e) })
+  const item = (
+    e: Partial<Extract<PedidoDeLeitura, { tipo: 'conhecimento' }>> = {},
+  ): PedidoDeLeitura => ({
+    tipo: 'conhecimento',
+    ideiaId: null,
+    clienteId: null,
+    projetoId: null,
+    clientesDoProjeto: [],
+    ...e,
+  })
+
+  it('fonte de outra ideia → false', () => {
+    expect(escopoPermitido(ideia(), item({ ideiaId: 'i2' }))).toBe(false)
+  })
+  it('fonte da própria ideia → true', () => {
+    expect(escopoPermitido(ideia(), item({ ideiaId: 'i1' }))).toBe(true)
+  })
+  it('item da empresa sem padrões → false; com padrões → true', () => {
+    expect(escopoPermitido(ideia(), item())).toBe(false)
+    expect(escopoPermitido(ideia({ padroes: true }), item())).toBe(true)
+  })
+  it('item do cliente marcado → true', () => {
+    expect(escopoPermitido(ideia(), item({ clienteId: 'c1' }))).toBe(true)
+  })
+  it('item de cliente não marcado → false', () => {
+    expect(escopoPermitido(ideia(), item({ clienteId: 'c2' }))).toBe(false)
+  })
+  it('item de projeto marcado → true', () => {
+    expect(escopoPermitido(ideia(), item({ projetoId: 'p1', clientesDoProjeto: ['c9'] }))).toBe(
+      true,
+    )
+  })
+  it('item de projeto marcado com clienteId de cliente não marcado → true (o projeto marcado libera)', () => {
+    expect(
+      escopoPermitido(
+        ideia(),
+        item({ clienteId: 'c2', projetoId: 'p1', clientesDoProjeto: ['c2'] }),
+      ),
+    ).toBe(true)
+  })
+  it('item de projeto não marcado cujo único cliente está marcado → true', () => {
+    expect(escopoPermitido(ideia(), item({ projetoId: 'p2', clientesDoProjeto: ['c1'] }))).toBe(
+      true,
+    )
+  })
+  it('item de projeto com dois clientes e só um marcado → false', () => {
+    expect(
+      escopoPermitido(ideia(), item({ projetoId: 'p2', clientesDoProjeto: ['c1', 'c2'] })),
+    ).toBe(false)
+  })
+  it('item de projeto não marcado e sem cliente → false', () => {
+    expect(escopoPermitido(ideia(), item({ projetoId: 'p2', clientesDoProjeto: [] }))).toBe(false)
+  })
+  it('item com cliente marcado e projeto de outro cliente → false', () => {
+    expect(
+      escopoPermitido(
+        ideia(),
+        item({ clienteId: 'c1', projetoId: 'p2', clientesDoProjeto: ['c2'] }),
+      ),
+    ).toBe(false)
+  })
+  it('demanda de projeto não marcado → false, mesmo com o cliente marcado', () => {
+    expect(escopoPermitido(ideia(), { tipo: 'demanda', projetoId: 'p2' })).toBe(false)
+  })
+  it('demanda de projeto marcado → true', () => {
+    expect(escopoPermitido(ideia(), { tipo: 'demanda', projetoId: 'p1' })).toBe(true)
+  })
+  it('projeto marcado → true; não marcado → false', () => {
+    expect(escopoPermitido(ideia(), { tipo: 'projeto', projetoId: 'p1' })).toBe(true)
+    expect(escopoPermitido(ideia(), { tipo: 'projeto', projetoId: 'p2' })).toBe(false)
+  })
+})
+
+describe('vezDoTurnoDoEstudio', () => {
+  const foto = (f: Partial<FotoDaIdeia> = {}): FotoDaIdeia => ({
+    estado: 'explorando',
+    autonomia: 'assistido',
+    turnoEmCurso: false,
+    donoNaoLido: false,
+    aguardandoTranscricao: false,
+    perguntaAberta: false,
+    ultimaRespostaPediuContinuar: false,
+    turnosSemODono: 0,
+    ultimoTurno: null,
+    falhasSeguidas: 0,
+    ultimoAvisoEm: null,
+    ...f,
+  })
+
+  it('rascunho → null', () => {
+    expect(vezDoTurnoDoEstudio(foto({ estado: 'rascunho', donoNaoLido: true }), AGORA)).toBeNull()
+  })
+  it('consolidada ou arquivada → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(foto({ estado: 'consolidada', donoNaoLido: true }), AGORA),
+    ).toBeNull()
+    expect(vezDoTurnoDoEstudio(foto({ estado: 'arquivada', donoNaoLido: true }), AGORA)).toBeNull()
+  })
+  it('turno em curso → null', () => {
+    expect(vezDoTurnoDoEstudio(foto({ turnoEmCurso: true, donoNaoLido: true }), AGORA)).toBeNull()
+  })
+  it('3 falhas seguidas → avisar_dono uma vez', () => {
+    const ultimoTurno = { falhou: true, em: antes(5), tentarDepoisDe: antes(1) }
+    expect(
+      vezDoTurnoDoEstudio(foto({ falhasSeguidas: 3, ultimoTurno, donoNaoLido: true }), AGORA),
+    ).toEqual({
+      tipo: 'avisar_dono',
+      texto:
+        'Não consegui continuar: o parceiro falhou três vezes seguidas. Escreva aqui para eu tentar de novo.',
+    })
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({ falhasSeguidas: 3, ultimoTurno, donoNaoLido: true, ultimoAvisoEm: antes(4) }),
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+  it('falhou com tentarDepoisDe no futuro → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({
+          donoNaoLido: true,
+          falhasSeguidas: 1,
+          ultimoTurno: { falhou: true, em: antes(1), tentarDepoisDe: depois(2) },
+        }),
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+  it('falhou com tentarDepoisDe no passado volta a conversar', () => {
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({
+          donoNaoLido: true,
+          falhasSeguidas: 1,
+          ultimoTurno: { falhou: true, em: antes(5), tentarDepoisDe: antes(1) },
+        }),
+        AGORA,
+      ),
+    ).toEqual({ tipo: 'conversar', motivo: 'mensagem' })
+  })
+  it('mensagem do dono não lida → conversar/mensagem', () => {
+    expect(vezDoTurnoDoEstudio(foto({ donoNaoLido: true }), AGORA)).toEqual({
+      tipo: 'conversar',
+      motivo: 'mensagem',
+    })
+  })
+  it('não lida esperando transcrição → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(foto({ donoNaoLido: true, aguardandoTranscricao: true }), AGORA),
+    ).toBeNull()
+  })
+  it('pergunta aberta sem resposta → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({ perguntaAberta: true, ultimaRespostaPediuContinuar: true }),
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+  it('colaborativo com continuar → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({ autonomia: 'colaborativo', ultimaRespostaPediuContinuar: true }),
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+  it('assistido com continuar e 1 sem o dono → conversar/continuar; com 2 → null', () => {
+    expect(
+      vezDoTurnoDoEstudio(foto({ ultimaRespostaPediuContinuar: true, turnosSemODono: 1 }), AGORA),
+    ).toEqual({ tipo: 'conversar', motivo: 'continuar' })
+    expect(
+      vezDoTurnoDoEstudio(foto({ ultimaRespostaPediuContinuar: true, turnosSemODono: 2 }), AGORA),
+    ).toBeNull()
+  })
+  it('autônomo com 5 → continuar; com 6 → null', () => {
+    const autonomo = { autonomia: 'autonomo' as const, ultimaRespostaPediuContinuar: true }
+    expect(vezDoTurnoDoEstudio(foto({ ...autonomo, turnosSemODono: 5 }), AGORA)).toEqual({
+      tipo: 'conversar',
+      motivo: 'continuar',
+    })
+    expect(vezDoTurnoDoEstudio(foto({ ...autonomo, turnosSemODono: 6 }), AGORA)).toBeNull()
+  })
+  it('autônomo com pergunta aberta e continuar → null (para na dúvida de produto)', () => {
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({
+          autonomia: 'autonomo',
+          ultimaRespostaPediuContinuar: true,
+          perguntaAberta: true,
+          turnosSemODono: 0,
+        }),
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+  it('sem nada para fazer → null', () => {
+    expect(vezDoTurnoDoEstudio(foto(), AGORA)).toBeNull()
+  })
+})
+
+describe('podeConsolidar', () => {
+  const base = {
+    estado: 'explorando' as const,
+    turnoEmCurso: false,
+    mensagensDoDono: 3,
+    pendenciasQueBloqueiam: 0,
+    projeto: { motorPadrao: 'v2' },
+  }
+  it('explorando, projeto v2, sem bloqueio → ok', () => {
+    expect(podeConsolidar(base)).toEqual({ ok: true })
+  })
+  it('sem projeto', () => {
+    expect(podeConsolidar({ ...base, projeto: null })).toEqual({
+      ok: false,
+      motivo: 'Escolha o projeto onde a demanda vai nascer.',
+    })
+  })
+  it('projeto legado', () => {
+    expect(podeConsolidar({ ...base, projeto: { motorPadrao: 'legado' } })).toEqual({
+      ok: false,
+      motivo: 'Este projeto ainda usa o motor antigo; mude o motor do projeto para consolidar.',
+    })
+  })
+  it('pendência que bloqueia', () => {
+    expect(podeConsolidar({ ...base, pendenciasQueBloqueiam: 1 })).toEqual({
+      ok: false,
+      motivo: 'Responda o que está esperando você antes de consolidar.',
+    })
+  })
+  it('turno em curso', () => {
+    expect(podeConsolidar({ ...base, turnoEmCurso: true })).toEqual({
+      ok: false,
+      motivo: 'Espere o parceiro terminar a resposta.',
+    })
+  })
+  it('nenhuma mensagem do dono', () => {
+    expect(podeConsolidar({ ...base, mensagensDoDono: 0 })).toEqual({
+      ok: false,
+      motivo: 'Converse um pouco antes de consolidar.',
+    })
+  })
+  it('consolidada', () => {
+    expect(podeConsolidar({ ...base, estado: 'consolidada' })).toEqual({
+      ok: false,
+      motivo: 'Esta ideia já virou demanda.',
+    })
+  })
+})
+
+describe('resumoDaIdeia', () => {
+  const base = {
+    estado: 'explorando' as const,
+    turnoEmCurso: false,
+    perguntaAberta: false,
+    pendenciasAbertas: 0,
+    decisoesAprovadas: 0,
+    atualizadaEm: antes(10),
+  }
+  it('pendências → selo "2 pendências" tom atencao', () => {
+    expect(resumoDaIdeia({ ...base, pendenciasAbertas: 2 }, AGORA).selo).toEqual({
+      texto: '2 pendências',
+      tom: 'atencao',
+    })
+    expect(resumoDaIdeia({ ...base, pendenciasAbertas: 1 }, AGORA).selo.texto).toBe('1 pendência')
+  })
+  it('turno em curso → "Parceiro respondendo" execucao', () => {
+    expect(
+      resumoDaIdeia({ ...base, turnoEmCurso: true, pendenciasAbertas: 2 }, AGORA).selo,
+    ).toEqual({ texto: 'Parceiro respondendo', tom: 'execucao' })
+  })
+  it('pergunta aberta → "Espera você" atencao', () => {
+    expect(resumoDaIdeia({ ...base, perguntaAberta: true }, AGORA).selo).toEqual({
+      texto: 'Espera você',
+      tom: 'atencao',
+    })
+  })
+  it('sem atividade há 3 dias → "Parada" neutro', () => {
+    expect(resumoDaIdeia({ ...base, atualizadaEm: antes(3 * 24 * 60) }, AGORA).selo).toEqual({
+      texto: 'Parada',
+      tom: 'neutro',
+    })
+  })
+  it('linha: "Só conversa, nada decidido" com 0 decisões, "4 decisões aprovadas" com 4', () => {
+    expect(resumoDaIdeia(base, AGORA).linha).toBe('Só conversa, nada decidido')
+    expect(resumoDaIdeia({ ...base, decisoesAprovadas: 4 }, AGORA).linha).toBe(
+      '4 decisões aprovadas',
+    )
+    expect(resumoDaIdeia({ ...base, decisoesAprovadas: 1 }, AGORA).linha).toBe('1 decisão aprovada')
+  })
+})
+
+describe('esperaDaConversa', () => {
+  const ocupando = { rotulo: 'Etapa X', desde: antes(12) }
+  it('turno em curso → "O parceiro está pensando…"', () => {
+    expect(
+      esperaDaConversa({ vezDoParceiro: true, turnoEmCurso: true, ocupando: null }, AGORA),
+    ).toBe('O parceiro está pensando…')
+  })
+  it('vez do parceiro, Fábrica ocupada com previsão', () => {
+    expect(
+      esperaDaConversa(
+        {
+          vezDoParceiro: true,
+          turnoEmCurso: false,
+          ocupando: { ...ocupando, previsaoMs: 20 * 60_000 },
+        },
+        AGORA,
+      ),
+    ).toBe('Na fila: a Fábrica termina Etapa X em ~8 min.')
+  })
+  it('vez do parceiro, Fábrica ocupada sem previsão', () => {
+    expect(
+      esperaDaConversa(
+        { vezDoParceiro: true, turnoEmCurso: false, ocupando: { ...ocupando, previsaoMs: null } },
+        AGORA,
+      ),
+    ).toBe('Na fila: a Fábrica está em Etapa X há 12 min.')
+  })
+  it('vez do parceiro e nada ocupando', () => {
+    expect(
+      esperaDaConversa({ vezDoParceiro: true, turnoEmCurso: false, ocupando: null }, AGORA),
+    ).toBe('Na fila, começa em instantes.')
+  })
+  it('vez do dono → null', () => {
+    expect(
+      esperaDaConversa(
+        {
+          vezDoParceiro: false,
+          turnoEmCurso: false,
+          ocupando: { ...ocupando, previsaoMs: null },
+        },
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+})
+
+describe('descricaoDaIdeia', () => {
+  it('começa por "Decisões aprovadas no Estúdio:" e lista o painel', () => {
+    const d = descricaoDaIdeia({
+      decisoes: ['Agenda por sala'],
+      pendencias: ['Quantas salas?'],
+      materiais: ['Agenda de exemplo'],
+    })
+    expect(d.startsWith('Decisões aprovadas no Estúdio:')).toBe(true)
+    expect(d).toContain('- Agenda por sala')
+    expect(d).toContain('- Quantas salas?')
+    expect(d).toContain('- Agenda de exemplo')
+  })
+  it('corta em 4000', () => {
+    const d = descricaoDaIdeia({
+      decisoes: Array.from({ length: 100 }, (_, i) => `Decisão ${i} ${'x'.repeat(80)}`),
+      pendencias: [],
+      materiais: [],
+    })
+    expect(d.length).toBeLessThanOrEqual(4000)
+    expect(d.startsWith('Decisões aprovadas no Estúdio:')).toBe(true)
+  })
+})
+
+describe('podeVerIdeia', () => {
+  const restrito = { global: false as const, clientes: ['c1'], projetos: ['p1'] }
+  it('leitor global vê qualquer ideia, inclusive sem cliente nem projeto', () => {
+    expect(podeVerIdeia({ clienteId: null, projetoId: null }, { global: true })).toBe(true)
+    expect(podeVerIdeia({ clienteId: 'c2', projetoId: 'p2' }, { global: true })).toBe(true)
+  })
+  it('leitor restrito vê a ideia do seu cliente ou do projeto do seu cliente', () => {
+    expect(podeVerIdeia({ clienteId: 'c1', projetoId: null }, restrito)).toBe(true)
+    expect(podeVerIdeia({ clienteId: null, projetoId: 'p1' }, restrito)).toBe(true)
+    expect(podeVerIdeia({ clienteId: 'c1', projetoId: 'p1' }, restrito)).toBe(true)
+  })
+  it('leitor restrito não vê ideia de outro cliente ou projeto', () => {
+    expect(podeVerIdeia({ clienteId: 'c2', projetoId: null }, restrito)).toBe(false)
+    expect(podeVerIdeia({ clienteId: null, projetoId: 'p2' }, restrito)).toBe(false)
+    expect(podeVerIdeia({ clienteId: 'c1', projetoId: 'p2' }, restrito)).toBe(false)
+  })
+  it('leitor restrito não vê ideia sem cliente nem projeto', () => {
+    expect(podeVerIdeia({ clienteId: null, projetoId: null }, restrito)).toBe(false)
+  })
+})

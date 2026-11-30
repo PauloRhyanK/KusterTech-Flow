@@ -1,0 +1,216 @@
+/**
+ * O que o parceiro do Estúdio pode devolver (JSON lido da saída do agente pelo worker) e como a resposta
+ * vira mensagem e propostas no painel. Texto do agente é dado: o que não passar aqui é saída inválida, e
+ * fonte ou ferramenta que o Flow não entregou neste turno é descartada.
+ */
+import { z } from 'zod'
+import { normalizado } from '@/modules/conhecimento/extracao'
+import { cortado, texto } from '@/modules/fabrica-operacao/contrato-do-planejamento'
+import type { NomeDaFerramenta } from './model'
+
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+const REF = new RegExp(
+  `^(?:item:${UUID}@[\\w.-]{1,40}|fonte:${UUID}#\\d{1,9}|demanda:${UUID}|projeto:${UUID}:[^\\s:][^\\s]{0,300})$`,
+)
+
+/** Referências que as ferramentas devolvem: 'item:<uuid>@<versao>' | 'fonte:<uuid>#<seg>' | 'demanda:<uuid>' | 'projeto:<uuid>:<caminho>' */
+export const refSchema = z.string().max(400).regex(REF, 'referência fora do formato')
+
+const NOMES_DAS_FERRAMENTAS = ['conhecimento', 'demandas_parecidas', 'ler_projeto'] as const
+
+export const pedidoDeFerramentaSchema = z.discriminatedUnion('ferramenta', [
+  z.strictObject({ ferramenta: z.literal('conhecimento'), consulta: texto(1, 300) }),
+  z.strictObject({ ferramenta: z.literal('demandas_parecidas'), consulta: texto(1, 300) }),
+  z.strictObject({
+    ferramenta: z.literal('ler_projeto'),
+    projetoId: z.uuid(),
+    caminhos: z.array(texto(1, 300)).max(5).default([]),
+  }),
+])
+export type PedidoDeFerramenta = z.infer<typeof pedidoDeFerramentaSchema>
+
+export const respostaDoParceiroSchema = z.object({
+  mensagem: cortado(6000),
+  ferramentasUsadas: z
+    .array(
+      z.object({
+        nome: z.enum(NOMES_DAS_FERRAMENTAS),
+        resumo: cortado(300),
+        fontes: z
+          .array(z.object({ rotulo: cortado(200), ref: refSchema }))
+          .max(10)
+          .default([]),
+      }),
+    )
+    .max(5)
+    .default([]),
+  propostas: z
+    .object({
+      decisoes: z
+        .array(
+          z.object({
+            texto: texto(1, 500),
+            substitui: z.uuid().optional(),
+            ref: refSchema.optional(),
+          }),
+        )
+        .max(5)
+        .default([]),
+      pendencias: z
+        .array(z.object({ texto: texto(1, 500), bloqueia: z.boolean().default(false) }))
+        .max(5)
+        .default([]),
+      materiais: z
+        .array(
+          z.object({
+            titulo: texto(1, 200),
+            tipo: z.enum(['referencia', 'pesquisa']),
+            ref: refSchema.optional(),
+            resumo: cortado(500).optional(),
+          }),
+        )
+        .max(5)
+        .default([]),
+    })
+    .default({ decisoes: [], pendencias: [], materiais: [] }),
+  pergunta: z
+    .object({
+      texto: texto(1, 1000),
+      opcoes: z.array(texto(1, 120)).max(4).default([]),
+      bloqueia: z.boolean().default(false),
+    })
+    .optional(),
+  continuar: z.boolean().default(false),
+  pedidosDeFerramenta: z.array(pedidoDeFerramentaSchema).max(3).default([]),
+})
+export type RespostaDoParceiro = z.infer<typeof respostaDoParceiroSchema>
+
+export interface FerramentaNaMensagem {
+  nome: NomeDaFerramenta
+  resumo: string
+  fontes: { rotulo: string; ref: string }[]
+}
+
+/**
+ * Transforma a resposta em mensagem e propostas do painel. Decisão repetida (contra qualquer decisão do
+ * painel, inclusive recusada), pendência igual a uma aberta e material com título repetido são
+ * descartados; `substitui` só vale para decisão aprovada; ref que o Flow não devolveu neste turno some.
+ * Os pedidos de ferramenta não entram: o worker já os executou antes desta resposta.
+ */
+export function aplicarPropostas(e: {
+  resposta: RespostaDoParceiro
+  painel: {
+    decisoes: { id: string; texto: string; estado: string }[]
+    pendencias: { id: string; texto: string; estado: string }[]
+    materiais: { titulo: string }[]
+  }
+  /** Ferramentas que o Flow executou neste turno. */
+  chamadas: ReadonlySet<NomeDaFerramenta>
+  /** Refs que as ferramentas devolveram neste turno. */
+  refsDevolvidas: ReadonlySet<string>
+}): {
+  mensagem: {
+    texto: string
+    ferramentas: FerramentaNaMensagem[]
+    pergunta: { texto: string; opcoes: string[]; bloqueia: boolean } | null
+  }
+  novasDecisoes: { texto: string; substituiId: string | null; ref: string | null }[]
+  novasPendencias: { texto: string; bloqueia: boolean; daPergunta: boolean }[]
+  novosMateriais: {
+    titulo: string
+    tipo: 'referencia' | 'pesquisa'
+    ref: string | null
+    resumo: string | null
+  }[]
+  descartes: string[]
+} {
+  const { resposta: r, painel, chamadas, refsDevolvidas } = e
+  const descartes: string[] = []
+  const refValida = (ref: string | undefined, onde: string): string | null => {
+    if (ref === undefined) return null
+    if (refsDevolvidas.has(ref)) return ref
+    descartes.push(`ref não devolvida (${onde}): ${ref}`)
+    return null
+  }
+
+  const ferramentas: FerramentaNaMensagem[] = []
+  for (const f of r.ferramentasUsadas) {
+    if (!chamadas.has(f.nome)) {
+      descartes.push(`ferramenta não chamada: ${f.nome}`)
+      continue
+    }
+    const fontes = f.fontes.filter((fonte) => {
+      if (refsDevolvidas.has(fonte.ref)) return true
+      descartes.push(`fonte não consultada: ${fonte.rotulo} (${fonte.ref})`)
+      return false
+    })
+    ferramentas.push({ nome: f.nome, resumo: f.resumo, fontes })
+  }
+
+  const decisoesVistas = new Set(painel.decisoes.map((d) => normalizado(d.texto)))
+  const aprovadas = new Set(painel.decisoes.filter((d) => d.estado === 'aprovada').map((d) => d.id))
+  const novasDecisoes: { texto: string; substituiId: string | null; ref: string | null }[] = []
+  for (const d of r.propostas.decisoes) {
+    const chave = normalizado(d.texto)
+    if (decisoesVistas.has(chave)) {
+      descartes.push(`decisão repetida: ${d.texto}`)
+      continue
+    }
+    decisoesVistas.add(chave)
+    novasDecisoes.push({
+      texto: d.texto,
+      substituiId: d.substitui !== undefined && aprovadas.has(d.substitui) ? d.substitui : null,
+      ref: refValida(d.ref, 'decisão'),
+    })
+  }
+
+  const pendenciasAbertas = new Set(
+    painel.pendencias.filter((p) => p.estado === 'aberta').map((p) => normalizado(p.texto)),
+  )
+  const novasPendencias: { texto: string; bloqueia: boolean; daPergunta: boolean }[] = []
+  for (const p of r.propostas.pendencias) {
+    const chave = normalizado(p.texto)
+    if (pendenciasAbertas.has(chave)) {
+      descartes.push(`pendência repetida: ${p.texto}`)
+      continue
+    }
+    pendenciasAbertas.add(chave)
+    novasPendencias.push({ texto: p.texto, bloqueia: p.bloqueia, daPergunta: false })
+  }
+  const pergunta = r.pergunta
+    ? { texto: r.pergunta.texto, opcoes: r.pergunta.opcoes, bloqueia: r.pergunta.bloqueia }
+    : null
+  if (pergunta) {
+    novasPendencias.push({ texto: pergunta.texto, bloqueia: pergunta.bloqueia, daPergunta: true })
+  }
+
+  const titulos = new Set(painel.materiais.map((m) => normalizado(m.titulo)))
+  const novosMateriais: {
+    titulo: string
+    tipo: 'referencia' | 'pesquisa'
+    ref: string | null
+    resumo: string | null
+  }[] = []
+  for (const m of r.propostas.materiais) {
+    const chave = normalizado(m.titulo)
+    if (titulos.has(chave)) {
+      descartes.push(`material repetido: ${m.titulo}`)
+      continue
+    }
+    titulos.add(chave)
+    novosMateriais.push({
+      titulo: m.titulo,
+      tipo: m.tipo,
+      ref: refValida(m.ref, 'material'),
+      resumo: m.resumo ?? null,
+    })
+  }
+
+  return {
+    mensagem: { texto: r.mensagem, ferramentas, pergunta },
+    novasDecisoes,
+    novasPendencias,
+    novosMateriais,
+    descartes,
+  }
+}

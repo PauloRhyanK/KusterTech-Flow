@@ -30,7 +30,7 @@ import {
   type Pergunta,
 } from './contrato-do-planejamento'
 import type { ResultadoDaExecucao } from './etapas'
-import { DURACAO_DA_RESERVA_MS } from './reserva'
+import { encerrarVencidos, expiracao, TRAVA_DO_PLANEJAMENTO } from './turnos-reserva'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -59,7 +59,6 @@ const DO_PLANEJAMENTO = ['planejar', 'criticar'] as const
 /** Falhas técnicas do teste no mesmo commit antes de a demanda travar para o dono. */
 export const MAX_FALHAS_DO_TESTE = 3
 
-const TRAVA_DO_PLANEJAMENTO = Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('fabrica-planejamento'))`
 /** Mensagens mandadas ao agente em cada turno (as mais recentes). */
 const MENSAGENS_NO_PACOTE = 40
 
@@ -106,7 +105,6 @@ export type ResultadoDoTurno =
   | { tipo: 'turno'; modelo: string; saida: unknown }
   | Exclude<ResultadoDaExecucao, { tipo: 'pr_aberto' } | { tipo: 'sem_pr' }>
 
-const expiracao = (agora: Date) => new Date(agora.getTime() + DURACAO_DA_RESERVA_MS)
 const nivelDe = (n: string) => n.toLowerCase() as NivelDaDemanda
 
 // ---------------------------------------------------------------- foto
@@ -223,20 +221,6 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
 }
 
 // ---------------------------------------------------------------- turnos para o worker
-
-/** Reserva vencida: o turno conta como falha e o próximo pode começar já (turno não tem efeito externo). */
-async function encerrarVencidos(tx: Tx, agora: Date): Promise<void> {
-  await tx.turnoDePlanejamento.updateMany({
-    where: { encerradoEm: null, reservaExpiraEm: { lte: agora } },
-    data: {
-      encerradoEm: agora,
-      reservaExpiraEm: null,
-      falhou: true,
-      tentarDepoisDe: agora,
-      resultado: { tipo: 'reserva_vencida' },
-    },
-  })
-}
 
 async function pacote(
   tx: Tx,
@@ -583,6 +567,12 @@ const ehUnicoRepetido = (erro: unknown) =>
 
 type LinhaDoTurno = Prisma.TurnoDePlanejamentoGetPayload<object>
 
+/** Turno da Fábrica: sempre de uma demanda (o do Estúdio é de uma ideia e não passa por aqui). */
+function demandaDoTurno(turno: { demandaId: string | null }): string {
+  if (turno.demandaId === null) throw new Error('turno sem demanda')
+  return turno.demandaId
+}
+
 /** Falha do turno: o planejamento tenta de novo depois do recuo (ou do horário de volta da cota). */
 async function falhar(
   tx: Tx,
@@ -590,15 +580,16 @@ async function falhar(
   resultado: Exclude<ResultadoDoTurno, { tipo: 'turno' }>,
   agora: Date,
 ): Promise<void> {
+  const demandaId = demandaDoTurno(turno)
   // recuo pelas falhas seguidas desde a última mensagem do dono (a resposta dele zera a conta)
   const doDono = await tx.mensagemDoPlanejamento.findFirst({
-    where: { demandaId: turno.demandaId, autor: 'dono' },
+    where: { demandaId, autor: 'dono' },
     orderBy: { seq: 'desc' },
     select: { criadaEm: true },
   })
   const recentes = await tx.turnoDePlanejamento.findMany({
     where: {
-      demandaId: turno.demandaId,
+      demandaId,
       finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
       id: { not: turno.id },
       encerradoEm: { not: null },
@@ -638,12 +629,13 @@ async function aplicarDoPlanejador(
   const lida = respostaDoPlanejadorSchema.safeParse(saida)
   if (!lida.success) return false
   const r = lida.data
+  const demandaId = demandaDoTurno(turno)
   // no "vai sozinho" ou depois do limite de perguntas, pergunta é saída fora do pedido
   if (r.tipo === 'pergunta' && !turno.podePerguntar) return false
   if (r.tipo === 'pergunta') {
     await tx.mensagemDoPlanejamento.create({
       data: {
-        demandaId: turno.demandaId,
+        demandaId,
         autor: 'fabrica',
         tipo: 'pergunta',
         texto: r.texto,
@@ -669,7 +661,7 @@ async function aplicarDoPlanejador(
   const revisao = await proporRevisaoNa(
     tx,
     {
-      demandaId: turno.demandaId,
+      demandaId,
       conteudo: r.conteudo,
       etapas: r.etapas,
       origem: 'planejador',
@@ -688,7 +680,7 @@ async function aplicarDoPlanejador(
           : r.resumo || `Montei a versão ${revisao.numero} do plano; o crítico vai conferir.`
   await tx.mensagemDoPlanejamento.create({
     data: {
-      demandaId: turno.demandaId,
+      demandaId,
       autor: 'fabrica',
       tipo: 'plano',
       texto,
@@ -800,9 +792,10 @@ async function aplicarDoTeste(
 ): Promise<boolean> {
   const lida = resultadoDoTesteSchema.safeParse(saida)
   if (!lida.success) return false
+  const demandaId = demandaDoTurno(turno)
   const r = await registrarEventoNa(tx, {
-    demandaId: turno.demandaId,
-    idExterno: `v2:${turno.demandaId}:teste:${turno.id}`,
+    demandaId,
+    idExterno: `v2:${demandaId}:teste:${turno.id}`,
     evento: { tipo: 'teste', ator: 'fabrica', dados: lida.data },
     origem: 'fabrica',
     em: agora,

@@ -333,13 +333,20 @@ export async function lerMotorNovo(agora: Date): Promise<EntradaDoMotorNovo> {
       inicio: x.iniciadaEm,
       ultimoSinal: sinal(x.reservaExpiraEm),
     })),
-    turnos: turnos.map((t) => ({
-      id: t.id,
-      demandaId: t.demandaId,
-      finalidade: t.finalidade,
-      modelo: t.modelo,
-      inicio: t.iniciadoEm,
-      ultimoSinal: sinal(t.reservaExpiraEm),
-    })),
+    // turno do Estúdio (de ideia, sem demanda) não aparece no escritório no P0
+    turnos: turnos.flatMap((t) =>
+      t.demandaId === null
+        ? []
+        : [
+            {
+              id: t.id,
+              demandaId: t.demandaId,
+              finalidade: t.finalidade,
+              modelo: t.modelo,
+              inicio: t.iniciadoEm,
+              ultimoSinal: sinal(t.reservaExpiraEm),
+            },
+          ],
+    ),
   }
 }

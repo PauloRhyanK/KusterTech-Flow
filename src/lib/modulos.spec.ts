@@ -29,6 +29,20 @@ describe('catálogo de módulos', () => {
     expect(resolverModulosAtivos(undefined).has('conhecimento')).toBe(false)
     expect(resolverModulosAtivos('conhecimento').has('conhecimento')).toBe(true)
   })
+  it('estudio fica desligado por padrão', () => {
+    expect(CATALOGO_DE_MODULOS.estudio).toEqual({
+      ativo: false,
+      dependeDe: ['demandas', 'fabrica-operacao', 'conhecimento'],
+    })
+    expect(resolverModulosAtivos(undefined).has('estudio')).toBe(false)
+  })
+  it('FLOW_MODULOS_EXTRAS=estudio sem fabrica-operacao e conhecimento lança ErroDeConfiguracaoDeModulos', () => {
+    expect(() => resolverModulosAtivos('estudio')).toThrow(ErroDeConfiguracaoDeModulos)
+    expect(() => resolverModulosAtivos('fabrica-operacao,estudio')).toThrow(/conhecimento/)
+  })
+  it('FLOW_MODULOS_EXTRAS=fabrica-operacao,conhecimento,estudio liga', () => {
+    expect(resolverModulosAtivos('fabrica-operacao,conhecimento,estudio').has('estudio')).toBe(true)
+  })
   it('FLOW_MODULOS_EXTRAS sem fabrica não desliga demandas porque fabrica é ativo', () => {
     expect(resolverModulosAtivos('entregas').has('demandas')).toBe(true)
   })
