@@ -421,7 +421,7 @@ describe('planejamento (M4b)', () => {
     const ajustar = {
       veredito: 'ajustar',
       resumo: 'falta o teste',
-      achados: [{ gravidade: 'media', texto: 'Falta teste em src/custos.ts:10.' }],
+      achados: [{ gravidade: 'alta', texto: 'Falta teste em src/custos.ts:10.' }],
     }
     const t1 = await pegarTurno(w1, agora)
     expect(t1!.planejamento!.historico).toEqual([])
@@ -447,6 +447,26 @@ describe('planejamento (M4b)', () => {
     expect(t3!.planejamento!.historico).toEqual([
       { numero: 1, estado: 'substituida', problemas: [], critica: ajustar },
     ])
+  })
+
+  test('política: achado médio não pede outra versão; vai ao dono como risco, sem aprovação automática', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano()))
+    const t2 = await pegarTurno(w1, depois(1))
+    const medio = { gravidade: 'media', texto: 'Novo: falta o caso vazio em src/custos.ts:3.' }
+    await responder(
+      t2!.execucaoId,
+      saida({ veredito: 'ajustar', resumo: 'um risco', achados: [medio] }),
+      depois(2),
+    )
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev).toMatchObject({
+      estado: 'criticada',
+      aprovadaPelaPolitica: false,
+      critica: { veredito: 'aprovado', vereditoDoCritico: 'ajustar', achados: [medio] },
+    })
+    expect(await pegarTurno(w1, depois(3))).toBeNull() // a vez é do dono
   })
 
   test('saída fora do formato é falha com recuo; reserva vencida libera um turno novo', async () => {

@@ -44,6 +44,7 @@ import { parteDoTeste } from './teste'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
+  vereditoDaCritica,
   proximoTurno,
   type DecisaoDoTurno,
   type EstadoDaRevisao,
@@ -707,7 +708,12 @@ async function aplicarDoCritico(
 ): Promise<boolean> {
   const lida = respostaDoCriticoSchema.safeParse(saida)
   if (!lida.success || turno.revisaoId === null) return false
-  const critica = lida.data
+  // a política decide pelo que os achados dizem; o veredito do agente fica registrado ao lado
+  const critica = {
+    ...lida.data,
+    veredito: vereditoDaCritica(lida.data),
+    vereditoDoCritico: lida.data.veredito,
+  }
   const revisao = await tx.revisaoDoPlano.findUniqueOrThrow({
     where: { id: turno.revisaoId },
     select: {
@@ -741,6 +747,7 @@ async function aplicarDoCritico(
       temTela: revisao.plano.demanda.temTela,
       conteudo: revisao.conteudo,
       critica: critica.veredito,
+      achadosMedios: critica.achados.filter((a) => a.gravidade === 'media').length,
       etapas: (revisao.etapasPropostas ?? []) as {
         arquivos: string[]
         verificacao: string
