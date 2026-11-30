@@ -65,3 +65,24 @@ kit antigo, integrações de PR do Warren), cada remoção num PR com revisão. 
 
 - 30/11/2026: dono aprovou o plano com as três recomendações (virar todos os projetos de uma vez depois da
   conferência; Seeds vira histórico com as issues abertas como demandas; escritório com o visual atual).
+
+## Execução (30/11/2026)
+
+- **M6a/M6c:** os 8 projetos com `motorPadrao = v2`; `.fabrica/config.json` com `verificacao` e `preparo` nos
+  repositórios de cliente (ChurchManager#126, igreja-paraiso#9, motor-adaptativo-apolices#89).
+- **Drenagem:** nenhuma demanda legada aberta. WhatsApp Door continua no motor novo (169fb624); duplicadas
+  encerradas; Relatos conferida no ar pelo dono; Modo editor segue na demanda v2 569582d7.
+- **O que só o kit antigo fazia:** a busca com IA e o conserto de publicação passaram ao worker novo (#330,
+  #332; a busca roda como o agente isolado, nunca junto com uma tarefa). O atendente do Decidir não foi
+  portado: ele só respondia conversas que o próprio Warren criava.
+- **M6b:** escritório e Início leem o motor novo pela mesma função (`retratoAtual`, #331).
+- **M6d:** `fabrica-fila` e `warren.service` parados e desabilitados (não desinstalados); banco do Warren em
+  `~/backups/2026-11-30/warren-final.tar.gz` na oficina; token "Oficina" da fonte antiga revogado (o Flow
+  recusa o retrato antigo); 21 PRs de registro do Warren fechados.
+- **Retorno:** reabilitar os serviços (`systemctl --user enable --now fabrica-fila`,
+  `sudo systemctl enable --now warren`) e criar um token novo em Configurações → Fábrica de agentes.
+- **M6e:** Seeds vira histórico. FLOW-bd28 e FLOW-7fff fechadas (já entregues). Incrementos 4, 5a, 5b, 6 e 7
+  ficaram abertos no Seeds: a reforma de 18/11 congelou ambientes, homologação e publicação com autorização,
+  e o Início substituiu a Visão Geral; virar demanda faria a Fábrica trabalhar em escopo cortado. Decisão do
+  dono pendente.
+- **M6f:** limpeza do código do Warren a partir de 14/12/2026.
