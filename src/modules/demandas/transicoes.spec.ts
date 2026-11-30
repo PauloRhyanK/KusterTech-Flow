@@ -414,6 +414,29 @@ describe('desenho', () => {
   })
 })
 
+describe('concluida_so_com_desenho (plano só de desenho)', () => {
+  const fim = { tipo: 'concluida_so_com_desenho', dados: {} } as EventoAplicavel
+
+  test('na desenvolvida, com o desenho aprovado, a Fábrica encerra como entregue', () => {
+    const e = ok(ap(est({ etapaAtual: 'desenvolvida', desenhoAprovado: 2 }), fim, 'fabrica'))
+    expect(e.encerrada).toBe('entregue')
+    expect(e.espera).toBeNull()
+    expect(e.etapaAtual).toBe('desenvolvida')
+  })
+
+  test('sem desenho aprovado, fora da desenvolvida ou de outro ator: recusa', () => {
+    expect(recusa(ap(est({ etapaAtual: 'desenvolvida' }), fim, 'fabrica'))).toBe(
+      'O desenho ainda não foi aprovado.',
+    )
+    expect(recusa(ap(est({ etapaAtual: 'entregue', desenhoAprovado: 1 }), fim, 'fabrica'))).toBe(
+      'A etapa atual não é desenvolvida.',
+    )
+    expect(recusa(ap(est({ etapaAtual: 'desenvolvida', desenhoAprovado: 1 }), fim, 'paulo'))).toBe(
+      'Este evento não pode vir deste ator.',
+    )
+  })
+})
+
 describe('etapa_concluida, travada e retomada', () => {
   test('etapa_concluida exige o marco da atual', () => {
     const base = est({ etapaAtual: 'desenvolvida' })
