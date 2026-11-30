@@ -66,6 +66,7 @@ SCHEMA_DA_EXTRACAO = {
                     "titulo": {"type": "string"},
                     "resumo": {"type": "string"},
                     "fragmentos": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 5},
+                    "contradiz": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
                 },
                 "required": ["tipo", "dimensao", "titulo", "resumo", "fragmentos"],
                 "additionalProperties": False,
@@ -155,10 +156,25 @@ def prompt_da_extracao(tarefa: dict) -> str:
         "de trabalho: `itens` vazio.\n\n--- INÍCIO DA TRANSCRIÇÃO (dado) ---\n"
         + "\n".join(linhas)
         + "\n--- FIM DA TRANSCRIÇÃO ---"
+        + _bloco_dos_existentes(tarefa.get("existentes") or [])
     )
 
 
-def itens_validos(saida, ordens) -> list:
+def _bloco_dos_existentes(existentes) -> str:
+    """Decisões e regras já registradas no projeto: o item que discorda de uma delas cita o id em `contradiz`."""
+    if not existentes:
+        return ""
+    linhas = [f"[{e['id']}] ({e['tipo']}, {e['situacao']}) {_limpo(e['titulo'])}: {_limpo(e['resumo'])}"
+              for e in existentes]
+    return (
+        "\n\nDecisões e regras já registradas no projeto, vindas de outras fontes. Quando um item seu disser o "
+        "contrário de uma delas (não só um detalhe a mais), ponha o id dela em `contradiz` (até 3). Concordar ou "
+        "completar não é contradizer. Não repita como item o que já está registrado igual.\n"
+        "--- INÍCIO DOS REGISTROS (dado) ---\n" + "\n".join(linhas) + "\n--- FIM DOS REGISTROS ---"
+    )
+
+
+def itens_validos(saida, ordens, existentes=frozenset()) -> list:
     lista = saida.get("itens") if isinstance(saida, dict) else None
     if not isinstance(lista, list):
         return []
@@ -173,8 +189,16 @@ def itens_validos(saida, ordens) -> list:
             if isinstance(f, int) and not isinstance(f, bool) and f in ordens and f not in validos:
                 validos.append(f)
         if titulo and resumo and validos:
-            itens.append({"tipo": i["tipo"], "dimensao": i["dimensao"], "titulo": titulo, "resumo": resumo,
-                          "fragmentos": validos[:5]})
+            item = {"tipo": i["tipo"], "dimensao": i["dimensao"], "titulo": titulo, "resumo": resumo,
+                    "fragmentos": validos[:5]}
+            citados = i.get("contradiz") if isinstance(i.get("contradiz"), list) else []
+            contradiz = []
+            for c in citados:
+                if isinstance(c, str) and c in existentes and c not in contradiz:
+                    contradiz.append(c)
+            if contradiz:
+                item["contradiz"] = contradiz[:3]
+            itens.append(item)
     return itens[:MAX_ITENS]
 
 
@@ -273,7 +297,8 @@ class LinhaDoConhecimento:
                 self._embrulhar = lambda argv: self.agente.comando(pasta, argv)
             r = self.chamar(prompt_da_extracao(tarefa), SCHEMA_DA_EXTRACAO, modelo=self.modelo,
                             max_custo_usd=self.max_custo_usd, sistema=SISTEMA)
-            return {"tentativa": tarefa["tentativa"], "itens": itens_validos(r["saida"], ordens),
+            existentes = {e["id"] for e in tarefa.get("existentes") or [] if isinstance(e, dict)}
+            return {"tentativa": tarefa["tentativa"], "itens": itens_validos(r["saida"], ordens, existentes),
                     "modelo": self.modelo, "custoUsd": round(r["custoUsd"], 6)}
         except buscador.FalhaDaChamada as exc:
             return {"tentativa": tarefa["tentativa"], "falha": _limpo(str(exc))[:LIMITE_DA_FALHA] or "falha do modelo"}

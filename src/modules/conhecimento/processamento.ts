@@ -43,6 +43,43 @@ export interface TarefaParaOWorker {
   /** Áudio curto do Estúdio: o worker mede a duração real e falha (com ela) acima de 180 s. */
   curto?: true
   fragmentos?: { ordem: number; inicioSeg: number | null; fimSeg: number | null; texto: string }[]
+  /**
+   * Extração: decisões e regras já registradas no mesmo escopo (de outras fontes), para o modelo marcar em
+   * `contradiz` as que esta reunião contraria (AC22). Só o resumo curto; texto de item é dado, nunca instrução.
+   */
+  existentes?: ItemExistente[]
+}
+
+export interface ItemExistente {
+  id: string
+  tipo: string
+  situacao: string
+  titulo: string
+  resumo: string
+}
+
+/** Quantos itens existentes vão no pacote da extração (os mais recentes). */
+export const MAX_EXISTENTES = 40
+const SITUACOES_COMPARAVEIS = ['confirmado', 'proposta', 'em_revisao', 'contestado']
+
+/** Decisões e regras do mesmo escopo, de outras fontes: com o que a extração compara (AC22). */
+async function existentesDoEscopo(
+  tx: Tx | typeof db,
+  fonte: { id: string; clienteId: string | null; projetoId: string | null },
+): Promise<ItemExistente[]> {
+  const itens = await tx.itemDeConhecimento.findMany({
+    where: {
+      clienteId: fonte.clienteId,
+      projetoId: fonte.projetoId,
+      tipo: { in: ['decisao', 'regra'] },
+      situacao: { in: SITUACOES_COMPARAVEIS },
+      NOT: { chave: { startsWith: PREFIXO_DA_PROPOSTA(fonte.id) } },
+    },
+    orderBy: { atualizadoEm: 'desc' },
+    take: MAX_EXISTENTES,
+    select: { id: true, tipo: true, situacao: true, titulo: true, resumo: true },
+  })
+  return itens.map((i) => ({ ...i, resumo: i.resumo.slice(0, 300) }))
 }
 
 /**
@@ -130,6 +167,9 @@ export async function pegarTarefaDeConhecimento(
       tamanho: true,
       fonte: {
         select: {
+          id: true,
+          clienteId: true,
+          projetoId: true,
           titulo: true,
           tipo: true,
           dataDoDocumento: true,
@@ -159,12 +199,14 @@ export async function pegarTarefaDeConhecimento(
     ) {
       tarefa.curto = true
     }
-  } else
+  } else {
     tarefa.fragmentos = await db.fragmento.findMany({
       where: { revisaoId: pega.revisaoId },
       orderBy: { ordem: 'asc' },
       select: { ordem: true, inicioSeg: true, fimSeg: true, texto: true },
     })
+    tarefa.existentes = await existentesDoEscopo(db, r.fonte)
+  }
   return tarefa
 }
 
@@ -317,6 +359,8 @@ async function aplicarExtracao(
     select: { id: true, chave: true, situacao: true },
   })
   const porChave = new Map(existentes.map((i) => [i.chave, i]))
+  // só vale contrariar o que o pacote podia mostrar (mesmo escopo, outra fonte): o resto é ignorado
+  const comparaveis = new Set((await existentesDoEscopo(tx, fonte)).map((i) => i.id))
   const vistas = new Set<string>()
   for (const item of itens) {
     const chave = chaveDaProposta(fonte.id, item.tipo, item.titulo)
@@ -328,9 +372,14 @@ async function aplicarExtracao(
     const evidencias = fragmentos.map((fragmentoId) => ({ revisaoId, fragmentoId }))
     const atual = porChave.get(chave)
     if (atual && atual.situacao !== 'proposta') continue // curado: a curadoria manda
+    const contradiz = [...new Set(item.contradiz ?? [])].filter((id) => comparaveis.has(id))
     if (atual) {
       await guardarVersao(tx, atual.id, { autorId: null, motivo: 'fonte reprocessada' })
       await tx.evidenciaDoItem.deleteMany({ where: { itemId: atual.id } })
+      await tx.relacaoDeConhecimento.deleteMany({
+        where: { origemId: atual.id, tipo: 'contradiz', estado: 'proposta' },
+      })
+      await proporConflitos(tx, atual.id, contradiz, fonte.id)
       await tx.itemDeConhecimento.update({
         where: { id: atual.id },
         data: {
@@ -343,7 +392,8 @@ async function aplicarExtracao(
       })
       continue
     }
-    await tx.itemDeConhecimento.create({
+    const novo = await tx.itemDeConhecimento.create({
+      select: { id: true },
       data: {
         chave,
         camada: escopo.projetoId ? 'projeto' : escopo.clienteId ? 'biblioteca' : 'empresa',
@@ -358,6 +408,7 @@ async function aplicarExtracao(
         evidencias: { create: evidencias },
       },
     })
+    await proporConflitos(tx, novo.id, contradiz, fonte.id)
   }
   // proposta antiga desta fonte que não voltou: sai (ninguém curou)
   const saem = existentes.filter((i) => i.situacao === 'proposta' && !vistas.has(i.chave))
@@ -401,4 +452,20 @@ export async function reprocessarFonte(
     if (revisao.caminho === null) throw new ErroDeDominio('O original já foi apagado.')
   }
   await db.$transaction((tx) => abrirTarefa(tx, revisao.id, etapa))
+}
+
+/** A proposta nova discorda de itens já registrados: relação `contradiz` proposta, que o dono resolve (AC22). */
+async function proporConflitos(
+  tx: Tx,
+  origemId: string,
+  destinos: readonly string[],
+  fonteId: string,
+): Promise<void> {
+  for (const destinoId of destinos) {
+    await tx.relacaoDeConhecimento.upsert({
+      where: { origemId_destinoId_tipo: { origemId, destinoId, tipo: 'contradiz' } },
+      create: { origemId, destinoId, tipo: 'contradiz', estado: 'proposta', fonteId },
+      update: {},
+    })
+  }
 }

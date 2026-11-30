@@ -1,0 +1,503 @@
+/**
+ * O que saiu das reuniões (K2, telas; desenho aprovado em
+ * docs/superpowers/specs/2026-11-30-k2-reunioes-curadoria-desenho.html). Decisões e regras vão ao Decidir, uma por
+ * vez, agrupadas por reunião; duas reuniões que discordam viram um conflito que só o dono resolve (AC22); os fatos
+ * simples ficam na Curadoria, confirmáveis em lote. Toda escrita confere a permissão de curar no escopo e o estado
+ * atual de novo; nada aqui cria demanda.
+ */
+import { Prisma } from '@prisma/client'
+import { ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { ErroDeDominio } from '@/lib/erros'
+import { caminhoDoArquivo } from '@/modules/demandas/arquivos'
+import { podeLer, type EscopoDoLeitor } from './escopo'
+import { podeMudar, type Situacao } from './estados'
+import { PREFIXO_DA_PROPOSTA } from './extracao'
+import { exigirCurar, mudarSituacao } from './itens'
+import { escopoDoLeitor } from './leitor'
+import {
+  desfechoDoConflito,
+  motivoDaContestacao,
+  podeConfirmarSozinho,
+  trechoPrincipal,
+  vaiAoDecidir,
+  type EscolhaDoConflito,
+} from './model'
+import { guardarVersao } from './versoes'
+
+type Tx = Prisma.TransactionClient
+
+export interface TrechoParaOuvir {
+  revisaoId: string
+  inicioSeg: number | null
+  fimSeg: number | null
+  texto: string
+  /** O original ainda está guardado e é áudio ou vídeo: dá para ouvir o trecho. */
+  audio: boolean
+}
+
+export interface FonteDaProposta {
+  id: string
+  titulo: string
+  /** A data da reunião (ou a do envio, sem ela). */
+  data: Date
+  duracaoSeg: number | null
+  projeto: string | null
+}
+
+export interface PropostaDaReuniao {
+  itemId: string
+  tipo: string
+  situacao: string
+  titulo: string
+  resumo: string
+  trecho: TrechoParaOuvir | null
+}
+
+export interface ReuniaoComPropostas {
+  fonte: FonteDaProposta
+  propostas: PropostaDaReuniao[]
+  /** Na curadoria: quantas perguntas desta reunião foram ao Decidir. */
+  foramAoDecidir: number
+}
+
+export interface LadoDoConflito extends PropostaDaReuniao {
+  fonte: FonteDaProposta | null
+}
+
+export interface ConflitoDeReunioes {
+  relacaoId: string
+  desde: Date
+  /** A proposta que chegou agora e discorda. */
+  nova: LadoDoConflito
+  /** O que já estava registrado (vigente ou proposto). */
+  existente: LadoDoConflito
+}
+
+const ATIVAS_NO_CONFLITO = ['proposta', 'em_revisao', 'confirmado', 'contestado', 'hipotese']
+
+const SELECAO_DO_ITEM = {
+  id: true,
+  chave: true,
+  tipo: true,
+  situacao: true,
+  titulo: true,
+  resumo: true,
+  clienteId: true,
+  projetoId: true,
+  atualizadoEm: true,
+  evidencias: {
+    orderBy: { criadaEm: 'asc' },
+    take: 5,
+    select: {
+      fragmento: { select: { inicioSeg: true, fimSeg: true, texto: true } },
+      revisao: {
+        select: {
+          id: true,
+          caminho: true,
+          mime: true,
+          fonte: {
+            select: {
+              id: true,
+              titulo: true,
+              estado: true,
+              ideiaId: true,
+              dataDoDocumento: true,
+              criadaEm: true,
+              duracaoSeg: true,
+              projeto: { select: { nome: true } },
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.ItemDeConhecimentoSelect
+
+type LinhaDoItem = Prisma.ItemDeConhecimentoGetPayload<{ select: typeof SELECAO_DO_ITEM }>
+
+const ouvivel = (mime: string) => mime.startsWith('audio/') || mime.startsWith('video/')
+
+function fonteDoItem(i: LinhaDoItem): FonteDaProposta | null {
+  const f = i.evidencias.find(
+    (e) => e.revisao.fonte.estado !== 'removida' && e.revisao.fonte.ideiaId === null,
+  )?.revisao.fonte
+  if (!f) return null
+  return {
+    id: f.id,
+    titulo: f.titulo,
+    data: f.dataDoDocumento ?? f.criadaEm,
+    duracaoSeg: f.duracaoSeg,
+    projeto: f.projeto?.nome ?? null,
+  }
+}
+
+function proposta(i: LinhaDoItem): PropostaDaReuniao {
+  const trechos = i.evidencias
+    .filter((e) => e.fragmento !== null && e.revisao.fonte.estado !== 'removida')
+    .map((e) => ({
+      revisaoId: e.revisao.id,
+      inicioSeg: e.fragmento!.inicioSeg,
+      fimSeg: e.fragmento!.fimSeg,
+      texto: e.fragmento!.texto.slice(0, 600),
+      audio: e.revisao.caminho !== null && ouvivel(e.revisao.mime),
+    }))
+  return {
+    itemId: i.id,
+    tipo: i.tipo,
+    situacao: i.situacao,
+    titulo: i.titulo,
+    resumo: i.resumo,
+    trecho: trechoPrincipal(trechos),
+  }
+}
+
+/** Ids dos itens ligados por um conflito ainda aberto (a nova proposta e o que ela contraria seguem ativos). */
+async function conflitosAbertos(c: Tx | typeof db) {
+  return c.relacaoDeConhecimento.findMany({
+    where: {
+      tipo: 'contradiz',
+      estado: 'proposta',
+      origem: { situacao: 'proposta' },
+      destino: { situacao: { in: ATIVAS_NO_CONFLITO } },
+    },
+    orderBy: { criadaEm: 'asc' },
+    take: 100,
+    select: { id: true, origemId: true, destinoId: true, criadaEm: true },
+  })
+}
+
+/** Propostas extraídas de fontes (ainda sem curadoria), lidas pelo escopo do leitor. */
+async function propostasExtraidas(escopo: EscopoDoLeitor): Promise<LinhaDoItem[]> {
+  const itens = await db.itemDeConhecimento.findMany({
+    where: { situacao: 'proposta', chave: { startsWith: 'fonte-' } },
+    orderBy: { criadoEm: 'asc' },
+    take: 300,
+    select: SELECAO_DO_ITEM,
+  })
+  return itens.filter((i) => podeLer(i, escopo))
+}
+
+function agrupar(
+  itens: LinhaDoItem[],
+): Map<string, { fonte: FonteDaProposta; itens: LinhaDoItem[] }> {
+  const grupos = new Map<string, { fonte: FonteDaProposta; itens: LinhaDoItem[] }>()
+  for (const i of itens) {
+    const fonte = fonteDoItem(i)
+    if (fonte === null) continue
+    const g = grupos.get(fonte.id) ?? { fonte, itens: [] }
+    g.itens.push(i)
+    grupos.set(fonte.id, g)
+  }
+  return grupos
+}
+
+const porData = (a: ReuniaoComPropostas, b: ReuniaoComPropostas) =>
+  a.fonte.data.getTime() - b.fonte.data.getTime()
+
+/**
+ * O que vai ao Decidir: as reuniões com decisões ou regras a confirmar (sem as que estão em conflito) e os
+ * conflitos entre reuniões. Leitura interna; quem expõe ao usuário já conferiu a leitura do Decidir.
+ */
+export async function reunioesParaODecidir(
+  escopo: EscopoDoLeitor,
+): Promise<{ reunioes: ReuniaoComPropostas[]; conflitos: ConflitoDeReunioes[] }> {
+  const [itens, abertos] = await Promise.all([propostasExtraidas(escopo), conflitosAbertos(db)])
+  const emConflito = new Set(abertos.flatMap((r) => [r.origemId, r.destinoId]))
+  const reunioes = [
+    ...agrupar(
+      itens.filter(
+        (i) => !emConflito.has(i.id) && vaiAoDecidir({ tipo: i.tipo, emConflito: false }),
+      ),
+    ).values(),
+  ]
+    .map((g) => ({ fonte: g.fonte, propostas: g.itens.map(proposta), foramAoDecidir: 0 }))
+    .sort(porData)
+
+  const lados = await db.itemDeConhecimento.findMany({
+    where: { id: { in: [...emConflito] } },
+    select: SELECAO_DO_ITEM,
+  })
+  const porId = new Map(lados.filter((i) => podeLer(i, escopo)).map((i) => [i.id, i]))
+  const conflitos: ConflitoDeReunioes[] = []
+  for (const r of abertos) {
+    const nova = porId.get(r.origemId)
+    const existente = porId.get(r.destinoId)
+    // o leitor precisa ver os dois lados; sem um deles, o conflito não aparece para ele
+    if (!nova || !existente) continue
+    conflitos.push({
+      relacaoId: r.id,
+      desde: r.criadaEm,
+      nova: { ...proposta(nova), fonte: fonteDoItem(nova) },
+      existente: { ...proposta(existente), fonte: fonteDoItem(existente) },
+    })
+  }
+  return { reunioes, conflitos }
+}
+
+/** Na Curadoria: os fatos simples de cada reunião (o que não é decisão, regra nem conflito). */
+export async function fatosDasReunioes(s: Sujeito): Promise<ReuniaoComPropostas[]> {
+  exigirPermissao(s, 'conhecimento.ler')
+  const escopo = await escopoDoLeitor(s)
+  const [itens, abertos] = await Promise.all([propostasExtraidas(escopo), conflitosAbertos(db)])
+  const emConflito = new Set(abertos.flatMap((r) => [r.origemId, r.destinoId]))
+  const grupos = agrupar(itens)
+  const reunioes: ReuniaoComPropostas[] = []
+  for (const g of grupos.values()) {
+    const fatos = g.itens.filter(
+      (i) => !vaiAoDecidir({ tipo: i.tipo, emConflito: emConflito.has(i.id) }),
+    )
+    if (fatos.length === 0) continue
+    reunioes.push({
+      fonte: g.fonte,
+      propostas: fatos.map(proposta),
+      foramAoDecidir: g.itens.length - fatos.length,
+    })
+  }
+  return reunioes.sort(porData)
+}
+
+async function lerProposta(itemId: string) {
+  const item = await db.itemDeConhecimento.findUnique({
+    where: { id: itemId },
+    select: {
+      id: true,
+      chave: true,
+      tipo: true,
+      situacao: true,
+      clienteId: true,
+      projetoId: true,
+      _count: { select: { evidencias: true } },
+    },
+  })
+  if (!item) throw new ErroDeDominio('Proposta não encontrada.')
+  return item
+}
+
+async function temConflitoAberto(itemId: string): Promise<boolean> {
+  const abertos = await conflitosAbertos(db)
+  return abertos.some((r) => r.origemId === itemId || r.destinoId === itemId)
+}
+
+export type AcaoNaProposta = 'confirmar' | 'contestar' | 'rejeitar'
+
+/**
+ * Confirmar, contestar (com uma frase do que está errado) ou rejeitar uma proposta. Confirmar recusa a proposta em
+ * conflito: nenhuma reunião revoga a outra sozinha (AC22).
+ */
+export async function decidirProposta(
+  s: Sujeito,
+  itemId: string,
+  acao: AcaoNaProposta,
+  motivo: string = '',
+  agora: Date = new Date(),
+): Promise<void> {
+  const item = await lerProposta(itemId)
+  await exigirCurar(s, item)
+  if (item.situacao !== 'proposta') throw new ErroDeDominio('Esta proposta já foi decidida.')
+  if (acao === 'confirmar') {
+    const recusa = podeConfirmarSozinho({
+      situacao: item.situacao,
+      emConflito: await temConflitoAberto(itemId),
+      temFonte: item._count.evidencias > 0,
+    })
+    if (recusa) throw new ErroDeDominio(recusa)
+    await mudarSituacao(s, itemId, 'confirmado', { motivo: 'confirmado no Decidir' }, agora)
+    return
+  }
+  if (acao === 'contestar') {
+    const lido = motivoDaContestacao(motivo)
+    if ('erro' in lido) throw new ErroDeDominio(lido.erro)
+    await mudarSituacao(s, itemId, 'contestado', { motivo: lido.texto }, agora)
+    return
+  }
+  await mudarSituacao(s, itemId, 'rejeitado', { motivo: 'rejeitado no Decidir' }, agora)
+  // proposta rejeitada não discorda de mais nada
+  await db.relacaoDeConhecimento.updateMany({
+    where: { origemId: itemId, tipo: 'contradiz', estado: 'proposta' },
+    data: { estado: 'rejeitada', decididaEm: agora },
+  })
+}
+
+/**
+ * Confirma de uma vez os fatos simples de uma reunião. Cada um é conferido de novo: ainda proposta, desta reunião,
+ * não é decisão nem regra e não está em conflito. Os que não passam ficam como estão.
+ */
+export async function confirmarFatosEmLote(
+  s: Sujeito,
+  fonteId: string,
+  itemIds: readonly string[],
+  agora: Date = new Date(),
+): Promise<{ confirmados: number; ficaram: number }> {
+  exigirPermissao(s, 'conhecimento.curar')
+  const ids = [...new Set(itemIds)].slice(0, 100)
+  const abertos = await conflitosAbertos(db)
+  const emConflito = new Set(abertos.flatMap((r) => [r.origemId, r.destinoId]))
+  let confirmados = 0
+  for (const id of ids) {
+    const item = await db.itemDeConhecimento.findUnique({
+      where: { id },
+      select: { situacao: true, chave: true, tipo: true, _count: { select: { evidencias: true } } },
+    })
+    const valido =
+      item !== null &&
+      item.situacao === 'proposta' &&
+      item.chave.startsWith(PREFIXO_DA_PROPOSTA(fonteId)) &&
+      !vaiAoDecidir({ tipo: item.tipo, emConflito: emConflito.has(id) }) &&
+      item._count.evidencias > 0
+    if (!valido) continue
+    await mudarSituacao(s, id, 'confirmado', { motivo: 'confirmado em lote na curadoria' }, agora)
+    confirmados++
+  }
+  return { confirmados, ficaram: ids.length - confirmados }
+}
+
+async function mudarNaTransacao(
+  tx: Tx,
+  s: Sujeito,
+  itemId: string,
+  de: string,
+  para: Situacao,
+  motivo: string,
+  agora: Date,
+): Promise<void> {
+  const temFonte = (await tx.evidenciaDoItem.count({ where: { itemId } })) > 0
+  const recusa = podeMudar(de as Situacao, para, { temFonte, podeCurar: true })
+  if (recusa) throw new ErroDeDominio(recusa)
+  await guardarVersao(tx, itemId, { autorId: s.usuarioId, motivo })
+  await tx.itemDeConhecimento.update({
+    where: { id: itemId },
+    data: {
+      situacao: para,
+      ...(para === 'confirmado' ? { aprovadoPorId: s.usuarioId, aprovadoEm: agora } : {}),
+    },
+  })
+}
+
+export const LIMITE_DA_PROPRIA = 2000
+
+/**
+ * Duas reuniões discordam (AC22): o dono escolhe qual vale (ou escreve a regra com as palavras dele). A escolhida
+ * fica confirmada (vigente); a outra sai para o histórico (substituída ou rejeitada) e a troca fica registrada.
+ */
+export async function resolverConflito(
+  s: Sujeito,
+  relacaoId: string,
+  escolha: EscolhaDoConflito,
+  texto: string = '',
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'conhecimento.curar')
+  const propria = texto.trim()
+  if (escolha === 'propria' && (propria === '' || propria.length > LIMITE_DA_PROPRIA)) {
+    throw new ErroDeDominio(`Escreva a regra que vale em até ${LIMITE_DA_PROPRIA} caracteres.`)
+  }
+  await db.$transaction(async (tx) => {
+    // trava a relação: duas respostas ao mesmo conflito não se cruzam
+    await tx.$queryRaw`SELECT 1 FROM "RelacaoDeConhecimento" WHERE "id" = ${relacaoId} FOR UPDATE`
+    const r = await tx.relacaoDeConhecimento.findUnique({
+      where: { id: relacaoId },
+      select: {
+        tipo: true,
+        estado: true,
+        origem: { select: { id: true, situacao: true, clienteId: true, projetoId: true } },
+        destino: { select: { id: true, situacao: true, clienteId: true, projetoId: true } },
+      },
+    })
+    if (!r || r.tipo !== 'contradiz') throw new ErroDeDominio('Conflito não encontrado.')
+    await exigirCurar(s, r.origem)
+    await exigirCurar(s, r.destino)
+    if (r.estado !== 'proposta') throw new ErroDeDominio('Este conflito já foi resolvido.')
+    if (r.origem.situacao !== 'proposta') {
+      throw new ErroDeDominio('A proposta desta reunião já foi decidida.')
+    }
+    const desfecho = desfechoDoConflito(escolha, {
+      nova: r.origem.situacao,
+      existente: r.destino.situacao,
+    })
+    const motivo =
+      escolha === 'existente'
+        ? 'conflito: vale o que já estava registrado'
+        : escolha === 'nova'
+          ? 'conflito: vale a reunião mais nova'
+          : 'conflito: o dono escreveu a regra que vale'
+    if (escolha === 'propria') {
+      await guardarVersao(tx, r.origem.id, { autorId: s.usuarioId, motivo: 'texto do dono' })
+      await tx.itemDeConhecimento.update({
+        where: { id: r.origem.id },
+        data: { resumo: propria, versao: agora.toISOString().slice(0, 10) },
+      })
+    }
+    if (desfecho.nova) {
+      await mudarNaTransacao(tx, s, r.origem.id, r.origem.situacao, desfecho.nova, motivo, agora)
+    }
+    if (desfecho.existente) {
+      await mudarNaTransacao(
+        tx,
+        s,
+        r.destino.id,
+        r.destino.situacao,
+        desfecho.existente,
+        motivo,
+        agora,
+      )
+    }
+    await tx.relacaoDeConhecimento.update({
+      where: { id: relacaoId },
+      data: { estado: 'confirmada', decididaEm: agora, criadaPorId: s.usuarioId },
+    })
+    if (escolha !== 'existente') {
+      await tx.relacaoDeConhecimento.upsert({
+        where: {
+          origemId_destinoId_tipo: {
+            origemId: r.origem.id,
+            destinoId: r.destino.id,
+            tipo: 'substitui',
+          },
+        },
+        create: {
+          origemId: r.origem.id,
+          destinoId: r.destino.id,
+          tipo: 'substitui',
+          estado: 'confirmada',
+          validoDesde: agora,
+          criadaPorId: s.usuarioId,
+          decididaEm: agora,
+        },
+        update: { estado: 'confirmada', decididaEm: agora },
+      })
+    }
+  })
+}
+
+/** O original de uma revisão para ouvir o trecho: só quem lê a fonte, com o arquivo ainda guardado. */
+export async function originalParaOuvir(
+  s: Sujeito,
+  revisaoId: string,
+): Promise<{ caminho: string; mime: string; tamanho: number }> {
+  exigirPermissao(s, 'conhecimento.ler')
+  const r = await db.revisaoDaFonte.findUnique({
+    where: { id: revisaoId },
+    select: {
+      id: true,
+      caminho: true,
+      mime: true,
+      tamanho: true,
+      fonte: {
+        select: { id: true, estado: true, ideiaId: true, clienteId: true, projetoId: true },
+      },
+    },
+  })
+  // a recusa é igual para "não existe" e "não pode ver": não revela a fonte de outro cliente
+  if (!r || r.fonte.ideiaId !== null || !podeLer(r.fonte, await escopoDoLeitor(s))) {
+    throw new ErroDeAutorizacao('conhecimento.ler')
+  }
+  if (r.fonte.estado === 'removida' || r.caminho === null || !ouvivel(r.mime)) {
+    throw new ErroDeDominio('O áudio original desta reunião não está mais guardado.')
+  }
+  return {
+    caminho: caminhoDoArquivo(r.fonte.id, r.id, 'conhecimento'),
+    mime: r.mime,
+    tamanho: r.tamanho,
+  }
+}
