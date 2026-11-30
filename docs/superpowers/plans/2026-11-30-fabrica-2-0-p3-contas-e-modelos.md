@@ -197,7 +197,7 @@ Migration insere `fabrica` (ligada **true**, é a de hoje), `fabrica-reserva`, `
 **Interfaces — Produces:**
 ```python
 # fabrica_agente.py
-def base_do_usuario(nome: str) -> str            # '/srv/<nome>-agente'; 'fabrica' → '/srv/fabrica-agente' (o de hoje)
+def base_do_usuario(nome: str) -> str            # '/srv/fabrica-agente-<nome>' (PR #343); 'fabrica' → '/srv/fabrica-agente'
 PREFIXOS = {"claude": "/opt/claude/claude-", "codex": "/opt/codex/codex-", "agy": "/opt/agy/agy-"}
 CREDENCIAIS = {"claude": (".claude/.credentials.json",), "codex": (".codex/auth.json",), "agy": (...)}  # agy: caminho da P3a
 # novo comando: `fabrica-agente conferir <executor>` → JSON {"login": bool, "assinatura": bool}, sem conteúdo
