@@ -1,6 +1,7 @@
 # Estúdio de Planejamento e Produto: plano de implementação (para aprovação)
 
-> **Estado:** proposta. Nenhum código será escrito antes da aprovação deste plano e dos desenhos (D74).
+> **Estado:** **aprovado pelo dono em 30/11/2026**, com o protótipo (as 8 telas valem como desenho aprovado, D74).
+> As respostas da seção 9 mudaram o plano onde está marcado **(decisão de 30/11)**.
 > **Pedido do dono:** decisões D1–D10, jornada, P0–P3 e "o que não pode acontecer", de 30/11/2026 (fora do
 > repositório, em `.claude/estudio-planejamento-decisoes-do-dono.md`). Esse pedido manda sobre este plano.
 > **Protótipo navegável:** [`docs/superpowers/specs/2026-11-30-estudio-de-planejamento-prototipo/index.html`](../specs/2026-11-30-estudio-de-planejamento-prototipo/index.html)
@@ -437,17 +438,33 @@ A execução na oficina continua sequencial; a ordem acima é de desenvolvimento
 
 ---
 
-## 9. Decisões que preciso de você
+## 9. Decisões do dono (30/11/2026)
 
-Minha recomendação está em negrito.
-
-| # | Pergunta | Recomendo |
+| # | Pergunta | Decisão |
 |---|---|---|
-| 1 | Canvas: começar com um canvas próprio simples ou já com o Doop? | **Próprio primeiro** (o Flow guarda tudo). Doop como editor opcional depois do teste no seu Mac |
-| 2 | Se o Doop passar no teste: ele roda na oficina (~1–1,5 GB a mais) ou em outra máquina? Ele é AGPL: pode usar de graça, mas sem modificar | **Na oficina só se a medição couber com folga**. Senão, fica de fora até haver outra máquina |
-| 3 | No plano mestre, cada demanda filha precisa da sua aprovação de novo? | **Não**, se o plano dela ficar dentro do que você aprovou e o crítico não achar bloqueador. Se sair do escopo, volta para você |
-| 4 | A conversa passa na frente das execuções na fila da oficina? | **Sim**. Turno curto, sem interromper o que já roda |
-| 5 | Áudio gravado na conversa: transcrever na hora, fora da janela noturna (usa CPU da oficina)? | **Sim, até 3 minutos por áudio**. Áudios longos e reuniões seguem na janela noturna |
-| 6 | Avisos no celular: Telegram (já usado nos alertas das VPS) ou notificação do navegador? | **Telegram**, que já existe e não tem custo. Precisa da sua aprovação como exceção à D70 |
-| 7 | O "Planejar comigo" atual: manter junto ou substituir? | **Manter** até o Estúdio passar no aceite do P1. Depois, você decide |
-| 8 | Pesquisa na web e navegador: automáticas ou só quando você pedir? | **Só quando pedir** (gastam tempo da oficina). Conhecimento e demandas parecidas ficam automáticos |
+| 1 | Canvas próprio ou Doop? | **Doop já integrado.** O Flow continua dono das versões e aprovações; o Doop é o editor visual. O visualizador próprio fica só para comparar versões, aprovar e o celular |
+| 2 | Onde roda o Doop | Teste no Mac; **na oficina se a medição couber com folga** (autorizado baixar as imagens e instalar) |
+| 3 | Demandas filhas pedem nova aprovação? | **Não. Depois do plano aprovado, a Fábrica faz tudo sozinha.** Volta para o dono só quando a ideia veio de um cliente (ideia com cliente externo, relato ou ticket), ou quando o crítico mantém um bloqueador depois de 3 rodadas |
+| 4 | Conversa na frente da fila | **Sim** |
+| 5 | Áudio na hora, até 3 min | **Sim** |
+| 6 | Avisos no celular | **Telegram, mesmo bot dos alertas das VPS** (exceção à D70, registrada como D84) |
+| 7 | "Planejar comigo" | **O Estúdio entra já no lugar dele.** As demandas que já estão em planejamento terminam na tela antiga |
+| 8 | Pesquisa na web e navegador | **Um botão simples na conversa para liberar** (desligados até o dono apertar) |
+
+Outras aprovações do mesmo dia: PR #341 (crítico só bloqueia achado alto) e PR #339 (plano P3, contas e
+modelos). Merge de cada incremento sozinho, depois de testes, revisão independente e CI verdes; o dono confere
+no fim de cada fase (P0, P1, P2, P3).
+
+### Mudanças no plano por causa das decisões
+
+- **E7 passa a ser "Doop integrado"** (antes E11): P1a vira a instalação medida (Mac → oficina). O `Canvas.editor`
+  nasce `doop`, e o worker sincroniza com `doop pull/push` com a chave dele, nunca o agente. O quadro do Canvas
+  abre o Doop embutido. Se o embutir falhar (CSP), abre ao lado. Mapa, seleção e "pedir mudança" usam o
+  seletor que o Doop devolve.
+- **E2 e E6:** o nível "Planejar comigo" do formulário de demanda leva ao Estúdio (ideia ligada ao projeto). A tela
+  `/fabrica/planejar/[id]` fica só para as demandas que já estavam em planejamento.
+- **E3 e E17:** pesquisa na web e navegador viram um botão "Liberar pesquisa e navegador" por ideia.
+- **E14:** liberação automática das demandas filhas com aprovação pela política do plano mestre aprovado
+  (`aprovavelPeloPlanoMestre`): o plano da filha dentro do escopo aprovado e sem bloqueador. Ideia de cliente →
+  cada filha vai para o dono.
+- **E19:** avisos pelo Telegram (D84).
