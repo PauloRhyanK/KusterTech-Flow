@@ -10,10 +10,10 @@ import type { NomeDaFerramenta } from './model'
 
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REF = new RegExp(
-  `^(?:item:${UUID}@[\\w.-]{1,40}|fonte:${UUID}#\\d{1,9}|demanda:${UUID}|projeto:${UUID}:[^\\s:][^\\s]{0,300})$`,
+  `^(?:item:${UUID}@[\\w.-]{1,40}|fonte:${UUID}#\\d{1,9}|demanda:${UUID}|projeto:${UUID}(?::[^\\s:][^\\s]{0,300})?)$`,
 )
 
-/** Referências que as ferramentas devolvem: 'item:<uuid>@<versao>' | 'fonte:<uuid>#<seg>' | 'demanda:<uuid>' | 'projeto:<uuid>:<caminho>' */
+/** Referências que as ferramentas devolvem: 'item:<uuid>@<versao>' | 'fonte:<uuid>#<seg>' | 'demanda:<uuid>' | 'projeto:<uuid>' | 'projeto:<uuid>:<caminho>' */
 export const refSchema = z.string().max(400).regex(REF, 'referência fora do formato')
 
 const NOMES_DAS_FERRAMENTAS = ['conhecimento', 'demandas_parecidas', 'ler_projeto'] as const
@@ -28,6 +28,17 @@ export const pedidoDeFerramentaSchema = z.discriminatedUnion('ferramenta', [
   }),
 ])
 export type PedidoDeFerramenta = z.infer<typeof pedidoDeFerramentaSchema>
+
+/**
+ * O worker conta ao Flow o que leu de fato de um projeto autorizado (só os caminhos lidos viram ref). Nunca
+ * vem do parceiro: o worker só repassa pedidos com `ferramenta`.
+ */
+export const leituraDoProjetoSchema = z.strictObject({
+  leitura: z.strictObject({
+    projetoId: z.uuid(),
+    caminhos: z.array(texto(1, 300)).max(5),
+  }),
+})
 
 export const respostaDoParceiroSchema = z.object({
   mensagem: cortado(6000),
