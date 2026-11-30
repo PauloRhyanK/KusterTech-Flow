@@ -38,7 +38,7 @@ const NAO_ENCONTRADA = { erro: 'Busca não encontrada.' }
 const SEM_DEMANDAS = 'Nenhuma demanda neste recorte.'
 
 /** O que a ficha e o texto completo leem de cada demanda. */
-const SELECAO = {
+export const SELECAO_DA_FICHA = {
   id: true,
   titulo: true,
   descricao: true,
@@ -55,7 +55,7 @@ const SELECAO = {
   partes: { select: { objetivo: true }, orderBy: { ordem: 'asc' as const } },
 } as const
 
-type LinhaDaDemanda = {
+export type LinhaDaDemanda = {
   id: string
   titulo: string
   descricao: string | null
@@ -76,7 +76,7 @@ function estadoDaFicha(d: LinhaDaDemanda): string {
   return d.naoChegouDesde ? 'nao_chegou' : 'a_caminho'
 }
 
-function fonteDaFicha(d: LinhaDaDemanda): FonteDaFicha {
+export function fonteDaFicha(d: LinhaDaDemanda): FonteDaFicha {
   return {
     id: d.id,
     titulo: d.titulo,
@@ -123,7 +123,7 @@ export async function pedirBusca(
   const demandas = await db.demanda.findMany({
     where: { projeto: { arquivadoEm: null }, ...ondeDaTabela(entrada.filtros, agora) },
     orderBy: [{ atualizadaEm: 'desc' }, { id: 'asc' }],
-    select: SELECAO,
+    select: SELECAO_DA_FICHA,
   })
   const fichas = demandas.map((d) => fichaDaDemanda(fonteDaFicha(d as LinhaDaDemanda)))
   const loteIds = fichas.map((f) => f.id)
@@ -191,7 +191,10 @@ function falhaInterna(erro: unknown, o: string): Saida<500> {
 }
 
 async function lerDemandas(ids: readonly string[]): Promise<Map<string, LinhaDaDemanda>> {
-  const linhas = await db.demanda.findMany({ where: { id: { in: [...ids] } }, select: SELECAO })
+  const linhas = await db.demanda.findMany({
+    where: { id: { in: [...ids] } },
+    select: SELECAO_DA_FICHA,
+  })
   return new Map(linhas.map((l) => [l.id, l as LinhaDaDemanda]))
 }
 

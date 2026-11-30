@@ -56,23 +56,14 @@ export async function buscarParaDemanda(
   const escopo = await escopoDaDemanda(c, demandaId)
   if (escopo === null) return []
   const clientes = escopo.clientes.length > 0 ? escopo.clientes : ['']
-  // busca textual do K1: os que casam com os termos primeiro; o projeto da demanda desempata
-  const ordem =
-    termos.length > 0
-      ? Prisma.sql`(i.busca @@ ${consultaDosTermos(termos)}) DESC, ts_rank(i.busca, ${consultaDosTermos(termos)}) DESC,`
-      : Prisma.empty
-  const linhas = await c.$queryRaw<
-    (ItemParaOPlanejador & { clienteId: string | null; projetoId: string | null })[]
-  >`
-    SELECT i.id, i.camada, i.titulo, i.resumo, i."origemUrl", i.versao, i.situacao, i."clienteId", i."projetoId"
-    FROM "ItemDeConhecimento" i
-    WHERE i.situacao IN (${Prisma.join([...SITUACOES_UTEIS])})
-      AND i.sensibilidade <> 'restrita'
-      AND (i."validoAte" IS NULL OR i."validoAte" > ${agora})
-      AND (i."clienteId" IS NULL OR i."clienteId" IN (${Prisma.join(clientes)}))
-      AND (i."projetoId" IS NULL OR i."projetoId" = ${escopo.projetoId})
-    ORDER BY ${ordem} (i."projetoId" IS NOT NULL) DESC, i.situacao ASC, i."atualizadoEm" DESC
-    LIMIT ${limite}`
+  const linhas = await itensNoEscopo(
+    c,
+    Prisma.sql`(i."clienteId" IS NULL OR i."clienteId" IN (${Prisma.join(clientes)}))
+      AND (i."projetoId" IS NULL OR i."projetoId" = ${escopo.projetoId})`,
+    termos,
+    agora,
+    limite,
+  )
   return linhas
     .filter((l) => visivelPara(l, escopo))
     .map((l) => ({
@@ -86,6 +77,39 @@ export async function buscarParaDemanda(
     }))
 }
 
+export type LinhaDoItem = ItemParaOPlanejador & {
+  clienteId: string | null
+  projetoId: string | null
+}
+
+/**
+ * Itens úteis (situação útil, não restritos, dentro da validade) que passam no filtro de escopo `onde`
+ * (sobre o alias `i`). Com termos, os que mais casam vêm primeiro; itens de projeto desempatam. Quem chama
+ * confere de novo item a item com a regra pura do seu escopo.
+ */
+export async function itensNoEscopo(
+  c: Cliente,
+  onde: Prisma.Sql,
+  termos: string[],
+  agora: Date,
+  limite: number,
+): Promise<LinhaDoItem[]> {
+  // busca textual do K1: os que casam com os termos primeiro; o projeto desempata
+  const ordem =
+    termos.length > 0
+      ? Prisma.sql`(i.busca @@ ${consultaDosTermos(termos)}) DESC, ts_rank(i.busca, ${consultaDosTermos(termos)}) DESC,`
+      : Prisma.empty
+  return c.$queryRaw<LinhaDoItem[]>`
+    SELECT i.id, i.camada, i.titulo, i.resumo, i."origemUrl", i.versao, i.situacao, i."clienteId", i."projetoId"
+    FROM "ItemDeConhecimento" i
+    WHERE i.situacao IN (${Prisma.join([...SITUACOES_UTEIS])})
+      AND i.sensibilidade <> 'restrita'
+      AND (i."validoAte" IS NULL OR i."validoAte" > ${agora})
+      AND ${onde}
+    ORDER BY ${ordem} (i."projetoId" IS NOT NULL) DESC, i.situacao ASC, i."atualizadoEm" DESC
+    LIMIT ${limite}`
+}
+
 /** "a or b or c" na busca do Postgres, normalizada como o índice. */
 const consultaDosTermos = (termos: string[]) =>
   Prisma.sql`websearch_to_tsquery('portuguese', conhecimento_normalizar(${termos.join(' or ')}))`
@@ -96,6 +120,40 @@ export interface TrechoParaOPlanejador {
   pagina: number | null
   inicioSeg: number | null
   trecho: string
+}
+
+export type LinhaDoTrecho = TrechoParaOPlanejador & {
+  fonteId: string
+  clienteId: string | null
+  projetoId: string | null
+  ideiaId: string | null
+}
+
+/**
+ * Trechos de fontes não removidas e não restritas que passam no filtro de escopo `onde` (sobre o alias
+ * `fo`), os que mais casam com os termos. Sem termos, nada.
+ */
+export async function trechosNoEscopo(
+  c: Cliente,
+  onde: Prisma.Sql,
+  termos: string[],
+  limite: number,
+): Promise<LinhaDoTrecho[]> {
+  if (termos.length === 0) return []
+  const q = consultaDosTermos(termos)
+  return c.$queryRaw<LinhaDoTrecho[]>`
+    SELECT fo.id AS "fonteId", fo.titulo AS fonte, r.numero AS revisao, fr.pagina, fr."inicioSeg",
+      fo."clienteId", fo."projetoId", fo."ideiaId",
+      ts_headline('portuguese', fr.texto, ${q}, 'MaxWords=40, MinWords=15, MaxFragments=1') AS trecho
+    FROM "Fragmento" fr
+    JOIN "RevisaoDaFonte" r ON r.id = fr."revisaoId"
+    JOIN "FonteDeConhecimento" fo ON fo.id = r."fonteId"
+    WHERE fr.busca @@ ${q}
+      AND fo.estado <> 'removida'
+      AND fo.classificacao <> 'restrita'
+      AND ${onde}
+    ORDER BY ts_rank(fr.busca, ${q}) DESC
+    LIMIT ${limite}`
 }
 
 /**
@@ -111,22 +169,13 @@ export async function trechosParaDemanda(
   const escopo = await escopoDaDemanda(c, demandaId)
   if (escopo === null || termos.length === 0) return []
   const clientes = escopo.clientes.length > 0 ? escopo.clientes : ['']
-  const q = consultaDosTermos(termos)
-  const linhas = await c.$queryRaw<
-    (TrechoParaOPlanejador & { clienteId: string | null; projetoId: string | null })[]
-  >`
-    SELECT fo.titulo AS fonte, r.numero AS revisao, fr.pagina, fr."inicioSeg", fo."clienteId", fo."projetoId",
-      ts_headline('portuguese', fr.texto, ${q}, 'MaxWords=40, MinWords=15, MaxFragments=1') AS trecho
-    FROM "Fragmento" fr
-    JOIN "RevisaoDaFonte" r ON r.id = fr."revisaoId"
-    JOIN "FonteDeConhecimento" fo ON fo.id = r."fonteId"
-    WHERE fr.busca @@ ${q}
-      AND fo.estado <> 'removida'
-      AND fo.classificacao <> 'restrita'
-      AND (fo."clienteId" IS NULL OR fo."clienteId" IN (${Prisma.join(clientes)}))
-      AND (fo."projetoId" IS NULL OR fo."projetoId" = ${escopo.projetoId})
-    ORDER BY ts_rank(fr.busca, ${q}) DESC
-    LIMIT ${limite}`
+  const linhas = await trechosNoEscopo(
+    c,
+    Prisma.sql`(fo."clienteId" IS NULL OR fo."clienteId" IN (${Prisma.join(clientes)}))
+      AND (fo."projetoId" IS NULL OR fo."projetoId" = ${escopo.projetoId})`,
+    termos,
+    limite,
+  )
   return linhas
     .filter((l) => visivelPara(l, escopo))
     .map((l) => ({

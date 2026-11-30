@@ -1,0 +1,473 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { MAX_CHAMADAS_POR_TURNO } from '@/modules/estudio/ferramentas-do-flow'
+import { usarFerramenta } from '@/modules/estudio/recepcao-do-worker'
+import { configurarIdeia, criarIdeia, responderNaIdeia } from '@/modules/estudio/service'
+import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
+import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
+import { criarWorker, type TarefaParaWorker } from '@/modules/fabrica-operacao/service'
+import { limparBanco } from './banco-de-teste'
+import { criarDemandaV2 } from './cenario-de-planejamento'
+
+const modulos = vi.hoisted(() => ({ estudio: true }))
+vi.mock('@/lib/modulos', async (original) => {
+  const real = await original<typeof import('@/lib/modulos')>()
+  return {
+    ...real,
+    moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
+      id === 'estudio' ? modulos.estudio : real.moduloAtivo(id),
+  }
+})
+
+const AGORA = new Date('2026-11-30T15:00:00.000Z')
+const min = (n: number) => new Date(AGORA.getTime() + n * 60_000)
+
+let admin: Sujeito
+let clinica: string
+let padaria: string
+let agenda: string
+let site: string
+let portal: string
+let repoAgenda: string
+let repoSite: string
+let token: string
+let workerId: string
+
+async function projeto(nome: string, clienteId: string): Promise<string> {
+  return (
+    await db.projeto.create({
+      data: { nome, nomeNormalizado: nome.toLowerCase(), clientes: { create: { clienteId } } },
+    })
+  ).id
+}
+
+async function repositorio(nome: string, projetoId: string, githubId: number): Promise<string> {
+  return (
+    await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(githubId),
+        instalacaoId: BigInt(1),
+        nomeCompleto: nome,
+        urlHtml: `https://github.com/${nome}`,
+        privado: false,
+        projetoId,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+  ).id
+}
+
+beforeEach(async () => {
+  modulos.estudio = true
+  await limparBanco()
+  const usuario = await db.usuario.create({
+    data: { email: 'admin-ferramentas@local.test', nome: 'Paulo', senhaHash: 'x' },
+  })
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  clinica = (
+    await db.cliente.create({
+      data: { nome: 'Clínica Exemplo', nomeNormalizado: 'clinica exemplo' },
+    })
+  ).id
+  padaria = (
+    await db.cliente.create({
+      data: { nome: 'Padaria Exemplo', nomeNormalizado: 'padaria exemplo' },
+    })
+  ).id
+  agenda = await projeto('Agenda Exemplo', clinica)
+  site = await projeto('Site Exemplo', clinica)
+  portal = await projeto('Portal Exemplo', padaria)
+  repoAgenda = await repositorio('exemplo/agenda', agenda, 9301)
+  repoSite = await repositorio('exemplo/site', site, 9302)
+  await repositorio('exemplo/portal', portal, 9303)
+  const w = await criarWorker(admin, 'oficina-ferramentas')
+  token = w.token
+  workerId = w.id
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+type Config = Parameters<typeof configurarIdeia>[2]
+
+const config = (extra: Partial<Config> = {}): Config => ({
+  parceiro: 'claude:opus',
+  autonomiaDoPlanejamento: 'assistido',
+  aprovacaoVisual: 'cada_tela',
+  nivelDeExecucao: 'aprovar_desenho',
+  escopo: { clientes: [clinica], projetos: [agenda], padroes: false },
+  ferramentas: {},
+  ...extra,
+})
+
+async function ideia(extra: Partial<Config> = {}): Promise<string> {
+  const { ideiaId } = await criarIdeia(
+    admin,
+    { origem: 'ideia', texto: 'Retorno de consultas', clienteId: clinica },
+    min(-60),
+  )
+  await configurarIdeia(admin, ideiaId, config(extra), min(-60))
+  return ideiaId
+}
+
+async function turno(agora: Date = AGORA): Promise<TarefaParaWorker> {
+  const r = await pedirTarefa(`Bearer ${token}`, agora, 'planejamento,estudio')
+  const t = (r.corpo as { tarefa: TarefaParaWorker | null }).tarefa
+  expect(t?.finalidade).toBe('conversar')
+  return t!
+}
+
+async function usar(turnoId: string, corpo: unknown, autorizacao: string = `Bearer ${token}`) {
+  return usarFerramenta(
+    autorizacao,
+    turnoId,
+    {
+      authorization: autorizacao,
+      contentType: 'application/json',
+      contentLength: null,
+      corpo: async () => JSON.stringify(corpo),
+    },
+    AGORA,
+  )
+}
+
+type Conhecimento = {
+  ferramenta: 'conhecimento'
+  itens: { ref: string; titulo: string; situacao: string }[]
+  trechos: { ref: string; fonte: string; trecho: string }[]
+}
+
+async function item(
+  titulo: string,
+  escopo: { clienteId?: string | null; projetoId?: string | null },
+  extra: Record<string, unknown> = {},
+): Promise<string> {
+  return (
+    await db.itemDeConhecimento.create({
+      data: {
+        chave: randomUUID(),
+        camada: escopo.projetoId ? 'projeto' : 'empresa',
+        clienteId: escopo.clienteId ?? null,
+        projetoId: escopo.projetoId ?? null,
+        titulo,
+        resumo: `${titulo}: retorno das consultas.`,
+        versao: '2026-11-30',
+        situacao: 'confirmado',
+        ...extra,
+      },
+    })
+  ).id
+}
+
+async function fonte(
+  titulo: string,
+  texto: string,
+  escopo: { clienteId?: string | null; ideiaId?: string | null },
+): Promise<string> {
+  const f = await db.fonteDeConhecimento.create({
+    data: {
+      titulo,
+      tipo: 'texto',
+      clienteId: escopo.clienteId ?? null,
+      ideiaId: escopo.ideiaId ?? null,
+      criadaPorId: admin.usuarioId,
+      revisoes: {
+        create: {
+          numero: 1,
+          hash: randomUUID(),
+          tamanho: texto.length,
+          mime: 'text/plain',
+          fragmentos: { create: { ordem: 0, texto } },
+        },
+      },
+    },
+  })
+  return f.id
+}
+
+async function conhecimento(turnoId: string, consulta = 'retorno'): Promise<Conhecimento> {
+  const r = await usar(turnoId, { ferramenta: 'conhecimento', consulta })
+  expect(r.status).toBe(200)
+  return r.corpo as Conhecimento
+}
+
+const responder = (turnoId: string, saida: unknown) =>
+  receberResultadoDoTurno(
+    workerId,
+    {
+      idExterno: randomUUID(),
+      turnoId,
+      geracao: 1,
+      resultado: { tipo: 'turno', modelo: 'opus', saida },
+    },
+    AGORA,
+  )
+
+describe('ferramenta conhecimento: só o escopo da ideia', () => {
+  test('item de cliente fora do escopo não volta', async () => {
+    const daClinica = await item('Retorno em até 30 dias', { clienteId: clinica })
+    await item('Retorno da padaria', { clienteId: padaria })
+    await ideia()
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno em até 30 dias'])
+    expect(r.itens[0]!.ref).toBe(`item:${daClinica}@2026-11-30`)
+  })
+
+  test('item de projeto de outro cliente não volta', async () => {
+    await item('Retorno no portal', { projetoId: portal })
+    await item('Retorno na agenda', { projetoId: agenda })
+    await ideia()
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno na agenda'])
+  })
+
+  test('item da empresa só com padrões', async () => {
+    await item('Retorno padrão da empresa', {})
+    await ideia()
+    expect((await conhecimento((await turno()).execucaoId)).itens).toEqual([])
+  })
+
+  test('item da empresa volta com padrões marcados', async () => {
+    await item('Retorno padrão da empresa', {})
+    await ideia({ escopo: { clientes: [clinica], projetos: [], padroes: true } })
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno padrão da empresa'])
+  })
+
+  test('item restrito, em proposta ou vencido não volta', async () => {
+    await item('Retorno restrito', { clienteId: clinica }, { sensibilidade: 'restrita' })
+    await item('Retorno em proposta', { clienteId: clinica }, { situacao: 'proposta' })
+    await item('Retorno vencido', { clienteId: clinica }, { validoAte: min(-1) })
+    await item('Retorno hipótese', { clienteId: clinica }, { situacao: 'hipotese' })
+    await ideia()
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno hipótese'])
+  })
+
+  test('trecho de fonte de outra ideia não volta; o da própria ideia e o do cliente voltam', async () => {
+    // com padrões marcados: a fonte de outra ideia (sem cliente) não pode passar por "da empresa"
+    const ideiaId = await ideia({
+      escopo: { clientes: [clinica], projetos: [agenda], padroes: true },
+    })
+    const outra = (await criarIdeia(admin, { origem: 'ideia', texto: 'Outra coisa' }, min(-90)))
+      .ideiaId
+    const propria = await fonte('Áudio da ideia', 'o retorno é grátis', { ideiaId })
+    await fonte('Áudio de outra ideia', 'o retorno custa caro', { ideiaId: outra })
+    await fonte('Reunião da clínica', 'retorno marcado pela recepção', { clienteId: clinica })
+    await fonte('Reunião da padaria', 'retorno do pão', { clienteId: padaria })
+    const r = await conhecimento((await turno()).execucaoId)
+    expect(r.trechos.map((t) => t.fonte).sort()).toEqual(['Reunião da clínica', 'Áudio da ideia'])
+    expect(r.trechos.map((t) => t.ref)).toContain(`fonte:${propria}#0`)
+  })
+
+  test('toda consulta fica registrada com a finalidade estudio', async () => {
+    const id = await item('Retorno em até 30 dias', { clienteId: clinica })
+    await ideia()
+    await conhecimento((await turno()).execucaoId)
+    const consultas = await db.consultaDeConhecimento.findMany()
+    expect(consultas).toHaveLength(1)
+    expect(consultas[0]).toMatchObject({
+      finalidade: 'estudio',
+      resultados: [`item:${id}@2026-11-30`],
+    })
+  })
+})
+
+describe('ferramenta demandas_parecidas', () => {
+  test('demanda de projeto fora do escopo não volta mesmo com o cliente marcado', async () => {
+    const naAgenda = await criarDemandaV2(agenda, repoAgenda, 'Lembrete de retorno')
+    await criarDemandaV2(site, repoSite, 'Página de retorno')
+    await ideia()
+    const r = await usar((await turno()).execucaoId, {
+      ferramenta: 'demandas_parecidas',
+      consulta: 'lembrete de retorno',
+    })
+    expect(r.status).toBe(200)
+    const corpo = r.corpo as { demandas: { id: string; ref: string; titulo: string }[] }
+    expect(corpo.demandas.map((d) => d.titulo)).toEqual(['Lembrete de retorno'])
+    expect(corpo.demandas[0]!.ref).toBe(`demanda:${naAgenda}`)
+  })
+})
+
+describe('ferramenta ler_projeto', () => {
+  test('projeto do escopo devolve os repositórios para o worker ler', async () => {
+    await ideia()
+    const r = await usar((await turno()).execucaoId, {
+      ferramenta: 'ler_projeto',
+      projetoId: agenda,
+      caminhos: ['README.md'],
+    })
+    expect(r).toEqual({
+      status: 200,
+      corpo: { ferramenta: 'ler_projeto', repositorios: ['exemplo/agenda'] },
+    })
+  })
+
+  test('ler_projeto fora do escopo e projeto inexistente dão a mesma resposta 403', async () => {
+    await ideia()
+    const t = await turno()
+    const fora = await usar(t.execucaoId, { ferramenta: 'ler_projeto', projetoId: portal })
+    const inventado = await usar(t.execucaoId, {
+      ferramenta: 'ler_projeto',
+      projetoId: randomUUID(),
+    })
+    expect(fora).toEqual({ status: 403, corpo: { erro: 'Fora do escopo.' } })
+    expect(inventado).toEqual(fora)
+  })
+})
+
+describe('regras do endpoint', () => {
+  test('ferramenta em modo nao → 403', async () => {
+    await ideia({ ferramentas: { conhecimento: 'nao' } })
+    const r = await usar((await turno()).execucaoId, {
+      ferramenta: 'conhecimento',
+      consulta: 'retorno',
+    })
+    expect(r).toEqual({ status: 403, corpo: { erro: 'Ferramenta não liberada.' } })
+  })
+
+  test('manual sem pedido do dono → 403; com chip → 200', async () => {
+    const ideiaId = await ideia({ ferramentas: { demandas_parecidas: 'manual' } })
+    const pedido = { ferramenta: 'demandas_parecidas', consulta: 'retorno' }
+    const t1 = await turno()
+    expect((await usar(t1.execucaoId, pedido)).status).toBe(403)
+    await responder(t1.execucaoId, { mensagem: 'Certo.' })
+    await responderNaIdeia(
+      admin,
+      ideiaId,
+      { texto: 'Já existe algo assim?', opcao: null, ferramentasPedidas: ['demandas_parecidas'] },
+      min(1),
+    )
+    const t2 = await turno(min(2))
+    expect((await usar(t2.execucaoId, pedido)).status).toBe(200)
+  })
+
+  test('décima chamada → 429', async () => {
+    await ideia()
+    const t = await turno()
+    const pedido = { ferramenta: 'conhecimento', consulta: 'retorno' }
+    for (let i = 0; i < MAX_CHAMADAS_POR_TURNO; i++) {
+      expect((await usar(t.execucaoId, pedido)).status).toBe(200)
+    }
+    expect((await usar(t.execucaoId, pedido)).status).toBe(429)
+  })
+
+  test('turno encerrado → 409', async () => {
+    await ideia()
+    const t = await turno()
+    await db.turnoDePlanejamento.update({
+      where: { id: t.execucaoId },
+      data: { encerradoEm: AGORA },
+    })
+    const r = await usar(t.execucaoId, { ferramenta: 'conhecimento', consulta: 'retorno' })
+    expect(r).toEqual({ status: 409, corpo: { resultado: 'obsoleto' } })
+  })
+
+  test('token de outro worker → 409', async () => {
+    await ideia()
+    const t = await turno()
+    const outro = await criarWorker(admin, 'oficina-outra')
+    const r = await usar(
+      t.execucaoId,
+      { ferramenta: 'conhecimento', consulta: 'retorno' },
+      `Bearer ${outro.token}`,
+    )
+    expect(r).toEqual({ status: 409, corpo: { resultado: 'obsoleto' } })
+  })
+
+  test('token inválido → 401; corpo fora do contrato → 422', async () => {
+    await ideia()
+    const t = await turno()
+    const pedido = { ferramenta: 'conhecimento', consulta: 'retorno' }
+    expect((await usar(t.execucaoId, pedido, 'Bearer fw_invalido')).status).toBe(401)
+    expect((await usar(t.execucaoId, { ferramenta: 'navegar', url: 'x' })).status).toBe(422)
+  })
+
+  test('escopo mudado no meio do turno vale na chamada seguinte', async () => {
+    await item('Retorno em até 30 dias', { clienteId: clinica })
+    const ideiaId = await ideia()
+    const t = await turno()
+    expect((await conhecimento(t.execucaoId)).itens).toHaveLength(1)
+    const lerAgenda = { ferramenta: 'ler_projeto', projetoId: agenda }
+    expect((await usar(t.execucaoId, lerAgenda)).status).toBe(200)
+
+    await configurarIdeia(
+      admin,
+      ideiaId,
+      config({ escopo: { clientes: [], projetos: [], padroes: false } }),
+      min(1),
+    )
+    expect((await conhecimento(t.execucaoId)).itens).toEqual([])
+    expect(await usar(t.execucaoId, lerAgenda)).toEqual({
+      status: 403,
+      corpo: { erro: 'Fora do escopo.' },
+    })
+  })
+
+  test('chamadas ficam no turno e o aplicarDaConversa aceita só as refs devolvidas', async () => {
+    const confirmado = await item('Retorno só até 30 dias', { clienteId: clinica })
+    const ideiaId = await ideia()
+    const t = await turno()
+    const ref = (await conhecimento(t.execucaoId)).itens[0]!.ref
+    expect(ref).toBe(`item:${confirmado}@2026-11-30`)
+    const guardado = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t.execucaoId },
+    })
+    expect(guardado.ferramentas).toMatchObject({
+      chamadas: [{ nome: 'conhecimento', refs: [ref] }],
+    })
+
+    const inventada = `item:${randomUUID()}@2026-11-30`
+    await responder(t.execucaoId, {
+      mensagem: 'O retorno vale por 30 dias.',
+      ferramentasUsadas: [
+        {
+          nome: 'conhecimento',
+          resumo: '1 achado',
+          fontes: [
+            { rotulo: 'Retorno só até 30 dias', ref },
+            { rotulo: 'Inventada', ref: inventada },
+          ],
+        },
+      ],
+      propostas: {
+        decisoes: [
+          { texto: 'Retorno só até 30 dias', ref },
+          { texto: 'Retorno grátis sempre', ref: inventada },
+        ],
+      },
+    })
+    const decisoes = await db.registroDaIdeia.findMany({
+      where: { ideiaId, tipo: 'decisao' },
+      orderBy: { texto: 'asc' },
+    })
+    expect(decisoes.map((d) => [d.texto, d.estado])).toEqual([
+      ['Retorno grátis sempre', 'proposta'],
+      ['Retorno só até 30 dias', 'aprovada'],
+    ])
+    expect(decisoes[1]!.origem).toMatchObject({ doCliente: true, ref })
+    expect(decisoes[0]!.origem).not.toHaveProperty('ref')
+    const mensagem = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId, autor: 'parceiro' },
+    })
+    expect(mensagem.ferramentas).toEqual([
+      {
+        nome: 'conhecimento',
+        resumo: '1 achado',
+        fontes: [{ rotulo: 'Retorno só até 30 dias', ref }],
+      },
+    ])
+  })
+
+  test('módulo desligado → 404', async () => {
+    await ideia()
+    const t = await turno()
+    modulos.estudio = false
+    const r = await usar(t.execucaoId, { ferramenta: 'conhecimento', consulta: 'retorno' })
+    expect(r.status).toBe(404)
+  })
+})
