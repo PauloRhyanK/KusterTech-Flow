@@ -2160,13 +2160,15 @@ model RegistroDaIdeia {
 model MaterialDaIdeia {
   id       String   @id @default(uuid())
   ideiaId  String
-  /// audio, documento, referencia, pesquisa.
+  /// audio, documento, referencia, pesquisa, diagrama.
   tipo     String
   titulo   String
   /// FonteDeConhecimento (áudio, documento).
   fonteId  String?
   /// { ref, resumo } para referência e pesquisa.
   origem   Json?
+  /// Diagrama (E9): o HTML que o parceiro gravou (Archify ou HTML simples). Conteúdo de fora: só em iframe sandbox.
+  html     String?
   criadoEm DateTime @default(now())
   ideia    Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
 

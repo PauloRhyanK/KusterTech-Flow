@@ -4,6 +4,7 @@
  * execuções). A decisão de quem fala é `turnos.ts`; o plano é gravado e aprovado pelas mesmas funções de
  * `service.ts` (validação, versão exata, mudança material).
  */
+import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import type { Andamento } from './mudanca'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -169,7 +170,7 @@ async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<Estudio
 }
 
 export type ResultadoDoTurno =
-  | { tipo: 'turno'; modelo: string; saida: unknown }
+  | { tipo: 'turno'; modelo: string; saida: unknown; arquivos?: Record<string, string> }
   | Exclude<ResultadoDaExecucao, { tipo: 'pr_aberto' } | { tipo: 'sem_pr' }>
 
 const nivelDe = (n: string) => n.toLowerCase() as NivelDaDemanda
@@ -896,6 +897,21 @@ async function aplicarDoTeste(
 }
 
 /**
+ * O evento guarda o resumo dos arquivos do turno (E9), não o HTML: caminho → sha256 e tamanho. O mesmo envio
+ * repetido continua dando o mesmo resumo (`repetido`).
+ */
+function semOHtmlDosArquivos(r: ResultadoDoTurno): unknown {
+  if (r.tipo !== 'turno' || r.arquivos === undefined) return r
+  const arquivos = Object.fromEntries(
+    Object.entries(r.arquivos).map(([caminho, html]) => [
+      caminho,
+      { sha256: createHash('sha256').update(html).digest('hex'), tamanho: html.length },
+    ]),
+  )
+  return { ...r, arquivos }
+}
+
+/**
  * Aplica o resultado de um turno uma única vez (mesmo `idExterno` e conteúdo: `repetido`). Saída fora do
  * formato conta como falha do turno; o planejamento tenta de novo e avisa o dono depois de 3 seguidas.
  */
@@ -910,7 +926,11 @@ export async function receberResultadoDoTurno(
   },
   agora: Date,
 ): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
-  const dados = { turnoId: envio.turnoId, geracao: envio.geracao, resultado: envio.resultado }
+  const dados = {
+    turnoId: envio.turnoId,
+    geracao: envio.geracao,
+    resultado: semOHtmlDosArquivos(envio.resultado),
+  }
   const jaRecebido = async (tx: Tx | typeof db) => {
     const anterior = await tx.eventoOperacional.findUnique({
       where: { idExterno: envio.idExterno },
@@ -948,7 +968,7 @@ export async function receberResultadoDoTurno(
             : turno.finalidade === 'testar'
               ? aplicarDoTeste
               : aplicarDoCritico
-        const ok = await aplicar(tx, turno, r.modelo, r.saida, agora)
+        const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
             where: { id: turno.id },

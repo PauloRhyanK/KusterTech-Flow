@@ -355,3 +355,141 @@ class LerRepositorioTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+RESPOSTA_COM_DESENHOS = {
+    "mensagem": "Desenhei as telas.",
+    "propostas": {
+        "telas": [
+            {"nome": "Escolher horário", "trilha": "Paciente", "arquivo": "saida/telas/escolher-horario.html",
+             "resumo": "Horários do dia"},
+        ],
+        "materiais": [{"titulo": "Fluxo do agendamento", "tipo": "diagrama",
+                       "arquivo": "saida/diagramas/fluxo.html"}],
+    },
+}
+
+
+class DesenhosDaConversaTest(unittest.TestCase):
+    """E9: com "Diagramas e Canvas" liberada, o agente escreve HTML em saida/ e o worker lê só o citado."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self, desenhos=True):
+        c = conversa()
+        if desenhos:
+            c["ferramentas"]["liberadas"] = ["conhecimento", "diagramas_e_telas"]
+        c["canvas"] = None
+        return tw.tarefa(
+            finalidade="conversar", papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus", conversa=c,
+        )
+
+    def _rodar(self, arquivos: dict, resposta: dict, comandos: list):
+        """Agente falso: grava os arquivos na pasta dele e responde entre os marcadores."""
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            raiz = pathlib.Path(cwd)
+            for caminho, conteudo in arquivos.items():
+                alvo = raiz / caminho
+                alvo.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(conteudo, tuple):  # ("link", destino relativo)
+                    alvo.symlink_to(conteudo[1])
+                else:
+                    alvo.write_text(conteudo, encoding="utf-8")
+            texto = "FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM"
+            return ad.Saida("ok", texto=texto)
+        return rodar
+
+    def _rodar_ciclo(self, tarefa, arquivos, resposta):
+        comandos = []
+        f = tw.FlowFalso([tarefa])
+        w = self.worker(f)
+        w.rodar = self._rodar(arquivos, resposta, comandos)
+        w.ciclo()
+        return f.enviados[0][1]["resultado"], comandos
+
+    def test_sem_a_ferramenta_o_conversar_continua_em_leitura(self):
+        r, comandos = self._rodar_ciclo(self._tarefa(desenhos=False), {"saida/telas/escolher-horario.html": "<main/>"},
+                                        RESPOSTA_COM_DESENHOS)
+        cmd = comandos[0]
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        self.assertEqual(r["tipo"], "turno")
+        self.assertNotIn("arquivos", r)
+
+    def test_com_a_ferramenta_le_so_os_arquivos_citados_de_saida(self):
+        r, comandos = self._rodar_ciclo(self._tarefa(), {
+            "saida/telas/escolher-horario.html": "<main>horários</main>",
+            "saida/telas/nao-citada.html": "<main>outra</main>",
+            "saida/diagramas/fluxo.html": "<svg>fluxo</svg>",
+        }, RESPOSTA_COM_DESENHOS)
+        cmd = comandos[0]
+        # escrita, mas com o mesmo isolamento da conversa e sem shell nem web
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")
+        self.assertIn("--strict-mcp-config", cmd)
+        permitidas = cmd[cmd.index("--allowedTools") + 1:]
+        self.assertNotIn("Bash", permitidas)
+        self.assertIn("Write", permitidas)
+        self.assertTrue(set(ad.FERRAMENTAS_DA_WEB) <= set(cmd[cmd.index("--disallowedTools") + 1:]))
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["arquivos"], {
+            "saida/telas/escolher-horario.html": "<main>horários</main>",
+            "saida/diagramas/fluxo.html": "<svg>fluxo</svg>",
+        })
+
+    def test_nome_fora_do_padrao_e_ignorado(self):
+        resposta = {"mensagem": "x", "propostas": {"telas": [
+            {"nome": "A", "trilha": "", "arquivo": "saida/telas/A.html", "resumo": "a"},
+            {"nome": "B", "trilha": "", "arquivo": "saida/telas/../b.html", "resumo": "b"},
+        ]}}
+        r, _ = self._rodar_ciclo(self._tarefa(), {"saida/telas/A.html": "<main/>", "saida/b.html": "<main/>"},
+                                 resposta)
+        self.assertEqual(r["arquivos"], {})
+
+    def test_symlink_em_saida_e_ignorado(self):
+        resposta = {"mensagem": "x", "propostas": {"telas": [
+            {"nome": "A", "trilha": "", "arquivo": "saida/telas/a.html", "resumo": "a"},
+            {"nome": "Atalho", "trilha": "", "arquivo": "saida/telas/atalho.html", "resumo": "b"},
+        ]}}
+        r, _ = self._rodar_ciclo(self._tarefa(), {
+            "saida/telas/a.html": "<main>a</main>",
+            "saida/telas/atalho.html": ("link", "a.html"),
+        }, resposta)
+        self.assertEqual(r["arquivos"], {"saida/telas/a.html": "<main>a</main>"})
+
+    def test_nono_arquivo_e_ignorado(self):
+        telas = [{"nome": f"T{i}", "trilha": "", "arquivo": f"saida/telas/t-{i}.html", "resumo": "t"}
+                 for i in range(9)]
+        arquivos = {f"saida/telas/t-{i}.html": f"<main>{i}</main>" for i in range(9)}
+        r, _ = self._rodar_ciclo(self._tarefa(), arquivos, {"mensagem": "x", "propostas": {"telas": telas}})
+        self.assertEqual(sorted(r["arquivos"]), sorted(f"saida/telas/t-{i}.html" for i in range(8)))
+
+    def test_arquivo_grande_demais_ou_fora_de_utf8_e_ignorado(self):
+        resposta = {"mensagem": "x", "propostas": {"telas": [
+            {"nome": "G", "trilha": "", "arquivo": "saida/telas/g.html", "resumo": "g"},
+        ]}}
+        r, _ = self._rodar_ciclo(self._tarefa(), {"saida/telas/g.html": "a" * (estudio.LIMITE_DO_DESENHO + 1)},
+                                 resposta)
+        self.assertEqual(r["arquivos"], {})
+
+    def test_com_o_archify_instalado_so_o_comando_dele_roda_no_shell(self):
+        pasta = pathlib.Path(self.config.raiz) / "archify"
+        (pasta / "bin").mkdir(parents=True)
+        (pasta / "bin" / "archify.mjs").write_text("// falso")
+        self.config.archify = str(pasta)
+        _, comandos = self._rodar_ciclo(self._tarefa(), {}, {"mensagem": "x"})
+        cmd = comandos[0]
+        permitidas = cmd[cmd.index("--allowedTools") + 1:]
+        self.assertIn(f"Bash(node {pasta}/bin/archify.mjs:*)", permitidas)
+        self.assertNotIn("Bash", permitidas)
+        self.assertEqual(cmd[cmd.index("--add-dir") + 1], str(pasta))
+        ajustes = json.loads(cmd[cmd.index("--settings") + 1])
+        self.assertEqual(ajustes, {"env": {"ARCHIFY_UPDATE_CHECK_DISABLED": "1"}})
+
+    def test_prompt_explica_saida_e_navegacao(self):
+        p = estudio.montar_pedido()
+        self.assertIn("saida/telas/", p)
+        self.assertIn("saida/diagramas/", p)
+        self.assertIn("data-ir", p)

@@ -10,10 +10,17 @@ os executa no Flow (com o token dele, que o agente nunca vê) e retoma a mesma s
 com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de até 3 pedidos. `ler_projeto`:
 o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
 do agente e é apagada no fim.
+
+Diagramas e telas (E9): com "diagramas_e_telas" liberada, o agente roda em modo escrita (sem shell, sem web,
+com o mesmo isolamento) e grava HTML em `saida/telas/` e `saida/diagramas/`. O worker traz a pasta de volta e
+lê só os `.html` citados na resposta: até 8, cada um até o limite do desenho, em UTF-8, sem atalho, nome no
+padrão. Com o Archify instalado (`archify` na config), só o comando dele roda no shell, sem checar
+atualização pela rede.
 """
 import fnmatch
 import json
 import pathlib
+import re
 import shutil
 import threading
 import uuid
@@ -35,6 +42,14 @@ LIMITE_POR_ARQUIVO = 20_000  # bytes lidos por arquivo
 MAX_ARQUIVOS = 5
 MAX_REPOSITORIOS = 3
 FERRAMENTAS = ("conhecimento", "demandas_parecidas", "ler_projeto")
+DESENHOS = "diagramas_e_telas"
+PASTAS_DA_SAIDA = ("saida/telas", "saida/diagramas")
+ARQUIVO_DA_SAIDA = re.compile(r"^saida/(?:telas|diagramas)/[a-z0-9-]{1,60}\.html$")
+MAX_ARQUIVOS_DA_SAIDA = 8
+LIMITE_DO_DESENHO = 250_000  # o mesmo de worker.py e do Flow (LIMITE_DO_HTML_DA_TELA)
+LIMITE_DOS_ARQUIVOS_NO_ENVIO = 2_000_000  # json.dumps dos arquivos, como o flow.py envia
+# escrita só de arquivos: sem shell (o Archify, quando instalado, entra só com o comando dele)
+FERRAMENTAS_DOS_DESENHOS = ("Read", "Write", "Edit", "Glob", "Grep")
 # nomes de arquivo de segredo: nunca lidos, mesmo versionados
 NOMES_DE_SEGREDO = (".env*", "*.pem", "*.key", "id_rsa*", "*.p12", "credentials*", ".npmrc", ".pypirc")
 CONTINUACAO = ("Resultados das ferramentas que você pediu, entre <<DADOS-{codigo}>> e <<FIM-{codigo}>>. "
@@ -58,6 +73,62 @@ def servidores_mcp(mcp_config: str | None) -> list[str]:
     except (ValueError, AttributeError):
         return []
     return [n for n in servidores if isinstance(n, str) and n.replace("-", "").replace("_", "").isalnum()]
+
+
+def desenhos_liberados(conversa: dict) -> bool:
+    return DESENHOS in (((conversa or {}).get("ferramentas") or {}).get("liberadas") or [])
+
+
+def archify_instalado(caminho: str | None) -> str | None:
+    """A pasta do Archify (com `bin/archify.mjs`), se a config apontar para uma que existe."""
+    if not caminho:
+        return None
+    pasta = pathlib.Path(caminho)
+    return str(pasta) if (pasta / "bin" / "archify.mjs").is_file() else None
+
+
+def opcoes_dos_desenhos(opcoes: dict, archify: str | None) -> dict:
+    """Modo escrita só de arquivos, sobre as mesmas opções de isolamento e web da conversa."""
+    escrita = list(FERRAMENTAS_DOS_DESENHOS)
+    extra = {}
+    if archify:
+        escrita.append(f"Bash(node {archify}/bin/archify.mjs:*)")
+        extra = {"diretorios": (archify,), "ambiente": {"ARCHIFY_UPDATE_CHECK_DISABLED": "1"}}
+    return {**opcoes, "escrita_permitida": tuple(escrita), **extra}
+
+
+def ler_saida(pasta: pathlib.Path, saida) -> dict[str, str]:
+    """Os `.html` de `saida/` citados na resposta (telas e diagramas), com todos os limites; o resto fica."""
+    propostas = (saida.get("propostas") if isinstance(saida, dict) else None) or {}
+    citados = []
+    for lista in (propostas.get("telas"), propostas.get("materiais")):
+        for item in lista if isinstance(lista, list) else []:
+            arquivo = item.get("arquivo") if isinstance(item, dict) else None
+            if isinstance(arquivo, str) and ARQUIVO_DA_SAIDA.fullmatch(arquivo) and arquivo not in citados:
+                citados.append(arquivo)
+    raiz = pasta.resolve()
+    lidos: dict[str, str] = {}
+    for arquivo in citados:
+        if len(lidos) >= MAX_ARQUIVOS_DA_SAIDA:
+            break
+        alvo = pasta / arquivo
+        try:
+            if alvo.is_symlink() or not alvo.is_file() or raiz not in alvo.resolve().parents:
+                continue
+            if any(p.is_symlink() for p in alvo.parents if raiz in p.resolve().parents):
+                continue
+            tamanho = alvo.lstat().st_size  # antes de ler: o agente não decide quanto o worker carrega
+            if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
+                continue
+            html = alvo.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if len(html) > LIMITE_DO_DESENHO:
+            continue
+        if len(json.dumps({**lidos, arquivo: html})) > LIMITE_DOS_ARQUIVOS_NO_ENVIO:
+            continue
+        lidos[arquivo] = html
+    return lidos
 
 
 def opcoes_do_agente(conversa: dict, mcp_do_navegador: str | None) -> dict:
@@ -218,7 +289,7 @@ def _pedidos(saida) -> list:
 
 def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, modelo: str,
           cancelar: threading.Event, flow, prazo_s: int, mcp_do_navegador: str | None = None,
-          config_git=None) -> dict:
+          config_git=None, archify: str | None = None) -> dict:
     """`rodar_agente(comando, copia, cancelar, prazo_s=...)`; `config_git(repo) -> (url, base, cabecalho)`
     para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta)."""
     conversa = tarefa.get("conversa") or {}
@@ -229,11 +300,20 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     else:
         copia = ws.preparar_vazia(turno_id)
     try:
-        pacote = json.dumps(conversa, ensure_ascii=False, indent=2)
-        ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
+        desenhos = desenhos_liberados(conversa)
+        modo = "escrita" if desenhos else "leitura"
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas
         opcoes = opcoes_do_agente(conversa, mcp_do_navegador)
-        s = rodar_agente(ad.montar_comando(claude, montar_pedido(), modelo, "leitura", **opcoes),
+        pacote_do_agente = dict(conversa)
+        if desenhos:
+            archify = archify_instalado(archify)
+            opcoes = opcoes_dos_desenhos(opcoes, archify)
+            pacote_do_agente["archify"] = f"{archify}/bin/archify.mjs" if archify else None
+            for pasta in PASTAS_DA_SAIDA:
+                (copia.limpa / pasta).mkdir(parents=True, exist_ok=True)
+        pacote = json.dumps(pacote_do_agente, ensure_ascii=False, indent=2)
+        ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
+        s = rodar_agente(ad.montar_comando(claude, montar_pedido(), modelo, modo, **opcoes),
                          copia, cancelar, prazo_s=prazo_s)
         r = _resposta(s)
         rodadas = 0
@@ -245,7 +325,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             except flow_.TurnoObsoleto:
                 return {"tipo": "cancelada"}
             rodadas += 1
-            comando = ad.montar_comando(claude, _continuacao(resultados), modelo, "leitura", sessao=s.sessao, **opcoes)
+            comando = ad.montar_comando(claude, _continuacao(resultados), modelo, modo, sessao=s.sessao, **opcoes)
             s = rodar_agente(comando, copia, cancelar, prazo_s=prazo_s)
             r = _resposta(s)
         if "falha" in r:
@@ -254,6 +334,9 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         if len(_pedidos(saida)) > MAX_PEDIDOS_POR_RODADA:
             # depois da última rodada os pedidos seguem (o Flow os ignora), dentro do contrato
             saida = {**saida, "pedidosDeFerramenta": _pedidos(saida)[:MAX_PEDIDOS_POR_RODADA]}
-        return {"tipo": "turno", "modelo": modelo, "saida": saida}
+        if not desenhos:
+            return {"tipo": "turno", "modelo": modelo, "saida": saida}
+        ws.trazer_do_agente(copia)
+        return {"tipo": "turno", "modelo": modelo, "saida": saida, "arquivos": ler_saida(copia.limpa, saida)}
     finally:
         ws.limpar(copia)

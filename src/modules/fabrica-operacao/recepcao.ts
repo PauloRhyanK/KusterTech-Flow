@@ -39,12 +39,20 @@ export const LIMITE_DO_CORPO_DO_TURNO = 65_536
 /** O desenho traz o HTML inteiro (escapado no JSON pode crescer). */
 export const LIMITE_DO_CORPO_DO_DESENHO = 2 * LIMITE_DO_DESENHO
 /**
+ * Turno do Estúdio com "Diagramas e Canvas" liberada (E9): a resposta traz até 8 HTML de `saida/`; o worker
+ * corta o JSON dos arquivos em 2 MB (o mesmo número de `estudio.py`).
+ */
+export const LIMITE_DOS_ARQUIVOS_DO_TURNO = 2_000_000
+export const LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS =
+  LIMITE_DO_CORPO_DO_TURNO + LIMITE_DOS_ARQUIVOS_DO_TURNO
+/**
  * Quanto a rota do resultado lê da rede: o maior dos limites. Cada tipo de execução confere o seu em
  * `lerCorpo`; ler menos cortaria o JSON de um desenho ou de um plano e viraria "corpo inválido".
  */
 export const LIMITE_DA_LEITURA_DO_RESULTADO = Math.max(
   LIMITE_DO_CORPO_DO_DESENHO,
   LIMITE_DO_CORPO_DO_TURNO,
+  LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS,
 )
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { erro: 'Não autorizado.' }
@@ -105,7 +113,13 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
 ])
 
 export const resultadoDoTurnoSchema = z.discriminatedUnion('tipo', [
-  z.strictObject({ tipo: z.literal('turno'), modelo: texto(80), saida: z.unknown() }),
+  z.strictObject({
+    tipo: z.literal('turno'),
+    modelo: texto(80),
+    saida: z.unknown(),
+    // E9: HTML de `saida/` (caminho → HTML); o Estúdio valida e só usa com a ferramenta liberada
+    arquivos: z.record(z.string().max(200), z.string()).optional(),
+  }),
   z.strictObject({ tipo: z.literal('falha_tecnica'), motivo: texto(500) }),
   z.strictObject({
     tipo: z.literal('limite_de_uso'),
@@ -239,6 +253,17 @@ export async function receberSinal(
   }
 }
 
+/** Conversa do Estúdio com "Diagramas e Canvas" liberada quando o turno começou: corpo maior (E9). */
+async function turnoComDesenhos(turnoId: string): Promise<boolean> {
+  const turno = await db.turnoDePlanejamento.findUnique({
+    where: { id: turnoId },
+    select: { finalidade: true, ferramentas: true },
+  })
+  if (turno?.finalidade !== 'conversar') return false
+  const liberadas = (turno.ferramentas as { liberadas?: unknown } | null)?.liberadas
+  return Array.isArray(liberadas) && liberadas.includes('diagramas_e_telas')
+}
+
 export async function receberResultadoDoWorker(
   execucaoId: string,
   e: EntradaDaRecepcao,
@@ -250,7 +275,10 @@ export async function receberResultadoDoWorker(
     if (!UUID.test(execucaoId)) return { status: 404, corpo: { erro: 'Execução não encontrada.' } }
     let r: Awaited<ReturnType<typeof receberResultado>>
     if (await ehTurno(execucaoId)) {
-      const lido = await lerCorpo(e, envioDoTurnoSchema, LIMITE_DO_CORPO_DO_TURNO)
+      const limite = (await turnoComDesenhos(execucaoId))
+        ? LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS
+        : LIMITE_DO_CORPO_DO_TURNO
+      const lido = await lerCorpo(e, envioDoTurnoSchema, limite)
       if ('erro' in lido) return lido.erro
       r = await receberResultadoDoTurno(worker.id, { ...lido.dados, turnoId: execucaoId }, agora)
     } else {

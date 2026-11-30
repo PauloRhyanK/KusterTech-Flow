@@ -47,9 +47,13 @@ class Saida:
 def montar_comando(
     claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
     isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,
+    escrita_permitida: tuple[str, ...] | None = None, diretorios: tuple[str, ...] = (),
+    ambiente: dict | None = None,
 ) -> list[str]:
     """`isolar`: ignora configuração (hooks, permissões, MCP) do repositório e da conta e qualquer MCP fora de
-    `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas no modo leitura."""
+    `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas além das do modo;
+    `escrita_permitida`: troca as ferramentas do modo escrita (o Estúdio escreve sem shell); `diretorios`: pastas
+    a mais que o agente lê (`--add-dir`); `ambiente`: variáveis da sessão (`--settings`, vale mesmo isolado)."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -61,12 +65,19 @@ def montar_comando(
         comando += ["--setting-sources", "", "--strict-mcp-config"]
     if mcp_config:
         comando += ["--mcp-config", mcp_config]
+    if ambiente:
+        comando += ["--settings", json.dumps({"env": ambiente})]
+    for pasta in diretorios:
+        comando += ["--add-dir", pasta]
     if modo == "leitura":
         comando += ["--permission-mode", "plan", "--disallowedTools", *FERRAMENTAS_DE_ESCRITA, *bloquear]
         if permitir:
             comando += ["--allowedTools", *permitir]
     else:
-        comando += ["--permission-mode", "acceptEdits", "--allowedTools", *FERRAMENTAS_PERMITIDAS]
+        if bloquear:
+            comando += ["--disallowedTools", *bloquear]
+        permitidas = FERRAMENTAS_PERMITIDAS if escrita_permitida is None else escrita_permitida
+        comando += ["--permission-mode", "acceptEdits", "--allowedTools", *permitidas, *permitir]
     return comando
 
 
