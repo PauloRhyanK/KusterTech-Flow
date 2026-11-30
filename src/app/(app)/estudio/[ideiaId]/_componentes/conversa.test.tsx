@@ -116,7 +116,7 @@ const TELA: TelaDaConversa = {
   consolidar: { ok: false, motivo: 'Escolha o projeto onde a demanda vai nascer.' },
   ferramentasManuais: [{ nome: 'conhecimento', rotulo: 'Base de conhecimento' }],
   desenhos: 'nao',
-  cartaoDoCanvas: null,
+  canvas: null,
 }
 
 const com = (extra: Partial<TelaDaConversa>, ideia: Partial<TelaDaConversa['ideia']> = {}) => ({
@@ -249,6 +249,31 @@ describe('Conversa', () => {
     expect(within(painel).queryByRole('tab', { name: /Desenhos/ })).toBeNull()
   })
 
+  test('botão Canvas só com canvas, e leva ao Canvas da ideia', () => {
+    const { unmount } = render(<Conversa tela={TELA} />)
+    expect(screen.queryByRole('link', { name: 'Canvas' })).toBeNull()
+    unmount()
+    render(
+      <Conversa
+        tela={com({
+          canvas: {
+            telas: 1,
+            aprovadas: 0,
+            emRevisao: 1,
+            versao: 2,
+            lista: [{ id: 't1', n: 1, nome: 'Seus dados', rotulo: 'v1 em revisão', bola: 'warn' }],
+          },
+        })}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Canvas' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/canvas`,
+    )
+    const painel = screen.getByRole('complementary', { name: 'Painel do planejamento' })
+    expect(within(painel).getByRole('tab', { name: /Desenhos\s*1/ })).toBeInTheDocument()
+  })
+
   test('mensagem do sistema aparece como aviso discreto', () => {
     render(
       <Conversa
@@ -362,7 +387,7 @@ describe('desenhos da resposta na conversa (E9)', () => {
         ],
       },
     ],
-    cartaoDoCanvas: { telas: 4, aprovadas: 3, emRevisao: 1, versao: 3 },
+    canvas: { telas: 4, aprovadas: 3, emRevisao: 1, versao: 3, lista: [] },
   })
 
   test('mostra os cartões do Canvas e do diagrama, sem o "Consultei"', () => {

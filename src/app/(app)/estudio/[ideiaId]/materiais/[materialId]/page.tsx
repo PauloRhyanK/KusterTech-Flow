@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
 import { obterSessao } from '@/lib/auth/sessao'
 import { moduloAtivo } from '@/lib/modulos'
-import { obterDiagrama } from '@/modules/estudio/desenhos-queries'
+import { obterDiagrama } from '@/modules/estudio/canvas-queries'
 
 /**
  * O diagrama da conversa dentro de uma página do Flow (E9): o HTML do Archify roda num `<iframe sandbox>` só

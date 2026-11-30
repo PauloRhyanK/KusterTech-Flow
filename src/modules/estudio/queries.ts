@@ -3,9 +3,8 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
+import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
-import type { ResumoDoCanvas } from './desenhos'
-import { resumoDoCanvas } from './desenhos-queries'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import {
@@ -285,8 +284,8 @@ export interface TelaDaConversa {
   ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
   /** Modo de "Diagramas e Canvas" (chips Diagrama e Desenhar tela). */
   desenhos: ModoDaFerramenta
-  /** Contagens do Canvas para os cartões das respostas que desenharam (E9); null sem canvas. */
-  cartaoDoCanvas: ResumoDoCanvas | null
+  /** As telas do Canvas da ideia (botão Canvas e aba Desenhos); null sem canvas. */
+  canvas: DesenhosDaConversa | null
 }
 
 const MENSAGENS_NA_TELA = 200
@@ -589,7 +588,7 @@ export async function obterConversa(
       (f) => f.naConfiguracao && modos[f.nome] === 'manual',
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
     desenhos: modos.diagramas_e_telas,
-    cartaoDoCanvas: await resumoDoCanvas(ideia.id),
+    canvas: await desenhosDaIdeia(ideia.id),
   }
 }
 

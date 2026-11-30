@@ -15,6 +15,7 @@ import type {
 import { CartoesDeDesenho } from './cartoes-de-desenho'
 import { Compositor } from './compositor'
 import { Consolidar } from './consolidar'
+import { BotaoCanvas } from './desenhos'
 import { Painel } from './painel'
 
 /** Enquanto o parceiro pensa ou a conversa está na fila, a tela se atualiza sozinha. */
@@ -81,7 +82,7 @@ function Mensagem({
 }: {
   ideiaId: string
   m: MensagemNaConversa
-  canvas: TelaDaConversa['cartaoDoCanvas']
+  canvas: TelaDaConversa['canvas']
 }) {
   if (m.autor === 'sistema') {
     return (
@@ -215,6 +216,7 @@ export function Conversa({
               </button>
             </div>
           </div>
+          {tela.canvas ? <BotaoCanvas ideiaId={ideia.id} /> : null}
           <Consolidar
             ideiaId={ideia.id}
             motivo={tela.consolidar.ok ? null : tela.consolidar.motivo}
@@ -224,7 +226,7 @@ export function Conversa({
 
         <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
           {tela.mensagens.map((m) => (
-            <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.cartaoDoCanvas} />
+            <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}
         </div>
 
@@ -252,7 +254,7 @@ export function Conversa({
         aria-label="Painel do planejamento"
         className="hidden w-[340px] shrink-0 border-l border-border bg-surface px-4 py-3 lg:block"
       >
-        <Painel ideiaId={ideia.id} painel={painel} />
+        <Painel ideiaId={ideia.id} painel={painel} desenhos={tela.canvas} />
       </aside>
 
       <Sheet open={painelAberto} onOpenChange={setPainelAberto}>
@@ -260,7 +262,7 @@ export function Conversa({
           <SheetHeader className="px-0">
             <SheetTitle>Painel</SheetTitle>
           </SheetHeader>
-          <Painel ideiaId={ideia.id} painel={painel} />
+          <Painel ideiaId={ideia.id} painel={painel} desenhos={tela.canvas} />
         </SheetContent>
       </Sheet>
     </div>

@@ -145,7 +145,7 @@
       }
     ],
     "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate && pnpm build",
-    "semente": "pnpm db:migrate && FLOW_ADMIN_SENHA=\"$FABRICA_QA_SENHA\" pnpm criar-admin --email \"$FABRICA_QA_EMAIL\" --nome QA",
+    "semente": "pnpm db:migrate && FLOW_ADMIN_SENHA=\"$FABRICA_QA_SENHA\" pnpm criar-admin --email \"$FABRICA_QA_EMAIL\" --nome QA && pnpm run --if-present semente:qa",
     "subir": "pnpm start -p 3000",
     "porta": 3000,
     "usuario": {

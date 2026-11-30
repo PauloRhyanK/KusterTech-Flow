@@ -87,6 +87,16 @@ describe('HTML do diagrama (E9)', () => {
     expect(r.headers.get('cache-control')).toBe('private, no-store')
   })
 
+  test('tira <meta http-equiv> do diagrama (refresh levaria o quadro para fora)', async () => {
+    const { ideiaId, materialId } = await ideiaComDiagrama(
+      '<head><meta charset="utf-8"><META HTTP-EQUIV="Refresh" CONTENT="0;URL=https://exemplo.invalid"></head><svg>fluxo</svg>',
+    )
+    const corpo = await (await pedir(ideiaId, materialId)).text()
+    expect(corpo.toLowerCase()).not.toContain('http-equiv')
+    expect(corpo).toContain('<meta charset="utf-8">')
+    expect(corpo).toContain('<svg>fluxo</svg>')
+  })
+
   test('sem sessão → 401', async () => {
     const { ideiaId, materialId } = await ideiaComDiagrama()
     obterSessaoMock.mockResolvedValue(null)
@@ -131,7 +141,7 @@ describe('HTML do diagrama (E9)', () => {
       ],
     })
     const conversa = await obterConversa(admin, ideiaId)
-    expect(conversa?.cartaoDoCanvas).toEqual({ telas: 2, aprovadas: 1, emRevisao: 1, versao: 2 })
+    expect(conversa?.canvas).toMatchObject({ telas: 2, aprovadas: 1, emRevisao: 1, versao: 2 })
     expect(conversa?.painel.materiais).toEqual([
       expect.objectContaining({ titulo: 'Fluxo do agendamento', selo: 'Archify' }),
     ])

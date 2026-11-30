@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server'
 import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { moduloAtivo } from '@/lib/modulos'
-import { cabecalhosDoDiagrama } from '@/modules/estudio/desenhos'
-import { obterDiagrama } from '@/modules/estudio/desenhos-queries'
+import { obterDiagrama } from '@/modules/estudio/canvas-queries'
+import { cabecalhosDoDiagrama, semMetaHttpEquiv } from '@/modules/estudio/visualizador'
 
 const SEM_CACHE = { 'Cache-Control': 'private, no-store' }
 const resposta = (status: number, erro: string) =>
@@ -22,5 +22,9 @@ export async function GET(
   const { ideiaId, materialId } = await params
   const diagrama = await obterDiagrama(sessao.sujeito, ideiaId, materialId)
   if (diagrama === null) return resposta(404, 'Não encontrado.')
-  return new Response(diagrama.html, { status: 200, headers: cabecalhosDoDiagrama() })
+  // como nas telas: nenhuma `<meta http-equiv>` (refresh, CSP, cookie) sai do Flow
+  return new Response(semMetaHttpEquiv(diagrama.html), {
+    status: 200,
+    headers: cabecalhosDoDiagrama(),
+  })
 }

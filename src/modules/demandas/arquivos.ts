@@ -13,7 +13,7 @@ const DIRETORIO_PADRAO = '/var/lib/flow/arquivos'
 const SUFIXO_PARCIAL = '.parcial'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const CSP_DO_DESENHO =
+export const CSP_DO_DESENHO =
   "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:"
 
 // Tipos aceitos (CONTEUDOS_ACEITOS) que o navegador mostra sem executar nada; o HTML tem regra

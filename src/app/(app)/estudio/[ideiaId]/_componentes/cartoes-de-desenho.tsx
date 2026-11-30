@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { ChevronRight, Workflow } from 'lucide-react'
 import type { FerramentaNaMensagem } from '@/modules/estudio/contrato'
-import type { ResumoDoCanvas } from '@/modules/estudio/desenhos'
+import type { DesenhosDaConversa } from '@/modules/estudio/canvas-queries'
 
 const CARTAO =
   'flex items-center gap-3 rounded-padrao border border-border bg-surface px-3 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'
@@ -19,7 +19,7 @@ export function CartoesDeDesenho({
 }: {
   ideiaId: string
   desenhos: NonNullable<FerramentaNaMensagem['desenhos']>
-  canvas: ResumoDoCanvas | null
+  canvas: Pick<DesenhosDaConversa, 'telas' | 'aprovadas' | 'emRevisao' | 'versao'> | null
 }) {
   const mostrarCanvas = desenhos.telas > 0 && canvas !== null && canvas.telas > 0
   if (!mostrarCanvas && desenhos.diagramas.length === 0) return null
