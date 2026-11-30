@@ -6,6 +6,8 @@ import { montarPainel, type DadosDoPainel, type Painel } from './painel'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
 import { voltaDaCotaClaude } from './roteamento'
 import { contextoDeContas, semCotaAte } from './service'
+import { etiquetaDaTroca, faixaDeAviso } from './cotas'
+import { cartoesDasCotas } from './queries-das-cotas'
 
 const NOME_DO_MODELO: Record<string, string> = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' }
 
@@ -68,6 +70,8 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
           take: 1,
           select: {
             modelo: true,
+            conta: true,
+            contaPrevista: true,
             etapa: {
               select: {
                 chave: true,
@@ -89,6 +93,13 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
       select: { titulo: true },
     }),
   ])
+
+  const [cartoes, contexto, semCota] = await Promise.all([
+    cartoesDasCotas(agora),
+    contextoDeContas(db, '', agora),
+    semCotaAte(db, agora),
+  ])
+  const executores = new Map(cartoes.map((c) => [c.chave, c.executor]))
 
   const dados: DadosDoPainel = {
     demandas: demandas.map((d) => ({
@@ -115,15 +126,13 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
               .join(' · ')
           : null,
         toolkit: resumoDoToolkit(lerToolkitGuardado(w.toolkit)),
+        troca: ex ? etiquetaDaTroca(ex.conta, ex.contaPrevista, executores) : null,
       }
     }),
     noArHoje: noAr,
+    aviso: faixaDeAviso(cartoes, agora),
     // a fila de agentes Claude parada: a hora da conta que volta primeiro (Review Focus 1 do P3)
-    cotaVoltaEm: voltaDaCotaClaude(
-      (await contextoDeContas(db, '', agora)).todas,
-      await semCotaAte(db, agora),
-      agora,
-    ),
+    cotaVoltaEm: voltaDaCotaClaude(contexto.todas, semCota, agora),
   }
   return montarPainel(dados, agora)
 }
