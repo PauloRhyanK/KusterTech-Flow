@@ -187,6 +187,65 @@ describe('proximoPasso', () => {
     })
   })
 
+  test('plano só de desenho, com o desenho aprovado: a demanda fecha como entregue, sem travar', () => {
+    const soDesenho = foto({
+      marco: 'desenvolvida',
+      desenhoAprovado: 1,
+      etapas: [
+        {
+          chave: 'd',
+          estado: 'concluida',
+          prUrl: null,
+          motivo: null,
+          tentativas: 1,
+          tipo: 'desenho',
+        },
+        {
+          chave: 'l',
+          estado: 'concluida',
+          prUrl: null,
+          motivo: null,
+          tentativas: 1,
+          tipo: 'leitura',
+        },
+      ],
+    })
+    expect(proximoPasso(soDesenho)).toEqual({
+      tipo: 'evento',
+      chave: 'so_desenho:rev1',
+      evento: { tipo: 'concluida_so_com_desenho', dados: {} },
+    })
+    // a trava que este motor emitiu antes desta regra sai primeiro; depois a demanda fecha
+    expect(
+      proximoPasso({ ...soDesenho, espera: 'travada', ultimaTrava: 'travada:rev1:1' }),
+    ).toMatchObject({ evento: { tipo: 'destravada' } })
+    // desenho ainda sem aprovação, ou plano com implementação sem PR: continua travando
+    expect(proximoPasso({ ...soDesenho, desenhoAprovado: null })).toMatchObject({
+      evento: { tipo: 'travada' },
+    })
+    expect(
+      proximoPasso({
+        ...soDesenho,
+        etapas: [
+          ...soDesenho.etapas,
+          { chave: 'i', estado: 'concluida', prUrl: null, motivo: null, tentativas: 1 },
+        ],
+      }),
+    ).toMatchObject({ evento: { tipo: 'travada' } })
+    // uma versão anterior do plano já mergeou código, ou a parte já foi feita: trava para o dono
+    expect(
+      proximoPasso({ ...soDesenho, reposComMerge: ['PauloRhyanK/KusterTech-Flow'] }),
+    ).toMatchObject({
+      evento: { tipo: 'travada' },
+    })
+    expect(
+      proximoPasso({
+        ...soDesenho,
+        parte: { ...soDesenho.parte, estado: 'FEITA', commitAlvo: SHA1 },
+      }),
+    ).toMatchObject({ evento: { tipo: 'travada' } })
+  })
+
   test('entregue: pede publicação na fila só quando a parte chega por publicação', () => {
     const parte = { ...foto().parte, estado: 'FEITA' as const, commitAlvo: SHA2 }
     expect(proximoPasso(foto({ marco: 'entregue', parte }))).toEqual({

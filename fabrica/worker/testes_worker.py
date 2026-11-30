@@ -581,6 +581,72 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "falha_tecnica")
 
 
+CODEX_FALSO = str(pathlib.Path(__file__).resolve().parent / "codex_falso.py")
+AGY_FALSO = str(pathlib.Path(__file__).resolve().parent / "agy_falso.py")
+
+
+class ExecutoresTest(unittest.TestCase):
+    """P3d: Codex e Antigravity fazem a etapa pelo adaptador deles; planejar e revisar ficam com o Claude."""
+
+    setUp = WorkerTest.setUp
+    worker = ContasTest.worker
+
+    def _com_outros(self):
+        import sys as _sys
+
+        self.rodadas = []
+        self.config.contas = {
+            "fabrica": cfg.Conta("fabrica", "claude", FALSO, ("opus", "sonnet")),
+            # os falsos rodam pelo Python (o binário real é o executável do CLI)
+            "fabrica-codex": cfg.Conta("fabrica-codex", "codex", CODEX_FALSO, ("gpt-6.2-sol",)),
+            "fabrica-agy": cfg.Conta("fabrica-agy", "agy", AGY_FALSO, ("gemini-4-neon-high",)),
+        }
+        base = self.config.raiz.parent
+        self.agentes = {c: AgenteDeContaFalso(base / f"agente-{c}", c, None, self.rodadas) for c in self.config.contas}
+        del _sys
+
+    def test_codex_implementa_e_abre_pr(self):
+        self._com_outros()
+        f, gh = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol")]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        envio = f.enviados[0][1]
+        self.assertEqual(envio["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(envio["tokens"], 100 - 40 + 7)
+        self.assertEqual(self.rodadas, [("fabrica-codex", CODEX_FALSO)])
+
+    def test_agy_implementa_e_abre_pr(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-agy", executor="agy", modelo="gemini-4-neon-high")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_cota_do_codex_vira_limite_de_uso(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", instrucoes="LIMITE")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "limite_de_uso")
+
+    def test_leitura_no_agy_que_tenta_escrever_e_recusada(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-agy", executor="agy", modelo="gemini-4-neon-high", tipoDaEtapa="leitura")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "falha_tecnica")
+
+    def test_codex_sem_modelo_na_tarefa_usa_o_primeiro_da_conta(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_revisar_no_codex_e_recusado(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="revisar",
+                              sha="a" * 40, prUrl="https://github.com/dono/repo/pull/1")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+
 class ContasDoAmbienteTest(unittest.TestCase):
     def test_sem_fabrica_contas_a_conta_e_o_usuario_do_agente(self):
         contas = cfg.contas_do_ambiente({"FABRICA_USUARIO_DO_AGENTE": "fabrica-reserva"}, "/opt/claude/claude-2")
