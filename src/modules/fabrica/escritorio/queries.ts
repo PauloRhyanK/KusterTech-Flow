@@ -8,7 +8,7 @@ import { obterRetratoMaisRecente, type RetratoRecebido } from '../queries'
 import { type DadosDaGestao, montarGestao } from './gestao'
 import { gastoPorPlano, lerHistorico, lerLinhasDosPlanos } from './intervalos'
 import { type DemandaDaTela, type Escritorio, montarEscritorio } from './model'
-import { combinarRetratos, lerMotorNovo, retratoDoMotorNovo } from './motor-novo'
+import { lerMotorNovo, retratoAtual } from './motor-novo'
 
 export interface DadosDoEscritorio {
   escritorio: Escritorio
@@ -48,18 +48,7 @@ export async function obterEscritorio(sujeito: Sujeito, agora: Date): Promise<Da
     moduloAtivo('fila-de-publicacao') ? obterTelaDePublicacao(sujeito, agora) : null,
   ])
   // M6: o escritório lê o motor novo; o retrato do Warren entra junto enquanto existir
-  const novo = retratoDoMotorNovo(motorNovo, agora)
-  // o retrato do Warren só conta enquanto chega (desligado ou parado há 30 min, sai da conta)
-  const legado =
-    legadoBruto !== null && agora.getTime() - legadoBruto.recebidoEm.getTime() <= 30 * 60_000
-      ? legadoBruto
-      : null
-  const recebido: RetratoRecebido | null =
-    legado !== null
-      ? { ...legado, retrato: combinarRetratos(legado.retrato, novo) }
-      : novo.planos.length > 0 || novo.execucoes.length > 0 || motorNovo.workers > 0
-        ? { retrato: novo, versaoOriginal: 2, geradoEm: agora, recebidoEm: agora }
-        : null
+  const recebido = retratoAtual(legadoBruto, motorNovo, agora)
   const demandas: DemandaDaTela[] = linhas.map((d) => ({
     id: d.id,
     titulo: d.titulo,

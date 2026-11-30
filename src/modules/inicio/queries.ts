@@ -8,7 +8,8 @@ import { esperasDeDemandas } from '@/modules/demandas/queries'
 import { idsVisiveis, podeVerVisaoGlobal } from '@/modules/clientes/model'
 import type { RetratoV1 } from '@/modules/fabrica/contrato'
 import { planosEmCurso, retratoDesatualizado, type ResumoDoPlano } from '@/modules/fabrica/model'
-import { obterRetratoMaisRecente, type RetratoRecebido } from '@/modules/fabrica/queries'
+import { lerRetratoAtual } from '@/modules/fabrica/escritorio/motor-novo'
+import type { RetratoRecebido } from '@/modules/fabrica/queries'
 import { esperasDePublicacao } from '@/modules/fila-de-publicacao/queries'
 import { estadoDoRepositorio, resumirErroParaLog } from '@/modules/github/model'
 import { intervaloDaIntegracao } from '@/modules/github/service'
@@ -263,10 +264,12 @@ async function nomesDosProjetos(repos: readonly string[]): Promise<Map<string, s
   )
 }
 
+// M6: o motor novo, com o retrato do Warren junto só enquanto ele ainda manda (o mesmo do escritório)
 async function lerFabrica(
   sujeito: Sujeito,
+  agora: Date,
 ): Promise<{ recebido: RetratoRecebido | null; nomes: Map<string, string> }> {
-  const recebido = await obterRetratoMaisRecente(sujeito)
+  const { recebido } = await lerRetratoAtual(sujeito, agora)
   const nomes = await nomesDosProjetos(recebido?.retrato.planos.map((p) => p.repo) ?? [])
   return { recebido, nomes }
 }
@@ -400,7 +403,7 @@ export async function obterInicio(sujeito: Sujeito, agora: Date): Promise<Inicio
     beszel,
   ] = await Promise.all([
     verFabrica
-      ? lerFabrica(sujeito).catch((erro: unknown) => {
+      ? lerFabrica(sujeito, agora).catch((erro: unknown) => {
           registrarFalha(erro, 'fabrica')
           return 'falha' as const
         })

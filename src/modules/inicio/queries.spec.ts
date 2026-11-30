@@ -18,6 +18,12 @@ vi.mock('@/modules/decidir/queries', () => ({
 }))
 
 vi.mock('@/modules/fabrica/queries', () => ({ obterRetratoMaisRecente: obterRetrato }))
+vi.mock('@/modules/fabrica/escritorio/motor-novo', () => ({
+  lerRetratoAtual: async (sujeito: unknown) => ({
+    recebido: await obterRetrato(sujeito),
+    motorNovo: null,
+  }),
+}))
 
 vi.mock('@/modules/oficina/queries', () => ({
   obterLeituraDaMaquinaLocal: obterLeitura,

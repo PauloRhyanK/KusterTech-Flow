@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import { retratoV2Schema } from '../contrato'
-import { combinarRetratos, retratoDoMotorNovo, type EntradaDoMotorNovo } from './motor-novo'
+import {
+  combinarRetratos,
+  retratoAtual,
+  retratoDoMotorNovo,
+  type EntradaDoMotorNovo,
+} from './motor-novo'
 
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
 const entrada: EntradaDoMotorNovo = {
@@ -128,5 +133,30 @@ describe('retratoDoMotorNovo', () => {
     expect(c.planos.map((p) => p.id)).toEqual(['v2:d1', 'warren-1'])
     expect(c.vagas.efetivas).toBe(3)
     expect(retratoV2Schema.safeParse(c).success).toBe(true)
+  })
+})
+
+describe('retratoAtual', () => {
+  const vazio: EntradaDoMotorNovo = { workers: 0, demandas: [], execucoes: [], turnos: [] }
+  const legado = (minutosAtras: number) => ({
+    retrato: retratoDoMotorNovo(vazio, AGORA),
+    versaoOriginal: 2 as const,
+    geradoEm: AGORA,
+    recebidoEm: new Date(AGORA.getTime() - minutosAtras * 60_000),
+  })
+
+  test('sem o Warren, o motor novo é o retrato, recebido agora (nunca "sem notícias")', () => {
+    const r = retratoAtual(null, entrada, AGORA)
+    expect(r?.recebidoEm).toEqual(AGORA)
+    expect(r?.retrato.planos.length).toBeGreaterThan(0)
+  })
+
+  test('sem o Warren e sem nada no motor novo, não há retrato', () => {
+    expect(retratoAtual(null, vazio, AGORA)).toBeNull()
+  })
+
+  test('o retrato do Warren só entra enquanto chega (até 30 min)', () => {
+    expect(retratoAtual(legado(10), entrada, AGORA)?.recebidoEm).toEqual(legado(10).recebidoEm)
+    expect(retratoAtual(legado(31), entrada, AGORA)?.recebidoEm).toEqual(AGORA)
   })
 })
