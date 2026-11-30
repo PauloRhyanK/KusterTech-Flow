@@ -39,6 +39,11 @@ export const MAX_SEGUIDOS_SEM_O_DONO: Record<Autonomia, number> = {
 }
 /** Áudio até este tamanho é transcrito na hora, fora da janela noturna. */
 export const DURACAO_DO_AUDIO_CURTO_S = 180
+export const TAMANHO_DO_AUDIO_CURTO = 3 * 1024 * 1024
+
+/** Curto (decisão 5): duração conhecida até 3 min e até 3 MiB; o resto espera a janela da noite. */
+export const ehAudioCurto = (duracaoSeg: number | null, tamanho: number): boolean =>
+  duracaoSeg !== null && duracaoSeg <= DURACAO_DO_AUDIO_CURTO_S && tamanho <= TAMANHO_DO_AUDIO_CURTO
 
 export const ROTULO_DA_ORIGEM: Record<Origem, string> = {
   ideia: 'Ideia',
@@ -210,8 +215,13 @@ export interface FotoDaIdeia {
   autonomia: Autonomia
   turnoEmCurso: boolean
   donoNaoLido: boolean
-  /** Mensagem do dono não lida com áudio cuja transcrição ainda está aberta ou em curso. */
+  /** Mensagem do dono não lida com áudio curto cuja transcrição ainda está aberta ou em curso. */
   aguardandoTranscricao: boolean
+  /**
+   * Áudio longo que o último turno leu sem texto ("será transcrito à noite") teve a transcrição pronta
+   * depois: o parceiro lê numa nova vez.
+   */
+  transcricaoChegou: boolean
   perguntaAberta: boolean
   ultimaRespostaPediuContinuar: boolean
   turnosSemODono: number
@@ -240,6 +250,8 @@ export function vezDoTurnoDoEstudio(f: FotoDaIdeia, agora: Date): VezDoEstudio |
   if (f.donoNaoLido) {
     return f.aguardandoTranscricao ? null : { tipo: 'conversar', motivo: 'mensagem' }
   }
+  // o texto do áudio longo é fala do dono: vale em qualquer autonomia
+  if (f.transcricaoChegou) return { tipo: 'conversar', motivo: 'continuar' }
   // pergunta sem resposta: a vez é do dono, em qualquer autonomia
   if (f.perguntaAberta) return null
   if (f.ultimaRespostaPediuContinuar && f.turnosSemODono < MAX_SEGUIDOS_SEM_O_DONO[f.autonomia]) {

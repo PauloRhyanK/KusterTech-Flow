@@ -543,6 +543,56 @@ describe('áudio na conversa', () => {
     ])
   })
 
+  test('áudio longo não trava a conversa: o pacote leva "[áudio será transcrito à noite]"', async () => {
+    const ideiaId = await ideia()
+    await emConversa(ideiaId)
+    const t1 = await pedir()
+    await responder(t1!, { mensagem: 'Conte mais.' })
+    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    const p = conversa(await pedir(min(2)))
+    expect(p.motivo).toBe('mensagem')
+    expect(p.mensagens.at(-1)).toMatchObject({
+      autor: 'dono',
+      texto: '[áudio será transcrito à noite]',
+    })
+  })
+
+  test('áudio curto pendente ainda segura a vez; longo pendente não', async () => {
+    const ideiaId = await ideia()
+    await emConversa(ideiaId)
+    const t1 = await pedir()
+    await responder(t1!, { mensagem: 'Conte mais.' })
+    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 30 }), min(1))
+    expect(await pedir(min(2))).toBeNull()
+  })
+
+  test('a transcrição do áudio longo que chega depois abre um turno novo (continuar), uma vez só', async () => {
+    const ideiaId = await ideia()
+    await emConversa(ideiaId)
+    const t1 = await pedir()
+    await responder(t1!, { mensagem: 'Conte mais.' })
+    await anexarNaIdeia(admin, ideiaId, gravacao({ duracaoSeg: 600 }), min(1))
+    const t2 = await pedir(min(2))
+    await responder(t2!, { mensagem: 'Vou esperar o áudio.' }, min(3))
+    expect(await pedir(min(4))).toBeNull()
+    // a janela da noite transcreve
+    const t = await pegarTarefaDeConhecimento(['transcrever'], min(5))
+    expect(
+      await receberResultadoDeConhecimento(
+        t!.id,
+        transcricao(t!.tentativa, 'A recepção liga para cada paciente.'),
+        min(5),
+      ),
+    ).toBe('aplicado')
+    const t3 = await pedir(min(6))
+    const p = conversa(t3)
+    expect(p.motivo).toBe('continuar')
+    expect(p.mensagens.map((m) => m.texto)).toContain('A recepção liga para cada paciente.')
+    await responder(t3!, { mensagem: 'Entendi.' }, min(7))
+    expect(await pedir(min(8))).toBeNull()
+  })
+
   test('ideia criada com áudio começa sem mensagem de texto', async () => {
     const { ideiaId } = await criarIdeia(
       admin,

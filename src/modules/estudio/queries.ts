@@ -1,12 +1,11 @@
 /** Leituras das telas do Estúdio. Exigem `desenvolvimento.ler`. */
-import { DURACAO_DO_CURTO_S, TAMANHO_DO_CURTO } from '@/modules/conhecimento/extracao'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
 import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
-import { fotografar, textoDoAudio } from './turno'
+import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
@@ -30,6 +29,7 @@ import {
   type NivelDeExecucao,
   type NomeDaFerramenta,
   type Origem,
+  ehAudioCurto,
 } from './model'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 
@@ -426,12 +426,7 @@ export async function obterConversa(
   const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
   const aNoite = new Set(
     fontesLidas
-      .filter(
-        (f) =>
-          f.duracaoSeg === null ||
-          f.duracaoSeg > DURACAO_DO_CURTO_S ||
-          (f.revisoes[0]?.tamanho ?? 0) > TAMANHO_DO_CURTO,
-      )
+      .filter((f) => !ehAudioCurto(f.duracaoSeg, f.revisoes[0]?.tamanho ?? 0))
       .map((f) => f.id),
   )
   const tipoDaFonte = new Map(fontesLidas.map((f) => [f.id, f.tipo]))
@@ -455,13 +450,13 @@ export async function obterConversa(
         duracaoSeg: fontes.get(m.fonteId) ?? 0,
         aNoite: aNoite.has(m.fonteId),
         estado:
-          transcrito === null
+          transcrito === null || (texto === '' && transcrito === AUDIO_A_NOITE)
             ? 'transcrevendo'
             : texto === '' && transcrito === '[áudio sem transcrição]'
               ? 'sem_transcricao'
               : 'transcrito',
       }
-      texto = transcrito ?? ''
+      texto = transcrito === null || transcrito === AUDIO_A_NOITE ? '' : transcrito
     }
     const modelo = m.turnoId ? modeloDoTurno.get(m.turnoId) : null
     naTela.push({

@@ -146,7 +146,8 @@ export function Conversa({ tela }: { tela: TelaDaConversa }) {
   const { ideia, painel } = tela
   // a resposta do parceiro ou a transcrição de um áudio ainda vão chegar
   const esperando =
-    tela.espera !== null || tela.mensagens.some((m) => m.audio?.estado === 'transcrevendo')
+    tela.espera !== null ||
+    tela.mensagens.some((m) => m.audio?.estado === 'transcrevendo' && !m.audio.aNoite)
 
   useEffect(() => {
     if (!esperando) return
