@@ -156,9 +156,9 @@ Resumo; siga o [README do worker](../../fabrica/worker/README.md).
 - **Desligar:** `systemctl --user disable --now fabrica-worker`. Uma execução em andamento é cancelada.
 - **Desfazer:** desligue, revogue o token no Flow (`worker-revogar oficina-1`), apague `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~devops/fabrica-2`, e tire `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
 
-## Problemas comuns da Fábrica 2.0
+## Problemas comuns e soluções
 
-Esta seção trata só da Fábrica 2.0 (worker). Os problemas da Fábrica antiga (Warren, despachante) estão em [`fabrica/README.md`](../../fabrica/README.md).
+Esta seção trata da verificação e do teste no navegador da Fábrica 2.0 (worker). Os problemas da Fábrica antiga (Warren, despachante) estão em [`fabrica/README.md`](../../fabrica/README.md).
 
 **Como destravar uma etapa.** O `.fabrica/config.json` é arquivo protegido (`.fabrica/**` em [`gates-da-etapa.ts`](../../src/modules/fabrica-operacao/gates-da-etapa.ts)). Um agente não muda esse arquivo; uma pessoa o corrige num PR na `main`. O gate lê a config do head da branch `fabrica/<8 primeiros caracteres do id da etapa>`. O worker reaproveita essa branch sem trazer a `main`. Por isso, a pessoa leva a correção à branch com um commit novo, por exemplo mergeando a `main` nela. Só então use "Tentar de novo" (ver [Ver o estado](#ver-o-estado)). Atenção: sem commit novo (mesmo SHA), as falhas de gate daquele SHA continuam contando. Com qualquer código de verificação diferente de zero, a evidência antiga é reaproveitada, e a etapa pode ficar parada em `aguardando_gates`.
 
@@ -185,20 +185,76 @@ Esta seção trata só da Fábrica 2.0 (worker). Os problemas da Fábrica antiga
    - Causa: (a) inclui um Postgres que ainda não aceita conexão ou que cai depois de subir, porque o serviço sobe com `docker run -d` e o verificador não espera ele ficar pronto. Inclui também o `docker run` principal recusado: o código dele (ex.: 125) volta como resultado. (b) Exemplos: config de contêiner inválida (chave desconhecida, ou `TOKEN`, `SECRET` ou `PASSWORD` em `verificacao.env`), export inválido do commit, `git` ou `docker` que não executa, imagem que não baixa, serviço que o Docker recusa subir.
    - O que fazer: confira o Postgres em `servicos`, com nome `postgres`, e `DATABASE_URL` e `DATABASE_URL_TEST` em `verificacao.env`, apontando para `postgres:5432/flow_teste`. No caso (b), leia o texto depois de `verificador:` e corrija a causa: a config num PR, como em "Como destravar uma etapa", ou o Docker e a imagem na oficina.
 
-### Problemas do planejamento
+### Problemas do teste no navegador
 
-1. **Plano que vai ao dono pelo formato da verificação**
-   - Sintoma: o plano de uma demanda "vai sozinho" para e espera a aprovação do dono.
-   - Causa: a política (`aprovavelPelaPolitica`) só aceita `pnpm <script conhecido>` e `grep -q`, `-qF` ou `-qE`, com o texto entre aspas simples e caminho relativo, ligados por `&&`. Pipe, `;`, aspas duplas, `awk`, `sed`, `corepack` ou outro comando levam o plano ao dono.
-   - O que fazer: o dono aprova ou pede ajuste. Para as próximas demandas, ajuste o preparo do repositório (ver o item Sem preparo). Assim a verificação fica só com `pnpm` e `grep`.
-2. **Crítico que pede ajuste**
-   - Sintoma: aparece a mensagem "O crítico pediu ajustes".
-   - Causa: o plano volta ao planejador (`ajuste_do_critico`), e o dono só recebe aviso depois de três versões sem aprovação.
-   - O que fazer: espere e, quando vier o aviso, responda como seguir.
-3. **Cota esgotada** (`limite_de_uso`)
-   - Sintoma: um turno ou uma tarefa para por limite de uso.
-   - Causa: no planejamento, o turno com `limite_de_uso` conta para as três falhas seguidas. Na terceira seguida, o dono recebe aviso. Nas etapas e nos gates, não conta como falha. A tarefa espera o horário de retorno (no máximo 6 h), ou 60 min quando não há horário.
-   - O que fazer: espere a cota voltar. No planejamento, se veio o aviso, responda pedindo nova tentativa.
+Os itens abaixo valem para o teste no site no ar (`FABRICA_QA_SITES`). Repositório com `qa` na `.fabrica/config.json` é testado num ambiente temporário, que só pede o Playwright no worker.
+
+Na página da demanda, o botão se chama "Tentar de novo". O cartão da tela Decidir fala em "Retomar".
+
+**Reprovação (`falhou`)**
+
+- Depois da primeira, a demanda fica parada em `desenvolvida`. Nenhum teste novo roda.
+- A conversa é recusada. "Tentar de novo" também é recusado ("A demanda não está parada.").
+- A única ação conhecida é "Encerrar demanda" e abrir outra.
+- Isso parece defeito do motor e pede uma demanda própria.
+- Não há caminho conhecido para a demanda voltar a `testada`.
+- Pela regra do código, a segunda reprovação (`LIMITE_DE_FALHAS_DO_TESTE = 2`) pararia a demanda em `teste_falhou`, com "O teste no navegador falhou duas vezes". Não conte que ela venha sozinha.
+- Nesse caso, "Tentar de novo" fica na faixa da página da demanda e não zera a contagem. "Entregar o que funciona" fica no cartão da tela Decidir. Para encerrar, use o cartão ou "Encerrar demanda" na página.
+
+**Falhas técnicas**
+
+- `erro_de_configuracao` espera 15 min. As outras esperam com recuo.
+- Elas somam no mesmo commit. A terceira trava a demanda com "O teste no navegador falhou 3 vezes por problema técnico".
+- Depois da terceira, a nova tentativa não vem sozinha. "Tentar de novo" recomeça só essa contagem.
+
+**Reiniciar o worker**
+
+- Mudança no `~devops/fabrica-2/worker.env` (`FABRICA_QA_SITES`, `FABRICA_QA_CREDENCIAIS_ARQUIVO`) só vale depois de reiniciar. A unit lê o arquivo por `EnvironmentFile`.
+- Trocar só o conteúdo do arquivo de credenciais não pede reinício. Ele é relido a cada teste.
+- Se a demanda travou, use "Tentar de novo" depois do conserto.
+
+Atenção: o reinício cancela a execução em andamento. Rode como `devops`:
+
+```bash
+systemctl --user restart fabrica-worker
+```
+
+**Ver o motivo de uma falha técnica**
+
+O motivo não aparece em tela nem no journal do worker. Ele fica no campo `resultado` da tabela `TurnoDePlanejamento`. Atenção: é o banco de produção. Só leia, não altere nada.
+
+```bash
+cd ~devops/flow
+docker compose -f docker-compose.yml -f docker-compose.oficina.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+select "demandaId", motivo, resultado from "TurnoDePlanejamento" where finalidade = 'testar' order by "iniciadoEm" desc limit 10;
+SQL
+```
+
+**Demanda parada em `testada`, sem mensagem**
+
+- O commit da demanda ainda não está no ar: a versão no ar não é a dele. Espere a publicação.
+- Nenhum worker tem a capacidade `teste`: falta `FABRICA_QA_SITES`, o arquivo de credenciais ou o Playwright 1.64.1.
+- O repositório da demanda não está em `FABRICA_QA_SITES` de nenhum worker. O worker só declara `teste=` com os repositórios da lista, e `oferecerTeste` pula os outros.
+
+Nos dois últimos casos, corrija a causa. Se mudou o `worker.env`, reinicie o worker. O arquivo de credenciais e o Playwright são conferidos de novo a cada ciclo.
+
+**Três problemas comuns**
+
+1. **Login do usuário de QA**
+   - Sintoma: `o usuário de QA não conseguiu entrar no site`, `credenciais do QA: ...`, `<rota> (<tela>): o usuário só de leitura não pode abrir` ou `<rota> (<tela>): a tela pediu login de novo`. Todas são `erro_de_configuracao`.
+   - Causa: `credenciais do QA` vem de arquivo ilegível ou inválido. O certo é e-mail na linha 1, senha na linha 2 e permissão 0600. Arquivo ausente não gera mensagem, só a parada em `testada` descrita acima. Também pode ser senha errada ou rota que o usuário só de leitura não abre.
+   - O que fazer: corrija o arquivo seguindo [Teste no navegador (M5b)](../../fabrica/worker/README.md#teste-no-navegador-m5b). Se mudou o caminho no `worker.env`, reinicie o worker. Com a senha perdida, crie outro usuário de QA com outro e-mail (`qa-usuario-criar` não aceita e-mail que já existe) e aponte o arquivo para ele. Depois, espere a nova tentativa (15 min) ou, se a demanda travou, use "Tentar de novo". Rota fora do alcance do leitor não se troca na mesma demanda, porque demanda entregue não aceita mensagem nem revisão do plano. Use "Encerrar demanda" e abra outra, com `qa` citando só rotas que o leitor abre.
+2. **Site fora do ar**
+   - Sintoma: `o navegador falhou: ...`.
+   - Causa: o site não responde no login, ou o script do navegador deu erro.
+   - O que fazer: confira o site pela seção [KusterTech Flow](#kustertech-flow) e o endereço pelo [README do worker](../../fabrica/worker/README.md#teste-no-navegador-m5b). Se mudar o endereço em `FABRICA_QA_SITES`, reinicie o worker. A nova tentativa vem sozinha até a terceira falha técnica. Depois dela, use "Tentar de novo".
+   - Atenção: se o site cai depois do login, as rotas dão `não carregou` ou `HTTP 5xx`. Isso é reprovação, não falha técnica, e a demanda fica parada em `desenvolvida`. O teste faz um segundo login, para o celular. Se o site ainda está fora nesse login, o resultado é `o navegador falhou: ...`, uma falha técnica.
+3. **Captura que falha**
+   - Sintoma: `não deu para capturar a tela`, `faltaram capturas` ou `a resposta do agente não está no formato pedido`.
+   - Causa: a captura não sai. Uma captura acima de 4 MB é descartada em silêncio. Um `passou` sem captura de computador e de celular é recusado pelo Flow e vira `saida_invalida`.
+   - O que fazer: veja qual dos dois caminhos é.
+     - Falha técnica (`saida_invalida`, `a resposta do agente não está no formato pedido`): a nova tentativa é automática e conta para o limite de três.
+     - Reprovação (`falhou`, com a lista de problemas, como `não deu para capturar a tela` ou `faltaram capturas`): o teste não se repete e a demanda fica parada em `desenvolvida`, como descrito acima. A regra das duas reprovações só valeria se ela voltasse a `testada`.
 
 ## Limpeza diária
 
