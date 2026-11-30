@@ -220,6 +220,74 @@ confere "oficina: doop_interno é externa (criada pelo projeto doop)" sim "$(jso
 confere "compose base não usa a rede do Doop (dev sem Doop sobe)" sim "$(flow_json docker-compose.yml | json_sim '"doop" not in (d.get("networks") or {})')"
 confere ".env.example traz as três variáveis sem valor" 3 "$(grep -Ec '^# (DOOP_URL_INTERNA|DOOP_URL_PUBLICA|DOOP_CHAVE)=' "$RAIZ/.env.example")"
 
+# ---------------------------------------------------------------- criar-chave.sh (recusas, com docker falso)
+CC="$TMP/criar"
+mkdir -p "$CC/bin"
+cat >"$CC/bin/docker" <<'FALSO'
+#!/usr/bin/env bash
+# docker falso: projeto doop rodando (se FALSO_RODANDO=sim); o psql responde pelo conteúdo do SQL.
+if [[ "$1" == ps ]]; then
+  [[ "${FALSO_RODANDO:-sim}" == sim ]] && { [[ "$*" == *service=db* ]] && echo dbfalso || echo doopfalso; }
+  exit 0
+fi
+sql="$(cat)"
+echo "$sql" >>"$FALSO_LOG"
+case "$sql" in
+  *information_schema*) echo "${FALSO_COLUNAS:-id,secret_hash,user_id,name,start,created_at,last_used_at}" ;;
+  *'from "user"'*) [[ -n "${FALSO_CONTAS:-}" ]] && printf '%b\n' "$FALSO_CONTAS" ;;
+  *) : ;;
+esac
+FALSO
+chmod +x "$CC/bin/docker"
+criar_falso() { # FALSO_RODANDO FALSO_CONTAS FALSO_COLUNAS
+  printf 'A=1\n' >"$CC/.env"
+  chmod 600 "$CC/.env"
+  : >"$CC/log"
+  env PATH="$CC/bin:$PATH" FALSO_LOG="$CC/log" FALSO_RODANDO="$1" FALSO_CONTAS="$2" FALSO_COLUNAS="$3" \
+    bash "$DOOP/criar-chave.sh" "$CC/.env" >/dev/null 2>&1
+  echo "rc=$? insert=$(grep -c 'insert into' "$CC/log") env=$(tr '\n' '|' <"$CC/.env")"
+}
+confere "criar-chave.sh recusa com o Doop parado" "rc=1 insert=0 env=A=1|" "$(criar_falso nao 'u1' '')"
+confere "criar-chave.sh recusa sem conta do dono" "rc=1 insert=0 env=A=1|" "$(criar_falso sim '' '')"
+confere "criar-chave.sh recusa com mais de uma conta" "rc=1 insert=0 env=A=1|" "$(criar_falso sim 'u1\nu2' '')"
+confere "criar-chave.sh recusa tabela agent_keys diferente da fixada" "rc=1 insert=0 env=A=1|" "$(criar_falso sim 'u1' 'id,secret,user_id')"
+confere "criar-chave.sh: o segredo nunca vai ao banco (só o hash)" 0 "$(grep -c 'dpk_' "$CC/log")"
+confere "criar-chave.sh não passa segredo em argumento de comando" 0 "$(grep -Ec '(docker|psql|curl)[^|]*\$segredo' "$DOOP/criar-chave.sh")"
+
+# ---------------------------------------------------------------- criar-chave.sh ao vivo (opcional)
+# Contra um Doop de teste já rodando com uma conta só: DOOP_TESTE_PROJETO=doop-teste bash ...
+if [[ -n "${DOOP_TESTE_PROJETO:-}" ]]; then
+  db_t=$(docker ps -q --filter "label=com.docker.compose.project=$DOOP_TESTE_PROJETO" --filter label=com.docker.compose.service=db | head -1)
+  doop_t=$(docker ps -q --filter "label=com.docker.compose.project=$DOOP_TESTE_PROJETO" --filter label=com.docker.compose.service=doop | head -1)
+  sql_t() { docker exec -i "$db_t" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtA'; }
+  aceita() { # chave pelo stdin -> status HTTP da API de agente, de dentro do contêiner do Doop
+    docker exec -i "$doop_t" node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>fetch("http://127.0.0.1:4400/api/v1/frames/x/html",{headers:{authorization:"Bearer "+s.trim()}}).then(r=>console.log(r.status)))'
+  }
+  if [[ -n "$(echo "select id from agent_keys where name = 'flow-worker';" | sql_t)" ]]; then
+    echo "pulado: criar-chave.sh ao vivo (já existe uma flow-worker em $DOOP_TESTE_PROJETO)"
+  else
+    LIMPAR+=("echo \"delete from agent_keys where name = 'flow-worker';\" | docker exec -i $db_t sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -qtA'")
+    V="$TMP/vivo"
+    mkdir -p "$V"
+    printf 'A=1\n' >"$V/.env"
+    chmod 600 "$V/.env"
+    saida="$(DOOP_PROJETO="$DOOP_TESTE_PROJETO" bash "$DOOP/criar-chave.sh" "$V/.env" 2>&1)"
+    confere "ao vivo: criar-chave.sh cria a chave" 0 "$?"
+    k1="$(grep '^DOOP_CHAVE=' "$V/.env" | cut -d= -f2-)"
+    confere "ao vivo: chave gravada no .env do Flow, 0600" "sim 600" "$(sim_nao test -n "$k1") $(modo "$V/.env")"
+    confere "ao vivo: a chave não aparece na saída" nao "$(sim_nao test "${saida#*"$k1"}" != "$saida")"
+    confere "ao vivo: o Doop aceita a chave (404 numa tela que não existe)" 404 "$(printf '%s' "$k1" | aceita)"
+    confere "ao vivo: o Doop guarda só o hash" 0 "$(echo "select count(*) from agent_keys where secret_hash = '$k1' or start = '$k1';" | sql_t)"
+    DOOP_PROJETO="$DOOP_TESTE_PROJETO" bash "$DOOP/criar-chave.sh" "$V/.env" >/dev/null 2>&1
+    confere "ao vivo: recusa uma segunda flow-worker sem --trocar" 1 "$?"
+    DOOP_PROJETO="$DOOP_TESTE_PROJETO" bash "$DOOP/criar-chave.sh" --trocar "$V/.env" >/dev/null 2>&1
+    k2="$(grep '^DOOP_CHAVE=' "$V/.env" | cut -d= -f2-)"
+    confere "ao vivo: --trocar grava outra chave" sim "$(sim_nao test -n "$k2" -a "$k2" != "$k1")"
+    confere "ao vivo: --trocar revoga a anterior (401) e a nova vale (404)" "401 404" "$(printf '%s' "$k1" | aceita) $(printf '%s' "$k2" | aceita)"
+    confere "ao vivo: uma flow-worker só" 1 "$(echo "select count(*) from agent_keys where name = 'flow-worker';" | sql_t)"
+  fi
+fi
+
 echo
 echo "$((TOTAL - FALHAS))/$TOTAL ok"
 [[ "$FALHAS" -eq 0 ]]

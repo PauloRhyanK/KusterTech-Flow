@@ -384,7 +384,7 @@ navegador (tailnet) --https :8445--> Tailscale Serve --> 127.0.0.1:4420 --> bord
 - Limites: `doop` 900 MiB (swap até 1200 MiB) e `RENDER_CONCURRENCY=1`; `db` 256 MiB; `borda` 64 MiB. Medido no Mac: cerca de 200 MiB parado e 540 MiB depois da primeira imagem gerada.
 - Sem IA paga, sem telemetria e sem e-mail: nada de `ANTHROPIC_API_KEY`, `POSTHOG_*`, `SMTP_*` ou `STRIPE_*`.
 
-**Onde fica cada coisa (na oficina):** `~devops/doop`: `compose.yml`, `Caddyfile`, `gerar-env.sh`, `gravar-chave.sh`, o `.env` (0600, gerado na máquina, nunca no repositório) e `fonte/` (o código do commit fixado). A chave do worker fica no `.env` do Flow (`~devops/flow/.env`, `DOOP_CHAVE`).
+**Onde fica cada coisa (na oficina):** `~devops/doop`: `compose.yml`, `Caddyfile`, `gerar-env.sh`, `gravar-chave.sh`, `criar-chave.sh`, o `.env` (0600, gerado na máquina, nunca no repositório) e `fonte/` (o código do commit fixado). A chave do worker fica no `.env` do Flow (`~devops/flow/.env`, `DOOP_CHAVE`).
 
 ### Instalar (runbook)
 
@@ -415,7 +415,7 @@ Executado pelo orquestrador, como `devops`, depois do merge. Segredos nunca no c
    ```
 4. **Arquivos e `.env`** (copiados do `main`; `<repo>` é um clone atualizado do Flow):
    ```bash
-   cp <repo>/scripts/infra/doop/{compose.yml,Caddyfile,gerar-env.sh,gravar-chave.sh} ~devops/doop/
+   cp <repo>/scripts/infra/doop/{compose.yml,Caddyfile,gerar-env.sh,gravar-chave.sh,criar-chave.sh} ~devops/doop/
    cd ~devops/doop
    bash gerar-env.sh https://<host> https://<host>:8445 <dominio-do-dono>
    sed -i -e 's|^DOOP_IMAGEM=.*|DOOP_IMAGEM=doop-local:0c34510|' \
@@ -456,7 +456,14 @@ Executado pelo orquestrador, como `devops`, depois do merge. Segredos nunca no c
    docker exec doop-db-1 psql -U doop -d doop -tAc 'select count(*) from "user"'   # continua 1
    ```
    Se o count der mais de 1 antes de fechar, pare e avise o dono antes de seguir.
-8. **Chave do worker.** O dono cria em **Settings → Agent keys** a chave `flow-worker` e roda ele mesmo, pelo SSH, `bash ~devops/doop/gravar-chave.sh ~devops/flow/.env` (cola sem eco). Conferir sem mostrar a chave: `grep -c '^DOOP_CHAVE=dpk_' ~devops/flow/.env` = 1 e `stat -c %a ~devops/flow/.env` = 600.
+8. **Chave do worker (o dono não faz nada aqui).** O orquestrador cria a chave `flow-worker` do lado do servidor, em nome da única conta (a do dono), e a grava só no `.env` do Flow:
+   ```bash
+   bash ~devops/doop/criar-chave.sh ~devops/flow/.env
+   grep -c '^DOOP_CHAVE=dpk_' ~devops/flow/.env      # 1 (sem mostrar a chave)
+   stat -c %a ~devops/flow/.env                      # 600
+   docker exec doop-db-1 psql -U doop -d doop -tAc "select id, name from agent_keys"   # uma flow-worker
+   ```
+   Como funciona, sem modificar o Doop: o Doop guarda cada chave de agente na tabela `agent_keys` só como sha256 do segredo, ligada a uma conta (`server/agentKeys.ts` e a migração `0021_agent_keys` no commit fixado). O script faz o mesmo que a tela **Settings → Agent keys**: gera o segredo na oficina (`dpk_` + 32 caracteres), grava no banco do Doop só o hash, passa o segredo por pipe ao `gravar-chave.sh` (que mantém o `.env` 0600) e confere de dentro do contêiner que o Doop aceita a chave. O segredo nunca aparece na tela, em argumento de comando nem em log. Ele recusa se o Doop tiver zero ou mais de uma conta, se a tabela não for a do commit fixado ou se já houver uma `flow-worker` (para trocar: `--trocar`, que revoga a anterior na mesma transação). A chave aparece na lista do dono no Doop como `flow-worker`, e ele pode revogá-la por lá. Se o script recusar, o caminho manual é o dono criar a chave na tela e rodar `bash ~devops/doop/gravar-chave.sh ~devops/flow/.env` (cola sem eco).
 9. **Flow:** acrescentar em `~devops/flow/.env` `DOOP_URL_INTERNA=http://doop:4400` e `DOOP_URL_PUBLICA=https://<host>:8445`; copiar `docker-compose.yml` e `docker-compose.oficina.yml` do `main` para `~devops/flow` (guardar antes a cópia antiga do oficina como `docker-compose.oficina.yml.antes-doop`); subir:
    ```bash
    cd ~devops/flow
@@ -474,6 +481,8 @@ Executado pelo orquestrador, como `devops`, depois do merge. Segredos nunca no c
     ```
     Depois da rodada da noite: `sudo bash -c 'set -a; . /etc/oficina/backup.env; restic snapshots --tag doop --host oficina'` mostra um snapshot.
 11. **Medir de novo depois de 24 h** (`docker stats --no-stream`, `free -m`) e registrar nesta seção por PR.
+
+Testes dos arquivos: `bash scripts/infra/testes_doop.sh`. Com a imagem do Caddy na máquina (`CADDY_TESTE_IMAGEM`), confere a borda ao vivo; com `DOOP_TESTE_PROJETO=<projeto>` apontando para um Doop de teste com uma conta só, confere o `criar-chave.sh` ao vivo e apaga a `flow-worker` no fim.
 
 ### Reverter
 
