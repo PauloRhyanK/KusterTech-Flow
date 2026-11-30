@@ -39,8 +39,11 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - `triagem.risco`: `baixo`, `medio` ou `alto`. Mexer em dados, autorização, pagamento ou migração não é baixo.
 - Etapas: no máximo uma etapa de implementação por PR. Cada etapa tem `chave` (minúsculas e hífens), `tipo`
   (`implementacao` ou `leitura`), `papel` (`engenheiro`), `instrucoes` curtas e objetivas, `verificacao`
-  (o comando que prova a etapa, por exemplo `pnpm test` ou um teste específico; roda num contêiner limpo
-  onde o repositório já instalou as dependências e o banco de teste, sem navegador: não use `pnpm build` nem
+  (o comando que prova a etapa, por exemplo `pnpm test` ou um teste específico; roda num contêiner limpo,
+  sem navegador, com a `imagem` de `.fabrica/config.json` → `verificacao`. Se essa config tem `preparo`, ele
+  já instalou as dependências antes do comando; **sem `preparo`, o comando instala o que usa** (ex.:
+  `corepack pnpm install --frozen-lockfile && corepack pnpm test`, `npm ci && npm test`,
+  `pip install -e '.[dev]' && pytest`), e aí a demanda vai ao dono para aprovar. Não use `pnpm build` nem
   `pnpm e2e`, a tela é conferida no teste no navegador depois que a versão vai ao ar; para a demanda poder
   ser aprovada sem o dono, use só `pnpm <script>` e `grep -q 'texto' caminho/relativo` (ou `-qF`, `-qE`),
   encadeados com `&&`, sem `|`, `;`, `awk`, `sed` nem aspas duplas), `repositorioId` (o id do
