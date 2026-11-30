@@ -49,6 +49,11 @@ DESCARTADAS = frozenset({"node_modules", ".next", ".pnpm-store", ".turbo", "test
 MAX_PROCESSOS = 256
 MAX_ARQUIVO_GRAVADO = 2 * 1024 * 1024 * 1024
 PASTAS_TEMPORARIAS = ("/tmp", "/var/tmp", "/dev/shm")
+# o que o agy nunca roda no shell: publicar ou escalar (o worker é quem entrega; o agente não tem token)
+NEGADOS_AO_AGY = (
+    "command(git push)", "command(gh)", "command(sudo)", "command(su)",
+    "command(regex:.*\\bgit\\b.*\\bpush\\b.*)", "command(regex:.*\\bsudo\\b.*)",
+)
 
 
 class Recusado(Exception):
@@ -212,7 +217,7 @@ def _arquivo_comum(caminho: str) -> bool:
     return os.path.isfile(caminho) and not os.path.islink(caminho)
 
 
-def _preparar_casa(casa: str, executor: str, pasta: str) -> str:
+def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) -> str:
     """Casa nova com só a credencial do executor, copiada da casa real do agente. Devolve a casa real."""
     real = pwd.getpwuid(os.getuid()).pw_dir
     shutil.rmtree(casa, ignore_errors=True)
@@ -228,9 +233,17 @@ def _preparar_casa(casa: str, executor: str, pasta: str) -> str:
         with open(os.path.join(casa, ".claude.json"), "w") as f:
             json.dump({"hasCompletedOnboarding": True}, f)
     if executor == "agy":
-        # créditos pagos depois da cota sempre desligados; só a pasta da execução é confiável
+        # créditos pagos depois da cota sempre desligados; só a pasta da execução é confiável. Na leitura,
+        # nada liberado (sem shell e sem escrita); na escrita, a pasta e o shell (como o Bash do Claude), menos
+        # o que publica ou escala. A negação é só reforço: o controle real é o usuário Unix sem token nem sudo.
+        liberado = [] if leitura else ["command(regex:.*)", f"write_file({pasta}/)", f"write_file({pasta})"]
         with open(os.path.join(casa, ".gemini", "antigravity-cli", "settings.json"), "w") as f:
-            json.dump({"useG1Credits": False, "trustedWorkspaces": [pasta]}, f)
+            json.dump({
+                "useG1Credits": False,
+                "agentMode": "plan" if leitura else "accept-edits",
+                "trustedWorkspaces": [pasta],
+                "permissions": {"allow": liberado, "deny": [*NEGADOS_AO_AGY, f"write_file({casa}/.gemini/)"]},
+            }, f)
     return real
 
 
@@ -334,7 +347,9 @@ def principal(args: list[str], base: str = BASE) -> int:
         if not conferir(executor)["assinatura"]:
             raise Recusado("a conta não tem login de assinatura deste executor")
         casa = _casa(base, resto[0])
-        real = _preparar_casa(casa, executor, pasta)
+        # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
+        leitura = executor == "agy" and "--mode" in resto and resto[resto.index("--mode") + 1 :][:1] == ["plan"]
+        real = _preparar_casa(casa, executor, pasta, leitura)
         ambiente = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": casa,
