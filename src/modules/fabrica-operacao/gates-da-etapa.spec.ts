@@ -42,6 +42,24 @@ describe('decidirGates', () => {
     expect(r.motivos).toEqual(['verificação falhou (código 1)'])
   })
 
+  test('verificação vermelha leva o fim da saída no motivo', () => {
+    const r = decidirGates({
+      ...base,
+      verificacao: { codigo: 1, saida: 'FAIL grep achou nomeAntigo' },
+      revisao: null,
+    })
+    expect(r.motivos).toEqual([
+      'verificação falhou (código 1). Fim da saída do comando:\nFAIL grep achou nomeAntigo',
+    ])
+  })
+
+  test('saída vazia ou que não é texto não entra no motivo', () => {
+    for (const saida of ['', '  ', 42, null]) {
+      const r = decidirGates({ ...base, verificacao: { codigo: 2, saida }, revisao: null })
+      expect(r.motivos).toEqual(['verificação falhou (código 2)'])
+    }
+  })
+
   test('sem verificação ou sem revisão aguarda', () => {
     expect(decidirGates({ ...base, verificacao: null }).decisao).toBe('aguardar')
     expect(decidirGates({ ...base, revisao: null }).decisao).toBe('aguardar')

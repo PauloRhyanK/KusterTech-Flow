@@ -18,11 +18,19 @@ export const PROTEGIDOS_DA_ETAPA: readonly string[] = [
 export interface EntradaDosGates {
   head: string
   ci: EstadoDoCi | null
-  verificacao: { codigo: number } | null
+  /** `saida`: o fim do que o comando escreveu, quando falhou (o worker já cortou e limpou). */
+  verificacao: { codigo: number; saida?: unknown } | null
   revisao: { resultado: string; achados?: unknown; criterios?: unknown } | null
   arquivos: string[]
   /** Plano aprovado pela política: arquivo sensível no PR real exige o dono, diga o plano o que disser. */
   aprovadaPelaPolitica?: boolean
+}
+
+/** O motivo de uma verificação vermelha: o código e, se veio, o fim da saída, para quem corrige ver o erro. */
+export function motivoDaVerificacao(v: { codigo: number; saida?: unknown }): string {
+  const motivo = `verificação falhou (código ${v.codigo})`
+  const saida = typeof v.saida === 'string' ? v.saida.trim() : ''
+  return saida ? `${motivo}. Fim da saída do comando:\n${saida}` : motivo
 }
 
 export function decidirGates(e: EntradaDosGates): ResultadoDoGate {
@@ -40,7 +48,7 @@ export function decidirGates(e: EntradaDosGates): ResultadoDoGate {
     return {
       decisao: 'corrigir',
       faltando: [],
-      motivos: [`verificação falhou (código ${e.verificacao.codigo})`],
+      motivos: [motivoDaVerificacao(e.verificacao)],
     }
   }
   return avaliarMerge({
