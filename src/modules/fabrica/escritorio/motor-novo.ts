@@ -3,7 +3,9 @@
  * retrato que o Warren mandava. O visual não muda; muda a fonte. O do Warren entra junto enquanto houver
  * demanda legada.
  */
+import type { Sujeito } from '@/lib/auth/autorizar'
 import type { RetratoV2 } from '../contrato'
+import type { RetratoRecebido } from '../queries'
 
 type Raia = RetratoV2['planos'][number]['fases'][number]['raias'][number]
 
@@ -187,6 +189,43 @@ export function combinarRetratos(legado: RetratoV2 | null, novo: RetratoV2): Ret
     planos: [...novo.planos, ...planosDoWarren].slice(0, 50),
     execucoes: [...novo.execucoes, ...legado.execucoes].slice(0, 40),
   }
+}
+
+/** O retrato do Warren só conta enquanto chega: desligado ou parado há 30 min, sai da conta. */
+const VALIDADE_DO_RETRATO_LEGADO_MS = 30 * 60_000
+
+/**
+ * O retrato que as telas mostram (escritório e Início): o do motor novo, recebido agora, com o do Warren junto
+ * enquanto ele ainda manda. Sem nada em nenhum dos dois, null.
+ */
+export function retratoAtual(
+  legadoBruto: RetratoRecebido | null,
+  motorNovo: EntradaDoMotorNovo,
+  agora: Date,
+): RetratoRecebido | null {
+  const novo = retratoDoMotorNovo(motorNovo, agora)
+  const legado =
+    legadoBruto !== null &&
+    agora.getTime() - legadoBruto.recebidoEm.getTime() <= VALIDADE_DO_RETRATO_LEGADO_MS
+      ? legadoBruto
+      : null
+  if (legado !== null) return { ...legado, retrato: combinarRetratos(legado.retrato, novo) }
+  return novo.planos.length > 0 || novo.execucoes.length > 0 || motorNovo.workers > 0
+    ? { retrato: novo, versaoOriginal: 2, geradoEm: agora, recebidoEm: agora }
+    : null
+}
+
+/** `retratoAtual` lido do banco; confere a permissão de leitura. */
+export async function lerRetratoAtual(
+  sujeito: Sujeito,
+  agora: Date,
+): Promise<{ recebido: RetratoRecebido | null; motorNovo: EntradaDoMotorNovo }> {
+  const { obterRetratoMaisRecente } = await import('../queries')
+  const [legado, motorNovo] = await Promise.all([
+    obterRetratoMaisRecente(sujeito),
+    lerMotorNovo(agora),
+  ])
+  return { recebido: retratoAtual(legado, motorNovo, agora), motorNovo }
 }
 
 /** Lê do banco o que o escritório mostra do motor novo (demandas abertas, etapas e o que roda agora). */

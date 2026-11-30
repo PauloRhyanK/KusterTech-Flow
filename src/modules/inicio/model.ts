@@ -268,7 +268,8 @@ export function esperasDaFabrica(
         desde: null,
       })
     })
-    if (plano.pausado) {
+    // plano de uma demanda: a espera da própria demanda já aparece (com o link certo)
+    if (plano.pausado && plano.demanda === null) {
       itens.push({
         id: `plano-pausado:${plano.id}`,
         tipo: 'plano-pausado',

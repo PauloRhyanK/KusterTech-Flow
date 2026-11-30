@@ -366,6 +366,22 @@ describe('montarEsperaVoce', () => {
 })
 
 describe('esperasDaFabrica', () => {
+  it('plano pausado de uma demanda não vira item: a própria demanda já aparece na espera', () => {
+    const base = recebido([
+      plano({ id: 'v2:d1', pausado: 'Este projeto ainda não tem teste no navegador' }),
+      plano({ id: 'p2', pausado: 'Orquestrador falhou' }),
+    ])
+    const r: RetratoRecebido = {
+      ...base,
+      retrato: {
+        ...base.retrato,
+        planos: base.retrato.planos.map((p) => (p.id === 'v2:d1' ? { ...p, demanda: 'd1' } : p)),
+      },
+    }
+    const itens = esperasDaFabrica(r, AGORA, semNome).filter((i) => i.tipo === 'plano-pausado')
+    expect(itens.map((i) => i.id)).toEqual(['plano-pausado:p2'])
+  })
+
   it('cada decisão do retrato vira um item externo com o link da issue e sem data', () => {
     const r = recebido([
       plano({
