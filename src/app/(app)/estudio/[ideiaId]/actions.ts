@@ -1,0 +1,136 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { redirect } from 'next/navigation'
+import { z } from 'zod'
+import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
+import { obterSessao } from '@/lib/auth/sessao'
+import { ErroDeDominio } from '@/lib/erros'
+import { log } from '@/lib/log'
+import { exigirModulo } from '@/lib/modulos-rota'
+import { MAX_TEXTO_DA_MENSAGEM } from '@/modules/estudio/service'
+import {
+  decidirRegistro,
+  liberarWeb,
+  resolverPendencia,
+  responderNaIdeia,
+} from '@/modules/estudio/service'
+import { resumirErroParaLog } from '@/modules/github/model'
+
+export interface EstadoDaConversa {
+  erro?: string
+  /** Muda a cada envio que deu certo (o compositor limpa a caixa). */
+  enviadoEm?: number
+}
+
+function traduzirErro(erro: unknown, contexto: string): EstadoDaConversa {
+  if (erro instanceof ErroDeAutorizacao) return { erro: 'Sem permissão para esta ação.' }
+  if (erro instanceof ErroDeDominio) return { erro: erro.message }
+  log.error({ erro: resumirErroParaLog(erro) }, `Erro inesperado ao ${contexto}.`)
+  return { erro: 'Não foi possível completar agora. Tente de novo em instantes.' }
+}
+
+async function exigirSessao() {
+  exigirModulo('estudio')
+  const sessao = await obterSessao()
+  if (!sessao) redirect('/entrar')
+  return sessao
+}
+
+const id = z.uuid({ error: 'Ideia inválida.' })
+const FERRAMENTAS = ['conhecimento', 'demandas_parecidas', 'ler_projeto'] as const
+
+const respostaSchema = z.object({
+  ideiaId: id,
+  texto: z.string().max(MAX_TEXTO_DA_MENSAGEM, { error: 'O texto passou do limite.' }),
+  opcao: z.string().max(120).nullable(),
+  ferramentasPedidas: z.array(z.enum(FERRAMENTAS)).max(3),
+})
+
+/** O dono escreve na conversa (texto, opção da pergunta e ferramentas pedidas por chip). */
+export async function responderAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const opcao = form.get('opcao')
+  const lido = respostaSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    texto: form.get('texto') ?? '',
+    opcao: typeof opcao === 'string' && opcao !== '' ? opcao : null,
+    ferramentasPedidas: form.getAll('ferramentasPedidas'),
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Mensagem inválida.' }
+  const { ideiaId, ...e } = lido.data
+  try {
+    await responderNaIdeia(sessao.sujeito, ideiaId, e)
+  } catch (erro) {
+    return traduzirErro(erro, 'responder na ideia')
+  }
+  revalidatePath(`/estudio/${ideiaId}`)
+  return { enviadoEm: Date.now() }
+}
+
+const registroSchema = z.object({
+  ideiaId: id,
+  registroId: z.uuid({ error: 'Registro inválido.' }),
+  decisao: z.enum(['aprovar', 'recusar']).optional(),
+})
+
+/** Aprovar ou recusar uma decisão proposta. */
+export async function decidirAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = registroSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    registroId: form.get('registroId'),
+    decisao: form.get('decisao') ?? undefined,
+  })
+  if (!lido.success || !lido.data.decisao) return { erro: 'Decisão inválida.' }
+  try {
+    await decidirRegistro(sessao.sujeito, lido.data.registroId, lido.data.decisao)
+  } catch (erro) {
+    return traduzirErro(erro, 'decidir o registro')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  return {}
+}
+
+/** Dar uma pendência por resolvida. */
+export async function resolverAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = registroSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    registroId: form.get('registroId'),
+  })
+  if (!lido.success) return { erro: 'Pendência inválida.' }
+  try {
+    await resolverPendencia(sessao.sujeito, lido.data.registroId)
+  } catch (erro) {
+    return traduzirErro(erro, 'resolver a pendência')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  return {}
+}
+
+/** "Liberar pesquisa e navegador" nesta ideia. */
+export async function liberarWebAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = id.safeParse(form.get('ideiaId'))
+  if (!lido.success) return { erro: 'Ideia inválida.' }
+  try {
+    await liberarWeb(sessao.sujeito, lido.data)
+  } catch (erro) {
+    return traduzirErro(erro, 'liberar a pesquisa')
+  }
+  revalidatePath(`/estudio/${lido.data}`)
+  return {}
+}

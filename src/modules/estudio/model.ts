@@ -2,6 +2,7 @@
  * Regras puras do Estúdio de Planejamento: a ideia, o escopo do que o parceiro pode ler, a vez do turno de
  * conversa, quando a ideia pode virar demanda e como ela aparece na Central. O service lê, decide aqui e grava.
  */
+import { autorizar, PERMISSOES, type Sujeito } from '@/lib/auth/autorizar'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
 import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
@@ -72,6 +73,60 @@ export function lerParceiro(
   return null
 }
 
+/** Parceiros da tela "Como vamos trabalhar"; liga quem `lerParceiro` aceita (Codex e Antigravity no P3). */
+export const OPCOES_DE_PARCEIRO: readonly { valor: string; rotulo: string; ajuda: string }[] = [
+  {
+    valor: 'claude:opus',
+    rotulo: 'Claude Code · Opus',
+    ajuda: 'Assinatura principal. O mais cuidadoso.',
+  },
+  {
+    valor: 'claude:sonnet',
+    rotulo: 'Claude Code · Sonnet',
+    ajuda: 'Mais rápido, gasta menos cota.',
+  },
+  { valor: 'codex:gpt', rotulo: 'Codex · GPT', ajuda: '' },
+  { valor: 'antigravity:gemini', rotulo: 'Antigravity · Gemini', ajuda: '' },
+]
+export const PARCEIRO_RECOMENDADO = 'claude:opus'
+export const AJUDA_DO_PARCEIRO_DESLIGADO = 'Conta desligada em Contas e cotas.'
+
+export function parceirosDaTela(): {
+  valor: string
+  rotulo: string
+  ajuda: string
+  ligado: boolean
+}[] {
+  return OPCOES_DE_PARCEIRO.map((p) => {
+    const ligado = lerParceiro(p.valor) !== null
+    return { ...p, ajuda: ligado ? p.ajuda : AJUDA_DO_PARCEIRO_DESLIGADO, ligado }
+  })
+}
+
+/** O banco guarda o enum de `Demanda` (`APROVAR_DESENHO`); a tela e o service usam o minúsculo. */
+export const nivelDoBanco = (n: NivelDeExecucao) =>
+  n === 'vai_sozinho' ? ('VAI_SOZINHO' as const) : ('APROVAR_DESENHO' as const)
+export const nivelDaTela = (v: string): NivelDeExecucao =>
+  v === 'VAI_SOZINHO' ? 'vai_sozinho' : 'aprovar_desenho'
+
+/** O escopo guardado (JSON), validado de novo; `conversa` é sempre true. */
+export function lerEscopo(v: unknown): EscopoDaIdeia {
+  const o =
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  const ids = (x: unknown) =>
+    Array.isArray(x) ? [...new Set(x.filter((i): i is string => typeof i === 'string'))] : []
+  return {
+    conversa: true,
+    clientes: ids(o.clientes),
+    projetos: ids(o.projetos),
+    padroes: o.padroes === true,
+  }
+}
+
+/** "Como vamos trabalhar" só abre para ideia em rascunho ou explorando (as outras dão 404). */
+export const configuracaoAberta = (estado: EstadoDaIdeia): boolean =>
+  estado === 'rascunho' || estado === 'explorando'
+
 /** "Claude · Opus" para a tela; valor desconhecido aparece como veio. */
 export function rotuloDoParceiro(valor: string): string {
   const p = lerParceiro(valor)
@@ -114,6 +169,25 @@ export function escopoPermitido(
   }
   if (pedido.clienteId !== null) return escopo.clientes.includes(pedido.clienteId)
   return escopo.padroes
+}
+
+/**
+ * Quem configura a ideia lê tudo o que marcou: `conhecimento.ler` em cada cliente marcado e em cada cliente
+ * dos projetos marcados. Projeto sem cliente (o próprio Flow) só para o leitor global, a mesma regra da
+ * leitura do conhecimento (`escopoDoSujeito`).
+ */
+export function podeLerOEscopoMarcado(
+  s: Sujeito,
+  e: { clientes: readonly string[]; projetos: readonly { clientes: readonly string[] }[] },
+): boolean {
+  const leitorGlobal = s.papeis.some(
+    (p) =>
+      p.papel === 'ADMIN' ||
+      (p.clienteId === null && PERMISSOES[p.papel].includes('conhecimento.ler')),
+  )
+  if (e.projetos.some((p) => p.clientes.length === 0) && !leitorGlobal) return false
+  const clientes = new Set([...e.clientes, ...e.projetos.flatMap((p) => p.clientes)])
+  return [...clientes].every((clienteId) => autorizar(s, 'conhecimento.ler', { clienteId }))
 }
 
 /**

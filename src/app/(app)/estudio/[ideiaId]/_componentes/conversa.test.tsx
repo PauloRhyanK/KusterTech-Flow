@@ -1,0 +1,233 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
+  responderAction: vi.fn(async () => ({})),
+  decidirAction: vi.fn(async () => ({})),
+  resolverAction: vi.fn(async () => ({})),
+  liberarWebAction: vi.fn(async () => ({})),
+}))
+
+import { liberarWebAction, responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
+import type { TelaDaConversa } from '@/modules/estudio/queries'
+import { Conversa } from './conversa'
+
+const ID = '11111111-1111-4111-8111-111111111111'
+
+const TELA: TelaDaConversa = {
+  ideia: {
+    id: ID,
+    titulo: 'Agenda online da Clínica Exemplo',
+    origem: 'ideia',
+    origemRotulo: 'Ideia',
+    projeto: null,
+    parceiroRotulo: 'Claude · Opus',
+    autonomiaRotulo: 'Assistido',
+    webLiberada: false,
+    estado: 'explorando',
+  },
+  mensagens: [
+    {
+      id: 'm1',
+      autor: 'dono',
+      texto: 'Quero que os pacientes marquem consulta sozinhos.',
+      quando: new Date('2026-11-30T12:12:00.000Z'),
+      quem: 'Paulo',
+      audio: null,
+      ferramentas: [],
+      pergunta: null,
+      aberta: false,
+    },
+    {
+      id: 'm2',
+      autor: 'parceiro',
+      texto: 'Vejo dois caminhos.',
+      quando: new Date('2026-11-30T12:13:00.000Z'),
+      quem: 'Claude Opus',
+      audio: null,
+      ferramentas: [
+        {
+          nome: 'conhecimento',
+          resumo: 'Regras da clínica',
+          fontes: [{ rotulo: 'Retorno só até 30 dias · reunião 12/11', ref: 'fonte:x#1' }],
+        },
+      ],
+      pergunta: {
+        texto: 'Como o paciente recebe a confirmação?',
+        opcoes: ['WhatsApp', 'E-mail'],
+        bloqueia: true,
+      },
+      aberta: true,
+    },
+  ],
+  painel: {
+    decisoes: [
+      {
+        id: 'd1',
+        texto: 'Paciente marca sem criar conta.',
+        selo: { texto: 'Aprovada', tom: 'sucesso' },
+        detalhe: 'você · 09:20',
+        decidir: false,
+        resolver: false,
+      },
+      {
+        id: 'd2',
+        texto: 'Não pedir o motivo da consulta.',
+        selo: { texto: 'Proposta', tom: 'atencao' },
+        detalhe: 'proposta do parceiro',
+        decidir: true,
+        resolver: false,
+      },
+    ],
+    pendencias: [
+      {
+        id: 'p1',
+        texto: 'Como o paciente recebe a confirmação?',
+        selo: { texto: 'Espera você', tom: 'atencao' },
+        detalhe: 'bloqueia o plano',
+        decidir: false,
+        resolver: true,
+      },
+      {
+        id: 'p2',
+        texto: 'Quem pode cancelar?',
+        selo: { texto: 'Aberta', tom: 'neutro' },
+        detalhe: null,
+        decidir: false,
+        resolver: true,
+      },
+    ],
+    materiais: [],
+  },
+  espera: null,
+  consolidar: { ok: false, motivo: 'Escolha o projeto onde a demanda vai nascer.' },
+  ferramentasManuais: [{ nome: 'conhecimento', rotulo: 'Base de conhecimento' }],
+}
+
+const com = (extra: Partial<TelaDaConversa>, ideia: Partial<TelaDaConversa['ideia']> = {}) => ({
+  ...TELA,
+  ...extra,
+  ideia: { ...TELA.ideia, ...ideia },
+})
+
+const enviado = (fn: unknown) => {
+  const chamadas = (fn as ReturnType<typeof vi.fn>).mock.calls
+  return chamadas.at(-1)![1] as FormData
+}
+
+beforeEach(() => {
+  vi.mocked(responderAction).mockClear()
+  vi.mocked(liberarWebAction).mockClear()
+})
+
+describe('Conversa', () => {
+  test('mostra o chip do parceiro e a autonomia, que levam à configuração', () => {
+    render(<Conversa tela={TELA} />)
+    const parceiro = screen.getByRole('link', { name: /Claude · Opus planejando/ })
+    expect(parceiro).toHaveAttribute('href', `/estudio/nova?ideia=${ID}`)
+    expect(screen.getByRole('link', { name: 'Assistido' })).toHaveAttribute(
+      'href',
+      `/estudio/nova?ideia=${ID}`,
+    )
+    expect(screen.getByText('Ideia · sem projeto')).toBeInTheDocument()
+  })
+
+  test('pergunta mostra as opções e manda a escolhida', async () => {
+    render(<Conversa tela={TELA} />)
+    expect(screen.getByText('Preciso de você')).toBeInTheDocument()
+    expect(screen.getByText('ou escreva')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'WhatsApp' }))
+    await waitFor(() => expect(responderAction).toHaveBeenCalled())
+    const form = enviado(responderAction)
+    expect(form.get('opcao')).toBe('WhatsApp')
+    expect(form.get('ideiaId')).toBe(ID)
+  })
+
+  test('cartão de ferramentas lista as fontes', () => {
+    render(<Conversa tela={TELA} />)
+    expect(screen.getByText(/Consultei a base de conhecimento · 1 achado/)).toBeInTheDocument()
+    expect(screen.getByText('Retorno só até 30 dias · reunião 12/11')).toBeInTheDocument()
+  })
+
+  test('contador de pendências no chip do painel', () => {
+    render(<Conversa tela={TELA} />)
+    expect(screen.getByRole('button', { name: /Painel · 2 pendências/ })).toBeInTheDocument()
+  })
+
+  test('chip manual marca ferramentasPedidas no envio', async () => {
+    render(<Conversa tela={TELA} />)
+    const chip = screen.getByRole('button', { name: 'Base de conhecimento' })
+    expect(chip).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.type(screen.getByLabelText('Mensagem'), 'O que a clínica já decidiu?')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    await waitFor(() => expect(responderAction).toHaveBeenCalled())
+    const form = enviado(responderAction)
+    expect(form.getAll('ferramentasPedidas')).toEqual(['conhecimento'])
+    expect(form.get('texto')).toBe('O que a clínica já decidiu?')
+  })
+
+  test('Liberar pesquisa e navegador chama a action e some quando liberada', async () => {
+    const { unmount } = render(<Conversa tela={TELA} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Liberar pesquisa e navegador' }))
+    await waitFor(() => expect(liberarWebAction).toHaveBeenCalled())
+    expect(enviado(liberarWebAction).get('ideiaId')).toBe(ID)
+    unmount()
+    render(<Conversa tela={com({}, { webLiberada: true })} />)
+    expect(screen.queryByRole('button', { name: 'Liberar pesquisa e navegador' })).toBeNull()
+    expect(screen.getByText('Pesquisa liberada')).toBeInTheDocument()
+  })
+
+  test('mostra a linha de espera', () => {
+    render(<Conversa tela={com({ espera: 'Na fila, começa em instantes.' })} />)
+    expect(screen.getByText('Na fila, começa em instantes.')).toBeInTheDocument()
+  })
+
+  test('Consolidar desabilitado mostra o motivo', () => {
+    render(<Conversa tela={TELA} />)
+    const b = screen.getByRole('button', { name: 'Consolidar plano' })
+    expect(b).toBeDisabled()
+    expect(b).toHaveAttribute('title', 'Escolha o projeto onde a demanda vai nascer.')
+  })
+
+  test('sem Canvas nem chips de P1/P2', () => {
+    render(<Conversa tela={TELA} />)
+    for (const nome of [
+      'Canvas',
+      'Diagrama',
+      'Desenhar tela',
+      'Especialista',
+      'Abrir site',
+      'Pedir crítica',
+      'Pesquisar na web',
+    ]) {
+      expect(screen.queryByRole('button', { name: nome })).toBeNull()
+      expect(screen.queryByRole('link', { name: nome })).toBeNull()
+    }
+    // Desenhos chega no P1
+    const painel = screen.getByRole('complementary', { name: 'Painel do planejamento' })
+    expect(within(painel).queryByRole('tab', { name: /Desenhos/ })).toBeNull()
+  })
+
+  test('mensagem do sistema aparece como aviso discreto', () => {
+    render(
+      <Conversa
+        tela={com({
+          mensagens: [
+            {
+              ...TELA.mensagens[0]!,
+              id: 's1',
+              autor: 'sistema',
+              texto: 'A conta principal está sem cota; volto às 13:30.',
+              quem: 'Estúdio',
+            },
+          ],
+        })}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('A conta principal está sem cota')
+  })
+})

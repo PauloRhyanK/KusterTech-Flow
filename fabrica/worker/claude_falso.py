@@ -45,6 +45,37 @@ if "_FABRICA_PLANEJAMENTO.json" in pedido:
             "opcoes": [{"rotulo": "Os dois", "recomendada": True}, {"rotulo": "Só o real"}],
         }
     fim("investiguei.\nFABRICA_RESPOSTA_INICIO\n```json\n" + json.dumps(resposta) + "\n```\nFABRICA_RESPOSTA_FIM")
+if "_ESTUDIO_TURNO.json" in pedido:
+    # turno do parceiro do Estúdio: o comportamento sai da última mensagem do dono no pacote
+    pacote = json.loads(pathlib.Path("_ESTUDIO_TURNO.json").read_text())
+    ultima = (pacote.get("mensagens") or [{}])[-1].get("texto", "")
+    if "LIMITE" in ultima:
+        fim("Claude AI usage limit reached. Resets in 2 hours.", erro=True, codigo=1)
+    if "SEM_MARCADOR" in ultima:
+        fim("respondi sem os marcadores")
+    def lista(opcao):
+        if opcao not in args:
+            return []
+        valores = []
+        for a in args[args.index(opcao) + 1:]:
+            if a.startswith("--"):
+                break
+            valores.append(a)
+        return valores
+
+    bloqueadas = lista("--disallowedTools")
+    resposta = {
+        "fontesDeConfiguracao": args[args.index("--setting-sources") + 1] if "--setting-sources" in args else None,
+        "mcpEstrito": "--strict-mcp-config" in args,
+        "mcpConfig": args[args.index("--mcp-config") + 1] if "--mcp-config" in args else None,
+        "permitidas": lista("--allowedTools"),
+        "mensagem": f"Sobre {pacote['ideia']['titulo']}",
+        "arquivos": sorted(p for p in os.listdir(".") if p != "_ESTUDIO_TURNO.json"),
+        "bloqueadas": [b for b in bloqueadas if not b.startswith("--")],
+    }
+    if "GRANDE" in ultima:
+        resposta["mensagem"] = "x" * 70_000
+    fim("pensei.\nFABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
 if "AMBIENTE" in pedido:
     fim(json.dumps(sorted(os.environ)))
 fim("pronto " + " ".join(a for a in args if a.startswith("--")))

@@ -46,7 +46,7 @@ class ToolkitTest(unittest.TestCase):
         self.assertEqual(faltando["engenheiro"], ["claude"])
         self.assertEqual(
             toolkit.cabecalho(faltando),
-            "critico:claude,engenheiro:claude,planejador:claude,revisor:claude,verificador:docker",
+            "critico:claude,engenheiro:claude,parceiro:claude,planejador:claude,revisor:claude,verificador:docker",
         )
 
     def test_comando_inexistente_conta_como_faltando(self):

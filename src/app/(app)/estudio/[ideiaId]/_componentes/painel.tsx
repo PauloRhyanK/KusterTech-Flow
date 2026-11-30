@@ -1,0 +1,176 @@
+'use client'
+
+import { useActionState, useState } from 'react'
+import {
+  decidirAction,
+  resolverAction,
+  type EstadoDaConversa,
+} from '@/app/(app)/estudio/[ideiaId]/actions'
+import { BadgeDeEstado } from '@/lib/ui/badge-de-estado'
+import { cn } from '@/lib/utils'
+import type { RegistroNoPainel, TelaDaConversa } from '@/modules/estudio/queries'
+
+type Aba = 'decisoes' | 'pendencias' | 'materiais'
+
+const BOTAO =
+  'inline-flex items-center rounded-compacto border border-border-strong bg-surface px-2.5 py-1 text-xs font-semibold text-text-primary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60'
+const BOTAO_FANTASMA =
+  'inline-flex items-center rounded-compacto px-2.5 py-1 text-xs text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60'
+
+function Linha({
+  texto,
+  selo,
+  detalhe,
+  children,
+}: {
+  texto: string
+  selo: { texto: string; tom: RegistroNoPainel['selo']['tom'] }
+  detalhe: string | null
+  children?: React.ReactNode
+}) {
+  return (
+    <li className="border-b border-border py-3 last:border-b-0">
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 text-[13px] text-text-primary">{texto}</p>
+        <BadgeDeEstado tom={selo.tom} className="shrink-0">
+          {selo.texto}
+        </BadgeDeEstado>
+      </div>
+      {detalhe ? <p className="mt-1 text-xs text-text-tertiary">{detalhe}</p> : null}
+      {children}
+    </li>
+  )
+}
+
+function Decidir({ ideiaId, registro }: { ideiaId: string; registro: RegistroNoPainel }) {
+  const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(decidirAction, {})
+  return (
+    <form action={acao} className="mt-2 flex flex-wrap items-center gap-2">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      <input type="hidden" name="registroId" value={registro.id} />
+      <button type="submit" name="decisao" value="aprovar" disabled={enviando} className={BOTAO}>
+        Aprovar
+      </button>
+      <button
+        type="submit"
+        name="decisao"
+        value="recusar"
+        disabled={enviando}
+        className={BOTAO_FANTASMA}
+      >
+        Recusar
+      </button>
+      {estado.erro ? (
+        <p role="alert" className="w-full text-xs text-erro">
+          {estado.erro}
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
+function Resolver({ ideiaId, registro }: { ideiaId: string; registro: RegistroNoPainel }) {
+  const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(resolverAction, {})
+  return (
+    <form action={acao} className="mt-2 flex flex-wrap items-center gap-2">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      <input type="hidden" name="registroId" value={registro.id} />
+      <button type="submit" disabled={enviando} className={BOTAO_FANTASMA}>
+        Marcar como resolvida
+      </button>
+      {estado.erro ? (
+        <p role="alert" className="w-full text-xs text-erro">
+          {estado.erro}
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
+function Vazio({ children }: { children: string }) {
+  return <p className="py-4 text-[13px] text-text-secondary">{children}</p>
+}
+
+/** Decisões, pendências e materiais da ideia (Desenhos chega no P1). */
+export function Painel({ ideiaId, painel }: { ideiaId: string; painel: TelaDaConversa['painel'] }) {
+  const [aba, setAba] = useState<Aba>('decisoes')
+  const abas: { id: Aba; rotulo: string; n: number }[] = [
+    { id: 'decisoes', rotulo: 'Decisões', n: painel.decisoes.length },
+    { id: 'pendencias', rotulo: 'Pendências', n: painel.pendencias.length },
+    { id: 'materiais', rotulo: 'Materiais', n: painel.materiais.length },
+  ]
+  return (
+    <div>
+      <div
+        role="tablist"
+        aria-label="Painel do planejamento"
+        className="flex border-b border-border"
+      >
+        {abas.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            role="tab"
+            id={`painel-aba-${a.id}`}
+            aria-selected={aba === a.id}
+            aria-controls={`painel-${a.id}`}
+            onClick={() => setAba(a.id)}
+            className={cn(
+              'inline-flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+              aba === a.id
+                ? 'border-action-primary font-semibold text-text-primary'
+                : 'border-transparent text-text-secondary hover:text-text-primary',
+            )}
+          >
+            {a.rotulo}
+            <b className="text-xs font-semibold text-text-tertiary">{a.n}</b>
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`painel-${aba}`} aria-labelledby={`painel-aba-${aba}`}>
+        {aba === 'decisoes' ? (
+          painel.decisoes.length === 0 ? (
+            <Vazio>Nada decidido ainda.</Vazio>
+          ) : (
+            <ul>
+              {painel.decisoes.map((r) => (
+                <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
+                  {r.decidir ? <Decidir ideiaId={ideiaId} registro={r} /> : null}
+                </Linha>
+              ))}
+            </ul>
+          )
+        ) : null}
+        {aba === 'pendencias' ? (
+          painel.pendencias.length === 0 ? (
+            <Vazio>Nada esperando você.</Vazio>
+          ) : (
+            <ul>
+              {painel.pendencias.map((r) => (
+                <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
+                  {r.resolver ? <Resolver ideiaId={ideiaId} registro={r} /> : null}
+                </Linha>
+              ))}
+            </ul>
+          )
+        ) : null}
+        {aba === 'materiais' ? (
+          painel.materiais.length === 0 ? (
+            <Vazio>Nenhum material ainda.</Vazio>
+          ) : (
+            <ul>
+              {painel.materiais.map((m) => (
+                <Linha
+                  key={m.id}
+                  texto={m.titulo}
+                  selo={{ texto: m.selo, tom: 'neutro' }}
+                  detalhe={null}
+                />
+              ))}
+            </ul>
+          )
+        ) : null}
+      </div>
+    </div>
+  )
+}

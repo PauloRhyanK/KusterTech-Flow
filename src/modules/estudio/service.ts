@@ -1,13 +1,34 @@
 /**
  * Escritas do Estúdio. Toda escrita exige `configuracoes.gerenciar` e revalida o estado dentro da transação.
  */
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
+  ehFerramentaDaConfiguracao,
+  ehModoDaFerramenta,
+  FERRAMENTAS_DO_PARCEIRO,
+  modosDasFerramentas,
+} from './ferramentas'
+import {
+  APROVACOES_VISUAIS,
+  AUTONOMIAS,
   ehOrigem,
   escopoPadrao,
+  lerEscopo,
+  lerParceiro,
+  NIVEIS_DE_EXECUCAO,
+  nivelDoBanco,
+  podeLerOEscopoMarcado,
+  podeVerIdeia,
+  type AprovacaoVisual,
+  type Autonomia,
+  type EscopoDaIdeia,
   type ModoDaFerramenta,
+  type NivelDeExecucao,
   type NomeDaFerramenta,
   type Origem,
 } from './model'
@@ -15,11 +36,10 @@ import {
 export const MAX_TITULO = 120
 export const MAX_TEXTO_DA_MENSAGEM = 20_000
 
-/** Padrão até o catálogo de ferramentas (Task 7). */
-const FERRAMENTAS_PADRAO: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>> = {
-  conhecimento: 'auto',
-  demandas_parecidas: 'auto',
-}
+/** As ferramentas da configuração, cada uma no modo padrão do catálogo. */
+const FERRAMENTAS_PADRAO: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>> = Object.fromEntries(
+  FERRAMENTAS_DO_PARCEIRO.filter((f) => f.naConfiguracao).map((f) => [f.nome, f.modoPadrao]),
+)
 
 const DIA_E_MES = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
@@ -34,17 +54,21 @@ export function tituloDaIdeia(texto: string, agora: Date): string {
   return primeira.length > MAX_TITULO ? `${primeira.slice(0, MAX_TITULO - 1)}…` : primeira
 }
 
+/** Cliente e projeto ativos (arquivado conta como não encontrado). */
 async function conferirEscopo(e: {
   clienteId: string | null
   projetoId: string | null
 }): Promise<void> {
   if (e.clienteId !== null) {
-    const c = await db.cliente.findUnique({ where: { id: e.clienteId }, select: { id: true } })
+    const c = await db.cliente.findFirst({
+      where: { id: e.clienteId, arquivadoEm: null },
+      select: { id: true },
+    })
     if (!c) throw new ErroDeDominio('Cliente não encontrado.')
   }
   if (e.projetoId !== null) {
-    const p = await db.projeto.findUnique({
-      where: { id: e.projetoId },
+    const p = await db.projeto.findFirst({
+      where: { id: e.projetoId, arquivadoEm: null },
       select: { clientes: { select: { clienteId: true } } },
     })
     if (!p) throw new ErroDeDominio('Projeto não encontrado.')
@@ -105,6 +129,318 @@ export async function arquivarIdeia(s: Sujeito, ideiaId: string): Promise<void> 
     const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
     if (!ideia) throw new ErroDeDominio('Ideia não encontrada.')
     if (ideia.estado === 'arquivada') return
+    // a mesma trava de quem pega e aplica o turno: o turno aberto termina aqui e o resultado tardio do
+    // worker volta `obsoleto`, sem gravar nada na ideia arquivada
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await tx.ideia.update({ where: { id: ideiaId }, data: { estado: 'arquivada' } })
+    await tx.turnoDePlanejamento.updateMany({
+      where: { ideiaId, encerradoEm: null },
+      data: {
+        encerradoEm: new Date(),
+        reservaExpiraEm: null,
+        resultado: { tipo: 'obsoleto', motivo: 'a ideia foi arquivada' },
+      },
+    })
+  })
+}
+
+export interface ConfiguracaoDaIdeia {
+  parceiro: string
+  autonomiaDoPlanejamento: Autonomia
+  aprovacaoVisual: AprovacaoVisual
+  nivelDeExecucao: NivelDeExecucao
+  escopo: { clientes: string[]; projetos: string[]; padroes: boolean }
+  ferramentas: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>>
+  /** Evolução: o projeto que a ideia evolui (só quando a ideia ainda não tem projeto). */
+  projetoId?: string | null
+}
+
+const umDe = <T extends string>(lista: readonly T[], v: string): v is T =>
+  (lista as readonly string[]).includes(v)
+
+/**
+ * Clientes e projetos marcados existem e o sujeito lê o conhecimento de cada cliente (o do cliente marcado
+ * ou os do projeto). A recusa não diz qual id falhou.
+ */
+async function conferirEscopoDaIdeia(s: Sujeito, e: EscopoDaIdeia): Promise<void> {
+  const clientes = await db.cliente.findMany({
+    where: { id: { in: e.clientes }, arquivadoEm: null },
+    select: { id: true },
+  })
+  if (clientes.length !== e.clientes.length) throw new ErroDeDominio('Cliente não encontrado.')
+  const projetos = await db.projeto.findMany({
+    where: { id: { in: e.projetos }, arquivadoEm: null },
+    select: { clientes: { select: { clienteId: true } } },
+  })
+  if (projetos.length !== e.projetos.length) throw new ErroDeDominio('Projeto não encontrado.')
+  const marcado = {
+    clientes: e.clientes,
+    projetos: projetos.map((p) => ({ clientes: p.clientes.map((c) => c.clienteId) })),
+  }
+  if (!podeLerOEscopoMarcado(s, marcado)) throw new ErroDeAutorizacao('conhecimento.ler')
+}
+
+/**
+ * "Como vamos trabalhar": guarda parceiro, autonomia, desenhos, depois do plano, escopo e ferramentas.
+ * Rascunho vira explorando; explorando continua explorando (o turno em curso termina com o que levou).
+ */
+export async function configurarIdeia(
+  s: Sujeito,
+  ideiaId: string,
+  e: ConfiguracaoDaIdeia,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  if (lerParceiro(e.parceiro) === null) throw new ErroDeDominio('Escolha um parceiro ligado.')
+  if (!umDe(AUTONOMIAS, e.autonomiaDoPlanejamento)) throw new ErroDeDominio('Escolha a autonomia.')
+  if (!umDe(APROVACOES_VISUAIS, e.aprovacaoVisual)) {
+    throw new ErroDeDominio('Escolha como aprovar os desenhos.')
+  }
+  if (!umDe(NIVEIS_DE_EXECUCAO, e.nivelDeExecucao)) {
+    throw new ErroDeDominio('Escolha o que acontece depois do plano.')
+  }
+  for (const [nome, modo] of Object.entries(e.ferramentas)) {
+    if (!ehFerramentaDaConfiguracao(nome) || !ehModoDaFerramenta(modo)) {
+      throw new ErroDeDominio('Ferramenta inválida.')
+    }
+  }
+  const projetoId = e.projetoId ?? null
+  const escopo = lerEscopo({
+    clientes: e.escopo.clientes,
+    projetos: projetoId !== null ? [...e.escopo.projetos, projetoId] : e.escopo.projetos,
+    padroes: e.escopo.padroes,
+  })
+  await conferirEscopoDaIdeia(s, escopo)
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+
+  await db.$transaction(async (tx) => {
+    const ideia = await tx.ideia.findUnique({
+      where: { id: ideiaId },
+      select: { estado: true, origem: true, clienteId: true, projetoId: true, ferramentas: true },
+    })
+    if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+    if (ideia.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
+    if (ideia.estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+    if (ideia.origem === 'evolucao' && ideia.projetoId === null && projetoId === null) {
+      throw new ErroDeDominio('Escolha o projeto que vai evoluir.')
+    }
+    if (projetoId !== null && ideia.projetoId !== null && ideia.projetoId !== projetoId) {
+      throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
+    }
+    if (projetoId !== null && ideia.projetoId === null) {
+      await conferirEscopo({ clienteId: ideia.clienteId, projetoId })
+    }
+    // grava só se o estado ainda é o lido (consolidar ou arquivar no meio não é desfeito)
+    const { count } = await tx.ideia.updateMany({
+      where: { id: ideiaId, estado: ideia.estado },
+      data: {
+        parceiro: e.parceiro,
+        autonomiaDoPlanejamento: e.autonomiaDoPlanejamento,
+        aprovacaoVisual: e.aprovacaoVisual,
+        nivelDeExecucao: nivelDoBanco(e.nivelDeExecucao),
+        escopo: { ...escopo },
+        ferramentas: { ...modosDasFerramentas(ideia.ferramentas), ...e.ferramentas },
+        ...(projetoId !== null && ideia.projetoId === null ? { projetoId } : {}),
+        ...(ideia.estado === 'rascunho' ? { estado: 'explorando' } : {}),
+        atualizadaEm: agora,
+      },
+    })
+    if (count === 0)
+      throw new ErroDeDominio('A ideia mudou enquanto você configurava; abra de novo.')
+  })
+}
+
+// ---------------------------------------------------------------- o dono na conversa
+
+type Tx = Prisma.TransactionClient
+
+/** A ideia que o sujeito vê, lida dentro da transação; outra ideia (ou de outro cliente) é "não encontrada". */
+async function ideiaDoSujeito(
+  tx: Tx,
+  s: Sujeito,
+  ideiaId: string,
+  naoEncontrada = 'Ideia não encontrada.',
+) {
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await tx.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { id: true, estado: true, clienteId: true, projetoId: true, ferramentas: true },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(naoEncontrada)
+  return ideia
+}
+
+function exigirConversa(estado: string): void {
+  if (estado === 'rascunho') {
+    throw new ErroDeDominio('Comece a conversa em "Como vamos trabalhar".')
+  }
+  if (estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
+  if (estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+}
+
+const TRAVA_DA_IDEIA = (ideiaId: string) =>
+  Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`estudio-ideia:${ideiaId}`}))`
+
+/**
+ * O dono escreve na conversa (texto e/ou a opção da pergunta aberta). A opção só vale para a última
+ * pergunta do parceiro ainda sem resposta; responder a pergunta resolve a pendência dela. Ferramenta
+ * pedida por chip só fica se o modo dela é `manual`. A mensagem passa a vez ao parceiro.
+ */
+export async function responderNaIdeia(
+  s: Sujeito,
+  ideiaId: string,
+  e: { texto: string; opcao: string | null; ferramentasPedidas: NomeDaFerramenta[] },
+  agora: Date = new Date(),
+): Promise<{ mensagemId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const texto = e.texto.trim()
+  const opcao = e.opcao?.trim() || null
+  if (texto === '' && opcao === null) throw new ErroDeDominio('Escreva uma mensagem.')
+  if (texto.length > MAX_TEXTO_DA_MENSAGEM) {
+    throw new ErroDeDominio('O texto passou do limite; anexe como documento.')
+  }
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+    const ideia = await ideiaDoSujeito(tx, s, ideiaId)
+    exigirConversa(ideia.estado)
+    // a pergunta aberta: a última mensagem do parceiro com pergunta, sem fala do dono depois
+    const comPergunta = await tx.mensagemDaIdeia.findFirst({
+      where: { ideiaId, autor: 'parceiro', pergunta: { not: Prisma.DbNull } },
+      orderBy: { seq: 'desc' },
+      select: { id: true, seq: true, pergunta: true },
+    })
+    const respondida =
+      comPergunta !== null &&
+      (await tx.mensagemDaIdeia.count({
+        where: { ideiaId, autor: 'dono', seq: { gt: comPergunta.seq } },
+      })) > 0
+    const aberta = comPergunta !== null && !respondida ? comPergunta : null
+    if (opcao !== null) {
+      if (comPergunta !== null && respondida) {
+        throw new ErroDeDominio('Essa pergunta já foi respondida.')
+      }
+      const opcoes = (aberta?.pergunta as { opcoes?: unknown } | null)?.opcoes
+      if (!Array.isArray(opcoes) || !opcoes.includes(opcao)) {
+        throw new ErroDeDominio('Essa opção não está na última pergunta.')
+      }
+    }
+    const modos = modosDasFerramentas(ideia.ferramentas)
+    const pedidas = [...new Set(e.ferramentasPedidas)].filter((f) => modos[f] === 'manual')
+    const mensagem = await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'dono',
+        texto: texto === '' ? opcao! : texto,
+        opcao,
+        ferramentasPedidas: pedidas,
+        usuarioId: s.usuarioId,
+        criadaEm: agora,
+      },
+      select: { id: true },
+    })
+    if (aberta !== null) {
+      await tx.registroDaIdeia.updateMany({
+        where: {
+          ideiaId,
+          tipo: 'pendencia',
+          estado: 'aberta',
+          origem: { path: ['pergunta'], equals: aberta.id },
+        },
+        data: {
+          estado: 'resolvida',
+          resposta: opcao ?? texto,
+          decididoPorId: s.usuarioId,
+          decididoEm: agora,
+        },
+      })
+    }
+    await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+    return { mensagemId: mensagem.id }
+  })
+}
+
+const REGISTRO_NAO_ENCONTRADO = 'Registro não encontrado.'
+
+async function registroDoSujeito(tx: Tx, s: Sujeito, registroId: string) {
+  const alvo = await tx.registroDaIdeia.findUnique({
+    where: { id: registroId },
+    select: { ideiaId: true },
+  })
+  if (!alvo) throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
+  await tx.$executeRaw(TRAVA_DA_IDEIA(alvo.ideiaId))
+  // registro de ideia fora do escopo responde igual ao inexistente: não revela que o id existe
+  const ideia = await ideiaDoSujeito(tx, s, alvo.ideiaId, REGISTRO_NAO_ENCONTRADO)
+  exigirConversa(ideia.estado)
+  // lido depois da trava: outra aba pode ter decidido no meio
+  return tx.registroDaIdeia.findUniqueOrThrow({ where: { id: registroId } })
+}
+
+/** O dono aprova ou recusa uma decisão proposta; aprovar a substituta marca a antiga como substituída. */
+export async function decidirRegistro(
+  s: Sujeito,
+  registroId: string,
+  decisao: 'aprovar' | 'recusar',
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    const r = await registroDoSujeito(tx, s, registroId)
+    if (r.tipo !== 'decisao' || r.estado !== 'proposta') {
+      throw new ErroDeDominio('Só uma decisão proposta pode ser aprovada ou recusada.')
+    }
+    await tx.registroDaIdeia.update({
+      where: { id: r.id },
+      data: {
+        estado: decisao === 'aprovar' ? 'aprovada' : 'recusada',
+        decididoPorId: s.usuarioId,
+        decididoEm: agora,
+      },
+    })
+    if (decisao === 'aprovar' && r.substituiId !== null) {
+      await tx.registroDaIdeia.updateMany({
+        where: { id: r.substituiId, ideiaId: r.ideiaId, estado: 'aprovada' },
+        data: { estado: 'substituida' },
+      })
+    }
+    await tx.ideia.update({ where: { id: r.ideiaId }, data: { atualizadaEm: agora } })
+  })
+}
+
+/** O dono dá uma pendência por resolvida (sem responder pela conversa). */
+export async function resolverPendencia(
+  s: Sujeito,
+  registroId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    const r = await registroDoSujeito(tx, s, registroId)
+    if (r.tipo !== 'pendencia') throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
+    if (r.estado !== 'aberta') throw new ErroDeDominio('Esta pendência já foi resolvida.')
+    await tx.registroDaIdeia.update({
+      where: { id: r.id },
+      data: { estado: 'resolvida', decididoPorId: s.usuarioId, decididoEm: agora },
+    })
+    await tx.ideia.update({ where: { id: r.ideiaId }, data: { atualizadaEm: agora } })
+  })
+}
+
+/**
+ * "Liberar pesquisa e navegador" (decisão 8): a partir do próximo turno o worker deixa o parceiro usar
+ * a busca e o navegador nesta ideia. Idempotente: a primeira liberação fica.
+ */
+export async function liberarWeb(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    const ideia = await ideiaDoSujeito(tx, s, ideiaId)
+    exigirConversa(ideia.estado)
+    await tx.ideia.updateMany({
+      where: { id: ideiaId, webLiberadaEm: null },
+      data: { webLiberadaEm: agora },
+    })
   })
 }

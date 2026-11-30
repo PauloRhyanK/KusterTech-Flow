@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  configuracaoAberta,
   descricaoDaIdeia,
   escopoPadrao,
   escopoPermitido,
   esperaDaConversa,
   podeVerIdeia,
+  lerEscopo,
   lerParceiro,
+  nivelDaTela,
+  nivelDoBanco,
+  parceirosDaTela,
+  podeLerOEscopoMarcado,
   podeConsolidar,
   resumoDaIdeia,
   vezDoTurnoDoEstudio,
@@ -444,5 +450,98 @@ describe('podeVerIdeia', () => {
   })
   it('leitor restrito não vê ideia sem cliente nem projeto', () => {
     expect(podeVerIdeia({ clienteId: null, projetoId: null }, restrito)).toBe(false)
+  })
+})
+
+describe('parceirosDaTela', () => {
+  it('Opus e Sonnet ligados; Codex e Antigravity desligados com o aviso de Contas e cotas', () => {
+    expect(parceirosDaTela()).toEqual([
+      {
+        valor: 'claude:opus',
+        rotulo: 'Claude Code · Opus',
+        ajuda: 'Assinatura principal. O mais cuidadoso.',
+        ligado: true,
+      },
+      {
+        valor: 'claude:sonnet',
+        rotulo: 'Claude Code · Sonnet',
+        ajuda: 'Mais rápido, gasta menos cota.',
+        ligado: true,
+      },
+      {
+        valor: 'codex:gpt',
+        rotulo: 'Codex · GPT',
+        ajuda: 'Conta desligada em Contas e cotas.',
+        ligado: false,
+      },
+      {
+        valor: 'antigravity:gemini',
+        rotulo: 'Antigravity · Gemini',
+        ajuda: 'Conta desligada em Contas e cotas.',
+        ligado: false,
+      },
+    ])
+  })
+})
+
+describe('lerEscopo e nível', () => {
+  it('conversa é sempre true, ids repetidos e estranhos saem', () => {
+    expect(
+      lerEscopo({ conversa: false, clientes: ['a', 'a', 3], projetos: 'x', padroes: 'sim' }),
+    ).toEqual({ conversa: true, clientes: ['a'], projetos: [], padroes: false })
+    expect(lerEscopo(null)).toEqual({ conversa: true, clientes: [], projetos: [], padroes: false })
+  })
+
+  it('nível ida e volta entre a tela e o banco', () => {
+    expect(nivelDoBanco('vai_sozinho')).toBe('VAI_SOZINHO')
+    expect(nivelDoBanco('aprovar_desenho')).toBe('APROVAR_DESENHO')
+    expect(nivelDaTela('VAI_SOZINHO')).toBe('vai_sozinho')
+    expect(nivelDaTela('PLANEJAR_COMIGO')).toBe('aprovar_desenho')
+  })
+})
+
+describe('podeLerOEscopoMarcado', () => {
+  const restrito = { usuarioId: 'u', papeis: [{ papel: 'APROVADOR' as const, clienteId: 'c-1' }] }
+  const global = { usuarioId: 'u', papeis: [{ papel: 'APROVADOR' as const, clienteId: null }] }
+  const admin = { usuarioId: 'u', papeis: [{ papel: 'ADMIN' as const, clienteId: null }] }
+  const semLeitura = { usuarioId: 'u', papeis: [{ papel: 'LEITOR' as const, clienteId: null }] }
+
+  it('cliente marcado: só o que o papel lê', () => {
+    expect(podeLerOEscopoMarcado(restrito, { clientes: ['c-1'], projetos: [] })).toBe(true)
+    expect(podeLerOEscopoMarcado(restrito, { clientes: ['c-1', 'c-2'], projetos: [] })).toBe(false)
+    expect(podeLerOEscopoMarcado(global, { clientes: ['c-2'], projetos: [] })).toBe(true)
+  })
+
+  it('projeto marcado: todos os clientes dele', () => {
+    expect(
+      podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [{ clientes: ['c-1'] }] }),
+    ).toBe(true)
+    expect(
+      podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [{ clientes: ['c-1', 'c-2'] }] }),
+    ).toBe(false)
+  })
+
+  it('projeto sem cliente: só o leitor global', () => {
+    const semCliente = { clientes: [], projetos: [{ clientes: [] }] }
+    expect(podeLerOEscopoMarcado(restrito, semCliente)).toBe(false)
+    expect(podeLerOEscopoMarcado(global, semCliente)).toBe(true)
+    expect(podeLerOEscopoMarcado(admin, semCliente)).toBe(true)
+  })
+
+  it('sem conhecimento.ler não lê nada marcado; escopo vazio passa', () => {
+    expect(podeLerOEscopoMarcado(semLeitura, { clientes: ['c-1'], projetos: [] })).toBe(false)
+    expect(podeLerOEscopoMarcado(semLeitura, { clientes: [], projetos: [{ clientes: [] }] })).toBe(
+      false,
+    )
+    expect(podeLerOEscopoMarcado(restrito, { clientes: [], projetos: [] })).toBe(true)
+  })
+})
+
+describe('configuracaoAberta', () => {
+  it('só rascunho e explorando abrem "Como vamos trabalhar"', () => {
+    expect(configuracaoAberta('rascunho')).toBe(true)
+    expect(configuracaoAberta('explorando')).toBe(true)
+    expect(configuracaoAberta('consolidada')).toBe(false)
+    expect(configuracaoAberta('arquivada')).toBe(false)
   })
 })
