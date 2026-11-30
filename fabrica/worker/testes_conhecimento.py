@@ -208,15 +208,24 @@ class PassoTest(unittest.TestCase):
         self.assertEqual(len(chamar.prompts), 1)
         self.assertEqual(len(f.pedidos), 1)
 
-    def test_flow_com_erro_repetido_troca_por_falha_e_depois_desiste(self):
+    def test_flow_com_erro_por_uma_hora_troca_por_falha_e_depois_desiste(self):
         erro = flow.FlowIndisponivel("500")
-        f = FlowFalso([tarefa_extrair()], respostas=[erro] * (2 * conhecimento.MAX_REENVIOS))
-        l = linha(f, chamar=chamar_com({"itens": []}))
-        for _ in range(conhecimento.MAX_REENVIOS):
-            self.assertEqual(l.passo(), "flow_indisponivel")
+        f = FlowFalso([tarefa_extrair()], respostas=[erro] * 6)
+        relogio = [0]
+        l = conhecimento.LinhaDoConhecimento(
+            f, whisper_python=None, janela="22-6", modelo="sonnet", max_custo_usd=2.0, relogio=lambda: 12,
+            chamar=chamar_com({"itens": []}), agora=lambda: relogio[0],
+        )
+        self.assertEqual(l.passo(), "flow_indisponivel")
+        relogio[0] = 3000  # queda curta: o resultado bom continua guardado
+        l.passo()
+        self.assertIn("itens", l._pendente[1])
+        relogio[0] = 3600
+        l.passo()
         self.assertEqual(l._pendente[1], {"tentativa": 1, "falha": "o Flow não aceitou o resultado"})
-        for _ in range(conhecimento.MAX_REENVIOS):
-            l.passo()
+        l.passo()
+        relogio[0] = 7300
+        l.passo()
         self.assertIsNone(l._pendente)  # o prazo do Flow devolve a tarefa à fila
 
     def test_recusa_definitiva_troca_por_falha(self):

@@ -29,7 +29,8 @@ ALTER TABLE "TarefaDeConhecimento" ADD CONSTRAINT "TarefaDeConhecimento_revisaoI
 
 -- Fontes enviadas antes do K2: a revisão atual entra na fila (gravação → transcrever; texto → extrair) e a
 -- gravação ganha o prazo de retenção de 90 dias a partir do envio.
-UPDATE "FonteDeConhecimento" SET "retencaoAte" = "criadaEm" + INTERVAL '90 days'
+-- (no mínimo 30 dias a partir de agora, para dar tempo de transcrever)
+UPDATE "FonteDeConhecimento" SET "retencaoAte" = GREATEST("criadaEm" + INTERVAL '90 days', now() + INTERVAL '30 days')
 WHERE "tipo" IN ('audio', 'video') AND "estado" <> 'removida' AND "retencaoAte" IS NULL;
 
 INSERT INTO "TarefaDeConhecimento" ("id", "revisaoId", "tipo")

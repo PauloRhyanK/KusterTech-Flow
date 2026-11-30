@@ -163,6 +163,13 @@ export async function receberResultadoDeConhecimento(
   agora: Date,
 ): Promise<DesfechoDoResultado> {
   return db.$transaction(async (tx) => {
+    // ordem das travas igual à do envio e da remoção: fonte, depois tarefa (sem deadlock)
+    const alvo = await tx.tarefaDeConhecimento.findUnique({
+      where: { id },
+      select: { revisao: { select: { fonteId: true } } },
+    })
+    if (!alvo) return 'nao_encontrada'
+    await travarFonte(tx, alvo.revisao.fonteId)
     const t = await tx.tarefaDeConhecimento.findUnique({
       where: { id },
       select: { tipo: true, estado: true, tentativas: true, teto: true, revisaoId: true },

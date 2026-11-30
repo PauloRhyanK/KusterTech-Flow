@@ -30,7 +30,7 @@ PRAZO_DA_EXTRACAO_S = 900
 PRAZO_DA_TRANSCRICAO_S = 6 * 3600
 ALVO_DO_FRAGMENTO = 1000
 LIMITE_DA_FALHA = 300
-MAX_REENVIOS = 5  # Flow com erro no mesmo resultado: vira falha; a falha também não vai: desiste
+PRAZO_DO_REENVIO_S = 3600  # Flow recusando o mesmo resultado por 1 h: vira falha; a falha também não vai: desiste
 NAO_ACEITO = "o Flow não aceitou o resultado"
 TIPOS = ("regra", "decisao", "requisito", "processo", "problema", "ideia", "hipotese")
 DIMENSOES = ("negocio", "produto", "engenharia", "compartilhada")
@@ -193,7 +193,8 @@ class LinhaDoConhecimento:
     """Uma tarefa por passo. `passo` nunca levanta: devolve o que aconteceu."""
 
     def __init__(self, cliente, *, whisper_python, janela, modelo, max_custo_usd, binario="claude", agente=None,
-                 trava=None, chamar=None, transcrever=None, relogio=None, executar=buscador._rodar_com_prazo):
+                 trava=None, chamar=None, transcrever=None, relogio=None, executar=buscador._rodar_com_prazo,
+                 agora=time.monotonic):
         self.cliente = cliente
         self.whisper_python = whisper_python
         self.janela = janela
@@ -212,7 +213,8 @@ class LinhaDoConhecimento:
         )
         self.transcrever = transcrever or (lambda caminho: transcrever_arquivo(caminho, self.whisper_python))
         self._pendente = None  # (tarefaId, corpo) ainda não recebido pelo Flow
-        self._reenvios = 0
+        self._agora = agora
+        self._falhando_desde = None  # primeiro envio que falhou do pendente atual
 
     def _transcrever(self, tarefa) -> dict:
         pasta = pathlib.Path(tempfile.mkdtemp(prefix="fabrica-transcricao-"))
@@ -263,9 +265,10 @@ class LinhaDoConhecimento:
                 self.cliente.enviar_resultado_de_conhecimento(tarefa_id, corpo)
             except flow_.FlowIndisponivel:
                 # o mesmo erro sempre não pode segurar a fila: troca por falha e, se nem ela vai, desiste
-                self._reenvios += 1
-                if self._reenvios >= MAX_REENVIOS:
-                    self._reenvios = 0
+                if self._falhando_desde is None:
+                    self._falhando_desde = self._agora()
+                if self._agora() - self._falhando_desde >= PRAZO_DO_REENVIO_S:
+                    self._falhando_desde = None
                     self._pendente = (
                         None if "falha" in corpo else (tarefa_id, {"tentativa": corpo["tentativa"], "falha": NAO_ACEITO})
                     )
@@ -275,9 +278,10 @@ class LinhaDoConhecimento:
                     self._pendente = None
                     break
                 self._pendente = (tarefa_id, {"tentativa": corpo["tentativa"], "falha": RECUSADO})
+                self._falhando_desde = None
                 continue
             self._pendente = None
-            self._reenvios = 0
+            self._falhando_desde = None
         return "enviou"
 
     def passo(self) -> str:
