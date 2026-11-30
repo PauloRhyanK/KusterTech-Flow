@@ -30,6 +30,8 @@ PRAZO_DA_EXTRACAO_S = 900
 PRAZO_DA_TRANSCRICAO_S = 6 * 3600
 ALVO_DO_FRAGMENTO = 1000
 LIMITE_DA_FALHA = 300
+MAX_REENVIOS = 5  # Flow com erro no mesmo resultado: vira falha; a falha também não vai: desiste
+NAO_ACEITO = "o Flow não aceitou o resultado"
 TIPOS = ("regra", "decisao", "requisito", "processo", "problema", "ideia", "hipotese")
 DIMENSOES = ("negocio", "produto", "engenharia", "compartilhada")
 MAX_ITENS = 40
@@ -78,6 +80,17 @@ def _limpo(texto) -> str:
     return _CONTROLE.sub("", texto).strip() if isinstance(texto, str) else ""
 
 
+def _cortado(texto: str, limite: int) -> str:
+    """Cabe no limite do Flow, que conta unidades UTF-16 (um emoji vale 2)."""
+    saida, unidades = [], 0
+    for c in texto:
+        unidades += 2 if ord(c) > 0xFFFF else 1
+        if unidades > limite:
+            break
+        saida.append(c)
+    return "".join(saida)
+
+
 def na_janela(hora: int, janela: str) -> bool:
     """`"22-6"`: das 22h às 5h59 (atravessa a meia-noite); `"1-5"`: da 1h às 4h59."""
     inicio, fim = (int(x) for x in janela.split("-"))
@@ -102,7 +115,7 @@ def agrupar_segmentos(segmentos, alvo: int = ALVO_DO_FRAGMENTO) -> list:
         fragmentos.append(atual)
     return [
         {"ordem": i, "inicioSeg": math.floor(f["inicio"]), "fimSeg": max(math.ceil(f["fim"]), math.floor(f["inicio"])),
-         "texto": " ".join(f["textos"])[:4000]}
+         "texto": _cortado(" ".join(f["textos"]), 4000)}
         for i, f in enumerate(fragmentos)
     ]
 
@@ -140,7 +153,7 @@ def itens_validos(saida, ordens) -> list:
     for i in lista:
         if not isinstance(i, dict) or i.get("tipo") not in TIPOS or i.get("dimensao") not in DIMENSOES:
             continue
-        titulo, resumo = _limpo(i.get("titulo"))[:200], _limpo(i.get("resumo"))[:4000]
+        titulo, resumo = _cortado(_limpo(i.get("titulo")), 200), _cortado(_limpo(i.get("resumo")), 4000)
         frags = i.get("fragmentos") if isinstance(i.get("fragmentos"), list) else []
         validos = []
         for f in frags:
@@ -199,6 +212,7 @@ class LinhaDoConhecimento:
         )
         self.transcrever = transcrever or (lambda caminho: transcrever_arquivo(caminho, self.whisper_python))
         self._pendente = None  # (tarefaId, corpo) ainda não recebido pelo Flow
+        self._reenvios = 0
 
     def _transcrever(self, tarefa) -> dict:
         pasta = pathlib.Path(tempfile.mkdtemp(prefix="fabrica-transcricao-"))
@@ -247,6 +261,15 @@ class LinhaDoConhecimento:
             tarefa_id, corpo = self._pendente
             try:
                 self.cliente.enviar_resultado_de_conhecimento(tarefa_id, corpo)
+            except flow_.FlowIndisponivel:
+                # o mesmo erro sempre não pode segurar a fila: troca por falha e, se nem ela vai, desiste
+                self._reenvios += 1
+                if self._reenvios >= MAX_REENVIOS:
+                    self._reenvios = 0
+                    self._pendente = (
+                        None if "falha" in corpo else (tarefa_id, {"tentativa": corpo["tentativa"], "falha": NAO_ACEITO})
+                    )
+                raise
             except flow_.ResultadoRecusado:
                 if "falha" in corpo:
                     self._pendente = None
@@ -254,6 +277,7 @@ class LinhaDoConhecimento:
                 self._pendente = (tarefa_id, {"tentativa": corpo["tentativa"], "falha": RECUSADO})
                 continue
             self._pendente = None
+            self._reenvios = 0
         return "enviou"
 
     def passo(self) -> str:

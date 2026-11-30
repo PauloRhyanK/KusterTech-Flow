@@ -113,6 +113,11 @@ class ItensValidosTest(unittest.TestCase):
         self.assertEqual(itens[0]["fragmentos"], [0])
         self.assertEqual((len(itens[1]["titulo"]), len(itens[1]["resumo"])), (200, 4000))
 
+    def test_corte_conta_como_o_flow_emoji_vale_dois(self):
+        saida = {"itens": [{"tipo": "regra", "dimensao": "produto", "titulo": "😀" * 150, "resumo": "R", "fragmentos": [0]}]}
+        titulo = conhecimento.itens_validos(saida, {0})[0]["titulo"]
+        self.assertEqual(len(titulo.encode("utf-16-le")) // 2, 200)
+
     def test_saida_fora_do_formato_vira_lista_vazia(self):
         self.assertEqual(conhecimento.itens_validos({"itens": "nada"}, {0}), [])
 
@@ -202,6 +207,17 @@ class PassoTest(unittest.TestCase):
         self.assertEqual(l.passo(), "enviou")
         self.assertEqual(len(chamar.prompts), 1)
         self.assertEqual(len(f.pedidos), 1)
+
+    def test_flow_com_erro_repetido_troca_por_falha_e_depois_desiste(self):
+        erro = flow.FlowIndisponivel("500")
+        f = FlowFalso([tarefa_extrair()], respostas=[erro] * (2 * conhecimento.MAX_REENVIOS))
+        l = linha(f, chamar=chamar_com({"itens": []}))
+        for _ in range(conhecimento.MAX_REENVIOS):
+            self.assertEqual(l.passo(), "flow_indisponivel")
+        self.assertEqual(l._pendente[1], {"tentativa": 1, "falha": "o Flow não aceitou o resultado"})
+        for _ in range(conhecimento.MAX_REENVIOS):
+            l.passo()
+        self.assertIsNone(l._pendente)  # o prazo do Flow devolve a tarefa à fila
 
     def test_recusa_definitiva_troca_por_falha(self):
         f = FlowFalso([tarefa_extrair()], respostas=[flow.ResultadoRecusado("422"), "aplicado"])

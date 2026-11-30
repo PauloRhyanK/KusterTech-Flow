@@ -37,14 +37,29 @@ export interface TarefaParaOWorker {
   fragmentos?: { ordem: number; inicioSeg: number | null; fimSeg: number | null; texto: string }[]
 }
 
-/** Abre (ou reabre do zero) a tarefa da revisão. */
+/**
+ * Abre (ou reabre) a tarefa da revisão com mais `MAX_TENTATIVAS` pegas. O contador de tentativas nunca volta:
+ * o resultado de uma pega anterior continua obsoleto.
+ */
 export async function abrirTarefa(tx: Tx, revisaoId: string, tipo: TipoDaTarefa): Promise<void> {
-  const limpa = { estado: 'aberta', tentativas: 0, pegaEm: null, concluidaEm: null, motivo: null }
-  await tx.tarefaDeConhecimento.upsert({
+  const atual = await tx.tarefaDeConhecimento.findUnique({
     where: { revisaoId_tipo: { revisaoId, tipo } },
-    create: { revisaoId, tipo, ...limpa },
-    update: limpa,
+    select: { tentativas: true },
   })
+  const aberta = { estado: 'aberta', pegaEm: null, concluidaEm: null, motivo: null }
+  if (!atual) {
+    await tx.tarefaDeConhecimento.create({ data: { revisaoId, tipo, ...aberta } })
+    return
+  }
+  await tx.tarefaDeConhecimento.update({
+    where: { revisaoId_tipo: { revisaoId, tipo } },
+    data: { ...aberta, teto: atual.tentativas + MAX_TENTATIVAS },
+  })
+}
+
+/** Trava a fonte na transação: aplicar um resultado e remover a fonte não se cruzam. */
+export async function travarFonte(tx: Tx, fonteId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "FonteDeConhecimento" WHERE "id" = ${fonteId} FOR UPDATE`
 }
 
 export async function pegarTarefaDeConhecimento(
@@ -56,8 +71,8 @@ export async function pegarTarefaDeConhecimento(
   const vencidaE = new Date(agora.getTime() - PRAZO_DA_TAREFA.extrair)
   const pega = await db.$transaction(async (tx) => {
     for (;;) {
-      const [c] = await tx.$queryRaw<{ id: string; tentativas: number }[]>`
-        SELECT t."id", t."tentativas" FROM "TarefaDeConhecimento" t
+      const [c] = await tx.$queryRaw<{ id: string; tentativas: number; teto: number }[]>`
+        SELECT t."id", t."tentativas", t."teto" FROM "TarefaDeConhecimento" t
         JOIN "RevisaoDaFonte" r ON r."id" = t."revisaoId"
         JOIN "FonteDeConhecimento" f ON f."id" = r."fonteId"
         WHERE t."tipo" = ANY(${[...tipos]}::text[])
@@ -70,7 +85,7 @@ export async function pegarTarefaDeConhecimento(
         LIMIT 1
         FOR UPDATE OF t SKIP LOCKED`
       if (!c) return null
-      if (c.tentativas >= MAX_TENTATIVAS) {
+      if (c.tentativas >= c.teto) {
         await tx.tarefaDeConhecimento.update({
           where: { id: c.id },
           data: {
@@ -150,7 +165,7 @@ export async function receberResultadoDeConhecimento(
   return db.$transaction(async (tx) => {
     const t = await tx.tarefaDeConhecimento.findUnique({
       where: { id },
-      select: { tipo: true, estado: true, tentativas: true, revisaoId: true },
+      select: { tipo: true, estado: true, tentativas: true, teto: true, revisaoId: true },
     })
     if (!t) return 'nao_encontrada'
     if (t.tentativas !== corpo.tentativa) return 'obsoleto'
@@ -163,7 +178,7 @@ export async function receberResultadoDeConhecimento(
       where: { id, estado: 'em_curso', tentativas: t.tentativas },
       data:
         'falha' in corpo
-          ? t.tentativas >= MAX_TENTATIVAS
+          ? t.tentativas >= t.teto
             ? { estado: 'falhou', concluidaEm: agora, motivo: corpo.falha }
             : { estado: 'aberta', pegaEm: null, motivo: corpo.falha }
           : feita,
@@ -193,7 +208,12 @@ async function aplicarTranscricao(
 ): Promise<void> {
   const r = await tx.revisaoDaFonte.findUniqueOrThrow({
     where: { id: revisaoId },
-    select: { fonteId: true, numero: true, fonte: { select: { estado: true } } },
+    select: { fonteId: true, numero: true },
+  })
+  await travarFonte(tx, r.fonteId)
+  const fonte = await tx.fonteDeConhecimento.findUniqueOrThrow({
+    where: { id: r.fonteId },
+    select: { estado: true },
   })
   const ultima = await tx.revisaoDaFonte.findFirst({
     where: { fonteId: r.fonteId },
@@ -201,7 +221,7 @@ async function aplicarTranscricao(
     select: { numero: true },
   })
   // revisão antiga ou fonte removida: a busca não lê; nada a gravar
-  if (r.fonte.estado === 'removida' || ultima?.numero !== r.numero) return
+  if (fonte.estado === 'removida' || ultima?.numero !== r.numero) return
   await tx.fragmento.deleteMany({ where: { revisaoId } })
   await tx.fragmento.createMany({ data: fragmentos.map((f) => ({ revisaoId, ...f })) })
   await tx.fonteDeConhecimento.update({ where: { id: r.fonteId }, data: { estado: 'disponivel' } })
@@ -216,6 +236,11 @@ async function aplicarExtracao(
   itens: ItemExtraido[],
   agora: Date,
 ): Promise<number> {
+  const { fonteId } = await tx.revisaoDaFonte.findUniqueOrThrow({
+    where: { id: revisaoId },
+    select: { fonteId: true },
+  })
+  await travarFonte(tx, fonteId)
   const r = await tx.revisaoDaFonte.findUniqueOrThrow({
     where: { id: revisaoId },
     select: {

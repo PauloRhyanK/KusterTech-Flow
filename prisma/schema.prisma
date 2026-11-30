@@ -1916,6 +1916,9 @@ model TarefaDeConhecimento {
   estado      String         @default("aberta")
   /// Cada pega conta uma; o resultado precisa trazer a da pega atual.
   tentativas  Int            @default(0)
+  /// A pega que passa deste número falha; reabrir soma mais 3 (o contador nunca volta, e um resultado antigo
+  /// continua obsoleto).
+  teto        Int            @default(3)
   pegaEm      DateTime?
   concluidaEm DateTime?
   motivo      String?

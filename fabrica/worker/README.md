@@ -146,12 +146,15 @@ uma tarefa por vez:
 ```bash
 # venv só da transcrição (o worker continua só com a biblioteca padrão)
 python3 -m venv ~/fabrica-2/whisper-venv
-~/fabrica-2/whisper-venv/bin/pip install faster-whisper
+~/fabrica-2/whisper-venv/bin/pip install faster-whisper "av==16.1.0"   # o av 19 quebra o faster-whisper 1.2.1
 # na configuração do worker
 FABRICA_WHISPER_PYTHON=/home/devops/fabrica-2/whisper-venv/bin/python
 FABRICA_JANELA_DA_TRANSCRICAO=22-6   # hora local; padrão 22h–6h
 FABRICA_EXTRACAO_MAX_USD=2.0         # teto por chamada da extração
 ```
+
+Sem pip no Python do sistema: `sudo apt-get install python3-venv`. O modelo (1,6 GB) baixa na primeira
+transcrição para `~/.cache/huggingface`. Medido na oficina: ~1 min de CPU por minuto de áudio.
 
 O áudio original fica no Flow por 90 dias (ou menos, se o disco ficar com menos de 15% livre); a transcrição e
 os itens ficam.

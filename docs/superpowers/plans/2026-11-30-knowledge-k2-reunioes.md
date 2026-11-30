@@ -119,4 +119,15 @@ ou antes se o disco passar do limite; a transcrição e os itens ficam.
 - PDF ainda não é lido (fica `aguardando_processamento`).
 - Limite de disco para apagar antes dos 90 dias: 15% livre (ajustável).
 - Janela noturna: 22h–6h.
-- Áudio ou vídeo enviado antes do K2 não ganha tarefa sozinho (reprocessar pelo serviço).
+- Reprocessar e enviar fonte sem tela: `fabrica-operacao conhecimento-reprocessar <fonteId> --etapa transcrever|extrair`
+  e `conhecimento-enviar <arquivo> --projeto <nome> --titulo <t> --consentimento <c>`.
+- Proposta editada à mão mas ainda `proposta` é sobrescrita (ou apagada, se não voltar) ao reprocessar a extração;
+  só item que mudou de situação fica intacto.
+
+## Revisão independente (30/11/2026)
+
+Sem bloqueio. Corrigido: resultado com erro 500 repetido travava a linha do worker (agora vira falha e depois
+desiste); fontes enviadas antes do K2 entram na fila pela migração e ganham o prazo de 90 dias; o contador de
+tentativas não volta mais a zero ao reabrir (campo `teto`), então resultado antigo continua obsoleto; aplicar
+resultado e remover fonte travam a fonte; o worker corta títulos contando UTF-16 como o Flow. Aceito: o ponto
+da proposta editada (acima).

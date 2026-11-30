@@ -247,11 +247,13 @@ describe('fila do processamento (K2)', () => {
 
     await reprocessarFonte(admin, r.fonteId, 'extrair')
     const e2 = await pegarTarefaDeConhecimento(['extrair'], AGORA)
-    expect(e2).toMatchObject({ id: e1!.id, tentativa: 1 })
+    // o contador não volta a zero: o resultado da pega antiga continua obsoleto
+    expect(e2).toMatchObject({ id: e1!.id, tentativa: 2 })
+    expect(await receberResultadoDeConhecimento(e1!.id, extracao(1), AGORA)).toBe('obsoleto')
     expect(
       await receberResultadoDeConhecimento(
         e2!.id,
-        extracao(1, [
+        extracao(2, [
           {
             tipo: 'regra',
             dimensao: 'negocio',
@@ -284,6 +286,16 @@ describe('fila do processamento (K2)', () => {
     const r = await enviarAudio()
     await transcrever()
     await reprocessarFonte(admin, r.fonteId, 'transcrever')
+    const t = await pegarTarefaDeConhecimento(['transcrever'], AGORA)
+    expect(t!.tentativa).toBe(2)
+    // reprocessar dá 3 tentativas novas
+    await receberResultadoDeConhecimento(t!.id, { tentativa: 2, falha: 'x' }, AGORA)
+    await receberResultadoDeConhecimento(
+      (await pegarTarefaDeConhecimento(['transcrever'], AGORA))!.id,
+      { tentativa: 3, falha: 'x' },
+      AGORA,
+    )
+    expect(await receberResultadoDeConhecimento(t!.id, transcricao(4), AGORA)).toBe('obsoleto')
     await transcrever()
     expect(await db.fragmento.count({ where: { revisaoId: r.revisaoId } })).toBe(2)
     expect(await db.tarefaDeConhecimento.count({ where: { estado: 'aberta' } })).toBe(1)

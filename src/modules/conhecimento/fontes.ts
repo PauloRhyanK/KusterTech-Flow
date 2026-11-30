@@ -289,6 +289,8 @@ export async function removerFonte(
   if (texto === '') throw new ErroDeDominio('Diga por que a fonte sai.')
   const revisoes = fonte.revisoes.map((r) => r.id)
   const itensAfetados = await db.$transaction(async (tx) => {
+    // a mesma trava da aplicação dos resultados do worker (K2): nada de item novo no meio da remoção
+    await tx.$queryRaw`SELECT 1 FROM "FonteDeConhecimento" WHERE "id" = ${fonteId} FOR UPDATE`
     const ligados = await tx.evidenciaDoItem.findMany({
       where: { revisaoId: { in: revisoes } },
       select: { itemId: true },
