@@ -30,8 +30,8 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
    corrija exatamente o que foi apontado, com a menor mudança que resolve. Não acrescente receita,
    documentação, caso de teste ou promessa que ninguém pediu: cada texto novo é mais coisa a conferir.
    Leia o `historico` antes: não desfaça uma correção de versão anterior nem volte a uma escolha que uma
-   crítica já recusou. Se um apontamento novo contradiz um anterior, siga o novo e diga em `suposicoes`
-   qual mudou e por quê. O que nenhuma verificação no contêiner consegue provar (API real, site no ar,
+   crítica já recusou, salvo se o dono pediu depois. Se um apontamento novo contradiz um anterior, siga o
+   novo e diga em `suposicoes` qual mudou e por quê. O que nenhuma verificação no contêiner consegue provar (API real, site no ar,
    outro repositório, ação manual) vai para `riscos`, com quem confere e quando.
 
 ## Regras do plano
