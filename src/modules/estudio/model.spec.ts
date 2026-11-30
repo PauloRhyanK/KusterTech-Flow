@@ -95,6 +95,14 @@ describe('escopoPermitido', () => {
       true,
     )
   })
+  it('item de projeto marcado com clienteId de cliente não marcado → true (o projeto marcado libera)', () => {
+    expect(
+      escopoPermitido(
+        ideia(),
+        item({ clienteId: 'c2', projetoId: 'p1', clientesDoProjeto: ['c2'] }),
+      ),
+    ).toBe(true)
+  })
   it('item de projeto não marcado cujo único cliente está marcado → true', () => {
     expect(escopoPermitido(ideia(), item({ projetoId: 'p2', clientesDoProjeto: ['c1'] }))).toBe(
       true,
