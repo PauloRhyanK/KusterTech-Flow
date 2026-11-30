@@ -19,7 +19,7 @@ const diretivas = (csp: string) => csp.split(';').map((d) => d.trim())
 describe('cabecalhosDaTela', () => {
   test('modo ver usa o CSP sem scripts', () => {
     const c = cabecalhosDaTela('ver', NONCE)
-    expect(c['Content-Security-Policy']).toContain(CSP_DO_DESENHO)
+    expect(c['Content-Security-Policy']).toBe(CSP_DO_DESENHO)
     expect(diretivas(c['Content-Security-Policy']!)[0]).toBe('sandbox')
     expect(c['Content-Security-Policy']).not.toContain('allow-scripts')
     expect(c['Content-Security-Policy']).not.toContain('nonce-')
@@ -44,7 +44,8 @@ describe('cabecalhosDaTela', () => {
       expect(d).toContain("form-action 'none'")
       expect(d).toContain("base-uri 'none'")
       expect(d).toContain('img-src data: blob:')
-      expect(d).toContain("frame-ancestors 'self'")
+      // em documento sandbox a origem é opaca: frame-ancestors 'self' bloquearia o próprio Flow
+      expect(csp).not.toContain('frame-ancestors')
     },
   )
 

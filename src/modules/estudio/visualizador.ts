@@ -4,6 +4,10 @@
  * lê cookie, sessão nem a página do Flow. No modo `ver` nenhum script roda; em `selecionar` e `navegar` roda só o
  * script do Flow, com o nonce da resposta (o `<script>` e o `onclick` do desenho continuam bloqueados).
  *
+ * Sem `frame-ancestors 'self'`: num documento com CSP `sandbox` a origem é opaca e o `'self'` nunca casa com a
+ * página do Flow (o navegador bloqueia o quadro em silêncio). Embutir de outro site não traz nada: o cookie da
+ * sessão é `SameSite=Lax` e não vai num iframe de outro site.
+ *
  * O script entra no começo do documento (logo depois do doctype), nunca depois do desenho: uma tag ou atributo
  * deixado aberto no fim do HTML não consegue engolir o `<script nonce>` do Flow.
  */
@@ -28,7 +32,7 @@ const BASE = {
 
 export function cabecalhosDaTela(modo: ModoDoVisualizador, nonce: string): Record<string, string> {
   if (modo === 'ver') {
-    return { ...BASE, 'Content-Security-Policy': `${CSP_DO_DESENHO}; frame-ancestors 'self'` }
+    return { ...BASE, 'Content-Security-Policy': CSP_DO_DESENHO }
   }
   if (!NONCE.test(nonce)) throw new Error('Nonce inválido.')
   return {
@@ -43,7 +47,6 @@ export function cabecalhosDaTela(modo: ModoDoVisualizador, nonce: string): Recor
       "connect-src 'none'",
       "form-action 'none'",
       "base-uri 'none'",
-      "frame-ancestors 'self'",
     ].join('; '),
   }
 }

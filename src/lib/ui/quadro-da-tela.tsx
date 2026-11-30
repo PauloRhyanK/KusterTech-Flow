@@ -65,8 +65,10 @@ export function QuadroDaTela({
 
   return (
     <div ref={caixa} className={cn('w-full', className)}>
+      {/* sem overflow-hidden: o recorte arredondado impede o Chromium de levar o clique ao iframe isolado
+          (outro processo); o iframe escalado já cabe na caixa */}
       <div
-        className="relative overflow-hidden rounded-padrao border border-border-strong bg-surface shadow-sm"
+        className="relative border border-border-strong bg-surface shadow-sm"
         style={{ height: Math.round(altura * escala) }}
       >
         <iframe

@@ -14,7 +14,7 @@ export function Bola({ bola }: { bola: TelaNoCanvas['situacao']['bola'] }) {
     <span
       aria-hidden="true"
       data-bola={bola}
-      className={cn('size-2 shrink-0 rounded-full', BOLA[bola])}
+      className={cn('inline-block size-2 shrink-0 rounded-full', BOLA[bola])}
     />
   )
 }
