@@ -428,14 +428,16 @@ class DesenhosDaConversaTest(unittest.TestCase):
             "saida/diagramas/fluxo.html": "<svg>fluxo</svg>",
         }, RESPOSTA_COM_DESENHOS)
         cmd = comandos[0]
-        # escrita, mas com o mesmo isolamento da conversa e sem shell nem web
-        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "acceptEdits")
+        # escrita só em saida/, com o mesmo isolamento da conversa e sem shell nem web: o que não está
+        # liberado é negado sem perguntar (dontAsk), então Write/Edit fora de saida/ não acontecem
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "dontAsk")
         self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")
         self.assertIn("--strict-mcp-config", cmd)
         permitidas = cmd[cmd.index("--allowedTools") + 1:]
-        self.assertNotIn("Bash", permitidas)
-        self.assertIn("Write", permitidas)
-        self.assertTrue(set(ad.FERRAMENTAS_DA_WEB) <= set(cmd[cmd.index("--disallowedTools") + 1:]))
+        self.assertEqual(sorted(permitidas),
+                         sorted(["Read", "Glob", "Grep", "Write(./saida/**)", "Edit(./saida/**)"]))
+        negadas = cmd[cmd.index("--disallowedTools") + 1: cmd.index("--permission-mode")]
+        self.assertTrue({"Bash", "NotebookEdit", *ad.FERRAMENTAS_DA_WEB} <= set(negadas))
         self.assertEqual(r["tipo"], "turno")
         self.assertEqual(r["arquivos"], {
             "saida/telas/escolher-horario.html": "<main>horários</main>",

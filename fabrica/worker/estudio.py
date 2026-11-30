@@ -57,8 +57,8 @@ ARQUIVO_DA_SAIDA = re.compile(r"^saida/(?:telas|diagramas)/[a-z0-9-]{1,60}\.html
 MAX_ARQUIVOS_DA_SAIDA = 8
 LIMITE_DO_DESENHO = 250_000  # o mesmo de worker.py e do Flow (LIMITE_DO_HTML_DA_TELA)
 LIMITE_DOS_ARQUIVOS_NO_ENVIO = 2_000_000  # json.dumps dos arquivos, como o flow.py envia
-# escrita só de arquivos: sem shell
-FERRAMENTAS_DOS_DESENHOS = ("Read", "Write", "Edit", "Glob", "Grep")
+# escrita só em saida/ (caminho relativo à pasta do agente), sem shell; o resto é negado (dontAsk)
+FERRAMENTAS_DOS_DESENHOS = ("Read", "Glob", "Grep", "Write(./saida/**)", "Edit(./saida/**)")
 # Archify (rodado pelo worker, nunca pelo agente)
 TIPOS_DO_ARCHIFY = ("architecture", "workflow", "sequence", "dataflow", "lifecycle", "erd", "class", "tree",
                     "timeline", "waterfall")

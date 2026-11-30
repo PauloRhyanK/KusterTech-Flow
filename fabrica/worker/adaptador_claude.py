@@ -71,8 +71,11 @@ def montar_comando(
         negadas = (*bloquear, *(("Bash", "NotebookEdit") if escrita_permitida is not None else ()))
         if negadas:
             comando += ["--disallowedTools", *negadas]
+        # com `escrita_permitida`, só ela vale: o resto é negado sem perguntar (dontAsk), e não aceito em
+        # bloco como no acceptEdits (que aprovaria qualquer edição na pasta)
         permitidas = FERRAMENTAS_PERMITIDAS if escrita_permitida is None else escrita_permitida
-        comando += ["--permission-mode", "acceptEdits", "--allowedTools", *permitidas, *permitir]
+        modo_de_permissao = "acceptEdits" if escrita_permitida is None else "dontAsk"
+        comando += ["--permission-mode", modo_de_permissao, "--allowedTools", *permitidas, *permitir]
     return comando
 
 
