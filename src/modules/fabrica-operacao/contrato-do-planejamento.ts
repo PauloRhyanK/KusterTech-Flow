@@ -89,3 +89,41 @@ export type RespostaDoCritico = z.infer<typeof respostaDoCriticoSchema>
 export const respostaDoDonoSchema = z
   .object({ texto: texto(0, 4000).default(''), opcao: texto(1, 120).nullable().default(null) })
   .refine((r) => r.texto !== '' || r.opcao !== null, { message: 'resposta vazia' })
+
+/** Versões anteriores que vão no pacote do planejador e do crítico (as mais recentes). */
+export const VERSOES_NO_HISTORICO = 6
+
+export interface VersaoAnterior {
+  numero: number
+  estado: string
+  /** Problemas da conferência automática. */
+  problemas: string[]
+  critica: RespostaDoCritico | null
+}
+
+/**
+ * O que as versões anteriores à atual receberam (problemas da conferência e crítica), em ordem: o crítico
+ * confere primeiro se os apontamentos antigos foram resolvidos e o planejador não desfaz o que já corrigiu.
+ */
+export function historicoDasVersoes(
+  revisoes: { numero: number; estado: string; problemas: unknown; critica: unknown }[],
+  numeroAtual: number | null,
+): VersaoAnterior[] {
+  if (numeroAtual === null) return []
+  return revisoes
+    .filter((r) => r.numero < numeroAtual)
+    .sort((a, b) => a.numero - b.numero)
+    .map((r) => {
+      const critica = respostaDoCriticoSchema.safeParse(r.critica)
+      return {
+        numero: r.numero,
+        estado: r.estado,
+        problemas: Array.isArray(r.problemas)
+          ? r.problemas.filter((p): p is string => typeof p === 'string')
+          : [],
+        critica: r.critica != null && critica.success ? critica.data : null,
+      }
+    })
+    .filter((v) => v.critica !== null || v.problemas.length > 0)
+    .slice(-VERSOES_NO_HISTORICO)
+}

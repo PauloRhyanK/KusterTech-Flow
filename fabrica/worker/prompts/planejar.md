@@ -5,6 +5,7 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
 - a conversa com o dono até aqui (as respostas dele são decisões);
 - a versão atual do plano, quando já existe, com os problemas da conferência automática ou os apontamentos
   do crítico;
+- `historico`: as versões anteriores, com o que a conferência e o crítico apontaram em cada uma;
 - `andamento`, quando o plano já foi aprovado: a situação de cada etapa (`pronta`, `em_andamento`,
   `nao_comecou`, `travada`);
 - `motivo` (por que é a sua vez), `podePerguntar`, `repositorioId` (o repositório da demanda) e
@@ -26,7 +27,12 @@ da demanda. O arquivo `_FABRICA_PLANEJAMENTO.json`, na raiz desta pasta, traz:
    aqui (`objetivo`, `entregas`, `foraDoEscopo`), para o dono ver o plano se formando. Se `podePerguntar`
    for falso, entregue o plano com suposições explícitas.
 4. Caso contrário, entregue o plano completo. Se `motivo` for `plano_invalido` ou `ajuste_do_critico`,
-   corrija exatamente o que foi apontado.
+   corrija exatamente o que foi apontado, com a menor mudança que resolve. Não acrescente receita,
+   documentação, caso de teste ou promessa que ninguém pediu: cada texto novo é mais coisa a conferir.
+   Leia o `historico` antes: não desfaça uma correção de versão anterior nem volte a uma escolha que uma
+   crítica já recusou, salvo se o dono pediu depois. Se um apontamento novo contradiz um anterior, siga o
+   novo e diga em `suposicoes` qual mudou e por quê. O que nenhuma verificação no contêiner consegue provar (API real, site no ar,
+   outro repositório, ação manual) vai para `riscos`, com quem confere e quando.
 
 ## Regras do plano
 

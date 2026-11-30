@@ -20,7 +20,10 @@ import {
 import { proximaTentativa } from './agenda'
 import { registrarEventoNa } from '@/modules/demandas/service'
 import {
+  historicoDasVersoes,
   resultadoDoTesteSchema,
+  VERSOES_NO_HISTORICO,
+  type VersaoAnterior,
   respostaDoCriticoSchema,
   respostaDoDonoSchema,
   respostaDoPlanejadorSchema,
@@ -88,6 +91,8 @@ export interface PacoteDoTurno {
     problemas: unknown
     critica: unknown
   } | null
+  /** Versões anteriores à atual, com os problemas e a crítica de cada uma (as mais recentes). */
+  historico: VersaoAnterior[]
   /** Itens do catálogo que esta demanda pode usar (escopo do cliente), os mais próximos do pedido. */
   conhecimento: ItemParaOPlanejador[]
   /** Trechos das fontes do conhecimento (K1) que casam com o pedido, no escopo da demanda. */
@@ -272,6 +277,14 @@ async function pacote(
       critica: true,
     },
   })
+  const anteriores = revisao
+    ? await tx.revisaoDoPlano.findMany({
+        where: { plano: { demandaId }, numero: { lt: revisao.numero } },
+        orderBy: { numero: 'desc' },
+        take: VERSOES_NO_HISTORICO * 2,
+        select: { numero: true, estado: true, problemas: true, critica: true },
+      })
+    : []
   const termos = termosDaBusca(`${d.titulo} ${d.descricao ?? ''}`)
   const conhecimento = await buscarParaDemanda(tx, demandaId, termos, agora)
   return {
@@ -309,6 +322,7 @@ async function pacote(
             critica: revisao.critica,
           }
         : null,
+      historico: historicoDasVersoes(anteriores, revisao?.numero ?? null),
       conhecimento,
       fontes: await trechosParaDemanda(tx, demandaId, termos),
       andamento: await andamentoDaDemanda(tx, demandaId),
