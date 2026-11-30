@@ -594,11 +594,13 @@ export async function consolidarIdeia(
       ideiaId,
     },
     async (tx, demandaId) => {
-      // Sem TRAVA_DO_PLANEJAMENTO aqui de propósito: esta transação já segura a trava compartilhada dos
-      // eventos, e quem aplica turno pega as duas na ordem inversa. Um turno de conversa criado no mesmo
-      // instante (ainda não confirmado) escapa da contagem; o resultado dele volta `obsoleto` e nada grava.
-      // a mesma trava de quem escreve na conversa, e a linha da ideia presa até o fim. NO KEY UPDATE: a
-      // demanda já inserida segura a ideia em KEY SHARE (chave estrangeira); FOR UPDATE travaria com ela
+      // Quem serializa a consolidação é a TRAVA_DA_IDEIA (a mesma de quem escreve na conversa): o clique
+      // duplo espera aqui e, ao entrar, já vê a ideia `consolidada`. A linha da ideia fica presa até o fim
+      // com NO KEY UPDATE, porque a demanda já inserida segura a ideia em KEY SHARE (chave estrangeira) e
+      // FOR UPDATE travaria com ela. Sem TRAVA_DO_PLANEJAMENTO de propósito: esta transação já segura a
+      // trava compartilhada dos eventos, e quem aplica turno pega as duas na ordem inversa. Um turno de
+      // conversa criado no mesmo instante (ainda não confirmado) escapa da contagem; o resultado dele
+      // volta `obsoleto` e nada grava.
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
       await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
       const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
