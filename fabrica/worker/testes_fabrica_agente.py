@@ -239,6 +239,23 @@ class ExecutoresTest(unittest.TestCase):
         self.assertNotIn(".codex/config.toml", itens)
         self.assertNotIn(".claude/.credentials.json", itens)
 
+    def test_agy_em_leitura_nao_recebe_shell_nem_escrita(self):
+        pasta = self.real / ".gemini" / "antigravity-cli"
+        pasta.mkdir(parents=True)
+        (pasta / "antigravity-oauth-token").write_text("x")
+        programa = self.base / "falso.py"
+        programa.write_text("pass\n")
+        import sys as _sys
+
+        with mock.patch.object(fa, "PREFIXOS", {"agy": "/"}), mock.patch.object(
+            fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.real))
+        ), mock.patch.object(fa, "exigir_do_root"):
+            fa.principal(["rodar", ID, _sys.executable, str(programa), "--mode", "plan"], base=str(self.base))
+        casa = self.base / f"casa-{ID}"
+        ajustes = __import__("json").loads((casa / ".gemini" / "antigravity-cli" / "settings.json").read_text())
+        self.assertEqual(ajustes["permissions"]["allow"], [])
+        self.assertEqual(ajustes["agentMode"], "plan")
+
     def test_casa_descartavel_do_agy_tem_o_token_e_credito_extra_desligado(self):
         pasta = self.real / ".gemini" / "antigravity-cli"
         pasta.mkdir(parents=True)
@@ -250,6 +267,10 @@ class ExecutoresTest(unittest.TestCase):
         ajustes = __import__("json").loads((casa / ".gemini" / "antigravity-cli" / "settings.json").read_text())
         self.assertIs(ajustes["useG1Credits"], False)
         self.assertNotIn("hooks", ajustes)
+        pasta = str(self.base / ID)
+        self.assertEqual(ajustes["trustedWorkspaces"], [pasta])
+        self.assertIn(f"write_file({pasta}/)", ajustes["permissions"]["allow"])
+        self.assertIn("command(git push)", ajustes["permissions"]["deny"])
 
 
 class ConferirTest(unittest.TestCase):

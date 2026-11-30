@@ -275,6 +275,32 @@ describe('sincronizarDemandasV2', () => {
     expect(plano).toMatchObject({ origem: 'paulo', usuarioId: admin.usuarioId })
   })
 
+  test('plano só de desenho: travada antes da aprovação; com o desenho aprovado, fecha como entregue', async () => {
+    const id = await demandaComPlano()
+    // a revisão aprovada passa a ter só a etapa de desenho
+    await db.etapaOperacional.updateMany({ data: { tipo: 'desenho', estado: 'concluida' } })
+    await sincronizarDemandasV2(AGORA)
+    expect(await demanda(id)).toMatchObject({ etapaAtual: 'desenvolvida', espera: 'travada' })
+
+    await db.demanda.update({ where: { id }, data: { versaoDoDesenho: 1, desenhoAprovado: 1 } })
+    await sincronizarDemandasV2(AGORA)
+    const d = await db.demanda.findUniqueOrThrow({
+      where: { id },
+      select: {
+        encerrada: true,
+        espera: true,
+        entregueEm: true,
+        partes: { select: { estado: true } },
+      },
+    })
+    expect(d).toMatchObject({ encerrada: 'entregue', espera: null })
+    expect(d.entregueEm).not.toBeNull()
+    expect(d.partes.every((p) => p.estado === 'DESCARTADA')).toBe(true)
+    expect(await eventos(id)).toEqual(
+      expect.arrayContaining(['travada', 'destravada', 'concluida_so_com_desenho']),
+    )
+  })
+
   test('etapa bloqueada trava a demanda para o dono e destrava quando volta', async () => {
     const id = await demandaComPlano()
     await sincronizarDemandasV2(AGORA)
