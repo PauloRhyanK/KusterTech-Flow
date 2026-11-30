@@ -546,6 +546,7 @@ describe('pacote do planejador com o Estúdio (E6)', () => {
       materiais: [
         { titulo: 'Planilha de custos', tipo: 'referencia', resumo: 'A planilha de hoje.' },
       ],
+      omitidos: { decisoes: 0, pendencias: 0, materiais: 0 },
     })
     // a demanda consolidada não pergunta de novo: o nível nunca é planejar_comigo
     expect(t?.planejamento?.podePerguntar).toBe(false)
@@ -555,5 +556,43 @@ describe('pacote do planejador com o Estúdio (E6)', () => {
     const t = await pegarTurno(w1, AGORA)
     expect(t?.planejamento?.estudio).toBeNull()
     expect(t?.planejamento?.podePerguntar).toBe(true)
+  })
+
+  test('estudio grande vai cortado, os mais recentes primeiro, e o pacote diz quanto ficou fora', async () => {
+    const ideia = await db.ideia.create({
+      data: {
+        titulo: 'Relatório de custos',
+        origem: 'ideia',
+        estado: 'consolidada',
+        escopo: { conversa: true, clientes: [], projetos: [], padroes: false },
+        ferramentas: {},
+      },
+    })
+    const em = (i: number) => new Date(AGORA.getTime() - (100 - i) * 60_000)
+    await db.registroDaIdeia.createMany({
+      data: Array.from({ length: 52 }, (_, i) => ({
+        ideiaId: ideia.id,
+        tipo: 'decisao',
+        texto: `Decisão ${i}`,
+        estado: 'aprovada',
+        origem: { ref: 'teste' },
+        criadoEm: em(i),
+      })),
+    })
+    await db.materialDaIdeia.createMany({
+      data: Array.from({ length: 32 }, (_, i) => ({
+        ideiaId: ideia.id,
+        tipo: 'referencia',
+        titulo: `Material ${i}`,
+        criadoEm: em(i),
+      })),
+    })
+    await db.demanda.update({ where: { id: demandaId }, data: { ideiaId: ideia.id } })
+    const estudio = (await pegarTurno(w1, AGORA))?.planejamento?.estudio
+    expect(estudio?.decisoes).toHaveLength(50)
+    expect(estudio?.decisoes[0]).toBe('Decisão 51')
+    expect(estudio?.materiais).toHaveLength(30)
+    expect(estudio?.materiais[0]?.titulo).toBe('Material 31')
+    expect(estudio?.omitidos).toEqual({ decisoes: 2, pendencias: 0, materiais: 2 })
   })
 })
