@@ -199,6 +199,11 @@ describe('mudancaMaterial', () => {
     expect(mudancaMaterial(plano(), depois)).toEqual([])
   })
 
+  test('as fontes citadas (reunião e minuto) não são materiais', () => {
+    const fontes = [{ fonteId: '6f1c2a3b-1111-4222-8333-944455556666', inicioSeg: 10, ponto: 'X' }]
+    expect(mudancaMaterial(plano(), plano({ conteudo: { ...conteudo, fontes } }))).toEqual([])
+  })
+
   test('afrouxar a verificação e campo novo no conteúdo são materiais', () => {
     expect(
       mudancaMaterial(plano(), plano({ etapas: [etapa('dados', { verificacao: 'true' })] })),
@@ -293,6 +298,24 @@ describe('conteudoDoPlanoSchema', () => {
         estimativa: { ...conteudo.estimativa, cota: 'x' },
       }).success,
     ).toBe(false)
+  })
+})
+
+describe('fontes usadas no plano (K2)', () => {
+  const fonte = {
+    fonteId: '6f1c2a3b-1111-4222-8333-944455556666',
+    inicioSeg: 1630,
+    ponto: 'Aviso pelo WhatsApp',
+  }
+  test('o plano cita a reunião e o minuto', () => {
+    expect(conteudoDoPlanoSchema.safeParse({ ...conteudo, fontes: [fonte] }).success).toBe(true)
+  })
+  test('minuto negativo, id inventado ou mais de 10 fontes: recusa', () => {
+    const com = (fontes: unknown) =>
+      conteudoDoPlanoSchema.safeParse({ ...conteudo, fontes }).success
+    expect(com([{ ...fonte, inicioSeg: -1 }])).toBe(false)
+    expect(com([{ ...fonte, fonteId: 'F1' }])).toBe(false)
+    expect(com(Array.from({ length: 11 }, () => fonte))).toBe(false)
   })
 })
 

@@ -16,8 +16,10 @@ import {
 import type { EstadoDaRevisao } from './turnos'
 
 export interface TelaDoPlanejamento {
-  demanda: { id: string; titulo: string; projeto: string; encerrada: boolean }
+  demanda: { id: string; titulo: string; projeto: string; projetoId: string; encerrada: boolean }
   tela: Tela
+  /** Reuniões que o dono anexou na conversa (K2), na ordem em que entraram, sem repetir. */
+  anexadas: string[]
 }
 
 const selecaoDaRevisao = {
@@ -79,14 +81,27 @@ export async function obterTelaDoPlanejamento(
       temTela: true,
       encerrada: true,
       entregueEm: true,
+      projetoId: true,
       projeto: { select: { nome: true } },
     },
   })
   if (!d || d.motor !== 'v2') return null
   const encerrada = d.encerrada !== null || d.entregueEm !== null
+  const comReuniao = await db.mensagemDoPlanejamento.findMany({
+    where: { demandaId, fonteId: { not: null } },
+    orderBy: { seq: 'asc' },
+    select: { fonteId: true },
+  })
   return {
-    demanda: { id: d.id, titulo: d.titulo, projeto: d.projeto.nome, encerrada },
+    demanda: {
+      id: d.id,
+      titulo: d.titulo,
+      projeto: d.projeto.nome,
+      projetoId: d.projetoId,
+      encerrada,
+    },
     tela: await lerTela(demandaId, d.temTela, encerrada),
+    anexadas: [...new Set(comReuniao.map((m) => m.fonteId!))],
   }
 }
 

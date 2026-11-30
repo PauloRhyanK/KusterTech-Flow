@@ -78,6 +78,8 @@ export const extracaoSchema = z.strictObject({
         titulo: z.string().trim().min(1).max(200),
         resumo: z.string().trim().min(1).max(4000),
         fragmentos: z.array(z.number().int().min(0)).min(1).max(5),
+        /** Itens já registrados no projeto (os do pacote) com que este discorda (AC22). */
+        contradiz: z.array(z.guid()).max(3).optional(),
       }),
     )
     .max(MAX_ITENS),

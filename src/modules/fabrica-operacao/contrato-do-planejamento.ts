@@ -31,11 +31,23 @@ export const opcaoSchema = z.object({
   recomendada: z.boolean().default(false),
 })
 
+/**
+ * Uma reunião (ou documento) que sustentou um ponto do plano, com o minuto (K2): a tela mostra e toca o trecho.
+ * Só ids de fontes do pacote; a tela mostra apenas as que existem e o leitor pode ver.
+ */
+export const fonteUsadaSchema = z.object({
+  fonteId: z.guid(),
+  inicioSeg: z.number().int().min(0).max(86_400).nullable().default(null),
+  ponto: texto(1, 200),
+})
+export const fontesUsadasSchema = z.array(fonteUsadaSchema).max(10)
+
 /** O plano como está até aqui, para a tela mostrar se formando enquanto o dono responde. */
 export const rascunhoSchema = z.object({
   objetivo: texto(0, 500).optional(),
   entregas: z.array(texto(1, 300)).max(10).optional(),
   foraDoEscopo: z.array(texto(1, 300)).max(10).optional(),
+  fontes: fontesUsadasSchema.optional(),
 })
 
 export const perguntaSchema = z
@@ -87,8 +99,15 @@ export type RespostaDoCritico = z.infer<typeof respostaDoCriticoSchema>
 
 /** Resposta do dono na conversa: texto livre e/ou uma das opções da última pergunta. */
 export const respostaDoDonoSchema = z
-  .object({ texto: texto(0, 4000).default(''), opcao: texto(1, 120).nullable().default(null) })
-  .refine((r) => r.texto !== '' || r.opcao !== null, { message: 'resposta vazia' })
+  .object({
+    texto: texto(0, 4000).default(''),
+    opcao: texto(1, 120).nullable().default(null),
+    /** Reunião anexada na conversa (K2). */
+    fonteId: z.guid().nullable().default(null),
+  })
+  .refine((r) => r.texto !== '' || r.opcao !== null || r.fonteId !== null, {
+    message: 'resposta vazia',
+  })
 
 /** Versões anteriores que vão no pacote do planejador e do crítico (as mais recentes). */
 export const VERSOES_NO_HISTORICO = 6

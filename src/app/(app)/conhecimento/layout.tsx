@@ -8,6 +8,7 @@ import { Abas } from '@/lib/ui/abas'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
 import { SemPermissao } from '@/lib/ui/sem-permissao'
 import { listarCuradoria } from '@/modules/conhecimento/queries'
+import { fatosDasReunioes } from '@/modules/conhecimento/reunioes'
 
 export const metadata: Metadata = { title: 'Conhecimento' }
 export const dynamic = 'force-dynamic'
@@ -17,7 +18,11 @@ export default async function LayoutDoConhecimento({ children }: { children: Rea
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
   if (!autorizar(sessao.sujeito, 'conhecimento.ler')) return <SemPermissao />
-  const curadoria = (await listarCuradoria(sessao.sujeito)).length
+  const [itens, reunioes] = await Promise.all([
+    listarCuradoria(sessao.sujeito),
+    fatosDasReunioes(sessao.sujeito),
+  ])
+  const curadoria = itens.length + reunioes.reduce((n, r) => n + r.propostas.length, 0)
   return (
     <div className="space-y-5">
       <CabecalhoDePagina

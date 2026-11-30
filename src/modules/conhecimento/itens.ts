@@ -44,7 +44,7 @@ async function compativeis(a: Escopo, b: Escopo): Promise<boolean> {
 }
 
 /** Curar exige a permissão em cada cliente do escopo (o do item ou os do projeto dele). */
-async function exigirCurar(s: Sujeito, e: Escopo) {
+export async function exigirCurar(s: Sujeito, e: Escopo) {
   exigirPermissao(s, 'conhecimento.curar')
   for (const clienteId of await clientesDe(e)) {
     // a recusa não diz o cliente: não revela a quem é o conteúdo

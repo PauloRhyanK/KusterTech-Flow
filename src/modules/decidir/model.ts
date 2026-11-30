@@ -10,6 +10,7 @@ import {
 } from '@/modules/demandas/model'
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import type { EsperaDoDono } from '@/modules/fabrica-operacao/tela-do-planejamento'
+import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecimento/reunioes'
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
@@ -24,6 +25,8 @@ export type TipoDeItem =
   | 'concluir_etapa'
   | 'publicacao'
   | 'planejamento'
+  | 'conflito'
+  | 'reuniao'
 
 export const ORDEM_DOS_ITENS: readonly TipoDeItem[] = [
   'trava',
@@ -31,9 +34,11 @@ export const ORDEM_DOS_ITENS: readonly TipoDeItem[] = [
   'fim_de_fase',
   'decisao_da_fabrica',
   'planejamento',
+  'conflito',
   'desenho',
   'nao_classificada',
   'pedido',
+  'reuniao',
   'concluir_etapa',
 ]
 
@@ -138,6 +143,19 @@ export type RefDoItem =
       /** A conversa "Planejar comigo", onde o item é respondido. */
       href: string
     }
+  | {
+      /** Decisões e regras que saíram de uma reunião (K2): uma por vez, respondidas aqui. */
+      tipo: 'reuniao'
+      fonte: ReuniaoComPropostas['fonte']
+      propostas: ReuniaoComPropostas['propostas']
+    }
+  | {
+      /** Duas reuniões discordam (AC22): o dono escolhe qual vale. */
+      tipo: 'conflito'
+      relacaoId: string
+      nova: ConflitoDeReunioes['nova']
+      existente: ConflitoDeReunioes['existente']
+    }
 
 export interface ItemDaPilha {
   chave: string
@@ -174,6 +192,8 @@ export const PERGUNTAS: Record<TipoDeItem, string> = {
   concluir_etapa: 'Posso marcar esta etapa como concluída?',
   publicacao: 'Confira o que aconteceu na tela Publicação.',
   planejamento: 'A Fábrica espera você na conversa de planejamento.',
+  reuniao: 'Isto foi decidido na reunião?',
+  conflito: 'Qual das duas vale daqui para frente?',
 }
 
 const RESPOSTAS_DE_PEDIDO = [
@@ -206,6 +226,9 @@ export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rot
   publicacao: [],
   // Responde-se na própria conversa de planejamento.
   planejamento: [],
+  // Respondem-se no próprio cartão (sem conversa).
+  reuniao: [],
+  conflito: [],
 }
 
 const BOTOES_DA_TRAVA_DE_PUBLICACAO =
@@ -315,6 +338,14 @@ export function chaveDoPlanejamento(
   desde: Date,
 ): string {
   return `planejamento:${demandaId}:${momento}:${desde.getTime()}`
+}
+
+export function chaveDaReuniao(fonteId: string): string {
+  return `reuniao:${fonteId}`
+}
+
+export function chaveDoConflito(relacaoId: string): string {
+  return `conflito:${relacaoId}`
 }
 
 const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar):\d+$/
@@ -601,6 +632,51 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
   }
 }
 
+const DIA_E_MES = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'America/Sao_Paulo',
+})
+
+/** "18/11" (no fuso da oficina). */
+export function diaDaReuniao(data: Date): string {
+  return DIA_E_MES.format(data)
+}
+
+function itemDaReuniao(r: ReuniaoComPropostas, agora: Date): ItemDaPilha {
+  const n = r.propostas.length
+  return {
+    chave: chaveDaReuniao(r.fonte.id),
+    tipo: 'reuniao',
+    titulo: `Reunião de ${diaDaReuniao(r.fonte.data)}`,
+    pergunta: PERGUNTAS.reuniao,
+    projeto: r.fonte.projeto,
+    repositorio: r.fonte.projeto ?? 'Conhecimento',
+    linha: `${r.fonte.titulo} · ${n === 1 ? '1 proposta' : `${n} propostas`} · ${formatarIdade(r.fonte.data, agora)}`,
+    desde: r.fonte.data,
+    fatos: [],
+    relato: null,
+    ref: { tipo: 'reuniao', fonte: r.fonte, propostas: r.propostas },
+  }
+}
+
+function itemDoConflito(c: ConflitoDeReunioes, agora: Date): ItemDaPilha {
+  const projeto = c.nova.fonte?.projeto ?? c.existente.fonte?.projeto ?? null
+  return {
+    chave: chaveDoConflito(c.relacaoId),
+    tipo: 'conflito',
+    titulo: c.nova.titulo,
+    pergunta: PERGUNTAS.conflito,
+    projeto,
+    repositorio: projeto ?? 'Conhecimento',
+    linha: `Duas reuniões discordam · ${formatarIdade(c.desde, agora)}`,
+    desde: c.desde,
+    fatos: [],
+    relato: null,
+    ref: { tipo: 'conflito', relacaoId: c.relacaoId, nova: c.nova, existente: c.existente },
+  }
+}
+
 function pesoDoTom(item: ItemDaPilha): number {
   return item.ref.tipo === 'publicacao' && item.ref.tom === 'atencao' ? 1 : 0
 }
@@ -612,6 +688,10 @@ export function montarPilha(e: {
   publicacoes?: readonly AvisoDaPublicacaoNaPilha[]
   /** As conversas de planejamento paradas na vez do dono. */
   planejamentos?: readonly PlanejamentoEsperandoODono[]
+  /** Reuniões com decisões ou regras a confirmar (K2); sem o módulo do conhecimento, nenhuma. */
+  reunioes?: readonly ReuniaoComPropostas[]
+  /** Reuniões que discordam (AC22). */
+  conflitos?: readonly ConflitoDeReunioes[]
   marcas: readonly MarcaDaConversa[]
   agora: Date
   nomeDoProjeto: (repo: string) => string | null
@@ -630,6 +710,9 @@ export function montarPilha(e: {
   }
   for (const a of e.publicacoes ?? []) todos.push(itemDaPublicacao(a, e.agora))
   for (const p of e.planejamentos ?? []) todos.push(itemDoPlanejamento(p, e.agora))
+  for (const r of e.reunioes ?? [])
+    if (r.propostas.length > 0) todos.push(itemDaReuniao(r, e.agora))
+  for (const c of e.conflitos ?? []) todos.push(itemDoConflito(c, e.agora))
 
   const marcas = new Map(e.marcas.map((m) => [m.chave, m]))
   const itens: ItemDaPilha[] = []

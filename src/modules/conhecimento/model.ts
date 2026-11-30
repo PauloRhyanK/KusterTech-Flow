@@ -121,3 +121,107 @@ export const itemParaImportarSchema = z
   })
 
 export type ItemParaImportar = z.infer<typeof itemParaImportarSchema>
+
+// ---------------------------------------------------------------------------------------------
+// Reuniões na curadoria (K2, telas): o que vai ao Decidir, conflitos (AC22) e o trecho para ouvir.
+
+/** Decisões e regras (ou qualquer proposta em conflito) vão ao Decidir; o resto é fato simples da curadoria. */
+export function vaiAoDecidir(p: { tipo: string; emConflito: boolean }): boolean {
+  return p.emConflito || p.tipo === 'decisao' || p.tipo === 'regra'
+}
+
+/** Motivo da recusa para confirmar direto (sem escolher lado num conflito); `null` quando pode. */
+export function podeConfirmarSozinho(p: {
+  situacao: string
+  emConflito: boolean
+  temFonte: boolean
+}): string | null {
+  if (p.situacao !== 'proposta') return 'Esta proposta já foi decidida.'
+  if (p.emConflito) return 'Outra reunião discorda desta. Escolha qual das duas vale.'
+  if (!p.temFonte) return 'Para confirmar, a proposta precisa de uma fonte.'
+  return null
+}
+
+export type EscolhaDoConflito = 'nova' | 'existente' | 'propria'
+
+/** Como sai quem perdeu: confirmado vira substituído; proposta é rejeitada; o que já saiu fica. */
+function situacaoDoPerdedor(s: string): Situacao | null {
+  if (s === 'confirmado' || s === 'contestado') return 'substituido'
+  if (s === 'proposta' || s === 'em_revisao' || s === 'hipotese') return 'rejeitado'
+  if (s === 'desatualizado') return 'arquivado'
+  return null
+}
+
+/**
+ * Duas reuniões discordam (AC22): nenhuma revoga a outra sozinha; só a escolha do dono decide. A escolhida
+ * fica confirmada (vigente) e a outra sai para o histórico. `null`: o lado não muda.
+ */
+export function desfechoDoConflito(
+  escolha: EscolhaDoConflito,
+  atual: { nova: string; existente: string },
+): { nova: Situacao | null; existente: Situacao | null } {
+  const confirmar = (s: string): Situacao | null => (s === 'confirmado' ? null : 'confirmado')
+  if (escolha === 'existente') {
+    return { nova: situacaoDoPerdedor(atual.nova), existente: confirmar(atual.existente) }
+  }
+  return { nova: confirmar(atual.nova), existente: situacaoDoPerdedor(atual.existente) }
+}
+
+export const LIMITE_DA_CONTESTACAO = 300
+
+/** Contestar pede sempre uma frase do que está errado (escolha 2 do desenho do K2). */
+export function motivoDaContestacao(bruto: string): { texto: string } | { erro: string } {
+  const texto = bruto.trim().replace(/\s+/g, ' ')
+  if (texto === '') return { erro: 'Diga em uma frase o que está errado.' }
+  if (texto.length > LIMITE_DA_CONTESTACAO) {
+    return { erro: `Escreva em até ${LIMITE_DA_CONTESTACAO} caracteres.` }
+  }
+  return { texto }
+}
+
+const dois = (n: number) => String(n).padStart(2, '0')
+
+/** 760 → "12:40"; 3850 → "1:04:10". */
+export function minuto(seg: number): string {
+  const s = Math.max(0, Math.floor(seg))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return h > 0 ? `${h}:${dois(m)}:${dois(s % 60)}` : `${dois(m)}:${dois(s % 60)}`
+}
+
+export interface TrechoCitado {
+  inicioSeg: number | null
+  fimSeg: number | null
+  texto: string
+}
+
+/** O trecho que a tela mostra: o mais cedo com minuto; sem minuto, o primeiro. */
+export function trechoPrincipal<T extends TrechoCitado>(trechos: readonly T[]): T | null {
+  const comMinuto = trechos.filter((t) => t.inicioSeg !== null)
+  if (comMinuto.length > 0) {
+    return comMinuto.reduce((a, b) => (b.inicioSeg! < a.inicioSeg! ? b : a))
+  }
+  return trechos[0] ?? null
+}
+
+/** O pedaço do arquivo pedido no cabeçalho `Range` (um intervalo só); `null` quando não dá para atender. */
+export function intervaloPedido(
+  range: string | null,
+  tamanho: number,
+): { inicio: number; fim: number; parcial: boolean } | null {
+  if (tamanho <= 0) return null
+  if (range === null) return { inicio: 0, fim: tamanho - 1, parcial: false }
+  const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+  if (!m || (m[1] === '' && m[2] === '')) return null
+  let inicio: number
+  let fim: number
+  if (m[1] === '') {
+    inicio = Math.max(0, tamanho - Number(m[2]))
+    fim = tamanho - 1
+  } else {
+    inicio = Number(m[1])
+    fim = m[2] === '' ? tamanho - 1 : Math.min(Number(m[2]), tamanho - 1)
+  }
+  if (inicio >= tamanho || fim < inicio) return null
+  return { inicio, fim, parcial: true }
+}
