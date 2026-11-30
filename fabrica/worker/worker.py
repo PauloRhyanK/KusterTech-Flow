@@ -19,6 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import adaptador_claude  # noqa: E402
 import buscador as buscador_  # noqa: E402
 import caixa as caixa_  # noqa: E402
+import conhecimento  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
@@ -418,6 +419,13 @@ def main() -> int:
         agente=w.workspace.agente, trava=w.trava_do_agente,
     )
     threading.Thread(target=linha_da_busca, args=(busca, w.parar), daemon=True).start()
+    # conhecimento (K2): transcrição à noite e extração pelo agente isolado, uma tarefa por vez
+    linha = conhecimento.LinhaDoConhecimento(
+        w.flow, whisper_python=config.whisper_python, janela=config.janela_da_transcricao,
+        modelo=config.modelo("extrator"), max_custo_usd=config.extracao_max_usd, binario=config.claude,
+        agente=w.workspace.agente, trava=w.trava_do_agente,
+    )
+    threading.Thread(target=conhecimento.linha_do_conhecimento, args=(linha, w.parar), daemon=True).start()
     signal.signal(signal.SIGTERM, encerrar)
     signal.signal(signal.SIGINT, encerrar)
     while not w.parar.is_set():

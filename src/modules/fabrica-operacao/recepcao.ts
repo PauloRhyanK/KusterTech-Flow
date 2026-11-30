@@ -116,7 +116,7 @@ function falhaInterna(erro: unknown, o: string): Saida<500> {
 }
 
 /** Lê e valida o corpo JSON; devolve a saída de erro ou os dados. */
-async function lerCorpo<T>(
+export async function lerCorpo<T>(
   e: EntradaDaRecepcao,
   schema: z.ZodType<T>,
   limite: number = LIMITE_DO_CORPO_DO_WORKER,

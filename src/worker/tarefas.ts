@@ -8,6 +8,7 @@ import { processarEventosDeWebhook } from '@/modules/github/eventos'
 import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import { INTERVALO_PADRAO_MS, resumirErroParaLog } from '@/modules/github/model'
 import { executarCiclo } from '@/modules/github/reconciliacao'
+import { reterOriginais } from '@/modules/conhecimento/worker'
 import { arquivarConversasResolvidas, limparParciaisDeConversas } from '@/modules/decidir/worker'
 import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/demandas/worker'
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
@@ -49,6 +50,7 @@ export function criarTarefasDoCiclo(d: {
   let ultimoArquivamento: number | null = null
   let ultimaLimpezaDeConversas: number | null = null
   let ultimaLeituraDoGlitchTip: number | null = null
+  let ultimaRetencaoDeOriginais: number | null = null
   const tarefas: readonly TarefaDoWorker[] = [
     {
       nome: 'processar-eventos-de-webhook',
@@ -199,6 +201,24 @@ export function criarTarefasDoCiclo(d: {
             { tarefa: 'limpar-arquivos-de-demandas', ...resumo },
             'arquivos de demandas limpos',
           )
+        }
+      },
+    },
+    {
+      nome: 'reter-originais-do-conhecimento',
+      modulo: 'conhecimento',
+      async executar(agora) {
+        // K2: áudio e vídeo saem depois de 90 dias ou com o disco apertado; a transcrição fica.
+        if (
+          ultimaRetencaoDeOriginais !== null &&
+          agora.getTime() - ultimaRetencaoDeOriginais < INTERVALO_DA_LIMPEZA_DE_ARQUIVOS_MS
+        ) {
+          return
+        }
+        const r = await reterOriginais(agora)
+        ultimaRetencaoDeOriginais = agora.getTime()
+        if (r.apagados > 0) {
+          log.info({ tarefa: 'reter-originais-do-conhecimento', ...r }, 'originais apagados')
         }
       },
     },

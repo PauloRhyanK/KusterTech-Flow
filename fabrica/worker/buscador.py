@@ -130,14 +130,15 @@ def _rodar_com_prazo(argv, *, input, timeout, env, cwd=None, ao_estourar=None, p
 
 
 def rodar_claude(prompt, schema, *, modelo, max_custo_usd, binario="claude", timeout_s=TETO_DA_CHAMADA_S,
-                 executar=_rodar_com_prazo, ambiente=None, embrulhar=None, ao_estourar=None):
+                 executar=_rodar_com_prazo, ambiente=None, embrulhar=None, ao_estourar=None, sistema=SISTEMA):
     """Uma chamada ao `claude -p` com saída estruturada. Devolve a saída, o custo e os tokens.
 
-    `embrulhar(argv) -> (argv, cwd)` roda pelo agente isolado (o usuário do worker não tem login no Claude)."""
+    `embrulhar(argv) -> (argv, cwd)` roda pelo agente isolado (o usuário do worker não tem login no Claude).
+    `sistema`: o prompt de sistema (a extração do conhecimento usa o dela)."""
     argv = [
         binario, "-p", "--model", modelo, "--output-format", "json", "--json-schema", json.dumps(schema),
         "--tools", "", "--no-session-persistence", "--max-budget-usd", str(max_custo_usd),
-        "--setting-sources", "", "--strict-mcp-config", "--system-prompt", SISTEMA,
+        "--setting-sources", "", "--strict-mcp-config", "--system-prompt", sistema,
     ]
     env = adaptador_claude.ambiente_do_agente(ambiente if ambiente is not None else os.environ)
     cwd = None

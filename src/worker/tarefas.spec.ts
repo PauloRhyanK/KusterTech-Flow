@@ -25,6 +25,10 @@ vi.mock('@/modules/relatos/worker', () => ({
   recuperarAnexosDosRelatos: vi.fn(async () => ({ copiados: 0, falhas: 0 })),
 }))
 
+vi.mock('@/modules/conhecimento/worker', () => ({
+  reterOriginais: vi.fn(async () => ({ apagados: 0 })),
+}))
+
 vi.mock('@/modules/decidir/worker', () => ({
   arquivarConversasResolvidas: vi.fn(async () => 0),
   limparParciaisDeConversas: vi.fn(async () => 0),
@@ -32,6 +36,7 @@ vi.mock('@/modules/decidir/worker', () => ({
 
 import { log } from '@/lib/log'
 import { resolverModulosAtivos } from '@/lib/modulos'
+import { reterOriginais } from '@/modules/conhecimento/worker'
 import { limparArquivosDeDemandas } from '@/modules/demandas/worker'
 import { recuperarAnexosDosRelatos } from '@/modules/relatos/worker'
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
@@ -143,6 +148,26 @@ describe('tarefas do worker', () => {
       em(30_000),
       em(30_000 + 60 * 60_000),
     ])
+  })
+
+  test('reter-originais-do-conhecimento só com o módulo conhecimento e no máximo uma vez por hora', async () => {
+    const reter = vi.mocked(reterOriginais)
+    reter.mockClear()
+    expect(
+      criarTarefasDoCiclo({ ...fonte, ativos: resolverModulosAtivos(undefined) }).map(
+        (t) => t.nome,
+      ),
+    ).not.toContain('reter-originais-do-conhecimento')
+    const tarefa = criarTarefasDoCiclo({
+      ...fonte,
+      ativos: resolverModulosAtivos('conhecimento'),
+    }).find((t) => t.nome === 'reter-originais-do-conhecimento')!
+    expect(tarefa.modulo).toBe('conhecimento')
+    const t0 = new Date('2026-12-01T12:00:00.000Z')
+    await tarefa.executar(t0)
+    await tarefa.executar(new Date(t0.getTime() + 59 * 60_000))
+    await tarefa.executar(new Date(t0.getTime() + 60 * 60_000))
+    expect(reter).toHaveBeenCalledTimes(2)
   })
 
   test('buscar-erros-do-glitchtip é do módulo erros e roda no máximo a cada 2 minutos', async () => {

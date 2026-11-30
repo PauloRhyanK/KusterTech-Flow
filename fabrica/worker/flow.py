@@ -4,6 +4,7 @@ Pedir tarefa, sinal (heartbeat), resultado e as rotas da busca com IA (M6). Qual
 resposta inesperada vira `FlowIndisponivel`; a mensagem nunca leva o token nem o texto da exceção.
 """
 import json
+import shutil
 import urllib.error
 import urllib.request
 
@@ -32,11 +33,22 @@ def _transporte_urllib(metodo, url, headers, corpo):
         return e.code, dict(e.headers or {}), e.read()
 
 
+def _baixar_urllib(url, headers, destino, timeout=300):
+    req = urllib.request.Request(url, headers=dict(headers), method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r, open(destino, "wb") as f:
+            shutil.copyfileobj(r, f, 1024 * 1024)
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
 class ClienteFlow:
-    def __init__(self, base_url: str, token: str, transporte=None):
+    def __init__(self, base_url: str, token: str, transporte=None, baixar=None):
         self.base = base_url.rstrip("/")
         self._token = token
         self._transporte = transporte or _transporte_urllib
+        self._baixar = baixar or _baixar_urllib
 
     def _post(
         self, caminho: str, corpo: dict | None, aceitos: tuple[int, ...], recusa_definitiva: bool = False,
@@ -163,3 +175,39 @@ class ClienteFlow:
         if 400 <= status < 500 and status not in TRANSITORIOS:
             raise ResultadoRecusado(f"POST resultado do conserto: HTTP {status}")
         raise FlowIndisponivel(f"POST resultado do conserto: HTTP {status}")
+
+    # ------------------------------------------------------------ conhecimento (K2)
+
+    def pegar_tarefa_de_conhecimento(self, tipos: list[str]) -> dict | None:
+        """A tarefa mais antiga dos tipos pedidos. 404: módulo `conhecimento` desligado (nada a fazer)."""
+        status, r = self._chamar("POST", "/api/conhecimento/worker/tarefas", {"tipos": list(tipos)})
+        if status == 404:
+            return None
+        if status != 200 or not isinstance(r, dict):
+            raise FlowIndisponivel(f"POST tarefas de conhecimento: HTTP {status}")
+        t = r.get("tarefa")
+        return t if isinstance(t, dict) else None
+
+    def baixar_original(self, tarefa_id: str, destino: str) -> None:
+        """Grava o original em `destino` aos pedaços (até 200 MB não cabem na memória)."""
+        caminho = f"/api/conhecimento/worker/tarefas/{tarefa_id}/original"
+        headers = {"Authorization": f"Bearer {self._token}"}
+        try:
+            status = self._baixar(self.base + caminho, headers, destino)
+        except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe
+            raise FlowIndisponivel(f"GET original: {type(erro).__name__}") from None
+        if status != 200:
+            raise FlowIndisponivel(f"GET original: HTTP {status}")
+
+    def enviar_resultado_de_conhecimento(self, tarefa_id: str, corpo: dict) -> str:
+        """`aplicado`/`repetido` (200), `obsoleto` (409) ou `encerrada` (404); 4xx de corpo é definitivo."""
+        status, r = self._chamar("POST", f"/api/conhecimento/worker/tarefas/{tarefa_id}/resultado", corpo)
+        if status == 200 and isinstance(r, dict) and r.get("resultado") in ("aplicado", "repetido"):
+            return r["resultado"]
+        if status == 409:
+            return "obsoleto"
+        if status == 404:
+            return "encerrada"
+        if status in (400, 413, 415, 422):
+            raise ResultadoRecusado(f"POST resultado de conhecimento: HTTP {status}")
+        raise FlowIndisponivel(f"POST resultado de conhecimento: HTTP {status}")

@@ -11,6 +11,7 @@ MODELOS_PADRAO = {
     "planejador": "opus",
     "critico": "sonnet",
     "buscador": "haiku",
+    "extrator": "sonnet",
     "_": "sonnet",
 }
 
@@ -36,6 +37,10 @@ class Config:
     qa_credenciais: str | None = None
     qa_dir: str = str(pathlib.Path("~/fabrica-2/qa").expanduser())
     qa_imagem: str = "mcr.microsoft.com/playwright:v1.64.1-noble"
+    # conhecimento (K2): Python do venv com faster-whisper (sem ele, não transcreve), janela noturna (hora local)
+    whisper_python: str | None = None
+    janela_da_transcricao: str = "22-6"
+    extracao_max_usd: float = 2.0
 
     def modelo(self, papel: str) -> str:
         return self.modelos.get(papel) or self.modelos["_"]
@@ -63,4 +68,8 @@ def do_ambiente(env=os.environ) -> Config:
         qa_sites=json.loads(env["FABRICA_QA_SITES"]) if env.get("FABRICA_QA_SITES") else None,
         qa_credenciais=env.get("FABRICA_QA_CREDENCIAIS_ARQUIVO") or None,
         qa_dir=str(pathlib.Path(env.get("FABRICA_QA_DIR", "~/fabrica-2/qa")).expanduser()),
+        whisper_python=str(pathlib.Path(env["FABRICA_WHISPER_PYTHON"]).expanduser())
+        if env.get("FABRICA_WHISPER_PYTHON") else None,
+        janela_da_transcricao=env.get("FABRICA_JANELA_DA_TRANSCRICAO", "22-6"),
+        extracao_max_usd=float(env.get("FABRICA_EXTRACAO_MAX_USD", "2.0")),
     )
