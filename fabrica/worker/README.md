@@ -81,8 +81,8 @@ cd ~/flow && docker compose -f docker-compose.yml -f docker-compose.oficina.yml 
   web node scripts/fabrica-operacao.mjs worker-criar oficina-$N --email <admin> > ~/.fabrica-worker-token-$N
 chmod 600 ~/.fabrica-worker-token-$N
 # worker-N.env: como o worker.env, com FABRICA_WORKER_TOKEN_ARQUIVO=~/.fabrica-worker-token-$N,
-# FABRICA_RAIZ=/home/devops/fabrica-2/w$N e FABRICA_USUARIO_DO_AGENTE=$AGENTE (sem as linhas de QA e transcrição,
-# que ficam só no worker principal)
+# FABRICA_RAIZ=/home/devops/fabrica-2/w$N, FABRICA_USUARIO_DO_AGENTE=$AGENTE e FABRICA_QA_TEMPORARIO=0 (sem as
+# linhas de QA e transcrição: teste no navegador e transcrição ficam só no worker principal)
 install -D -m 644 ~/fabrica-2/kit/fabrica/servico/fabrica-worker@.service ~/.config/systemd/user/fabrica-worker@.service
 systemctl --user daemon-reload && systemctl --user enable --now fabrica-worker@$N
 ```

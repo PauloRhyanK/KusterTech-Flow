@@ -171,9 +171,6 @@ class PrincipalTest(unittest.TestCase):
             fa.principal(["rodar", ID, "/bin/sh", "-c", "id"], base=str(self.base))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class BaseDoUsuarioTest(unittest.TestCase):
     """Cada usuário de agente tem a sua pasta-mãe: workers em paralelo não dividem a mesma pasta 0700."""
@@ -186,6 +183,11 @@ class BaseDoUsuarioTest(unittest.TestCase):
         self.assertEqual(fa.base_do_usuario("fabrica-3"), "/srv/fabrica-agente-fabrica-3")
 
     def test_nome_estranho_e_recusado(self):
-        for nome in ("", "../root", "a/b", "Fabrica", "fabrica reserva"):
+        for nome in ("", "../root", "a/b", "Fabrica", "fabrica reserva", "root"):
             with self.assertRaises(fa.Recusado):
                 fa.base_do_usuario(nome)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

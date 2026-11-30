@@ -46,7 +46,7 @@ def capacidade(config) -> str | None:
     partes = []
     if disponivel(config):
         partes.append("teste=" + ";".join(sorted(config.qa_sites)))
-    if _playwright_certo(config):
+    if config.qa_temporario and _playwright_certo(config):
         partes.append("teste-temporario")
     return ",".join(partes) or None
 

@@ -52,7 +52,7 @@ _USUARIO = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 def base_do_usuario(nome: str) -> str:
     """Pasta-mãe do agente (0700, dele): o `fabrica` original fica em BASE; cada outro agente, com o seu
     próprio worker em paralelo, tem a sua (`/srv/fabrica-agente-<usuário>`)."""
-    if not _USUARIO.fullmatch(nome or ""):
+    if not _USUARIO.fullmatch(nome or "") or nome == "root":
         raise Recusado("usuário do agente inválido")
     return BASE if nome == "fabrica" else f"{BASE}-{nome}"
 
