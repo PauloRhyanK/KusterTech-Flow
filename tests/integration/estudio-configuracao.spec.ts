@@ -111,6 +111,16 @@ describe('configurarIdeia', () => {
     ).rejects.toThrow(new ErroDeDominio('Escolha um parceiro ligado.'))
   })
 
+  test('configurarIdeia recusa parceiro de conta desligada e aceita depois de ligar', async () => {
+    const id = await nova()
+    await expect(
+      configurarIdeia(admin, id, configuracao({ parceiro: 'codex:gpt-6.2-sol' })),
+    ).rejects.toThrow(new ErroDeDominio('Escolha um parceiro ligado.'))
+    await db.contaDeExecucao.update({ where: { chave: 'fabrica-codex' }, data: { ligada: true } })
+    await configurarIdeia(admin, id, configuracao({ parceiro: 'codex:gpt-6.2-sol' }))
+    expect((await db.ideia.findUniqueOrThrow({ where: { id } })).parceiro).toBe('codex:gpt-6.2-sol')
+  })
+
   test('cliente que o sujeito não pode ler (conhecimento.ler daquele cliente) é recusado', async () => {
     const id = await nova()
     // Só o ADMIN tem `configuracoes.gerenciar` e ele lê todo cliente; a regra por cliente (e projeto sem
@@ -256,10 +266,23 @@ describe('obterConfiguracao', () => {
     expect(c?.parceiros.map((p) => [p.valor, p.ligado])).toEqual([
       ['claude:opus', true],
       ['claude:sonnet', true],
-      ['codex:gpt', false],
-      ['antigravity:gemini', false],
+      ['codex', false],
+      ['agy', false],
     ])
     expect(c?.parceiros[2]?.ajuda).toBe('Conta desligada em Contas e cotas.')
+  })
+
+  test('com a conta do Codex ligada, os modelos dela aparecem ligados', async () => {
+    await db.contaDeExecucao.update({ where: { chave: 'fabrica-codex' }, data: { ligada: true } })
+    const id = await nova({ clienteId: clinica })
+    const c = await obterConfiguracao(admin, id)
+    expect(c?.parceiros.filter((p) => p.ligado).map((p) => p.valor)).toEqual([
+      'claude:opus',
+      'claude:sonnet',
+      'codex:gpt-6.2-sol',
+      'codex:gpt-6.2-astra',
+      'codex:gpt-6-luna',
+    ])
   })
 
   test('leitor do cliente A não vê a ideia do cliente B (404)', async () => {

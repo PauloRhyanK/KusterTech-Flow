@@ -3,6 +3,7 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
+import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
@@ -230,7 +231,7 @@ export async function obterConfiguracao(
     },
     clientes: clientes.filter((c) => podeLer({ clienteId: c.id, projetoId: null }, leitor)),
     projetos: projetos.filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor)),
-    parceiros: parceirosDaTela(),
+    parceiros: parceirosDaTela(await contasLigadas()),
   }
 }
 

@@ -1102,7 +1102,7 @@ export async function pegarTurnoDaConversa(
       avisoSemModelo: string = AVISO_DO_MODELO_FORA_DO_AR,
     ) => {
       if (bloqueado('parceiro')) return null
-      const parceiro = lerParceiro(ideia.parceiro)
+      const parceiro = lerParceiro(ideia.parceiro, await contasLigadas(tx))
       if (parceiro === null && modeloDoEspecialista === undefined) return null
       contas ??= await contextoDeContas(tx, workerId, agora)
       semCota ??= await semCotaAte(tx, agora)

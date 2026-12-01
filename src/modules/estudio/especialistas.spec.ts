@@ -10,7 +10,9 @@ import {
   mascararSegredos,
   modeloDoCritico,
   modeloDoCriticoDoPlano,
+  nomeDoModelo,
   rotuloDaFala,
+  valorDoModelo,
   vezDoEspecialista,
 } from './especialistas'
 
@@ -62,6 +64,14 @@ describe('modeloDoCriticoDoPlano', () => {
     expect(modeloDoCriticoDoPlano('claude:opus', 'sonnet')).toBe('claude:opus')
     expect(modeloDoCriticoDoPlano('claude:opus', 'claude:sonnet')).toBe('claude:opus')
   })
+  it('crítico de parceiro Codex ou Antigravity é Claude Sonnet (outro executor)', () => {
+    expect(modeloDoCriticoDoPlano('codex:gpt-6.2-sol', 'gpt-6.2-sol')).toBe('claude:sonnet')
+    expect(modeloDoCriticoDoPlano('agy:gemini-4-neon-high', 'gemini-4-neon-high')).toBe(
+      'claude:sonnet',
+    )
+    expect(modeloDoCriticoDoPlano('codex:gpt-6.2-sol', null)).toBe('claude:sonnet')
+    expect(modeloDoCritico('agy:gemini-4-neon-high')).toBe('claude:sonnet')
+  })
   it('sem o modelo do planejador, pelo parceiro', () => {
     expect(modeloDoCriticoDoPlano('claude:sonnet', null)).toBe('claude:opus')
     expect(modeloDoCriticoDoPlano('claude:opus', '')).toBe('claude:sonnet')
@@ -76,9 +86,22 @@ describe('lerModeloDoEspecialista', () => {
       modelo: 'sonnet',
     })
   })
-  it('codex ligado → null (chega no E22)', () => {
-    const codex = conta({ chave: 'codex-1', executor: 'codex', modelos: ['gpt-6.2-sol'] })
-    expect(lerModeloDoEspecialista('codex:gpt-6.2-sol', [codex, conta()])).toBeNull()
+  it('codex ligado → escolha do Codex (E22)', () => {
+    const codex = conta({ chave: 'fabrica-codex', executor: 'codex', modelos: ['gpt-6.2-sol'] })
+    expect(lerModeloDoEspecialista('codex:gpt-6.2-sol', [codex, conta()])).toEqual({
+      executor: 'codex',
+      conta: 'fabrica-codex',
+      modelo: 'gpt-6.2-sol',
+    })
+  })
+  it('especialista agy:gemini-4-neon-high aceito com a conta ligada', () => {
+    const agy = conta({ chave: 'fabrica-agy', executor: 'agy', modelos: ['gemini-4-neon-high'] })
+    expect(lerModeloDoEspecialista('agy:gemini-4-neon-high', [conta(), agy])).toEqual({
+      executor: 'agy',
+      conta: 'fabrica-agy',
+      modelo: 'gemini-4-neon-high',
+    })
+    expect(lerModeloDoEspecialista('agy:gemini-4-neon-high', [conta()])).toBeNull()
   })
   it('sem conta Claude ligada → null', () => {
     expect(lerModeloDoEspecialista('claude:sonnet', [])).toBeNull()
@@ -94,6 +117,20 @@ describe('lerModeloDoEspecialista', () => {
   })
   it('formato inválido → null', () => {
     expect(lerModeloDoEspecialista('sonnet', [conta()])).toBeNull()
+  })
+})
+
+describe('valorDoModelo', () => {
+  it('modelo curto do turno ganha o executor da conta; sem executor, Claude', () => {
+    expect(valorDoModelo('gpt-6.2-sol', 'codex')).toBe('codex:gpt-6.2-sol')
+    expect(valorDoModelo('opus', null)).toBe('claude:opus')
+    expect(valorDoModelo('claude:sonnet', 'codex')).toBe('claude:sonnet')
+    expect(valorDoModelo(null, 'codex')).toBeNull()
+  })
+  it('nomeDoModelo para o "quem" da conversa', () => {
+    expect(nomeDoModelo('codex:gpt-6.2-sol')).toBe('Codex GPT-6.2 Sol')
+    expect(nomeDoModelo('claude:opus')).toBe('Claude Opus')
+    expect(nomeDoModelo('lixo')).toBeNull()
   })
 })
 
@@ -120,6 +157,14 @@ describe('rotuloDaFala', () => {
     expect(rotuloDaFala({ papel: 'critico', modelo: 'sonnet', contaTrocada: false })).toBe(
       'Crítico · Claude Sonnet',
     )
+  })
+  it('rotuloDaFala do Codex e do Antigravity', () => {
+    expect(
+      rotuloDaFala({ papel: 'seguranca', modelo: 'codex:gpt-6.2-sol', contaTrocada: false }),
+    ).toBe('Especialista em segurança · Codex GPT-6.2 Sol · segunda opinião')
+    expect(
+      rotuloDaFala({ papel: 'critico', modelo: 'agy:gemini-4-neon-high', contaTrocada: true }),
+    ).toBe('Crítico · Antigravity Gemini 4 Neon · outra conta')
   })
   it('sem modelo, só o papel', () => {
     expect(rotuloDaFala({ papel: 'interface', modelo: null, contaTrocada: false })).toBe(

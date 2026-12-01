@@ -38,7 +38,7 @@ export const MODELO_PADRAO_DO_ESPECIALISTA = 'claude:sonnet'
 /** Pedidos abertos (na fila ou em curso) por ideia; o parceiro e o dono contam juntos. */
 export const MAX_PEDIDOS_ABERTOS_POR_IDEIA = 3
 
-/** O outro modelo Claude do parceiro; parceiro fora do Claude → 'claude:sonnet'. */
+/** O outro modelo Claude do parceiro; parceiro Codex ou Antigravity → 'claude:sonnet' (outro executor, E22). */
 export function modeloDoCritico(parceiro: string): string {
   if (parceiro === 'claude:sonnet') return 'claude:opus'
   return 'claude:sonnet'
@@ -53,13 +53,27 @@ export function modeloDoCriticoDoPlano(parceiro: string, planejador: string | nu
   return modeloDoCritico(planejador.includes(':') ? planejador : `claude:${planejador}`)
 }
 
-/** Valor da folha → escolha; só executor 'claude' no P2 (os outros: null, "Chega no E22"). */
+/** Valor da folha → escolha, de qualquer executor com conta ligada (E22). */
 export function lerModeloDoEspecialista(
   valor: string,
   contas: readonly ContaLigada[],
 ): Escolha | null {
-  if (!valor.startsWith('claude:')) return null
   return lerModeloEscolhido(valor, contas)
+}
+
+/**
+ * O `executor:modelo` de um turno: o turno guarda o modelo curto (`gpt-6.2-sol`) e a conta; o executor vem da
+ * conta (`ContaDeExecucao`). Sem executor conhecido, o modelo curto é Claude (os turnos de antes do E22).
+ */
+export function valorDoModelo(modelo: string | null, executor: string | null): string | null {
+  if (!modelo) return null
+  if (modelo.includes(':')) return modelo
+  return `${executor ?? 'claude'}:${modelo}`
+}
+
+/** `codex:gpt-6.2-sol` → "Codex GPT-6.2 Sol" (o "quem" da fala); formato inválido → null. */
+export function nomeDoModelo(valor: string): string | null {
+  return rotuloDoModeloEscolhido(valor)?.replace(' · ', ' ') ?? null
 }
 
 /**
@@ -74,8 +88,7 @@ export function rotuloDaFala(e: {
 }): string {
   const partes = [ROTULO_DO_PAPEL[e.papel]]
   if (e.modelo) {
-    const valor = e.modelo.includes(':') ? e.modelo : `claude:${e.modelo}`
-    partes.push((rotuloDoModeloEscolhido(valor) ?? e.modelo).replace(' · ', ' '))
+    partes.push(nomeDoModelo(valorDoModelo(e.modelo, null)!) ?? e.modelo)
   }
   if (e.papel !== 'segunda_opiniao' && e.papel !== 'critico') partes.push('segunda opinião')
   if (e.contaTrocada) partes.push('outra conta')

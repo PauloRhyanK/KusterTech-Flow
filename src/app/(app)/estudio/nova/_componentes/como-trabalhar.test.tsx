@@ -47,13 +47,13 @@ const PROPS: PropsDoComoTrabalhar = {
       ligado: true,
     },
     {
-      valor: 'codex:gpt',
+      valor: 'codex',
       rotulo: 'Codex · GPT',
       ajuda: 'Conta desligada em Contas e cotas.',
       ligado: false,
     },
     {
-      valor: 'antigravity:gemini',
+      valor: 'agy',
       rotulo: 'Antigravity · Gemini',
       ajuda: 'Conta desligada em Contas e cotas.',
       ligado: false,
@@ -83,6 +83,34 @@ describe('Como vamos trabalhar', () => {
     expect(codex.closest('label')).toHaveTextContent('Conta desligada em Contas e cotas.')
     expect(codex.closest('label')).toHaveTextContent('Desligado')
     expect(screen.getByRole('radio', { name: /Antigravity · Gemini/ })).toBeDisabled()
+  })
+
+  test('Como vamos trabalhar mostra Codex e Antigravity ligados quando as contas estão ligadas', async () => {
+    const acao = vi.mocked(configurarIdeiaAction)
+    acao.mockClear()
+    const parceiros = [
+      ...PROPS.parceiros.slice(0, 2),
+      {
+        valor: 'codex:gpt-6.2-sol',
+        rotulo: 'Codex · GPT-6.2 Sol',
+        ajuda: 'O de sempre.',
+        ligado: true,
+      },
+      {
+        valor: 'agy:gemini-4-neon-high',
+        rotulo: 'Antigravity · Gemini 4 Neon',
+        ajuda: 'O de sempre.',
+        ligado: true,
+      },
+    ]
+    render(<ComoTrabalhar {...PROPS} parceiros={parceiros} />)
+    const codex = screen.getByRole('radio', { name: /Codex · GPT-6.2 Sol/ })
+    expect(codex).toBeEnabled()
+    expect(codex.closest('label')).not.toHaveTextContent('Desligado')
+    expect(screen.getByRole('radio', { name: /Antigravity · Gemini 4 Neon/ })).toBeEnabled()
+    await userEvent.click(screen.getByText('Codex · GPT-6.2 Sol'))
+    await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
+    expect(acao.mock.calls[0]![1].get('parceiro')).toBe('codex:gpt-6.2-sol')
   })
 
   test('não mostra Pesquisa na web nem Navegador', () => {

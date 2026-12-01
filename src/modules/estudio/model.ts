@@ -5,6 +5,12 @@
 import { autorizar, PERMISSOES, type Sujeito } from '@/lib/auth/autorizar'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
+import {
+  lerModeloEscolhido,
+  opcoesDeModelo,
+  rotuloDoModeloEscolhido,
+} from '@/modules/fabrica-operacao/contas'
+import type { ContaLigada, Escolha } from '@/modules/fabrica-operacao/roteamento'
 import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
 
 export const ORIGENS = ['ideia', 'projeto_novo', 'evolucao', 'reuniao', 'documento'] as const
@@ -12,14 +18,12 @@ export const ESTADOS_DA_IDEIA = ['rascunho', 'explorando', 'consolidada', 'arqui
 export const AUTONOMIAS = ['colaborativo', 'assistido', 'autonomo'] as const
 export const APROVACOES_VISUAIS = ['cada_tela', 'conjunto'] as const
 export const NIVEIS_DE_EXECUCAO = ['aprovar_desenho', 'vai_sozinho'] as const
-export const PARCEIROS_DO_P0 = ['claude:opus', 'claude:sonnet'] as const
 
 export type Origem = (typeof ORIGENS)[number]
 export type EstadoDaIdeia = (typeof ESTADOS_DA_IDEIA)[number]
 export type Autonomia = (typeof AUTONOMIAS)[number]
 export type AprovacaoVisual = (typeof APROVACOES_VISUAIS)[number]
 export type NivelDeExecucao = (typeof NIVEIS_DE_EXECUCAO)[number]
-export type ParceiroDoP0 = (typeof PARCEIROS_DO_P0)[number]
 export type NomeDaFerramenta =
   | 'conhecimento'
   | 'demandas_parecidas'
@@ -90,17 +94,37 @@ export const ehPedidoDoCliente = (i: {
 
 // ---------------------------------------------------------------- parceiro
 
-/** Seam do P3: trocar o corpo por `lerModeloEscolhido(valor, contasLigadas)` quando o P3 entrar. */
-export function lerParceiro(
-  valor: string,
-): { executor: 'claude'; conta: 'fabrica'; modelo: 'opus' | 'sonnet' } | null {
-  if (valor === 'claude:opus') return { executor: 'claude', conta: 'fabrica', modelo: 'opus' }
-  if (valor === 'claude:sonnet') return { executor: 'claude', conta: 'fabrica', modelo: 'sonnet' }
-  return null
+/**
+ * O parceiro guardado na ideia (`executor:modelo`) contra as contas ligadas em Contas e cotas (P3, E22): a primeira
+ * conta ligada daquele executor com o modelo. Executor sem conta ligada ou modelo fora da lista → null.
+ */
+export function lerParceiro(valor: string, contas: readonly ContaLigada[]): Escolha | null {
+  return lerModeloEscolhido(valor, contas)
 }
 
-/** Parceiros da tela "Como vamos trabalhar"; liga quem `lerParceiro` aceita (Codex e Antigravity no P3). */
-export const OPCOES_DE_PARCEIRO: readonly { valor: string; rotulo: string; ajuda: string }[] = [
+/** O executor do valor guardado (`codex:gpt-6.2-sol` → `codex`); fora do formato → null. */
+export function executorDoParceiro(valor: string): ContaLigada['executor'] | null {
+  const executor = valor.slice(0, valor.indexOf(':'))
+  return executor === 'claude' || executor === 'codex' || executor === 'agy' ? executor : null
+}
+
+/**
+ * O que cada executor faz no Estúdio no P3 (decisão 10 e Pergunta 8): pesquisa na web e navegador só com o Claude
+ * (o isolamento da web foi provado só nele); desenhar (escrever `tela.html` ou `saida/`) com o Claude e com o
+ * Codex (`workspace-write` sem rede). O Antigravity não desenha: a escrita dele libera shell, mais do que o Claude
+ * tem ao desenhar, então o Flow recusa em vez de afrouxar o isolamento.
+ */
+export function limitesDoExecutor(executor: ContaLigada['executor']): {
+  web: boolean
+  desenho: boolean
+} {
+  if (executor === 'claude') return { web: true, desenho: true }
+  if (executor === 'codex') return { web: false, desenho: true }
+  return { web: false, desenho: false }
+}
+
+/** Os cartões do Claude da tela "Como vamos trabalhar" (tela 2 do protótipo). */
+const PARCEIROS_CLAUDE: readonly { valor: string; rotulo: string; ajuda: string }[] = [
   {
     valor: 'claude:opus',
     rotulo: 'Claude Code · Opus',
@@ -111,22 +135,47 @@ export const OPCOES_DE_PARCEIRO: readonly { valor: string; rotulo: string; ajuda
     rotulo: 'Claude Code · Sonnet',
     ajuda: 'Mais rápido, gasta menos cota.',
   },
-  { valor: 'codex:gpt', rotulo: 'Codex · GPT', ajuda: '' },
-  { valor: 'antigravity:gemini', rotulo: 'Antigravity · Gemini', ajuda: '' },
+]
+/** Executor sem conta ligada aparece num cartão só, desligado (como no protótipo). */
+const DESLIGADOS: readonly { executor: 'codex' | 'agy'; rotulo: string }[] = [
+  { executor: 'codex', rotulo: 'Codex · GPT' },
+  { executor: 'agy', rotulo: 'Antigravity · Gemini' },
 ]
 export const PARCEIRO_RECOMENDADO = 'claude:opus'
 export const AJUDA_DO_PARCEIRO_DESLIGADO = 'Conta desligada em Contas e cotas.'
 
-export function parceirosDaTela(): {
+const frase = (nota: string | null) =>
+  nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}.` : ''
+
+/**
+ * Parceiros da tela "Como vamos trabalhar": Opus e Sonnet do Claude e, para Codex e Antigravity, um cartão por
+ * modelo das contas ligadas (`opcoesDeModelo`); executor sem conta ligada fica num cartão desligado com o aviso de
+ * Contas e cotas. Todo cartão ligado passa em `lerParceiro` com as mesmas contas.
+ */
+export function parceirosDaTela(contas: readonly ContaLigada[]): {
   valor: string
   rotulo: string
   ajuda: string
   ligado: boolean
 }[] {
-  return OPCOES_DE_PARCEIRO.map((p) => {
-    const ligado = lerParceiro(p.valor) !== null
+  const claude = PARCEIROS_CLAUDE.map((p) => {
+    const ligado = lerParceiro(p.valor, contas) !== null
     return { ...p, ajuda: ligado ? p.ajuda : AJUDA_DO_PARCEIRO_DESLIGADO, ligado }
   })
+  const grupos = opcoesDeModelo(contas)
+  const outros = DESLIGADOS.flatMap(({ executor, rotulo }) => {
+    const grupo = grupos.find((g) => g.executor === executor)
+    if (!grupo || grupo.opcoes.length === 0) {
+      return [{ valor: executor, rotulo, ajuda: AJUDA_DO_PARCEIRO_DESLIGADO, ligado: false }]
+    }
+    return grupo.opcoes.map((o) => ({
+      valor: o.valor,
+      rotulo: `${grupo.rotulo} · ${o.rotulo}`,
+      ajuda: frase(o.nota),
+      ligado: true,
+    }))
+  })
+  return [...claude, ...outros]
 }
 
 /** O banco guarda o enum de `Demanda` (`APROVAR_DESENHO`); a tela e o service usam o minúsculo. */
@@ -153,11 +202,9 @@ export function lerEscopo(v: unknown): EscopoDaIdeia {
 export const configuracaoAberta = (estado: EstadoDaIdeia): boolean =>
   estado === 'rascunho' || estado === 'explorando'
 
-/** "Claude · Opus" para a tela; valor desconhecido aparece como veio. */
+/** "Claude · Opus", "Codex · GPT-6.2 Sol" para a tela; valor desconhecido aparece como veio. */
 export function rotuloDoParceiro(valor: string): string {
-  const p = lerParceiro(valor)
-  if (p === null) return valor
-  return `Claude · ${p.modelo === 'opus' ? 'Opus' : 'Sonnet'}`
+  return rotuloDoModeloEscolhido(valor) ?? valor
 }
 
 // ---------------------------------------------------------------- escopo
