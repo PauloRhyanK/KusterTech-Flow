@@ -152,11 +152,15 @@ const envioDoTurnoSchema = z.strictObject({
   tokens,
 })
 
+/** Custo em US$ que a CLI informou (opcional: sem ele, o custo da execução fica nulo). */
+const custoUsd = z.number().min(0).max(1e6).optional()
+
 const envioSchema = z.strictObject({
   idExterno: texto(100),
   geracao,
   resultado: resultadoSchema,
   tokens,
+  custoUsd,
 })
 const sinalSchema = z.strictObject({ geracao })
 

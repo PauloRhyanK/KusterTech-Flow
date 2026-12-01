@@ -53,12 +53,15 @@ import { lerContasDeclaradas } from './contas'
 import { contasLigadas } from './contas-do-banco'
 import {
   lerRisco,
-  rotear,
+  rotearNaFila,
   type ContaLigada,
+  type ContextoDaFila,
   type Rotada,
+  type Roteamento,
   type Executor,
   type TipoDeTarefa,
 } from './roteamento'
+import { chaveOcupadaNaDemanda, ehContaDaChave, gastoNaChaveDaDemanda } from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
@@ -123,6 +126,11 @@ export interface TarefaParaWorker {
    * (`/execucoes/<id>/telas/<versaoId>`) para `.fabrica-telas/<arquivo>`, fora do commit.
    */
   telas?: { versaoId: string; nome: string; numero: number; arquivo: string }[]
+  /**
+   * Só na etapa que roda na chave de API: quanto resta do teto da demanda em US$ (teto − gasto). Nas outras
+   * contas, null.
+   */
+  orcamentoUsd?: number | null
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */
@@ -229,30 +237,82 @@ export async function contextoDeContas(
 /**
  * Quem roda a tarefa neste worker agora; null: espera (sem cota, ou a conta é de outro worker).
  * `modeloEscolhido`: o `executor:modelo` que o dono escolheu na demanda (P3e); vale só para a etapa
- * (D2) e, sem conta ligada e declarada que o tenha, a etapa espera em vez de trocar (D3).
+ * (D2) e, sem conta ligada e declarada que o tenha, a etapa espera em vez de trocar (D3). `fila`: a fila de
+ * contas da demanda, com o gasto na chave; sem ela (ou vazia), como antes.
  */
 export type Rota = (
   tarefa: TipoDeTarefa,
   triagem: unknown,
   modeloEscolhido?: string | null,
+  fila?: ContextoDaFila | null,
 ) => Rotada | null
+
+/** A mesma rota, com a hora em que a fila volta quando é ela que manda esperar. */
+export type RotaNaFila = (
+  tarefa: TipoDeTarefa,
+  triagem: unknown,
+  modeloEscolhido?: string | null,
+  fila?: ContextoDaFila | null,
+) => Roteamento
+
+export function rotaNaFilaCom(
+  contas: ContextoDeContas,
+  semCota: ReadonlyMap<string, Date>,
+  agora: Date,
+): RotaNaFila {
+  return (tarefa, triagem, modeloEscolhido = null, fila = null) =>
+    rotearNaFila(tarefa, lerRisco(triagem), contas, semCota, agora, modeloEscolhido, fila)
+}
 
 export function rotaCom(
   contas: ContextoDeContas,
   semCota: ReadonlyMap<string, Date>,
   agora: Date,
 ): Rota {
-  return (tarefa, triagem, modeloEscolhido = null) =>
-    rotear(tarefa, lerRisco(triagem), contas, semCota, agora, modeloEscolhido)
+  const naFila = rotaNaFilaCom(contas, semCota, agora)
+  return (...args) => naFila(...args).rotada
 }
 
-/** A rota deste worker agora, com a cota e as contas lidas do banco. */
-export async function rotaDoWorker(tx: Tx, workerId: string, agora: Date): Promise<Rota> {
+/** A rota deste worker agora (com a espera da fila), com a cota e as contas lidas do banco. */
+export async function rotaNaFilaDoWorker(
+  tx: Tx,
+  workerId: string,
+  agora: Date,
+): Promise<RotaNaFila> {
   const [contas, semCota] = await Promise.all([
     contextoDeContas(tx, workerId, agora),
     semCotaAte(tx, agora),
   ])
-  return rotaCom(contas, semCota, agora)
+  return rotaNaFilaCom(contas, semCota, agora)
+}
+
+/** A rota deste worker agora, com a cota e as contas lidas do banco. */
+export async function rotaDoWorker(tx: Tx, workerId: string, agora: Date): Promise<Rota> {
+  const naFila = await rotaNaFilaDoWorker(tx, workerId, agora)
+  return (...args) => naFila(...args).rotada
+}
+
+/**
+ * A fila de contas da demanda como o roteamento a vê: o gasto na chave e se a chave já está em uso por outra
+ * execução da demanda. Fila vazia: null (o caminho de antes).
+ */
+async function filaDaDemanda(
+  tx: Tx,
+  demanda: { id: string; filaDeContas: string[]; tetoApiUsd: Prisma.Decimal | null },
+): Promise<ContextoDaFila | null> {
+  if (demanda.filaDeContas.length === 0) return null
+  const [gastoNaChaveUsd, chaveOcupada] = await Promise.all([
+    gastoNaChaveDaDemanda(tx, demanda.id),
+    chaveOcupadaNaDemanda(tx, demanda.id),
+  ])
+  return {
+    fila: {
+      contas: demanda.filaDeContas,
+      tetoApiUsd: demanda.tetoApiUsd === null ? null : demanda.tetoApiUsd.toNumber(),
+    },
+    gastoNaChaveUsd,
+    chaveOcupada,
+  }
 }
 
 const triagemDe = (conteudo: unknown) => (conteudo as { triagem?: unknown } | null)?.triagem
@@ -277,6 +337,8 @@ export interface EnvioDeResultado {
   resultado: ResultadoDoWorker
   /** Tokens que o agente usou (painel de Desempenho). */
   tokens?: number
+  /** Custo em US$ que o executor informou; ausente quando a CLI não informa (`custoUsd` fica nulo). */
+  custoUsd?: number
 }
 
 const EVIDENCIA_DA_FINALIDADE: Record<Exclude<Finalidade, 'executar'>, ResultadoDeGate['tipo']> = {
@@ -1209,7 +1271,8 @@ export async function pegarTarefa(
     await tx.$executeRaw(TRAVA_DA_ADMISSAO)
     await tx.workerDaFabrica.update({ where: { id: workerId }, data: { ultimoSinalEm: agora } })
 
-    const rota = await rotaDoWorker(tx, workerId, agora)
+    const naFila = await rotaNaFilaDoWorker(tx, workerId, agora)
+    const rota: Rota = (...args) => naFila(...args).rotada
     const reconciliar = await reatribuirVencida(tx, workerId, agora, bloqueado, rota)
     if (reconciliar) return reconciliar
 
@@ -1225,19 +1288,33 @@ export async function pegarTarefa(
           select: {
             id: true,
             conteudo: true,
-            plano: { select: { demanda: { select: { modeloEscolhido: true } } } },
+            plano: {
+              select: {
+                demanda: {
+                  select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+                },
+              },
+            },
           },
         })
       ).map((r) => [r.id, r]),
     )
-    const escolhaDa = (l: LinhaDaEtapa) => {
+    const filas = new Map<string, ContextoDaFila | null>()
+    for (const { plano } of conteudos.values()) {
+      if (!filas.has(plano.demanda.id))
+        filas.set(plano.demanda.id, await filaDaDemanda(tx, plano.demanda))
+    }
+    // `esperaDaFila.voltaEm`: até quando a fila da demanda manda esperar (os avisos da Tarefa 9 a usam)
+    const roteamentoDa = (l: LinhaDaEtapa): Roteamento => {
       const r = conteudos.get(l.revisaoId)
-      return rota(
+      return naFila(
         l.tipo as TipoDaEtapa,
         triagemDe(r?.conteudo),
         r?.plano.demanda.modeloEscolhido ?? null,
+        r ? (filas.get(r.plano.demanda.id) ?? null) : null,
       )
     }
+    const escolhaDa = (l: LinhaDaEtapa) => roteamentoDa(l).rotada
     const porRevisao = new Map<string, LinhaDaEtapa[]>()
     for (const l of linhas) porRevisao.set(l.revisaoId, [...(porRevisao.get(l.revisaoId) ?? []), l])
     const candidatas: Etapa[] = []
@@ -1268,7 +1345,7 @@ export async function pegarTarefa(
       data: { estado: 'executando', motivo: null, proximaTentativaEm: null },
     })
     if (tomada.count === 0) return null
-    const { escolha, contaPrevista } = escolhaDa(linha)!
+    const { escolha, contaPrevista, orcamentoUsd } = escolhaDa(linha)!
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: linha.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -1304,6 +1381,7 @@ export async function pegarTarefa(
       modelo: escolha.modelo,
       conta: escolha.conta,
       executor: escolha.executor,
+      orcamentoUsd: orcamentoUsd ?? null,
     }
   })
 }
@@ -1450,6 +1528,35 @@ const ehUnicoRepetido = (erro: unknown) =>
   erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002'
 
 /**
+ * O custo que o worker informou vai para a execução. Na chave de API, custo ausente fica nulo (conta como zero
+ * no gasto) e a demanda ganha o aviso `custo_nao_informado`; `incerto` ainda não encerrou, então não avisa.
+ */
+async function registrarCusto(
+  tx: Tx,
+  execucao: { id: string; etapaId: string; conta: string | null },
+  envio: EnvioDeResultado,
+  agora: Date,
+): Promise<void> {
+  if (envio.custoUsd !== undefined) {
+    await tx.execucaoOperacional.update({
+      where: { id: execucao.id },
+      data: { custoUsd: envio.custoUsd },
+    })
+    return
+  }
+  if (envio.resultado.tipo === 'incerto' || !(await ehContaDaChave(tx, execucao.conta))) return
+  const { revisao } = await tx.etapaOperacional.findUniqueOrThrow({
+    where: { id: execucao.etapaId },
+    select: { revisao: { select: { plano: { select: { demandaId: true } } } } },
+  })
+  const aviso = JSON.stringify([{ tipo: 'custo_nao_informado', em: agora.toISOString() }])
+  // acrescenta no próprio banco: dois resultados ao mesmo tempo não apagam o aviso um do outro
+  await tx.$executeRaw`
+    UPDATE "Demanda" SET "avisosDaChave" = "avisosDaChave" || ${aviso}::jsonb
+    WHERE "id" = ${revisao.plano.demandaId}`
+}
+
+/**
  * Aplica o resultado de uma execução uma única vez. Mesmo `idExterno` com o mesmo conteúdo é `repetido`;
  * com outro conteúdo, `conflito`. Envio de outro worker, de geração antiga ou de execução encerrada é
  * `obsoleto` e não muda nada. `incerto` mantém a execução aberta para reconciliar.
@@ -1498,6 +1605,7 @@ export async function receberResultado(
           data: { tokens: envio.tokens },
         })
       }
+      await registrarCusto(tx, execucao, envio, agora)
       const registrar = () =>
         tx.eventoOperacional.create({
           data: {

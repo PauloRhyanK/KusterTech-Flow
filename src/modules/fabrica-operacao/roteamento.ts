@@ -178,6 +178,11 @@ export function decidirNoEstudio(
 export interface ContextoDaFila {
   fila: FilaDeContas
   gastoNaChaveUsd: number
+  /**
+   * A demanda já tem uma execução aberta na chave: uma segunda levaria o mesmo orçamento restante e estouraria
+   * o teto, então a tarefa que cairia na chave espera.
+   */
+  chaveOcupada?: boolean
 }
 
 /**
@@ -324,6 +329,13 @@ export interface ContasDoWorker {
   ligadas: ReadonlySet<string>
 }
 
+/** O roteamento com a espera da fila: `esperaDaFila` só quando foi a fila que mandou esperar. */
+export interface Roteamento {
+  rotada: Rotada | null
+  /** `voltaEm`: a primeira volta de cota conhecida entre as contas da fila; null quando não há previsão. */
+  esperaDaFila: { voltaEm: Date | null } | null
+}
+
 /**
  * Quem roda a tarefa neste worker agora; null: espera. `modeloEscolhido`: o `executor:modelo` que o dono
  * escolheu na demanda (P3e); vale só para implementação, leitura e desenho (D2) e, sem conta ligada e
@@ -339,6 +351,22 @@ export function rotear(
   modeloEscolhido: string | null,
   fila: ContextoDaFila | null = null,
 ): Rotada | null {
+  return rotearNaFila(tarefa, risco, contas, semCotaAte, agora, modeloEscolhido, fila).rotada
+}
+
+/**
+ * O mesmo que `rotear`, sem perder a hora em que a fila volta: quando a fila manda esperar (nenhuma conta dela
+ * livre, ou a chave já ocupada por outra execução da demanda), `esperaDaFila` diz até quando.
+ */
+export function rotearNaFila(
+  tarefa: TipoDeTarefa,
+  risco: Risco,
+  contas: ContasDoWorker,
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+  modeloEscolhido: string | null,
+  fila: ContextoDaFila | null = null,
+): Roteamento {
   if (
     fila !== null &&
     fila.fila.contas.length > 0 &&
@@ -346,26 +374,29 @@ export function rotear(
     modeloEscolhido !== null
   ) {
     const escolha = lerModeloEscolhido(modeloEscolhido, contas.todas)
-    if (escolha === null) return null
+    if (escolha === null) return { rotada: null, esperaDaFila: null }
     const d = decidirPelaFila(tarefa, risco, escolha, fila, contas.todas, semCotaAte, agora)
-    if ('espera' in d) return null
-    return paraOWorker(
+    if ('espera' in d) return { rotada: null, esperaDaFila: { voltaEm: d.espera } }
+    // a chave só serve a uma execução da demanda por vez (orçamento é teto − gasto)
+    if (d.orcamentoUsd !== null && fila.chaveOcupada === true) {
+      return { rotada: null, esperaDaFila: { voltaEm: null } }
+    }
+    const rotada = paraOWorker(
       d.decisao,
       contas.todas,
       contas.doWorker,
       contas.ligadas,
       semCotaAte,
       agora,
-      {
-        orcamentoUsd: d.orcamentoUsd,
-      },
+      { orcamentoUsd: d.orcamentoUsd },
     )
+    return { rotada, esperaDaFila: null }
   }
   const assinaturas = deAssinatura(contas.todas)
   const vale = modeloEscolhido !== null && PODE_TROCAR_DE_EXECUTOR.includes(tarefa)
   const escolhaDoDono = vale ? lerModeloEscolhido(modeloEscolhido, assinaturas) : null
-  if (vale && escolhaDoDono === null) return null
-  return paraOWorker(
+  if (vale && escolhaDoDono === null) return { rotada: null, esperaDaFila: null }
+  const rotada = paraOWorker(
     decidir(tarefa, risco, assinaturas, semCotaAte, agora, escolhaDoDono),
     assinaturas,
     contas.doWorker,
@@ -373,4 +404,5 @@ export function rotear(
     semCotaAte,
     agora,
   )
+  return { rotada, esperaDaFila: null }
 }

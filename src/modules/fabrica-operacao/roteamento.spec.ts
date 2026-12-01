@@ -7,6 +7,7 @@ import {
   lerRisco,
   paraOWorker,
   rotear,
+  rotearNaFila,
   voltaDaCotaClaude,
   type ContaLigada,
 } from './roteamento'
@@ -661,6 +662,66 @@ describe('decidirPelaFila', () => {
         paraOWorker(naChave, todas, new Set(['fabrica-api', 'fabrica']), ligadas, SEM_NADA, AGORA)
           ?.escolha.conta,
       ).toBe('fabrica')
+    })
+
+    test('rotearNaFila: a fila manda esperar → rotada null com a hora em que a reserva volta', () => {
+      const soReserva = ctx(0, { contas: ['fabrica-reserva'], tetoApiUsd: null })
+      const args = [
+        'implementacao',
+        'medio',
+        doWorker('fabrica', 'fabrica-reserva'),
+        reservaAte15,
+        MEIO_DIA,
+        'claude:sonnet',
+        soReserva,
+      ] as const
+      expect(rotearNaFila(...args)).toEqual({ rotada: null, esperaDaFila: { voltaEm: QUINZE } })
+      expect(rotear(...args)).toBeNull()
+    })
+
+    test('rotearNaFila: decidida pela fila → a mesma rotada de rotear, sem espera', () => {
+      const args = [
+        'implementacao',
+        'medio',
+        doWorker('fabrica', 'fabrica-api'),
+        reservaAte15,
+        MEIO_DIA,
+        'claude:sonnet',
+        ctx(10),
+      ] as const
+      expect(rotearNaFila(...args)).toEqual({ rotada: rotear(...args), esperaDaFila: null })
+    })
+
+    test('rotearNaFila sem fila → a rotada de hoje, sem espera da fila', () => {
+      const args = ['revisar', 'medio', doWorker('fabrica'), SEM_NADA, MEIO_DIA, null] as const
+      expect(rotearNaFila(...args)).toEqual({ rotada: rotear(...args), esperaDaFila: null })
+    })
+
+    test('chave já ocupada pela demanda (execução aberta nela) → espera, sem orçamento repetido', () => {
+      const ocupada = { ...ctx(10), chaveOcupada: true }
+      const args = [
+        'implementacao',
+        'medio',
+        doWorker('fabrica', 'fabrica-api'),
+        reservaAte15,
+        MEIO_DIA,
+        'claude:sonnet',
+        ocupada,
+      ] as const
+      expect(rotearNaFila(...args)).toEqual({ rotada: null, esperaDaFila: { voltaEm: null } })
+      expect(rotear(...args)).toBeNull()
+      // a reserva livre não depende da chave: segue mesmo com a chave ocupada
+      expect(
+        rotear(
+          'implementacao',
+          'medio',
+          doWorker('fabrica-reserva', 'fabrica-api'),
+          SEM_NADA,
+          MEIO_DIA,
+          'claude:sonnet',
+          ocupada,
+        )?.escolha.conta,
+      ).toBe('fabrica-reserva')
     })
 
     test('decidirNoEstudio ignora a conta api', () => {
