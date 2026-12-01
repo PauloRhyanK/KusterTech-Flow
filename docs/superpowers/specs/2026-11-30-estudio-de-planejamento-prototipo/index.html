@@ -362,6 +362,50 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .feito-ok { display: none; margin-top: 18px; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--ok) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border)); }
 .feito-ok.on { display: block; }
 
+
+/* ---------- 9. novos elementos da P2 (para aprovação) ---------- */
+.novos { max-width: 980px; margin: 0 auto; display: grid; gap: 22px; }
+.novo { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+.novo:first-of-type { border-top: 0; padding-top: 0; }
+.novo > div:first-child p { font-size: 12px; color: var(--t2); margin-top: 4px; }
+.folha-demo { background: var(--elevated); border: 1px solid var(--border-strong); border-radius: 18px; box-shadow: var(--shadow); padding: 16px; display: grid; gap: 12px; max-width: 460px; }
+.folha-demo .puxador { width: 40px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 0 auto 2px; }
+.folha-demo textarea { width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--border-strong); border-radius: 10px; padding: 8px 10px; background: var(--bg); outline: none; }
+.linhas-estado { display: grid; gap: 8px; }
+.linha-estado { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; flex-wrap: wrap; }
+.linha-estado .ic { color: var(--t2); }
+.linha-estado.erro { border-color: color-mix(in srgb, var(--err) 35%, var(--border)); background: color-mix(in srgb, var(--err) 6%, var(--surface)); }
+.linha-estado.erro .ic { color: var(--err); }
+.linha-estado.aviso { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+.linha-estado.aviso .ic { color: var(--warn); }
+.linha-estado .dir { margin-left: auto; }
+.chave { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); max-width: 520px; }
+.chave .trilho { flex: none; width: 38px; height: 22px; border-radius: 99px; background: var(--border-strong); position: relative; margin-top: 2px; cursor: pointer; }
+.chave .trilho::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); transition: left .15s; }
+.chave.on .trilho { background: var(--action); }
+.chave.on .trilho::after { left: 19px; }
+.cel .novo { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+
+
+/* ---------- 10. novos elementos da P3 ---------- */
+.mini-cel { width: 300px; max-width: 100%; border: 6px solid var(--nav-bg); border-radius: 26px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; }
+.mini-cel .topo-cel { padding: 10px 12px; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+.mini-cel .corpo-cel { padding: 12px; display: grid; gap: 10px; }
+.mini-cel .barra-fixa { display: flex; gap: 8px; padding: 10px 12px; background: var(--elevated); border-top: 1px solid var(--border-strong); }
+.mini-cel .barra-fixa .btn { flex: 1; justify-content: center; }
+.rolagem-real { height: 230px; overflow: auto; border: 1px dashed var(--border-strong); border-radius: 12px; background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.2px); background-size: 14px 14px; padding: 10px; }
+.rolagem-real .tel { width: 360px; height: 420px; transform: none; }
+.selo-rasc { font-size: 10px; font-weight: 650; padding: 1px 7px; border-radius: 99px; border: 1px dashed var(--border-strong); color: var(--t2); }
+.tab-met { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tab-met th { text-align: left; font-weight: 600; color: var(--t3); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.tab-met td { padding: 7px 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.rolagem-x { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.trio .lado-v { padding: 10px; }
+.trio .tel { width: 150px; height: 280px; }
+.regiao { box-shadow: 0 0 0 2px var(--warn) !important; }
+.cel .trio { grid-template-columns: minmax(0, 1fr); }
+
 /* ======================= CELULAR (container) ======================= */
 /* celular: classe .cel no #app (JS: tela estreita ou botão Celular) */
   .cel .casco { grid-template-columns: minmax(0, 1fr); min-height: 0; }
@@ -478,6 +522,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     <a href="#plano"><b>6</b> Plano mestre</a>
     <a href="#critico"><b>7</b> Crítico</a>
     <a href="#aprovacao"><b>8</b> Aprovação</a>
+    <a href="#novos-p2"><b>9</b> Novos da P2</a>
+    <a href="#novos-p3"><b>10</b> Novos da P3</a>
   </nav>
   <div class="disp" role="group" aria-label="Tamanho da tela">
     <button type="button" id="btn-pc" class="on"><svg class="ic s"><use href="#i-desk"/></svg>Computador</button>
@@ -1051,11 +1097,183 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       </div>
     </main>
 
+
+    <!-- ============ 9. NOVOS ELEMENTOS DA P2 (para aprovação, D74) ============ -->
+    <main class="tela" data-tela="novos-p2" data-titulo="Novos da P2">
+      <div class="novos">
+        <div class="cab" style="margin:0"><div><p class="rotulo">Para a sua aprovação</p><h1>Cinco elementos novos da P2</h1><p class="mute">Não estavam no protótipo. Mesmo estilo das outras telas.</p></div></div>
+
+        <section class="novo">
+          <div><h3>A · Chamar especialista</h3><p>Abre pelo chip "Especialista" da conversa. No celular, sobe de baixo como as outras folhas.</p></div>
+          <div class="pilha">
+            <div class="folha-demo" role="dialog" aria-label="Chamar especialista">
+              <div class="puxador"></div>
+              <h2>Chamar especialista</h2>
+              <div><p class="rotulo" style="margin-bottom:6px">Quem</p>
+                <div class="opcs">
+                  <label class="opc"><input type="radio" name="esp" checked><strong>Segurança</strong><span>Dados, acesso, riscos</span></label>
+                  <label class="opc"><input type="radio" name="esp"><strong>Dados</strong><span>Banco, relatórios</span></label>
+                  <label class="opc"><input type="radio" name="esp"><strong>Interface</strong><span>Telas, uso no celular</span></label>
+                  <label class="opc"><input type="radio" name="esp"><strong>Segunda opinião</strong><span>Revê a proposta toda</span></label>
+                </div></div>
+              <div><p class="rotulo" style="margin-bottom:6px">Quem responde</p>
+                <div class="opcs">
+                  <label class="opc"><input type="radio" name="esp-mod" checked><strong>Claude · Sonnet</strong><span>Padrão</span></label>
+                  <label class="opc"><input type="radio" name="esp-mod"><strong>Claude · Opus</strong><span>Mais cuidadoso</span></label>
+                  <label class="opc off"><input type="radio" name="esp-mod" disabled><strong>Codex · GPT</strong><span>Conta desligada</span></label>
+                  <label class="opc off"><input type="radio" name="esp-mod" disabled><strong>Antigravity · Gemini</strong><span>Conta desligada</span></label>
+                </div></div>
+              <div><label for="esp-perg" class="rotulo" style="display:block;margin-bottom:6px">O que perguntar (opcional)</label><textarea id="esp-perg" placeholder="Ex.: o que pode dar errado com os dados dos pacientes?"></textarea></div>
+              <div class="linha"><button class="btn pri" type="button">Chamar</button><button class="btn fant" type="button">Cancelar</button></div>
+            </div>
+            <div class="linha-estado"><svg class="ic s"><use href="#i-shield"/></svg><span><strong>Especialista em segurança</strong> está na fila…</span><button class="btn peq fant dir" type="button">Cancelar</button></div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>B · Estados do plano mestre</h3><p>Uma linha no topo da tela 6, no mesmo estilo de aviso.</p></div>
+          <div class="linhas-estado">
+            <div class="linha-estado"><svg class="ic s"><use href="#i-clock"/></svg>O parceiro está montando o plano…</div>
+            <div class="linha-estado erro"><svg class="ic s"><use href="#i-alert"/></svg><span>O plano voltou com 2 problemas. O parceiro está refazendo.</span><details class="dir"><summary class="small" style="cursor:pointer;color:var(--action)">Ver problemas</summary><ul class="small mute" style="margin:6px 0 0;padding-left:18px"><li>A demanda 3 não diz o repositório.</li><li>Um critério não pode ser testado.</li></ul></details></div>
+            <div class="linha-estado aviso"><svg class="ic s"><use href="#i-alert"/></svg>O painel mudou depois desta versão.<button class="btn peq dir" type="button">Consolidar de novo</button></div>
+            <div class="linha-estado"><svg class="ic s"><use href="#i-bolt"/></svg>É pequeno: vai como uma demanda só.<a class="btn peq dir" href="#plano">Abrir a demanda</a></div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>C · Nota ao discordar ou aceitar risco</h3><p>Folha curta na tela 7 (Crítico). A nota é opcional e vai junto na aprovação.</p></div>
+          <div class="folha-demo" role="dialog" aria-label="Aceitar como risco">
+            <div class="puxador"></div>
+            <p class="rotulo">Importante</p>
+            <h2>Aceitar "Sem limite de pedidos por celular" como risco?</h2>
+            <div><label for="nota-risco" class="rotulo" style="display:block;margin-bottom:6px">Por quê (opcional)</label><textarea id="nota-risco" placeholder="Ex.: a clínica atende poucos pacientes; resolvemos depois se acontecer."></textarea></div>
+            <div class="linha"><button class="btn pri" type="button">Aceitar como risco</button><button class="btn fant" type="button">Voltar</button></div>
+            <p class="small mute">Em "Discordar" de um bloqueador, a mesma folha pede: "Por que não é um problema?"</p>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>D · Pedido do cliente</h3><p>Chave em "Como vamos trabalhar". Ligada sozinha quando a ideia vem de relato ou ticket.</p></div>
+          <div class="pilha">
+            <div class="chave" id="chave-cliente" role="switch" aria-checked="false" tabindex="0">
+              <span class="trilho"></span>
+              <span><strong>Pedido do cliente</strong><br><span class="small mute">Cada demanda passa por você antes de começar. Desligado: depois do plano aprovado, a Fábrica faz tudo sozinha.</span></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>E · Linha na aprovação</h3><p>Na tela 8, quando a ideia é pedido do cliente.</p></div>
+          <div class="conf" style="margin-top:0;max-width:560px">
+            <div class="c warn"><svg class="ic"><use href="#i-users"/></svg><span><strong>Ideia de cliente</strong><br><span class="small mute">Cada demanda passa por você antes de começar.</span></span><a class="btn peq fant" href="#comecar">Mudar</a></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+
+    <!-- ============ 10. NOVOS ELEMENTOS DA P3 (para aprovação, D74) ============ -->
+    <main class="tela" data-tela="novos-p3" data-titulo="Novos da P3">
+      <div class="novos">
+        <div class="cab" style="margin:0"><div><p class="rotulo">Para a sua aprovação</p><h1>Oito elementos novos da P3</h1><p class="mute">Celular, avisos, comparação e gasto. Mesmo estilo das outras telas.</p></div></div>
+
+        <section class="novo">
+          <div><h3>F · Continuar de onde parou</h3><p>Na Central. Vale de um aparelho para o outro, com o texto que ficou escrito.</p></div>
+          <a class="item" href="#canvas">
+            <span class="t">Agenda online da Clínica Exemplo <span class="selo-rasc">rascunho</span></span>
+            <span class="m"><span>Você parou no Canvas · Tela 2</span><span>há 10 min, no celular</span></span>
+            <span class="s"><span class="btn peq">Continuar</span></span>
+          </a>
+        </section>
+
+        <section class="novo">
+          <div><h3>G · Tocar num elemento pelo celular</h3><p>"Selecionar" abre a tela em tamanho real. Você arrasta, acha o botão e toca.</p></div>
+          <div class="mini-cel">
+            <div class="topo-cel"><span>Tela 2 · tamanho real</span><button class="btn peq fant" type="button">Fechar</button></div>
+            <div class="corpo-cel">
+              <p class="small mute">Arraste para achar o elemento e toque nele.</p>
+              <div class="rolagem-real"><div class="tel"><div class="ttl">Seus dados</div><div class="sub">Ter, 09:00</div><div class="campo">Nome completo</div><div class="campo">Celular</div><div class="campo novo">Convênio (opcional)</div><div class="cta maior el sel" data-nome="Botão Confirmar">Confirmar horário</div></div></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>H · Aprovar pelo celular</h3><p>Barra fixa embaixo, acima das abas, nas telas de versões, plano e aprovação.</p></div>
+          <div class="mini-cel">
+            <div class="topo-cel"><span>Tela 2 · Seus dados</span></div>
+            <div class="corpo-cel"><div class="alerta small"><svg class="ic s"><use href="#i-alert"/></svg><div>A demanda 2 usa esta tela.</div></div><p class="small mute">v2 aprovada · v3 proposta</p></div>
+            <div class="barra-fixa"><button class="btn pri" type="button">Aprovar a v3</button><button class="btn" type="button">Manter a v2</button></div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>I · Gravação interrompida</h3><p>Se a tela do celular apagar ou a rede cair no meio do áudio, nada se perde.</p></div>
+          <div class="pilha" style="max-width:420px">
+            <div class="linha-estado aviso"><svg class="ic s"><use href="#i-mic"/></svg>Gravação interrompida em 0:42. Enviar?<span class="dir linha"><button class="btn peq pri" type="button">Enviar</button><button class="btn peq fant" type="button">Descartar</button></span></div>
+            <div class="linha-estado"><svg class="ic s"><use href="#i-clock"/></svg>Enviando… nova tentativa em 5 s</div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>J · Pergunta do Estúdio no Decidir</h3><p>Aparece quando o parceiro espera você há mais de 3 minutos. Sai quando você responde.</p></div>
+          <div class="cartao" style="max-width:520px">
+            <div class="linha" style="justify-content:space-between"><span class="rotulo">Estúdio · Agenda online da Clínica Exemplo</span><span class="est warn">Espera você</span></div>
+            <p style="margin:8px 0 12px"><strong>Como o paciente recebe a confirmação?</strong></p>
+            <div class="linha" style="flex-wrap:wrap"><a class="btn pri peq" href="#conversa">Abrir no Estúdio</a><button class="btn peq fant" type="button">Amanhã</button><button class="btn peq fant" type="button">Pular</button></div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>K · Avisos no Telegram</h3><p>Tela nova em Configurações. Leva só o título da ideia, nunca dado do cliente.</p></div>
+          <div class="cartao pilha" style="max-width:560px">
+            <div class="linha" style="justify-content:space-between"><h2>Avisos no Telegram</h2><span class="est ok">Ligado</span></div>
+            <div class="ferr">
+              <div class="f"><div><strong>O crítico terminou</strong></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+              <div class="f"><div><strong>Pergunta para você</strong><small>Depois de 3 min sem resposta</small></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+              <div class="f"><div><strong>Demanda liberada</strong></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+              <div class="f"><div><strong>Demanda segurada</strong></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+            </div>
+            <div class="linha"><button class="btn peq" type="button">Enviar aviso de teste</button><span class="small mute">Até 6 por hora e 20 por dia</span></div>
+            <div><p class="rotulo" style="margin-bottom:6px">Últimos avisos</p>
+              <div class="reg"><div class="linha"><p>Pergunta para você</p><span class="est ok">Enviado</span></div><p class="mute3">hoje 14:10</p></div>
+              <div class="reg"><div class="linha"><p>Demanda liberada</p><span class="est neu">Desligado</span></div><p class="mute3">hoje 11:02</p></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>L · Aprovada × implementada</h3><p>Na página da demanda, depois do teste no navegador. É informação, não trava nada.</p></div>
+          <div class="pilha">
+            <div class="linha" style="flex-wrap:wrap"><strong>Tela 2 · v3 aprovada</strong><span class="chip">3,2% diferente · 2 regiões · comparado até 6000 px</span></div>
+            <div class="trio">
+              <div class="lado-v"><span class="small mute">Aprovada</span><div class="tel"><div class="ttl">Seus dados</div><div class="campo">Nome completo</div><div class="campo">Celular</div><div class="campo">Convênio (opcional)</div><div class="cta maior">Confirmar horário</div></div></div>
+              <div class="lado-v"><span class="small mute">Implementada</span><div class="tel"><div class="ttl">Seus dados</div><div class="campo">Nome completo</div><div class="campo regiao">Telefone</div><div class="campo">Convênio (opcional)</div><div class="cta regiao">Confirmar</div></div></div>
+              <div class="lado-v"><span class="small mute">Diferenças</span><ul class="small mute" style="margin:0;padding-left:16px;align-self:stretch"><li>Texto do campo: "Celular" virou "Telefone".</li><li>Botão menor e com outro texto.</li></ul></div>
+            </div>
+            <p class="small mute">No celular, as três vistas viram abas: Aprovada · Implementada · Diferenças.</p>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>M · Gasto do Estúdio</h3><p>Seção nova no Desempenho (7 ou 30 dias) e uma linha no painel de cada ideia.</p></div>
+          <div class="pilha">
+            <div class="linha-estado"><svg class="ic s"><use href="#i-clock"/></svg>Gasto até agora: <strong>1,2 M tokens · 48 min</strong></div>
+            <div class="rolagem-x"><table class="tab-met"><thead><tr><th>Ideia</th><th>Turnos</th><th>Tokens</th><th>Tempo</th></tr></thead><tbody>
+              <tr><td>Agenda online da Clínica Exemplo</td><td>23</td><td>1,2 M</td><td>48 min</td></tr>
+              <tr><td>Relatórios mensais do Portal Exemplo</td><td>11</td><td>640 mil</td><td>21 min</td></tr>
+              <tr><td>Importar planilhas de estoque</td><td>4</td><td>sem medida</td><td>6 min</td></tr>
+            </tbody></table></div>
+            <p class="small mute">Também por modelo e por ferramenta. Tokens são por turno; ferramenta mostra chamadas e tempo.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+
     <nav class="abas" aria-label="Seções">
       <a href="#inicio" data-aba-cel="inicio comecar"><svg class="ic"><use href="#i-bulb"/></svg>Estúdio</a>
       <a href="#conversa" data-aba-cel="conversa"><svg class="ic"><use href="#i-chat"/></svg>Conversa</a>
       <a href="#canvas" data-aba-cel="canvas versoes"><svg class="ic"><use href="#i-canvas"/></svg>Canvas</a>
-      <a href="#plano" data-aba-cel="plano critico aprovacao"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
+      <a href="#plano" data-aba-cel="plano critico aprovacao novos-p2 novos-p3"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
     </nav>
   </div>
 </div>
@@ -1065,7 +1283,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 <script>
 (function () {
-  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao"];
+  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao", "novos-p2", "novos-p3"];
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
@@ -1166,6 +1384,11 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     this.classList.add("on"); $("#modo-editar").classList.remove("on");
     $("#insp").classList.remove("aberto"); jogar("t1");
   });
+
+  // chave do pedido do cliente (tela 9)
+  var ch = $("#chave-cliente");
+  if (ch) { var alterna = function () { var on = !ch.classList.contains("on"); ch.classList.toggle("on", on); ch.setAttribute("aria-checked", on ? "true" : "false"); };
+    ch.addEventListener("click", alterna); ch.addEventListener("keydown", function (e) { if (e.key === " " || e.key === "Enter") { e.preventDefault(); alterna(); } }); }
 
   // versões, crítico, aprovação
   $("#aprovar-v3").addEventListener("click", function () { $("#v3-ok").classList.add("on"); this.disabled = true; });
