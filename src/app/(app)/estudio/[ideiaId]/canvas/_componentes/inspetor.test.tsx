@@ -232,6 +232,27 @@ describe('Inspetor', () => {
       'v1Primeira propostaAntiga',
     ])
     expect(screen.queryByText('Componentes reutilizáveis')).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /Revisar v3|Comparar/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Revisar v3' })).toHaveAttribute(
+      'href',
+      `/estudio/${IDEIA}/canvas/tela-2`,
+    )
+    expect(screen.getByRole('link', { name: 'Comparar com v2' })).toHaveAttribute(
+      'href',
+      `/estudio/${IDEIA}/canvas/tela-2?a=2&b=3`,
+    )
+  })
+
+  test('tela só com a aprovada não tem Revisar nem Comparar', () => {
+    render(
+      <Inspetor
+        ideiaId={IDEIA}
+        tela={TELAS[0]!}
+        telas={TELAS}
+        selecao={null}
+        doopUrl={null}
+        aoSelecionar={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('link', { name: /Revisar|Comparar/ })).not.toBeInTheDocument()
   })
 })
