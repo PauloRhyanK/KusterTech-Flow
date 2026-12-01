@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import type { EtapaDefinida } from '@/modules/demandas/model'
 import {
   demandasAfetadas,
@@ -22,6 +23,7 @@ import {
   type ElementoDaTela,
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
+import { podeVerIdeia } from './model'
 import { TRAVA_DA_IDEIA } from './service'
 
 type Tx = Prisma.TransactionClient
@@ -273,13 +275,21 @@ export async function pedirMudancaNaTela(
   if (!elemento.success) throw new ErroDeDominio('Escolha de novo o elemento da tela.')
   const texto = e.texto.trim()
   if (texto.length > MAX_TEXTO_DO_PEDIDO) throw new ErroDeDominio('O pedido ficou longo demais.')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   try {
     return await db.$transaction(async (tx) => {
       const tela = await tx.telaDoCanvas.findUnique({
         where: { id: telaId },
-        select: { canvasId: true, canvas: { select: { ideiaId: true } } },
+        select: {
+          canvasId: true,
+          canvas: {
+            select: { ideiaId: true, ideia: { select: { clienteId: true, projetoId: true } } },
+          },
+        },
       })
-      if (!tela) throw new ErroDeDominio('Tela não encontrada.')
+      if (!tela || !podeVerIdeia(tela.canvas.ideia, leitor)) {
+        throw new ErroDeDominio('Tela não encontrada.')
+      }
       const ideiaId = tela.canvas.ideiaId
       // a mesma ordem de travas da conversa: a ideia, depois a linha da tela (a da sincronia)
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
