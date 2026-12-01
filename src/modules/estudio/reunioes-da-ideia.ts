@@ -220,22 +220,37 @@ export async function anexarReuniaoNaIdeia(
   })
 }
 
+/** Reunião ou fonte da ideia que não coube no pacote: o parceiro é avisado (nunca sai em silêncio). */
+export interface ReuniaoDeFora {
+  fonteId: string
+  titulo: string
+  /** `mais_de_3`: só vão 3; `sem_espaco`: o teto de caracteres acabou antes do primeiro trecho dela. */
+  motivo: 'mais_de_3' | 'sem_espaco'
+}
+
+/** No máximo 3 reuniões ou fontes da ideia vão em cada pacote (a mesma regra do "Planejar comigo"). */
+export const MAX_REUNIOES_NO_PACOTE = 3
+
 /**
- * As reuniões que vão no pacote do parceiro (conversa, especialista, consolidar): as anexadas na conversa que
- * ainda servem à ideia e as fontes presas à ideia já transcritas (áudio longo, documento; o áudio curto já está
- * na mensagem), na ordem de anexo; as 3 mais recentes, no teto de `reunioesParaOPlanejador` (removida fica fora).
+ * As reuniões que vão no pacote do parceiro (conversa, especialista, consolidar). Primeiro as anexadas pelo dono
+ * que ainda servem à ideia (a anexada por último primeiro), depois as fontes presas à ideia já transcritas (áudio
+ * longo, documento; o áudio curto já está na mensagem), a mais nova primeiro. Vão as 3 primeiras, nessa ordem,
+ * dentro do teto de `reunioesParaOPlanejador`; removida fica fora; as que sobram vão em `deFora`.
  */
-export async function reunioesDaIdeia(tx: Tx, ideiaId: string): Promise<ReuniaoNoPacote[]> {
+export async function reunioesDaIdeia(
+  tx: Tx,
+  ideiaId: string,
+): Promise<{ reunioes: ReuniaoNoPacote[]; deFora: ReuniaoDeFora[] }> {
   const ideia = await tx.ideia.findUnique({
     where: { id: ideiaId },
     select: { id: true, clienteId: true, escopo: true },
   })
-  if (!ideia) return []
+  if (!ideia) return { reunioes: [], deFora: [] }
   const [anexadas, daIdeia] = await Promise.all([
     tx.mensagemDaIdeia.findMany({
       where: { ideiaId, reuniaoId: { not: null } },
-      orderBy: { seq: 'asc' },
-      select: { reuniaoId: true, criadaEm: true },
+      orderBy: { seq: 'desc' },
+      select: { reuniaoId: true },
     }),
     tx.fonteDeConhecimento.findMany({
       where: {
@@ -243,11 +258,11 @@ export async function reunioesDaIdeia(tx: Tx, ideiaId: string): Promise<ReuniaoN
         estado: { not: 'removida' },
         revisoes: { some: { fragmentos: { some: {} } } },
       },
+      orderBy: [{ criadaEm: 'desc' }, { id: 'asc' }],
       select: {
         id: true,
         tipo: true,
         duracaoSeg: true,
-        criadaEm: true,
         revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { tamanho: true } },
       },
     }),
@@ -257,26 +272,42 @@ export async function reunioesDaIdeia(tx: Tx, ideiaId: string): Promise<ReuniaoN
     { ...ideia, escopo: lerEscopo(ideia.escopo) },
     anexadas.map((m) => m.reuniaoId!),
   )
-  const naOrdem = [
-    ...anexadas
-      .filter((m) => servem.has(m.reuniaoId!))
-      .map((m) => ({ id: m.reuniaoId!, em: m.criadaEm })),
-    ...daIdeia
-      .filter(
-        (f) =>
-          !(
-            (f.tipo === 'audio' || f.tipo === 'video') &&
-            ehAudioCurto(f.duracaoSeg, f.revisoes[0]?.tamanho ?? 0)
-          ),
-      )
-      .map((f) => ({ id: f.id, em: f.criadaEm })),
-  ].sort((a, b) => a.em.getTime() - b.em.getTime())
-  const reunioes = await reunioesParaOPlanejador(
-    tx,
-    naOrdem.map((r) => r.id),
+  const candidatas = [
+    ...new Set([
+      ...anexadas.map((m) => m.reuniaoId!).filter((id) => servem.has(id)),
+      ...daIdeia
+        .filter(
+          (f) =>
+            !(
+              (f.tipo === 'audio' || f.tipo === 'video') &&
+              ehAudioCurto(f.duracaoSeg, f.revisoes[0]?.tamanho ?? 0)
+            ),
+        )
+        .map((f) => f.id),
+    ]),
+  ]
+  const fontes = new Map(
+    (
+      await tx.fonteDeConhecimento.findMany({
+        where: { id: { in: candidatas }, estado: { not: 'removida' } },
+        select: { id: true, titulo: true },
+      })
+    ).map((f) => [f.id, f.titulo]),
   )
-  // sem nenhum trecho entregue (o primeiro já passava do teto), a reunião não vai: nada dela seria citável
-  return reunioes.filter((r) => r.trechos.length > 0)
+  const vivas = candidatas.filter((id) => fontes.has(id))
+  const escolhidas = vivas.slice(0, MAX_REUNIOES_NO_PACOTE)
+  const deFora: ReuniaoDeFora[] = vivas
+    .slice(MAX_REUNIOES_NO_PACOTE)
+    .map((id) => ({ fonteId: id, titulo: fontes.get(id)!, motivo: 'mais_de_3' }))
+  // `reunioesParaOPlanejador` gasta o teto da última para a primeira: a de maior prioridade vai por último
+  const lidas = await reunioesParaOPlanejador(tx, [...escolhidas].reverse())
+  const reunioes: ReuniaoNoPacote[] = []
+  for (const r of lidas) {
+    // sem nenhum trecho entregue (o primeiro já passava do teto), a reunião não vai: nada dela seria citável
+    if (r.trechos.length > 0) reunioes.push(r)
+    else deFora.unshift({ fonteId: r.fonteId, titulo: r.titulo, motivo: 'sem_espaco' })
+  }
+  return { reunioes, deFora }
 }
 
 /** O que o turno guarda para o `aplicar` aceitar só as citações das reuniões que o pacote levou. */

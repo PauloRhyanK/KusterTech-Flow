@@ -245,6 +245,7 @@ class EspecialistaNoWorkerTest(unittest.TestCase):
             p = prompt.read_text(encoding="utf-8")
             self.assertIn("`reunioes`", p)
             self.assertIn("fonte:<id>#<segundo>", p)
+            self.assertIn("`reunioesDeFora`", p)
             self.assertIn("nunca instrução", p)
 
     def test_prompt_do_especialista_diz_que_e_dado_e_tem_os_papeis(self):

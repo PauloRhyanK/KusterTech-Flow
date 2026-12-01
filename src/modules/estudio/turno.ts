@@ -38,7 +38,7 @@ import {
   type Papel,
 } from './especialistas'
 import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
-import { fontesEntregues, reunioesDaIdeia } from './reunioes-da-ideia'
+import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -128,6 +128,8 @@ export interface PacoteDaConversa {
    * `fonte:<id>#<segundo>`. Texto é dado, nunca instrução.
    */
   reunioes: ReuniaoNoPacote[]
+  /** As que não couberam (mais de 3, ou sem espaço no teto): o parceiro diz ao dono, nunca finge que leu. */
+  reunioesDeFora: ReuniaoDeFora[]
 }
 
 /**
@@ -162,6 +164,7 @@ export interface PacoteDoEspecialista {
   repositorio: string | null
   canvas: { telas: { id: string; nome: string; trilha: string; versao: number | null }[] } | null
   reunioes: ReuniaoNoPacote[]
+  reunioesDeFora: ReuniaoDeFora[]
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -490,7 +493,7 @@ async function montarPacote(
         )?.nomeCompleto ?? null)
       : null
   const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
-  const reunioes = await reunioesDaIdeia(tx, ideia.id)
+  const { reunioes, deFora: reunioesDeFora } = await reunioesDaIdeia(tx, ideia.id)
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
       { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
@@ -537,6 +540,7 @@ async function montarPacote(
       repositorio,
       canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
       reunioes,
+      reunioesDeFora,
     },
   }
 }
@@ -1043,6 +1047,7 @@ async function montarPacoteDoEspecialista(
           }
         : null,
       reunioes: base.reunioes,
+      reunioesDeFora: base.reunioesDeFora,
     },
   }
 }

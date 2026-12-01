@@ -309,6 +309,7 @@ describe('anexar reunião na conversa', () => {
     const t2 = await pedir(min(3))
     const p = conversa(t2)
     expect(p.motivo).toBe('mensagem')
+    expect(p.reunioesDeFora).toEqual([])
     expect(p.reunioes).toEqual([
       {
         fonteId: pronta,
@@ -468,6 +469,10 @@ describe('reuniões no pacote do parceiro', () => {
     await anexarReuniaoNaIdeia(admin, ideiaId, enorme, min(1))
     const t = await pedir(min(2))
     expect(conversa(t).reunioes.map((r) => r.fonteId)).toEqual([pronta])
+    // não sai em silêncio: o parceiro sabe que ela ficou de fora
+    expect(conversa(t).reunioesDeFora).toEqual([
+      { fonteId: enorme, titulo: 'Reunião enorme', motivo: 'sem_espaco' },
+    ])
     const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
     expect(lerFerramentasDoTurno(turno.ferramentas).fontes.map((f) => f.fonteId)).toEqual([pronta])
     await responder(
@@ -480,6 +485,45 @@ describe('reuniões no pacote do parceiro', () => {
     )
     const d = await db.registroDaIdeia.findFirstOrThrow({ where: { ideiaId, texto: 'Da enorme.' } })
     expect((d.origem as { ref?: string }).ref).toBeUndefined()
+  })
+
+  test('reunião anexada tem prioridade sobre os documentos da própria ideia; a que sobra é avisada', async () => {
+    const pronta = await reuniao()
+    const ideiaId = await ideia()
+    await anexarReuniaoNaIdeia(admin, ideiaId, pronta, AGORA)
+    // três documentos da ideia, todos mais novos que a reunião anexada
+    for (const n of [1, 2, 3]) {
+      await db.fonteDeConhecimento.create({
+        data: {
+          titulo: `Documento ${n}`,
+          tipo: 'documento',
+          ideiaId,
+          projetoId: agenda,
+          estado: 'disponivel',
+          criadaEm: min(n),
+          criadaPorId: admin.usuarioId,
+          revisoes: {
+            create: {
+              numero: 1,
+              hash: `h-${randomUUID()}`,
+              tamanho: 10,
+              mime: 'text/plain',
+              caminho: null,
+              fragmentos: { create: [{ ordem: 0, texto: `Texto do documento ${n}.` }] },
+            },
+          },
+        },
+      })
+    }
+    const p = conversa(await pedir(min(5)))
+    expect(p.reunioes.map((r) => r.titulo)).toEqual([
+      'Reunião com a clínica',
+      'Documento 3',
+      'Documento 2',
+    ])
+    expect(p.reunioesDeFora).toEqual([
+      { fonteId: expect.any(String), titulo: 'Documento 1', motivo: 'mais_de_3' },
+    ])
   })
 
   test('reunião removida depois de anexada sai do pacote', async () => {

@@ -30,7 +30,7 @@ import {
   type MotivoDaConsolidacao,
   type VezDoPlanoMestre,
 } from './plano-mestre'
-import { fontesEntregues, reunioesDaIdeia } from './reunioes-da-ideia'
+import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
 import { TRAVA_DA_IDEIA } from './service'
 import {
   falhasSemACota,
@@ -73,6 +73,7 @@ export interface PacoteDaConsolidacao {
   repositorio: string | null
   /** Reuniões anexadas e fontes da ideia já transcritas (E16): dado para dividir o trabalho. */
   reunioes: ReuniaoNoPacote[]
+  reunioesDeFora: ReuniaoDeFora[]
 }
 
 const json = (v: unknown) => v as Prisma.InputJsonValue
@@ -246,6 +247,7 @@ async function montarPacoteDaConsolidacao(
     })
   }
   const lerProjeto = escopo.projetos.includes(plano.projetoId)
+  const reunioes = await reunioesDaIdeia(tx, ideia.id)
   const padrao =
     projeto.repositorios.find((r) => r.id === plano.repositorioId) ?? projeto.repositorios[0]
   return {
@@ -293,7 +295,8 @@ async function montarPacoteDaConsolidacao(
     limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
     // a cópia só leitura do projeto, como na conversa: só com o projeto no escopo da ideia
     repositorio: lerProjeto ? (padrao?.nomeCompleto ?? null) : null,
-    reunioes: await reunioesDaIdeia(tx, ideia.id),
+    reunioes: reunioes.reunioes,
+    reunioesDeFora: reunioes.deFora,
   }
 }
 
