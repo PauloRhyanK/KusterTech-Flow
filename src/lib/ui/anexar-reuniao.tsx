@@ -4,11 +4,7 @@
 // Estúdio (E16, tela 3). No celular, a lista abre como uma folha de baixo para cima. Só as reuniões já
 // transcritas podem ser anexadas. Também a fonte citada ("reunião 12/11 · min 14") com o trecho para ouvir.
 import { useEffect, useId, useState } from 'react'
-import {
-  TocadorDoTrecho,
-  tempoDoTrecho,
-  type TrechoNaTela,
-} from '@/app/(app)/conhecimento/_componentes/trecho-da-reuniao'
+import { TocadorDoTrecho, tempoDoTrecho, type TrechoNaTela } from './tocador-do-trecho'
 import { minuto } from '@/modules/conhecimento/model'
 
 export interface ReuniaoNaLista {
