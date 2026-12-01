@@ -22,6 +22,7 @@ import { FaixaDoQueFalta } from '../_componentes/faixa-do-que-falta'
 import { HistoricoDaDemanda } from '../_componentes/historico-da-demanda'
 import { PartesDaDemanda } from '../_componentes/partes-da-demanda'
 import { QuadrosDeImpacto } from '../_componentes/quadros-de-impacto'
+import { TelasDoEstudio } from '../_componentes/telas-do-estudio'
 import { TrilhoAteOAr } from '../_componentes/trilho-ate-o-ar'
 
 export default async function PaginaDaDemanda({ params }: { params: Promise<{ id: string }> }) {
@@ -147,6 +148,9 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       {podeMudar && <AcrescentarOuMudar demandaId={p.id} />}
 
       <PartesDaDemanda ordem={p.ordem} partes={p.partes} />
+
+      {/* E10: a demanda do Estúdio mostra as telas aprovadas no Canvas no lugar do desenho da Fábrica */}
+      {p.telasDoEstudio.length > 0 && <TelasDoEstudio demandaId={p.id} telas={p.telasDoEstudio} />}
 
       {p.entrega ? (
         <EntregaLadoALado

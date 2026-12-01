@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
+  arquivoDaTelaNaDemanda,
+  demandasAfetadas,
+  telaParaADemanda,
   versaoVigente,
   alvosDeNavegacao,
   htmlComparavel,
@@ -422,5 +425,96 @@ describe('versaoVigente (decisão 14)', () => {
   test('sem vigente, a mais nova não recusada; sem versão, null', () => {
     expect(versaoVigente([v(2, 'recusada'), v(1, 'antiga')])).toEqual(v(1, 'antiga'))
     expect(versaoVigente([])).toBeNull()
+  })
+})
+
+describe('telaParaADemanda (E10)', () => {
+  const v = (id: string, numero: number, estado: string) => ({ id, numero, estado })
+  test('aprovada e mais nova → leva a aprovada', () => {
+    expect(telaParaADemanda(2, [v('b', 2, 'aprovada'), v('a', 1, 'substituida')])).toEqual({
+      ok: true,
+      versaoId: 'b',
+      numero: 2,
+    })
+  })
+  test('antiga ou recusada mais nova não bloqueia', () => {
+    expect(
+      telaParaADemanda(1, [v('c', 3, 'recusada'), v('b', 2, 'antiga'), v('a', 1, 'aprovada')]),
+    ).toEqual({ ok: true, versaoId: 'a', numero: 1 })
+  })
+  test('proposta mais nova que a aprovada bloqueia com o motivo', () => {
+    expect(telaParaADemanda(3, [v('b', 2, 'proposta'), v('a', 1, 'aprovada')])).toEqual({
+      ok: false,
+      motivo: 'A tela 3 tem uma versão esperando você.',
+    })
+  })
+  test('tela nunca aprovada bloqueia', () => {
+    expect(telaParaADemanda(1, [v('a', 1, 'proposta')])).toEqual({
+      ok: false,
+      motivo: 'A tela 1 ainda não foi aprovada.',
+    })
+    expect(telaParaADemanda(4, [])).toEqual({
+      ok: false,
+      motivo: 'A tela 4 ainda não foi aprovada.',
+    })
+  })
+})
+
+describe('demandasAfetadas (E10, Pergunta 4)', () => {
+  const d = (
+    id: string,
+    marco: string | null,
+    telas: string[],
+    encerrada: string | null = null,
+  ) => ({
+    id,
+    titulo: `Demanda ${id}`,
+    telasAprovadas: telas,
+    marco,
+    encerrada,
+  })
+  test('demanda em desenho troca', () => {
+    expect(demandasAfetadas('v2', [d('a', 'desenho', ['v1', 'v2'])])).toEqual({
+      trocar: [{ id: 'a', titulo: 'Demanda a' }],
+      avisar: [],
+    })
+  })
+  test('antes do código (recebida, planejada ou etapa do dono) também troca', () => {
+    const r = demandasAfetadas('v2', [
+      d('a', 'recebida', ['v2']),
+      d('b', 'planejada', ['v2']),
+      d('c', null, ['v2']),
+    ])
+    expect(r.trocar.map((x) => x.id)).toEqual(['a', 'b', 'c'])
+    expect(r.avisar).toEqual([])
+  })
+  test('demanda com código em andamento só avisa', () => {
+    expect(
+      demandasAfetadas('v2', [d('a', 'desenvolvida', ['v2']), d('b', 'testada', ['v2'])]),
+    ).toEqual({
+      trocar: [],
+      avisar: [
+        { id: 'a', titulo: 'Demanda a' },
+        { id: 'b', titulo: 'Demanda b' },
+      ],
+    })
+  })
+  test('encerrada não aparece, nem a que não usa a versão', () => {
+    expect(
+      demandasAfetadas('v2', [d('a', 'desenho', ['v2'], 'entregue'), d('b', 'desenho', ['v1'])]),
+    ).toEqual({ trocar: [], avisar: [] })
+  })
+})
+
+describe('arquivoDaTelaNaDemanda (E10)', () => {
+  test('posição e nome sem acento, só [a-z0-9-], .html', () => {
+    expect(arquivoDaTelaNaDemanda(1, 'Escolher horário')).toBe('tela-1-escolher-horario.html')
+    expect(arquivoDaTelaNaDemanda(12, '  Seus dados / Convênio!! ')).toBe(
+      'tela-12-seus-dados-convenio.html',
+    )
+  })
+  test('nome vazio ou só símbolos vira só a posição; nome longo é cortado', () => {
+    expect(arquivoDaTelaNaDemanda(3, '***')).toBe('tela-3.html')
+    expect(arquivoDaTelaNaDemanda(2, 'a'.repeat(200))).toBe(`tela-2-${'a'.repeat(40)}.html`)
   })
 })

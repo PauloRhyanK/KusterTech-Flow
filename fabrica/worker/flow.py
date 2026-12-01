@@ -4,6 +4,7 @@ Pedir tarefa, sinal (heartbeat), resultado e as rotas da busca com IA (M6). Qual
 resposta inesperada vira `FlowIndisponivel`; a mensagem nunca leva o token nem o texto da exceção.
 """
 import json
+import re
 import shutil
 import urllib.error
 import urllib.request
@@ -24,6 +25,9 @@ class TurnoObsoleto(Exception):
 
 
 TRANSITORIOS = (401, 408, 429)
+# tela aprovada no Estúdio (E10): 250 mil caracteres no Flow, até 4 bytes cada em UTF-8
+LIMITE_DA_TELA = 1_000_000
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 # o worker sabe rodar turnos do planejador e do crítico; worker antigo não declara e não os recebe
 CAPACIDADES = "planejamento,estudio"
 
@@ -109,6 +113,26 @@ class ClienteFlow:
         _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)
         tarefa = r.get("tarefa")
         return tarefa if isinstance(tarefa, dict) else None
+
+    def tela_da_execucao(self, execucao_id: str, versao_id: str) -> str:
+        """O HTML de uma tela aprovada no Estúdio para a etapa de código (E10). É conteúdo de fora: o worker só o
+        grava em `.fabrica-telas/`. Qualquer falha (rede, status, limite, não UTF-8) vira `FlowIndisponivel`."""
+        if not _UUID.match(versao_id or ""):
+            raise FlowIndisponivel("GET tela: id fora do formato")
+        caminho = f"/api/fabrica/operacao/execucoes/{execucao_id}/telas/{versao_id}"
+        headers = {"Authorization": f"Bearer {self._token}", "Accept": "text/html"}
+        try:
+            status, _, bruto = self._transporte("GET", self.base + caminho, headers, None)
+        except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe
+            raise FlowIndisponivel(f"GET tela: {type(erro).__name__}") from None
+        if status != 200:
+            raise FlowIndisponivel(f"GET tela: HTTP {status}")
+        if not isinstance(bruto, bytes) or len(bruto) > LIMITE_DA_TELA:
+            raise FlowIndisponivel("GET tela: passou do limite")
+        try:
+            return bruto.decode("utf-8")
+        except UnicodeDecodeError:
+            raise FlowIndisponivel("GET tela: não é UTF-8") from None
 
     def sinal(self, execucao_id: str, geracao: int) -> str:
         status, _ = self._post(

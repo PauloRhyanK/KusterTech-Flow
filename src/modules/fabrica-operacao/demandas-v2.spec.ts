@@ -591,3 +591,48 @@ describe('mais de um repositório (M5c)', () => {
     expect(p).toEqual({ tipo: 'publicar', commit: SHA2, parte: 'flow-api' })
   })
 })
+
+describe('telas aprovadas no Estúdio (E10)', () => {
+  test('marco desenho sem etapa de desenho e com telas → aprovado pelo Estúdio (versão 0)', () => {
+    expect(proximoPasso(foto({ marco: 'desenho', desenho: null, telasAprovadas: 2 }))).toEqual({
+      tipo: 'evento',
+      chave: 'desenho_estudio:rev1',
+      evento: { tipo: 'desenho_aprovado', dados: { versao: 0, peloEstudio: true } },
+    })
+  })
+
+  test('sem telas → a mensagem de hoje', () => {
+    expect(
+      proximoPasso(foto({ marco: 'desenho', desenho: null, telasAprovadas: 0 })),
+    ).toMatchObject({
+      evento: {
+        tipo: 'travada',
+        dados: { motivo: 'O plano não tem etapa de desenho; esta demanda precisa do dono.' },
+      },
+    })
+  })
+
+  test('com espera, nada: a Fábrica não move a demanda parada', () => {
+    expect(
+      proximoPasso(
+        foto({ marco: 'desenho', desenho: null, telasAprovadas: 1, espera: 'aprovar_desenho' }),
+      ),
+    ).toBeNull()
+  })
+
+  test('com etapa de desenho no plano (tela que faltou), vale o desenho de hoje', () => {
+    expect(
+      proximoPasso(
+        foto({
+          marco: 'desenho',
+          telasAprovadas: 2,
+          desenho: { estado: 'aguardando_dono', arquivoId: 'arq1', enviado: false },
+        }),
+      ),
+    ).toEqual({
+      tipo: 'evento',
+      chave: 'desenho:arq1',
+      evento: { tipo: 'desenho_pronto', dados: { arquivoId: 'arq1' } },
+    })
+  })
+})

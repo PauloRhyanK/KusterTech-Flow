@@ -7,8 +7,11 @@ import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import type { EtapaDefinida } from '@/modules/demandas/model'
 import {
+  demandasAfetadas,
   LIMITE_DO_HTML_DA_TELA,
+  mapaDoCanvas,
   MAX_NOME_DA_TELA,
   MAX_TRILHA,
   TAMANHOS_DE_TELA,
@@ -122,6 +125,7 @@ export async function novaVersaoDaTela(
   tx: Tx,
   telaId: string,
   e: { html: string; autor: AutorDaVersao; resumo: string; sobre?: number },
+  agora: Date = new Date(),
 ): Promise<{ versaoId: string; numero: number; desatualizada: boolean }> {
   if (e.html.length > LIMITE_DO_HTML_DA_TELA) {
     throw new ErroDeDominio('A tela passou do tamanho aceito.')
@@ -166,6 +170,8 @@ export async function novaVersaoDaTela(
     where: { telaId, estado: 'proposta', id: { not: versao.id } },
     data: { estado: 'antiga' },
   })
+  // E10: a tela aprovada que vai numa demanda ganhou versão nova; a demanda continua com a aprovada
+  await avisarVersaoNovaDeTelaUsada(tx, telaId, numero, agora)
   return { versaoId: versao.id, numero, desatualizada: false }
 }
 
@@ -191,4 +197,162 @@ function conferirNome(e: { nome: string; trilha: string }): { nome: string; tril
     throw new ErroDeDominio('O nome da tela ou da jornada ficou longo demais.')
   }
   return { nome, trilha }
+}
+
+// ---------------------------------------------------------------- telas aprovadas nas demandas (E10)
+
+type DemandaQueUsa = {
+  id: string
+  titulo: string
+  telasAprovadas: string[]
+  marco: string | null
+  encerrada: string | null
+}
+
+/** As demandas que levam esta versão em `telasAprovadas`, com o marco da etapa atual. */
+async function demandasQueUsam(
+  tx: Tx,
+  versaoId: string,
+  travar: boolean,
+): Promise<DemandaQueUsa[]> {
+  if (travar) {
+    // ordem fixa por id: duas aprovações ao mesmo tempo não se travam
+    await tx.$queryRaw`SELECT id FROM "Demanda" WHERE ${versaoId} = ANY("telasAprovadas") ORDER BY id FOR UPDATE`
+  }
+  const linhas = await tx.demanda.findMany({
+    where: { telasAprovadas: { has: versaoId } },
+    orderBy: { criadaEm: 'asc' },
+    select: {
+      id: true,
+      titulo: true,
+      telasAprovadas: true,
+      etapas: true,
+      etapaAtual: true,
+      encerrada: true,
+    },
+  })
+  return linhas.map((d) => ({
+    id: d.id,
+    titulo: d.titulo,
+    telasAprovadas: d.telasAprovadas,
+    encerrada: d.encerrada,
+    marco:
+      (d.etapas as unknown as EtapaDefinida[]).find((e) => e.chave === d.etapaAtual)?.marco ?? null,
+  }))
+}
+
+/** O número da tela no mapa do canvas (o "Tela N" do Canvas) e a ideia dele. */
+async function telaNoMapa(tx: Tx, telaId: string): Promise<{ n: number; ideiaId: string }> {
+  const tela = await tx.telaDoCanvas.findUniqueOrThrow({
+    where: { id: telaId },
+    select: {
+      canvas: {
+        select: {
+          ideiaId: true,
+          telas: { select: { id: true, nome: true, trilha: true, ordem: true } },
+        },
+      },
+    },
+  })
+  const n =
+    mapaDoCanvas(tela.canvas.telas)
+      .flatMap((g) => g.telas)
+      .find((t) => t.id === telaId)?.n ?? 0
+  return { n, ideiaId: tela.canvas.ideiaId }
+}
+
+/** As demandas abertas que usam a versão (para o aviso da comparação, E8b: "… e a demanda X usa esta tela."). */
+export async function demandasQueUsamAVersao(
+  tx: Tx,
+  versaoId: string,
+): Promise<{ id: string; titulo: string }[]> {
+  return (await demandasQueUsam(tx, versaoId, false))
+    .filter((d) => d.encerrada === null)
+    .map((d) => ({ id: d.id, titulo: d.titulo }))
+}
+
+/**
+ * Gancho para quem aprova uma versão nova de uma tela que já tinha aprovada (E8b, `aprovarVersaoDaTela`), na
+ * mesma transação, depois de a antiga virar `substituida`. Pergunta 4 (padrão): a demanda que ainda não começou o
+ * código troca a versão em `telasAprovadas` (sem mexer na máquina de estados); a que já começou só recebe o aviso
+ * na ideia e o dono usa "Mudar a demanda" (mudança no meio do caminho). Nada troca em silêncio.
+ */
+export async function telaAprovadaMudou(
+  tx: Tx,
+  e: { telaId: string; antigaId: string; novaId: string },
+  agora: Date,
+): Promise<{
+  trocadas: { id: string; titulo: string }[]
+  avisadas: { id: string; titulo: string }[]
+}> {
+  const usam = await demandasQueUsam(tx, e.antigaId, true)
+  const { trocar, avisar } = demandasAfetadas(e.antigaId, usam)
+  if (trocar.length === 0 && avisar.length === 0) return { trocadas: [], avisadas: [] }
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { id: { in: [e.antigaId, e.novaId] }, telaId: e.telaId },
+    select: { id: true, numero: true },
+  })
+  const antiga = versoes.find((v) => v.id === e.antigaId)
+  const nova = versoes.find((v) => v.id === e.novaId)
+  if (!antiga || !nova) throw new ErroDeDominio('Versão não encontrada.')
+  const { n, ideiaId } = await telaNoMapa(tx, e.telaId)
+  for (const d of trocar) {
+    const atual = usam.find((u) => u.id === d.id)!
+    await tx.demanda.update({
+      where: { id: d.id },
+      data: { telasAprovadas: atual.telasAprovadas.map((x) => (x === e.antigaId ? e.novaId : x)) },
+    })
+    await avisarNaIdeia(
+      tx,
+      ideiaId,
+      `A demanda ${d.titulo} passa a usar a v${nova.numero} da tela ${n}.`,
+      agora,
+    )
+  }
+  for (const d of avisar) {
+    await avisarNaIdeia(
+      tx,
+      ideiaId,
+      `A demanda ${d.titulo} já está sendo feita com a v${antiga.numero}; para levar a v${nova.numero}, use Mudar a demanda.`,
+      agora,
+    )
+  }
+  return { trocadas: trocar, avisadas: avisar }
+}
+
+/**
+ * Uma versão nova (proposta) chegou numa tela cuja aprovada vai em demandas abertas (edição no Doop, conversa,
+ * pedido de mudança): a aprovada continua valendo para elas até o dono aprovar a nova no Flow (Review Focus 4),
+ * e a ideia avisa uma vez por versão.
+ */
+export async function avisarVersaoNovaDeTelaUsada(
+  tx: Tx,
+  telaId: string,
+  numero: number,
+  agora: Date,
+): Promise<void> {
+  const aprovada = await tx.versaoDaTela.findFirst({
+    where: { telaId, estado: 'aprovada' },
+    select: { id: true, numero: true },
+  })
+  if (!aprovada || aprovada.numero >= numero) return
+  const abertas = (await demandasQueUsam(tx, aprovada.id, false)).filter(
+    (d) => d.encerrada === null,
+  )
+  if (abertas.length === 0) return
+  const { n, ideiaId } = await telaNoMapa(tx, telaId)
+  const quem =
+    abertas.length === 1
+      ? `a demanda ${abertas[0]!.titulo} continua`
+      : `as demandas ${abertas.map((d) => d.titulo).join(', ')} continuam`
+  await avisarNaIdeia(
+    tx,
+    ideiaId,
+    `A tela ${n} tem a v${numero} esperando você no Canvas; ${quem} com a v${aprovada.numero} até você aprovar.`,
+    agora,
+  )
+}
+
+async function avisarNaIdeia(tx: Tx, ideiaId: string, texto: string, agora: Date): Promise<void> {
+  await tx.mensagemDaIdeia.create({ data: { ideiaId, autor: 'sistema', texto, criadaEm: agora } })
 }

@@ -32,12 +32,14 @@ const COM_PROJETO: DadosDaConsolidacao = {
   temTela: null,
   projetoDaIdeia: { id: PORTAL.id, nome: PORTAL.nome },
   projetos: [PORTAL],
+  telas: null,
 }
 const SEM_PROJETO: DadosDaConsolidacao = {
   tituloPadrao: 'Agenda online da Clínica Exemplo',
   temTela: null,
   projetoDaIdeia: null,
   projetos: [PORTAL, AGENDA],
+  telas: null,
 }
 
 const enviado = () => vi.mocked(consolidarAction).mock.calls.at(-1)![1] as FormData
@@ -129,5 +131,62 @@ describe('Consolidar', () => {
       'title',
       'Nenhum projeto usa o motor novo; mude o motor de um projeto para consolidar.',
     )
+  })
+
+  describe('Telas desta demanda (E10)', () => {
+    const COM_TELAS: DadosDaConsolidacao = {
+      ...COM_PROJETO,
+      telas: [
+        { id: 't-1', n: 1, nome: 'Escolher horário', versao: 2, motivo: null },
+        {
+          id: 't-2',
+          n: 2,
+          nome: 'Seus dados',
+          versao: null,
+          motivo: 'A tela 2 tem uma versão esperando você.',
+        },
+        { id: 't-3', n: 3, nome: 'Confirmação', versao: 1, motivo: null },
+      ],
+    }
+
+    test('lista as telas aprovadas marcadas', async () => {
+      render(<Consolidar ideiaId={ID} motivo={null} dados={COM_TELAS} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+      expect(screen.getByRole('group', { name: 'Telas desta demanda' })).toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: /Tela 1 · Escolher horário · v2/ })).toBeChecked()
+      expect(screen.getByRole('checkbox', { name: /Tela 3 · Confirmação · v1/ })).toBeChecked()
+      expect(screen.getByText('É protótipo, não código pronto.')).toBeInTheDocument()
+      // com telas, "Tem tela?" já está respondido
+      expect(screen.queryByRole('radio', { name: 'Sim' })).toBeNull()
+
+      await userEvent.click(screen.getByRole('checkbox', { name: /Tela 3/ }))
+      await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+      await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
+      expect(enviado().getAll('telas')).toEqual(['t-1'])
+      expect(enviado().get('temTela')).toBe('sim')
+    })
+
+    test('não aprovada desabilitada com o motivo', async () => {
+      render(<Consolidar ideiaId={ID} motivo={null} dados={COM_TELAS} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+      const t2 = screen.getByRole('checkbox', { name: /Tela 2 · Seus dados/ })
+      expect(t2).toBeDisabled()
+      expect(t2).not.toBeChecked()
+      expect(screen.getByText('A tela 2 tem uma versão esperando você.')).toBeInTheDocument()
+    })
+
+    test('desmarcar todas devolve a pergunta "Tem tela?"', async () => {
+      render(<Consolidar ideiaId={ID} motivo={null} dados={COM_TELAS} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+      await userEvent.click(screen.getByRole('checkbox', { name: /Tela 1/ }))
+      await userEvent.click(screen.getByRole('checkbox', { name: /Tela 3/ }))
+      expect(screen.getByRole('radio', { name: 'Sim' })).toBeChecked()
+    })
+
+    test('sem canvas não há a seção', async () => {
+      render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+      expect(screen.queryByRole('group', { name: 'Telas desta demanda' })).toBeNull()
+    })
   })
 })

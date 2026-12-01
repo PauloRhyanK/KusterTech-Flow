@@ -83,6 +83,8 @@ export interface FotoDaDemandaV2 {
   /** Contadores do desenho na demanda (a máquina de estados do Flow). */
   versaoDoDesenho?: number
   desenhoAprovado?: number | null
+  /** Quantas telas aprovadas no Estúdio a demanda leva (E10): elas cumprem o desenho sem etapa no plano. */
+  telasAprovadas?: number
   /** O último ajuste pedido pelo dono: a versão a que se refere e o texto. */
   ultimoAjuste?: { versao: number; texto: string } | null
   /** Teste no navegador (M5b): dá para fazer aqui (repositório que se publica sozinho e plano com telas)
@@ -236,7 +238,7 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
   const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada)
     return `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
-  if (f.marco === 'desenho' && !f.desenho) {
+  if (f.marco === 'desenho' && !f.desenho && !temTelasDoEstudio(f)) {
     return 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
   }
   if (f.marco === 'testada' && !f.teste?.possivel) {
@@ -321,6 +323,25 @@ function passoDoDesenho(f: FotoDaDemandaV2): PassoDaDemanda | null {
   return null
 }
 
+const temTelasDoEstudio = (f: FotoDaDemandaV2) => (f.telasAprovadas ?? 0) > 0
+
+/**
+ * E10: o plano não desenha (as telas já foram aprovadas no Canvas do Estúdio) e a demanda chegou ao desenho:
+ * a Fábrica registra o desenho aprovado na versão 0, pelo Estúdio. Com etapa de desenho no plano (uma tela que
+ * faltou), vale o desenho de hoje.
+ */
+function passoDasTelasDoEstudio(
+  f: FotoDaDemandaV2,
+  r: NonNullable<FotoDaDemandaV2['revisao']>,
+): PassoDaDemanda | null {
+  if (f.marco !== 'desenho' || f.desenho || !temTelasDoEstudio(f) || f.espera !== null) return null
+  return {
+    tipo: 'evento',
+    chave: `desenho_estudio:${r.id}`,
+    evento: { tipo: 'desenho_aprovado', dados: { versao: 0, peloEstudio: true } },
+  }
+}
+
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
@@ -332,7 +353,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   const problema = problemaDaDemanda(f)
   if (problema !== null) return f.espera === 'travada' ? null : travar(problema)
   // o desenho depois dos problemas: uma etapa travada aparece para o dono mesmo com desenho pendente
-  const doDesenho = passoDoDesenho(f)
+  const doDesenho = passoDoDesenho(f) ?? passoDasTelasDoEstudio(f, r)
   if (doDesenho !== null) return doDesenho
   // uma parte por repositório com código no plano atual (M5c), antes da entrega; o contrato 2 só aceita
   // o evento da Fábrica sem espera

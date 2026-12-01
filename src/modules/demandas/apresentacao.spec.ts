@@ -507,6 +507,9 @@ describe('artefato do Claude e demanda encerrada (C1 e I3)', () => {
       'Ajuste pedido (artefato do Claude)',
     )
     expect(textoDoEvento('desenho_aprovado', { versao: 2 })).toBe('Desenho aprovado (versão 2)')
+    expect(textoDoEvento('desenho_aprovado', { versao: 0, peloEstudio: true })).toBe(
+      'Desenho aprovado (telas aprovadas no Estúdio)',
+    )
     expect(textoDoEvento('encerrada_pelo_paulo', {})).toBe('Demanda encerrada')
   })
 

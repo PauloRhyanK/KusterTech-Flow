@@ -275,6 +275,80 @@ describe('plano', () => {
   })
 })
 
+describe('telas aprovadas no Estúdio (E10)', () => {
+  const c = ctx({ telasDoEstudio: true })
+  const peloEstudio = {
+    tipo: 'desenho_aprovado',
+    dados: { versao: 0, peloEstudio: true },
+  } as EventoAplicavel
+  const noDesenho = (o: Partial<EstadoDaDemanda> = {}) =>
+    est({ etapaAtual: 'desenho', concluidas: ['recebida', 'planejada'], ...o }, 'aprovar_desenho')
+
+  test('desenho_aprovado versão 0 com telasDoEstudio passa, pela Fábrica, sem espera', () => {
+    const e = ok(ap(noDesenho(), peloEstudio, 'fabrica', c))
+    expect(e.etapaAtual).toBe('desenvolvida')
+    expect(e.concluidas).toContain('desenho')
+    expect(e.desenhoAprovado).toBe(0)
+    expect(e.espera).toBeNull()
+  })
+
+  test('o dono também aprova a versão 0 com as telas', () => {
+    const e = ok(
+      ap(
+        noDesenho({ espera: 'aprovar_desenho' }),
+        { tipo: 'desenho_aprovado', dados: { versao: 0 } },
+        'paulo',
+        c,
+      ),
+    )
+    expect(e.etapaAtual).toBe('desenvolvida')
+  })
+
+  test('sem artefato nem telas → a recusa de hoje', () => {
+    expect(
+      recusa(
+        ap(
+          noDesenho({ espera: 'aprovar_desenho' }),
+          { tipo: 'desenho_aprovado', dados: { versao: 0 } },
+          'paulo',
+        ),
+      ),
+    ).toBe('O desenho ainda não tem versão para aprovar.')
+    expect(recusa(ap(noDesenho(), peloEstudio, 'fabrica'))).toBe(
+      'Este evento não pode vir deste ator.',
+    )
+  })
+
+  test('a Fábrica só aprova pelo Estúdio, na versão 0, fora do desenho dela e sem espera', () => {
+    const versao1 = { tipo: 'desenho_aprovado', dados: { versao: 1 } } as EventoAplicavel
+    expect(recusa(ap(noDesenho({ versaoDoDesenho: 1 }), versao1, 'fabrica', c))).toBe(
+      'Este evento não pode vir deste ator.',
+    )
+    expect(recusa(ap(noDesenho({ versaoDoDesenho: 1 }), peloEstudio, 'fabrica', c))).toBe(
+      'Há uma versão mais nova do desenho.',
+    )
+    expect(recusa(ap(est({}, 'aprovar_desenho'), peloEstudio, 'fabrica', c))).toBe(
+      'A etapa atual não é desenho.',
+    )
+    expect(recusa(ap(noDesenho({ espera: 'travada' }), peloEstudio, 'fabrica', c))).toBe(
+      'A demanda está parada e não aceita este evento agora.',
+    )
+  })
+
+  test('ajuste na versão 0 com telas é recusado com a mensagem', () => {
+    expect(
+      recusa(
+        ap(
+          noDesenho({ espera: 'aprovar_desenho' }),
+          { tipo: 'ajuste_pedido', dados: { versao: 0, texto: 'botão maior' } },
+          'paulo',
+          c,
+        ),
+      ),
+    ).toBe('As telas desta demanda são mudadas no Canvas do Estúdio.')
+  })
+})
+
 describe('encerrar demanda (descartada pelo Paulo)', () => {
   const encerrar = { tipo: 'encerrada_pelo_paulo', dados: {} } as EventoAplicavel
 

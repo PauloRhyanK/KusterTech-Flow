@@ -38,6 +38,7 @@ import {
 import type { ResultadoDaExecucao } from './etapas'
 import { encerrarVencidos, expiracao, TRAVA_DO_PLANEJAMENTO } from './turnos-reserva'
 import { aplicarDaConversa, ultimaFalaDoDonoNaIdeia } from '@/modules/estudio/turno'
+import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -82,6 +83,11 @@ export interface PacoteDoTurno {
     tipo: string | null
     nivel: NivelDaDemanda
     temTela: boolean
+    /**
+     * As telas já aprovadas no Estúdio (E10), sem o HTML: não há etapa de desenho para elas, e o executor as
+     * recebe em `.fabrica-telas/<arquivo>`. Ausente quando a demanda não tem.
+     */
+    telas?: { nome: string; trilha: string; numero: number; resumo: string; arquivo: string }[]
   }
   mensagens: {
     autor: 'dono' | 'fabrica'
@@ -305,6 +311,7 @@ async function pacote(
       tipo: true,
       nivel: true,
       temTela: true,
+      telasAprovadas: true,
       ideiaId: true,
       repositorioId: true,
       repositorio: { select: { nomeCompleto: true } },
@@ -339,6 +346,7 @@ async function pacote(
         select: { numero: true, estado: true, problemas: true, critica: true },
       })
     : []
+  const telas = await telasDaDemanda(tx, d.telasAprovadas)
   const termos = termosDaBusca(`${d.titulo} ${d.descricao ?? ''}`)
   const conhecimento = await buscarParaDemanda(tx, demandaId, termos, agora)
   return {
@@ -356,6 +364,17 @@ async function pacote(
         tipo: d.tipo?.toLowerCase() ?? null,
         nivel: nivelDe(d.nivel),
         temTela: d.temTela,
+        ...(telas.length > 0
+          ? {
+              telas: telas.map((t) => ({
+                nome: t.nome,
+                trilha: t.trilha,
+                numero: t.numero,
+                resumo: t.resumo,
+                arquivo: t.arquivo,
+              })),
+            }
+          : {}),
       },
       mensagens: mensagens.map((m) => ({
         autor: m.autor as 'dono' | 'fabrica',

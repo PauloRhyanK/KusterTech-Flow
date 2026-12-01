@@ -45,6 +45,7 @@ import {
 import { fraseDaDemanda, grupoAteOAr } from './partes'
 import { comoParte } from './partes-service'
 import { cabecalhosDoArquivo, lerArquivo } from './arquivos'
+import { htmlDaTelaDaDemanda, telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
   desfechoDaTrava,
   type Destino,
@@ -672,6 +673,14 @@ export async function obterPaginaDaDemanda(
           ehHtml: desenho.conteudo.split(';')[0]?.trim().toLowerCase() === 'text/html',
         }
       : null,
+    telasDoEstudio: (await telasDaDemanda(db, d.telasAprovadas)).map((t) => ({
+      versaoId: t.versaoId,
+      n: t.n,
+      nome: t.nome,
+      numero: t.numero,
+      largura: t.largura,
+      altura: t.altura,
+    })),
     artefatoUrl: linkDoArtefato(d.artefatoUrl),
     capturas: capturasPorTela(vivas),
     capturasApagadasEm: vivas.length === 0 ? apagadasEm : null,
@@ -712,6 +721,25 @@ export async function obterArquivoParaExibir(
   const corpo = await lerArquivo(demandaId, arquivoId)
   if (!corpo) return null
   return { corpo, cabecalhos: cabecalhosDoArquivo(a.conteudo, a.nome) }
+}
+
+/**
+ * O HTML de uma tela do Estúdio que a demanda leva (E10), para a rota da página: só versão que está em
+ * `telasAprovadas` desta demanda. Conteúdo de fora: a rota serve com CSP sandbox, sem scripts.
+ */
+export async function obterTelaDaDemandaParaExibir(
+  sujeito: Sujeito,
+  demandaId: string,
+  versaoId: string,
+): Promise<string | null> {
+  exigirPermissao(sujeito, 'desenvolvimento.ler')
+  if (!UUID.test(demandaId) || !UUID.test(versaoId)) return null
+  const d = await db.demanda.findUnique({
+    where: { id: demandaId },
+    select: { telasAprovadas: true },
+  })
+  if (!d) return null
+  return htmlDaTelaDaDemanda(db, d.telasAprovadas, versaoId)
 }
 
 export interface FormularioDeDemanda {
