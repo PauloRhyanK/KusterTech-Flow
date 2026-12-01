@@ -1,9 +1,10 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useActionState, useId, useRef, useState } from 'react'
+import { useActionState, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { BookOpen, Globe, LayoutTemplate, Paperclip, SendHorizontal, Workflow } from 'lucide-react'
 import {
+  anexarReuniaoAction,
   liberarWebAction,
   responderAction,
   type EstadoDaConversa,
@@ -18,6 +19,7 @@ import {
   mimeDoArquivo,
   type Anexo,
 } from '@/app/(app)/estudio/_componentes/anexo'
+import { SeletorDeReuniao, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import { cn } from '@/lib/utils'
 import type { ModoDaFerramenta, NomeDaFerramenta } from '@/modules/estudio/model'
@@ -39,6 +41,115 @@ export interface PropsDoCompositor {
   webLiberada: boolean
   /** Ideia consolidada ou arquivada: só leitura. */
   fechada: boolean
+  /** Reuniões do projeto da ideia (E16); `null` sem projeto: o clipe só anexa arquivo ou áudio. */
+  reunioes?: readonly ReuniaoNaLista[] | null
+}
+
+const ITEM_DO_MENU =
+  'flex w-full items-center rounded-compacto px-3 py-2 text-left text-sm text-text-primary hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'
+
+/** O clipe (E16): "Arquivo ou áudio" e, com projeto, "Reunião do projeto" (o seletor do K2). */
+function Clipe({
+  ideiaId,
+  reunioes,
+  desabilitado,
+  aoArquivo,
+  aoErro,
+}: {
+  ideiaId: string
+  reunioes: readonly ReuniaoNaLista[] | null
+  desabilitado: boolean
+  aoArquivo: () => void
+  aoErro: (erro: string | null) => void
+}) {
+  const router = useRouter()
+  const [menu, setMenu] = useState(false)
+  const [escolhendo, setEscolhendo] = useState(false)
+  const [anexando, setAnexando] = useState(false)
+  const fechar = useCallback(() => setEscolhendo(false), [])
+  const caixa = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(false)
+    // tocar fora fecha o menu
+    const fora = (e: PointerEvent) => {
+      if (!caixa.current?.contains(e.target as Node)) setMenu(false)
+    }
+    window.addEventListener('keydown', tecla)
+    window.addEventListener('pointerdown', fora)
+    return () => {
+      window.removeEventListener('keydown', tecla)
+      window.removeEventListener('pointerdown', fora)
+    }
+  }, [menu])
+
+  const anexar = async (r: ReuniaoNaLista) => {
+    setEscolhendo(false)
+    setAnexando(true)
+    const form = new FormData()
+    form.set('ideiaId', ideiaId)
+    form.set('fonteId', r.id)
+    const estado = await anexarReuniaoAction({}, form)
+    setAnexando(false)
+    aoErro(estado.erro ?? null)
+    if (!estado.erro) router.refresh()
+  }
+
+  return (
+    <div ref={caixa} className="relative shrink-0">
+      <button
+        type="button"
+        disabled={desabilitado || anexando}
+        onClick={() => setMenu((m) => !m)}
+        aria-label="Anexar"
+        aria-haspopup="menu"
+        aria-expanded={menu}
+        title="Anexar"
+        className={ICONE}
+      >
+        <Paperclip aria-hidden="true" className="size-4" />
+      </button>
+      {menu ? (
+        <div
+          role="menu"
+          aria-label="Anexar"
+          className="absolute bottom-full left-0 z-40 mb-2 w-56 rounded-[12px] border border-border bg-surface p-1.5 shadow-lg"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={ITEM_DO_MENU}
+            onClick={() => {
+              setMenu(false)
+              aoArquivo()
+            }}
+          >
+            Arquivo ou áudio
+          </button>
+          {reunioes !== null ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={ITEM_DO_MENU}
+              onClick={() => {
+                setMenu(false)
+                setEscolhendo(true)
+              }}
+            >
+              Reunião do projeto
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {escolhendo && reunioes !== null ? (
+        <SeletorDeReuniao
+          reunioes={reunioes}
+          onFechar={fechar}
+          onEscolher={(r) => void anexar(r)}
+        />
+      ) : null}
+    </div>
+  )
 }
 
 function LiberarWeb({ ideiaId }: { ideiaId: string }) {
@@ -70,6 +181,7 @@ export function Compositor({
   desenhos,
   webLiberada,
   fechada,
+  reunioes = null,
 }: PropsDoCompositor) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
   const [pedidas, setPedidas] = useState<NomeDaFerramenta[]>([])
@@ -199,16 +311,13 @@ export function Compositor({
               e.target.value = ''
             }}
           />
-          <button
-            type="button"
-            disabled={enviandoAnexo}
-            onClick={() => seletor.current?.click()}
-            aria-label="Anexar"
-            title="Anexar áudio, PDF ou texto"
-            className={ICONE}
-          >
-            <Paperclip aria-hidden="true" className="size-4" />
-          </button>
+          <Clipe
+            ideiaId={ideiaId}
+            reunioes={reunioes}
+            desabilitado={enviandoAnexo}
+            aoArquivo={() => seletor.current?.click()}
+            aoErro={setErroDoAnexo}
+          />
           <label htmlFor="estudio-mensagem" className="sr-only">
             Mensagem
           </label>

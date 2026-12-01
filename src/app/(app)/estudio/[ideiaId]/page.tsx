@@ -1,6 +1,8 @@
 import { notFound, redirect } from 'next/navigation'
+import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { obterConsolidacao, obterConversa } from '@/modules/estudio/queries'
+import { reunioesParaAnexarNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { Conversa } from './_componentes/conversa'
 
 export default async function ConversaDaIdeia({
@@ -17,5 +19,10 @@ export default async function ConversaDaIdeia({
   if (tela === null) notFound()
   if (tela.ideia.estado === 'rascunho') redirect(`/estudio/nova?ideia=${ideiaId}`)
   const consolidacao = await obterConsolidacao(sessao.sujeito, ideiaId)
-  return <Conversa tela={tela} consolidacao={consolidacao} />
+  // reuniões do projeto para o clipe (E16): só com projeto e para quem lê o conhecimento
+  const reunioes =
+    tela.ideia.projeto !== null && autorizar(sessao.sujeito, 'conhecimento.ler')
+      ? await reunioesParaAnexarNaIdeia(sessao.sujeito, ideiaId)
+      : null
+  return <Conversa tela={tela} consolidacao={consolidacao} reunioes={reunioes} />
 }

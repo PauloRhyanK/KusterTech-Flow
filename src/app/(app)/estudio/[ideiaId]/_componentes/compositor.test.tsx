@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -7,9 +7,10 @@ vi.mock('@/lib/ui/gravador-de-audio', () => ({ GravadorDeAudio: () => null }))
 vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
   responderAction: vi.fn(async () => ({})),
   liberarWebAction: vi.fn(async () => ({})),
+  anexarReuniaoAction: vi.fn(async () => ({ enviadoEm: 1 })),
 }))
 
-import { responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
+import { anexarReuniaoAction, responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { Compositor, type PropsDoCompositor } from './compositor'
 
 const PROPS: PropsDoCompositor = {
@@ -21,6 +22,49 @@ const PROPS: PropsDoCompositor = {
 }
 
 beforeEach(() => vi.mocked(responderAction).mockClear())
+
+describe('clipe: arquivo ou reunião do projeto (E16)', () => {
+  const REUNIOES = [
+    {
+      id: '6f1c2a3b-1111-4222-8333-944455556666',
+      titulo: 'Reunião com a clínica',
+      data: new Date('2026-11-12T13:00:00Z'),
+      duracaoSeg: 1200,
+      pronta: true,
+      itens: 3,
+    },
+    {
+      id: '6f1c2a3b-2222-4222-8333-944455556666',
+      titulo: 'Reunião de 20/11',
+      data: new Date('2026-11-20T13:00:00Z'),
+      duracaoSeg: 600,
+      pronta: false,
+      itens: 0,
+    },
+  ]
+
+  test('menu do clipe mostra Reunião do projeto só com projeto', async () => {
+    const { unmount } = render(<Compositor {...PROPS} reunioes={null} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Anexar' }))
+    expect(screen.getByRole('menuitem', { name: 'Arquivo ou áudio' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Reunião do projeto' })).toBeNull()
+    unmount()
+    render(<Compositor {...PROPS} reunioes={REUNIOES} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Anexar' }))
+    expect(screen.getByRole('menuitem', { name: 'Reunião do projeto' })).toBeInTheDocument()
+  })
+
+  test('escolher a reunião pronta anexa na conversa; a não pronta fica desligada', async () => {
+    render(<Compositor {...PROPS} reunioes={REUNIOES} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Anexar' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Reunião do projeto' }))
+    const dialogo = screen.getByRole('dialog', { name: 'Reuniões do projeto' })
+    expect(within(dialogo).getByRole('button', { name: /Reunião de 20\/11/ })).toBeDisabled()
+    await userEvent.click(within(dialogo).getByRole('button', { name: /Reunião com a clínica/ }))
+    const form = vi.mocked(anexarReuniaoAction).mock.calls[0]![1]
+    expect([form.get('ideiaId'), form.get('fonteId')]).toEqual(['i-1', REUNIOES[0]!.id])
+  })
+})
 
 describe('chips Diagrama e Desenhar tela (E9)', () => {
   test('chip Diagrama marca a ferramenta no envio em manual', async () => {

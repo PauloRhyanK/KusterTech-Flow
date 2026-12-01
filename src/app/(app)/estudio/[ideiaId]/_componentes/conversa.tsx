@@ -6,6 +6,7 @@ import { useActionState, useEffect, useState } from 'react'
 import { BookOpen, Mic, PanelRight } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { cn } from '@/lib/utils'
 import type {
   DadosDaConsolidacao,
@@ -136,11 +137,20 @@ function Mensagem({
             </summary>
             <ul className="mt-2 grid gap-1.5">
               {consultas.flatMap((f) =>
-                f.fontes.map((fonte) => (
-                  <li key={`${f.nome}:${fonte.ref}`} className="text-text-primary">
-                    {fonte.rotulo}
-                  </li>
-                )),
+                f.fontes.map((fonte) => {
+                  const citada = m.citacoes?.[fonte.ref]
+                  return (
+                    <li key={`${f.nome}:${fonte.ref}`} className="text-text-primary">
+                      {fonte.rotulo}
+                      {citada ? (
+                        <>
+                          {' '}
+                          <CitacaoDaFonte rotulo={citada.rotulo} trecho={citada.trecho} />
+                        </>
+                      ) : null}
+                    </li>
+                  )
+                }),
               )}
             </ul>
           </details>
@@ -163,9 +173,12 @@ function Mensagem({
 export function Conversa({
   tela,
   consolidacao = null,
+  reunioes = null,
 }: {
   tela: TelaDaConversa
   consolidacao?: DadosDaConsolidacao | null
+  /** Reuniões do projeto para o clipe (E16); `null` sem projeto. */
+  reunioes?: readonly ReuniaoNaLista[] | null
 }) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
@@ -246,6 +259,7 @@ export function Conversa({
             desenhos={tela.desenhos}
             webLiberada={ideia.webLiberada}
             fechada={fechada}
+            reunioes={reunioes}
           />
         </div>
       </section>
