@@ -337,6 +337,14 @@ describe('comparacoesDoResultado (E20)', () => {
     })
   })
 
+  test('larguras da captura comparada passam; worker antigo sem elas continua aceito', () => {
+    const larga = { ...pronta, larguraComparada: 1280, larguraImplementada: 1600 }
+    const r = comparacoesDoResultado({ comparacoes: [larga] }, pedidas)
+    expect(r.descartadas).toBe(0)
+    expect(r.linhas[0]).toMatchObject({ larguraComparada: 1280, larguraImplementada: 1600 })
+    expect(comparacoesDoResultado({ comparacoes: [pronta] }, pedidas).descartadas).toBe(0)
+  })
+
   test('fora do contrato é descartado: percentual acima de 100, mais de 20 regiões, campo a mais', () => {
     const regioes = Array.from({ length: 21 }, () => ({ x: 0, y: 0, largura: 1, altura: 1 }))
     for (const ruim of [
@@ -345,6 +353,8 @@ describe('comparacoesDoResultado (E20)', () => {
       { ...pronta, extra: 1 },
       { ...pronta, aprovadaId: 'x' },
       { ...pronta, alturaComparada: 6001 },
+      { ...pronta, larguraComparada: 1281, larguraImplementada: 1600 },
+      { ...pronta, larguraComparada: 0, larguraImplementada: 1600 },
     ]) {
       const r = comparacoesDoResultado({ comparacoes: [ruim] }, pedidas)
       expect(r.descartadas).toBe(1)

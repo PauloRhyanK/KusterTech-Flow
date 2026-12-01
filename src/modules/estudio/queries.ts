@@ -13,6 +13,7 @@ import { telasParaConsolidar } from './canvas-consolidacao'
 import { rotuloDaPendenciaNoPlano } from './plano-mestre'
 import { ehPapel, nomeDoModelo, rotuloDaFala, valorDoModelo, type Papel } from './especialistas'
 import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
+import type { GastoDaIdeia } from './gasto'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
@@ -311,6 +312,8 @@ export interface TelaDaConversa {
     decisoes: RegistroNoPainel[]
     pendencias: RegistroNoPainel[]
     materiais: { id: string; titulo: string; selo: string }[]
+    /** "Gasto até agora" (E21); ausente nas telas que não o leem, null sem acesso. */
+    custo?: GastoDaIdeia | null
   }
   espera: string | null
   consolidar: ReturnType<typeof podeConsolidar>

@@ -199,6 +199,7 @@ class ComparacaoVisualTest(unittest.TestCase):
         "indice": 0, "telaId": TELA, "versaoId": VERSAO, "percentual": 3.2,
         "regioes": [{"x": 1, "y": 2, "largura": 3, "altura": 4}],
         "alturaAprovada": 900, "alturaImplementada": 1400, "alturaComparada": 900,
+        "larguraComparada": 1280, "larguraImplementada": 1600,
         "arquivoAprovada": "/qa/saida/desktop-0-aprovada.png", "arquivoDiferenca": "/qa/saida/desktop-0-diferenca.png",
     }
 
@@ -217,12 +218,21 @@ class ComparacaoVisualTest(unittest.TestCase):
         self.assertEqual(r["saida"]["comparacoes"], [{
             "indice": 0, "telaId": TELA, "versaoId": VERSAO, "estado": "pronta", "percentual": 3.2,
             "regioes": [{"x": 1, "y": 2, "largura": 3, "altura": 4}], "alturaAprovada": 900,
-            "alturaImplementada": 1400, "alturaComparada": 900, "implementadaId": implementada, "aprovadaId": aprovada,
+            "alturaImplementada": 1400, "alturaComparada": 900, "larguraComparada": 1280,
+            "larguraImplementada": 1600, "implementadaId": implementada, "aprovadaId": aprovada,
             "diferencaId": diferenca,
         }])
         # as imagens da comparação não entram nas capturas do evento `teste`
         self.assertNotIn(aprovada, r["saida"]["capturas"])
         self.assertIn(implementada, r["saida"]["capturas"])
+
+    def test_navegador_antigo_sem_larguras_nao_manda_as_chaves(self):
+        antiga = {k: v for k, v in self.PRONTA.items() if not k.startswith("largura")}
+        r = qa.testar(self.tarefa, self.config, FlowFalso(), rodar=self.rodar_com([antiga]))
+        c = r["saida"]["comparacoes"][0]
+        self.assertEqual(c["estado"], "pronta")
+        self.assertNotIn("larguraComparada", c)
+        self.assertNotIn("larguraImplementada", c)
 
     def test_erro_na_comparacao_nao_reprova_o_teste(self):
         erro = {"indice": 0, "telaId": TELA, "versaoId": VERSAO, "erro": "a tela aprovada não abriu"}
