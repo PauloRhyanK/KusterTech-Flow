@@ -772,13 +772,10 @@ async function aprovadasDoTeste(
   const daDemanda = new Set((await telasDaDemanda(tx, telasAprovadas)).map((t) => t.telaId))
   const versoes = await tx.versaoDaTela.findMany({
     where: { telaId: { in: pedidas.filter((t) => daDemanda.has(t)) }, estado: 'aprovada' },
-    select: { id: true, telaId: true, html: true, tela: { select: { largura: true } } },
+    select: { id: true, telaId: true, html: true },
   })
   const vigentes = new Map(
-    versoes.map((v) => [
-      v.telaId,
-      { telaId: v.telaId, versaoId: v.id, largura: v.tela.largura, html: v.html },
-    ]),
+    versoes.map((v) => [v.telaId, { telaId: v.telaId, versaoId: v.id, html: v.html }]),
   )
   const livre = LIMITE_DAS_COMPARACOES - (await usadoNaDemanda(tx, demandaId, 'comparacao'))
   const r = aprovadasParaOTeste(lidas, vigentes, daDemanda, {

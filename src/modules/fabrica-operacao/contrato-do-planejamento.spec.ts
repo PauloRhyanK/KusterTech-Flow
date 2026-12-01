@@ -163,7 +163,6 @@ describe('aprovadasParaOTeste (E20)', () => {
   const vigente = (n: number, html = '<main>ok</main>') => ({
     telaId: T(n),
     versaoId: V(n),
-    largura: 1280,
     html,
   })
 

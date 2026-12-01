@@ -164,7 +164,7 @@ class ComparacaoVisualTest(unittest.TestCase):
             flow_url="http://flow", token_do_worker="fw_x", token_do_github="x", raiz=self.dir,
             qa_sites={"dono/flow": "http://127.0.0.1:13000"}, qa_credenciais=str(self.cred), qa_dir=str(self.dir),
         )
-        self.aprovada = {"indice": 0, "telaId": TELA, "versaoId": VERSAO, "largura": 1280, "html": "<main>ok</main>"}
+        self.aprovada = {"indice": 0, "telaId": TELA, "versaoId": VERSAO, "html": "<main>ok</main>"}
         self.tarefa = {
             "execucaoId": "t1", "repo": "dono/flow",
             "qa": {

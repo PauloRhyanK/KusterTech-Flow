@@ -240,14 +240,12 @@ describe('telas aprovadas na tarefa de teste (E20)', () => {
         indice: 0,
         telaId: telas[0]!.telaId,
         versaoId: telas[0]!.versaoId,
-        largura: 1280,
         html: '<main><h1>Escolher horário</h1></main>',
       },
       {
         indice: 2,
         telaId: telas[1]!.telaId,
         versaoId: telas[1]!.versaoId,
-        largura: 1280,
         html: '<main><h1>Confirmar horário</h1></main>',
       },
     ])

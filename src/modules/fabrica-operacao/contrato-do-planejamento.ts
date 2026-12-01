@@ -160,7 +160,6 @@ export const MAX_TELAS_COMPARADAS = 6
 export interface AprovadaVigente {
   telaId: string
   versaoId: string
-  largura: number
   html: string
 }
 

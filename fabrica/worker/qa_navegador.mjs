@@ -4,7 +4,7 @@
 // além do login do usuário de teste. `login` (rota e rótulos da tela de entrada) vem da config `qa` do
 // projeto; sem ele, a tela do Flow. Sem `email`, não há login (site aberto).
 //
-// Comparação visual (E20): `aprovadas: [{ indice, telaId, versaoId, largura, html }]`. Só no computador, depois
+// Comparação visual (E20): `aprovadas: [{ indice, telaId, versaoId, html }]` (sempre na largura do computador, 1280). Só no computador, depois
 // da captura da rota `indice`, a tela aprovada (HTML de fora) abre num contexto próprio sem JavaScript, sem rede
 // (só o próprio HTML é servido, com o CSP do desenho) e sem os cookies do login; a diferença de pixels roda numa
 // página em branco, também sem rede, com o `diferenca_visual.mjs`. Falha na comparação nunca reprova a rota.
