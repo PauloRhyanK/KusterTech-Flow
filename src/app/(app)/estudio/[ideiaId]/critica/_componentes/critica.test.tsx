@@ -202,4 +202,24 @@ describe('tela 7 Crítico (E15b)', () => {
     render(<Critica dados={{ ...DADOS, esperaODono: true }} />)
     expect(screen.getByLabelText('O que o planejador deve corrigir')).toBeInTheDocument()
   })
+
+  test('achados, corrigidos e sugestões com o mesmo texto aparecem todos, sem chave repetida', () => {
+    const erro = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <Critica
+        dados={{
+          ...DADOS,
+          sugestoes: ['Ordenar.', 'Ordenar.'],
+          corrigidos: [
+            { classe: 'bloqueador', titulo: 'Sem login.', versao: 2 },
+            { classe: 'importante', titulo: 'Sem login.', versao: 2 },
+          ],
+        }}
+      />,
+    )
+    expect(screen.getAllByText('Ordenar.')).toHaveLength(2)
+    expect(screen.getAllByText('Sem login.')).toHaveLength(2)
+    expect(erro.mock.calls.flat().join(' ')).not.toMatch(/same key/)
+    erro.mockRestore()
+  })
 })

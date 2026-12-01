@@ -101,8 +101,8 @@ function AchadosDoCritico({ achados }: { achados: NonNullable<MensagemNaConversa
               {doGrupo.length === 1 ? g.um : g.varios}
             </summary>
             <ul className="mt-2 grid gap-1.5">
-              {doGrupo.map((a) => (
-                <li key={a.titulo} className="text-text-primary">
+              {doGrupo.map((a, i) => (
+                <li key={i} className="text-text-primary">
                   <b className="font-semibold">{a.titulo}</b>
                   {a.detalhe ? <span className="text-text-secondary"> {a.detalhe}</span> : null}
                 </li>

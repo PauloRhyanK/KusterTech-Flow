@@ -313,9 +313,9 @@ export function Critica({ dados }: { dados: CriticaNaTela }) {
               decidir={dados.decidir}
             />
           ))}
-          {dados.corrigidos.map((c) => (
+          {dados.corrigidos.map((c, i) => (
             <article
-              key={c.titulo}
+              key={i}
               className={cn(
                 'grid gap-1.5 rounded-padrao border border-l-[3px] border-border bg-surface px-3.5 py-3 opacity-65',
                 c.classe === 'bloqueador' ? 'border-l-erro' : 'border-l-atencao',
@@ -340,8 +340,8 @@ export function Critica({ dados }: { dados: CriticaNaTela }) {
                 {dados.sugestoes.length} {dados.sugestoes.length === 1 ? 'sugestão' : 'sugestões'}
               </summary>
               <ul className="mt-2 grid list-disc gap-1 pl-4 text-text-primary">
-                {dados.sugestoes.map((s) => (
-                  <li key={s}>{s}</li>
+                {dados.sugestoes.map((s, i) => (
+                  <li key={i}>{s}</li>
                 ))}
               </ul>
             </details>

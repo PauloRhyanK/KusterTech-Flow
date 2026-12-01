@@ -551,4 +551,29 @@ describe('crítico na conversa (E15b)', () => {
       'Crítico está na fila…',
     )
   })
+
+  test('achados com o mesmo título aparecem todos, sem chave repetida', () => {
+    const erro = vi.spyOn(console, 'error').mockImplementation(() => {})
+    render(
+      <Conversa
+        tela={com({
+          mensagens: [
+            {
+              ...FALA_DO_ESPECIALISTA,
+              autor: 'critico',
+              papel: 'critico',
+              rotulo: 'Crítico · Claude Sonnet',
+              achados: [
+                { classe: 'importante', titulo: 'Fuso.', detalhe: 'A' },
+                { classe: 'importante', titulo: 'Fuso.', detalhe: 'B' },
+              ],
+            },
+          ],
+        })}
+      />,
+    )
+    expect(screen.getAllByText('Fuso.')).toHaveLength(2)
+    expect(erro.mock.calls.flat().join(' ')).not.toMatch(/same key/)
+    erro.mockRestore()
+  })
 })
