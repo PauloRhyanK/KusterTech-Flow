@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { planoDoPrototipo } from './__fixtures__/plano-mestre'
+import { criticaDoPrototipo, planoDoPrototipo } from './__fixtures__/plano-mestre'
 import type { PlanoMestreProposto } from './contrato'
 import {
+  achadosDaRevisao,
+  AVISO_DAS_FALHAS_DO_CRITICO,
   AVISO_DAS_FALHAS_DO_PLANO,
   AVISO_DAS_INVALIDAS,
+  AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
   baseDoPainel,
+  estadoDepoisDaCritica,
+  mensagemDaCritica,
+  placar,
+  podeAprovarPlanoMestre,
+  rodadasDoPlano,
+  type AchadoNaTela,
+  type BaseDoPainel,
   hashDoPlanoMestre,
   mesmaBase,
   ordemTopologica,
@@ -264,9 +274,64 @@ describe('vezDoPlanoMestre', () => {
     expect(vezDoPlanoMestre({ ...f, ultimoAvisoEm: antes(1) }, AGORA)).toBeNull()
   })
 
-  it('válida espera o crítico (E15a): nada sozinho por enquanto', () => {
+  it('validada sem crítica → criticar_plano', () => {
     const r = { id: 'r1', estado: 'validada', critica: null }
+    expect(vezDoPlanoMestre(foto({ estado: 'em_critica', revisao: r }), AGORA)).toEqual({
+      tipo: 'criticar_plano',
+      revisaoId: 'r1',
+    })
+  })
+
+  it('alta na rodada 1 → consolidar ajuste_do_critico', () => {
+    const r = { id: 'r1', estado: 'validada', critica: 'ajustar' as const }
+    expect(
+      vezDoPlanoMestre(foto({ estado: 'em_critica', revisao: r, rodadasSemODono: 1 }), AGORA),
+    ).toEqual({ tipo: 'consolidar', motivo: 'ajuste_do_critico' })
+  })
+
+  it('alta na rodada 3 → aviso uma vez', () => {
+    const r = { id: 'r3', estado: 'validada', critica: 'ajustar' as const }
+    const f = foto({
+      estado: 'em_critica',
+      revisao: r,
+      rodadasSemODono: 3,
+      ultimoTurno: { falhou: false, em: antes(5), tentarDepoisDe: null },
+    })
+    expect(vezDoPlanoMestre(f, AGORA)).toEqual({
+      tipo: 'avisar_dono',
+      texto: AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
+    })
+    expect(vezDoPlanoMestre({ ...f, ultimoAvisoEm: antes(1) }, AGORA)).toBeNull()
+  })
+
+  it('pedido do dono depois da rodada 3 → consolidar pedido_do_dono', () => {
+    const r = { id: 'r3', estado: 'validada', critica: 'ajustar' as const }
+    expect(
+      vezDoPlanoMestre(
+        foto({ estado: 'em_critica', revisao: r, rodadasSemODono: 0, pedidoDoDono: true }),
+        AGORA,
+      ),
+    ).toEqual({ tipo: 'consolidar', motivo: 'pedido_do_dono' })
+  })
+
+  it('crítica aprovada (criticada) → null', () => {
+    const r = { id: 'r1', estado: 'criticada', critica: 'aprovado' as const }
     expect(vezDoPlanoMestre(foto({ estado: 'em_critica', revisao: r }), AGORA)).toBeNull()
+  })
+
+  it('três falhas seguidas do crítico → aviso do crítico', () => {
+    const r = { id: 'r1', estado: 'validada', critica: null }
+    const f = foto({
+      estado: 'em_critica',
+      revisao: r,
+      ultimoTurno: { falhou: true, em: antes(5), tentarDepoisDe: null },
+      falhasSeguidas: 3,
+      falhouOCritico: true,
+    })
+    expect(vezDoPlanoMestre(f, AGORA)).toEqual({
+      tipo: 'avisar_dono',
+      texto: AVISO_DAS_FALHAS_DO_CRITICO,
+    })
   })
 
   it('pedido do dono → consolidar pedido_do_dono', () => {
@@ -318,5 +383,277 @@ describe('vezDoPlanoMestre', () => {
       texto: AVISO_DAS_FALHAS_DO_PLANO,
     })
     expect(vezDoPlanoMestre({ ...f, ultimoAvisoEm: antes(1) }, AGORA)).toBeNull()
+  })
+})
+
+describe('achados do crítico', () => {
+  const EM = new Date('2026-12-01T15:00:00.000Z')
+
+  it('alta vira bloqueador com corrigir e discordar', () => {
+    const [a] = achadosDaRevisao(criticaDoPrototipo(), [])
+    expect(a).toEqual({
+      indice: 0,
+      classe: 'bloqueador',
+      gravidade: 'alta',
+      titulo: 'Qualquer usuário do Flow vê os pacientes.',
+      detalhe: 'A demanda 3 não diz quem pode abrir o painel. É dado de saúde.',
+      texto:
+        'Novo: Qualquer usuário do Flow vê os pacientes. A demanda 3 não diz quem pode abrir o painel. É dado de saúde.',
+      decisao: null,
+      acoes: ['corrigir', 'discordar'],
+    })
+  })
+
+  it('media vira importante com corrigir e aceitar como risco', () => {
+    const a = achadosDaRevisao(criticaDoPrototipo(), [])[1]!
+    expect(a).toMatchObject({
+      classe: 'importante',
+      titulo: 'Sem limite de pedidos por celular.',
+      detalhe: 'Alguém pode encher a agenda de pedidos falsos.',
+      acoes: ['corrigir', 'aceitar_risco'],
+    })
+  })
+
+  it('baixa vira sugestão sem ações', () => {
+    const a = achadosDaRevisao(criticaDoPrototipo(), [])[3]!
+    expect(a).toMatchObject({
+      classe: 'sugestao',
+      titulo: 'Mostrar o endereço da clínica na tela 3.',
+      detalhe: '',
+      acoes: [],
+    })
+  })
+
+  it('decisão gravada aparece no achado', () => {
+    const d = {
+      indice: 1,
+      acao: 'aceitar_risco' as const,
+      nota: 'Vale o risco.',
+      por: 'u1',
+      em: EM,
+    }
+    const a = achadosDaRevisao(criticaDoPrototipo(), [d])
+    expect(a[1]!.decisao).toEqual({
+      acao: 'aceitar_risco',
+      nota: 'Vale o risco.',
+      por: 'u1',
+      em: EM,
+    })
+    expect(a[0]!.decisao).toBeNull()
+  })
+
+  it('crítica fora do contrato não tem achados', () => {
+    expect(achadosDaRevisao(null, [])).toEqual([])
+    expect(achadosDaRevisao({ achados: 'x' }, [])).toEqual([])
+  })
+
+  it('placar do protótipo → 1/2/3', () => {
+    expect(placar(achadosDaRevisao(criticaDoPrototipo(), []))).toEqual({
+      bloqueadores: 1,
+      importantes: 2,
+      sugestoes: 3,
+    })
+  })
+
+  it('mensagem da crítica no singular e no plural', () => {
+    expect(mensagemDaCritica({ bloqueadores: 1, importantes: 2, sugestoes: 3 })).toBe(
+      'O crítico revisou o plano: 1 bloqueador, 2 importantes, 3 sugestões.',
+    )
+    expect(mensagemDaCritica({ bloqueadores: 0, importantes: 1, sugestoes: 1 })).toBe(
+      'O crítico revisou o plano: nenhum bloqueador, 1 importante, 1 sugestão.',
+    )
+    expect(mensagemDaCritica({ bloqueadores: 0, importantes: 0, sugestoes: 0 })).toBe(
+      'O crítico revisou o plano: nenhum bloqueador, nada para você decidir.',
+    )
+  })
+})
+
+describe('rodadasDoPlano', () => {
+  const critica = (altas: number) => ({
+    veredito: 'ajustar',
+    achados: Array.from({ length: altas }, (_, i) => ({ gravidade: 'alta', texto: `B${i}.` })),
+    resumo: '',
+  })
+
+  it('os três textos do protótipo', () => {
+    expect(
+      rodadasDoPlano([
+        { numero: 1, rodada: 1, motivo: 'inicio', critica: critica(2), estado: 'substituida' },
+        {
+          numero: 2,
+          rodada: 2,
+          motivo: 'ajuste_do_critico',
+          critica: critica(1),
+          estado: 'validada',
+        },
+      ]),
+    ).toEqual([
+      { rodada: 1, texto: '2 bloqueadores · resolvidos', atual: false },
+      { rodada: 2, texto: '1 bloqueador novo', atual: true },
+      { rodada: 3, texto: 'última antes de você', atual: false },
+    ])
+  })
+
+  it('conta só desde o último pedido do dono e mostra a crítica que falta', () => {
+    expect(
+      rodadasDoPlano([
+        { numero: 1, rodada: 1, motivo: 'inicio', critica: critica(1), estado: 'substituida' },
+        {
+          numero: 2,
+          rodada: 2,
+          motivo: 'ajuste_do_critico',
+          critica: critica(1),
+          estado: 'substituida',
+        },
+        { numero: 3, rodada: 1, motivo: 'pedido_do_dono', critica: null, estado: 'validada' },
+      ]),
+    ).toEqual([
+      { rodada: 1, texto: 'o crítico está revisando', atual: true },
+      { rodada: 2, texto: 'se precisar', atual: false },
+      { rodada: 3, texto: 'última antes de você', atual: false },
+    ])
+  })
+
+  it('inválida no meio fica na mesma rodada; sem bloqueador diz isso', () => {
+    expect(
+      rodadasDoPlano([
+        { numero: 1, rodada: 1, motivo: 'inicio', critica: null, estado: 'substituida' },
+        {
+          numero: 2,
+          rodada: 1,
+          motivo: 'plano_invalido',
+          critica: critica(0),
+          estado: 'criticada',
+        },
+      ])[0],
+    ).toEqual({ rodada: 1, texto: 'nenhum bloqueador', atual: true })
+  })
+})
+
+describe('estadoDepoisDaCritica', () => {
+  const achados = (d: Partial<Record<number, AchadoNaTela['decisao']>> = {}) =>
+    achadosDaRevisao(
+      criticaDoPrototipo(),
+      Object.entries(d).map(([i, x]) => ({ indice: Number(i), ...x! })),
+    )
+  const dec = (acao: 'aceitar_risco' | 'corrigir' | 'discordar') => ({
+    acao,
+    nota: null,
+    por: 'u1',
+    em: new Date(0),
+  })
+
+  it('bloqueador antes da 3ª rodada: o consolidar refaz sozinho', () => {
+    expect(estadoDepoisDaCritica({ achados: achados(), rodadasSemODono: 2 })).toEqual({
+      estado: 'em_critica',
+      aviso: null,
+    })
+  })
+
+  it('bloqueador na 3ª rodada: espera o dono com o aviso', () => {
+    expect(estadoDepoisDaCritica({ achados: achados(), rodadasSemODono: 3 })).toEqual({
+      estado: 'espera_o_dono',
+      aviso: AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
+    })
+  })
+
+  it('bloqueador discordado e importante sem decisão: espera o dono sem aviso', () => {
+    expect(
+      estadoDepoisDaCritica({ achados: achados({ 0: dec('discordar') }), rodadasSemODono: 1 }),
+    ).toEqual({ estado: 'espera_o_dono', aviso: null })
+  })
+
+  it('tudo decidido: pronto; sugestões não travam', () => {
+    const a = achados({ 0: dec('discordar'), 1: dec('aceitar_risco'), 2: dec('aceitar_risco') })
+    expect(estadoDepoisDaCritica({ achados: a, rodadasSemODono: 1 })).toEqual({
+      estado: 'pronto',
+      aviso: null,
+    })
+  })
+})
+
+describe('podeAprovarPlanoMestre', () => {
+  const BASE: BaseDoPainel = { decisoes: ['d1'], telas: ['v1'], pendencias: [] }
+  const dec = (acao: 'aceitar_risco' | 'corrigir' | 'discordar') => ({
+    acao,
+    nota: null,
+    por: 'u1',
+    em: new Date(0),
+  })
+  const tudoDecidido = () =>
+    achadosDaRevisao(criticaDoPrototipo(), [
+      { indice: 0, ...dec('discordar') },
+      { indice: 1, ...dec('aceitar_risco') },
+      { indice: 2, ...dec('aceitar_risco') },
+    ])
+  const e = (o: Partial<Parameters<typeof podeAprovarPlanoMestre>[0]> = {}) => ({
+    plano: { estado: 'pronto' as const },
+    revisao: { estado: 'criticada', hash: 'h', base: BASE },
+    ultima: true,
+    baseAgora: { decisoes: ['d1'], telas: ['v1'], pendencias: [] },
+    achados: tudoDecidido(),
+    turnoEmCurso: false,
+    moduloFabrica: true,
+    motorV2: true,
+    ...o,
+  })
+  const motivo = (o: Partial<Parameters<typeof podeAprovarPlanoMestre>[0]>) => {
+    const r = podeAprovarPlanoMestre(e(o))
+    return r.ok ? null : r.motivo
+  }
+
+  it('tudo decidido → ok', () => {
+    expect(podeAprovarPlanoMestre(e())).toEqual({ ok: true })
+  })
+
+  it('o crítico ainda não revisou', () => {
+    expect(motivo({ revisao: { estado: 'validada', hash: 'h', base: BASE }, achados: [] })).toBe(
+      'O crítico ainda não revisou esta versão.',
+    )
+    expect(motivo({ revisao: null })).toBe('O crítico ainda não revisou esta versão.')
+    expect(motivo({ ultima: false })).toBe('O crítico ainda não revisou esta versão.')
+  })
+
+  it('bloqueador aberto', () => {
+    const achados = achadosDaRevisao(criticaDoPrototipo(), [
+      { indice: 1, ...dec('aceitar_risco') },
+      { indice: 2, ...dec('aceitar_risco') },
+    ])
+    expect(motivo({ revisao: { estado: 'validada', hash: 'h', base: BASE }, achados })).toBe(
+      'Há um bloqueador aberto.',
+    )
+  })
+
+  it('corrigir não vale como decisão enquanto não há revisão nova', () => {
+    const achados = achadosDaRevisao(criticaDoPrototipo(), [
+      { indice: 0, ...dec('discordar') },
+      { indice: 1, ...dec('corrigir') },
+      { indice: 2, ...dec('aceitar_risco') },
+    ])
+    expect(motivo({ achados })).toBe('Decida os importantes: corrigir ou aceitar como risco.')
+  })
+
+  it('importante sem decisão', () => {
+    const achados = achadosDaRevisao(criticaDoPrototipo(), [{ indice: 0, ...dec('discordar') }])
+    expect(motivo({ achados })).toBe('Decida os importantes: corrigir ou aceitar como risco.')
+  })
+
+  it('o painel mudou', () => {
+    expect(motivo({ baseAgora: { decisoes: ['d1', 'd2'], telas: ['v1'], pendencias: [] } })).toBe(
+      'O painel mudou depois desta versão; consolide de novo.',
+    )
+  })
+
+  it('turno em curso', () => {
+    expect(motivo({ turnoEmCurso: true })).toBe('Espere o parceiro terminar.')
+  })
+
+  it('já aprovado', () => {
+    expect(motivo({ plano: { estado: 'aprovado' } })).toBe('Este plano já foi aprovado.')
+  })
+
+  it('sem a Fábrica 2.0', () => {
+    expect(motivo({ moduloFabrica: false })).toBe('Ligue a Fábrica 2.0 neste projeto para aprovar.')
+    expect(motivo({ motorV2: false })).toBe('Ligue a Fábrica 2.0 neste projeto para aprovar.')
   })
 })

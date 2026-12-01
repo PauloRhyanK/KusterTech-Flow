@@ -1,12 +1,14 @@
 /**
  * Regras puras do plano mestre (P2, E13a): a conferência determinística do que o turno `consolidar` propõe, o
  * hash do conteúdo exato que o dono aprova, a base do painel que deixa uma revisão desatualizada e a vez dos
- * turnos do plano mestre. O agente só propõe; o service lê, decide aqui e grava.
+ * turnos do plano mestre. O agente só propõe; o service lê, decide aqui e grava. A crítica (E15a): achados por
+ * classe (bloqueador, importante, sugestão = `alta`, `media`, `baixa`), rodadas e quando o dono pode aprovar.
  */
 import { createHash } from 'node:crypto'
 import { normalizado } from '@/modules/conhecimento/extracao'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
-import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
+import { respostaDoCriticoSchema } from '@/modules/fabrica-operacao/contrato-do-planejamento'
+import { MAX_FALHAS_SEGUIDAS, vereditoDaCritica } from '@/modules/fabrica-operacao/turnos'
 import type { PlanoMestreProposto, RespostaDaConsolidacao } from './contrato'
 import type { FotoDaIdeia } from './model'
 
@@ -264,6 +266,235 @@ export function rotuloDaLiberacao(d: { dependeDe: readonly number[] }): string {
   return `Depois ${lista} no ar`
 }
 
+// ---------------------------------------------------------------- crítica (E15a)
+
+/** Rodadas do crítico desde o último pedido do dono; na terceira com bloqueador, o dono decide. */
+export const MAX_RODADAS_DO_CRITICO = 3
+/** Gravidade do contrato do crítico (#341) → como a tela 7 chama. */
+export const CLASSE_DO_ACHADO = {
+  alta: 'bloqueador',
+  media: 'importante',
+  baixa: 'sugestao',
+} as const
+export type Gravidade = keyof typeof CLASSE_DO_ACHADO
+export type ClasseDoAchado = (typeof CLASSE_DO_ACHADO)[Gravidade]
+export const ACOES_NO_ACHADO = ['aceitar_risco', 'corrigir', 'discordar'] as const
+export type AcaoNoAchado = (typeof ACOES_NO_ACHADO)[number]
+export const ehAcaoNoAchado = (v: unknown): v is AcaoNoAchado =>
+  typeof v === 'string' && (ACOES_NO_ACHADO as readonly string[]).includes(v)
+
+const ACOES: Record<ClasseDoAchado, AcaoNoAchado[]> = {
+  bloqueador: ['corrigir', 'discordar'],
+  importante: ['corrigir', 'aceitar_risco'],
+  sugestao: [],
+}
+
+export interface DecisaoNoAchado {
+  acao: AcaoNoAchado
+  nota: string | null
+  por: string
+  em: Date
+}
+
+export interface AchadoNaTela {
+  indice: number
+  classe: ClasseDoAchado
+  gravidade: Gravidade
+  titulo: string
+  detalhe: string
+  /** O texto do achado como o crítico escreveu (o que a decisão guarda). */
+  texto: string
+  decisao: DecisaoNoAchado | null
+  /** bloqueador: corrigir, discordar; importante: corrigir, aceitar_risco; sugestão: nenhuma. */
+  acoes: AcaoNoAchado[]
+}
+
+/** A crítica guardada, lida de novo pelo contrato; fora dele, nenhuma. */
+export function lerCritica(critica: unknown) {
+  if (critica === null || critica === undefined) return null
+  const lida = respostaDoCriticoSchema.safeParse(critica)
+  return lida.success ? lida.data : null
+}
+
+/** O veredito da política (#341: só `alta` bloqueia) da crítica guardada; sem crítica, null. */
+export function vereditoGuardado(critica: unknown): 'aprovado' | 'ajustar' | null {
+  const c = lerCritica(critica)
+  return c === null ? null : vereditoDaCritica(c)
+}
+
+/** "Novo: X. Y." → título "X.", detalhe "Y." (o "Novo:"/"Persiste:" do histórico sai da tela). */
+function dividir(texto: string): { titulo: string; detalhe: string } {
+  const limpo = texto.replace(/^\s*(novo|persiste)\s*:\s*/i, '').trim()
+  const m = /^(.+?[.!?])(?:\s+([\s\S]*))?$/.exec(limpo)
+  if (!m) return { titulo: limpo, detalhe: '' }
+  return { titulo: m[1]!.trim(), detalhe: (m[2] ?? '').trim() }
+}
+
+export function achadosDaRevisao(
+  critica: unknown,
+  decisoes: readonly ({ indice: number } & DecisaoNoAchado)[],
+): AchadoNaTela[] {
+  const c = lerCritica(critica)
+  if (c === null) return []
+  return c.achados.map((a, indice) => {
+    const classe = CLASSE_DO_ACHADO[a.gravidade]
+    const d = decisoes.find((x) => x.indice === indice)
+    return {
+      indice,
+      classe,
+      gravidade: a.gravidade,
+      ...dividir(a.texto),
+      texto: a.texto,
+      decisao: d ? { acao: d.acao, nota: d.nota, por: d.por, em: d.em } : null,
+      acoes: [...ACOES[classe]],
+    }
+  })
+}
+
+export function placar(a: readonly AchadoNaTela[]): {
+  bloqueadores: number
+  importantes: number
+  sugestoes: number
+} {
+  return {
+    bloqueadores: a.filter((x) => x.classe === 'bloqueador').length,
+    importantes: a.filter((x) => x.classe === 'importante').length,
+    sugestoes: a.filter((x) => x.classe === 'sugestao').length,
+  }
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+
+/** "O crítico revisou o plano: 1 bloqueador, 2 importantes, 3 sugestões." */
+export function mensagemDaCritica(p: ReturnType<typeof placar>): string {
+  const partes = [
+    p.bloqueadores === 0
+      ? 'nenhum bloqueador'
+      : plural(p.bloqueadores, 'bloqueador', 'bloqueadores'),
+  ]
+  if (p.importantes > 0) partes.push(plural(p.importantes, 'importante', 'importantes'))
+  if (p.sugestoes > 0) partes.push(plural(p.sugestoes, 'sugestão', 'sugestões'))
+  if (partes.length === 1 && p.bloqueadores === 0) partes.push('nada para você decidir')
+  return `O crítico revisou o plano: ${partes.join(', ')}.`
+}
+
+/** Bloqueador fica aberto até o dono discordar ('corrigir' só vale quando a revisão nova chega). */
+const bloqueadorAberto = (a: AchadoNaTela) =>
+  a.classe === 'bloqueador' && a.decisao?.acao !== 'discordar'
+/** Importante fica sem decisão até o dono aceitar como risco ('corrigir' idem). */
+const importanteAberto = (a: AchadoNaTela) =>
+  a.classe === 'importante' && a.decisao?.acao !== 'aceitar_risco'
+
+export const AVISO_DO_BLOQUEADOR_NA_TERCEIRA =
+  'O crítico ainda vê um bloqueador depois de três rodadas. Veja e decida como seguir.'
+
+/**
+ * O estado do plano depois da crítica (ou de uma decisão do dono sobre ela): bloqueador aberto antes da 3ª
+ * rodada, o `consolidar` refaz sozinho (`em_critica`); na 3ª, o dono decide (com o aviso único); importante sem
+ * decisão espera o dono; o resto está pronto para aprovar. Sugestão nunca trava.
+ */
+export function estadoDepoisDaCritica(e: {
+  achados: readonly AchadoNaTela[]
+  /** Rodadas já criticadas desde o último pedido do dono, contando esta. */
+  rodadasSemODono: number
+}): { estado: 'em_critica' | 'espera_o_dono' | 'pronto'; aviso: string | null } {
+  if (e.achados.some(bloqueadorAberto)) {
+    return e.rodadasSemODono < MAX_RODADAS_DO_CRITICO
+      ? { estado: 'em_critica', aviso: null }
+      : { estado: 'espera_o_dono', aviso: AVISO_DO_BLOQUEADOR_NA_TERCEIRA }
+  }
+  if (e.achados.some(importanteAberto)) return { estado: 'espera_o_dono', aviso: null }
+  return { estado: 'pronto', aviso: null }
+}
+
+/**
+ * As rodadas da tela 7 (desde o último pedido do dono: a revisão `inicio` ou `pedido_do_dono` mais nova). Por
+ * rodada, vale a revisão mais nova dela (uma inválida refeita fica na mesma rodada).
+ */
+export function rodadasDoPlano(
+  revisoes: readonly {
+    numero: number
+    rodada: number
+    motivo: string
+    critica: unknown
+    estado: string
+  }[],
+): { rodada: number; texto: string; atual: boolean }[] {
+  const ordem = [...revisoes].sort((a, b) => a.numero - b.numero)
+  let inicio = 0
+  ordem.forEach((r, i) => {
+    if (r.motivo === 'inicio' || r.motivo === 'pedido_do_dono') inicio = i
+  })
+  const ciclo = ordem.slice(inicio)
+  const ultima = ciclo.at(-1)
+  return Array.from({ length: MAX_RODADAS_DO_CRITICO }, (_, i) => {
+    const rodada = i + 1
+    const daRodada = ciclo.filter((r) => r.rodada === rodada).at(-1)
+    const atual = daRodada !== undefined && daRodada === ultima
+    if (daRodada === undefined) {
+      return {
+        rodada,
+        texto: rodada === MAX_RODADAS_DO_CRITICO ? 'última antes de você' : 'se precisar',
+        atual,
+      }
+    }
+    const c = lerCritica(daRodada.critica)
+    if (c === null) return { rodada, texto: 'o crítico está revisando', atual }
+    const b = c.achados.filter((a) => a.gravidade === 'alta').length
+    if (b === 0) return { rodada, texto: 'nenhum bloqueador', atual }
+    const nome = plural(b, 'bloqueador', 'bloqueadores')
+    return {
+      rodada,
+      texto: atual
+        ? `${nome} ${b === 1 ? 'novo' : 'novos'}`
+        : `${nome} · ${b === 1 ? 'resolvido' : 'resolvidos'}`,
+      atual,
+    }
+  })
+}
+
+export const PODE_APROVAR = {
+  semCritica: 'O crítico ainda não revisou esta versão.',
+  bloqueador: 'Há um bloqueador aberto.',
+  importantes: 'Decida os importantes: corrigir ou aceitar como risco.',
+  painel: 'O painel mudou depois desta versão; consolide de novo.',
+  turno: 'Espere o parceiro terminar.',
+  aprovado: 'Este plano já foi aprovado.',
+  fabrica: 'Ligue a Fábrica 2.0 neste projeto para aprovar.',
+} as const
+
+/**
+ * O dono pode aprovar a revisão? Ela tem de ser a última, criticada (sem crítica, ou só com o bloqueador do
+ * crítico, ainda não), sem bloqueador aberto (discordar conta como decidido), com cada importante aceito como
+ * risco e sobre o mesmo painel de agora. Quem aprova confere tudo de novo dentro da transação.
+ */
+export function podeAprovarPlanoMestre(e: {
+  plano: { estado: EstadoDoPlanoMestre }
+  revisao: { estado: string; hash: string; base: BaseDoPainel } | null
+  ultima: boolean
+  baseAgora: BaseDoPainel
+  achados: readonly AchadoNaTela[]
+  turnoEmCurso: boolean
+  moduloFabrica: boolean
+  motorV2: boolean
+}): { ok: true } | { ok: false; motivo: string } {
+  const nao = (motivo: string) => ({ ok: false as const, motivo })
+  if (e.plano.estado === 'aprovado') return nao(PODE_APROVAR.aprovado)
+  if (!e.moduloFabrica || !e.motorV2) return nao(PODE_APROVAR.fabrica)
+  if (e.turnoEmCurso) return nao(PODE_APROVAR.turno)
+  const r = e.revisao
+  const criticada =
+    r !== null &&
+    e.ultima &&
+    (r.estado === 'criticada' ||
+      (r.estado === 'validada' && e.achados.some((a) => a.classe === 'bloqueador')))
+  if (!criticada) return nao(PODE_APROVAR.semCritica)
+  if (e.achados.some(bloqueadorAberto)) return nao(PODE_APROVAR.bloqueador)
+  if (e.achados.some(importanteAberto)) return nao(PODE_APROVAR.importantes)
+  if (!mesmaBase(r.base, e.baseAgora)) return nao(PODE_APROVAR.painel)
+  return { ok: true }
+}
+
 // ---------------------------------------------------------------- vez do plano mestre
 
 /** Plano inválido seguido: na terceira, o parceiro para e o dono decide. */
@@ -272,6 +503,8 @@ export const AVISO_DAS_INVALIDAS =
   'Não consegui fechar um plano válido em três tentativas. Veja os problemas e me diga como seguir.'
 export const AVISO_DAS_FALHAS_DO_PLANO =
   'Não consegui montar o plano: o parceiro falhou três vezes seguidas. Peça de novo quando quiser.'
+export const AVISO_DAS_FALHAS_DO_CRITICO =
+  'O crítico falhou três vezes seguidas ao revisar o plano. Peça a revisão de novo quando quiser.'
 
 export type VezDoPlanoMestre =
   | { tipo: 'consolidar'; motivo: MotivoDaConsolidacao }
@@ -281,7 +514,7 @@ export type VezDoPlanoMestre =
 /**
  * A vez do plano mestre da ideia (um turno do Estúdio por ideia por vez). `consolidando` = o dono pediu (ou pediu
  * de novo) e o turno ainda não respondeu; `em_critica` = há uma revisão desta rodada: inválida, o parceiro refaz
- * até 3 seguidas; válida, a vez é do crítico (E15a). Falha recente espera o recuo; 3 falhas seguidas (ou 3
+ * até 3 seguidas; válida, a vez é do crítico (E15a), e o bloqueador dele faz o parceiro refazer até a 3ª rodada. Falha recente espera o recuo; 3 falhas seguidas (ou 3
  * inválidas) avisam o dono uma vez, e quem chama deixa o plano esperando o dono.
  */
 export function vezDoPlanoMestre(
@@ -297,6 +530,8 @@ export function vezDoPlanoMestre(
     /** Turnos `consolidar` que falharam seguidos desde o último aviso ou fala do dono. */
     falhasSeguidas: number
     ultimoAvisoEm: Date | null
+    /** O último turno do plano foi do crítico (`criticar_plano`): o aviso das falhas fala dele. */
+    falhouOCritico?: boolean
   },
   agora: Date,
 ): VezDoPlanoMestre | null {
@@ -308,7 +543,9 @@ export function vezDoPlanoMestre(
       ? null
       : { tipo: 'avisar_dono', texto }
   const t = f.ultimoTurno
-  if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) return avisar(AVISO_DAS_FALHAS_DO_PLANO)
+  if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
+    return avisar(f.falhouOCritico ? AVISO_DAS_FALHAS_DO_CRITICO : AVISO_DAS_FALHAS_DO_PLANO)
+  }
   if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
   if (f.pedidoDoDono) return { tipo: 'consolidar', motivo: 'pedido_do_dono' }
   if (f.estado === 'consolidando') return { tipo: 'consolidar', motivo: 'inicio' }
@@ -316,6 +553,16 @@ export function vezDoPlanoMestre(
     if (f.invalidasSeguidas >= MAX_INVALIDAS_SEGUIDAS) return avisar(AVISO_DAS_INVALIDAS)
     return { tipo: 'consolidar', motivo: 'plano_invalido' }
   }
-  // revisão válida: a crítica (E15a) decide o que vem depois
+  // revisão válida: sem crítica, a vez é do crítico; com bloqueador (só `alta`, #341), o parceiro refaz até a 3ª
+  // rodada e depois o dono decide; criticada (sem bloqueador aberto), nada sozinho
+  if (f.revisao?.estado === 'validada') {
+    if (f.revisao.critica === null) return { tipo: 'criticar_plano', revisaoId: f.revisao.id }
+    if (f.revisao.critica === 'ajustar') {
+      if (f.rodadasSemODono < MAX_RODADAS_DO_CRITICO) {
+        return { tipo: 'consolidar', motivo: 'ajuste_do_critico' }
+      }
+      return avisar(AVISO_DO_BLOQUEADOR_NA_TERCEIRA)
+    }
+  }
   return null
 }
