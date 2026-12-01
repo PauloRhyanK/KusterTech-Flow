@@ -241,6 +241,7 @@ def _comparacoes(tarefa, flow, saida, aprovadas, vindas, implementadas) -> list:
             "regioes": (c.get("regioes") or [])[:MAX_REGIOES],
             "alturaAprovada": c.get("alturaAprovada"),
             "alturaImplementada": c.get("alturaImplementada"),
+            "alturaComparada": c.get("alturaComparada"),
             "implementadaId": implementada,
             "aprovadaId": imagens["aprovada"],
             "diferencaId": imagens["diferenca"],

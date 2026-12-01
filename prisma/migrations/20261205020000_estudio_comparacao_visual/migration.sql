@@ -20,6 +20,7 @@ CREATE TABLE "ComparacaoVisual" (
     "regioes" JSONB NOT NULL DEFAULT '[]',
     "alturaAprovada" INTEGER,
     "alturaImplementada" INTEGER,
+    "alturaComparada" INTEGER,
     "motivo" TEXT,
     "aprovadaId" TEXT,
     "implementadaId" TEXT,

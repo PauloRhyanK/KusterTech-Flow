@@ -241,6 +241,8 @@ export const comparacaoDoTesteSchema = z.discriminatedUnion('estado', [
       .max(20),
     alturaAprovada: altura,
     alturaImplementada: altura,
+    /** Até onde a comparação foi (a menor das duas alturas, no máximo 6000 px): "comparado até 6000 px". */
+    alturaComparada: z.number().int().min(1).max(6000),
     implementadaId: z.uuid(),
     aprovadaId: z.uuid(),
     diferencaId: z.uuid(),

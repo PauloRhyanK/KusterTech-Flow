@@ -2367,6 +2367,8 @@ model ComparacaoVisual {
   regioes            Json     @default("[]")
   alturaAprovada     Int?
   alturaImplementada Int?
+  /// Até onde a comparação foi: a menor das duas alturas, no máximo 6000 px ("comparado até 6000 px").
+  alturaComparada    Int?
   motivo             String?
   /// ArquivoDaDemanda COMPARACAO
   aprovadaId         String?

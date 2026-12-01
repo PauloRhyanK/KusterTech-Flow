@@ -286,6 +286,7 @@ describe('comparacoesDoResultado (E20)', () => {
     regioes: [{ x: 1, y: 2, largura: 3, altura: 4 }],
     alturaAprovada: 900,
     alturaImplementada: 1400,
+    alturaComparada: 900,
     implementadaId: ID(1),
     aprovadaId: ID(2),
     diferencaId: ID(3),
@@ -343,6 +344,7 @@ describe('comparacoesDoResultado (E20)', () => {
       { ...pronta, regioes },
       { ...pronta, extra: 1 },
       { ...pronta, aprovadaId: 'x' },
+      { ...pronta, alturaComparada: 6001 },
     ]) {
       const r = comparacoesDoResultado({ comparacoes: [ruim] }, pedidas)
       expect(r.descartadas).toBe(1)

@@ -859,6 +859,7 @@ async function gravarComparacoes(
         regioes: l.regioes,
         alturaAprovada: l.alturaAprovada,
         alturaImplementada: l.alturaImplementada,
+        alturaComparada: l.alturaComparada,
         implementadaId: l.implementadaId,
         aprovadaId: l.aprovadaId,
         diferencaId: l.diferencaId,

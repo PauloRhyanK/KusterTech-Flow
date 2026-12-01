@@ -198,7 +198,7 @@ class ComparacaoVisualTest(unittest.TestCase):
     PRONTA = {
         "indice": 0, "telaId": TELA, "versaoId": VERSAO, "percentual": 3.2,
         "regioes": [{"x": 1, "y": 2, "largura": 3, "altura": 4}],
-        "alturaAprovada": 900, "alturaImplementada": 1400,
+        "alturaAprovada": 900, "alturaImplementada": 1400, "alturaComparada": 900,
         "arquivoAprovada": "/qa/saida/desktop-0-aprovada.png", "arquivoDiferenca": "/qa/saida/desktop-0-diferenca.png",
     }
 
@@ -217,7 +217,7 @@ class ComparacaoVisualTest(unittest.TestCase):
         self.assertEqual(r["saida"]["comparacoes"], [{
             "indice": 0, "telaId": TELA, "versaoId": VERSAO, "estado": "pronta", "percentual": 3.2,
             "regioes": [{"x": 1, "y": 2, "largura": 3, "altura": 4}], "alturaAprovada": 900,
-            "alturaImplementada": 1400, "implementadaId": implementada, "aprovadaId": aprovada,
+            "alturaImplementada": 1400, "alturaComparada": 900, "implementadaId": implementada, "aprovadaId": aprovada,
             "diferencaId": diferenca,
         }])
         # as imagens da comparação não entram nas capturas do evento `teste`
