@@ -224,6 +224,8 @@ describe('Planejar comigo abre o Estúdio', () => {
           repositorios: [{ id: expect.any(String), nome: 'exemplo/r-1' }],
         },
       ],
+      // sem canvas, a folha não tem "Telas desta demanda" (E10)
+      telas: null,
     })
   })
 
