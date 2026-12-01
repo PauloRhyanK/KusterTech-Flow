@@ -2,8 +2,10 @@ import { describe, expect, test } from 'vitest'
 import {
   CONTEUDOS_ACEITOS,
   URGENCIA_SEM_MUDANCA,
+  LIMITE_DAS_COMPARACOES,
   avaliarArquivo,
   aplicarEvento,
+  limiteDoTipoDeArquivo,
   anexoDeRelatoVencido,
   capturaVencida,
   compararEvento,
@@ -743,6 +745,23 @@ describe('arquivos', () => {
       erro: 'Tipo de arquivo não aceito.',
     })
     expect(CONTEUDOS_ACEITOS.desenho).toContain('text/html')
+  })
+
+  test('imagens da comparação visual têm cota própria de 20 MB (E20)', () => {
+    const comparacao = { tipo: 'comparacao' as const, conteudo: 'image/png' }
+    // o uso passado é o da cota dela (só as imagens da comparação): a demanda cheia não importa
+    expect(avaliarArquivo({ ...comparacao, tamanho: 2 * MB, usadoNaDemanda: 18 * MB }).ok).toBe(
+      true,
+    )
+    expect(avaliarArquivo({ ...comparacao, tamanho: 2 * MB + 1, usadoNaDemanda: 18 * MB })).toEqual(
+      {
+        ok: false,
+        status: 413,
+        erro: 'As imagens da comparação passariam de 20 MB.',
+      },
+    )
+    expect(limiteDoTipoDeArquivo('comparacao')).toBe(LIMITE_DAS_COMPARACOES)
+    expect(limiteDoTipoDeArquivo('captura')).toBe(100 * MB)
   })
 
   test('anexo aceita vídeo MP4, WebM e MOV; captura não', () => {

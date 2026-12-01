@@ -545,3 +545,60 @@ describe('o Flow guarda a comparação visual (E20)', () => {
     expect(t?.qa?.aprovadas?.[0]?.html).toBe('<head></head><main>ok</main>')
   })
 })
+
+describe('cota das imagens da comparação (E20)', () => {
+  const MB = 1024 * 1024
+  const guardar = (demandaId: string, tipo: 'captura' | 'comparacao') =>
+    guardarArquivo({
+      demandaId,
+      arquivoId: crypto.randomUUID(),
+      tipo,
+      nome: tipo === 'comparacao' ? 'desktop-0-aprovada.png' : 'desktop.png',
+      conteudo: 'image/png',
+      tamanhoDeclarado: PNG.byteLength,
+      corpo: new Blob([PNG]).stream(),
+      tela: 'desktop',
+      enviadoPor: 'fabrica',
+    })
+  const ocupar = (demandaId: string, tipo: 'ANEXO' | 'COMPARACAO', tamanho: number) =>
+    db.arquivoDaDemanda.create({
+      data: {
+        id: crypto.randomUUID(),
+        demandaId,
+        tipo,
+        nome: 'ocupa.png',
+        conteudo: 'image/png',
+        tamanho,
+        enviadoPor: 'fabrica',
+      },
+    })
+
+  test('a comparação não conta nos 100 MB da demanda, e a captura não conta nos 20 MB', async () => {
+    const demandaId = await demandaComTelas()
+    await ocupar(demandaId, 'ANEXO', 100 * MB - 10)
+    expect((await guardar(demandaId, 'comparacao')).status).toBe(201)
+    await ocupar(demandaId, 'COMPARACAO', 20 * MB - 10)
+    expect((await guardar(demandaId, 'comparacao')).status).toBe(413)
+    await db.arquivoDaDemanda.deleteMany({ where: { demandaId, tipo: 'ANEXO' } })
+    expect((await guardar(demandaId, 'captura')).status).toBe(201)
+  })
+
+  test('sem espaço para as imagens, a tarefa pula as comparações com o motivo', async () => {
+    const demandaId = await demandaEmTeste([
+      { rota: '/agenda', conferir: 'Os horários aparecem.', tela: telas[0]!.telaId },
+    ])
+    await ocupar(demandaId, 'COMPARACAO', 20 * MB - 1024)
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    expect(t?.qa?.aprovadas).toBeUndefined()
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno.comparacoes).toEqual([
+      {
+        indice: 0,
+        telaId: telas[0]!.telaId,
+        versaoId: telas[0]!.versaoId,
+        rota: '/agenda',
+        motivo: 'sem espaço para as imagens da comparação',
+      },
+    ])
+  })
+})

@@ -232,6 +232,24 @@ describe('aprovadasParaOTeste (E20)', () => {
     ])
   })
 
+  test('sem espaço para as imagens, nada vai e todas ficam com motivo', () => {
+    const r = aprovadasParaOTeste(
+      [{ rota: '/a', conferir: 'x', tela: T(1) }],
+      new Map([[T(1), vigente(1)]]),
+      new Set([T(1)]),
+      { semEspaco: true },
+    )
+    expect(r.enviadas).toEqual([])
+    expect(r.pedidas).toEqual([
+      {
+        indice: 0,
+        telaId: T(1),
+        versaoId: V(1),
+        motivo: 'sem espaço para as imagens da comparação',
+      },
+    ])
+  })
+
   test('tela sem versão aprovada ou fora da demanda fica de fora com motivo', () => {
     const r = aprovadasParaOTeste(
       [

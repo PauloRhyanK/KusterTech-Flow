@@ -18,7 +18,7 @@ class FlowFalso:
 
     def enviar_captura(self, turno, captura, tela, png, papel="implementada", indice=None):
         if papel == self.recusa_papel:
-            raise qa.FlowIndisponivel("POST captura: HTTP 413")
+            raise qa.ArquivoRecusado("POST captura: HTTP 413")
         self.capturas.append((turno, captura, tela, len(png), papel, indice))
 
 
@@ -139,6 +139,12 @@ class QaTest(unittest.TestCase):
         r = qa.testar({**self.tarefa, "repo": "outro/repo"}, self.config, FlowFalso())
         self.assertEqual(r["tipo"], "erro_de_configuracao")
 
+
+
+    def test_captura_da_rota_recusada_por_espaco_nao_derruba_o_teste(self):
+        r = qa.testar(self.tarefa, self.config, FlowFalso(recusa_papel="implementada"), rodar=self.rodar_com(None))
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("espaço", r["motivo"])
 
 
 TELA = "0b6f7a3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
@@ -280,6 +286,16 @@ class ComparacaoVisualTest(unittest.TestCase):
         cliente.enviar_captura("t1", "c2", "desktop", b"png", papel="diferenca", indice=3)
         self.assertEqual(urls[0], "http://flow/api/fabrica/operacao/turnos/t1/capturas?id=c1&tela=desktop")
         self.assertTrue(urls[1].endswith("?id=c2&tela=desktop&papel=diferenca&indice=3"))
+
+    def test_413_vira_arquivo_recusado_e_5xx_continua_transitorio(self):
+        import flow
+
+        respostas = iter([413, 503])
+        cliente = flow.ClienteFlow("http://flow", "fw_x", transporte=lambda *a: (next(respostas), {}, b"{}"))
+        with self.assertRaises(flow.ArquivoRecusado):
+            cliente.enviar_captura("t1", "c1", "desktop", b"png")
+        with self.assertRaises(flow.FlowIndisponivel):
+            cliente.enviar_captura("t1", "c1", "desktop", b"png")
 
 
 if __name__ == "__main__":

@@ -151,6 +151,8 @@ export function historicoDasVersoes(
 
 /** HTML aprovado acima disto não vai ao teste: a comparação fica "Sem comparação" com o motivo. */
 export const LIMITE_DO_HTML_COMPARADO = 200 * 1024
+/** Espaço livre mínimo na cota das imagens da comparação (20 MB) para pedir comparações no teste. */
+export const ESPACO_MINIMO_DAS_COMPARACOES = 4 * 1024 * 1024
 /** Telas comparadas por teste (uma captura a mais por tela, no Chromium que o teste já abre). */
 export const MAX_TELAS_COMPARADAS = 6
 
@@ -185,6 +187,8 @@ export function aprovadasParaOTeste(
   rotas: readonly { rota?: string; conferir?: string; tela?: string }[],
   vigentes: ReadonlyMap<string, AprovadaVigente>,
   telasDaDemanda: ReadonlySet<string>,
+  /** Sem espaço na cota das imagens da comparação: nenhuma tela vai, todas ficam com o motivo. */
+  opcoes: { semEspaco?: boolean } = {},
 ): { enviadas: AprovadaNoTeste[]; pedidas: ComparacaoPedida[] } {
   const enviadas: AprovadaNoTeste[] = []
   const pedidas: ComparacaoPedida[] = []
@@ -201,7 +205,9 @@ export function aprovadasParaOTeste(
       return
     }
     const pedida = { indice, telaId, versaoId: v.versaoId }
-    if (new TextEncoder().encode(v.html).length > LIMITE_DO_HTML_COMPARADO) {
+    if (opcoes.semEspaco) {
+      pedidas.push({ ...pedida, motivo: 'sem espaço para as imagens da comparação' })
+    } else if (new TextEncoder().encode(v.html).length > LIMITE_DO_HTML_COMPARADO) {
       pedidas.push({ ...pedida, motivo: 'tela grande demais para comparar' })
     } else if (enviadas.length >= MAX_TELAS_COMPARADAS) {
       pedidas.push({ ...pedida, motivo: `mais de ${MAX_TELAS_COMPARADAS} telas no teste` })

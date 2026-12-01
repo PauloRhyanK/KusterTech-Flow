@@ -20,6 +20,10 @@ class ResultadoRecusado(Exception):
     """Definitivo: o Flow recusou o corpo (4xx); reenviar não adianta."""
 
 
+class ArquivoRecusado(ResultadoRecusado):
+    """O Flow recusou o arquivo por tamanho ou espaço (413): reenviar não adianta."""
+
+
 class TurnoObsoleto(Exception):
     """O turno não é mais deste worker (encerrado, vencido ou de outro): pare a execução."""
 
@@ -102,6 +106,8 @@ class ClienteFlow:
             status, _, _ = self._transporte("POST", self.base + caminho, headers, png)
         except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe
             raise FlowIndisponivel(f"POST captura: {type(erro).__name__}") from None
+        if status == 413:
+            raise ArquivoRecusado("POST captura: HTTP 413")
         if status not in (200, 201):
             raise FlowIndisponivel(f"POST captura: HTTP {status}")
 

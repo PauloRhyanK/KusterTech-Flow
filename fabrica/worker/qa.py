@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import uuid
 
-from flow import FlowIndisponivel, ResultadoRecusado
+from flow import ArquivoRecusado, FlowIndisponivel, ResultadoRecusado
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "qa_navegador.mjs"
 # a diferença de pixels (E20), injetada pelo qa_navegador.mjs na página de comparação
@@ -154,7 +154,15 @@ def navegar(
         arquivo = _arquivo_da_saida(saida, item.get("arquivo"))
         if arquivo is not None:
             captura = str(uuid.uuid4())
-            flow.enviar_captura(tarefa["execucaoId"], captura, item["tela"], arquivo.read_bytes())
+            try:
+                flow.enviar_captura(tarefa["execucaoId"], captura, item["tela"], arquivo.read_bytes())
+            except ArquivoRecusado:
+                # a demanda está sem espaço (100 MB): não é falha do produto; o dono libera espaço
+                shutil.rmtree(saida, ignore_errors=True)
+                return {
+                    "tipo": "erro_de_configuracao",
+                    "motivo": "a demanda está sem espaço para as capturas do teste (limite de 100 MB)",
+                }
             capturas.append(captura)
             if item.get("tela") == "desktop" and isinstance(item.get("indice"), int):
                 implementadas[item["indice"]] = captura

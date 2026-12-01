@@ -10,7 +10,7 @@ import type { Andamento } from './mudanca'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
-import { jsonCanonico } from '@/modules/demandas/transicoes'
+import { LIMITE_DAS_COMPARACOES, jsonCanonico } from '@/modules/demandas/transicoes'
 import { termosDaBusca } from '@/modules/conhecimento/model'
 import {
   reuniaoParaAnexar,
@@ -25,9 +25,10 @@ import {
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
 import { proximaTentativa } from './agenda'
-import { registrarEventoNa } from '@/modules/demandas/service'
+import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
+  ESPACO_MINIMO_DAS_COMPARACOES,
   aprovadasParaOTeste,
   comparacoesDoResultado,
   nomeDaImagemDaComparacao,
@@ -711,7 +712,7 @@ async function oferecerTeste(
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
     // comparação visual (E20): a versão aprovada vigente de cada rota com tela, lida agora
-    const comparacao = await aprovadasDoTeste(tx, rotas, d.telasAprovadas)
+    const comparacao = await aprovadasDoTeste(tx, d.id, rotas, d.telasAprovadas)
     const turno = await tx.turnoDePlanejamento.create({
       data: {
         demandaId: d.id,
@@ -755,7 +756,12 @@ async function oferecerTeste(
 }
 
 /** As telas aprovadas que o teste compara (E20): só as da demanda, na versão aprovada vigente. */
-async function aprovadasDoTeste(tx: Tx, rotas: unknown[], telasAprovadas: readonly string[]) {
+async function aprovadasDoTeste(
+  tx: Tx,
+  demandaId: string,
+  rotas: unknown[],
+  telasAprovadas: readonly string[],
+) {
   const lidas = rotas.map((r) => {
     const tela = (r as { tela?: unknown } | null)?.tela
     return typeof tela === 'string' ? { tela } : {}
@@ -773,7 +779,10 @@ async function aprovadasDoTeste(tx: Tx, rotas: unknown[], telasAprovadas: readon
       { telaId: v.telaId, versaoId: v.id, largura: v.tela.largura, html: v.html },
     ]),
   )
-  const r = aprovadasParaOTeste(lidas, vigentes, daDemanda)
+  const livre = LIMITE_DAS_COMPARACOES - (await usadoNaDemanda(tx, demandaId, 'comparacao'))
+  const r = aprovadasParaOTeste(lidas, vigentes, daDemanda, {
+    semEspaco: livre < ESPACO_MINIMO_DAS_COMPARACOES,
+  })
   return {
     // o HTML é conteúdo de fora: sem `<meta http-equiv>` (refresh, CSP), como no visualizador do Flow
     enviadas: r.enviadas.map((a) => ({ ...a, html: semMetaHttpEquiv(a.html) })),

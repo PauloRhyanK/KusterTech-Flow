@@ -445,6 +445,15 @@ export function compararEvento(
 
 export const LIMITE_POR_ARQUIVO = 10 * 1024 * 1024
 export const LIMITE_POR_DEMANDA = 100 * 1024 * 1024
+/**
+ * As imagens da comparação visual (E20) têm cota própria, fora dos 100 MB da demanda: a comparação é
+ * informação e não pode tirar espaço das capturas que o teste exige.
+ */
+export const LIMITE_DAS_COMPARACOES = 20 * 1024 * 1024
+
+/** A cota em que o arquivo conta (o uso informado a `avaliarArquivo` é o dessa cota). */
+export const limiteDoTipoDeArquivo = (tipo: 'anexo' | 'desenho' | 'captura' | 'comparacao') =>
+  tipo === 'comparacao' ? LIMITE_DAS_COMPARACOES : LIMITE_POR_DEMANDA
 export const RETENCAO_DAS_CAPTURAS_MS = 90 * 24 * 60 * 60_000
 
 export const CONTEUDOS_ACEITOS: Record<
@@ -473,6 +482,7 @@ export function avaliarArquivo(e: {
   tipo: 'anexo' | 'desenho' | 'captura' | 'comparacao'
   conteudo: string
   tamanho: number
+  /** O uso da cota do tipo (`limiteDoTipoDeArquivo`): a comparação conta só com as imagens dela. */
   usadoNaDemanda: number
 }): { ok: true } | { ok: false; status: 413 | 415; erro: string } {
   if (!CONTEUDOS_ACEITOS[e.tipo].includes(e.conteudo)) {
@@ -481,8 +491,12 @@ export function avaliarArquivo(e: {
   if (e.tamanho > LIMITE_POR_ARQUIVO) {
     return { ok: false, status: 413, erro: 'Arquivo maior que 10 MB.' }
   }
-  if (e.usadoNaDemanda + e.tamanho > LIMITE_POR_DEMANDA) {
-    return { ok: false, status: 413, erro: 'A demanda passaria de 100 MB.' }
+  if (e.usadoNaDemanda + e.tamanho > limiteDoTipoDeArquivo(e.tipo)) {
+    const erro =
+      e.tipo === 'comparacao'
+        ? 'As imagens da comparação passariam de 20 MB.'
+        : 'A demanda passaria de 100 MB.'
+    return { ok: false, status: 413, erro }
   }
   return { ok: true }
 }
