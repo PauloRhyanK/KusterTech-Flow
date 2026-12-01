@@ -165,6 +165,68 @@ class PrincipalTest(unittest.TestCase):
         fa.principal(["limpar", ID], base=str(self.base))
         self.assertFalse((self.base / f"casa-{ID}").exists())
 
+    def _rodar_programa(self, real, codigo: str, executor: str = "claude"):
+        programa = self.base / "programa.py"
+        programa.write_text(codigo)
+        import sys as _sys
+
+        with mock.patch.object(fa, "PREFIXOS", {executor: "/"}), mock.patch.object(
+            fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(real))
+        ), mock.patch.object(fa, "exigir_do_root"):
+            return fa.principal(["rodar", ID, _sys.executable, str(programa)], base=str(self.base))
+
+    def test_segunda_rodada_do_mesmo_turno_usa_a_mesma_casa_e_acha_a_sessao(self):
+        """Revisão do #384: o `--resume` (Claude) e o `--conversation` (agy) precisam da sessão gravada na casa pela
+        rodada anterior; a casa vive o turno inteiro e some no `limpar`."""
+        real = self.base / "real"
+        (real / ".claude").mkdir(parents=True)
+        (real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        (self.base / ID).mkdir()
+        grava = (
+            "import os, pathlib\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "(casa / '.claude' / 'projects').mkdir(parents=True, exist_ok=True)\n"
+            "(casa / '.claude' / 'projects' / 'sessao-1.jsonl').write_text('{}')\n"
+        )
+        le = (
+            "import json, os, pathlib\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "pathlib.Path('visto.json').write_text(json.dumps({'casa': str(casa),"
+            " 'sessao': (casa / '.claude' / 'projects' / 'sessao-1.jsonl').exists(),"
+            " 'credencial': (casa / '.claude' / '.credentials.json').exists()}))\n"
+        )
+        self.assertEqual(self._rodar_programa(real, grava), 0)
+        self.assertEqual(self._rodar_programa(real, le), 0)
+        visto = __import__("json").loads((self.base / ID / "visto.json").read_text())
+        self.assertEqual(visto, {"casa": str(self.base / f"casa-{ID}"), "sessao": True, "credencial": True})
+        fa.principal(["limpar", ID], base=str(self.base))
+        self.assertFalse((self.base / f"casa-{ID}").exists())
+
+    def test_preparar_comeca_o_turno_com_a_casa_vazia(self):
+        real = self.base / "real"
+        (real / ".claude").mkdir(parents=True)
+        (real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        (self.base / ID).mkdir()
+        self._rodar_programa(real, "import os, pathlib\n(pathlib.Path(os.environ['HOME']) / 'resto').write_text('x')\n")
+        origem = self.base / "o"
+        origem.mkdir()
+        with mock.patch.object(fa.sys, "stdin", mock.Mock(buffer=io.BytesIO(fa.empacotar(str(origem))))):
+            fa.principal(["preparar", ID], base=str(self.base))
+        self.assertFalse((self.base / f"casa-{ID}" / "resto").exists())
+
+    def test_casa_de_outro_executor_nao_e_reaproveitada(self):
+        real = self.base / "real"
+        (real / ".claude").mkdir(parents=True)
+        (real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        (real / ".codex").mkdir()
+        (real / ".codex" / "auth.json").write_text('{"auth_mode": "chatgpt", "tokens": {"a": "b"}}')
+        (self.base / ID).mkdir()
+        self._rodar_programa(real, "import os, pathlib\n(pathlib.Path(os.environ['HOME']) / 'resto').write_text('x')\n")
+        self._rodar_programa(real, "pass\n", executor="codex")
+        casa = self.base / f"casa-{ID}"
+        self.assertFalse((casa / "resto").exists())
+        self.assertFalse((casa / ".claude" / ".credentials.json").exists())
+
     def test_rodar_so_aceita_o_claude_de_opt(self):
         (self.base / ID).mkdir()
         with self.assertRaises(fa.Recusado):
