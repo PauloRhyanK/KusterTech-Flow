@@ -81,6 +81,53 @@ class AmbienteTest(unittest.TestCase):
         )
 
 
+def _linha(evento: dict) -> str:
+    return json.dumps(evento)
+
+
+def _uso(id_, nome):
+    return _linha({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id_, "name": nome, "input": {}}]}})
+
+
+def _retorno(id_, erro=False):
+    return _linha({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id_, "is_error": erro}]}})
+
+
+class FerramentasUsadasTest(unittest.TestCase):
+    def test_adaptador_conta_web_search_e_o_navegador_no_stream(self):
+        saida = "\n".join([
+            _uso("a", "WebSearch"), _retorno("a"),
+            _uso("b", "WebSearch"), _retorno("b"),
+            _uso("c", "mcp__playwright__browser_navigate"), _retorno("c"),
+            _uso("d", "WebFetch"), _retorno("d"),
+            _uso("e", "Read"), _retorno("e"),
+            "linha que não é json",
+        ])
+        self.assertEqual(
+            ad.ferramentas_usadas(saida),
+            {"WebSearch": 2, "mcp__playwright__browser_navigate": 1, "WebFetch": 1},
+        )
+
+    def test_uso_negado_ou_com_erro_nao_conta(self):
+        saida = "\n".join([_uso("a", "WebSearch"), _retorno("a", erro=True), _uso("b", "WebFetch"), _retorno("b")])
+        self.assertEqual(ad.ferramentas_usadas(saida), {"WebFetch": 1})
+
+    def test_contagem_limitada_e_evento_torto_ignorado(self):
+        saida = "\n".join(
+            [_uso(f"x{i}", "WebSearch") for i in range(80)]
+            + [_linha({"type": "assistant", "message": "texto"}), _linha({"type": "assistant", "message": {"content": [1]}})]
+        )
+        self.assertEqual(ad.ferramentas_usadas(saida), {"WebSearch": ad.MAX_USOS_POR_FERRAMENTA})
+
+    def test_classificar_guarda_as_ferramentas_usadas(self):
+        saida = "\n".join([
+            _uso("a", "WebSearch"), _retorno("a"),
+            _linha({"type": "result", "is_error": False, "result": "ok", "session_id": "s"}),
+        ])
+        s = ad.classificar(0, saida, "", datetime(2026, 12, 1, tzinfo=timezone.utc))
+        self.assertEqual(s.ferramentas, {"WebSearch": 1})
+
+
 class RodarTest(unittest.TestCase):
     def setUp(self):
         self.cwd = tempfile.mkdtemp()

@@ -24,6 +24,9 @@ FERRAMENTAS_DE_ESCRITA = ("Edit", "Write", "NotebookEdit", "Bash")
 FERRAMENTAS_PERMITIDAS = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
 # pesquisa na web e navegador: só com a liberação do dono por ideia (Estúdio, decisão 8 de 30/11)
 FERRAMENTAS_DA_WEB = ("WebSearch", "WebFetch")
+# uso das ferramentas do CLI no Estúdio (E21): só as da web e as do navegador (MCP), no máximo 50 de cada
+PREFIXO_DO_MCP = "mcp__"
+MAX_USOS_POR_FERRAMENTA = 50
 PREFIXO_DO_PEDIDO = "Pedido da Fábrica:\n"
 AMBIENTE_PERMITIDO = ("PATH", "HOME", "LANG", "TERM", "CLAUDE_CONFIG_DIR")
 ESPERA_DO_SIGKILL_S = 20
@@ -42,6 +45,7 @@ class Saida:
     texto: str = ""
     motivo: str | None = None
     retorno_em: str | None = None
+    ferramentas: dict | None = None
 
 
 def montar_comando(
@@ -109,6 +113,35 @@ def _eventos(texto: str) -> list[dict]:
     return lista
 
 
+def _blocos(evento: dict, tipo: str) -> list[dict]:
+    mensagem = evento.get("message")
+    conteudo = mensagem.get("content") if isinstance(mensagem, dict) else None
+    if not isinstance(conteudo, list):
+        return []
+    return [b for b in conteudo if isinstance(b, dict) and b.get("type") == tipo]
+
+
+def ferramentas_usadas(saida: str) -> dict[str, int]:
+    """Quantas vezes o agente usou cada ferramenta da web ou do navegador no `stream-json` (E21). Uso negado ou
+    com erro (`tool_result` com `is_error`) não conta; no máximo `MAX_USOS_POR_FERRAMENTA` de cada."""
+    eventos = _eventos(saida)
+    com_erro = {
+        b.get("tool_use_id") for e in eventos if e.get("type") == "user"
+        for b in _blocos(e, "tool_result") if b.get("is_error") is True
+    }
+    usadas: dict[str, int] = {}
+    for e in eventos:
+        if e.get("type") != "assistant":
+            continue
+        for b in _blocos(e, "tool_use"):
+            nome = b.get("name")
+            if not isinstance(nome, str) or b.get("id") in com_erro:
+                continue
+            if nome in FERRAMENTAS_DA_WEB or nome.startswith(PREFIXO_DO_MCP):
+                usadas[nome] = min(usadas.get(nome, 0) + 1, MAX_USOS_POR_FERRAMENTA)
+    return usadas
+
+
 def _retorno(texto: str, agora: datetime) -> str | None:
     epoca = _EPOCA.search(texto)
     if epoca:
@@ -125,7 +158,8 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
         (e.get("session_id") for e in eventos if e.get("session_id")), None
     )
     texto = str((fim or {}).get("result") or "")
-    base = {"sessao": sessao, "uso": (fim or {}).get("usage"), "custo_usd": (fim or {}).get("total_cost_usd")}
+    base = {"sessao": sessao, "uso": (fim or {}).get("usage"), "custo_usd": (fim or {}).get("total_cost_usd"),
+            "ferramentas": ferramentas_usadas(saida) or None}
     mensagem = f"{texto}\n{erro}"
     falhou = fim is None or bool(fim.get("is_error")) or codigo != 0
     if not falhou:

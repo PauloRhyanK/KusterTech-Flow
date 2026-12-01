@@ -4,6 +4,10 @@ import { describe, expect, test } from 'vitest'
 import {
   FERRAMENTAS_DO_BOTAO,
   FERRAMENTAS_DO_PARCEIRO,
+  lerFerramentasDoCli,
+  MAX_MS_DA_FERRAMENTA,
+  msDaFerramenta,
+  NAVEGADOR_DO_CLI,
   ferramentasLiberadas,
   modoAceito,
   modosDasFerramentas,
@@ -190,5 +194,54 @@ describe('modosDasFerramentas', () => {
       'manual',
       'nao',
     ])
+  })
+})
+
+describe('medida das ferramentas (E21)', () => {
+  test('ferramentasDoCli com nome desconhecido é descartado; contagem limitada a 50', () => {
+    expect(
+      lerFerramentasDoCli({
+        WebSearch: 2,
+        WebFetch: 999,
+        Bash: 3,
+        mcp__playwright__browser_navigate: 1,
+        mcp__playwright__browser_evaluate: 1,
+        'mcp__x y__browser_click': 1,
+        Read: 1,
+      }),
+    ).toEqual({ WebSearch: 2, WebFetch: 50, mcp__playwright__browser_navigate: 1 })
+  })
+
+  test('contagem negativa, zero, fracionária ou que não é número é descartada', () => {
+    expect(lerFerramentasDoCli({ WebSearch: -1, WebFetch: 0, mcp__p__browser_click: 1.5 })).toEqual(
+      {},
+    )
+    expect(lerFerramentasDoCli({ WebSearch: '2' })).toEqual({})
+    expect(lerFerramentasDoCli(null)).toEqual({})
+    expect(lerFerramentasDoCli([1])).toEqual({})
+  })
+
+  test('no máximo 20 nomes', () => {
+    const muitos = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [`mcp__s${i}__browser_click`, 1]),
+    )
+    expect(Object.keys(lerFerramentasDoCli(muitos))).toHaveLength(20)
+  })
+
+  test('ms: negativo, NaN ou texto vira sem medida; acima do teto é cortado', () => {
+    expect(msDaFerramenta(12.4)).toBe(12)
+    expect(msDaFerramenta(0)).toBe(0)
+    expect(msDaFerramenta(-5)).toBeNull()
+    expect(msDaFerramenta(Number.NaN)).toBeNull()
+    expect(msDaFerramenta('10')).toBeNull()
+    expect(msDaFerramenta(undefined)).toBeNull()
+    expect(msDaFerramenta(1e12)).toBe(MAX_MS_DA_FERRAMENTA)
+  })
+
+  test('o navegador aceito é o mesmo que o worker libera (NAVEGADOR_PERMITIDO)', () => {
+    const py = readFileSync(join(process.cwd(), 'fabrica/worker/estudio.py'), 'utf8')
+    const bloco = /NAVEGADOR_PERMITIDO = \(([^)]*)\)/.exec(py)![1]!
+    const nomes = [...bloco.matchAll(/"([a-z_]+)"/g)].map((m) => m[1])
+    expect([...NAVEGADOR_DO_CLI].sort()).toEqual(nomes.sort())
   })
 })

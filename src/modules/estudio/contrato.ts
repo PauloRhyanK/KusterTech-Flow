@@ -38,6 +38,8 @@ export const leituraDoProjetoSchema = z.strictObject({
   leitura: z.strictObject({
     projetoId: z.uuid(),
     caminhos: z.array(texto(1, 300)).max(5),
+    /** Quanto a leitura levou no worker (E21). Número de fora: o Flow limita com `msDaFerramenta`. */
+    ms: z.unknown().optional(),
   }),
 })
 
