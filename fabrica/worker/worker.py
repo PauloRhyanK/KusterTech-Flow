@@ -545,9 +545,11 @@ class Worker:
             return grande
         return {"tipo": "desenho", "html": html}
 
-    def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None):
+    def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
+        if entrada is not None:
+            extra["entrada"] = entrada  # o pedido pela entrada padrão (Codex no Estúdio)
         # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
         with self.trava_do_agente:
             if agente.isolado:

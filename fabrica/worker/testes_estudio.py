@@ -1272,6 +1272,43 @@ class EstudioEmOutrosExecutoresTest(unittest.TestCase):
         self.assertIn("Antigravity", r["motivo"])
 
 
+class CodexPelaEntradaTest(unittest.TestCase):
+    """Revisão do #384: o pedido do Codex vai pela entrada padrão (`codex exec -`) e as continuações somam no máximo
+    ~60 KB, cortando os resultados mais antigos com uma nota."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.ContasTest.worker
+    _com_outros = tw.ExecutoresTest._com_outros
+    _tarefa = EstudioEmOutrosExecutoresTest._tarefa
+    _ciclo = EstudioEmOutrosExecutoresTest._ciclo
+
+    def test_tres_rodadas_grandes_com_acentos_vao_pela_entrada_e_cortam_as_antigas(self):
+        grande = {"ferramenta": "conhecimento", "itens": [], "trechos": [{"texto": "ação é decisão çã " * 2500}]}
+        f, comandos = self._ciclo(self._tarefa(texto="SEMPRE_PEDE"), [grande, grande, grande])
+        self.assertEqual(len(comandos), 4)
+        for c in comandos:
+            self.assertEqual(c[-1], "-")
+            self.assertNotIn("--", c)
+            self.assertFalse(any("Pedido da Fábrica" in a for a in c))
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertTrue(s["pedidoTemOPrompt"])
+        self.assertTrue(s["notaDeCorte"])
+        prompt = len(estudio.montar_pedido().encode("utf-8"))
+        self.assertLessEqual(s["bytesDoPedido"], prompt + estudio.LIMITE_DAS_CONTINUACOES + 2048)
+
+    def test_continuacoes_que_cabem_vao_inteiras_sem_nota(self):
+        juntas = estudio.juntar_continuacoes(["um", "dois"])
+        self.assertEqual(juntas, ["um", "dois"])
+
+    def test_corta_as_mais_antigas_e_avisa(self):
+        a, b, c = ("á" * 30_000, "b" * 30_000, "c" * 20_000)
+        juntas = estudio.juntar_continuacoes([a, b, c])
+        self.assertEqual(juntas[0], estudio.NOTA_DO_CORTE)
+        self.assertEqual(juntas[-1], c)
+        self.assertNotIn(a, juntas)
+        self.assertLessEqual(sum(len(x.encode("utf-8")) for x in juntas), estudio.LIMITE_DAS_CONTINUACOES + 200)
+
+
 class ExtrairRespostaTest(unittest.TestCase):
     def test_marcadores_valem_primeiro(self):
         self.assertEqual(estudio.extrair_resposta('x\nFABRICA_RESPOSTA_INICIO\n{"a": 1}\nFABRICA_RESPOSTA_FIM'), {"a": 1})

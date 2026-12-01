@@ -5,7 +5,11 @@ import pathlib
 import sys
 
 args = sys.argv[1:]
-pedido = args[args.index("--") + 1]
+if args and args[0] == "--version":
+    print("codex-cli 0.172.0")
+    sys.exit(0)
+# `codex exec ... -`: o pedido vem pela entrada padrão (o Estúdio); senão, depois de `--`
+pedido = sys.stdin.read() if args and args[-1] == "-" else args[args.index("--") + 1]
 
 
 def evento(**e):
@@ -57,9 +61,13 @@ if "_ESTUDIO_TURNO.json" in pedido or "Resultados das ferramentas" in pedido:
         "pedidoTemOPrompt": "FABRICA_RESPOSTA_INICIO" in pedido,
         "resultadosNoPedido": "Retorno só até 30 dias" in pedido,
         "pacoteNoPedido": "_ESTUDIO_TURNO.json" in pedido,
+        "bytesDoPedido": len(pedido.encode("utf-8")),
+        "notaDeCorte": "cortados para caber" in pedido,
         **isolamento(),
     }
     if "PEDE_FERRAMENTA" in ultima and not continuacao:
+        resposta["pedidosDeFerramenta"] = [{"ferramenta": "conhecimento", "consulta": "retorno"}]
+    if "SEMPRE_PEDE" in ultima:
         resposta["pedidosDeFerramenta"] = [{"ferramenta": "conhecimento", "consulta": "retorno"}]
     if "CERCA" in ultima:
         fim("Aqui está:\n```json\n" + json.dumps(resposta) + "\n```")

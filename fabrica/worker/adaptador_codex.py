@@ -26,8 +26,13 @@ _EPOCA = re.compile(r"\"resets_at\"\s*:\s*(\d{10})")
 RETORNO_MAXIMO = timedelta(days=8)
 
 
+def entrada(pedido: str) -> str:
+    """O pedido como vai pela entrada padrão (`montar_comando(..., pela_entrada=True)`), com o mesmo prefixo fixo."""
+    return PREFIXO_DO_PEDIDO + pedido
+
+
 def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None,
-                   rede: bool = True) -> list[str]:
+                   rede: bool = True, pela_entrada: bool = False) -> list[str]:
     """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido).
     `rede=False` (turnos do Estúdio, E22): nem rede no shell da escrita nem a busca na web do próprio Codex."""
     if modo not in ("leitura", "escrita"):
@@ -44,6 +49,9 @@ def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: st
     if not rede:
         # a busca na web roda nos servidores do Codex (fora do sandbox): desligada no Estúdio
         comando += ["-c", 'web_search="disabled"']
+    if pela_entrada:
+        # `-`: o Codex lê o pedido da entrada padrão (`entrada(pedido)`); nada do pedido vai na linha de comando
+        return comando + ["-"]
     # o pedido vem depois de `--`: um pedido que comece com `--` nunca vira opção
     return comando + ["--", PREFIXO_DO_PEDIDO + pedido]
 

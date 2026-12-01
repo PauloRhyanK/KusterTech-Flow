@@ -106,15 +106,43 @@ def recusa_do_executor(executor: str, finalidade: str) -> str | None:
 
 
 def _comando(executor: str, binario: str, pedido: str, modelo: str, modo: str, opcoes: dict,
-             sessao: str | None = None) -> list[str]:
-    """O comando do turno no executor da conta. Claude: as opções de isolamento de sempre. Codex: sandbox do próprio
-    Codex sem rede e sem busca na web (leitura ou escrita só na pasta). Antigravity: sempre `--mode plan`."""
+             sessao: str | None = None) -> tuple[list[str], str | None]:
+    """O comando do turno no executor da conta e o que vai pela entrada padrão. Claude: as opções de isolamento de
+    sempre. Codex: sandbox do próprio Codex sem rede e sem busca na web (leitura ou escrita só na pasta), com o pedido
+    pela entrada padrão (pacote + resultados não estouram o limite de argumentos). Antigravity: sempre `--mode plan`."""
     if executor == "codex":
-        return adaptador_codex.montar_comando(binario, pedido, modelo, modo, rede=False)
+        comando = adaptador_codex.montar_comando(binario, pedido, modelo, modo, rede=False, pela_entrada=True)
+        return comando, adaptador_codex.entrada(pedido)
     if executor == "agy":
-        return adaptador_agy.montar_comando(binario, pedido, modelo, "leitura", sessao=sessao)
+        return adaptador_agy.montar_comando(binario, pedido, modelo, "leitura", sessao=sessao), None
     extra = {"sessao": sessao} if sessao else {}
-    return ad.montar_comando(binario, pedido, modelo, modo, **extra, **opcoes)
+    return ad.montar_comando(binario, pedido, modelo, modo, **extra, **opcoes), None
+
+
+# o Codex não tem sessão: cada rodada leva todas as continuações; a soma delas fica neste limite (bytes UTF-8)
+LIMITE_DAS_CONTINUACOES = 60 * 1024
+NOTA_DO_CORTE = "[Resultados de rodadas anteriores cortados para caber; os mais novos vêm abaixo.]"
+
+
+def juntar_continuacoes(continuacoes: list[str]) -> list[str]:
+    """As continuações que cabem em `LIMITE_DAS_CONTINUACOES`, da mais nova para trás; se alguma ficou de fora, a
+    nota do corte vem primeiro. A mais nova sempre vai (cada uma já vem cortada em `LIMITE_DOS_RESULTADOS`)."""
+    tamanho = lambda t: len(t.encode("utf-8"))  # noqa: E731
+    cabem: list[str] = []
+    total = 0
+    for c in reversed(continuacoes):
+        if cabem and total + tamanho(c) > LIMITE_DAS_CONTINUACOES:
+            break
+        cabem.insert(0, c)
+        total += tamanho(c)
+    return cabem if len(cabem) == len(continuacoes) else [NOTA_DO_CORTE, *cabem]
+
+
+def _rodar(rodar_agente, comando_e_entrada, copia, cancelar, prazo_s, extra: dict):
+    comando, entrada = comando_e_entrada
+    if entrada is not None:
+        extra = {**extra, "entrada": entrada}
+    return rodar_agente(comando, copia, cancelar, prazo_s=prazo_s, **extra)
 
 
 def _adaptador(executor: str):
@@ -612,8 +640,8 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
         extra = {} if executor == "claude" else {"adaptador": _adaptador(executor)}
         pedido = montar_pedido(prompt)
-        s = rodar_agente(_comando(executor, claude, pedido, modelo, modo, opcoes),
-                         copia, cancelar, prazo_s=prazo_s, **extra)
+        s = _rodar(rodar_agente, _comando(executor, claude, pedido, modelo, modo, opcoes), copia, cancelar, prazo_s,
+                   extra)
         r = _resposta(s, limite)
         rodadas = 0
         # o Codex não tem sessão: cada rodada leva o prompt de novo e todos os resultados até aqui
@@ -631,10 +659,11 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             rodadas += 1
             continuacoes.append(_continuacao(resultados))
             if sem_sessao:
-                comando = _comando(executor, claude, "\n\n".join([pedido, *continuacoes]), modelo, modo, opcoes)
+                texto = "\n\n".join([pedido, *juntar_continuacoes(continuacoes)])
+                comando = _comando(executor, claude, texto, modelo, modo, opcoes)
             else:
                 comando = _comando(executor, claude, continuacoes[-1], modelo, modo, opcoes, sessao=s.sessao)
-            s = rodar_agente(comando, copia, cancelar, prazo_s=prazo_s, **extra)
+            s = _rodar(rodar_agente, comando, copia, cancelar, prazo_s, extra)
             r = _resposta(s, limite)
         if "falha" in r:
             return r["falha"]
@@ -700,8 +729,8 @@ def desenhar(tarefa: dict, ws, rodar_agente, claude: str, modelo: str, cancelar:
         })
         pedido = PROMPT_DO_DESENHO.read_text(encoding="utf-8")
         extra = {} if executor == "claude" else {"adaptador": _adaptador(executor)}
-        s = rodar_agente(_comando(executor, claude, pedido, modelo, "escrita", opcoes),
-                         copia, cancelar, prazo_s=prazo_s, **extra)
+        s = _rodar(rodar_agente, _comando(executor, claude, pedido, modelo, "escrita", opcoes), copia, cancelar,
+                   prazo_s, extra)
         r = _resposta(s)
         if "falha" in r:
             return r["falha"]

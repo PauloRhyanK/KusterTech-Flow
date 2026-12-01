@@ -143,25 +143,31 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
 
 def rodar(
     comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora=lambda: datetime.now(timezone.utc), ao_encerrar=None,
-    classificar=None,
+    classificar=None, entrada: str | None = None,
 ) -> Saida:
     """`ao_encerrar` roda no fim, em qualquer caso: com o agente em outro usuário, o `killpg` não alcança os
     filhos dele (o `sudo` não repassa SIGKILL), então quem chama mata o que sobrou. `classificar`: o do
-    adaptador do executor (P3d); sem ele, o do Claude."""
+    adaptador do executor (P3d); sem ele, o do Claude. `entrada`: o texto que vai pela entrada padrão (o pedido do
+    Codex no Estúdio, que não cabe com folga como argumento)."""
     try:
-        return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"])
+        return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"],
+                      entrada)
     finally:
         if ao_encerrar is not None:
             ao_encerrar()
 
 
-def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar) -> Saida:
+def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar, entrada=None) -> Saida:
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out, tempfile.TemporaryFile(
         "w+", encoding="utf-8", errors="replace"
-    ) as err:
+    ) as err, tempfile.TemporaryFile("w+", encoding="utf-8") as pedido:
+        # a entrada vai por um arquivo (nunca um pipe que o worker precise esvaziar enquanto espera)
+        if entrada is not None:
+            pedido.write(entrada)
+            pedido.seek(0)
         proc = subprocess.Popen(
-            comando, cwd=cwd, env=ambiente, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-            text=True, start_new_session=True,
+            comando, cwd=cwd, env=ambiente, stdout=out, stderr=err,
+            stdin=pedido if entrada is not None else subprocess.DEVNULL, text=True, start_new_session=True,
         )
         limite = time.monotonic() + prazo_s
         while True:
