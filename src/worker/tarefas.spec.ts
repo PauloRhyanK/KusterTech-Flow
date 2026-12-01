@@ -39,7 +39,13 @@ vi.mock('@/modules/estudio/canvas-sincronia', () => ({
   sincronizarCanvases: vi.fn(async () => ({ canvases: 0, acoes: 0, falhas: 0 })),
 }))
 
+vi.mock('@/modules/estudio/liberacao', () => ({
+  INTERVALO_DA_LIBERACAO_MS: 30_000,
+  liberarDemandasDosPlanos: vi.fn(async () => ({ planos: 0, liberadas: 0, umas: 0 })),
+}))
+
 import { log } from '@/lib/log'
+import { liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { resolverModulosAtivos } from '@/lib/modulos'
 import { reterOriginais } from '@/modules/conhecimento/worker'
@@ -90,6 +96,37 @@ describe('tarefa sincronizar-canvas-doop', () => {
       expect.objectContaining({ tarefa: 'sincronizar-canvas-doop' }),
       expect.anything(),
     )
+  })
+})
+
+describe('tarefa liberar-demandas-do-plano (E14b)', () => {
+  const nomes = (ativos: string) =>
+    criarTarefasDoCiclo({ ...fonte, ativos: resolverModulosAtivos(ativos) }).map((t) => t.nome)
+
+  test('sem fabrica-operacao a tarefa não existe', () => {
+    // o catálogo já não deixa ligar o estudio sem a Fábrica; a tarefa confere de novo
+    const ativos = new Set(['estudio']) as unknown as ReturnType<typeof resolverModulosAtivos>
+    expect(criarTarefasDoCiclo({ ...fonte, ativos }).map((t) => t.nome)).not.toContain(
+      'liberar-demandas-do-plano',
+    )
+  })
+
+  test('com estudio desligado a tarefa não existe', () => {
+    expect(nomes('fabrica-operacao')).not.toContain('liberar-demandas-do-plano')
+  })
+
+  test('com os dois ligados, roda no máximo a cada 30 s', async () => {
+    const liberar = vi.mocked(liberarDemandasDosPlanos)
+    liberar.mockClear()
+    const tarefa = criarTarefasDoCiclo({ ...fonte, ativos: comEstudio() }).find(
+      (t) => t.nome === 'liberar-demandas-do-plano',
+    )!
+    expect(tarefa.modulo).toBe('estudio')
+    const t0 = new Date('2026-12-01T12:00:00.000Z')
+    await tarefa.executar(t0)
+    await tarefa.executar(new Date(t0.getTime() + 29_000))
+    await tarefa.executar(new Date(t0.getTime() + 30_000))
+    expect(liberar).toHaveBeenCalledTimes(2)
   })
 })
 

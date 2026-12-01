@@ -37,6 +37,15 @@ class FonteFalsa {
   async lerStatusCombinado() {
     return null
   }
+  /** package.json por sha (E14b): base = branch padrão. */
+  pacotes: Record<string, string | null> = {}
+  async lerCabecaDoBranchPadrao() {
+    return { branch: 'main', sha: 'b'.repeat(40) }
+  }
+  async lerArquivoBinario(_ref: unknown, _caminho: string, sha: string) {
+    const t = this.pacotes[sha]
+    return t === undefined || t === null ? null : new TextEncoder().encode(t)
+  }
   async mergearPullRequest(_ref: unknown, numero: number, head: string) {
     this.merges.push({ numero, head })
     return this.merge
@@ -392,5 +401,58 @@ describe('avaliarEtapasEmGates', () => {
       data: { motivo: 'execução terminou sem PR' },
     })
     expect((await etapa()).pedidoDeCorrecao).toBe('revisão pediu correções: src/a.ts: falta teste')
+  })
+})
+
+describe('gate da política do plano mestre (E14b, revisão do #381)', () => {
+  async function comoFilha(toca: Record<string, string | boolean>) {
+    const r = await db.revisaoDoPlano.findFirstOrThrow()
+    await db.revisaoDoPlano.update({
+      where: { id: r.id },
+      data: { aprovadaPelaPolitica: true, politica: 'plano_mestre' },
+    })
+    const plano = await db.planoOperacional.findUniqueOrThrow({ where: { id: r.planoId } })
+    await db.demanda.update({
+      where: { id: plano.demandaId },
+      data: { escopoDoPlano: { repositorios: [], toca, foraDoEscopo: [], pedidoDoCliente: false } },
+    })
+  }
+  const pkg = (scripts: Record<string, string>) =>
+    JSON.stringify({ name: 'x', scripts, dependencies: { a: '1' } })
+  const DEPS = { dados: 'migracao', autorizacao: false, dependencias: true, infra: false }
+
+  test('sensível declarado entra e fica na auditoria do gate', async () => {
+    await comoFilha(DEPS)
+    const f = fonte()
+    f.pr = { ...f.pr!, arquivos: ['prisma/schema.prisma', 'package.json', 'src/a.ts'] }
+    f.pacotes = { ['b'.repeat(40)]: pkg({ test: 'vitest' }), [SHA]: pkg({ test: 'vitest' }) }
+    await evidencias(0, 'aprovado')
+    expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
+    const ev = await db.eventoOperacional.findFirstOrThrow({ where: { tipo: 'gate_mergeado' } })
+    expect(ev.dados).toEqual({
+      head: SHA,
+      sensiveisDeclarados: ['prisma/schema.prisma', 'package.json'],
+    })
+  })
+
+  test('a seção scripts do package.json mudou: vai ao dono', async () => {
+    await comoFilha(DEPS)
+    const f = fonte()
+    f.pr = { ...f.pr!, arquivos: ['package.json'] }
+    f.pacotes = { ['b'.repeat(40)]: pkg({ test: 'vitest' }), [SHA]: pkg({ test: 'true' }) }
+    await evidencias(0, 'aprovado')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([])
+    expect((await etapa()).motivo).toMatch(/seção "scripts"/)
+  })
+
+  test('sensível não declarado ou do que verifica a demanda vai ao dono', async () => {
+    await comoFilha({ ...DEPS, infra: true })
+    const f = fonte()
+    f.pr = { ...f.pr!, arquivos: ['.github/workflows/ci.yml'] }
+    await evidencias(0, 'aprovado')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([])
+    expect((await etapa()).motivo).toMatch(/arquivo sensível/)
   })
 })

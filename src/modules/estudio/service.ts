@@ -427,6 +427,30 @@ async function registroDoSujeito(tx: Tx, s: Sujeito, registroId: string) {
   return tx.registroDaIdeia.findUniqueOrThrow({ where: { id: registroId } })
 }
 
+/** Como `registroDoSujeito`, mas aceita a ideia consolidada quando a pendência segura uma filha não liberada. */
+async function pendenciaDoSujeito(tx: Tx, s: Sujeito, registroId: string) {
+  const alvo = await tx.registroDaIdeia.findUnique({
+    where: { id: registroId },
+    select: { ideiaId: true },
+  })
+  if (!alvo) throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
+  await tx.$executeRaw(TRAVA_DA_IDEIA(alvo.ideiaId))
+  const ideia = await ideiaDoSujeito(tx, s, alvo.ideiaId, REGISTRO_NAO_ENCONTRADO)
+  const seguraFilha =
+    ideia.estado === 'consolidada' &&
+    (await tx.demanda.count({
+      where: {
+        ideiaId: ideia.id,
+        planoMestreId: { not: null },
+        liberadaEm: null,
+        encerrada: null,
+        aguardaDecisao: { has: registroId },
+      },
+    })) > 0
+  if (!seguraFilha) exigirConversa(ideia.estado)
+  return tx.registroDaIdeia.findUniqueOrThrow({ where: { id: registroId } })
+}
+
 /** O dono aprova ou recusa uma decisão proposta; aprovar a substituta marca a antiga como substituída. */
 export async function decidirRegistro(
   s: Sujeito,
@@ -458,20 +482,34 @@ export async function decidirRegistro(
   })
 }
 
-/** O dono dá uma pendência por resolvida (sem responder pela conversa). */
+/**
+ * O dono dá uma pendência por resolvida (sem responder pela conversa), com a resposta opcional. Com a ideia já
+ * `consolidada` num plano mestre (decisão 10), só vale para a pendência que segura uma filha ainda não liberada:
+ * a resposta vai ao pacote da filha e a liberação vem no próximo ciclo.
+ */
 export async function resolverPendencia(
   s: Sujeito,
   registroId: string,
   agora: Date = new Date(),
+  resposta?: string,
 ): Promise<void> {
   exigirPermissao(s, 'configuracoes.gerenciar')
+  const texto = resposta?.trim() || null
+  if (texto !== null && texto.length > MAX_TEXTO_DA_MENSAGEM) {
+    throw new ErroDeDominio('O texto passou do limite; anexe como documento.')
+  }
   await db.$transaction(async (tx) => {
-    const r = await registroDoSujeito(tx, s, registroId)
+    const r = await pendenciaDoSujeito(tx, s, registroId)
     if (r.tipo !== 'pendencia') throw new ErroDeDominio(REGISTRO_NAO_ENCONTRADO)
     if (r.estado !== 'aberta') throw new ErroDeDominio('Esta pendência já foi resolvida.')
     await tx.registroDaIdeia.update({
       where: { id: r.id },
-      data: { estado: 'resolvida', decididoPorId: s.usuarioId, decididoEm: agora },
+      data: {
+        estado: 'resolvida',
+        decididoPorId: s.usuarioId,
+        decididoEm: agora,
+        ...(texto !== null ? { resposta: texto } : {}),
+      },
     })
     await tx.ideia.update({ where: { id: r.ideiaId }, data: { atualizadaEm: agora } })
   })

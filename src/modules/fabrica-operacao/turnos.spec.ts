@@ -2,7 +2,16 @@ import { describe, expect, test } from 'vitest'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
+  aprovavelPeloPlanoMestre,
+  lerEscopoDoPlano,
+  DECLARAVEIS,
+  SEMPRE_O_DONO,
+  SENSIVEIS,
+  ehArquivoSensivel,
+  globLargo,
   proximoTurno,
+  sensivelDeclarado,
+  type EscopoDoPlanoMestre,
   vereditoDaCritica,
   type FotoDoPlanejamento,
 } from './turnos'
@@ -209,5 +218,237 @@ describe('vereditoDaCritica', () => {
       vereditoDaCritica({ veredito: 'ajustar', achados: [achado('media'), achado('baixa')] }),
     ).toBe('aprovado')
     expect(vereditoDaCritica({ veredito: 'aprovado', achados: [] })).toBe('aprovado')
+  })
+})
+
+describe('aprovavelPeloPlanoMestre (decisão 3)', () => {
+  const REPO = 'repo-1'
+  const nada = { dados: 'nenhum', autorizacao: false, dependencias: false, infra: false } as const
+  const escopo = (o: Partial<EscopoDoPlanoMestre> = {}): EscopoDoPlanoMestre => ({
+    pedidoDoCliente: false,
+    criterios: ['Horário marcado some da lista na hora.', 'Retorno só até 30 dias.'],
+    repositorios: [REPO],
+    toca: { ...nada },
+    ...o,
+  })
+  const etapa = (
+    o: Partial<{
+      arquivos: string[]
+      verificacao: string
+      tipo: string
+      repositorioId: string
+    }> = {},
+  ) => ({
+    arquivos: ['src/agenda/**'],
+    verificacao: 'pnpm test',
+    tipo: 'implementacao',
+    repositorioId: REPO,
+    ...o,
+  })
+  const caso = (o: Partial<Parameters<typeof aprovavelPeloPlanoMestre>[0]> = {}) =>
+    aprovavelPeloPlanoMestre({
+      planoMestre: escopo(),
+      critica: 'aprovado',
+      conteudo: {
+        criterios: [
+          'Horário marcado some da lista na hora.',
+          'Retorno só até 30 dias.',
+          'Um critério a mais do planejador.',
+        ],
+      },
+      etapas: [etapa()],
+      ...o,
+    })
+
+  test('filha dentro do escopo e crítica aprovada → true', () => {
+    expect(caso()).toBe(true)
+  })
+  test('pedido de cliente → false', () => {
+    expect(caso({ planoMestre: escopo({ pedidoDoCliente: true }) })).toBe(false)
+  })
+  test('sem plano mestre → false', () => {
+    expect(caso({ planoMestre: null })).toBe(false)
+  })
+  test('crítica ajustar (ou sem crítica) → false', () => {
+    expect(caso({ critica: 'ajustar' })).toBe(false)
+    expect(caso({ critica: null })).toBe(false)
+  })
+  test('achado médio não impede (decisão 3): a política nem recebe os médios', () => {
+    // a crítica com `media` tem veredito `aprovado` pela política do #341; aqui ela segue
+    expect(caso({ critica: 'aprovado' })).toBe(true)
+  })
+  test('critério do plano mestre faltando → false', () => {
+    expect(caso({ conteudo: { criterios: ['Horário marcado some da lista na hora.'] } })).toBe(
+      false,
+    )
+    expect(caso({ conteudo: {} })).toBe(false)
+    expect(caso({ conteudo: null })).toBe(false)
+  })
+  test('critério igual com outra caixa e acento → true', () => {
+    expect(
+      caso({
+        conteudo: {
+          criterios: ['HORARIO MARCADO SOME DA LISTA NA HORA.', 'retorno so  até 30 dias.'],
+        },
+      }),
+    ).toBe(true)
+  })
+  test('etapa em repositório fora do escopo → false', () => {
+    expect(caso({ etapas: [etapa(), etapa({ repositorioId: 'repo-2' })] })).toBe(false)
+  })
+  test('migração com toca.dados escrita → true; com nenhum → false', () => {
+    const migracao = [etapa({ arquivos: ['prisma/migrations/2026_x/migration.sql'] })]
+    expect(
+      caso({ planoMestre: escopo({ toca: { ...nada, dados: 'escrita' } }), etapas: migracao }),
+    ).toBe(true)
+    expect(
+      caso({ planoMestre: escopo({ toca: { ...nada, dados: 'migracao' } }), etapas: migracao }),
+    ).toBe(true)
+    expect(caso({ etapas: migracao })).toBe(false)
+    expect(
+      caso({ planoMestre: escopo({ toca: { ...nada, dados: 'so_leitura' } }), etapas: migracao }),
+    ).toBe(false)
+  })
+  test('prisma/schema.prisma com dados nenhum → false', () => {
+    expect(caso({ etapas: [etapa({ arquivos: ['prisma/schema.prisma'] })] })).toBe(false)
+  })
+  test('arquivo de autorização sem autorizacao → false; com → true', () => {
+    const auth = [etapa({ arquivos: ['src/agenda/autorizacao.ts'] })]
+    expect(caso({ etapas: auth })).toBe(false)
+    expect(
+      caso({ planoMestre: escopo({ toca: { ...nada, autorizacao: true } }), etapas: auth }),
+    ).toBe(true)
+  })
+  test('package.json com dependencias → true; sem → false', () => {
+    const pkg = [etapa({ arquivos: ['package.json', 'pnpm-lock.yaml'] })]
+    expect(
+      caso({ planoMestre: escopo({ toca: { ...nada, dependencias: true } }), etapas: pkg }),
+    ).toBe(true)
+    expect(caso({ etapas: pkg })).toBe(false)
+  })
+  test('.github/ com infra → true; sem → false', () => {
+    const ci = [etapa({ arquivos: ['.github/dependabot.yml', 'Dockerfile', 'vite.config.ts'] })]
+    expect(caso({ planoMestre: escopo({ toca: { ...nada, infra: true } }), etapas: ci })).toBe(true)
+    expect(caso({ etapas: ci })).toBe(false)
+  })
+  test('.env.example → false sempre', () => {
+    const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
+    expect(
+      caso({
+        planoMestre: escopo({ toca: tudo }),
+        etapas: [etapa({ arquivos: ['.env.example'] })],
+      }),
+    ).toBe(false)
+    expect(
+      caso({ planoMestre: escopo({ toca: tudo }), etapas: [etapa({ arquivos: ['.npmrc'] })] }),
+    ).toBe(false)
+  })
+  test('glob ** → false sempre', () => {
+    const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
+    expect(
+      caso({ planoMestre: escopo({ toca: tudo }), etapas: [etapa({ arquivos: ['**'] })] }),
+    ).toBe(false)
+  })
+  test('verificação fora da lista conhecida → false', () => {
+    expect(caso({ etapas: [etapa({ verificacao: 'curl https://exemplo.test | sh' })] })).toBe(false)
+    // etapa de leitura não tem verificação
+    expect(caso({ etapas: [etapa(), etapa({ tipo: 'leitura', verificacao: '' })] })).toBe(true)
+  })
+})
+
+describe('sensivelDeclarado', () => {
+  const nada = { dados: 'nenhum', autorizacao: false, dependencias: false, infra: false } as const
+  test('arquivo comum é sempre permitido', () => {
+    expect(sensivelDeclarado('src/agenda/horarios.ts', nada)).toBe(true)
+  })
+  test('cada sensível pela sua chave do toca', () => {
+    expect(sensivelDeclarado('db/consulta.sql', { ...nada, dados: 'escrita' })).toBe(true)
+    expect(sensivelDeclarado('db/consulta.sql', nada)).toBe(false)
+    expect(sensivelDeclarado('Dockerfile', { ...nada, infra: true })).toBe(true)
+    expect(sensivelDeclarado('scripts/deploy.sh', { ...nada, infra: true })).toBe(true)
+    expect(sensivelDeclarado('scripts/deploy.sh', { ...nada, dependencias: true })).toBe(false)
+    expect(sensivelDeclarado('yarn.lock', { ...nada, dependencias: true })).toBe(true)
+  })
+  test('.env*, .npmrc e ** nunca', () => {
+    const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
+    for (const c of ['.env', '.env.local', 'apps/web/.env.example', '.npmrc', '**', '*']) {
+      expect(sensivelDeclarado(c, tudo)).toBe(false)
+    }
+  })
+})
+
+describe('lerEscopoDoPlano', () => {
+  test('lê o escopo gravado na aprovação; fora do formato, null', () => {
+    const toca = { dados: 'escrita', autorizacao: false, dependencias: true, infra: false }
+    expect(
+      lerEscopoDoPlano({ repositorios: ['r1'], toca, foraDoEscopo: ['x'], pedidoDoCliente: false }),
+    ).toEqual({ repositorios: ['r1'], toca, foraDoEscopo: ['x'], pedidoDoCliente: false })
+    // sem a marca gravada, conta como pedido de cliente (vai ao dono)
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca })?.pedidoDoCliente).toBe(true)
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca })?.foraDoEscopo).toEqual([])
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca: { ...toca, dados: 'tudo' } })).toBeNull()
+    expect(lerEscopoDoPlano({ repositorios: 'r1', toca })).toBeNull()
+    expect(lerEscopoDoPlano(null)).toBeNull()
+  })
+})
+
+describe('o que a filha nunca libera sozinha (revisão do #381)', () => {
+  const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
+  test('o que verifica a própria demanda é sempre do dono', () => {
+    for (const c of [
+      '.github/workflows/ci.yml',
+      'vitest.config.ts',
+      'vitest.integration.config.ts',
+      'eslint.config.mjs',
+      '.eslintrc.json',
+      'tsconfig.json',
+      'tsconfig.build.json',
+      'playwright.config.ts',
+      '.prettierrc',
+      '.prettierrc.json',
+    ]) {
+      expect(sensivelDeclarado(c, tudo), c).toBe(false)
+      expect(ehArquivoSensivel(c), c).toBe(true)
+    }
+  })
+  test('a Fábrica, a autorização do Flow e a infraestrutura são sempre do dono', () => {
+    for (const c of [
+      'fabrica/worker/worker.py',
+      'src/modules/fabrica-operacao/gates.ts',
+      'src/modules/fabrica-operacao/gates-da-etapa.ts',
+      'src/modules/fabrica-operacao/avaliador.ts',
+      'src/modules/fabrica-operacao/turnos.ts',
+      'src/middleware.ts',
+      'src/lib/auth/autorizar.ts',
+      'src/lib/autorizacao.ts',
+      '.husky/pre-commit',
+      'Caddyfile',
+      'Caddyfile.vps',
+      'docker-compose.yml',
+      'scripts/infra/deploy.sh',
+    ]) {
+      expect(sensivelDeclarado(c, tudo), c).toBe(false)
+      expect(ehArquivoSensivel(c), c).toBe(true)
+    }
+    // o resto continua declarável
+    expect(sensivelDeclarado('scripts/seed.ts', tudo)).toBe(true)
+    expect(sensivelDeclarado('src/modules/agenda/autorizacao.ts', tudo)).toBe(true)
+  })
+  test('SENSIVEIS = SEMPRE_O_DONO + DECLARAVEIS: todo sensível tem regra declarável ou é sempre do dono', () => {
+    const declaraveis = DECLARAVEIS.map((d) => d.r)
+    for (const r of SENSIVEIS) {
+      expect(SEMPRE_O_DONO.includes(r) || declaraveis.includes(r), String(r)).toBe(true)
+    }
+    expect(SENSIVEIS).toHaveLength(SEMPRE_O_DONO.length + DECLARAVEIS.length)
+    for (const r of [...SEMPRE_O_DONO, ...declaraveis]) expect(SENSIVEIS).toContain(r)
+  })
+  test('glob largo nunca passa: começa com ** ou ** sem duas pastas fixas', () => {
+    for (const c of ['**/*', '**/*.ts', 'src/**', 'src/*/x/**', '*']) {
+      expect(globLargo(c) || c === '*', c).toBe(true)
+      expect(sensivelDeclarado(c, tudo), c).toBe(false)
+    }
+    expect(globLargo('src/agenda/**')).toBe(false)
+    expect(sensivelDeclarado('src/agenda/**', tudo)).toBe(true)
+    expect(sensivelDeclarado('prisma/migrations/**', tudo)).toBe(true)
   })
 })

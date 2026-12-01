@@ -38,6 +38,9 @@ Regras dos achados:
   outro repositório ou ação manual do dono é risco do plano: aponte a falta de prova como `baixa`; se o
   risco nem estiver escrito em `riscos`, aponte isso com a gravidade que o risco tem.
 - Fique no que a demanda pede. Melhoria que ninguém pediu é `baixa`.
+- Com `planoMestre` no arquivo, a demanda é uma parte de um plano mestre aprovado pelo dono: fugir do escopo
+  aprovado é `alta` (critério de `planoMestre.criterios` que sumiu, repositório fora de `repositorios`, mexer
+  no que o `toca` não declarou, entregar o que está em `foraDoEscopo`).
 
 Gravidades:
 

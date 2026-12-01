@@ -469,6 +469,7 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
       conteudo: true,
       aprovadaPorId: true,
       aprovadaPelaPolitica: true,
+      politica: true,
       etapas: {
         select: {
           id: true,
@@ -488,6 +489,11 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
   })
 }
 
+/** Qual política aprovou a revisão sem o dono (`RevisaoDoPlano.politica`). */
+export type PoliticaDaAprovacao = 'vai_sozinho' | 'plano_mestre'
+const ehPoliticaDaAprovacao = (v: string | null): v is PoliticaDaAprovacao =>
+  v === 'vai_sozinho' || v === 'plano_mestre'
+
 /**
  * Transforma as etapas propostas da revisão em etapas executáveis: a mesma definição da revisão anterior
  * passa para a nova (com execuções e PR); as anteriores que sobraram e ainda não começaram são canceladas.
@@ -496,7 +502,13 @@ async function materializar(
   tx: Tx,
   revisao: { id: string; numero: number; etapas: EtapaDoPlano[] },
   anterior: Awaited<ReturnType<typeof aprovadaVigente>>,
-  aprovacao: { aprovadaPorId: string | null; aprovacaoHerdadaDe?: string; politica: boolean },
+  aprovacao: {
+    aprovadaPorId: string | null
+    aprovacaoHerdadaDe?: string
+    politica: boolean
+    /** Qual política aprovou (E14b); padrão `vai_sozinho`. */
+    qual?: PoliticaDaAprovacao | null
+  },
   agora: Date,
 ): Promise<void> {
   // a admissão não pode escolher uma etapa que esta aprovação vai cancelar ou mover
@@ -544,6 +556,7 @@ async function materializar(
       aprovadaPorId: aprovacao.aprovadaPorId,
       aprovacaoHerdadaDe: aprovacao.aprovacaoHerdadaDe ?? null,
       aprovadaPelaPolitica: aprovacao.politica,
+      politica: aprovacao.politica ? (aprovacao.qual ?? 'vai_sozinho') : null,
     },
   })
 }
@@ -704,6 +717,7 @@ export async function proporRevisaoNa(
       aprovadaPorId: anterior.aprovadaPorId,
       aprovacaoHerdadaDe: anterior.id,
       politica: anterior.aprovadaPelaPolitica,
+      qual: ehPoliticaDaAprovacao(anterior.politica) ? anterior.politica : null,
     },
     agora,
   )
@@ -755,7 +769,7 @@ export async function pedidoNaoLidoPelaVersao(
 export async function aprovarRevisaoNa(
   tx: Tx,
   e: { revisaoId: string; hash: string; semCritica?: boolean },
-  aprovacao: { aprovadaPorId: string | null; politica: boolean },
+  aprovacao: { aprovadaPorId: string | null; politica: boolean; qual?: PoliticaDaAprovacao },
   agora: Date,
 ): Promise<void> {
   const alvo = await tx.revisaoDoPlano.findUnique({

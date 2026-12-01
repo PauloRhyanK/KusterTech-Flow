@@ -547,6 +547,8 @@ describe('pacote do planejador com o Estúdio (E6)', () => {
       materiais: [
         { titulo: 'Planilha de custos', tipo: 'referencia', resumo: 'A planilha de hoje.' },
       ],
+      // a pendência resolvida sem resposta escrita não vai em `respostas` (E14b)
+      respostas: [],
       omitidos: { decisoes: 0, pendencias: 0, materiais: 0 },
     })
     // a demanda consolidada não pergunta de novo: o nível nunca é planejar_comigo

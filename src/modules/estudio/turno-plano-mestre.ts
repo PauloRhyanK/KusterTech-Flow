@@ -602,7 +602,11 @@ async function travarIdeiaEPlano(tx: Tx, ideiaId: string): Promise<void> {
 }
 
 /** O painel de agora como o plano o vê: contexto da conferência e base da revisão. */
-async function painelDoPlano(tx: Tx, ideiaId: string, plano: LinhaDoPlano) {
+export async function painelDoPlano(
+  tx: Tx,
+  ideiaId: string,
+  plano: Pick<LinhaDoPlano, 'projetoId' | 'telas'>,
+) {
   const painel = await lerPainel(tx, ideiaId)
   const repositorios = await tx.repositorioGitHub.findMany({
     where: { projetoId: plano.projetoId, removidoDaInstalacaoEm: null, arquivadoNoGitHub: false },

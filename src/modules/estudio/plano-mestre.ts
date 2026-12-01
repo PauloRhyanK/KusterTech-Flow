@@ -9,8 +9,9 @@ import { normalizado } from '@/modules/conhecimento/extracao'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { respostaDoCriticoSchema } from '@/modules/fabrica-operacao/contrato-do-planejamento'
 import { MAX_FALHAS_SEGUIDAS, vereditoDaCritica } from '@/modules/fabrica-operacao/turnos'
-import type { PlanoMestreProposto, RespostaDaConsolidacao } from './contrato'
-import type { FotoDaIdeia } from './model'
+import type { PlanoMestreProposto, RespostaDaConsolidacao, tocaSchema } from './contrato'
+import { descricaoDaIdeia, MAX_DESCRICAO, type FotoDaIdeia } from './model'
+import type { z } from 'zod'
 
 export const ESTADOS_DO_PLANO_MESTRE = [
   'consolidando',
@@ -638,4 +639,227 @@ export function vezDoPlanoMestre(
     }
   }
   return null
+}
+
+// ---------------------------------------------------------------- aprovação e liberação (E14a)
+
+export type TocaDoPlano = z.infer<typeof tocaSchema>
+
+/** Uma filha do plano mestre como a aprovação a abre (`abrirDemanda`), em ordem topológica. */
+export interface FilhaParaAbrir {
+  chave: string
+  /** 1, 2, 3…: a posição na ordem topológica ("Parte N de M"). */
+  ordem: number
+  titulo: string
+  descricao: string
+  nivel: 'vai_sozinho' | 'aprovar_desenho'
+  repositorioId: string
+  temTela: boolean
+  /** Ids de `TelaDoCanvas`. */
+  telas: string[]
+  /** Chaves de outras filhas. */
+  dependeDe: string[]
+  /** Ids das pendências da ideia que a seguram. */
+  aguarda: string[]
+  criterios: string[]
+  foraDoEscopo: string[]
+  /** O escopo aprovado que a política das filhas confere (`aprovavelPeloPlanoMestre`). */
+  escopo: { repositorios: string[]; toca: TocaDoPlano }
+  liberadaNaAprovacao: boolean
+}
+
+const itens = (titulo: string, lista: readonly string[]) =>
+  `${titulo}:\n${lista.map((t) => `- ${t}`).join('\n')}`
+
+/** Cabeça + meio + pé, cortando o meio (o painel da ideia) para caber em MAX_DESCRICAO. */
+function caber(cabeca: string, meio: string, pe: string): string {
+  const total = `${cabeca}${meio}${pe}`
+  if (total.length <= MAX_DESCRICAO) return total
+  const espaco = MAX_DESCRICAO - cabeca.length - pe.length - 1
+  if (espaco <= 0) return `${total.slice(0, MAX_DESCRICAO - 1)}…`
+  return `${cabeca}${meio.slice(0, espaco)}…${pe}`
+}
+
+/**
+ * As filhas que a aprovação do plano mestre abre (decisão 9): em ordem topológica; nível `vai_sozinho` (decisão 3)
+ * ou, pedido de cliente, o nível da ideia; a descrição com o objetivo, os critérios, o fora do escopo, o painel da
+ * ideia (só as pendências desta filha) e os riscos aceitos pelo dono. Nasce liberada quem não depende de nenhuma
+ * outra e não espera nenhuma pendência aberta.
+ */
+export function filhasDaAprovacao(e: {
+  plano: PlanoMestreProposto
+  tituloDaIdeia: string
+  pedidoDoCliente: boolean
+  nivelDaIdeia: 'vai_sozinho' | 'aprovar_desenho'
+  decisoesAprovadas: string[]
+  materiais: string[]
+  /** Textos dos importantes aceitos como risco. */
+  riscosAceitos: string[]
+  pendenciasAbertas: { id: string; texto: string }[]
+}): FilhaParaAbrir[] {
+  const ordem = ordemTopologica(e.plano.demandas)
+  const porChave = new Map(e.plano.demandas.map((d) => [d.chave, d]))
+  const abertas = new Map(e.pendenciasAbertas.map((p) => [p.id, p.texto]))
+  const total = ordem.length
+  return ordem.map((chave, i) => {
+    const d = porChave.get(chave)!
+    const n = i + 1
+    const blocos = [
+      `Parte ${n} de ${total} do plano mestre "${e.tituloDaIdeia}".`,
+      `Objetivo: ${d.objetivo}`,
+      itens('Critérios de aceite', d.criterios),
+    ]
+    if (d.foraDoEscopo.length > 0) blocos.push(itens('Fora do escopo', d.foraDoEscopo))
+    const meio = descricaoDaIdeia({
+      decisoes: e.decisoesAprovadas,
+      pendencias: d.aguarda.map((a) => abertas.get(a)).filter((t): t is string => t !== undefined),
+      materiais: e.materiais,
+    })
+    const pe =
+      e.riscosAceitos.length > 0 ? `\n\n${itens('Riscos aceitos pelo dono', e.riscosAceitos)}` : ''
+    return {
+      chave,
+      ordem: n,
+      titulo: d.titulo,
+      descricao: caber(`${blocos.join('\n\n')}\n\n`, meio, pe),
+      nivel: e.pedidoDoCliente ? e.nivelDaIdeia : 'vai_sozinho',
+      repositorioId: d.repositorioId,
+      temTela: d.telas.length > 0,
+      telas: [...d.telas],
+      dependeDe: [...d.dependeDe],
+      aguarda: [...d.aguarda],
+      criterios: [...d.criterios],
+      foraDoEscopo: [...d.foraDoEscopo],
+      escopo: { repositorios: [d.repositorioId], toca: { ...d.toca } },
+      liberadaNaAprovacao: d.dependeDe.length === 0 && !d.aguarda.some((a) => abertas.has(a)),
+    }
+  })
+}
+
+/** Uma filha de plano mestre aprovado, como a liberação a vê. */
+export interface FilhaNaFoto {
+  id: string
+  ordem: number
+  liberadaEm: Date | null
+  encerrada: string | null
+  noArEm: Date | null
+  /** Ids de demandas do mesmo plano. */
+  dependeDe: string[]
+  /** Ids de pendências da ideia. */
+  aguardaDecisao: string[]
+}
+
+export interface Liberacao {
+  id: string
+  dependencias: { demandaId: string; noArEm: Date }[]
+  pendencias: string[]
+}
+
+/**
+ * Liberação condicionada (decisão 10, D77): a filha ainda não liberada e não encerrada é liberada quando cada
+ * dependência está no ar (`noArEm`) e nenhuma pendência que ela aguarda está aberta. De mão única: quem já foi
+ * liberada nunca volta, e quem chama só grava as que esta regra devolve.
+ */
+export function liberacoes(
+  filhas: readonly FilhaNaFoto[],
+  pendenciasAbertas: ReadonlySet<string>,
+): Liberacao[] {
+  const porId = new Map(filhas.map((f) => [f.id, f]))
+  const r: Liberacao[] = []
+  for (const f of [...filhas].sort((a, b) => a.ordem - b.ordem)) {
+    if (f.liberadaEm !== null || f.encerrada !== null) continue
+    const deps = f.dependeDe.map((id) => porId.get(id))
+    if (deps.some((d) => d === undefined || d.noArEm === null)) continue
+    if (f.aguardaDecisao.some((p) => pendenciasAbertas.has(p))) continue
+    r.push({
+      id: f.id,
+      dependencias: deps.map((d) => ({ demandaId: d!.id, noArEm: d!.noArEm! })),
+      pendencias: [...f.aguardaDecisao],
+    })
+  }
+  return r
+}
+
+export type Seguranca =
+  | { tipo: 'dependencia'; ordem: number[] }
+  | { tipo: 'pendencia'; ids: string[] }
+  | { tipo: 'encerrada_sem_ar'; ordem: number }
+
+/**
+ * O que segura a filha ainda não liberada (tela 6 e o cartão do Decidir): uma anterior encerrada sem ir ao ar
+ * (Pergunta 7: espera o dono, nada libera sozinho), as anteriores que ainda não estão no ar ou as pendências
+ * abertas. Liberada, encerrada ou pronta para o próximo ciclo: null.
+ */
+export function seguradaPor(
+  f: FilhaNaFoto,
+  filhas: readonly FilhaNaFoto[],
+  pendenciasAbertas: ReadonlySet<string>,
+): Seguranca | null {
+  if (f.liberadaEm !== null || f.encerrada !== null) return null
+  const porId = new Map(filhas.map((x) => [x.id, x]))
+  const deps = f.dependeDe
+    .map((id) => porId.get(id))
+    .filter((d): d is FilhaNaFoto => d !== undefined)
+    .sort((a, b) => a.ordem - b.ordem)
+  const morta = deps.find((d) => d.encerrada !== null && d.noArEm === null)
+  if (morta) return { tipo: 'encerrada_sem_ar', ordem: morta.ordem }
+  const faltam = deps.filter((d) => d.noArEm === null).map((d) => d.ordem)
+  if (faltam.length > 0 || deps.length < f.dependeDe.length) {
+    return { tipo: 'dependencia', ordem: faltam }
+  }
+  const ids = f.aguardaDecisao.filter((p) => pendenciasAbertas.has(p))
+  if (ids.length > 0) return { tipo: 'pendencia', ids }
+  return null
+}
+
+// ---------------------------------------------------------------- andamento das filhas (E14b, tela 6 depois de aprovado)
+
+export type AndamentoDaFilha =
+  | { tipo: 'no_ar'; rotulo: 'No ar' }
+  | { tipo: 'na_fabrica'; rotulo: 'Na Fábrica' }
+  | { tipo: 'encerrada'; rotulo: 'Encerrada sem ir ao ar' }
+  | { tipo: 'esperando' | 'espera_pendencia' | 'espera_voce'; rotulo: string }
+
+/**
+ * O estado vivo de uma filha no lugar do rótulo da liberação: "No ar", "Na Fábrica", "Depois da 1 no ar",
+ * "Espera: <pendência>" ou "Espera você: a demanda 1 foi encerrada sem ir ao ar" (Pergunta 7).
+ */
+export function andamentoDaFilha(
+  f: FilhaNaFoto,
+  filhas: readonly FilhaNaFoto[],
+  pendenciasAbertas: ReadonlySet<string>,
+  textoDaPendencia: ReadonlyMap<string, string>,
+): AndamentoDaFilha {
+  if (f.noArEm !== null) return { tipo: 'no_ar', rotulo: 'No ar' }
+  if (f.encerrada !== null) return { tipo: 'encerrada', rotulo: 'Encerrada sem ir ao ar' }
+  if (f.liberadaEm !== null) return { tipo: 'na_fabrica', rotulo: 'Na Fábrica' }
+  const s = seguradaPor(f, filhas, pendenciasAbertas)
+  if (s?.tipo === 'encerrada_sem_ar') {
+    return {
+      tipo: 'espera_voce',
+      rotulo: `Espera você: a demanda ${s.ordem} foi encerrada sem ir ao ar`,
+    }
+  }
+  if (s?.tipo === 'pendencia') {
+    const textos = s.ids.map((id) => textoDaPendencia.get(id) ?? 'uma pendência')
+    return { tipo: 'espera_pendencia', rotulo: `Espera: ${textos.join('; ')}` }
+  }
+  const ordem = new Map(filhas.map((x) => [x.id, x.ordem]))
+  return {
+    tipo: 'esperando',
+    rotulo:
+      s === null
+        ? 'Começa em instantes'
+        : rotuloDaLiberacao({
+            dependeDe: s.ordem.length > 0 ? s.ordem : f.dependeDe.map((d) => ordem.get(d) ?? 0),
+          }),
+  }
+}
+
+/** Pendência que segura filhas do plano (painel): "bloqueia a demanda 4 do plano" / "…as demandas 2 e 4…". */
+export function rotuloDaPendenciaNoPlano(ordens: readonly number[]): string | null {
+  const ns = [...new Set(ordens)].sort((a, b) => a - b)
+  if (ns.length === 0) return null
+  if (ns.length === 1) return `bloqueia a demanda ${ns[0]} do plano`
+  return `bloqueia as demandas ${ns.slice(0, -1).join(', ')} e ${ns.at(-1)} do plano`
 }

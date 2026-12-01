@@ -18,6 +18,8 @@ import {
 } from './etapas'
 import { decidirGates } from './gates-da-etapa'
 import { afetadasPelaPendente } from './mudanca'
+import { lerEscopoDoPlano } from './turnos'
+import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { DefinicaoDaEtapa } from './plano'
 
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -26,7 +28,13 @@ type Linha = Prisma.EtapaOperacionalGetPayload<{
   include: {
     repositorio: { select: { githubId: true; instalacaoId: true; nomeCompleto: true } }
     evidencias: { select: { tipo: true; sha: true; dados: true } }
-    revisao: { select: { aprovadaPelaPolitica: true } }
+    revisao: {
+      select: {
+        aprovadaPelaPolitica: true
+        politica: true
+        plano: { select: { demanda: { select: { escopoDoPlano: true } } } }
+      }
+    }
   }
 }>
 
@@ -57,6 +65,8 @@ async function aplicar(
   decisao: string,
   transformar: (e: Etapa) => Etapa,
   agora: Date,
+  /** Auditoria do gate (por exemplo, os sensíveis que passaram pela declaração do plano mestre). */
+  extra: Record<string, unknown> = {},
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EtapaOperacional" WHERE "id" = ${etapaId} FOR UPDATE`
@@ -65,7 +75,13 @@ async function aplicar(
       include: {
         repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
         evidencias: { select: { tipo: true, sha: true, dados: true } },
-        revisao: { select: { aprovadaPelaPolitica: true } },
+        revisao: {
+          select: {
+            aprovadaPelaPolitica: true,
+            politica: true,
+            plano: { select: { demanda: { select: { escopoDoPlano: true } } } },
+          },
+        },
       },
     })
     if (l.estado !== 'aguardando_gates' || l.headSha !== head) return false
@@ -78,7 +94,7 @@ async function aplicar(
           entidadeId: etapaId,
           tipo: `gate_${decisao}`,
           origem: 'flow',
-          dados: { head } as Prisma.InputJsonValue,
+          dados: { head, ...extra } as Prisma.InputJsonValue,
           em: agora,
         },
       ],
@@ -103,6 +119,47 @@ async function aplicar(
 }
 
 const bloquear = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'bloqueada' as const, motivo })
+
+const PACKAGE_JSON = /(^|\/)package\.json$/i
+
+/** A seção `"scripts"` do arquivo, canônica; sem arquivo, `{}`; JSON inválido lança. */
+function scriptsDe(bytes: Uint8Array | null): string {
+  if (bytes === null) return '{}'
+  const json = JSON.parse(new TextDecoder().decode(bytes)) as { scripts?: unknown }
+  return jsonCanonico(json.scripts ?? {})
+}
+
+/**
+ * Os `package.json` do PR cuja seção `"scripts"` difere da do branch padrão (revisão do #381: a filha não muda
+ * como ela mesma é verificada). Sem conseguir conferir (base que não é o branch padrão, leitura ou JSON com
+ * problema), conta como mudado: vai ao dono.
+ */
+async function scriptsQueMudaram(
+  fonte: FonteGitHub,
+  ref: RefRepositorio,
+  pr: { head: string; base: string; arquivos: string[] },
+): Promise<string[]> {
+  const pacotes = [...new Set(pr.arquivos.filter((a) => PACKAGE_JSON.test(a)))]
+  if (pacotes.length === 0) return []
+  let base: { branch: string; sha: string } | null = null
+  try {
+    base = await fonte.lerCabecaDoBranchPadrao(ref)
+  } catch {
+    return pacotes
+  }
+  if (base.branch !== pr.base) return pacotes
+  const mudaram: string[] = []
+  for (const caminho of pacotes) {
+    try {
+      const antes = scriptsDe(await fonte.lerArquivoBinario(ref, caminho, base.sha))
+      const depois = scriptsDe(await fonte.lerArquivoBinario(ref, caminho, pr.head))
+      if (antes !== depois) mudaram.push(caminho)
+    } catch {
+      mudaram.push(caminho)
+    }
+  }
+  return mudaram
+}
 
 async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<boolean> {
   const casa = PR.exec(l.prUrl ?? '')
@@ -138,6 +195,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   ])
   const doHead = (tipo: string) =>
     l.evidencias.find((e) => e.tipo === tipo && e.sha === pr.head)?.dados ?? null
+  const doPlanoMestre = l.revisao.aprovadaPelaPolitica && l.revisao.politica === 'plano_mestre'
   const r = decidirGates({
     head: pr.head,
     ci: estadoDoCi(resumirChecks(checks), status),
@@ -145,6 +203,11 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     revisao: doHead('revisao') as { resultado: string } | null,
     arquivos: pr.arquivos,
     aprovadaPelaPolitica: l.revisao.aprovadaPelaPolitica,
+    // a política do plano mestre aprova o sensível que ele declarou (E14b)
+    tocaDoPlanoMestre: doPlanoMestre
+      ? (lerEscopoDoPlano(l.revisao.plano.demanda.escopoDoPlano)?.toca ?? null)
+      : null,
+    scriptsMudaram: doPlanoMestre ? await scriptsQueMudaram(fonte, ref, pr) : [],
   })
   if (r.decisao === 'aguardar') return false
   if (r.decisao === 'corrigir' || r.decisao === 'humano') {
@@ -172,8 +235,11 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     return false
   }
   const merge = await fonte.mergearPullRequest(ref, numero, pr.head)
-  if (merge.resultado === 'mergeado')
-    return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora)
+  if (merge.resultado === 'mergeado') {
+    const auditoria =
+      r.sensiveisDeclarados.length > 0 ? { sensiveisDeclarados: r.sensiveisDeclarados } : {}
+    return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
+  }
   if (merge.motivo === 'nao_mergeavel') {
     await aplicar(
       l.id,
@@ -251,7 +317,13 @@ export async function avaliarEtapasEmGates(
     include: {
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
       evidencias: { select: { tipo: true, sha: true, dados: true } },
-      revisao: { select: { aprovadaPelaPolitica: true } },
+      revisao: {
+        select: {
+          aprovadaPelaPolitica: true,
+          politica: true,
+          plano: { select: { demanda: { select: { escopoDoPlano: true } } } },
+        },
+      },
     },
   })
   let mergeadas = 0

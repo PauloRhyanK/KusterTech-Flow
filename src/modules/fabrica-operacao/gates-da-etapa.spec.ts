@@ -24,6 +24,42 @@ describe('decidirGates', () => {
     ).toBe('mergear')
   })
 
+  test('política do plano mestre: sensível declarado no toca segue; .env e o não declarado vão ao dono (E14b)', () => {
+    const e = {
+      head: H,
+      ci: 'ausente' as const,
+      verificacao: { codigo: 0 },
+      revisao: { resultado: 'aprovado', achados: [] },
+      aprovadaPelaPolitica: true,
+    }
+    const toca = {
+      dados: 'migracao',
+      autorizacao: false,
+      dependencias: false,
+      infra: false,
+    } as const
+    const migracao = ['src/agenda.ts', 'prisma/schema.prisma', 'prisma/migrations/1/migration.sql']
+    expect(decidirGates({ ...e, arquivos: migracao, tocaDoPlanoMestre: toca }).decisao).toBe(
+      'mergear',
+    )
+    expect(decidirGates({ ...e, arquivos: migracao }).decisao).toBe('humano')
+    expect(
+      decidirGates({ ...e, arquivos: ['src/lib/auth.ts'], tocaDoPlanoMestre: toca }).decisao,
+    ).toBe('humano')
+    expect(
+      decidirGates({
+        ...e,
+        arquivos: ['.env.example'],
+        tocaDoPlanoMestre: {
+          dados: 'migracao',
+          autorizacao: true,
+          dependencias: true,
+          infra: true,
+        },
+      }).decisao,
+    ).toBe('humano')
+  })
+
   const base = {
     head: H,
     ci: 'ausente' as const,
@@ -106,5 +142,55 @@ describe('proximaTarefaDeGate', () => {
     expect(proximaTarefaDeGate({ head: H, verificacao: ok, revisao: null })).toBe('revisar')
     expect(proximaTarefaDeGate({ head: H, verificacao: { codigo: 2 }, revisao: null })).toBeNull()
     expect(proximaTarefaDeGate({ head: H, verificacao: ok, revisao: aprovado })).toBeNull()
+  })
+})
+
+describe('gate da política do plano mestre: scripts e auditoria (revisão do #381)', () => {
+  const e = {
+    head: H,
+    ci: 'ausente' as const,
+    verificacao: ok,
+    revisao: aprovado,
+    aprovadaPelaPolitica: true,
+    tocaDoPlanoMestre: {
+      dados: 'migracao',
+      autorizacao: false,
+      dependencias: true,
+      infra: false,
+    } as const,
+  }
+  test('package.json declarado segue; com a seção scripts mudada vai ao dono', () => {
+    const arquivos = ['package.json', 'pnpm-lock.yaml', 'src/a.ts']
+    expect(decidirGates({ ...e, arquivos }).decisao).toBe('mergear')
+    const r = decidirGates({ ...e, arquivos, scriptsMudaram: ['package.json'] })
+    expect(r.decisao).toBe('humano')
+    expect(r.motivos[0]).toMatch(/seção "scripts"/)
+  })
+  test('os sensíveis que passaram pela declaração ficam na auditoria', () => {
+    const r = decidirGates({
+      ...e,
+      arquivos: ['prisma/schema.prisma', 'package.json', 'src/a.ts'],
+    })
+    expect(r).toMatchObject({
+      decisao: 'mergear',
+      sensiveisDeclarados: ['prisma/schema.prisma', 'package.json'],
+    })
+    expect(
+      decidirGates({ ...e, aprovadaPelaPolitica: false, arquivos: ['prisma/schema.prisma'] })
+        .sensiveisDeclarados,
+    ).toEqual([])
+  })
+  test('CI, configs de verificação e a Fábrica vão ao dono mesmo declarados', () => {
+    const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
+    for (const a of [
+      '.github/workflows/ci.yml',
+      'vitest.config.ts',
+      'tsconfig.json',
+      'fabrica/worker/worker.py',
+    ]) {
+      expect(decidirGates({ ...e, tocaDoPlanoMestre: tudo, arquivos: [a] }).decisao, a).toBe(
+        'humano',
+      )
+    }
   })
 })

@@ -64,6 +64,9 @@ import { parteDoTeste } from './teste'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
+  aprovavelPeloPlanoMestre,
+  lerEscopoDoPlano,
+  type EscopoDoPlanoMestre,
   vereditoDaCritica,
   proximoTurno,
   type DecisaoDoTurno,
@@ -131,18 +134,40 @@ export interface PacoteDoTurno {
    * ficaram abertas (nenhuma bloqueia) e os materiais da ideia. `null` para as demais demandas.
    */
   estudio: EstudioNoPacote | null
+  /**
+   * Filha de um plano mestre aprovado (E14b): a parte dela, os critérios e o escopo aprovados (o planejador copia
+   * os critérios e fica no escopo) e as anteriores de que depende. Ausente nas demais demandas.
+   */
+  planoMestre?: PlanoMestreNoPacote
+}
+
+export interface PlanoMestreNoPacote {
+  parte: number
+  total: number
+  criterios: string[]
+  foraDoEscopo: string[]
+  repositorios: string[]
+  toca: EscopoDoPlanoMestre['toca']
+  anteriores: { titulo: string; noAr: boolean }[]
 }
 
 export interface EstudioNoPacote {
   decisoes: string[]
   pendencias: string[]
   materiais: { titulo: string; tipo: string; resumo: string | null }[]
+  /** Pendências que o dono já respondeu (as mais recentes): a resposta vale como decisão. */
+  respostas: { pendencia: string; resposta: string }[]
   /** Quantos itens de cada lista ficaram fora do pacote (só vão os mais recentes). */
   omitidos: { decisoes: number; pendencias: number; materiais: number }
 }
 
 /** Tetos do que a ideia leva ao planejador; os mais recentes primeiro. */
-export const LIMITES_DO_ESTUDIO_NO_PACOTE = { decisoes: 50, pendencias: 30, materiais: 30 } as const
+export const LIMITES_DO_ESTUDIO_NO_PACOTE = {
+  decisoes: 50,
+  pendencias: 30,
+  materiais: 30,
+  respostas: 30,
+} as const
 
 /** O que a ideia ligada à demanda leva ao planejador. */
 async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<EstudioNoPacote | null> {
@@ -170,6 +195,12 @@ async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<Estudio
     take: L.materiais,
     select: { titulo: true, tipo: true, origem: true },
   })
+  const respondidas = await tx.registroDaIdeia.findMany({
+    where: { ideiaId, tipo: 'pendencia', estado: 'resolvida', resposta: { not: null } },
+    orderBy: [{ decididoEm: 'desc' }, { criadoEm: 'desc' }],
+    take: L.respostas,
+    select: { texto: true, resposta: true },
+  })
   const fora = async (total: Promise<number>, levados: number) =>
     Math.max(0, (await total) - levados)
   return {
@@ -179,6 +210,7 @@ async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<Estudio
       const resumo = (m.origem as { resumo?: unknown } | null)?.resumo
       return { titulo: m.titulo, tipo: m.tipo, resumo: typeof resumo === 'string' ? resumo : null }
     }),
+    respostas: respondidas.map((r) => ({ pendencia: r.texto, resposta: r.resposta! })),
     omitidos: {
       decisoes: await fora(tx.registroDaIdeia.count({ where: decisao }), decisoes.length),
       pendencias: await fora(tx.registroDaIdeia.count({ where: pendencia }), pendencias.length),
@@ -195,9 +227,18 @@ const nivelDe = (n: string) => n.toLowerCase() as NivelDaDemanda
 
 // ---------------------------------------------------------------- foto
 
+/**
+ * As demandas do motor novo em planejamento. A filha de plano mestre só entra liberada (decisão 10, Pergunta 2):
+ * o plano dela depende do código das anteriores no ar.
+ */
 async function demandasEmPlanejamento(tx: Tx) {
   return tx.demanda.findMany({
-    where: { motor: 'v2', encerrada: null, entregueEm: null },
+    where: {
+      motor: 'v2',
+      encerrada: null,
+      entregueEm: null,
+      OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }],
+    },
     orderBy: { criadaEm: 'asc' },
     select: { id: true },
   })
@@ -325,6 +366,11 @@ async function pacote(
       temTela: true,
       telasAprovadas: true,
       ideiaId: true,
+      planoMestreId: true,
+      ordemNoPlano: true,
+      dependeDe: true,
+      criteriosDoPlano: true,
+      escopoDoPlano: true,
       repositorioId: true,
       repositorio: { select: { nomeCompleto: true } },
       projeto: { select: { repositorios: { select: { id: true, nomeCompleto: true } } } },
@@ -422,7 +468,42 @@ async function pacote(
       ),
       andamento: await andamentoDaDemanda(tx, demandaId),
       estudio: await estudioDaDemanda(tx, d.ideiaId),
+      ...(d.planoMestreId !== null ? { planoMestre: await planoMestreDaFilha(tx, d) } : {}),
     },
+  }
+}
+
+/** O plano mestre como a filha o leva ao planejador e ao crítico. */
+async function planoMestreDaFilha(
+  tx: Tx,
+  d: {
+    planoMestreId: string | null
+    ordemNoPlano: number | null
+    dependeDe: string[]
+    criteriosDoPlano: string[]
+    escopoDoPlano: unknown
+  },
+): Promise<PlanoMestreNoPacote> {
+  const escopo = lerEscopoDoPlano(d.escopoDoPlano)
+  const total = await tx.demanda.count({ where: { planoMestreId: d.planoMestreId } })
+  const anteriores = await tx.demanda.findMany({
+    where: { id: { in: d.dependeDe } },
+    orderBy: { ordemNoPlano: 'asc' },
+    select: { titulo: true, noArEm: true },
+  })
+  return {
+    parte: d.ordemNoPlano ?? 0,
+    total,
+    criterios: d.criteriosDoPlano,
+    foraDoEscopo: escopo?.foraDoEscopo ?? [],
+    repositorios: escopo?.repositorios ?? [],
+    toca: escopo?.toca ?? {
+      dados: 'nenhum',
+      autorizacao: false,
+      dependencias: false,
+      infra: false,
+    },
+    anteriores: anteriores.map((x) => ({ titulo: x.titulo, noAr: x.noArEm !== null })),
   }
 }
 
@@ -824,6 +905,14 @@ async function aplicarDoPlanejador(
   return true
 }
 
+/** " Aprovado pelo plano mestre com 2 riscos médios: a; b." (decisão 3: o médio não para, mas fica visível). */
+function riscosMedios(achados: readonly { gravidade: string; texto: string }[]): string {
+  const medios = achados.filter((a) => a.gravidade === 'media').map((a) => a.texto.trim())
+  if (medios.length === 0) return ''
+  const n = medios.length === 1 ? '1 risco médio' : `${medios.length} riscos médios`
+  return ` Aprovado pelo plano mestre com ${n}: ${medios.join('; ')}`
+}
+
 async function aplicarDoCritico(
   tx: Tx,
   turno: LinhaDoTurno,
@@ -849,7 +938,20 @@ async function aplicarDoCritico(
       conteudo: true,
       etapasPropostas: true,
       criadaEm: true,
-      plano: { select: { demandaId: true, demanda: { select: { nivel: true, temTela: true } } } },
+      plano: {
+        select: {
+          demandaId: true,
+          demanda: {
+            select: {
+              nivel: true,
+              temTela: true,
+              planoMestreId: true,
+              criteriosDoPlano: true,
+              escopoDoPlano: true,
+            },
+          },
+        },
+      },
     },
   })
   // o planejador já mandou outra versão: a crítica desta fica só registrada no turno
@@ -864,7 +966,13 @@ async function aplicarDoCritico(
   })
   // pedido do dono que esta versão não leu: a política não aprova; o planejador volta com a resposta dele
   const pedidoPendente = await pedidoNaoLidoPelaVersao(tx, revisao.plano.demandaId, revisao.id)
+  const demanda = revisao.plano.demanda
+  // o pedido de cliente fica gravado no escopo na aprovação do plano mestre (sem escopo legível, conta como dele)
+  const escopo = lerEscopoDoPlano(demanda.escopoDoPlano)
+  const filhaDeCliente = demanda.planoMestreId !== null && (escopo?.pedidoDoCliente ?? true)
+  // filha de pedido de cliente nunca é aprovada sozinha, nem pela política de baixo risco
   const politica =
+    !filhaDeCliente &&
     critica.veredito === 'aprovado' &&
     !pedidoPendente &&
     aprovavelPelaPolitica({
@@ -879,21 +987,47 @@ async function aplicarDoCritico(
         tipo: string
       }[],
     })
-  if (politica) {
+  // filha de plano mestre aprovado (decisão 3): dentro do escopo, sem bloqueador, a Fábrica segue sozinha;
+  // achado médio não impede (fica como risco na crítica, visível na demanda)
+  const doPlanoMestre =
+    !politica &&
+    critica.veredito === 'aprovado' &&
+    !pedidoPendente &&
+    demanda.planoMestreId !== null &&
+    escopo !== null &&
+    aprovavelPeloPlanoMestre({
+      planoMestre: {
+        pedidoDoCliente: escopo.pedidoDoCliente,
+        criterios: demanda.criteriosDoPlano,
+        repositorios: escopo.repositorios,
+        toca: escopo.toca,
+      },
+      critica: critica.veredito,
+      conteudo: revisao.conteudo,
+      etapas: (revisao.etapasPropostas ?? []) as {
+        arquivos: string[]
+        verificacao: string
+        tipo: string
+        repositorioId: string
+      }[],
+    })
+  if (politica || doPlanoMestre) {
     await aprovarRevisaoNa(
       tx,
       { revisaoId: revisao.id, hash: revisao.hash },
-      { aprovadaPorId: null, politica: true },
+      { aprovadaPorId: null, politica: true, qual: politica ? 'vai_sozinho' : 'plano_mestre' },
       agora,
     )
   }
   const texto = politica
     ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, risco baixo, crítica aprovada) e comecei.`
-    : pedidoPendente
-      ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
-      : critica.veredito === 'aprovado'
-        ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
-        : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
+    : doPlanoMestre
+      ? `Aprovei a versão ${revisao.numero} pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei.${riscosMedios(critica.achados)}`
+      : pedidoPendente
+        ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
+        : critica.veredito === 'aprovado'
+          ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
+          : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
   await tx.mensagemDoPlanejamento.create({
     data: {
       demandaId: revisao.plano.demandaId,
