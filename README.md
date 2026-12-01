@@ -226,6 +226,7 @@ O Incremento 6 separa, por repositório, quatro estados que variam de forma inde
 `/` mostra, nesta ordem, o que espera o administrador, o que a Fábrica está fazendo, a máquina local e um resumo do cadastro. É só leitura. O perfil escopado por cliente vê apenas o resumo dos seus projetos.
 
 - **Espera por você:** decisões e planos pausados da Fábrica, avisos da máquina local, a Fábrica sem notícias e a integração com o GitHub indisponível. A lista ordena por tipo e, dentro do tipo, pelo que espera há mais tempo quando a fonte traz data. O retrato da Fábrica não traz data por decisão, então as decisões ficam na ordem em que ele as lista. Mostra até 20 itens e informa quantos ficaram de fora. Pendências de módulos congelados não aparecem.
+- **Fábrica agora:** o cabeçalho mostra a hora do retrato (com a data, se for de outro dia). Há mais de 15 minutos sem sinal dos workers ativos e sem retrato antigo, uma faixa no topo do cartão avisa e leva à máquina local (ou a `/fabrica`). Um conserto de publicação em curso há até 75 minutos segura o aviso.
 - **Sem falso verde:** nenhum indicador usa o tom de sucesso. Fonte sem dados aparece como "Sem dados"; fonte que falhou é nomeada, e o resto da página segue.
 - **Código:** `src/modules/inicio`.
 
