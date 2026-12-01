@@ -8,7 +8,11 @@ import {
 } from '@/modules/estudio/especialista-service'
 import { obterConversa } from '@/modules/estudio/queries'
 import { configurarIdeia, criarIdeia, liberarWeb, TRAVA_DA_IDEIA } from '@/modules/estudio/service'
-import { AVISO_DO_ESPECIALISTA_FALHO, AVISO_DO_MODELO_FORA_DO_AR } from '@/modules/estudio/turno'
+import {
+  AVISO_DA_AUDITORIA_CANCELADA,
+  AVISO_DO_ESPECIALISTA_FALHO,
+  AVISO_DO_MODELO_FORA_DO_AR,
+} from '@/modules/estudio/turno'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import {
@@ -575,6 +579,40 @@ describe('auditoria de segurança como especialista (E17)', () => {
     expect(
       await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
     ).toMatchObject({ papel: 'auditoria', estado: 'em_curso' })
+  })
+
+  test('desligou a auditoria depois de pedir: não reserva, o pedido é cancelado com um aviso', async () => {
+    const ideiaId = await ideiaComProjeto()
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    await db.ideia.update({
+      where: { id: ideiaId },
+      data: { ferramentas: { auditoria_seguranca: 'nao' } },
+    })
+    const t = await pedir()
+    expect(t?.finalidade).not.toBe('especialista')
+    expect(await db.turnoDePlanejamento.count({ where: { finalidade: 'especialista' } })).toBe(0)
+    expect(
+      await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
+    ).toMatchObject({ estado: 'cancelado', turnoId: null })
+    await pedir(min(5))
+    expect(
+      await db.mensagemDaIdeia.count({
+        where: { ideiaId, autor: 'sistema', texto: AVISO_DA_AUDITORIA_CANCELADA },
+      }),
+    ).toBe(1)
+    expect(AVISO_DA_AUDITORIA_CANCELADA).toBe(
+      'Auditoria desligada ou sem repositório; o pedido foi cancelado.',
+    )
+  })
+
+  test('o repositório saiu da instalação depois do pedido: o pedido é cancelado', async () => {
+    const ideiaId = await ideiaComProjeto()
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    await db.repositorioGitHub.updateMany({ data: { removidoDaInstalacaoEm: AGORA } })
+    await pedir()
+    expect(
+      await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
+    ).toMatchObject({ estado: 'cancelado' })
   })
 
   test('os achados da auditoria entram como propostas e pendências, nunca aprovados', async () => {

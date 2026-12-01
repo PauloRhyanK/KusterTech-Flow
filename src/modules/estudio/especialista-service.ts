@@ -90,14 +90,15 @@ export async function pedirEspecialista(
   })
 }
 
-/** A auditoria ligada e o projeto da ideia (com repositório ativo) no escopo, lidos sob a trava da ideia. */
-async function exigirAuditoria(
+/**
+ * A auditoria pode rodar nesta ideia: a ferramenta não está em `nao` e o projeto da ideia, com repositório ativo,
+ * está no escopo. Vale no pedido (aqui) e de novo na reserva do turno (`turno.ts`), sob a trava da ideia.
+ */
+export async function auditoriaPossivel(
   tx: Prisma.TransactionClient,
   ideia: { projetoId: string | null; ferramentas: unknown; escopo: unknown },
-): Promise<void> {
-  if (modosDasFerramentas(ideia.ferramentas).auditoria_seguranca === 'nao') {
-    throw new ErroDeDominio('Ligue a auditoria de segurança em "Como vamos trabalhar".')
-  }
+): Promise<'ok' | 'desligada' | 'sem_repositorio'> {
+  if (modosDasFerramentas(ideia.ferramentas).auditoria_seguranca === 'nao') return 'desligada'
   const projetoId = ideia.projetoId
   const repositorio =
     projetoId !== null && lerEscopo(ideia.escopo).projetos.includes(projetoId)
@@ -106,7 +107,18 @@ async function exigirAuditoria(
           select: { id: true },
         })
       : null
-  if (repositorio === null) {
+  return repositorio === null ? 'sem_repositorio' : 'ok'
+}
+
+async function exigirAuditoria(
+  tx: Prisma.TransactionClient,
+  ideia: { projetoId: string | null; ferramentas: unknown; escopo: unknown },
+): Promise<void> {
+  const r = await auditoriaPossivel(tx, ideia)
+  if (r === 'desligada') {
+    throw new ErroDeDominio('Ligue a auditoria de segurança em "Como vamos trabalhar".')
+  }
+  if (r === 'sem_repositorio') {
     throw new ErroDeDominio('A auditoria precisa de um projeto com repositório no escopo.')
   }
 }
