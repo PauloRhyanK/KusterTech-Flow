@@ -317,6 +317,11 @@ class ExecutoresTest(unittest.TestCase):
         ajustes = __import__("json").loads((casa / ".gemini" / "antigravity-cli" / "settings.json").read_text())
         self.assertEqual(ajustes["permissions"]["allow"], [])
         self.assertEqual(ajustes["agentMode"], "plan")
+        # revisão do #384: a leitura nega também as ferramentas de web e de URL do agy
+        for ferramenta in fa.NEGADOS_DA_WEB_AO_AGY:
+            self.assertIn(ferramenta, ajustes["permissions"]["deny"])
+        self.assertIn("read_url_content", fa.NEGADOS_DA_WEB_AO_AGY)
+        self.assertIn("search_web", fa.NEGADOS_DA_WEB_AO_AGY)
 
     def test_casa_descartavel_do_agy_tem_o_token_e_credito_extra_desligado(self):
         pasta = self.real / ".gemini" / "antigravity-cli"

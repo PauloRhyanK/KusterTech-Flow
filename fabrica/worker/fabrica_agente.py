@@ -56,6 +56,14 @@ NEGADOS_AO_AGY = (
 )
 
 
+# o que o agy nunca usa na leitura (turnos do Estúdio): pesquisa na web, leitura de URL e navegador. Nomes das
+# ferramentas conhecidas do Antigravity e do Gemini CLI; a web no Estúdio é só do Claude (decisão 8 do P3)
+NEGADOS_DA_WEB_AO_AGY = (
+    "search_web", "read_url_content", "read_url", "web_fetch", "google_web_search", "browser_subagent",
+    "open_browser_url", "read_browser_page",
+)
+
+
 class Recusado(Exception):
     pass
 
@@ -259,7 +267,11 @@ def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) 
                 "useG1Credits": False,
                 "agentMode": "plan" if leitura else "accept-edits",
                 "trustedWorkspaces": [pasta],
-                "permissions": {"allow": liberado, "deny": [*NEGADOS_AO_AGY, f"write_file({casa}/.gemini/)"]},
+                "permissions": {
+                    "allow": liberado,
+                    "deny": [*NEGADOS_AO_AGY, *(NEGADOS_DA_WEB_AO_AGY if leitura else ()),
+                             f"write_file({casa}/.gemini/)"],
+                },
             }, f)
     return real
 

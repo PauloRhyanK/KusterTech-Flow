@@ -1189,12 +1189,20 @@ class EstudioEmOutrosExecutoresTest(unittest.TestCase):
         self.assertTrue(s["buscaDesligada"])
 
     def test_conversar_com_agy_monta_mode_plan_sem_web_nem_desenhos(self):
-        f, comandos = self._ciclo(self._tarefa(executor="agy", web=True, desenhos=True))
+        f, comandos = self._ciclo(self._tarefa(executor="agy", desenhos=True))
         s = f.enviados[0][1]["resultado"]["saida"]
         self.assertEqual(s["modo"], "plan")
         self.assertFalse(s["webNoPacote"])
         self.assertNotIn("diagramas_e_telas", s["liberadas"])
         self.assertEqual(comandos[0][comandos[0].index("--mode") + 1], "plan")
+
+    def test_agy_com_web_liberada_no_pacote_e_recusado_sem_rodar(self):
+        """Decisão 8: web e navegador só com o Claude; o Flow manda `web: false`, e o worker não confia nisso."""
+        f, comandos = self._ciclo(self._tarefa(executor="agy", web=True))
+        self.assertEqual(comandos, [])
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("web", r["motivo"])
 
     def test_continuacao_no_codex_reenvia_o_pacote_com_os_resultados(self):
         resposta = {"ferramenta": "conhecimento", "itens": [ITEM], "trechos": []}

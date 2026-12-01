@@ -597,6 +597,9 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     recusa = recusa_do_executor(executor, tarefa.get("finalidade") or "conversar")
     if recusa is not None:
         return {"tipo": "erro_de_configuracao", "motivo": recusa}
+    if executor == "agy" and web_liberada(tarefa.get(campo) or tarefa.get("especialista") or {}):
+        # decisão 8: o Flow manda `web: false` fora do Claude; o worker não roda o agy se vier liberada
+        return {"tipo": "erro_de_configuracao", "motivo": "o Antigravity não pesquisa na web no Estúdio (só o Claude)"}
     especialista = tarefa.get("finalidade") == "especialista"
     if especialista and campo == "conversa":
         campo = "especialista"
