@@ -62,11 +62,12 @@ def contas_do_ambiente(env, claude: str) -> dict[str, "Conta"]:
 
 
 def conta_padrao(contas: dict) -> str:
-    """A primeira conta do Claude: é dela a busca com IA, a extração e o conserto (só rodam no Claude)."""
+    """A primeira conta de assinatura do Claude: é dela a busca com IA, a extração e o conserto (só rodam no Claude).
+    Nunca a conta `api`: a chave paga só roda tarefa de demanda com orçamento."""
     for chave, conta in contas.items():
-        if conta.executor == "claude":
+        if conta.executor == "claude" and conta.tipo != "api":
             return chave
-    raise ValueError("o worker precisa de ao menos uma conta do Claude")
+    raise ValueError("o worker precisa de ao menos uma conta de assinatura do Claude")
 
 
 @dataclasses.dataclass

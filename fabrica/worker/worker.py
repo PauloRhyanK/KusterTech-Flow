@@ -51,6 +51,7 @@ CAMPO_DO_PACOTE = {
     "criticar_plano": "criticaDoPlano",
 }
 CONFERIR_CONTAS_S = 600
+MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 LIMITE_DO_DESENHO = 250_000
@@ -277,6 +278,9 @@ class Worker:
             if chave not in self._contas_boas:
                 falta = "a chave de API" if conta.tipo == "api" else "login de assinatura"
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem {falta}")}
+            if conta.tipo == "api" and self._orcamento is None:
+                # a chave de API só roda com limite de gasto: sem orçamento, nada roda (revisão final I1)
+                return {"tipo": "erro_de_configuracao", "motivo": MOTIVO_SEM_ORCAMENTO}
             # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
             # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
             finalidade = tarefa.get("finalidade", "executar")
@@ -571,6 +575,8 @@ class Worker:
 
     def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
+        if self._conta.tipo == "api" and self._orcamento is None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_ORCAMENTO)
         if self._orcamento is not None and adaptador is not adaptador_claude:
             return adaptador_claude.Saida("falha_tecnica", motivo="orçamento só vale para a chave do Claude")
         if self._orcamento is not None:
