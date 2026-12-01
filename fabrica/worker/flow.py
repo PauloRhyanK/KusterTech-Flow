@@ -83,9 +83,15 @@ class ClienteFlow:
             raise FlowIndisponivel(f"POST {caminho}: resposta inesperada")
         return status, resposta
 
-    def enviar_captura(self, turno_id: str, captura_id: str, tela: str, png: bytes) -> None:
-        """Uma captura do teste no navegador (M5b), antes do resultado do turno."""
+    def enviar_captura(
+        self, turno_id: str, captura_id: str, tela: str, png: bytes, papel: str = "implementada",
+        indice: int | None = None,
+    ) -> None:
+        """Uma captura do teste no navegador (M5b), antes do resultado do turno. `papel` `aprovada` ou `diferenca`
+        (E20) é uma imagem da comparação visual da rota `indice`."""
         caminho = f"/api/fabrica/operacao/turnos/{turno_id}/capturas?id={captura_id}&tela={tela}"
+        if papel != "implementada":
+            caminho += f"&papel={papel}&indice={int(indice or 0)}"
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json",
