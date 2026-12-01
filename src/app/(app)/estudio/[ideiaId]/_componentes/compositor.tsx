@@ -8,12 +8,14 @@ import {
   Globe,
   LayoutTemplate,
   Paperclip,
+  Scale,
   SendHorizontal,
   Workflow,
 } from 'lucide-react'
 import {
   anexarReuniaoAction,
   liberarWebAction,
+  pedirCriticaAction,
   responderAction,
   type EstadoDaConversa,
 } from '@/app/(app)/estudio/[ideiaId]/actions'
@@ -31,6 +33,8 @@ import { SeletorDeReuniao, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import { cn } from '@/lib/utils'
 import type { ModoDaFerramenta, NomeDaFerramenta } from '@/modules/estudio/model'
+import type { TelaDaConversa } from '@/modules/estudio/queries'
+import { ChamarEspecialista } from './folha-do-especialista'
 
 const ICONE =
   'inline-flex size-9 shrink-0 items-center justify-center rounded-compacto border border-border text-text-secondary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50'
@@ -61,6 +65,8 @@ export interface PropsDoCompositor {
   reunioes?: readonly ReuniaoNaLista[] | null
   /** O endereço do projeto da ideia (produção, se houver), para o chip "Abrir site" (E17). */
   siteDoProjeto?: string | null
+  /** A folha "Chamar especialista" (E12); sem ela, o chip não aparece. */
+  especialistas?: TelaDaConversa['especialistas'] | null
 }
 
 const ITEM_DO_MENU =
@@ -176,6 +182,33 @@ function Clipe({
   )
 }
 
+/** "Pedir crítica" (E15b): com plano mestre, a action leva à tela 7; sem ele, o crítico entra na fila. */
+function PedirCritica({ ideiaId }: { ideiaId: string }) {
+  const [estado, acao, enviando] = useActionState(pedirCriticaAction, {})
+  const router = useRouter()
+  useEffect(() => {
+    if (estado.destino === 'critica') router.push(`/estudio/${ideiaId}/critica`)
+  }, [estado.destino, estado.enviadoEm, ideiaId, router])
+  return (
+    <form action={acao} className="contents">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      <button
+        type="submit"
+        disabled={enviando}
+        className={cn(CHIP, 'border-border text-text-secondary hover:bg-surface-subtle')}
+      >
+        <Scale aria-hidden="true" className="size-3.5" />
+        Pedir crítica
+      </button>
+      {estado.erro ? (
+        <span role="alert" className="text-xs text-erro">
+          {estado.erro}
+        </span>
+      ) : null}
+    </form>
+  )
+}
+
 function LiberarWeb({ ideiaId, soComClaude }: { ideiaId: string; soComClaude: boolean }) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(liberarWebAction, {})
   return (
@@ -218,6 +251,7 @@ export function Compositor({
   fechada,
   reunioes = null,
   siteDoProjeto = null,
+  especialistas = null,
 }: PropsDoCompositor) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
   const [pedidas, setPedidas] = useState<NomeDaFerramenta[]>([])
@@ -405,6 +439,9 @@ export function Compositor({
             {chipDeDesenho('tela', 'Desenhar tela', LayoutTemplate)}
           </>
         ) : null}
+        {especialistas ? (
+          <ChamarEspecialista ideiaId={ideiaId} especialistas={especialistas} />
+        ) : null}
         {ferramentasManuais
           .filter((f) => f.nome !== DESENHOS)
           .map((f) => {
@@ -465,6 +502,7 @@ export function Compositor({
         ) : (
           <LiberarWeb ideiaId={ideiaId} soComClaude={pesquisaSoComClaude} />
         )}
+        {especialistas ? <PedirCritica ideiaId={ideiaId} /> : null}
       </div>
     </div>
   )

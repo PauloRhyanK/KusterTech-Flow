@@ -194,4 +194,20 @@ describe('Painel', () => {
     await userEvent.click(screen.getByRole('tab', { name: /Materiais\s*1/ }))
     expect(within(linha('Pesquisa: agendas de clínicas')).getByText('Pesquisa')).toBeInTheDocument()
   })
+
+  test('painel mostra a origem "especialista em segurança" (E12)', () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={{
+          ...PAINEL,
+          decisoes: [{ ...PAINEL.decisoes[2]!, detalhe: 'especialista em segurança' }],
+        }}
+      />,
+    )
+    const proposta = linha('Não pedir o motivo da consulta.')
+    expect(within(proposta).getByText('especialista em segurança')).toHaveClass(
+      'text-text-tertiary',
+    )
+  })
 })
