@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import {
+  LIMITE_DO_HTML_COMPARADO,
+  MAX_TELAS_COMPARADAS,
+  aprovadasParaOTeste,
+  comparacoesDoResultado,
   historicoDasVersoes,
+  semLinks,
   VERSOES_NO_HISTORICO,
   respostaDoCriticoSchema,
   respostaDoDonoSchema,
@@ -150,5 +155,247 @@ describe('historicoDasVersoes', () => {
 
   test('sem versão atual, não há histórico', () => {
     expect(historicoDasVersoes([versao(1, { critica: critica('c') })], null)).toEqual([])
+  })
+})
+
+describe('aprovadasParaOTeste (E20)', () => {
+  const T = (n: number) => `0b6f7a3e-1c2d-4e5f-8a9b-0c1d2e3f4a${String(n).padStart(2, '0')}`
+  const V = (n: number) => `1c7a8b4f-2d3e-4f60-9bac-1d2e3f4a5b${String(n).padStart(2, '0')}`
+  const vigente = (n: number, html = '<main>ok</main>') => ({
+    telaId: T(n),
+    versaoId: V(n),
+    html,
+  })
+
+  test('rota sem tela não leva nada', () => {
+    const r = aprovadasParaOTeste([{ rota: '/a', conferir: 'x' }], new Map(), new Set())
+    expect(r).toEqual({ enviadas: [], pedidas: [] })
+  })
+
+  test('leva a versão aprovada vigente de cada rota com tela', () => {
+    const r = aprovadasParaOTeste(
+      [
+        { rota: '/a', conferir: 'x', tela: T(1) },
+        { rota: '/b', conferir: 'y' },
+        { rota: '/c', conferir: 'z', tela: T(2) },
+      ],
+      new Map([
+        [T(1), vigente(1)],
+        [T(2), vigente(2)],
+      ]),
+      new Set([T(1), T(2)]),
+    )
+    expect(r.enviadas).toEqual([
+      { indice: 0, ...vigente(1) },
+      { indice: 2, ...vigente(2) },
+    ])
+    expect(r.pedidas).toEqual([
+      { indice: 0, telaId: T(1), versaoId: V(1) },
+      { indice: 2, telaId: T(2), versaoId: V(2) },
+    ])
+  })
+
+  test('HTML acima de 200 KB fica de fora com motivo', () => {
+    const grande = 'é'.repeat(LIMITE_DO_HTML_COMPARADO / 2 + 1) // 2 bytes cada em UTF-8
+    const r = aprovadasParaOTeste(
+      [{ rota: '/a', conferir: 'x', tela: T(1) }],
+      new Map([[T(1), vigente(1, grande)]]),
+      new Set([T(1)]),
+    )
+    expect(r.enviadas).toEqual([])
+    expect(r.pedidas).toEqual([
+      {
+        indice: 0,
+        telaId: T(1),
+        versaoId: V(1),
+        motivo: 'tela grande demais para comparar',
+      },
+    ])
+  })
+
+  test('no máximo 6 telas', () => {
+    const n = MAX_TELAS_COMPARADAS + 2
+    const rotas = Array.from({ length: n }, (_, i) => ({
+      rota: `/r${i}`,
+      conferir: 'x',
+      tela: T(i),
+    }))
+    const r = aprovadasParaOTeste(
+      rotas,
+      new Map(rotas.map((_, i) => [T(i), vigente(i)])),
+      new Set(rotas.map((_, i) => T(i))),
+    )
+    expect(r.enviadas).toHaveLength(MAX_TELAS_COMPARADAS)
+    expect(r.pedidas.filter((p) => p.motivo !== undefined)).toEqual([
+      { indice: 6, telaId: T(6), versaoId: V(6), motivo: 'mais de 6 telas no teste' },
+      { indice: 7, telaId: T(7), versaoId: V(7), motivo: 'mais de 6 telas no teste' },
+    ])
+  })
+
+  test('sem espaço para as imagens, nada vai e todas ficam com motivo', () => {
+    const r = aprovadasParaOTeste(
+      [{ rota: '/a', conferir: 'x', tela: T(1) }],
+      new Map([[T(1), vigente(1)]]),
+      new Set([T(1)]),
+      { semEspaco: true },
+    )
+    expect(r.enviadas).toEqual([])
+    expect(r.pedidas).toEqual([
+      {
+        indice: 0,
+        telaId: T(1),
+        versaoId: V(1),
+        motivo: 'sem espaço para as imagens da comparação',
+      },
+    ])
+  })
+
+  test('tela sem versão aprovada ou fora da demanda fica de fora com motivo', () => {
+    const r = aprovadasParaOTeste(
+      [
+        { rota: '/a', conferir: 'x', tela: T(1) },
+        { rota: '/b', conferir: 'y', tela: T(2) },
+      ],
+      new Map([[T(2), vigente(2)]]),
+      new Set([T(1)]),
+    )
+    expect(r.enviadas).toEqual([])
+    expect(r.pedidas).toEqual([
+      { indice: 0, telaId: T(1), versaoId: null, motivo: 'a tela não tem versão aprovada' },
+      { indice: 1, telaId: T(2), versaoId: null, motivo: 'a tela não é mais da demanda' },
+    ])
+  })
+})
+
+describe('comparacoesDoResultado (E20)', () => {
+  const T1 = '0b6f7a3e-1c2d-4e5f-8a9b-0c1d2e3f4a01'
+  const T2 = '0b6f7a3e-1c2d-4e5f-8a9b-0c1d2e3f4a02'
+  const V1 = '1c7a8b4f-2d3e-4f60-9bac-1d2e3f4a5b01'
+  const V2 = '1c7a8b4f-2d3e-4f60-9bac-1d2e3f4a5b02'
+  const ID = (n: number) => `2d8b9c50-3e4f-4071-8cbd-2e3f4a5b6c${String(n).padStart(2, '0')}`
+  const pedidas = [
+    { indice: 0, telaId: T1, versaoId: V1, rota: '/agenda' },
+    { indice: 2, telaId: T2, versaoId: V2, rota: '/confirmar' },
+  ]
+  const pronta = {
+    indice: 0,
+    telaId: T1,
+    versaoId: V1,
+    estado: 'pronta',
+    percentual: 3.2,
+    regioes: [{ x: 1, y: 2, largura: 3, altura: 4 }],
+    alturaAprovada: 900,
+    alturaImplementada: 1400,
+    alturaComparada: 900,
+    implementadaId: ID(1),
+    aprovadaId: ID(2),
+    diferencaId: ID(3),
+  }
+
+  test('item que bate com a tarefa vira linha pronta; pedida sem resposta vira falhou', () => {
+    const r = comparacoesDoResultado({ comparacoes: [pronta] }, pedidas)
+    expect(r.descartadas).toBe(0)
+    expect(r.linhas).toEqual([
+      { ...pronta, rota: '/agenda', motivo: null },
+      {
+        indice: 2,
+        telaId: T2,
+        versaoId: V2,
+        rota: '/confirmar',
+        estado: 'falhou',
+        motivo: 'o teste não devolveu a comparação',
+      },
+    ])
+  })
+
+  test('telaId ou versaoId diferente do que a tarefa mandou é descartado', () => {
+    const r = comparacoesDoResultado(
+      {
+        comparacoes: [
+          { ...pronta, telaId: T2 },
+          { ...pronta, indice: 2, versaoId: V1 },
+        ],
+      },
+      pedidas,
+    )
+    expect(r.descartadas).toBe(2)
+    expect(r.linhas.every((l) => l.estado === 'falhou')).toBe(true)
+  })
+
+  test('comparação com erro vira falhou com o motivo', () => {
+    const r = comparacoesDoResultado(
+      {
+        comparacoes: [
+          { indice: 2, telaId: T2, versaoId: V2, estado: 'falhou', motivo: 'a tela não abriu' },
+        ],
+      },
+      pedidas,
+    )
+    expect(r.linhas.find((l) => l.indice === 2)).toMatchObject({
+      estado: 'falhou',
+      motivo: 'a tela não abriu',
+    })
+  })
+
+  test('fora do contrato é descartado: percentual acima de 100, mais de 20 regiões, campo a mais', () => {
+    const regioes = Array.from({ length: 21 }, () => ({ x: 0, y: 0, largura: 1, altura: 1 }))
+    for (const ruim of [
+      { ...pronta, percentual: 101 },
+      { ...pronta, regioes },
+      { ...pronta, extra: 1 },
+      { ...pronta, aprovadaId: 'x' },
+      { ...pronta, alturaComparada: 6001 },
+    ]) {
+      const r = comparacoesDoResultado({ comparacoes: [ruim] }, pedidas)
+      expect(r.descartadas).toBe(1)
+      expect(r.linhas.find((l) => l.indice === 0)?.estado).toBe('falhou')
+    }
+  })
+
+  test('pedida que ficou de fora com motivo vira falhou com ele, mesmo sem resposta', () => {
+    const r = comparacoesDoResultado({}, [
+      {
+        indice: 0,
+        telaId: T1,
+        versaoId: V1,
+        rota: '/agenda',
+        motivo: 'tela grande demais para comparar',
+      },
+    ])
+    expect(r.linhas).toEqual([
+      {
+        indice: 0,
+        telaId: T1,
+        versaoId: V1,
+        rota: '/agenda',
+        estado: 'falhou',
+        motivo: 'tela grande demais para comparar',
+      },
+    ])
+  })
+
+  test('sem pedidas não grava nada', () => {
+    expect(comparacoesDoResultado({ comparacoes: [pronta] }, [])).toEqual({
+      linhas: [],
+      descartadas: 1,
+    })
+  })
+})
+
+describe('semLinks (E20)', () => {
+  test('tira todo <link> (preconnect, dns-prefetch, folha de estilo), em qualquer caixa', () => {
+    const html =
+      '<head><link rel="preconnect" href="https://x.invalid"><LINK REL=dns-prefetch HREF=//y.invalid>' +
+      "<link\nrel='stylesheet' href='a.css'/></head><main>ok</main>"
+    expect(semLinks(html)).toBe('<head></head><main>ok</main>')
+  })
+
+  test('aspas com > dentro não deixam pedaço da tag', () => {
+    expect(semLinks('<link href="a>b" rel=preconnect><p>x</p>')).toBe('<p>x</p>')
+  })
+
+  test('tag emendada depois de tirar uma também sai; <linkx> e texto ficam', () => {
+    expect(semLinks('<li<link rel=x>nk rel=preconnect href=//z.invalid>')).toBe('')
+    expect(semLinks('<linkx>link</linkx>')).toBe('<linkx>link</linkx>')
   })
 })

@@ -1097,6 +1097,8 @@ enum TipoDeArquivoDaDemanda {
   ANEXO
   DESENHO
   CAPTURA
+  /// Imagens da comparação visual (E20): a tela aprovada capturada e a das diferenças.
+  COMPARACAO
 }
 
 // O modelo padrão e o índice único parcial "um padrão" são criados à mão na migration.
@@ -1193,6 +1195,7 @@ model Demanda {
   criadaPor               Usuario?                 @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
   eventos                 EventoDaDemanda[]
   arquivos                ArquivoDaDemanda[]
+  comparacoesVisuais      ComparacaoVisual[]
   pedidos                 PedidoDePublicacao[]
   conversas               Conversa[]
   partes                  ParteDaDemanda[]
@@ -1928,6 +1931,9 @@ model TurnoDePlanejamento {
   ferramentas     Json?
   /// Turno `consolidar` (E13a): a base do painel quando o turno foi pego; a revisão nasce sobre ela.
   baseDoPainel    Json?
+  /// Turno `testar` (E20): as comparações visuais que a tarefa pediu ([{ indice, telaId, versaoId, motivo? }],
+  /// sem o HTML); o resultado só é aceito se bater com elas.
+  comparacoes     Json?
   /// `planejar` ou `criticar`.
   finalidade      String
   revisaoId       String?
@@ -2340,4 +2346,39 @@ model MaterialDaIdeia {
   ideia    Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
 
   @@index([ideiaId])
+}
+
+/// Comparação visual da tela aprovada com a implementada (E20), feita pelo teste no navegador. Informação para
+/// o dono, nunca portão. Histórico: uma linha por teste; a nova não substitui a antiga (invariante 4).
+model ComparacaoVisual {
+  id                 String   @id @default(uuid())
+  demandaId          String
+  turnoId            String
+  telaId             String
+  /// Nula quando a tela não tinha versão aprovada na hora do teste.
+  versaoId           String?
+  rota               String
+  /// desktop (celular reservado; CHECK)
+  dispositivo        String   @default("desktop")
+  /// pronta | falhou (CHECK)
+  estado             String
+  percentual         Float?
+  /// [{ x, y, largura, altura }], até 20
+  regioes            Json     @default("[]")
+  alturaAprovada     Int?
+  alturaImplementada Int?
+  /// Até onde a comparação foi: a menor das duas alturas, no máximo 6000 px ("comparado até 6000 px").
+  alturaComparada    Int?
+  motivo             String?
+  /// ArquivoDaDemanda COMPARACAO
+  aprovadaId         String?
+  /// ArquivoDaDemanda CAPTURA
+  implementadaId     String?
+  /// ArquivoDaDemanda COMPARACAO
+  diferencaId        String?
+  criadaEm           DateTime @default(now())
+  demanda            Demanda  @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+
+  @@unique([turnoId, telaId])
+  @@index([demandaId, telaId, criadaEm])
 }

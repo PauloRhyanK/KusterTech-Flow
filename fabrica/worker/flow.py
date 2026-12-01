@@ -20,6 +20,10 @@ class ResultadoRecusado(Exception):
     """Definitivo: o Flow recusou o corpo (4xx); reenviar não adianta."""
 
 
+class ArquivoRecusado(ResultadoRecusado):
+    """O Flow recusou o arquivo por tamanho ou espaço (413): reenviar não adianta."""
+
+
 class TurnoObsoleto(Exception):
     """O turno não é mais deste worker (encerrado, vencido ou de outro): pare a execução."""
 
@@ -83,9 +87,15 @@ class ClienteFlow:
             raise FlowIndisponivel(f"POST {caminho}: resposta inesperada")
         return status, resposta
 
-    def enviar_captura(self, turno_id: str, captura_id: str, tela: str, png: bytes) -> None:
-        """Uma captura do teste no navegador (M5b), antes do resultado do turno."""
+    def enviar_captura(
+        self, turno_id: str, captura_id: str, tela: str, png: bytes, papel: str = "implementada",
+        indice: int | None = None,
+    ) -> None:
+        """Uma captura do teste no navegador (M5b), antes do resultado do turno. `papel` `aprovada` ou `diferenca`
+        (E20) é uma imagem da comparação visual da rota `indice`."""
         caminho = f"/api/fabrica/operacao/turnos/{turno_id}/capturas?id={captura_id}&tela={tela}"
+        if papel != "implementada":
+            caminho += f"&papel={papel}&indice={int(indice or 0)}"
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json",
@@ -96,6 +106,8 @@ class ClienteFlow:
             status, _, _ = self._transporte("POST", self.base + caminho, headers, png)
         except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe
             raise FlowIndisponivel(f"POST captura: {type(erro).__name__}") from None
+        if status == 413:
+            raise ArquivoRecusado("POST captura: HTTP 413")
         if status not in (200, 201):
             raise FlowIndisponivel(f"POST captura: HTTP {status}")
 

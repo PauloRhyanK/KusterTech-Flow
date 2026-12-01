@@ -17,7 +17,8 @@ export default defineConfig({
         },
         test: {
           name: 'unit',
-          include: ['src/**/*.spec.ts'],
+          // a diferença de pixels do teste no navegador (E20) roda no Node e no Chromium, sem DOM
+          include: ['src/**/*.spec.ts', 'fabrica/worker/**/*.test.mjs'],
           exclude: ['node_modules', '.next', 'tests/integration/**', 'e2e/**'],
           environment: 'node',
         },

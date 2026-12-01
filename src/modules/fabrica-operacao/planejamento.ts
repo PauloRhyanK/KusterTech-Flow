@@ -10,7 +10,7 @@ import type { Andamento } from './mudanca'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
-import { jsonCanonico } from '@/modules/demandas/transicoes'
+import { LIMITE_DAS_COMPARACOES, jsonCanonico } from '@/modules/demandas/transicoes'
 import { termosDaBusca } from '@/modules/conhecimento/model'
 import {
   reuniaoParaAnexar,
@@ -25,10 +25,16 @@ import {
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
 import { proximaTentativa } from './agenda'
-import { registrarEventoNa } from '@/modules/demandas/service'
+import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
+  ESPACO_MINIMO_DAS_COMPARACOES,
+  aprovadasParaOTeste,
+  comparacoesDoResultado,
+  nomeDaImagemDaComparacao,
   resultadoDoTesteSchema,
+  semLinks,
+  type ComparacaoPedida,
   VERSOES_NO_HISTORICO,
   type VersaoAnterior,
   respostaDoCriticoSchema,
@@ -53,6 +59,9 @@ import {
 import { mascararTextos } from '@/modules/estudio/especialistas'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
+import { semMetaHttpEquiv } from '@/modules/estudio/visualizador'
+import { log } from '@/lib/log'
+import { resumirErroParaLog } from '@/modules/github/model'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -104,7 +113,15 @@ export interface PacoteDoTurno {
      * As telas já aprovadas no Estúdio (E10), sem o HTML: não há etapa de desenho para elas, e o executor as
      * recebe em `.fabrica-telas/<arquivo>`. Ausente quando a demanda não tem.
      */
-    telas?: { nome: string; trilha: string; numero: number; resumo: string; arquivo: string }[]
+    telas?: {
+      /** O id para `conteudo.qa[].tela` (E20): a rota do teste no navegador que implementa esta tela. */
+      telaId: string
+      nome: string
+      trilha: string
+      numero: number
+      resumo: string
+      arquivo: string
+    }[]
   }
   mensagens: {
     autor: 'dono' | 'fabrica'
@@ -427,6 +444,7 @@ async function pacote(
         ...(telas.length > 0
           ? {
               telas: telas.map((t) => ({
+                telaId: t.telaId,
                 nome: t.nome,
                 trilha: t.trilha,
                 numero: t.numero,
@@ -637,6 +655,7 @@ async function oferecerTeste(
     orderBy: { atualizadaEm: 'asc' },
     select: {
       id: true,
+      telasAprovadas: true,
       partes: {
         where: { estado: { not: 'DESCARTADA' } },
         orderBy: { ordem: 'asc' },
@@ -696,11 +715,16 @@ async function oferecerTeste(
     if (anteriores.length >= MAX_FALHAS_DO_TESTE) continue // a sincronização trava para o dono
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
+    // comparação visual (E20): a versão aprovada vigente de cada rota com tela, lida agora
+    const comparacao = await aprovadasDoTeste(tx, d.id, rotas, d.telasAprovadas)
     const turno = await tx.turnoDePlanejamento.create({
       data: {
         demandaId: d.id,
         finalidade: 'testar',
         motivo,
+        ...(comparacao.pedidas.length > 0
+          ? { comparacoes: comparacao.pedidas as unknown as Prisma.InputJsonValue }
+          : {}),
         modelo: 'playwright',
         workerId,
         reservaExpiraEm: expiracao(agora),
@@ -727,11 +751,123 @@ async function oferecerTeste(
       qa: {
         rotas: rotas as { rota: string; conferir: string }[],
         ...(modo === 'ambiente' ? { ambiente: true } : {}),
+        ...(comparacao.enviadas.length > 0 ? { aprovadas: comparacao.enviadas } : {}),
       },
       modelo: null,
     }
   }
   return null
+}
+
+/** As telas aprovadas que o teste compara (E20): só as da demanda, na versão aprovada vigente. */
+async function aprovadasDoTeste(
+  tx: Tx,
+  demandaId: string,
+  rotas: unknown[],
+  telasAprovadas: readonly string[],
+) {
+  const lidas = rotas.map((r) => {
+    const tela = (r as { tela?: unknown } | null)?.tela
+    return typeof tela === 'string' ? { tela } : {}
+  })
+  const pedidas = [...new Set(lidas.flatMap((r) => (r.tela ? [r.tela] : [])))]
+  if (pedidas.length === 0) return { enviadas: [], pedidas: [] }
+  const daDemanda = new Set((await telasDaDemanda(tx, telasAprovadas)).map((t) => t.telaId))
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { telaId: { in: pedidas.filter((t) => daDemanda.has(t)) }, estado: 'aprovada' },
+    select: { id: true, telaId: true, html: true },
+  })
+  const vigentes = new Map(
+    versoes.map((v) => [v.telaId, { telaId: v.telaId, versaoId: v.id, html: v.html }]),
+  )
+  const livre = LIMITE_DAS_COMPARACOES - (await usadoNaDemanda(tx, demandaId, 'comparacao'))
+  const r = aprovadasParaOTeste(lidas, vigentes, daDemanda, {
+    semEspaco: livre < ESPACO_MINIMO_DAS_COMPARACOES,
+  })
+  return {
+    // o HTML é conteúdo de fora: sem `<meta http-equiv>` (refresh, CSP), como no visualizador do Flow, e sem
+    // `<link>` (preconnect e dns-prefetch resolveriam nomes fora da rota bloqueada)
+    enviadas: r.enviadas.map((a) => ({ ...a, html: semLinks(semMetaHttpEquiv(a.html)) })),
+    // a rota vai junto: o plano pode mudar até o resultado chegar
+    pedidas: r.pedidas.map((p) => ({ ...p, rota: rotaDoQa(rotas[p.indice]) })),
+  }
+}
+
+const rotaDoQa = (r: unknown) => {
+  const rota = (r as { rota?: unknown } | null)?.rota
+  return typeof rota === 'string' ? rota.slice(0, 200) : ''
+}
+
+/**
+ * Grava a comparação visual do teste (E20), uma linha por tela pedida: `pronta` só com as três imagens desta
+ * rota guardadas na demanda; o resto vira `falhou` com o motivo. Informação para o dono: nada aqui muda o
+ * resultado do teste, e nada lança (a transação do teste não pode cair por causa da comparação).
+ */
+async function gravarComparacoes(
+  tx: Tx,
+  turno: LinhaDoTurno,
+  demandaId: string,
+  saida: unknown,
+  capturas: readonly string[],
+  agora: Date,
+): Promise<void> {
+  if (!Array.isArray(turno.comparacoes) || turno.comparacoes.length === 0) return
+  const { linhas, descartadas } = comparacoesDoResultado(
+    saida,
+    turno.comparacoes as unknown as ComparacaoPedida[],
+  )
+  if (descartadas > 0) {
+    log.warn({ turnoId: turno.id, descartadas }, 'teste no navegador: comparação fora do pedido')
+  }
+  const ids = linhas.flatMap((l) =>
+    l.estado === 'pronta' ? [l.implementadaId, l.aprovadaId, l.diferencaId] : [],
+  )
+  const arquivos =
+    ids.length === 0
+      ? []
+      : await tx.arquivoDaDemanda.findMany({
+          where: { id: { in: ids }, demandaId, apagadoEm: null },
+          select: { id: true, tipo: true, nome: true, tela: true },
+        })
+  const porId = new Map(arquivos.map((a) => [a.id, a]))
+  const confere = (id: string, tipo: 'CAPTURA' | 'COMPARACAO', nome: string) => {
+    const a = porId.get(id)
+    return a !== undefined && a.tipo === tipo && a.nome === nome && a.tela === 'desktop'
+  }
+  await tx.comparacaoVisual.createMany({
+    skipDuplicates: true,
+    data: linhas.map((l) => {
+      const base = {
+        demandaId,
+        turnoId: turno.id,
+        telaId: l.telaId,
+        versaoId: l.versaoId,
+        rota: l.rota,
+        criadaEm: agora,
+      }
+      if (l.estado === 'falhou') return { ...base, estado: 'falhou', motivo: l.motivo }
+      const imagensCertas =
+        capturas.includes(l.implementadaId) &&
+        confere(l.implementadaId, 'CAPTURA', 'desktop.png') &&
+        confere(l.aprovadaId, 'COMPARACAO', nomeDaImagemDaComparacao(l.indice, 'aprovada')) &&
+        confere(l.diferencaId, 'COMPARACAO', nomeDaImagemDaComparacao(l.indice, 'diferenca'))
+      if (!imagensCertas) {
+        return { ...base, estado: 'falhou', motivo: 'as imagens da comparação não chegaram' }
+      }
+      return {
+        ...base,
+        estado: 'pronta',
+        percentual: l.percentual,
+        regioes: l.regioes,
+        alturaAprovada: l.alturaAprovada,
+        alturaImplementada: l.alturaImplementada,
+        alturaComparada: l.alturaComparada,
+        implementadaId: l.implementadaId,
+        aprovadaId: l.aprovadaId,
+        diferencaId: l.diferencaId,
+      }
+    }),
+  })
 }
 
 export async function ehTurno(id: string): Promise<boolean> {
@@ -900,6 +1036,10 @@ async function aplicarDoPlanejador(
       criadaEm: agora,
     },
   })
+  // tela aprovada sem rota no teste no navegador (E20): não reprova, mas o dono fica sabendo
+  if (revisao.estado !== 'invalida' && revisao.avisos.length > 0) {
+    await avisar(tx, demandaId, revisao.avisos.join(' '), agora)
+  }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
     data: { revisaoId: revisao.revisaoId },
@@ -1066,7 +1206,23 @@ async function aplicarDoTeste(
     em: agora,
     contrato: 2,
   })
-  return r.resultado === 'aplicado' || r.resultado === 'repetido'
+  const aceito = r.resultado === 'aplicado' || r.resultado === 'repetido'
+  // a comparação visual (E20) só acompanha o teste aceito, e nunca muda o resultado dele
+  if (r.resultado === 'aplicado') {
+    // num savepoint: um erro aqui volta só a comparação, nunca o evento do teste
+    await tx.$executeRaw`SAVEPOINT comparacao_visual`
+    try {
+      await gravarComparacoes(tx, turno, demandaId, saida, lida.data.capturas, agora)
+      await tx.$executeRaw`RELEASE SAVEPOINT comparacao_visual`
+    } catch (erro) {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT comparacao_visual`
+      log.error(
+        { turnoId: turno.id, erro: resumirErroParaLog(erro) },
+        'teste no navegador: a comparação visual não foi gravada',
+      )
+    }
+  }
+  return aceito
 }
 
 /**

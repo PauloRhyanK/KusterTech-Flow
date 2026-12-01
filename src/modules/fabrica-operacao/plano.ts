@@ -44,6 +44,8 @@ export const rotaDeQaSchema = z.object({
     .regex(ROTA_DE_QA)
     .refine((r) => !r.split(/[/?]/).includes('..'), 'rota com ..'),
   conferir: z.string().trim().min(1).max(300),
+  /** Tela do Canvas (`TelaDoCanvas.id`) que esta rota implementa; só entre as telas aprovadas da demanda (E20). */
+  tela: z.uuid().optional(),
 })
 
 export const EFEITOS = ['sem_mudanca', 'muda', 'nova', 'refaz', 'sai'] as const
@@ -145,6 +147,8 @@ export interface ContextoDaValidacao {
   temTela?: boolean
   /** As telas já foram aprovadas no Estúdio (E10): o desenho antes do código não é exigido. */
   telasAprovadas?: boolean
+  /** As telas aprovadas que a demanda leva (E20): a rota do `qa` só pode apontar uma delas. */
+  telasDaDemanda?: readonly { telaId: string; nome: string }[]
 }
 
 /** Problemas do plano, em português; vazio = válido. */
@@ -227,7 +231,44 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
       problemas.push('A demanda tem tela: o plano precisa das telas do teste no navegador (`qa`).')
     }
   }
+  const aprovadas = new Set((ctx.telasDaDemanda ?? []).map((t) => t.telaId))
+  if (aprovadas.size > 0) {
+    // uma rota por tela: a comparação visual é uma por tela aprovada em cada teste (E20)
+    const primeira = new Map<string, string>()
+    for (const r of rotasDoQa(p.conteudo)) {
+      if (r.tela === undefined) continue
+      if (!aprovadas.has(r.tela)) {
+        problemas.push(
+          `A rota ${r.rota} aponta uma tela que não está entre as aprovadas da demanda.`,
+        )
+      } else if (primeira.has(r.tela)) {
+        problemas.push(
+          `As rotas ${primeira.get(r.tela)} e ${r.rota} apontam a mesma tela; cada tela aprovada tem uma rota só.`,
+        )
+      } else {
+        primeira.set(r.tela, r.rota)
+      }
+    }
+  }
   return problemas
+}
+
+/** As rotas do `qa` que têm a forma certa (as outras já viram problema no schema do conteúdo). */
+function rotasDoQa(conteudo: unknown): z.infer<typeof rotaDeQaSchema>[] {
+  const qa = (conteudo as { qa?: unknown } | null)?.qa
+  if (!Array.isArray(qa)) return []
+  return qa.flatMap((r) => {
+    const lida = rotaDeQaSchema.safeParse(r)
+    return lida.success ? [lida.data] : []
+  })
+}
+
+/** O que não reprova o plano mas o dono precisa saber: tela aprovada sem rota no teste no navegador (E20). */
+export function avisosDoPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string[] {
+  const ligadas = new Set(rotasDoQa(p.conteudo).flatMap((r) => (r.tela ? [r.tela] : [])))
+  return (ctx.telasDaDemanda ?? [])
+    .filter((t) => !ligadas.has(t.telaId))
+    .map((t) => `A tela "${t.nome}" não tem rota no teste no navegador.`)
 }
 
 /** Com tela: há uma etapa de desenho, e toda etapa de código depende (direto ou não) de um desenho. */

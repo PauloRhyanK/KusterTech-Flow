@@ -48,7 +48,7 @@ import {
 } from './model'
 import {
   LIMITE_POR_ARQUIVO,
-  LIMITE_POR_DEMANDA,
+  limiteDoTipoDeArquivo,
   URGENCIA_SEM_MUDANCA,
   aplicarEvento,
   avaliarArquivo,
@@ -58,7 +58,7 @@ import {
 } from './transicoes'
 
 type Cliente = Prisma.TransactionClient | typeof db
-type TipoDeArquivo = 'anexo' | 'desenho' | 'captura'
+type TipoDeArquivo = 'anexo' | 'desenho' | 'captura' | 'comparacao'
 
 /**
  * Chave do fluxo de eventos: quem insere um `EventoDaDemanda` segura a trava compartilhada até o
@@ -478,9 +478,18 @@ function mesmoArquivo(
     : { status: 409, corpo: { erro: ARQUIVO_DIFERENTE } }
 }
 
-async function usadoNaDemanda(cliente: Cliente, demandaId: string): Promise<number> {
+/** O uso da cota do tipo: as imagens da comparação (E20) contam à parte, fora dos 100 MB da demanda. */
+export async function usadoNaDemanda(
+  cliente: Cliente,
+  demandaId: string,
+  tipo: TipoDeArquivo = 'anexo',
+): Promise<number> {
   const soma = await cliente.arquivoDaDemanda.aggregate({
-    where: { demandaId, apagadoEm: null },
+    where: {
+      demandaId,
+      apagadoEm: null,
+      tipo: tipo === 'comparacao' ? 'COMPARACAO' : { not: 'COMPARACAO' },
+    },
     _sum: { tamanho: true },
   })
   return soma._sum.tamanho ?? 0
@@ -518,7 +527,8 @@ export async function guardarArquivo(e: {
     return mesmoArquivo(anterior, e, tamanho)
   }
 
-  const usadoSemTrava = await usadoNaDemanda(db, e.demandaId)
+  const usadoSemTrava = await usadoNaDemanda(db, e.demandaId, e.tipo)
+  const cota = limiteDoTipoDeArquivo(e.tipo)
   const declarado = avaliarArquivo({
     tipo: e.tipo,
     conteudo: e.conteudo,
@@ -527,7 +537,7 @@ export async function guardarArquivo(e: {
   })
   if (!declarado.ok) return { status: declarado.status, corpo: { erro: declarado.erro } }
 
-  const limite = Math.max(0, Math.min(LIMITE_POR_ARQUIVO, LIMITE_POR_DEMANDA - usadoSemTrava))
+  const limite = Math.max(0, Math.min(LIMITE_POR_ARQUIVO, cota - usadoSemTrava))
   const tempId = randomUUID()
   const gravado = await gravarParcial(e.demandaId, tempId, e.corpo, limite)
   if (!gravado.ok) {
@@ -539,7 +549,13 @@ export async function guardarArquivo(e: {
     })
     return {
       status: 413,
-      corpo: { erro: passou.ok ? 'A demanda passaria de 100 MB.' : passou.erro },
+      corpo: {
+        erro: passou.ok
+          ? e.tipo === 'comparacao'
+            ? 'As imagens da comparação passariam de 20 MB.'
+            : 'A demanda passaria de 100 MB.'
+          : passou.erro,
+      },
     }
   }
 
@@ -554,7 +570,7 @@ export async function guardarArquivo(e: {
         tipo: e.tipo,
         conteudo: e.conteudo,
         tamanho: gravado.tamanho,
-        usadoNaDemanda: await usadoNaDemanda(tx, e.demandaId),
+        usadoNaDemanda: await usadoNaDemanda(tx, e.demandaId, e.tipo),
       })
       if (!real.ok) return { status: real.status, corpo: { erro: real.erro } }
 

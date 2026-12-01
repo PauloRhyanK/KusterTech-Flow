@@ -17,7 +17,7 @@ import {
 const IDADE_MAXIMA_DO_PARCIAL_MS = 24 * 60 * 60_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** Capturas vencidas saem do disco e ganham `apagadoEm`; `.parcial` com mais de 1 dia saem. */
+/** Capturas (e imagens da comparação visual, E20) vencidas saem do disco e ganham `apagadoEm`; `.parcial` com mais de 1 dia saem. */
 export async function limparArquivosDeDemandas(
   agora: Date,
 ): Promise<{ capturas: number; parciais: number; anexosDeRelatos: number }> {
@@ -31,7 +31,7 @@ export async function limparArquivosDeDemandas(
 async function limparCapturas(agora: Date): Promise<number> {
   const candidatas = await db.arquivoDaDemanda.findMany({
     where: {
-      tipo: 'CAPTURA',
+      tipo: { in: ['CAPTURA', 'COMPARACAO'] },
       apagadoEm: null,
       demanda: { entregueEm: { lt: new Date(agora.getTime() - RETENCAO_DAS_CAPTURAS_MS) } },
     },

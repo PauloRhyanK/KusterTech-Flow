@@ -12,6 +12,8 @@ type Leitor = Prisma.TransactionClient | typeof db
 
 export interface TelaDaDemanda {
   versaoId: string
+  /** A tela do Canvas (`TelaDoCanvas.id`): a rota do teste no navegador aponta para ela (E20). */
+  telaId: string
   /** O número da tela no mapa do Canvas ("Tela N", como o dono a vê lá), também no nome do arquivo. */
   n: number
   nome: string
@@ -62,6 +64,7 @@ export async function telasDaDemanda(
     return [
       {
         versaoId: v.id,
+        telaId: v.tela.id,
         n,
         nome: v.tela.nome,
         trilha: v.tela.trilha,
