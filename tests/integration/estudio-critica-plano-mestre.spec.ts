@@ -258,12 +258,16 @@ describe('crítico do plano mestre (E15a)', () => {
       {
         revisao: 1,
         texto: 'Sem limite de pedidos por celular. Pode encher a agenda.',
+        gravidade: 'media',
+        chave: 'sem limite de pedidos por celular',
         acao: 'aceitar_risco',
         nota: 'Vale o risco no começo.',
       },
       {
         revisao: 1,
         texto: 'Fuso não citado. Clínica e servidor em fusos diferentes.',
+        gravidade: 'media',
+        chave: 'fuso nao citado',
         acao: 'corrigir',
         nota: null,
       },
@@ -534,5 +538,87 @@ describe('crítico do plano mestre (E15a)', () => {
       ),
     ).rejects.toThrow('Ideia não encontrada.')
     expect(await db.decisaoSobreAchado.count()).toBe(0)
+  })
+})
+
+describe('decisão do dono herdada pela versão nova (D8)', () => {
+  /** v1 com a crítica do protótipo: o dono discorda do bloqueador, aceita um importante e pede correção do outro. */
+  async function discordarECorrigirOutro() {
+    const c = await ideiaConsolidando()
+    await consolidar(c.plano, AGORA)
+    await criticar(criticaDoPrototipo(), min(1))
+    const r1 = await ultimaRevisao(c.planoMestreId)
+    await decidir(r1.id, 0, 'discordar', 'Só a recepção usa o Flow.')
+    await decidir(r1.id, 2, 'aceitar_risco')
+    await decidir(r1.id, 1, 'corrigir')
+    return c
+  }
+  const repetida = {
+    veredito: 'ajustar',
+    resumo: '',
+    achados: [
+      {
+        gravidade: 'alta',
+        texto:
+          'Persiste: Qualquer usuário do Flow vê os pacientes. A demanda 3 ainda não diz quem abre o painel.',
+      },
+      {
+        gravidade: 'media',
+        texto: 'Persiste: Horário de verão e fuso não citados. Continua sem fuso.',
+      },
+    ],
+  }
+
+  test('discordar → pedir correção de outro → crítico repete: não refaz sozinho nem volta a esperar o dono por ele', async () => {
+    const { ideiaId, planoMestreId, plano } = await discordarECorrigirOutro()
+    const p = await consolidar(plano, min(31))
+    expect(p.decisoesSobreAchados[0]).toMatchObject({
+      acao: 'discordar',
+      gravidade: 'alta',
+      chave: 'qualquer usuario do flow ve os pacientes',
+    })
+    await criticar(repetida, min(32))
+    const r2 = await ultimaRevisao(planoMestreId)
+    expect(r2).toMatchObject({ numero: 2, estado: 'criticada' })
+    const herdadas = await db.decisaoSobreAchado.findMany({
+      where: { revisaoId: r2.id },
+      orderBy: { indice: 'asc' },
+    })
+    expect(herdadas).toEqual([
+      expect.objectContaining({
+        indice: 0,
+        acao: 'discordar',
+        gravidade: 'alta',
+        decididoPorId: null,
+        nota: 'Decisão mantida da versão 1.',
+      }),
+      expect.objectContaining({ indice: 1, acao: 'aceitar_risco', decididoPorId: null }),
+    ])
+    expect(await planoMestre(planoMestreId)).toMatchObject({ estado: 'pronto', rodadasSemODono: 1 })
+    expect((await pedir(min(33)))?.finalidade ?? '').not.toMatch(/consolidar|criticar_plano/)
+    expect(
+      await db.mensagemDaIdeia.count({
+        where: { ideiaId, texto: AVISO_DO_BLOQUEADOR_NA_TERCEIRA },
+      }),
+    ).toBe(0)
+  })
+
+  test('a demanda citada mudou na versão nova: o bloqueador não é herdado', async () => {
+    const { planoMestreId, plano } = await discordarECorrigirOutro()
+    const mudado = {
+      ...plano,
+      demandas: plano.demandas.map((d) =>
+        d.chave === 'd3' ? { ...d, criterios: [...d.criterios, 'O painel mostra o fuso.'] } : d,
+      ),
+    }
+    await consolidar(mudado, min(31))
+    await criticar(repetida, min(32))
+    const r2 = await ultimaRevisao(planoMestreId)
+    expect(r2.estado).toBe('validada')
+    expect(
+      await db.decisaoSobreAchado.count({ where: { revisaoId: r2.id, acao: 'discordar' } }),
+    ).toBe(0)
+    expect((await planoMestre(planoMestreId)).estado).toBe('em_critica')
+    expect((await pedir(min(33)))?.consolidacao?.motivo).toBe('ajuste_do_critico')
   })
 })

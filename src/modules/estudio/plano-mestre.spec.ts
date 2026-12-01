@@ -3,6 +3,9 @@ import { criticaDoPrototipo, planoDoPrototipo } from './__fixtures__/plano-mestr
 import type { PlanoMestreProposto } from './contrato'
 import {
   achadosDaRevisao,
+  chaveDoAchado,
+  decisoesHerdadas,
+  demandasCitadas,
   AVISO_DAS_FALHAS_DO_CRITICO,
   AVISO_DAS_FALHAS_DO_PLANO,
   AVISO_DAS_INVALIDAS,
@@ -655,5 +658,102 @@ describe('podeAprovarPlanoMestre', () => {
   it('sem a Fábrica 2.0', () => {
     expect(motivo({ moduloFabrica: false })).toBe('Ligue a Fábrica 2.0 neste projeto para aprovar.')
     expect(motivo({ motorV2: false })).toBe('Ligue a Fábrica 2.0 neste projeto para aprovar.')
+  })
+})
+
+describe('decisões herdadas entre versões', () => {
+  const v1 = prototipo()
+  const achados = (texto: string, gravidade: 'alta' | 'media' | 'baixa' = 'alta') =>
+    achadosDaRevisao({ veredito: 'ajustar', resumo: '', achados: [{ gravidade, texto }] }, [])
+  const anterior = (
+    o: Partial<Parameters<typeof decisoesHerdadas>[0]['anteriores'][number]> = {},
+  ) => ({
+    revisao: 1,
+    texto:
+      'Novo: Qualquer usuário do Flow vê os pacientes. A demanda 3 não diz quem abre o painel.',
+    gravidade: 'alta' as const,
+    acao: 'discordar' as const,
+    conteudo: v1,
+    ...o,
+  })
+
+  it('chave do achado: título sem Novo/Persiste, caixa, acento e pontuação', () => {
+    expect(chaveDoAchado('Persiste: Qualquer usuário do Flow vê os pacientes! Detalhe.')).toBe(
+      chaveDoAchado('Novo: qualquer usuario do flow ve os pacientes.'),
+    )
+    expect(chaveDoAchado('Ordenar o painel.')).not.toBe(chaveDoAchado('Ordenar a agenda.'))
+  })
+
+  it('demandas citadas: d3 e "demanda 3"', () => {
+    expect(demandasCitadas('A demanda 3 não diz. Ver d1 e D2.')).toEqual(['d1', 'd2', 'd3'])
+    expect(demandasCitadas('Sem demanda.')).toEqual([])
+  })
+
+  it('discordado e repetido com a mesma gravidade: herda com a nota da versão', () => {
+    const a = achados(
+      'Persiste: Qualquer usuário do Flow vê os pacientes. A demanda 3 ainda não diz.',
+    )
+    expect(
+      decisoesHerdadas({ achados: a, anteriores: [anterior()], conteudoNovo: prototipo() }),
+    ).toEqual([{ indice: 0, acao: 'discordar', nota: 'Decisão mantida da versão 1.' }])
+  })
+
+  it('aceito como risco e repetido mais leve herda; mais grave não', () => {
+    const aceito = anterior({ gravidade: 'media', acao: 'aceitar_risco' })
+    const texto = 'Qualquer usuário do Flow vê os pacientes. Ainda.'
+    expect(
+      decisoesHerdadas({
+        achados: achados(texto, 'baixa'),
+        anteriores: [aceito],
+        conteudoNovo: v1,
+      }),
+    ).toHaveLength(0) // sugestão não tem ação: nada a herdar
+    expect(
+      decisoesHerdadas({
+        achados: achados(texto, 'media'),
+        anteriores: [aceito],
+        conteudoNovo: v1,
+      }),
+    ).toEqual([{ indice: 0, acao: 'aceitar_risco', nota: 'Decisão mantida da versão 1.' }])
+    expect(
+      decisoesHerdadas({ achados: achados(texto, 'alta'), anteriores: [aceito], conteudoNovo: v1 }),
+    ).toEqual([])
+  })
+
+  it('corrigir não é herdado', () => {
+    const a = achados('Qualquer usuário do Flow vê os pacientes.')
+    expect(
+      decisoesHerdadas({
+        achados: a,
+        anteriores: [anterior({ acao: 'corrigir' })],
+        conteudoNovo: v1,
+      }),
+    ).toEqual([])
+  })
+
+  it('a demanda citada mudou entre as versões: não herda', () => {
+    const mudado = mudar((p) => (p.demandas[2]!.criterios = ['Só a recepção vê o painel.']))
+    const a = achados('Qualquer usuário do Flow vê os pacientes. A demanda 3 ainda não diz.')
+    expect(
+      decisoesHerdadas({ achados: a, anteriores: [anterior()], conteudoNovo: mudado }),
+    ).toEqual([])
+    // outra demanda mudou: a citada (d3) é a mesma, herda
+    const outra = mudar((p) => (p.demandas[0]!.objetivo = 'Outro objetivo.'))
+    expect(
+      decisoesHerdadas({ achados: a, anteriores: [anterior()], conteudoNovo: outra }),
+    ).toHaveLength(1)
+  })
+
+  it('vale a decisão mais nova do mesmo achado', () => {
+    const a = achados('Qualquer usuário do Flow vê os pacientes.')
+    const r = decisoesHerdadas({
+      achados: a,
+      anteriores: [
+        anterior(),
+        anterior({ revisao: 2, texto: 'Qualquer usuário do Flow vê os pacientes.' }),
+      ],
+      conteudoNovo: v1,
+    })
+    expect(r).toEqual([{ indice: 0, acao: 'discordar', nota: 'Decisão mantida da versão 2.' }])
   })
 })

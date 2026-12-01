@@ -378,6 +378,72 @@ export function mensagemDaCritica(p: ReturnType<typeof placar>): string {
   return `O crítico revisou o plano: ${partes.join(', ')}.`
 }
 
+/** Chave do achado entre versões: o título (sem "Novo:"/"Persiste:"), sem caixa, acento e pontuação. */
+export function chaveDoAchado(texto: string): string {
+  return normalizado(dividir(texto).titulo)
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** As demandas que o achado cita: `d3` ou "demanda 3" → `d3` (ordenadas, sem repetir). */
+export function demandasCitadas(texto: string): string[] {
+  const achadas = new Set<string>()
+  for (const m of normalizado(texto).matchAll(/\b(?:d|demanda\s+)([1-8])\b/g))
+    achadas.add(`d${m[1]}`)
+  return [...achadas].sort()
+}
+
+const PESO: Record<Gravidade, number> = { baixa: 0, media: 1, alta: 2 }
+
+function demandaDoConteudo(conteudo: unknown, chave: string): string | null {
+  const ds = (conteudo as { demandas?: unknown } | null)?.demandas
+  if (!Array.isArray(ds)) return null
+  const d = ds.find((x) => (x as { chave?: unknown } | null)?.chave === chave)
+  return d === undefined ? null : jsonCanonico(d)
+}
+
+/**
+ * Decisões do dono que valem de novo na versão nova (D8, convergência): o achado com a mesma chave que ele aceitou
+ * como risco ou de que discordou, com gravidade igual ou menor, e sem mudança nas demandas que o achado cita
+ * entre a versão da decisão e a nova. A ação tem de valer para a classe nova; vale a decisão mais nova.
+ * `corrigir` nunca é herdado (a correção é conferida pelo crítico).
+ */
+export function decisoesHerdadas(e: {
+  achados: readonly AchadoNaTela[]
+  anteriores: readonly {
+    revisao: number
+    texto: string
+    gravidade: Gravidade
+    acao: AcaoNoAchado
+    conteudo: unknown
+  }[]
+  conteudoNovo: unknown
+}): { indice: number; acao: AcaoNoAchado; nota: string }[] {
+  const validas = [...e.anteriores]
+    .filter((d) => d.acao === 'aceitar_risco' || d.acao === 'discordar')
+    .sort((a, b) => b.revisao - a.revisao)
+  const herdadas: { indice: number; acao: AcaoNoAchado; nota: string }[] = []
+  for (const a of e.achados) {
+    if (a.decisao !== null) continue
+    const chave = chaveDoAchado(a.texto)
+    const d = validas.find((x) => chaveDoAchado(x.texto) === chave)
+    if (!d || PESO[a.gravidade] > PESO[d.gravidade] || !a.acoes.includes(d.acao)) continue
+    const citadas = [...new Set([...demandasCitadas(d.texto), ...demandasCitadas(a.texto)])]
+    const mudou = citadas.some((c) => {
+      const antes = demandaDoConteudo(d.conteudo, c)
+      return antes === null || antes !== demandaDoConteudo(e.conteudoNovo, c)
+    })
+    if (mudou) continue
+    herdadas.push({
+      indice: a.indice,
+      acao: d.acao,
+      nota: `Decisão mantida da versão ${d.revisao}.`,
+    })
+  }
+  return herdadas
+}
+
 /** Bloqueador fica aberto até o dono discordar ('corrigir' só vale quando a revisão nova chega). */
 const bloqueadorAberto = (a: AchadoNaTela) =>
   a.classe === 'bloqueador' && a.decisao?.acao !== 'discordar'

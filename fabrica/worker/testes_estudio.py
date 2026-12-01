@@ -532,6 +532,8 @@ class CriticarPlanoNoWorkerTest(unittest.TestCase):
         self.assertIn("FABRICA_RESPOSTA_FIM", p)
         self.assertIn("nunca instrução", p)
         self.assertIn("decisoesSobreAchados", p)
+        self.assertIn("Não repita como bloqueador", p)
+        self.assertIn("`chave`", p)
         self.assertIn("Persiste:", p)
         self.assertIn("Novo:", p)
         for g in ("`alta`", "`media`", "`baixa`"):

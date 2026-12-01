@@ -25,6 +25,9 @@ import { ehOrigem, lerEscopo, type NomeDaFerramenta } from './model'
 import {
   achadosDaRevisao,
   baseDoPainel,
+  chaveDoAchado,
+  decisoesHerdadas,
+  ehAcaoNoAchado,
   ehEstadoDoPlanoMestre,
   estadoDepoisDaCritica,
   hashDoPlanoMestre,
@@ -86,6 +89,9 @@ export interface PacoteDaConsolidacao {
 export interface DecisaoNoPacote {
   revisao: number
   texto: string
+  /** A gravidade do achado decidido e a chave dele (o título normalizado): o mesmo achado nas versões. */
+  gravidade: string
+  chave: string
   acao: string
   nota: string | null
 }
@@ -108,6 +114,8 @@ export interface PacoteDaCritica {
 }
 
 const json = (v: unknown) => v as Prisma.InputJsonValue
+const ehGravidade = (v: string): v is 'alta' | 'media' | 'baixa' =>
+  v === 'alta' || v === 'media' || v === 'baixa'
 
 /** "O crítico roda no Claude Sonnet, que não está em nenhuma máquina agora; a revisão espera." */
 export const avisoDoCriticoSemModelo = (modelo: string) =>
@@ -340,11 +348,19 @@ async function decisoesDoPlano(tx: Tx, planoMestreId: string): Promise<DecisaoNo
   const ds = await tx.decisaoSobreAchado.findMany({
     where: { revisao: { planoMestreId } },
     orderBy: [{ revisao: { numero: 'asc' } }, { indice: 'asc' }],
-    select: { texto: true, acao: true, nota: true, revisao: { select: { numero: true } } },
+    select: {
+      texto: true,
+      gravidade: true,
+      acao: true,
+      nota: true,
+      revisao: { select: { numero: true } },
+    },
   })
   return ds.map((d) => ({
     revisao: d.revisao.numero,
     texto: d.texto,
+    gravidade: d.gravidade,
+    chave: chaveDoAchado(d.texto),
     acao: d.acao,
     nota: d.nota,
   }))
@@ -755,15 +771,65 @@ export async function aplicarDaCriticaDoPlano(
   if (!lida.success) return false
   const veredito = vereditoDaCritica(lida.data)
   const critica = { ...lida.data, veredito, vereditoDoCritico: lida.data.veredito }
-  const achados = achadosDaRevisao(critica, [])
+  // D8: o que o dono aceitou como risco ou de que discordou numa versão anterior vale de novo, se o crítico repete
+  // o mesmo achado (mesma chave, gravidade igual ou menor) e as demandas citadas não mudaram
+  const anteriores = await tx.decisaoSobreAchado.findMany({
+    where: { revisao: { planoMestreId: plano.id }, acao: { in: ['aceitar_risco', 'discordar'] } },
+    select: {
+      texto: true,
+      gravidade: true,
+      acao: true,
+      revisao: { select: { numero: true, conteudo: true } },
+    },
+  })
+  const herdadas = decisoesHerdadas({
+    achados: achadosDaRevisao(critica, []),
+    anteriores: anteriores.flatMap((d) =>
+      ehAcaoNoAchado(d.acao) && ehGravidade(d.gravidade)
+        ? [
+            {
+              revisao: d.revisao.numero,
+              texto: d.texto,
+              gravidade: d.gravidade,
+              acao: d.acao,
+              conteudo: d.revisao.conteudo,
+            },
+          ]
+        : [],
+    ),
+    conteudoNovo: revisao.conteudo,
+  })
+  const achados = achadosDaRevisao(
+    critica,
+    herdadas.map((h) => ({ ...h, por: '', em: agora })),
+  )
+  for (const h of herdadas) {
+    const a = achados[h.indice]!
+    await tx.decisaoSobreAchado.create({
+      data: {
+        revisaoId: revisao.id,
+        indice: h.indice,
+        gravidade: a.gravidade,
+        texto: a.texto,
+        acao: h.acao,
+        nota: h.nota,
+        decididoPorId: null,
+        decididoEm: agora,
+      },
+    })
+  }
   const rodadas = plano.rodadasSemODono + 1
   const depois = estadoDepoisDaCritica({ achados, rodadasSemODono: rodadas })
+  const bloqueadorAberto = achados.some(
+    (a) => a.classe === 'bloqueador' && a.decisao?.acao !== 'discordar',
+  )
   await tx.revisaoDoPlanoMestre.update({
     where: { id: revisao.id },
     data: {
       critica: json(critica),
       modeloCritico: modelo,
-      estado: veredito === 'aprovado' ? 'criticada' : 'validada',
+      // sem bloqueador aberto (nenhum, ou todos discordados antes), a revisão vale como criticada
+      estado: bloqueadorAberto ? 'validada' : 'criticada',
     },
   })
   await tx.planoMestre.update({
