@@ -342,3 +342,45 @@ export const respostaDoDesenhoSchema = z.object({
   html: z.string().min(1).max(LIMITE_DO_HTML_DA_TELA),
 })
 export type RespostaDoDesenho = z.infer<typeof respostaDoDesenhoSchema>
+
+// ---------------------------------------------------------------- plano mestre (E13a)
+
+/** O que a demanda filha toca: é o "escopo aprovado" que a política das filhas confere (decisão 11). */
+export const tocaSchema = z.strictObject({
+  dados: z.enum(['nenhum', 'so_leitura', 'escrita', 'migracao']),
+  autorizacao: z.boolean(),
+  dependencias: z.boolean(),
+  infra: z.boolean(),
+})
+
+const CHAVE_DA_DEMANDA = /^d[1-8]$/
+
+export const demandaDoPlanoSchema = z.strictObject({
+  chave: z.string().regex(CHAVE_DA_DEMANDA),
+  titulo: texto(1, 120),
+  objetivo: texto(1, 500),
+  criterios: z.array(texto(1, 300)).min(1).max(10),
+  dependeDe: z.array(z.string().regex(CHAVE_DA_DEMANDA)).max(7).default([]),
+  telas: z.array(z.uuid()).max(12).default([]),
+  repositorioId: z.uuid(),
+  aguarda: z.array(z.uuid()).max(5).default([]),
+  toca: tocaSchema,
+  foraDoEscopo: z.array(texto(1, 300)).max(10).default([]),
+})
+
+/** Resposta do turno `consolidar`: uma demanda só (pedido pequeno, como hoje) ou um plano mestre. */
+export const respostaDaConsolidacaoSchema = z.discriminatedUnion('tipo', [
+  z.strictObject({
+    tipo: z.literal('uma'),
+    resumo: cortado(600),
+    criterios: z.array(texto(1, 300)).min(1).max(10),
+  }),
+  z.strictObject({
+    tipo: z.literal('plano_mestre'),
+    resumo: cortado(600),
+    demandas: z.array(demandaDoPlanoSchema).min(2).max(8),
+  }),
+])
+export type RespostaDaConsolidacao = z.infer<typeof respostaDaConsolidacaoSchema>
+export type PlanoMestreProposto = Extract<RespostaDaConsolidacao, { tipo: 'plano_mestre' }>
+export type DemandaDoPlano = PlanoMestreProposto['demandas'][number]

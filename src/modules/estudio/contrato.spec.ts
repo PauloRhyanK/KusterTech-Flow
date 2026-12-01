@@ -7,9 +7,11 @@ import {
   arquivosDaSaidaSchema,
   LIMITE_DO_DIAGRAMA,
   refSchema,
+  respostaDaConsolidacaoSchema,
   respostaDoParceiroSchema,
   telasDaConversa,
 } from './contrato'
+import { planoDoPrototipo } from './__fixtures__/plano-mestre'
 import type { NomeDaFerramenta } from './model'
 
 const U1 = '11111111-1111-4111-8111-111111111111'
@@ -518,5 +520,57 @@ describe('respostaDoDesenhoSchema (E8a)', () => {
     ).toBe(false)
     const nove = Array.from({ length: 9 }, () => ({ sinal: '~', texto: 'x' }))
     expect(respostaDoDesenhoSchema.safeParse({ ...valida, mudancas: nove }).success).toBe(false)
+  })
+})
+
+describe('respostaDaConsolidacaoSchema (E13a)', () => {
+  const plano = () =>
+    planoDoPrototipo({ repositorioId: U1, telas: [U2, U3, U1, U2], pendenciaId: U3 })
+
+  it('o plano do protótipo passa', () => {
+    expect(respostaDaConsolidacaoSchema.safeParse(plano()).success).toBe(true)
+  })
+
+  it('uma demanda com critérios passa', () => {
+    const r = respostaDaConsolidacaoSchema.parse({
+      tipo: 'uma',
+      resumo: 'É pequeno.',
+      criterios: ['O botão salva.'],
+    })
+    expect(r.tipo).toBe('uma')
+  })
+
+  it('uma demanda sem critério é inválida', () => {
+    expect(
+      respostaDaConsolidacaoSchema.safeParse({ tipo: 'uma', resumo: 'x', criterios: [] }).success,
+    ).toBe(false)
+  })
+
+  it('plano com uma demanda só é inválido (mínimo 2)', () => {
+    const p = plano()
+    expect(
+      respostaDaConsolidacaoSchema.safeParse({ ...p, demandas: p.demandas.slice(0, 1) }).success,
+    ).toBe(false)
+  })
+
+  it('campo a mais na demanda é inválido', () => {
+    const p = plano()
+    const demandas = [{ ...p.demandas[0], extra: true }, ...p.demandas.slice(1)]
+    expect(respostaDaConsolidacaoSchema.safeParse({ ...p, demandas }).success).toBe(false)
+  })
+
+  it('chave fora de d1..d8 é inválida', () => {
+    const p = plano()
+    const demandas = [{ ...p.demandas[0], chave: 'd9' }, ...p.demandas.slice(1)]
+    expect(respostaDaConsolidacaoSchema.safeParse({ ...p, demandas }).success).toBe(false)
+  })
+
+  it('toca sem um campo é inválido', () => {
+    const p = plano()
+    const demandas = [
+      { ...p.demandas[0], toca: { dados: 'nenhum', autorizacao: false, dependencias: false } },
+      ...p.demandas.slice(1),
+    ]
+    expect(respostaDaConsolidacaoSchema.safeParse({ ...p, demandas }).success).toBe(false)
   })
 })
