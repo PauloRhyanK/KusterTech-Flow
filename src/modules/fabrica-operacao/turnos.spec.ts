@@ -4,6 +4,11 @@ import {
   aprovavelPelaPolitica,
   aprovavelPeloPlanoMestre,
   lerEscopoDoPlano,
+  DECLARAVEIS,
+  SEMPRE_O_DONO,
+  SENSIVEIS,
+  ehArquivoSensivel,
+  globLargo,
   proximoTurno,
   sensivelDeclarado,
   type EscopoDoPlanoMestre,
@@ -308,7 +313,7 @@ describe('aprovavelPeloPlanoMestre (decisão 3)', () => {
     expect(caso({ etapas: [etapa({ arquivos: ['prisma/schema.prisma'] })] })).toBe(false)
   })
   test('arquivo de autorização sem autorizacao → false; com → true', () => {
-    const auth = [etapa({ arquivos: ['src/lib/auth/autorizar.ts'] })]
+    const auth = [etapa({ arquivos: ['src/agenda/autorizacao.ts'] })]
     expect(caso({ etapas: auth })).toBe(false)
     expect(
       caso({ planoMestre: escopo({ toca: { ...nada, autorizacao: true } }), etapas: auth }),
@@ -322,7 +327,7 @@ describe('aprovavelPeloPlanoMestre (decisão 3)', () => {
     expect(caso({ etapas: pkg })).toBe(false)
   })
   test('.github/ com infra → true; sem → false', () => {
-    const ci = [etapa({ arquivos: ['.github/workflows/ci.yml', 'Dockerfile', 'vite.config.ts'] })]
+    const ci = [etapa({ arquivos: ['.github/dependabot.yml', 'Dockerfile', 'vite.config.ts'] })]
     expect(caso({ planoMestre: escopo({ toca: { ...nada, infra: true } }), etapas: ci })).toBe(true)
     expect(caso({ etapas: ci })).toBe(false)
   })
@@ -359,7 +364,7 @@ describe('sensivelDeclarado', () => {
   test('cada sensível pela sua chave do toca', () => {
     expect(sensivelDeclarado('db/consulta.sql', { ...nada, dados: 'escrita' })).toBe(true)
     expect(sensivelDeclarado('db/consulta.sql', nada)).toBe(false)
-    expect(sensivelDeclarado('docker-compose.yml', { ...nada, infra: true })).toBe(true)
+    expect(sensivelDeclarado('Dockerfile', { ...nada, infra: true })).toBe(true)
     expect(sensivelDeclarado('scripts/deploy.sh', { ...nada, infra: true })).toBe(true)
     expect(sensivelDeclarado('scripts/deploy.sh', { ...nada, dependencias: true })).toBe(false)
     expect(sensivelDeclarado('yarn.lock', { ...nada, dependencias: true })).toBe(true)
@@ -384,5 +389,66 @@ describe('lerEscopoDoPlano', () => {
     expect(lerEscopoDoPlano({ repositorios: ['r1'], toca: { ...toca, dados: 'tudo' } })).toBeNull()
     expect(lerEscopoDoPlano({ repositorios: 'r1', toca })).toBeNull()
     expect(lerEscopoDoPlano(null)).toBeNull()
+  })
+})
+
+describe('o que a filha nunca libera sozinha (revisão do #381)', () => {
+  const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
+  test('o que verifica a própria demanda é sempre do dono', () => {
+    for (const c of [
+      '.github/workflows/ci.yml',
+      'vitest.config.ts',
+      'vitest.integration.config.ts',
+      'eslint.config.mjs',
+      '.eslintrc.json',
+      'tsconfig.json',
+      'tsconfig.build.json',
+      'playwright.config.ts',
+      '.prettierrc',
+      '.prettierrc.json',
+    ]) {
+      expect(sensivelDeclarado(c, tudo), c).toBe(false)
+      expect(ehArquivoSensivel(c), c).toBe(true)
+    }
+  })
+  test('a Fábrica, a autorização do Flow e a infraestrutura são sempre do dono', () => {
+    for (const c of [
+      'fabrica/worker/worker.py',
+      'src/modules/fabrica-operacao/gates.ts',
+      'src/modules/fabrica-operacao/gates-da-etapa.ts',
+      'src/modules/fabrica-operacao/avaliador.ts',
+      'src/modules/fabrica-operacao/turnos.ts',
+      'src/middleware.ts',
+      'src/lib/auth/autorizar.ts',
+      'src/lib/autorizacao.ts',
+      '.husky/pre-commit',
+      'Caddyfile',
+      'Caddyfile.vps',
+      'docker-compose.yml',
+      'scripts/infra/deploy.sh',
+    ]) {
+      expect(sensivelDeclarado(c, tudo), c).toBe(false)
+      expect(ehArquivoSensivel(c), c).toBe(true)
+    }
+    // o resto continua declarável
+    expect(sensivelDeclarado('scripts/seed.ts', tudo)).toBe(true)
+    expect(sensivelDeclarado('src/modules/agenda/autorizacao.ts', tudo)).toBe(true)
+  })
+  test('SENSIVEIS = SEMPRE_O_DONO + DECLARAVEIS: todo sensível tem regra declarável ou é sempre do dono', () => {
+    const declaraveis = DECLARAVEIS.map((d) => d.r)
+    for (const r of SENSIVEIS) {
+      expect(SEMPRE_O_DONO.includes(r) || declaraveis.includes(r), String(r)).toBe(true)
+    }
+    expect(SENSIVEIS).toHaveLength(SEMPRE_O_DONO.length + DECLARAVEIS.length)
+    for (const r of [...SEMPRE_O_DONO, ...declaraveis]) expect(SENSIVEIS).toContain(r)
+  })
+  test('glob largo nunca passa: começa com ** ou ** sem duas pastas fixas', () => {
+    for (const c of ['**/*', '**/*.ts', 'src/**', 'src/*/x/**', '*']) {
+      expect(globLargo(c) || c === '*', c).toBe(true)
+      expect(sensivelDeclarado(c, tudo), c).toBe(false)
+    }
+    expect(globLargo('src/agenda/**')).toBe(false)
+    expect(sensivelDeclarado('src/agenda/**', tudo)).toBe(true)
+    expect(sensivelDeclarado('prisma/migrations/**', tudo)).toBe(true)
   })
 })
