@@ -89,10 +89,16 @@ function Clipe({
     const form = new FormData()
     form.set('ideiaId', ideiaId)
     form.set('fonteId', r.id)
-    const estado = await anexarReuniaoAction({}, form)
-    setAnexando(false)
-    aoErro(estado.erro ?? null)
-    if (!estado.erro) router.refresh()
+    try {
+      const estado = await anexarReuniaoAction({}, form)
+      aoErro(estado.erro ?? null)
+      if (!estado.erro) router.refresh()
+    } catch {
+      aoErro('Não foi possível anexar a reunião. Tente de novo.')
+    } finally {
+      // a falha de rede não deixa o clipe desligado
+      setAnexando(false)
+    }
   }
 
   return (

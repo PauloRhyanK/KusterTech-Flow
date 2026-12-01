@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -63,6 +63,16 @@ describe('clipe: arquivo ou reunião do projeto (E16)', () => {
     await userEvent.click(within(dialogo).getByRole('button', { name: /Reunião com a clínica/ }))
     const form = vi.mocked(anexarReuniaoAction).mock.calls[0]![1]
     expect([form.get('ideiaId'), form.get('fonteId')]).toEqual(['i-1', REUNIOES[0]!.id])
+  })
+
+  test('falha ao anexar não deixa o clipe desligado', async () => {
+    vi.mocked(anexarReuniaoAction).mockRejectedValueOnce(new Error('rede'))
+    render(<Compositor {...PROPS} reunioes={REUNIOES} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Anexar' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Reunião do projeto' }))
+    await userEvent.click(screen.getByRole('button', { name: /Reunião com a clínica/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Anexar' })).toBeEnabled())
+    expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível anexar a reunião.')
   })
 })
 
