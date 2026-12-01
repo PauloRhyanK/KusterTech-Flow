@@ -125,6 +125,31 @@ describe('situacaoDoModeloEscolhido', () => {
     expect(ver(null)).toBeNull()
   })
 
+  test('sem fila, a chave de API não conta: o modelo só dela fica fora; com a chave na fila, conta', () => {
+    const api: ContaLigada = {
+      chave: 'fabrica-api',
+      executor: 'claude',
+      tipo: 'api',
+      ordem: 0,
+      modeloPadrao: 'sonnet',
+      modelos: ['opus', 'sonnet', 'haiku', 'claude-futuro'],
+    }
+    const contas = [...CONTAS, api]
+    const declaradas = new Set(contas.map((c) => c.chave))
+    const situacao = (fila: string[]) =>
+      situacaoDoModeloEscolhido('claude:claude-futuro', contas, declaradas, new Map(), AGORA, fila)
+    expect(situacao([])).toMatchObject({ estado: 'modelo_fora' })
+    expect(situacao(['fabrica-api'])).toMatchObject({ estado: 'livre' })
+    // sem fila, todas as assinaturas sem cota: sem cota, mesmo com a chave livre
+    const sem = new Map([
+      ['fabrica', VOLTA],
+      ['fabrica-reserva', VOLTA],
+    ])
+    expect(
+      situacaoDoModeloEscolhido('claude:opus', contas, declaradas, sem, AGORA, []),
+    ).toMatchObject({ estado: 'sem_cota', voltaEm: VOLTA })
+  })
+
   test('com cota → livre', () => {
     expect(ver('codex:gpt-6.2-astra')).toEqual({
       rotulo: 'Codex · GPT-6.2 Astra',

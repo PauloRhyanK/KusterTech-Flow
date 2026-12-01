@@ -347,14 +347,15 @@ export function paraOWorker(
 
 /**
  * Quando a fila de agentes Claude volta: a hora da conta que volta primeiro, só se todas as contas Claude
- * em uso estão sem cota (com uma livre, a fila anda). Sem conta Claude, null.
+ * de assinatura em uso estão sem cota (com uma livre, a fila anda). A chave de API não conta: sem fila, nunca
+ * é usada. Sem conta Claude, null.
  */
 export function voltaDaCotaClaude(
   contas: readonly ContaLigada[],
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
 ): Date | null {
-  const claude = contas.filter((c) => c.executor === 'claude')
+  const claude = deAssinatura(contas).filter((c) => c.executor === 'claude')
   const voltas = claude
     .map((c) => semCotaAte.get(c.chave))
     .filter((d) => d !== undefined && d > agora)

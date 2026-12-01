@@ -36,8 +36,11 @@ export default async function PaginaNovaDemanda({
   const { resolver } = await searchParams
   const inicial =
     typeof resolver === 'string' ? await obterResolucao(sessao.sujeito, resolver) : null
-  // "Quem faz o trabalho" só com a Fábrica 2.0 ligada (P3e)
-  const modelos = moduloAtivo('fabrica-operacao') ? opcoesDeModelo(await contasLigadas()) : []
+  // "Quem faz o trabalho" só com a Fábrica 2.0 ligada (P3e); os modelos das contas de assinatura (a chave de
+  // API só entra pela fila)
+  const modelos = moduloAtivo('fabrica-operacao')
+    ? opcoesDeModelo((await contasLigadas()).filter((c) => c.tipo !== 'api'))
+    : []
   // a fila de contas lista as do executor do modelo escolhido, com o rótulo do dono
   const contasDaFila = moduloAtivo('fabrica-operacao') ? await contasParaAFila() : []
 

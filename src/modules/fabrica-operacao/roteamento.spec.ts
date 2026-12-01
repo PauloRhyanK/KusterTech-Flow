@@ -271,6 +271,14 @@ describe('voltaDaCotaClaude', () => {
   test('sem conta Claude: null', () => {
     expect(voltaDaCotaClaude([CODEX], SEM_NADA, AGORA)).toBeNull()
   })
+  test('a chave de API livre não faz a fila de assinaturas andar', () => {
+    const api: ContaLigada = { ...PRINCIPAL, chave: 'fabrica-api', tipo: 'api', ordem: 0 }
+    const sem = new Map([
+      ['fabrica', DEPOIS],
+      ['fabrica-reserva', new Date('2026-11-29T17:00:00Z')],
+    ])
+    expect(voltaDaCotaClaude([...TODAS, api], sem, AGORA)).toEqual(new Date('2026-11-29T17:00:00Z'))
+  })
 })
 
 describe('rotear (P3e)', () => {

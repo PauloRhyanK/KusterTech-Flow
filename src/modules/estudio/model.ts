@@ -174,12 +174,14 @@ const frase = (nota: string | null) =>
  * modelo das contas ligadas (`opcoesDeModelo`); executor sem conta ligada fica num cartão desligado com o aviso de
  * Contas e cotas. Todo cartão ligado passa em `lerParceiro` com as mesmas contas.
  */
-export function parceirosDaTela(contas: readonly ContaLigada[]): {
+export function parceirosDaTela(ligadas: readonly ContaLigada[]): {
   valor: string
   rotulo: string
   ajuda: string
   ligado: boolean
 }[] {
+  // o parceiro roda em assinatura: a chave de API só entra pela fila da ideia, nunca como parceiro
+  const contas = ligadas.filter((c) => c.tipo !== 'api')
   const claude = PARCEIROS_CLAUDE.map((p) => {
     const ligado = lerParceiro(p.valor, contas) !== null
     return { ...p, ajuda: ligado ? p.ajuda : AJUDA_DO_PARCEIRO_DESLIGADO, ligado }

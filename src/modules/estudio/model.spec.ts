@@ -672,6 +672,12 @@ describe('parceirosDaTela', () => {
     ])
     for (const p of tela) expect(lerParceiro(p.valor, contas)).not.toBeNull()
   })
+  it('a chave de API não liga parceiro: só com ela, Opus e Sonnet aparecem desligados', () => {
+    const api: ContaLigada = { ...CLAUDE, chave: 'fabrica-api', tipo: 'api' }
+    const tela = parceirosDaTela([api, CODEX])
+    expect(tela[0]).toMatchObject({ valor: 'claude:opus', ligado: false })
+    expect(tela[1]).toMatchObject({ valor: 'claude:sonnet', ligado: false })
+  })
   it('sem conta Claude ligada, Opus e Sonnet aparecem desligados', () => {
     const tela = parceirosDaTela([CODEX])
     expect(tela[0]).toMatchObject({ valor: 'claude:opus', ligado: false })

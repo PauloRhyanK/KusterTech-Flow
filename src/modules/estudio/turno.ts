@@ -1375,7 +1375,8 @@ export async function pegarTurnoDaConversa(
           continue
         }
         // o modelo saiu das contas ligadas depois do pedido: o pedido falha com o aviso (nunca troca de modelo)
-        if (lerModeloDoEspecialista(pedido.modelo, await contasLigadas(tx)) === null) {
+        const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+        if (lerModeloDoEspecialista(pedido.modelo, assinaturas) === null) {
           // só o que ainda está na fila (nunca sobrescreve um cancelado)
           const { count } = await tx.pedidoDeEspecialista.updateMany({
             where: { id: pedido.id, estado: 'aberto' },

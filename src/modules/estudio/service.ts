@@ -249,7 +249,9 @@ export async function configurarIdeia(
 
   await db.$transaction(async (tx) => {
     // o parceiro é o `executor:modelo` de uma conta ligada agora em Contas e cotas (E22), conferido na transação
-    if (lerParceiro(e.parceiro, await contasLigadas(tx)) === null) {
+    // a chave de API nunca é parceiro (só entra pela fila da ideia)
+    const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+    if (lerParceiro(e.parceiro, assinaturas) === null) {
       throw new ErroDeDominio('Escolha um parceiro ligado.')
     }
     const ideia = await tx.ideia.findUnique({

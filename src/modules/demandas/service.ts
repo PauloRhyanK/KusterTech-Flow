@@ -372,16 +372,15 @@ export async function criarDemanda(
   if (modeloEscolhido !== null && !moduloAtivo('fabrica-operacao')) {
     throw new ErroDeDominio('Escolher o modelo só vale com a Fábrica 2.0 ligada.')
   }
-  if (
-    modeloEscolhido !== null &&
-    lerModeloEscolhido(modeloEscolhido, await contasLigadas()) === null
-  ) {
+  const fila = e.filaDeContas ?? []
+  // o modelo precisa de uma conta de assinatura; a chave de API só vale se a fila desta entrada a tiver
+  const servem = (await contasLigadas()).filter((c) => c.tipo !== 'api' || fila.includes(c.chave))
+  if (modeloEscolhido !== null && lerModeloEscolhido(modeloEscolhido, servem) === null) {
     throw new ErroDeDominio(
       'Esse modelo não está disponível. Escolha outro ou deixe a Fábrica escolher.',
     )
   }
 
-  const fila = e.filaDeContas ?? []
   if (fila.length > 0 && !moduloAtivo('fabrica-operacao')) {
     throw new ErroDeDominio('A fila de contas só vale com a Fábrica 2.0 ligada.')
   }

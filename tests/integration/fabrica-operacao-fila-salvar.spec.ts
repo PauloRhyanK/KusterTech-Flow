@@ -209,6 +209,29 @@ describe('criarDemanda com fila', () => {
     expect(await db.demanda.count()).toBe(1)
   })
 
+  test('sem fila, o modelo que só a chave tem é recusado; com a chave na fila, aceito', async () => {
+    await db.contaDeExecucao.update({
+      where: { chave: 'fabrica-api' },
+      data: { modelos: ['opus', 'sonnet', 'haiku', 'claude-futuro'] },
+    })
+    await expect(
+      criarDemanda(admin, entrada({ modeloEscolhido: 'claude:claude-futuro' })),
+    ).rejects.toThrow('Esse modelo não está disponível.')
+    expect(await db.demanda.count()).toBe(0)
+    const { id } = await criarDemanda(
+      admin,
+      entrada({
+        modeloEscolhido: 'claude:claude-futuro',
+        filaDeContas: ['fabrica-api'],
+        tetoApiUsd: 5,
+      }),
+    )
+    expect(await db.demanda.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      modeloEscolhido: 'claude:claude-futuro',
+      filaDeContas: ['fabrica-api'],
+    })
+  })
+
   test('fila inválida não cria a demanda', async () => {
     await expect(
       criarDemanda(admin, entrada({ filaDeContas: ['fabrica-api'], tetoApiUsd: null })),

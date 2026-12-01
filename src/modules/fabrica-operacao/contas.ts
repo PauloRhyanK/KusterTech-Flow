@@ -110,13 +110,17 @@ export function situacaoDoModeloEscolhido(
   declaradas: ReadonlySet<string>,
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
+  /** A fila de contas da demanda; vazia, a chave de API não conta (o roteamento sem fila nunca a usa). */
+  fila: readonly string[] = [],
 ): SituacaoDoModelo | null {
   if (!valor) return null
   const rotulo = rotuloDoModeloEscolhido(valor)
   if (rotulo === null) return null
   const executor = valor.slice(0, valor.indexOf(':'))
   const modelo = valor.slice(valor.indexOf(':') + 1)
-  const doExecutor = ligadas.filter((c) => c.executor === executor)
+  const doExecutor = ligadas.filter(
+    (c) => c.executor === executor && (fila.length > 0 || c.tipo !== 'api'),
+  )
   if (doExecutor.length === 0) return { rotulo, estado: 'desligado', voltaEm: null }
   const comModelo = doExecutor.filter((c) => c.modelos.includes(modelo))
   if (comModelo.length === 0) return { rotulo, estado: 'modelo_fora', voltaEm: null }
