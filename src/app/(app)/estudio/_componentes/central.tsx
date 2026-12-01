@@ -188,9 +188,17 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
 
   return (
     <div className="mx-auto max-w-[880px]">
-      <h1 className="text-[21px] font-semibold text-text-primary sm:text-[26px]">
-        O que vamos criar?
-      </h1>
+      <div className="flex items-start justify-between gap-3">
+        <h1 className="text-[21px] font-semibold text-text-primary sm:text-[26px]">
+          O que vamos criar?
+        </h1>
+        <Link
+          href="/estudio/visao"
+          className="mt-1 shrink-0 rounded-compacto border border-border-strong px-2.5 py-1.5 text-xs font-medium text-text-primary hover:border-action-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
+          Visão das features
+        </Link>
+      </div>
       <p className="mt-1 text-sm text-text-secondary">
         Comece do jeito que for mais fácil. Não precisa de projeto nem de demanda.
       </p>
