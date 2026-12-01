@@ -27,6 +27,8 @@ const PROPS: PropsDoComoTrabalhar = {
       diagramas_e_telas: 'auto',
       auditoria_seguranca: 'manual',
     },
+    pedidoDoCliente: false,
+    pedidoDoClienteFixo: false,
   },
   clientes: [
     { id: 'c-1', nome: 'Clínica Exemplo' },
@@ -208,5 +210,34 @@ describe('Como vamos trabalhar', () => {
     await userEvent.click(within(grupo).getByRole('radio', { name: 'Não' }))
     await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
     expect(acao.mock.calls[0]![1].get('ferramenta.auditoria_seguranca')).toBe('nao')
+  })
+
+  test('Pedido do cliente: chave desligada; ligar manda "sim"', async () => {
+    const acao = vi.mocked(configurarIdeiaAction)
+    acao.mockClear()
+    render(<ComoTrabalhar {...PROPS} />)
+    const chave = screen.getByRole('switch', { name: 'Pedido do cliente' })
+    expect(chave).toHaveAttribute('aria-checked', 'false')
+    expect(
+      screen.getByText(
+        'Cada demanda passa por você antes de começar. Desligado: depois do plano aprovado, a Fábrica faz tudo sozinha.',
+      ),
+    ).toBeInTheDocument()
+    await userEvent.click(chave)
+    expect(chave).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
+    expect(acao.mock.calls[0]![1].get('pedidoDoCliente')).toBe('sim')
+  })
+
+  test('Pedido do cliente vindo de relato ou ticket: ligada e sem desligar', async () => {
+    const acao = vi.mocked(configurarIdeiaAction)
+    acao.mockClear()
+    render(<ComoTrabalhar {...com({ pedidoDoCliente: true, pedidoDoClienteFixo: true })} />)
+    const chave = screen.getByRole('switch', { name: 'Pedido do cliente' })
+    expect(chave).toHaveAttribute('aria-checked', 'true')
+    expect(chave).toBeDisabled()
+    expect(screen.getByText('Veio de relato ou ticket: fica ligado.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
+    expect(acao.mock.calls[0]![1].get('pedidoDoCliente')).toBe('sim')
   })
 })
