@@ -45,6 +45,12 @@ const schema = z.object({
     .string({ error: DADOS_INVALIDOS })
     .regex(/^(claude|codex|agy):[A-Za-z0-9._-]{1,64}$/, DADOS_INVALIDOS)
     .nullable(),
+  // Fila de contas (na ordem) e teto da chave de API; o service confere contra as contas ligadas.
+  contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
+  tetoApiUsd: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : null),
+    z.number({ error: 'Teto inválido.' }).positive('Teto inválido.').max(100000).nullable(),
+  ),
   // Vinda do "Resolver".
   resolver: z.uuid({ error: DADOS_INVALIDOS }).nullable(),
 })
@@ -67,6 +73,8 @@ export async function criarDemandaAction(
     temTela: form.get('temTela'),
     planejamentoPesado: form.get('planejamentoPesado'),
     modeloEscolhido: form.get('modeloEscolhido') || null,
+    contas: form.getAll('contas').map(String),
+    tetoApiUsd: form.get('tetoApiUsd'),
     resolver: form.get('resolver'),
   })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? DADOS_INVALIDOS }
@@ -92,6 +100,8 @@ export async function criarDemandaAction(
         temTela: parse.data.temTela === 'sim',
         planejamentoPesado: parse.data.planejamentoPesado === 'sim',
         modeloEscolhido: parse.data.modeloEscolhido,
+        filaDeContas: parse.data.contas,
+        tetoApiUsd: parse.data.tetoApiUsd,
       }))
     } catch (erro) {
       if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }
@@ -113,6 +123,8 @@ export async function criarDemandaAction(
       nivel: parse.data.nivel,
       planejamentoPesado: parse.data.planejamentoPesado === 'sim',
       modeloEscolhido: parse.data.modeloEscolhido,
+      filaDeContas: parse.data.contas,
+      tetoApiUsd: parse.data.tetoApiUsd,
       temTela: parse.data.temTela === 'sim',
       anexos,
       resolve: parse.data.resolver,

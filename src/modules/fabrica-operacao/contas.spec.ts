@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import {
   lerContasDeclaradas,
   lerModeloEscolhido,
+  opcoesDaFila,
   opcoesDeModelo,
   rotuloDoModeloEscolhido,
   situacaoDoModeloEscolhido,
@@ -153,5 +154,45 @@ describe('situacaoDoModeloEscolhido', () => {
 
   test('ligado, mas nenhum worker o declara → fora_do_ar', () => {
     expect(ver('codex:gpt-6.2-astra', new Map(), new Set(['fabrica']))?.estado).toBe('fora_do_ar')
+  })
+})
+
+describe('opcoesDaFila', () => {
+  const COM_CHAVE = [
+    ...CONTAS.map((c) => ({
+      ...c,
+      rotulo: c.chave === 'fabrica-reserva' ? 'Claude reserva' : 'Claude',
+    })),
+    {
+      chave: 'fabrica-api',
+      executor: 'claude' as const,
+      tipo: 'api' as const,
+      ordem: 9,
+      modeloPadrao: 'sonnet',
+      modelos: [],
+      rotulo: 'Chave de API',
+    },
+  ]
+
+  test('só as contas do executor, na ordem, com rótulo e tipo', () => {
+    expect(opcoesDaFila(COM_CHAVE, 'claude')).toEqual([
+      { chave: 'fabrica', rotulo: 'Claude', tipo: 'assinatura' },
+      { chave: 'fabrica-reserva', rotulo: 'Claude reserva', tipo: 'assinatura' },
+      { chave: 'fabrica-api', rotulo: 'Chave de API', tipo: 'api' },
+    ])
+    expect(opcoesDaFila(COM_CHAVE, 'codex').map((o) => o.chave)).toEqual(['fabrica-codex'])
+  })
+
+  test('com o modelo, tira a assinatura que não o tem; a chave fica', () => {
+    expect(opcoesDaFila(COM_CHAVE, 'claude', 'haiku').map((o) => o.chave)).toEqual([
+      'fabrica',
+      'fabrica-api',
+    ])
+  })
+
+  test('sem rótulo, a chave aparece pelo nome', () => {
+    expect(opcoesDaFila(CONTAS, 'codex')).toEqual([
+      { chave: 'fabrica-codex', rotulo: 'fabrica-codex', tipo: 'assinatura' },
+    ])
   })
 })

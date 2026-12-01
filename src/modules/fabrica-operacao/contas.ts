@@ -132,3 +132,29 @@ export function situacaoDoModeloEscolhido(
     voltaEm: new Date(Math.min(...voltas.map((d) => d!.getTime()))),
   }
 }
+
+/** Conta ligada com o rótulo que o dono vê (vem de `ContaDeExecucao.rotulo`). */
+export type ContaParaAFila = ContaLigada & { rotulo?: string }
+
+export interface OpcaoDaFila {
+  chave: string
+  rotulo: string
+  tipo: 'assinatura' | 'api'
+}
+
+/**
+ * O que pode entrar na fila de contas (campo "Contas, em ordem"): as contas do executor do modelo escolhido,
+ * na ordem das contas. Com o `modelo`, a assinatura que não o tem fica de fora (a fila a recusaria); a chave
+ * de API não depende da lista de modelos.
+ */
+export function opcoesDaFila(
+  contas: readonly ContaParaAFila[],
+  executor: ContaLigada['executor'],
+  modelo?: string,
+): OpcaoDaFila[] {
+  return [...contas]
+    .filter((c) => c.executor === executor)
+    .filter((c) => modelo === undefined || c.tipo === 'api' || c.modelos.includes(modelo))
+    .sort((a, b) => a.ordem - b.ordem)
+    .map((c) => ({ chave: c.chave, rotulo: c.rotulo ?? c.chave, tipo: c.tipo }))
+}

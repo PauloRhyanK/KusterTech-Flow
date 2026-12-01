@@ -8,6 +8,7 @@ import { moduloAtivo } from '@/lib/modulos'
 import { obterFormularioDeDemanda, obterResolucao } from '@/modules/demandas/queries'
 import { opcoesDeModelo } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { contasParaAFila } from '@/modules/fabrica-operacao/queries-da-fila'
 import { FormularioNovaDemanda } from '../_componentes/formulario-nova-demanda'
 
 const TRILHAS = [{ rotulo: 'Demandas', href: '/demandas' }, { rotulo: 'Nova demanda' }]
@@ -37,6 +38,8 @@ export default async function PaginaNovaDemanda({
     typeof resolver === 'string' ? await obterResolucao(sessao.sujeito, resolver) : null
   // "Quem faz o trabalho" só com a Fábrica 2.0 ligada (P3e)
   const modelos = moduloAtivo('fabrica-operacao') ? opcoesDeModelo(await contasLigadas()) : []
+  // a fila de contas lista as do executor do modelo escolhido, com o rótulo do dono
+  const contasDaFila = moduloAtivo('fabrica-operacao') ? await contasParaAFila() : []
 
   return (
     <div className="space-y-6">
@@ -53,6 +56,7 @@ export default async function PaginaNovaDemanda({
           inicial={inicial ?? undefined}
           estudioAtivo={moduloAtivo('estudio')}
           modelos={modelos}
+          contasDaFila={contasDaFila}
         />
       )}
     </div>

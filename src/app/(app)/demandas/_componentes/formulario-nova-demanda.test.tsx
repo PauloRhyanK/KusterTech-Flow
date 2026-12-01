@@ -269,5 +269,94 @@ describe('Resolver uma ressalva', () => {
       // a ação volta (até com erro) e a escolha continua no campo
       expect(screen.getByLabelText('Quem faz o trabalho')).toHaveValue('codex:gpt-6.2-astra')
     })
+
+    describe('fila de contas', () => {
+      const CONTAS = [
+        {
+          chave: 'fabrica-reserva',
+          executor: 'claude' as const,
+          tipo: 'assinatura' as const,
+          ordem: 2,
+          modeloPadrao: 'sonnet',
+          modelos: ['opus', 'sonnet'],
+          rotulo: 'Claude reserva',
+        },
+        {
+          chave: 'fabrica-api',
+          executor: 'claude' as const,
+          tipo: 'api' as const,
+          ordem: 9,
+          modeloPadrao: 'sonnet',
+          modelos: [],
+          rotulo: 'Chave de API',
+        },
+        {
+          chave: 'fabrica-codex',
+          executor: 'codex' as const,
+          tipo: 'assinatura' as const,
+          ordem: 3,
+          modeloPadrao: 'gpt-6.2-sol',
+          modelos: ['gpt-6.2-astra'],
+          rotulo: 'Codex',
+        },
+      ]
+      const formulario = () =>
+        render(
+          <FormularioNovaDemanda projetos={PROJETOS} modelos={MODELOS} contasDaFila={CONTAS} />,
+        )
+      const adicionar = (rotulo: string) =>
+        userEvent.selectOptions(screen.getByLabelText('Adicionar conta'), rotulo)
+
+      test('sem modelo escolhido, o campo é igual ao de hoje e não envia fila', async () => {
+        const criar = vi.mocked(criarDemandaAction)
+        criar.mockClear()
+        formulario()
+        expect(screen.queryByText('Contas, em ordem')).toBeNull()
+        expect(screen.queryByLabelText('Adicionar conta')).toBeNull()
+        await userEvent.type(screen.getByLabelText('O que você quer'), 'Sem fila')
+        await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+        await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+        const form = criar.mock.calls[0]![1] as FormData
+        expect(form.getAll('contas')).toEqual([])
+        expect(form.get('tetoApiUsd')).toBeNull()
+      })
+
+      test('lista só as contas do executor do modelo', async () => {
+        formulario()
+        await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
+        const adicionar = screen.getByLabelText('Adicionar conta')
+        expect(adicionar).toHaveTextContent('Claude reserva')
+        expect(adicionar).toHaveTextContent('Chave de API')
+        expect(adicionar).not.toHaveTextContent('Codex')
+      })
+
+      test('o teto só aparece com a chave de API na fila', async () => {
+        formulario()
+        await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
+        await adicionar('Claude reserva')
+        expect(screen.queryByLabelText(/Gastar até/)).toBeNull()
+        await adicionar('Chave de API')
+        expect(screen.getByLabelText(/Gastar até/)).toBeRequired()
+        await userEvent.click(screen.getByRole('button', { name: 'Tirar Chave de API' }))
+        expect(screen.queryByLabelText(/Gastar até/)).toBeNull()
+      })
+
+      test('reordenar muda a ordem enviada', async () => {
+        const criar = vi.mocked(criarDemandaAction)
+        criar.mockClear()
+        formulario()
+        await userEvent.type(screen.getByLabelText('O que você quer'), 'Com fila')
+        await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
+        await adicionar('Claude reserva')
+        await adicionar('Chave de API')
+        await userEvent.type(screen.getByLabelText(/Gastar até/), '50')
+        await userEvent.click(screen.getByRole('button', { name: 'Subir Chave de API' }))
+        await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+        await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+        const form = criar.mock.calls[0]![1] as FormData
+        expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
+        expect(form.get('tetoApiUsd')).toBe('50')
+      })
+    })
   })
 })
