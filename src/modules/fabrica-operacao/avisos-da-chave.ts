@@ -21,7 +21,7 @@ export const FRACAO_DO_AVISO = 0.8
 
 /**
  * O que avisar entre o antes e o depois de uma tarefa (ou de um custo gravado) da demanda.
- * - Sem conta anterior (`contaAtual` nulo) não há de onde "passar": nenhum aviso de troca.
+ * - Sem conta anterior (primeira execução da demanda) vale como assinatura: cair direto na chave avisa.
  * - `chave_80` e `teto` olham o gasto depois contra o teto e só saem se ainda não foram avisados; se o gasto
  *   já passou do teto, o `chave_80` fica de fora (o `teto` basta).
  * - Sem teto, nenhum aviso de gasto.
@@ -34,8 +34,9 @@ export function novosAvisos(
   jaAvisados: readonly AvisoDaChave[],
 ): TipoDeAviso[] {
   const avisos: TipoDeAviso[] = []
-  if (antes.contaAtual !== null && antes.contaAtual !== depois.contaAtual) {
-    const era = tipoDaConta(antes.contaAtual)
+  if (antes.contaAtual !== depois.contaAtual) {
+    // sem conta anterior (primeira execução da demanda), conta como assinatura
+    const era = antes.contaAtual === null ? 'assinatura' : tipoDaConta(antes.contaAtual)
     const agora = tipoDaConta(depois.contaAtual)
     if (era !== 'api' && agora === 'api') avisos.push('passou_para_chave')
     if (era === 'api' && agora !== 'api') avisos.push('voltou_para_assinatura')

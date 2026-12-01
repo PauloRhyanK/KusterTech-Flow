@@ -279,7 +279,8 @@ describe('custo no resultado do worker', () => {
     expect((await execucao(t!.execucaoId)).custoUsd?.toFixed(4)).toBe('1.5000')
     expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(1.5)
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
-    expect(demanda.avisosDaChave).toEqual([])
+    // a primeira execução já foi na chave
+    expect(demanda.avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
   })
 
   test('resultado sem custoUsd na chave grava null e avisa custo não informado na demanda', async () => {
@@ -298,6 +299,7 @@ describe('custo no resultado do worker', () => {
     expect((await execucao(t!.execucaoId)).custoUsd).toBeNull()
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
     expect(demanda.avisosDaChave).toEqual([
+      { tipo: 'passou_para_chave', em: AGORA.toISOString() },
       { tipo: 'custo_nao_informado', em: depois(1).toISOString() },
     ])
     // conta como zero no gasto

@@ -128,7 +128,7 @@ describe('avisos da chave na demanda', () => {
   test('fila [reserva, chave]: passa pela chave e volta para a reserva, na ordem', async () => {
     const id = await criarDemanda(['fabrica-reserva', 'fabrica-api'], 100)
     await plano(id, [etapa('a'), etapa('b')])
-    // primeira etapa na reserva (assinatura): ainda não há de onde passar, nenhum aviso
+    // primeira etapa na reserva (assinatura): nenhum aviso
     const primeira = await pegarTarefa(w1, AGORA)
     expect(primeira).toMatchObject({ etapaChave: 'a', conta: 'fabrica-reserva' })
     expect(await tipos(id)).toEqual([])
@@ -153,21 +153,49 @@ describe('avisos da chave na demanda', () => {
     expect(await tipos(id)).toEqual(['passou_para_chave', 'voltou_para_assinatura'])
   })
 
+  test('primeira execução da demanda na chave, com a reserva sem cota: passou_para_chave', async () => {
+    const id = await criarDemanda(['fabrica-reserva', 'fabrica-api'], 100)
+    await plano(id, [etapa('a')])
+    // outra demanda esgotou a cota da reserva antes
+    const outra = await criarDemanda(['fabrica-reserva'], null)
+    await plano(outra, [etapa('z')])
+    await db.execucaoOperacional.create({
+      data: {
+        etapaId: (await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'z' } })).id,
+        tentativa: 1,
+        papel: 'backend',
+        executor: 'claude',
+        conta: 'fabrica-reserva',
+        iniciadaEm: AGORA,
+        encerradaEm: AGORA,
+        resultado: { tipo: 'limite_de_uso', retornoEm: depois(120).toISOString() },
+      },
+    })
+    await db.etapaOperacional.updateMany({ where: { chave: 'z' }, data: { estado: 'cancelada' } })
+    expect(await pegarTarefa(w1, depois(1))).toMatchObject({
+      etapaChave: 'a',
+      conta: 'fabrica-api',
+    })
+    expect(await tipos(id)).toEqual(['passou_para_chave'])
+  })
+
   test('o custo que cruza 80% e depois 100% grava chave_80 e teto, uma vez cada', async () => {
     const id = await criarDemanda(['fabrica-api'], 10)
     await plano(id, [etapa('a'), etapa('b'), etapa('c')])
     const a = await pegarTarefa(w1, AGORA)
+    // a primeira execução da demanda já cai na chave: avisa que passou a usá-la
+    expect(await tipos(id)).toEqual(['passou_para_chave'])
     await receberResultado(w1, resultado('r-a', a!.execucaoId, 5), depois(1))
-    expect(await tipos(id)).toEqual([])
+    expect(await tipos(id)).toEqual(['passou_para_chave'])
     const b = await pegarTarefa(w1, depois(2))
     await receberResultado(w1, resultado('r-b', b!.execucaoId, 3.5), depois(3))
-    expect(await tipos(id)).toEqual(['chave_80'])
+    expect(await tipos(id)).toEqual(['passou_para_chave', 'chave_80'])
     const c = await pegarTarefa(w1, depois(4))
     await receberResultado(w1, resultado('r-c', c!.execucaoId, 2), depois(5))
-    expect(await tipos(id)).toEqual(['chave_80', 'teto'])
+    expect(await tipos(id)).toEqual(['passou_para_chave', 'chave_80', 'teto'])
     // o teto estourado não repete
     expect(await pegarTarefa(w1, depois(6))).toBeNull()
-    expect(await tipos(id)).toEqual(['chave_80', 'teto'])
+    expect(await tipos(id)).toEqual(['passou_para_chave', 'chave_80', 'teto'])
   })
 
   test('a fila esperando por teto grava o aviso teto, uma vez só', async () => {
@@ -184,6 +212,7 @@ describe('avisos da chave na demanda', () => {
     await plano(id, [etapa('a'), etapa('b')])
     expect(await pegarTarefa(w1, AGORA)).toMatchObject({ conta: 'fabrica-api' })
     expect(await pegarTarefa(w1, depois(1))).toBeNull()
-    expect(await tipos(id)).toEqual([])
+    // só o aviso de ter passado para a chave; esperar pela chave ocupada não é teto
+    expect(await tipos(id)).toEqual(['passou_para_chave'])
   })
 })

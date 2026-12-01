@@ -32,13 +32,45 @@ describe('novosAvisos', () => {
     ).toEqual(['voltou_para_assinatura'])
   })
 
-  test('sem conta anterior ou entre duas assinaturas: nenhum aviso de troca', () => {
-    const depois = { contaAtual: 'fabrica-api', gasto: 0 }
-    expect(novosAvisos({ contaAtual: null, gasto: 0 }, depois, 50, tipoDaConta, [])).toEqual([])
+  test('primeira execução da demanda: na chave avisa, em assinatura não', () => {
+    expect(
+      novosAvisos(
+        { contaAtual: null, gasto: 0 },
+        { contaAtual: 'fabrica-api', gasto: 0 },
+        50,
+        tipoDaConta,
+        [],
+      ),
+    ).toEqual(['passou_para_chave'])
+    expect(
+      novosAvisos(
+        { contaAtual: null, gasto: 0 },
+        { contaAtual: 'fabrica-reserva', gasto: 0 },
+        50,
+        tipoDaConta,
+        [],
+      ),
+    ).toEqual([])
+  })
+
+  test('entre duas assinaturas: nenhum aviso de troca', () => {
     expect(
       novosAvisos(
         { contaAtual: 'fabrica', gasto: 0 },
         { contaAtual: 'fabrica-reserva', gasto: 0 },
+        50,
+        tipoDaConta,
+        [],
+      ),
+    ).toEqual([])
+  })
+
+  test('gasto abaixo de 80% do teto não avisa nada', () => {
+    const conta = 'fabrica-api'
+    expect(
+      novosAvisos(
+        { contaAtual: conta, gasto: 5 },
+        { contaAtual: conta, gasto: 39.9 },
         50,
         tipoDaConta,
         [],
@@ -84,20 +116,6 @@ describe('novosAvisos', () => {
       novosAvisos(
         { contaAtual: conta, gasto: 1 },
         { contaAtual: conta, gasto: 1 },
-        50,
-        tipoDaConta,
-        [],
-      ),
-    ).toEqual([])
-  })
-
-  test('a chave ocupada não é teto: gasto abaixo do teto nunca gera teto', () => {
-    // a espera da fila por `ocupada` chega aqui com o gasto de sempre, abaixo do teto
-    const conta = 'fabrica-api'
-    expect(
-      novosAvisos(
-        { contaAtual: conta, gasto: 5 },
-        { contaAtual: conta, gasto: 5 },
         50,
         tipoDaConta,
         [],

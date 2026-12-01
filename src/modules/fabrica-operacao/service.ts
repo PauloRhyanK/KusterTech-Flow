@@ -1436,7 +1436,7 @@ export async function pegarTarefa(
         iniciadaEm: agora,
       },
     })
-    if (escolha.conta !== null && contaAnterior !== null) {
+    if (escolha.conta !== null && filas.get(demandaDaLinha)) {
       // só a troca de conta: o gasto não mudou ao rotear, então não há aviso de 80% nem de teto aqui
       const gasto = filas.get(demandaDaLinha)?.gastoNaChaveUsd ?? 0
       const { ja, teto } = await avisosDaDemanda(tx, demandaDaLinha)
