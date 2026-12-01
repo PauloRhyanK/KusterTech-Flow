@@ -29,7 +29,10 @@ import { registrarEventoNa } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
   aprovadasParaOTeste,
+  comparacoesDoResultado,
+  nomeDaImagemDaComparacao,
   resultadoDoTesteSchema,
+  type ComparacaoPedida,
   VERSOES_NO_HISTORICO,
   type VersaoAnterior,
   respostaDoCriticoSchema,
@@ -52,6 +55,8 @@ import {
 } from '@/modules/estudio/turno-plano-mestre'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
+import { semMetaHttpEquiv } from '@/modules/estudio/visualizador'
+import { log } from '@/lib/log'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -768,7 +773,89 @@ async function aprovadasDoTeste(tx: Tx, rotas: unknown[], telasAprovadas: readon
       { telaId: v.telaId, versaoId: v.id, largura: v.tela.largura, html: v.html },
     ]),
   )
-  return aprovadasParaOTeste(lidas, vigentes, daDemanda)
+  const r = aprovadasParaOTeste(lidas, vigentes, daDemanda)
+  return {
+    // o HTML é conteúdo de fora: sem `<meta http-equiv>` (refresh, CSP), como no visualizador do Flow
+    enviadas: r.enviadas.map((a) => ({ ...a, html: semMetaHttpEquiv(a.html) })),
+    // a rota vai junto: o plano pode mudar até o resultado chegar
+    pedidas: r.pedidas.map((p) => ({ ...p, rota: rotaDoQa(rotas[p.indice]) })),
+  }
+}
+
+const rotaDoQa = (r: unknown) => {
+  const rota = (r as { rota?: unknown } | null)?.rota
+  return typeof rota === 'string' ? rota.slice(0, 200) : ''
+}
+
+/**
+ * Grava a comparação visual do teste (E20), uma linha por tela pedida: `pronta` só com as três imagens desta
+ * rota guardadas na demanda; o resto vira `falhou` com o motivo. Informação para o dono: nada aqui muda o
+ * resultado do teste, e nada lança (a transação do teste não pode cair por causa da comparação).
+ */
+async function gravarComparacoes(
+  tx: Tx,
+  turno: LinhaDoTurno,
+  demandaId: string,
+  saida: unknown,
+  capturas: readonly string[],
+  agora: Date,
+): Promise<void> {
+  if (!Array.isArray(turno.comparacoes) || turno.comparacoes.length === 0) return
+  const { linhas, descartadas } = comparacoesDoResultado(
+    saida,
+    turno.comparacoes as unknown as ComparacaoPedida[],
+  )
+  if (descartadas > 0) {
+    log.warn({ turnoId: turno.id, descartadas }, 'teste no navegador: comparação fora do pedido')
+  }
+  const ids = linhas.flatMap((l) =>
+    l.estado === 'pronta' ? [l.implementadaId, l.aprovadaId, l.diferencaId] : [],
+  )
+  const arquivos =
+    ids.length === 0
+      ? []
+      : await tx.arquivoDaDemanda.findMany({
+          where: { id: { in: ids }, demandaId, apagadoEm: null },
+          select: { id: true, tipo: true, nome: true, tela: true },
+        })
+  const porId = new Map(arquivos.map((a) => [a.id, a]))
+  const confere = (id: string, tipo: 'CAPTURA' | 'COMPARACAO', nome: string) => {
+    const a = porId.get(id)
+    return a !== undefined && a.tipo === tipo && a.nome === nome && a.tela === 'desktop'
+  }
+  await tx.comparacaoVisual.createMany({
+    skipDuplicates: true,
+    data: linhas.map((l) => {
+      const base = {
+        demandaId,
+        turnoId: turno.id,
+        telaId: l.telaId,
+        versaoId: l.versaoId,
+        rota: l.rota,
+        criadaEm: agora,
+      }
+      if (l.estado === 'falhou') return { ...base, estado: 'falhou', motivo: l.motivo }
+      const imagensCertas =
+        capturas.includes(l.implementadaId) &&
+        confere(l.implementadaId, 'CAPTURA', 'desktop.png') &&
+        confere(l.aprovadaId, 'COMPARACAO', nomeDaImagemDaComparacao(l.indice, 'aprovada')) &&
+        confere(l.diferencaId, 'COMPARACAO', nomeDaImagemDaComparacao(l.indice, 'diferenca'))
+      if (!imagensCertas) {
+        return { ...base, estado: 'falhou', motivo: 'as imagens da comparação não chegaram' }
+      }
+      return {
+        ...base,
+        estado: 'pronta',
+        percentual: l.percentual,
+        regioes: l.regioes,
+        alturaAprovada: l.alturaAprovada,
+        alturaImplementada: l.alturaImplementada,
+        implementadaId: l.implementadaId,
+        aprovadaId: l.aprovadaId,
+        diferencaId: l.diferencaId,
+      }
+    }),
+  })
 }
 
 export async function ehTurno(id: string): Promise<boolean> {
@@ -1107,7 +1194,12 @@ async function aplicarDoTeste(
     em: agora,
     contrato: 2,
   })
-  return r.resultado === 'aplicado' || r.resultado === 'repetido'
+  const aceito = r.resultado === 'aplicado' || r.resultado === 'repetido'
+  // a comparação visual (E20) só acompanha o teste aceito, e nunca muda o resultado dele
+  if (r.resultado === 'aplicado') {
+    await gravarComparacoes(tx, turno, demandaId, saida, lida.data.capturas, agora)
+  }
+  return aceito
 }
 
 /**

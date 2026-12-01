@@ -172,6 +172,8 @@ export interface ComparacaoPedida {
   indice: number
   telaId: string
   versaoId: string | null
+  /** A rota do `qa` (o turno guarda junto: o plano pode mudar até o resultado chegar). */
+  rota?: string
   motivo?: string
 }
 
@@ -210,3 +212,105 @@ export function aprovadasParaOTeste(
   })
   return { enviadas, pedidas }
 }
+
+const indiceDaRota = z.number().int().min(0).max(9)
+const altura = z.number().int().min(0).max(1_000_000).nullable()
+
+/** Uma comparação do resultado do teste (o worker monta; o Flow confere contra o que a tarefa pediu). */
+export const comparacaoDoTesteSchema = z.discriminatedUnion('estado', [
+  z.strictObject({
+    indice: indiceDaRota,
+    telaId: z.uuid(),
+    versaoId: z.uuid(),
+    estado: z.literal('pronta'),
+    percentual: z.number().min(0).max(100),
+    regioes: z
+      .array(
+        z.strictObject({
+          x: z.number().int().min(0),
+          y: z.number().int().min(0),
+          largura: z.number().int().min(1),
+          altura: z.number().int().min(1),
+        }),
+      )
+      .max(20),
+    alturaAprovada: altura,
+    alturaImplementada: altura,
+    implementadaId: z.uuid(),
+    aprovadaId: z.uuid(),
+    diferencaId: z.uuid(),
+  }),
+  z.strictObject({
+    indice: indiceDaRota,
+    telaId: z.uuid(),
+    versaoId: z.uuid().nullable(),
+    estado: z.literal('falhou'),
+    motivo: cortado(300),
+  }),
+])
+export type ComparacaoDoTeste = z.infer<typeof comparacaoDoTesteSchema>
+
+/** Uma linha de `ComparacaoVisual` a gravar (o Flow ainda confere os arquivos da pronta). */
+export type LinhaDaComparacao =
+  | (Extract<ComparacaoDoTeste, { estado: 'pronta' }> & { rota: string; motivo: null })
+  | {
+      indice: number
+      telaId: string
+      versaoId: string | null
+      rota: string
+      estado: 'falhou'
+      motivo: string
+    }
+
+export const SEM_COMPARACAO_DEVOLVIDA = 'o teste não devolveu a comparação'
+
+/**
+ * As comparações do resultado do `testar` que batem com o que a tarefa pediu (mesmo índice, tela e versão), uma
+ * linha por pedida: a que ficou de fora na tarefa e a que não voltou viram `falhou` com o motivo (nunca "0%").
+ * Item fora do contrato, repetido ou que não bate é descartado (conta em `descartadas`, para o log).
+ */
+export function comparacoesDoResultado(
+  saida: unknown,
+  pedidas: readonly ComparacaoPedida[],
+): { linhas: LinhaDaComparacao[]; descartadas: number } {
+  const vindas = (saida as { comparacoes?: unknown } | null)?.comparacoes
+  const lista = Array.isArray(vindas) ? vindas.slice(0, 50) : []
+  const porIndice = new Map<number, ComparacaoDoTeste>()
+  let descartadas = 0
+  for (const bruto of lista) {
+    const lida = comparacaoDoTesteSchema.safeParse(bruto)
+    const pedida = lida.success ? pedidas.find((p) => p.indice === lida.data.indice) : undefined
+    if (
+      !lida.success ||
+      pedida === undefined ||
+      pedida.motivo !== undefined ||
+      porIndice.has(lida.data.indice) ||
+      lida.data.telaId !== pedida.telaId ||
+      lida.data.versaoId !== pedida.versaoId
+    ) {
+      descartadas++
+      continue
+    }
+    porIndice.set(lida.data.indice, lida.data)
+  }
+  const linhas = pedidas.map((p): LinhaDaComparacao => {
+    const rota = p.rota ?? ''
+    const falhou = (motivo: string): LinhaDaComparacao => ({
+      indice: p.indice,
+      telaId: p.telaId,
+      versaoId: p.versaoId,
+      rota,
+      estado: 'falhou',
+      motivo,
+    })
+    if (p.motivo !== undefined) return falhou(p.motivo)
+    const c = porIndice.get(p.indice)
+    if (c === undefined) return falhou(SEM_COMPARACAO_DEVOLVIDA)
+    return c.estado === 'pronta' ? { ...c, rota, motivo: null } : { ...c, rota }
+  })
+  return { linhas, descartadas }
+}
+
+/** O nome do arquivo COMPARACAO de uma rota: `desktop-<indice>-aprovada.png` ou `-diferenca.png`. */
+export const nomeDaImagemDaComparacao = (indice: number, papel: 'aprovada' | 'diferenca') =>
+  `desktop-${indice}-${papel}.png`

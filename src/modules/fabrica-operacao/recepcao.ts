@@ -17,6 +17,7 @@ import { pegarTurnoDaConversa } from '@/modules/estudio/turno'
 import { htmlDaTelaDaDemanda, telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
+import { nomeDaImagemDaComparacao } from './contrato-do-planejamento'
 import { capacidadesDoTeste } from './teste'
 import { bloqueia, lerToolkit } from './toolkit'
 import {
@@ -405,7 +406,16 @@ export async function receberCapturaDoTeste(
     if (!UUID.test(turnoId)) return { status: 404, corpo: { erro: 'Turno não encontrado.' } }
     const id = query.get('id') ?? ''
     const tela = query.get('tela')
-    if (!UUID.test(id) || (tela !== 'desktop' && tela !== 'celular')) {
+    // E20: `aprovada` e `diferenca` são as imagens da comparação visual da rota `indice` (só no computador)
+    const papel = query.get('papel') ?? 'implementada'
+    const indice = query.get('indice')
+    const daComparacao = papel === 'aprovada' || papel === 'diferenca'
+    if (
+      !UUID.test(id) ||
+      (tela !== 'desktop' && tela !== 'celular') ||
+      (papel !== 'implementada' && !daComparacao) ||
+      (daComparacao && (tela !== 'desktop' || indice === null || !/^\d$/.test(indice)))
+    ) {
       return { status: 422, corpo: { erro: 'Parâmetros inválidos.' } }
     }
     const comprimento = headers.get('content-length')
@@ -415,7 +425,13 @@ export async function receberCapturaDoTeste(
     if (corpo === null) return { status: 422, corpo: { erro: 'Corpo inválido.' } }
     const turno = await db.turnoDePlanejamento.findUnique({
       where: { id: turnoId },
-      select: { demandaId: true, workerId: true, encerradoEm: true, finalidade: true },
+      select: {
+        demandaId: true,
+        workerId: true,
+        encerradoEm: true,
+        finalidade: true,
+        comparacoes: true,
+      },
     })
     if (
       !turno ||
@@ -426,11 +442,15 @@ export async function receberCapturaDoTeste(
     ) {
       return { status: 409, corpo: { resultado: 'obsoleto' } }
     }
+    // só a comparação que a tarefa pediu (e não deixou de fora): o disco não cresce com imagem avulsa
+    if (daComparacao && !comparacaoPedida(turno.comparacoes, Number(indice))) {
+      return { status: 422, corpo: { erro: 'Comparação não pedida.' } }
+    }
     const r = await guardarArquivo({
       demandaId: turno.demandaId,
       arquivoId: id,
-      tipo: 'captura',
-      nome: `${tela}.png`,
+      tipo: daComparacao ? 'comparacao' : 'captura',
+      nome: daComparacao ? nomeDaImagemDaComparacao(Number(indice), papel) : `${tela}.png`,
       conteudo: (headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase(),
       tamanhoDeclarado: Number(comprimento),
       corpo,
@@ -442,6 +462,14 @@ export async function receberCapturaDoTeste(
     return falhaInterna(erro, 'captura')
   }
 }
+
+const comparacaoPedida = (pedidas: unknown, indice: number) =>
+  Array.isArray(pedidas) &&
+  pedidas.some(
+    (p) =>
+      (p as { indice?: unknown }).indice === indice &&
+      (p as { motivo?: unknown }).motivo === undefined,
+  )
 
 // ---------------------------------------------------------------- consertos de publicação (M6)
 

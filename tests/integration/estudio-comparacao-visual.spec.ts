@@ -7,7 +7,8 @@ import { db } from '@/lib/db'
 import { abrirDemanda, guardarArquivo } from '@/modules/demandas/service'
 import { limparArquivosDeDemandas } from '@/modules/demandas/worker'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
-import { pegarTurno } from '@/modules/fabrica-operacao/planejamento'
+import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
+import { receberCapturaDoTeste } from '@/modules/fabrica-operacao/recepcao'
 import {
   criarWorker,
   proporRevisao,
@@ -26,6 +27,7 @@ let ideiaId: string
 let telas: { telaId: string; versaoId: string; nome: string }[]
 let dir: string
 let w1: string
+let token: string
 
 beforeEach(async () => {
   await limparBanco()
@@ -86,7 +88,9 @@ beforeEach(async () => {
     })
     telas.push({ telaId: tela.id, versaoId: v.id, nome })
   }
-  w1 = (await criarWorker(admin, 'oficina-1')).id
+  const worker = await criarWorker(admin, 'oficina-1')
+  w1 = worker.id
+  token = worker.token
 })
 
 afterEach(async () => {
@@ -249,8 +253,13 @@ describe('telas aprovadas na tarefa de teste (E20)', () => {
     ])
     const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
     expect(turno.comparacoes).toEqual([
-      { indice: 0, telaId: telas[0]!.telaId, versaoId: telas[0]!.versaoId },
-      { indice: 2, telaId: telas[1]!.telaId, versaoId: telas[1]!.versaoId },
+      { indice: 0, telaId: telas[0]!.telaId, versaoId: telas[0]!.versaoId, rota: '/agenda' },
+      {
+        indice: 2,
+        telaId: telas[1]!.telaId,
+        versaoId: telas[1]!.versaoId,
+        rota: '/agenda/confirmar',
+      },
     ])
   })
 
@@ -326,3 +335,213 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
 )
+
+async function enviar(
+  turnoId: string,
+  id: string,
+  extras: Record<string, string> = {},
+  tela = 'desktop',
+) {
+  return receberCapturaDoTeste(
+    `Bearer ${token}`,
+    turnoId,
+    new URLSearchParams({ id, tela, ...extras }),
+    new Headers({ 'content-length': String(PNG.byteLength), 'content-type': 'image/png' }),
+    new Blob([PNG]).stream(),
+  )
+}
+
+describe('o Flow guarda a comparação visual (E20)', () => {
+  const rotas = () => [
+    { rota: '/agenda', conferir: 'Os horários aparecem.', tela: telas[0]!.telaId },
+    { rota: '/agenda/confirmar', conferir: 'O resumo aparece.', tela: telas[1]!.telaId },
+  ]
+  const ids = {
+    implementada0: '11111111-1111-4111-8111-111111111111',
+    celular0: '22222222-2222-4222-8222-222222222222',
+    implementada1: '33333333-3333-4333-8333-333333333333',
+    celular1: '44444444-4444-4444-8444-444444444444',
+    aprovada0: '55555555-5555-4555-8555-555555555555',
+    diferenca0: '66666666-6666-4666-8666-666666666666',
+  }
+
+  async function turnoComCapturas() {
+    const demandaId = await demandaEmTeste(rotas())
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    const turnoId = t!.execucaoId
+    expect((await enviar(turnoId, ids.implementada0)).status).toBe(201)
+    expect((await enviar(turnoId, ids.celular0, {}, 'celular')).status).toBe(201)
+    expect((await enviar(turnoId, ids.implementada1)).status).toBe(201)
+    expect((await enviar(turnoId, ids.celular1, {}, 'celular')).status).toBe(201)
+    return { demandaId, turnoId }
+  }
+
+  const resultado = (turnoId: string, comparacoes: unknown[], resultadoDoTeste = 'passou') =>
+    receberResultadoDoTurno(
+      w1,
+      {
+        idExterno: `qa-${turnoId}`,
+        turnoId,
+        geracao: 1,
+        resultado: {
+          tipo: 'turno',
+          modelo: 'playwright',
+          saida: {
+            resultado: resultadoDoTeste,
+            resumo: 'Tudo abriu.',
+            capturas: [ids.implementada0, ids.celular0, ids.implementada1, ids.celular1],
+            comparacoes,
+          },
+        },
+      },
+      AGORA,
+    )
+
+  const pronta = () => ({
+    indice: 0,
+    telaId: telas[0]!.telaId,
+    versaoId: telas[0]!.versaoId,
+    estado: 'pronta',
+    percentual: 3.2,
+    regioes: [{ x: 10, y: 20, largura: 30, altura: 40 }],
+    alturaAprovada: 900,
+    alturaImplementada: 1400,
+    implementadaId: ids.implementada0,
+    aprovadaId: ids.aprovada0,
+    diferencaId: ids.diferenca0,
+  })
+
+  test('captura aprovada e diferença viram COMPARACAO; índice que a tarefa não pediu é recusado', async () => {
+    const { turnoId } = await turnoComCapturas()
+    expect((await enviar(turnoId, ids.aprovada0, { papel: 'aprovada', indice: '0' })).status).toBe(
+      201,
+    )
+    expect(
+      (await enviar(turnoId, ids.diferenca0, { papel: 'diferenca', indice: '0' })).status,
+    ).toBe(201)
+    const a = await db.arquivoDaDemanda.findMany({
+      where: { tipo: 'COMPARACAO' },
+      orderBy: { nome: 'asc' },
+      select: { nome: true, tela: true },
+    })
+    expect(a).toEqual([
+      { nome: 'desktop-0-aprovada.png', tela: 'desktop' },
+      { nome: 'desktop-0-diferenca.png', tela: 'desktop' },
+    ])
+    const fora = crypto.randomUUID()
+    expect((await enviar(turnoId, fora, { papel: 'aprovada', indice: '5' })).status).toBe(422)
+    expect(
+      (await enviar(turnoId, fora, { papel: 'aprovada', indice: '0' }, 'celular')).status,
+    ).toBe(422)
+    expect((await enviar(turnoId, fora, { papel: 'outro', indice: '0' })).status).toBe(422)
+  })
+
+  test('resultado com comparação cria a linha ligada aos três arquivos', async () => {
+    const { demandaId, turnoId } = await turnoComCapturas()
+    await enviar(turnoId, ids.aprovada0, { papel: 'aprovada', indice: '0' })
+    await enviar(turnoId, ids.diferenca0, { papel: 'diferenca', indice: '0' })
+    expect(await resultado(turnoId, [pronta()])).toBe('aplicado')
+    const linhas = await db.comparacaoVisual.findMany({
+      where: { demandaId },
+      orderBy: { rota: 'asc' },
+    })
+    expect(linhas).toHaveLength(2)
+    expect(linhas[0]).toMatchObject({
+      turnoId,
+      telaId: telas[0]!.telaId,
+      versaoId: telas[0]!.versaoId,
+      rota: '/agenda',
+      dispositivo: 'desktop',
+      estado: 'pronta',
+      percentual: 3.2,
+      regioes: [{ x: 10, y: 20, largura: 30, altura: 40 }],
+      alturaAprovada: 900,
+      alturaImplementada: 1400,
+      implementadaId: ids.implementada0,
+      aprovadaId: ids.aprovada0,
+      diferencaId: ids.diferenca0,
+      motivo: null,
+    })
+    // a segunda tela não voltou do navegador: "Sem comparação", nunca 0%
+    expect(linhas[1]).toMatchObject({
+      rota: '/agenda/confirmar',
+      estado: 'falhou',
+      percentual: null,
+      motivo: 'o teste não devolveu a comparação',
+    })
+  })
+
+  test('telaId diferente do que a tarefa mandou é descartado', async () => {
+    const { demandaId, turnoId } = await turnoComCapturas()
+    await enviar(turnoId, ids.aprovada0, { papel: 'aprovada', indice: '0' })
+    await enviar(turnoId, ids.diferenca0, { papel: 'diferenca', indice: '0' })
+    await resultado(turnoId, [{ ...pronta(), telaId: telas[1]!.telaId }])
+    const linhas = await db.comparacaoVisual.findMany({ where: { demandaId } })
+    expect(linhas.map((l) => l.estado)).toEqual(['falhou', 'falhou'])
+  })
+
+  test('arquivo que não é da comparação desta rota não é ligado', async () => {
+    const { demandaId, turnoId } = await turnoComCapturas()
+    await enviar(turnoId, ids.aprovada0, { papel: 'aprovada', indice: '0' })
+    await enviar(turnoId, ids.diferenca0, { papel: 'diferenca', indice: '0' })
+    // a captura do celular no lugar da diferença
+    await resultado(turnoId, [{ ...pronta(), diferencaId: ids.celular0 }])
+    const linha = await db.comparacaoVisual.findFirstOrThrow({
+      where: { demandaId, rota: '/agenda' },
+    })
+    expect(linha).toMatchObject({ estado: 'falhou', diferencaId: null })
+    expect(linha.motivo).toMatch(/imagens/)
+  })
+
+  test('comparação com erro vira falhou com o motivo', async () => {
+    const { demandaId, turnoId } = await turnoComCapturas()
+    await resultado(turnoId, [
+      {
+        indice: 0,
+        telaId: telas[0]!.telaId,
+        versaoId: telas[0]!.versaoId,
+        estado: 'falhou',
+        motivo: 'a tela aprovada não abriu',
+      },
+    ])
+    const linha = await db.comparacaoVisual.findFirstOrThrow({
+      where: { demandaId, rota: '/agenda' },
+    })
+    expect(linha).toMatchObject({ estado: 'falhou', motivo: 'a tela aprovada não abriu' })
+  })
+
+  test('turno obsoleto recusa a captura (409)', async () => {
+    const { turnoId } = await turnoComCapturas()
+    await resultado(turnoId, [])
+    expect((await enviar(turnoId, ids.aprovada0, { papel: 'aprovada', indice: '0' })).status).toBe(
+      409,
+    )
+  })
+
+  test('teste aprovado continua aprovado com comparação falha', async () => {
+    const { demandaId, turnoId } = await turnoComCapturas()
+    expect(await resultado(turnoId, [{ lixo: true }])).toBe('aplicado')
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: turnoId } })
+    expect(turno.falhou).toBe(false)
+    const d = await db.demanda.findUniqueOrThrow({
+      where: { id: demandaId },
+      select: { etapaAtual: true },
+    })
+    expect(d.etapaAtual).not.toBe('testada')
+    expect(await db.comparacaoVisual.count({ where: { demandaId, estado: 'falhou' } })).toBe(2)
+    // a comparação nova não substitui a antiga (invariante 4): o próximo teste grava outra linha
+    expect(await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'teste' } })).toBe(1)
+  })
+
+  test('o HTML aprovado vai sem <meta http-equiv>', async () => {
+    await db.versaoDaTela.update({
+      where: { id: telas[0]!.versaoId },
+      data: {
+        html: '<head><META HTTP-EQUIV="refresh" content="0;url=https://exemplo.invalid"></head><main>ok</main>',
+      },
+    })
+    await demandaEmTeste(rotas())
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    expect(t?.qa?.aprovadas?.[0]?.html).toBe('<head></head><main>ok</main>')
+  })
+})
