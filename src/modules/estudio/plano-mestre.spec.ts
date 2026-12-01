@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { criticaDoPrototipo, planoDoPrototipo } from './__fixtures__/plano-mestre'
 import type { PlanoMestreProposto } from './contrato'
+import { MAX_DESCRICAO } from './model'
 import {
   achadosDaRevisao,
   chaveDoAchado,
@@ -12,6 +13,10 @@ import {
   AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
   baseDoPainel,
   estadoDepoisDaCritica,
+  filhasDaAprovacao,
+  liberacoes,
+  seguradaPor,
+  type FilhaNaFoto,
   mensagemDaCritica,
   placar,
   podeAprovarPlanoMestre,
@@ -764,5 +769,226 @@ describe('decisões herdadas entre versões', () => {
       conteudoNovo: v1,
     })
     expect(r).toEqual([{ indice: 0, acao: 'discordar', nota: 'Decisão mantida da versão 2.' }])
+  })
+})
+
+// ---------------------------------------------------------------- aprovação e liberação (E14a)
+
+describe('filhasDaAprovacao', () => {
+  const entrada = (o: Partial<Parameters<typeof filhasDaAprovacao>[0]> = {}) => ({
+    plano: prototipo(),
+    tituloDaIdeia: 'Agenda online',
+    pedidoDoCliente: false,
+    nivelDaIdeia: 'aprovar_desenho' as const,
+    decisoesAprovadas: ['Paciente marca pelo celular.'],
+    materiais: ['Caderno da recepção'],
+    riscosAceitos: [],
+    pendenciasAbertas: [{ id: PENDENCIA, texto: 'WhatsApp ou e-mail?' }],
+    ...o,
+  })
+
+  it('protótipo: d1 liberada, d2 e d3 dependem de d1, d4 de d2 e d3 e aguarda a pendência', () => {
+    const f = filhasDaAprovacao(entrada())
+    expect(f.map((x) => [x.chave, x.ordem, x.dependeDe, x.liberadaNaAprovacao])).toEqual([
+      ['d1', 1, [], true],
+      ['d2', 2, ['d1'], false],
+      ['d3', 3, ['d1'], false],
+      ['d4', 4, ['d2', 'd3'], false],
+    ])
+    expect(f[3]!.aguarda).toEqual([PENDENCIA])
+    expect(f[0]!.escopo).toEqual({ repositorios: [REPO], toca: prototipo().demandas[0]!.toca })
+    expect(f[0]!.criterios).toHaveLength(3)
+  })
+
+  it('d1 que espera uma pendência aberta não nasce liberada', () => {
+    const plano = mudar((p) => (p.demandas[0]!.aguarda = [PENDENCIA]))
+    expect(filhasDaAprovacao(entrada({ plano }))[0]!.liberadaNaAprovacao).toBe(false)
+  })
+
+  it('ideia sem cliente → vai_sozinho em todas', () => {
+    expect(new Set(filhasDaAprovacao(entrada()).map((f) => f.nivel))).toEqual(
+      new Set(['vai_sozinho']),
+    )
+  })
+
+  it('pedido de cliente → nível da ideia em todas', () => {
+    const f = filhasDaAprovacao(entrada({ pedidoDoCliente: true }))
+    expect(new Set(f.map((x) => x.nivel))).toEqual(new Set(['aprovar_desenho']))
+  })
+
+  it('descrição leva critérios, fora do escopo e riscos aceitos e respeita MAX_DESCRICAO', () => {
+    const f = filhasDaAprovacao(entrada({ riscosAceitos: ['Sem limite de pedidos por celular.'] }))
+    const d1 = f[0]!.descricao
+    expect(d1).toMatch(/^Parte 1 de 4 do plano mestre "Agenda online"\./)
+    expect(d1).toContain('Objetivo: A agenda guarda os horários e mostra os livres.')
+    expect(d1).toContain('Critérios de aceite:\n- Horário marcado some da lista na hora.')
+    expect(d1).toContain('Fora do escopo:\n- Pagamento da consulta.')
+    expect(d1).toContain('Decisões aprovadas no Estúdio:\n- Paciente marca pelo celular.')
+    expect(d1).toMatch(/Riscos aceitos pelo dono:\n- Sem limite de pedidos por celular\.$/)
+    expect(f[1]!.descricao).not.toContain('Fora do escopo')
+    // a pendência da d4 vai na descrição dela, não na das outras
+    expect(f[3]!.descricao).toContain('Ficou em aberto:\n- WhatsApp ou e-mail?')
+    expect(d1).not.toContain('WhatsApp')
+
+    const longas = filhasDaAprovacao(
+      entrada({
+        decisoesAprovadas: Array.from({ length: 200 }, (_, i) => `Decisão longa número ${i}.`),
+        riscosAceitos: ['Risco que precisa ficar.'],
+      }),
+    )
+    for (const x of longas) {
+      expect(x.descricao.length).toBeLessThanOrEqual(MAX_DESCRICAO)
+      expect(x.descricao).toContain('Critérios de aceite:')
+      expect(x.descricao).toMatch(/Risco que precisa ficar\.$/)
+    }
+  })
+
+  it('temTela quando há telas', () => {
+    const f = filhasDaAprovacao(entrada())
+    expect(f.map((x) => x.temTela)).toEqual([false, true, true, false])
+    expect(f[1]!.telas).toEqual([T[0], T[1], T[2]])
+  })
+})
+
+describe('liberacoes', () => {
+  const t = (n: number) => new Date(Date.UTC(2026, 11, 1, 12, n))
+  const filha = (o: Partial<FilhaNaFoto> & { id: string; ordem: number }): FilhaNaFoto => ({
+    liberadaEm: null,
+    encerrada: null,
+    noArEm: null,
+    dependeDe: [],
+    aguardaDecisao: [],
+    ...o,
+  })
+  const prototipoNaFoto = (o: Record<string, Partial<FilhaNaFoto>> = {}): FilhaNaFoto[] => [
+    filha({ id: 'f1', ordem: 1, liberadaEm: t(0), ...o.f1 }),
+    filha({ id: 'f2', ordem: 2, dependeDe: ['f1'], ...o.f2 }),
+    filha({ id: 'f3', ordem: 3, dependeDe: ['f1'], ...o.f3 }),
+    filha({
+      id: 'f4',
+      ordem: 4,
+      dependeDe: ['f2', 'f3'],
+      aguardaDecisao: [PENDENCIA],
+      ...o.f4,
+    }),
+  ]
+  const nenhuma = new Set<string>()
+
+  it('d1 no ar libera d2 e d3', () => {
+    const r = liberacoes(prototipoNaFoto({ f1: { noArEm: t(5) } }), new Set([PENDENCIA]))
+    expect(r).toEqual([
+      { id: 'f2', dependencias: [{ demandaId: 'f1', noArEm: t(5) }], pendencias: [] },
+      { id: 'f3', dependencias: [{ demandaId: 'f1', noArEm: t(5) }], pendencias: [] },
+    ])
+  })
+
+  it('d2 no ar e d3 não → d4 não', () => {
+    const r = liberacoes(
+      prototipoNaFoto({
+        f1: { noArEm: t(5) },
+        f2: { liberadaEm: t(6), noArEm: t(9) },
+        f3: { liberadaEm: t(6) },
+      }),
+      nenhuma,
+    )
+    expect(r).toEqual([])
+  })
+
+  it('d2 e d3 no ar mas pendência aberta → d4 não; resolvida → d4 sim', () => {
+    const foto = prototipoNaFoto({
+      f1: { noArEm: t(5) },
+      f2: { liberadaEm: t(6), noArEm: t(9) },
+      f3: { liberadaEm: t(6), noArEm: t(8) },
+    })
+    expect(liberacoes(foto, new Set([PENDENCIA]))).toEqual([])
+    expect(liberacoes(foto, nenhuma)).toEqual([
+      {
+        id: 'f4',
+        dependencias: [
+          { demandaId: 'f2', noArEm: t(9) },
+          { demandaId: 'f3', noArEm: t(8) },
+        ],
+        pendencias: [PENDENCIA],
+      },
+    ])
+  })
+
+  it('já liberada não volta', () => {
+    const r = liberacoes(
+      prototipoNaFoto({ f1: { noArEm: t(5) }, f2: { liberadaEm: t(6) }, f3: { liberadaEm: t(6) } }),
+      nenhuma,
+    )
+    expect(r).toEqual([])
+  })
+
+  it('encerrada não é liberada', () => {
+    const r = liberacoes(
+      prototipoNaFoto({ f1: { noArEm: t(5) }, f2: { encerrada: 'cancelada' } }),
+      nenhuma,
+    )
+    expect(r.map((x) => x.id)).toEqual(['f3'])
+  })
+
+  it('dependência que não está na foto segura', () => {
+    expect(liberacoes([filha({ id: 'f2', ordem: 2, dependeDe: ['sumiu'] })], nenhuma)).toEqual([])
+  })
+})
+
+describe('seguradaPor', () => {
+  const t = new Date(Date.UTC(2026, 11, 1, 12))
+  const base = (o: Partial<FilhaNaFoto>[] = []): FilhaNaFoto[] =>
+    [
+      {
+        id: 'f1',
+        ordem: 1,
+        liberadaEm: t,
+        encerrada: null,
+        noArEm: null,
+        dependeDe: [],
+        aguardaDecisao: [],
+      },
+      {
+        id: 'f2',
+        ordem: 2,
+        liberadaEm: null,
+        encerrada: null,
+        noArEm: null,
+        dependeDe: ['f1'],
+        aguardaDecisao: [],
+      },
+      {
+        id: 'f3',
+        ordem: 3,
+        liberadaEm: null,
+        encerrada: null,
+        noArEm: null,
+        dependeDe: ['f1', 'f2'],
+        aguardaDecisao: [PENDENCIA],
+      },
+    ].map((f, i) => ({ ...f, ...o[i] }))
+
+  it('dependência encerrada sem ir ao ar → encerrada_sem_ar', () => {
+    const fs = base([{ encerrada: 'cancelada' }])
+    expect(seguradaPor(fs[1]!, fs, new Set())).toEqual({ tipo: 'encerrada_sem_ar', ordem: 1 })
+  })
+
+  it('esperando as anteriores → dependencia com as ordens que faltam', () => {
+    const fs = base()
+    expect(seguradaPor(fs[2]!, fs, new Set())).toEqual({ tipo: 'dependencia', ordem: [1, 2] })
+  })
+
+  it('anteriores no ar e pendência aberta → pendencia', () => {
+    const fs = base([{ noArEm: t }, { noArEm: t, liberadaEm: t }])
+    expect(seguradaPor(fs[2]!, fs, new Set([PENDENCIA]))).toEqual({
+      tipo: 'pendencia',
+      ids: [PENDENCIA],
+    })
+    expect(seguradaPor(fs[2]!, fs, new Set())).toBeNull()
+  })
+
+  it('liberada ou encerrada não está segura', () => {
+    const fs = base([{}, { liberadaEm: t }, { encerrada: 'cancelada' }])
+    expect(seguradaPor(fs[1]!, fs, new Set())).toBeNull()
+    expect(seguradaPor(fs[2]!, fs, new Set([PENDENCIA]))).toBeNull()
   })
 })
