@@ -704,6 +704,13 @@ export async function consolidarNaTransacao(
   // volta `obsoleto` e nada grava.
   await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
   await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+  // a linha do plano mestre vem depois da linha da ideia (ordem das travas, P2): consolidar direto deixa o
+  // plano em andamento cancelado (o resultado tardio do turno volta obsoleto); a `uma` demanda é a dele mesmo
+  await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+  await tx.planoMestre.updateMany({
+    where: { ideiaId, estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] } },
+    data: { estado: 'cancelado' },
+  })
   const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
   if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
   // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência

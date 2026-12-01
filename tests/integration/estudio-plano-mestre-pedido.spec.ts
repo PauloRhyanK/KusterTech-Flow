@@ -210,4 +210,34 @@ describe('pedir a consolidação em plano mestre', () => {
       'consolidada',
     )
   })
+
+  test('consolidarIdeia com o plano mestre em andamento cancela o plano (revisão #377)', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    const { planoMestreId } = await pedir(ideiaId)
+    await db.planoMestre.update({ where: { id: planoMestreId }, data: { estado: 'em_critica' } })
+    await consolidarIdeia(
+      a.admin,
+      ideiaId,
+      { projetoId: null, repositorioId: null, temTela: false },
+      AGORA,
+    )
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'cancelado',
+    )
+  })
+
+  test('a uma demanda do plano não é cancelada pela própria consolidação', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    const { planoMestreId } = await pedir(ideiaId)
+    await db.planoMestre.update({ where: { id: planoMestreId }, data: { estado: 'uma_demanda' } })
+    await consolidarIdeia(
+      a.admin,
+      ideiaId,
+      { projetoId: null, repositorioId: null, temTela: false },
+      AGORA,
+    )
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'uma_demanda',
+    )
+  })
 })
