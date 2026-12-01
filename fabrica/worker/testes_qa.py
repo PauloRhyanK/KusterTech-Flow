@@ -263,6 +263,7 @@ class ComparacaoVisualTest(unittest.TestCase):
         self.assertEqual(self.entrada["aprovadas"], [self.aprovada])
         self.assertEqual(self.entrada["rotas"][1], {"rota": "/ajuda", "conferir": "abre"})
         self.assertIn("diferenca_visual.mjs:ro", " ".join(self.comando))
+        self.assertIn("qa_comparacao.mjs:/qa/qa_comparacao.mjs:ro", " ".join(self.comando))
 
 
     def test_envio_da_imagem_leva_papel_e_indice(self):

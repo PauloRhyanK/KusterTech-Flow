@@ -10,8 +10,16 @@
 // página em branco, também sem rede, com o `diferenca_visual.mjs`. Falha na comparação nunca reprova a rota.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium, devices } from 'playwright'
+import {
+  ALTURA_MAXIMA,
+  LARGURA,
+  comPrazo,
+  prazoRestante,
+  recorteDaAprovada,
+} from './qa_comparacao.mjs'
 
 const entrada = JSON.parse(readFileSync(0, 'utf8'))
+const SAIDA = '/qa/saida'
 const TELAS = { desktop: { viewport: { width: 1280, height: 800 } }, celular: devices['iPhone 13'] }
 const PROBLEMAS_NO_TEXTO = ['Algo deu errado', 'Application error']
 // recurso que não carregou (favicon, terceiro) não reprova a tela; erro do código da página, sim
@@ -33,16 +41,20 @@ const ENDERECO_DA_APROVADA = 'https://tela-aprovada.invalid/'
 // o mesmo CSP com que o Flow serve um desenho: sandbox, nada de script, só imagens e fontes `data:`
 const CSP_DA_APROVADA =
   "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:"
-const ALTURA_MAXIMA = 6000
 const aprovadas = new Map((entrada.aprovadas ?? []).map((a) => [a.indice, a]))
 let fonteDaDiferenca = null
+// o orçamento conta só o tempo gasto comparando (120 s no teste todo); o que passar dele fica "Sem comparação"
+let gastoNasComparacoes = 0
 
-/** A tela aprovada capturada e comparada com a captura da rota; `{ erro }` em qualquer falha. */
-async function comparar(navegador, aprovada, implementada, i) {
+/**
+ * A tela aprovada capturada (até 1280 × 6000) e comparada com a captura da rota, dentro de `prazo` ms; `{ erro }`
+ * em qualquer falha. Fechar os contextos no fim interrompe o que ainda estiver rodando depois do prazo.
+ */
+async function comparar(navegador, aprovada, implementada, i, prazo) {
   const base = { indice: i, telaId: aprovada.telaId, versaoId: aprovada.versaoId }
   let isolado
   let comparacao
-  try {
+  const trabalho = async () => {
     fonteDaDiferenca ??= readFileSync(new URL('./diferenca_visual.mjs', import.meta.url), 'utf8')
       // vira script comum na página: as funções ficam globais
       .replace(/^export /gm, '')
@@ -64,7 +76,14 @@ async function comparar(navegador, aprovada, implementada, i) {
     )
     const p = await isolado.newPage()
     await p.goto(ENDERECO_DA_APROVADA, { waitUntil: 'load', timeout: 30_000 })
-    const pngDaAprovada = await p.screenshot({ fullPage: true })
+    // a altura real pelo protocolo do navegador (o JavaScript da página está desligado)
+    const cdp = await isolado.newCDPSession(p)
+    const medidas = await cdp.send('Page.getLayoutMetrics')
+    const alturaAprovada = Math.ceil(medidas.cssContentSize?.height ?? medidas.contentSize.height)
+    const pngDaAprovada = await p.screenshot({
+      fullPage: true,
+      clip: recorteDaAprovada(alturaAprovada),
+    })
     await isolado.close()
     isolado = undefined
 
@@ -73,7 +92,7 @@ async function comparar(navegador, aprovada, implementada, i) {
     const pagina = await comparacao.newPage()
     await pagina.addScriptTag({ content: fonteDaDiferenca })
     const r = await pagina.evaluate(
-      async ({ a, b, limite }) => {
+      async ({ a, b, largura: larguraFixa, limite }) => {
         const abrir = (src) =>
           new Promise((ok, falha) => {
             const img = new Image()
@@ -82,7 +101,8 @@ async function comparar(navegador, aprovada, implementada, i) {
             img.src = src
           })
         const [ia, ib] = await Promise.all([abrir(a), abrir(b)])
-        const largura = Math.min(ia.naturalWidth, ib.naturalWidth)
+        // largura fixa do computador: o que a página implementada tiver além disso não entra
+        const largura = Math.min(larguraFixa, ia.naturalWidth, ib.naturalWidth)
         const altura = Math.min(ia.naturalHeight, ib.naturalHeight, limite)
         const tela = (w, h, img) => {
           const c = document.createElement('canvas')
@@ -98,45 +118,62 @@ async function comparar(navegador, aprovada, implementada, i) {
         const d = compararPixels(pixels(ia), pixels(ib), largura, altura)
         const m = tela(largura, altura)
         m.g.putImageData(new ImageData(d.mascara, largura, altura), 0, 0)
-        // a aprovada guardada vai só até o limite de altura
-        const cortada = tela(ia.naturalWidth, Math.min(ia.naturalHeight, limite), ia)
         return {
           percentual: d.percentual,
           regioes: d.regioes,
-          alturaAprovada: ia.naturalHeight,
           alturaImplementada: ib.naturalHeight,
-          aprovada: cortada.c.toDataURL('image/png'),
+          alturaComparada: altura,
           diferenca: m.c.toDataURL('image/png'),
         }
       },
       {
         a: `data:image/png;base64,${pngDaAprovada.toString('base64')}`,
         b: `data:image/png;base64,${readFileSync(implementada).toString('base64')}`,
+        largura: LARGURA,
         limite: ALTURA_MAXIMA,
       },
     )
-    const salvar = (dataUrl, papel) => {
-      const arquivo = `/qa/saida/desktop-${i}-${papel}.png`
-      writeFileSync(arquivo, Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'))
-      return arquivo
-    }
+    const arquivoAprovada = `${SAIDA}/desktop-${i}-aprovada.png`
+    writeFileSync(arquivoAprovada, pngDaAprovada)
+    const arquivoDiferenca = `${SAIDA}/desktop-${i}-diferenca.png`
+    writeFileSync(
+      arquivoDiferenca,
+      Buffer.from(r.diferenca.slice(r.diferenca.indexOf(',') + 1), 'base64'),
+    )
     return {
       ...base,
       percentual: r.percentual,
       regioes: r.regioes,
-      alturaAprovada: r.alturaAprovada,
+      alturaAprovada,
       alturaImplementada: r.alturaImplementada,
-      arquivoAprovada: salvar(r.aprovada, 'aprovada'),
-      arquivoDiferenca: salvar(r.diferenca, 'diferenca'),
+      alturaComparada: r.alturaComparada,
+      arquivoAprovada,
+      arquivoDiferenca,
     }
+  }
+  try {
+    return await comPrazo(trabalho(), prazo)
   } catch (e) {
+    const motivo = String(e && e.message ? e.message : e)
     return {
       ...base,
-      erro: `a comparação falhou: ${String(e && e.message ? e.message : e)}`.slice(0, 300),
+      erro: (motivo === 'passou do tempo' ? motivo : `a comparação falhou: ${motivo}`).slice(
+        0,
+        300,
+      ),
     }
   } finally {
     await isolado?.close().catch(() => {})
     await comparacao?.close().catch(() => {})
+  }
+}
+
+async function compararNoOrcamento(navegador, aprovada, arquivo, i) {
+  const comeco = Date.now()
+  try {
+    return await comparar(navegador, aprovada, arquivo, i, prazoRestante(0, gastoNasComparacoes))
+  } finally {
+    gastoNasComparacoes += Date.now() - comeco
   }
 }
 
@@ -192,7 +229,7 @@ try {
       if (texto.includes('Sem permissão'))
         configuracao.push('o usuário só de leitura não pode abrir')
       for (const t of PROBLEMAS_NO_TEXTO) if (texto.includes(t)) erros.push(`a tela mostra "${t}"`)
-      const arquivo = `/qa/saida/${tela}-${i}.png`
+      const arquivo = `${SAIDA}/${tela}-${i}.png`
       const capturou = await p
         .screenshot({ path: arquivo, fullPage: true })
         .then(() => true)
@@ -213,7 +250,7 @@ try {
       if (aprovada) {
         resultado.comparacoes.push(
           capturou
-            ? await comparar(navegador, aprovada, arquivo, i)
+            ? await compararNoOrcamento(navegador, aprovada, arquivo, i)
             : {
                 indice: i,
                 telaId: aprovada.telaId,

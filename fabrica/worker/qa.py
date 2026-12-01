@@ -17,6 +17,8 @@ from flow import FlowIndisponivel, ResultadoRecusado
 SCRIPT = pathlib.Path(__file__).resolve().parent / "qa_navegador.mjs"
 # a diferença de pixels (E20), injetada pelo qa_navegador.mjs na página de comparação
 DIFERENCA = pathlib.Path(__file__).resolve().parent / "diferenca_visual.mjs"
+# recorte e prazo das comparações (até 1280 × 6000, 120 s no teste todo)
+COMPARACAO = pathlib.Path(__file__).resolve().parent / "qa_comparacao.mjs"
 MAX_REGIOES = 20
 PRAZO_S = 600
 LIMITE_DA_CAPTURA = 4 * 1024 * 1024
@@ -119,6 +121,7 @@ def navegar(
         + ["-v", f"{qa_dir / 'node_modules'}:/qa/node_modules:ro"]
         + ["-v", f"{SCRIPT}:/qa/qa_navegador.mjs:ro"]
         + ["-v", f"{DIFERENCA}:/qa/diferenca_visual.mjs:ro"]
+        + ["-v", f"{COMPARACAO}:/qa/qa_comparacao.mjs:ro"]
         + ["-v", f"{saida}:/qa/saida"]
         + ["-w", "/qa", config.qa_imagem, "node", "/qa/qa_navegador.mjs"]
     )
