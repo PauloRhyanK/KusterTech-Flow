@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 import adaptador_codex as ac
@@ -31,6 +32,31 @@ COTA = "\n".join([
 
 
 class ComandoTest(unittest.TestCase):
+    def test_escrita_sem_rede_tira_network_access_e_a_busca(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "desenhe", "gpt-6.2-sol", "escrita", rede=False)
+        self.assertEqual(c[c.index("--sandbox") + 1], "workspace-write")
+        self.assertNotIn("sandbox_workspace_write.network_access=true", c)
+        self.assertIn('web_search="disabled"', c)
+        self.assertNotIn("--search", c)
+        self.assertLess(c.index('web_search="disabled"'), c.index("--"))
+
+    def test_escrita_sem_rede_tira_tmp_e_tmpdir_das_pastas_graváveis(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "desenhe", "gpt-6.2-sol", "escrita", rede=False)
+        self.assertIn("sandbox_workspace_write.exclude_slash_tmp=true", c)
+        self.assertIn("sandbox_workspace_write.exclude_tmpdir_env_var=true", c)
+        etapa = ac.montar_comando("/opt/codex/codex-1/bin/codex", "faça", "gpt-6.2-sol", "escrita")
+        self.assertNotIn("sandbox_workspace_write.exclude_slash_tmp=true", etapa)
+
+    def test_leitura_sem_rede_desliga_a_busca(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "olhe", "gpt-6.2-sol", "leitura", rede=False)
+        self.assertEqual(c[c.index("--sandbox") + 1], "read-only")
+        self.assertIn('web_search="disabled"', c)
+
+    def test_padrao_continua_com_rede_na_escrita_da_etapa(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "faça", "gpt-6.2-sol", "escrita")
+        self.assertIn("sandbox_workspace_write.network_access=true", c)
+        self.assertNotIn('web_search="disabled"', c)
+
     def test_leitura_usa_sandbox_read_only(self):
         c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "olhe", "gpt-6.2-sol", "leitura")
         self.assertEqual(c[:2], ["/opt/codex/codex-1/bin/codex", "exec"])
@@ -104,3 +130,30 @@ class ClassificarTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuscaDesligadaTest(unittest.TestCase):
+    """Revisão do #384: o Codex de /opt precisa aceitar `web_search="disabled"` para rodar o Estúdio."""
+
+    def test_versao_no_caminho_de_opt(self):
+        self.assertIsNone(ac.motivo_sem_busca_desligada("/opt/codex/codex-0.172.0/bin/codex"))
+        self.assertIsNone(ac.motivo_sem_busca_desligada("/opt/codex/codex-1.0.3/bin/codex"))
+        motivo = ac.motivo_sem_busca_desligada("/opt/codex/codex-0.40.0/bin/codex")
+        self.assertIn("0.40.0", motivo)
+        self.assertIn("web_search", motivo)
+
+    def test_sem_versao_no_caminho_pergunta_ao_binario(self):
+        chamadas = []
+
+        def rodar(cmd, **kw):
+            chamadas.append(cmd)
+            return mock.Mock(returncode=0, stdout="codex-cli 0.180.1\n", stderr="")
+
+        self.assertIsNone(ac.motivo_sem_busca_desligada("/usr/local/bin/codex", rodar=rodar))
+        self.assertEqual(chamadas, [["/usr/local/bin/codex", "--version"]])
+
+    def test_versao_desconhecida_deixa_o_codex_fora_com_motivo(self):
+        def rodar(cmd, **kw):
+            raise OSError("não roda")
+
+        self.assertIn("versão", ac.motivo_sem_busca_desligada("/usr/local/bin/codex", rodar=rodar))

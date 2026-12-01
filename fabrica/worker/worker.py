@@ -18,6 +18,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import adaptador_claude  # noqa: E402
+import adaptador_codex  # noqa: E402
 import executores  # noqa: E402
 import buscador as buscador_  # noqa: E402
 import caixa as caixa_  # noqa: E402
@@ -265,9 +266,15 @@ class Worker:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
             if chave not in self._contas_boas:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
-            # Codex e Antigravity só fazem a etapa (D1); planejar, criticar e revisar são sempre do Claude
-            if conta.executor != "claude" and tarefa.get("finalidade", "executar") != "executar":
-                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"o executor {conta.executor} não faz {tarefa.get('finalidade')}")}
+            # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
+            # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
+            finalidade = tarefa.get("finalidade", "executar")
+            if conta.executor != "claude" and finalidade != "executar":
+                recusa = estudio.recusa_do_executor(conta.executor, finalidade)
+                if recusa is None and conta.executor == "codex" and finalidade in estudio.FINALIDADES:
+                    recusa = self._codex_sem_busca(conta)
+                if recusa is not None:
+                    return {"tipo": "erro_de_configuracao", "motivo": _motivo(recusa)}
         else:
             conta, agente = None, None
         anterior = self.workspace.agente
@@ -279,6 +286,15 @@ class Worker:
             finally:
                 self.workspace.agente = anterior
                 self._conta = self.contas[self.conta_padrao]
+
+    def _codex_sem_busca(self, conta) -> str | None:
+        """O Codex da conta garante `web_search="disabled"`? Conferido uma vez por binário (revisão do #384)."""
+        cache = self.__dict__.setdefault("_busca_do_codex", {})
+        if conta.binario not in cache:
+            cache[conta.binario] = adaptador_codex.motivo_sem_busca_desligada(conta.binario)
+            if cache[conta.binario]:
+                print(f"conta {conta.chave}: {cache[conta.binario]}", file=sys.stderr)
+        return cache[conta.binario]
 
     def _executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         repo = tarefa["repo"]
@@ -472,6 +488,7 @@ class Worker:
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
             config_git=config_git, archify=self.config.archify, prompt=estudio.PROMPTS[finalidade], campo=campo,
+            executor=self._conta.executor,
         )
 
     def _desenhar(self, tarefa: dict, cancelar: threading.Event) -> dict:
@@ -481,7 +498,7 @@ class Worker:
             return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
         return estudio.desenhar(
             tarefa, self.workspace, self._rodar_agente, self._conta.binario, modelo, cancelar,
-            self.config.prazo_da_conversa_s,
+            self.config.prazo_da_conversa_s, executor=self._conta.executor,
         )
 
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:
@@ -540,9 +557,11 @@ class Worker:
             return grande
         return {"tipo": "desenho", "html": html}
 
-    def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None):
+    def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
+        if entrada is not None:
+            extra["entrada"] = entrada  # o pedido pela entrada padrão (Codex no Estúdio)
         # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
         with self.trava_do_agente:
             if agente.isolado:

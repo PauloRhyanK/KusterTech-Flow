@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { ContaLigada } from '@/modules/fabrica-operacao/roteamento'
 import {
   siteParaAbrir,
   configuracaoAberta,
@@ -10,7 +11,10 @@ import {
   esperaDaConversa,
   podeVerIdeia,
   lerEscopo,
+  executorDoParceiro,
   lerParceiro,
+  limitesDoExecutor,
+  rotuloDoParceiro,
   nivelDaTela,
   nivelDoBanco,
   parceirosDaTela,
@@ -29,23 +33,80 @@ const AGORA = new Date('2026-11-30T12:00:00.000Z')
 const antes = (min: number) => new Date(AGORA.getTime() - min * 60_000)
 const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
 
+const CLAUDE: ContaLigada = {
+  chave: 'fabrica',
+  executor: 'claude',
+  ordem: 1,
+  modeloPadrao: 'sonnet',
+  modelos: ['opus', 'sonnet', 'haiku'],
+}
+const CODEX: ContaLigada = {
+  chave: 'fabrica-codex',
+  executor: 'codex',
+  ordem: 3,
+  modeloPadrao: 'gpt-6.2-sol',
+  modelos: ['gpt-6.2-sol', 'gpt-6.2-astra'],
+}
+const AGY: ContaLigada = {
+  chave: 'fabrica-agy',
+  executor: 'agy',
+  ordem: 4,
+  modeloPadrao: 'gemini-4-neon-high',
+  modelos: ['gemini-4-neon-high'],
+}
+
 describe('lerParceiro', () => {
-  it('claude:opus e claude:sonnet são da conta fabrica', () => {
-    expect(lerParceiro('claude:opus')).toEqual({
+  it('claude:opus e claude:sonnet são da primeira conta Claude ligada', () => {
+    expect(lerParceiro('claude:opus', [CLAUDE])).toEqual({
       executor: 'claude',
       conta: 'fabrica',
       modelo: 'opus',
     })
-    expect(lerParceiro('claude:sonnet')).toEqual({
+    expect(lerParceiro('claude:sonnet', [CLAUDE])).toEqual({
       executor: 'claude',
       conta: 'fabrica',
       modelo: 'sonnet',
     })
   })
-  it('outro executor ou modelo fora do P0 → null', () => {
-    expect(lerParceiro('codex:gpt')).toBeNull()
-    expect(lerParceiro('claude:haiku')).toBeNull()
-    expect(lerParceiro('')).toBeNull()
+  it('lerParceiro aceita codex:gpt-6.2-sol com a conta ligada', () => {
+    expect(lerParceiro('codex:gpt-6.2-sol', [CLAUDE, CODEX])).toEqual({
+      executor: 'codex',
+      conta: 'fabrica-codex',
+      modelo: 'gpt-6.2-sol',
+    })
+  })
+  it('lerParceiro recusa agy sem conta ligada', () => {
+    expect(lerParceiro('agy:gemini-4-neon-high', [CLAUDE, CODEX])).toBeNull()
+    expect(lerParceiro('agy:gemini-4-neon-high', [CLAUDE, AGY])).not.toBeNull()
+  })
+  it('valor fora do formato ou modelo fora da conta → null', () => {
+    expect(lerParceiro('codex:gpt', [CODEX])).toBeNull()
+    expect(lerParceiro('antigravity:gemini', [AGY])).toBeNull()
+    expect(lerParceiro('claude:opus', [])).toBeNull()
+    expect(lerParceiro('', [CLAUDE])).toBeNull()
+  })
+})
+
+describe('limitesDoExecutor', () => {
+  it('web só com Claude; desenho com Claude e Codex', () => {
+    expect(limitesDoExecutor('claude')).toEqual({ web: true, desenho: true })
+    expect(limitesDoExecutor('codex')).toEqual({ web: false, desenho: true })
+    expect(limitesDoExecutor('agy')).toEqual({ web: false, desenho: false })
+  })
+  it('executor do valor guardado na ideia', () => {
+    expect(executorDoParceiro('codex:gpt-6.2-sol')).toBe('codex')
+    expect(executorDoParceiro('agy:gemini-4-neon-high')).toBe('agy')
+    expect(executorDoParceiro('claude:opus')).toBe('claude')
+    expect(executorDoParceiro('lixo')).toBeNull()
+  })
+})
+
+describe('rotuloDoParceiro', () => {
+  it('Claude, Codex e Antigravity pelo nome do modelo; valor estranho como veio', () => {
+    expect(rotuloDoParceiro('claude:opus')).toBe('Claude · Opus')
+    expect(rotuloDoParceiro('codex:gpt-6.2-sol')).toBe('Codex · GPT-6.2 Sol')
+    expect(rotuloDoParceiro('agy:gemini-4-neon-high')).toBe('Antigravity · Gemini 4 Neon')
+    expect(rotuloDoParceiro('xyz')).toBe('xyz')
   })
 })
 
@@ -510,8 +571,8 @@ describe('podeVerIdeia', () => {
 })
 
 describe('parceirosDaTela', () => {
-  it('Opus e Sonnet ligados; Codex e Antigravity desligados com o aviso de Contas e cotas', () => {
-    expect(parceirosDaTela()).toEqual([
+  it('só Claude ligado: Opus e Sonnet ligados; Codex e Antigravity desligados com o aviso de Contas e cotas', () => {
+    expect(parceirosDaTela([CLAUDE])).toEqual([
       {
         valor: 'claude:opus',
         rotulo: 'Claude Code · Opus',
@@ -525,18 +586,53 @@ describe('parceirosDaTela', () => {
         ligado: true,
       },
       {
-        valor: 'codex:gpt',
+        valor: 'codex',
         rotulo: 'Codex · GPT',
         ajuda: 'Conta desligada em Contas e cotas.',
         ligado: false,
       },
       {
-        valor: 'antigravity:gemini',
+        valor: 'agy',
         rotulo: 'Antigravity · Gemini',
         ajuda: 'Conta desligada em Contas e cotas.',
         ligado: false,
       },
     ])
+  })
+  it('parceirosDaTela não tem mais codex:gpt nem antigravity:gemini', () => {
+    const valores = parceirosDaTela([CLAUDE, CODEX, AGY]).map((p) => p.valor)
+    expect(valores).not.toContain('codex:gpt')
+    expect(valores).not.toContain('antigravity:gemini')
+  })
+  it('com as contas ligadas, um cartão por modelo do Codex e do Antigravity, todos válidos', () => {
+    const contas = [CLAUDE, CODEX, AGY]
+    const tela = parceirosDaTela(contas)
+    expect(tela.slice(2)).toEqual([
+      {
+        valor: 'codex:gpt-6.2-sol',
+        rotulo: 'Codex · GPT-6.2 Sol',
+        ajuda: 'O de sempre.',
+        ligado: true,
+      },
+      {
+        valor: 'codex:gpt-6.2-astra',
+        rotulo: 'Codex · GPT-6.2 Astra',
+        ajuda: 'Mais forte.',
+        ligado: true,
+      },
+      {
+        valor: 'agy:gemini-4-neon-high',
+        rotulo: 'Antigravity · Gemini 4 Neon',
+        ajuda: 'O de sempre.',
+        ligado: true,
+      },
+    ])
+    for (const p of tela) expect(lerParceiro(p.valor, contas)).not.toBeNull()
+  })
+  it('sem conta Claude ligada, Opus e Sonnet aparecem desligados', () => {
+    const tela = parceirosDaTela([CODEX])
+    expect(tela[0]).toMatchObject({ valor: 'claude:opus', ligado: false })
+    expect(tela[0]!.ajuda).toBe('Conta desligada em Contas e cotas.')
   })
 })
 

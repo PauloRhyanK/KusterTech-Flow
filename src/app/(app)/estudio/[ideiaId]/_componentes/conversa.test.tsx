@@ -37,6 +37,7 @@ const TELA: TelaDaConversa = {
     parceiroRotulo: 'Claude · Opus',
     autonomiaRotulo: 'Assistido',
     webLiberada: false,
+    pesquisaSoComClaude: false,
     siteDoProjeto: null,
     estado: 'explorando',
   },

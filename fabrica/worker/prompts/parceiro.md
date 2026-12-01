@@ -117,3 +117,5 @@ Só `mensagem` é obrigatório. Exemplo mínimo:
 FABRICA_RESPOSTA_INICIO
 {"mensagem": "Entendi a ideia. Quem vai usar primeiro: o paciente ou a recepção?", "pergunta": {"texto": "Quem usa primeiro?", "opcoes": ["Paciente", "Recepção"]}}
 FABRICA_RESPOSTA_FIM
+
+Responda só com o JSON pedido entre os marcadores, sem cercas de código: vale para qualquer executor (Claude, Codex ou Antigravity).

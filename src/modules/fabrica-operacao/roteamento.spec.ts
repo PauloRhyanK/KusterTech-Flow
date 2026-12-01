@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   decidir,
+  decidirNoEstudio,
   escolher,
   lerRisco,
   paraOWorker,
@@ -303,5 +304,64 @@ describe('rotear (P3e)', () => {
     expect(
       rotear('leitura', 'medio', contas, semCota('fabrica-codex'), AGORA, 'codex:gpt-6.2-astra'),
     ).toBeNull()
+  })
+})
+
+describe('decidirNoEstudio', () => {
+  const CODEX_2: ContaLigada = { ...CODEX, chave: 'fabrica-codex-2', ordem: 6 }
+  const ligadas = [...TODAS, CODEX_2]
+  const todas = new Set(ligadas.map((c) => c.chave))
+  const codexSol = { executor: 'codex' as const, conta: 'fabrica-codex', modelo: 'gpt-6.2-sol' }
+
+  test('conta da escolha livre: ela mesma, sem troca', () => {
+    expect(decidirNoEstudio(codexSol, ligadas, todas, SEM_NADA, AGORA)).toEqual({
+      conta: 'fabrica-codex',
+      trocou: null,
+    })
+  })
+
+  test('decidirNoEstudio troca de conta só dentro do executor e registra', () => {
+    expect(decidirNoEstudio(codexSol, ligadas, todas, semCota('fabrica-codex'), AGORA)).toEqual({
+      conta: 'fabrica-codex-2',
+      trocou: { de: 'fabrica-codex', motivo: 'sem_cota' },
+    })
+    // a conta da escolha fora do ar (ligada, sem worker que a declare): a outra do mesmo executor
+    const semAPrimeira = new Set([...todas].filter((c) => c !== 'fabrica-codex'))
+    expect(decidirNoEstudio(codexSol, ligadas, semAPrimeira, SEM_NADA, AGORA)).toEqual({
+      conta: 'fabrica-codex-2',
+      trocou: { de: 'fabrica-codex', motivo: 'desligada' },
+    })
+  })
+
+  test('sem conta do Codex com cota: espera até a primeira que volta, nunca Claude', () => {
+    const cedo = new Date('2026-11-29T17:00:00Z')
+    const mapa = new Map([
+      ['fabrica-codex', DEPOIS],
+      ['fabrica-codex-2', cedo],
+    ])
+    expect(decidirNoEstudio(codexSol, ligadas, todas, mapa, AGORA)).toEqual({ espera: cedo })
+  })
+
+  test('nenhuma máquina declara uma conta do executor com o modelo: espera sem hora', () => {
+    const soClaude = new Set(['fabrica', 'fabrica-reserva'])
+    expect(decidirNoEstudio(codexSol, ligadas, soClaude, SEM_NADA, AGORA)).toEqual({ espera: null })
+    const astra = { ...codexSol, modelo: 'gpt-7' }
+    expect(decidirNoEstudio(astra, ligadas, todas, SEM_NADA, AGORA)).toEqual({ espera: null })
+  })
+
+  test('parceiro agy pega conta fabrica-agy', () => {
+    const agy = { executor: 'agy' as const, conta: 'fabrica-agy', modelo: 'gemini-4-neon-high' }
+    expect(decidirNoEstudio(agy, ligadas, todas, SEM_NADA, AGORA)).toEqual({
+      conta: 'fabrica-agy',
+      trocou: null,
+    })
+  })
+
+  test('Claude como antes: principal sem cota vai para a reserva, registrada', () => {
+    const opus = { executor: 'claude' as const, conta: 'fabrica', modelo: 'opus' }
+    expect(decidirNoEstudio(opus, ligadas, todas, semCota('fabrica'), AGORA)).toEqual({
+      conta: 'fabrica-reserva',
+      trocou: { de: 'fabrica', motivo: 'sem_cota' },
+    })
   })
 })

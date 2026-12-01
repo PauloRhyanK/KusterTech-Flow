@@ -111,3 +111,5 @@ Exemplo mínimo:
 FABRICA_RESPOSTA_INICIO
 {"tipo": "uma", "resumo": "É um ajuste numa tela só.", "criterios": ["O lembrete sai um dia antes da consulta."]}
 FABRICA_RESPOSTA_FIM
+
+Responda só com o JSON pedido entre os marcadores, sem cercas de código: vale para qualquer executor (Claude, Codex ou Antigravity).

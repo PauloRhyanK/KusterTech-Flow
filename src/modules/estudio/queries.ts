@@ -3,18 +3,21 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { podeLer } from '@/modules/conhecimento/escopo'
+import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import { telasParaConsolidar } from './canvas-consolidacao'
-import { ehPapel, rotuloDaFala, type Papel } from './especialistas'
+import { ehPapel, nomeDoModelo, rotuloDaFala, valorDoModelo, type Papel } from './especialistas'
 import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
   ehOrigem,
   esperaDaConversa,
+  executorDoParceiro,
+  limitesDoExecutor,
   ESTADOS_DA_IDEIA,
   lerEscopo,
   nivelDaTela,
@@ -230,7 +233,7 @@ export async function obterConfiguracao(
     },
     clientes: clientes.filter((c) => podeLer({ clienteId: c.id, projetoId: null }, leitor)),
     projetos: projetos.filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor)),
-    parceiros: parceirosDaTela(),
+    parceiros: parceirosDaTela(await contasLigadas()),
   }
 }
 
@@ -282,6 +285,8 @@ export interface TelaDaConversa {
     parceiroRotulo: string
     autonomiaRotulo: string
     webLiberada: boolean
+    /** O parceiro não é Claude (E22): web e navegador não rodam; a tela diz "Pesquisa só com Claude". */
+    pesquisaSoComClaude: boolean
     /** O endereço público do projeto (produção, depois QA e DEV) para o chip "Abrir site" (E17). */
     siteDoProjeto: string | null
     estado: EstadoDaIdeia
@@ -476,7 +481,18 @@ export async function obterConversa(
   ]
   // quem lê a reunião é a leitura do conhecimento (a mesma da rota de áudio)
   const citadas = await fontesCitadasNaIdeia(await escopoDoLeitor(s), ideiaId, refsCitadas)
-  const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
+  // o executor de cada turno vem da conta dele (E22): `gpt-6.2-sol` da `fabrica-codex` é o Codex
+  const executorDaConta = new Map(
+    (
+      await db.contaDeExecucao.findMany({
+        where: { chave: { in: turnos.map((t) => t.conta).filter((c): c is string => !!c) } },
+        select: { chave: true, executor: true },
+      })
+    ).map((c) => [c.chave, c.executor]),
+  )
+  const modeloDoTurno = new Map(
+    turnos.map((t) => [t.id, valorDoModelo(t.modelo, executorDaConta.get(t.conta ?? '') ?? null)]),
+  )
   const turnoPorId = new Map(turnos.map((t) => [t.id, t]))
   const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
   const ultimaPergunta = [...mensagens]
@@ -503,7 +519,7 @@ export async function obterConversa(
         ? null
         : rotuloDaFala({
             papel,
-            modelo: doTurno?.modelo ?? null,
+            modelo: m.turnoId ? (modeloDoTurno.get(m.turnoId) ?? null) : null,
             contaTrocada:
               doTurno !== undefined &&
               doTurno.contaPrevista !== null &&
@@ -545,11 +561,7 @@ export async function obterConversa(
         autor === 'dono'
           ? (usuarios.get(m.usuarioId ?? '') ?? 'Você')
           : autor === 'parceiro'
-            ? modelo === 'sonnet'
-              ? 'Claude Sonnet'
-              : modelo === 'opus'
-                ? 'Claude Opus'
-                : parceiroRotulo
+            ? ((modelo ? nomeDoModelo(modelo) : null) ?? parceiroRotulo)
             : (rotulo ?? 'Estúdio'),
       audio,
       ferramentas,
@@ -633,6 +645,7 @@ export async function obterConversa(
             : 'assistido'
         ],
       webLiberada: ideia.webLiberadaEm !== null,
+      pesquisaSoComClaude: !limitesDoExecutor(executorDoParceiro(ideia.parceiro) ?? 'claude').web,
       siteDoProjeto,
       estado,
     },

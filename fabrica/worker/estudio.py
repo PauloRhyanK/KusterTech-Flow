@@ -25,6 +25,12 @@ agente. A skill `security-audit` entra só como guia no prompt (revisão focada;
 Desenhar (E8a): o turno `desenhar` muda uma tela só (`tela.html`, a versão base) a pedido do dono; ver
 `desenhar`.
 
+Codex e Antigravity (E22): os mesmos turnos rodam pelo adaptador da conta, com isolamento equivalente ao do Claude.
+Codex: `--sandbox read-only` na leitura e `workspace-write` sem rede quando escreve (`tela.html` ou `saida/`), sempre
+com a busca na web do próprio Codex desligada; sem sessão, a continuação leva o prompt de novo com os resultados.
+Antigravity: `--mode plan` (sem shell nem escrita), continuação com `--conversation`; não desenha nem grava
+`saida/`, porque a escrita dele libera shell. Web e navegador ficam só com o Claude no P3: o pacote diz `web: false`.
+
 Diagramas e telas (E9): com "diagramas_e_telas" liberada, o agente grava arquivos só em `saida/` (sem shell,
 sem web, com o mesmo isolamento): HTML de telas em `saida/telas/` e, para diagramas, a especificação do
 Archify em `saida/diagramas/<nome>.<tipo>.json` (ou um HTML simples). O agente nunca roda o Archify: depois do
@@ -50,6 +56,8 @@ import threading
 import uuid
 
 import adaptador_claude as ad
+import adaptador_agy
+import adaptador_codex
 import fabrica_agente
 import flow as flow_
 import gates_do_pr
@@ -78,6 +86,91 @@ PROMPTS = {
     "consolidar": PROMPT_DO_CONSOLIDAR,
     "criticar_plano": PROMPT_DO_CRITICO_DO_PLANO,
 }
+
+# os turnos do Estúdio que Codex e Antigravity fazem (E22); planejar, criticar e revisar continuam só do Claude
+FINALIDADES = ("conversar", "especialista", "consolidar", "criticar_plano", "desenhar")
+NOME_DO_EXECUTOR = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
+# quem pode escrever no turno (desenhar, ou "Diagramas e Canvas" na conversa) sem afrouxar o isolamento
+ESCREVEM = ("claude", "codex")
+
+
+def recusa_do_executor(executor: str, finalidade: str) -> str | None:
+    """Por que este executor não faz este turno, ou None. O worker recusa em vez de afrouxar o isolamento."""
+    if executor == "claude":
+        return None
+    if finalidade not in FINALIDADES:
+        return f"o executor {executor} não faz {finalidade}"
+    if finalidade == "desenhar" and executor not in ESCREVEM:
+        return f"o {NOME_DO_EXECUTOR.get(executor, executor)} não desenha telas no Estúdio (a escrita dele libera shell)"
+    return None
+
+
+def _comando(executor: str, binario: str, pedido: str, modelo: str, modo: str, opcoes: dict,
+             sessao: str | None = None) -> tuple[list[str], str | None]:
+    """O comando do turno no executor da conta e o que vai pela entrada padrão. Claude: as opções de isolamento de
+    sempre. Codex: sandbox do próprio Codex sem rede e sem busca na web (leitura ou escrita só na pasta), com o pedido
+    pela entrada padrão (pacote + resultados não estouram o limite de argumentos). Antigravity: sempre `--mode plan`."""
+    if executor == "codex":
+        comando = adaptador_codex.montar_comando(binario, pedido, modelo, modo, rede=False, pela_entrada=True)
+        return comando, adaptador_codex.entrada(pedido)
+    if executor == "agy":
+        return adaptador_agy.montar_comando(binario, pedido, modelo, "leitura", sessao=sessao), None
+    extra = {"sessao": sessao} if sessao else {}
+    return ad.montar_comando(binario, pedido, modelo, modo, **extra, **opcoes), None
+
+
+# o Codex não tem sessão: cada rodada leva todas as continuações; a soma delas fica neste limite (bytes UTF-8)
+LIMITE_DAS_CONTINUACOES = 60 * 1024
+NOTA_DO_CORTE = "[Resultados de rodadas anteriores cortados para caber; os mais novos vêm abaixo.]"
+
+
+def juntar_continuacoes(continuacoes: list[str]) -> list[str]:
+    """As continuações que cabem em `LIMITE_DAS_CONTINUACOES`, da mais nova para trás; se alguma ficou de fora, a
+    nota do corte vem primeiro. A mais nova sempre vai (cada uma já vem cortada em `LIMITE_DOS_RESULTADOS`)."""
+    tamanho = lambda t: len(t.encode("utf-8"))  # noqa: E731
+    cabem: list[str] = []
+    total = 0
+    for c in reversed(continuacoes):
+        if cabem and total + tamanho(c) > LIMITE_DAS_CONTINUACOES:
+            break
+        cabem.insert(0, c)
+        total += tamanho(c)
+    return cabem if len(cabem) == len(continuacoes) else [NOTA_DO_CORTE, *cabem]
+
+
+def _rodar(rodar_agente, comando_e_entrada, copia, cancelar, prazo_s, extra: dict):
+    comando, entrada = comando_e_entrada
+    if entrada is not None:
+        extra = {**extra, "entrada": entrada}
+    return rodar_agente(comando, copia, cancelar, prazo_s=prazo_s, **extra)
+
+
+def _adaptador(executor: str):
+    return {"codex": adaptador_codex, "agy": adaptador_agy}.get(executor, ad)
+
+
+_CERCA = re.compile(r"```[A-Za-z]*\s*\n(.*?)\n?```", re.DOTALL)
+
+
+def extrair_resposta(texto) -> dict | None:
+    """O JSON da resposta no texto final de qualquer executor (Claude `result`, Codex `agent_message`, Antigravity
+    `response`): o último bloco entre os marcadores; sem eles, a última cerca de código com um objeto ou o texto
+    inteiro como objeto. Lista, texto sem JSON ou JSON quebrado: None (saída inválida)."""
+    if not isinstance(texto, str):
+        return None
+    dados = planejamento.extrair_resposta(texto)
+    if dados is not None or planejamento.INICIO in texto:
+        return dados
+    candidatos = [*reversed(_CERCA.findall(texto)), texto.strip()]
+    for corpo in candidatos:
+        try:
+            dados = json.loads(corpo.strip())
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(dados, dict):
+            return dados
+    return None
+
 
 MAX_RODADAS = 3
 MAX_PEDIDOS_POR_RODADA = 3
@@ -480,7 +573,7 @@ def _resposta(s, limite: int = planejamento.LIMITE_DA_SAIDA) -> dict:
     falha = gates_do_pr.resultado_de_falha(s)
     if falha is not None:
         return {"falha": falha}
-    saida = planejamento.extrair_resposta(s.texto)
+    saida = extrair_resposta(s.texto)
     if saida is None:
         return {"falha": {"tipo": "saida_invalida", "motivo": "o agente não trouxe a resposta entre os marcadores"}}
     if len(json.dumps(saida).encode("utf-8")) > limite:
@@ -496,11 +589,17 @@ def _pedidos(saida) -> list:
 def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, modelo: str,
           cancelar: threading.Event, flow, prazo_s: int, mcp_do_navegador: str | None = None,
           config_git=None, archify: str | None = None, prompt: pathlib.Path = PROMPT,
-          campo: str = "conversa") -> dict:
+          campo: str = "conversa", executor: str = "claude") -> dict:
     """`rodar_agente(comando, copia, cancelar, prazo_s=...)`; `config_git(repo) -> (url, base, cabecalho)`
     para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta). `prompt`: o de `PROMPTS`
     pela finalidade; `campo`: onde o pacote vem na tarefa (`conversa`, `consolidacao`); o especialista leva o
     pacote dele (`tarefa.especialista`). Só a conversa (`parceiro.md`) pode gravar desenhos."""
+    recusa = recusa_do_executor(executor, tarefa.get("finalidade") or "conversar")
+    if recusa is not None:
+        return {"tipo": "erro_de_configuracao", "motivo": recusa}
+    if executor == "agy" and web_liberada(tarefa.get(campo) or tarefa.get("especialista") or {}):
+        # decisão 8: o Flow manda `web: false` fora do Claude; o worker não roda o agy se vier liberada
+        return {"tipo": "erro_de_configuracao", "motivo": "o Antigravity não pesquisa na web no Estúdio (só o Claude)"}
     especialista = tarefa.get("finalidade") == "especialista"
     if especialista and campo == "conversa":
         campo = "especialista"
@@ -517,19 +616,24 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         copia = ws.preparar_vazia(turno_id)
     try:
         # só a conversa grava desenhos: o especialista e o consolidar nunca, mesmo com "diagramas_e_telas"
-        desenhos = prompt == PROMPT and not especialista and desenhos_liberados(conversa)
+        desenhos = (prompt == PROMPT and not especialista and desenhos_liberados(conversa)
+                    and executor in ESCREVEM)
         limite = LIMITE_DA_SAIDA_DO_CONSOLIDAR if prompt == PROMPT_DO_CONSOLIDAR else planejamento.LIMITE_DA_SAIDA
         modo = "escrita" if desenhos else "leitura"
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas; o crítico do plano mestre nunca
         # tem web nem navegador, diga o pacote o que disser
         critico = prompt == PROMPT_DO_CRITICO_DO_PLANO
         # nem a auditoria (E17): ela só lê a cópia do projeto
-        sem_web = critico or auditoria
+        # nem fora do Claude (E22): web e navegador só com ele no P3
+        sem_web = critico or auditoria or executor != "claude"
         opcoes = opcoes_do_agente({}, None) if sem_web else opcoes_do_agente(conversa, mcp_do_navegador)
         pacote_do_agente = dict(conversa)
-        if auditoria:
-            # o agente vê o que de fato tem: sem web
-            pacote_do_agente["ferramentas"] = {**(conversa.get("ferramentas") or {}), "web": False}
+        if sem_web and "ferramentas" in conversa:
+            # o agente vê o que de fato tem: sem web; e sem desenhos quando o executor não escreve
+            ferramentas = {**(conversa.get("ferramentas") or {}), "web": False}
+            if not desenhos and isinstance(ferramentas.get("liberadas"), list):
+                ferramentas["liberadas"] = [f for f in ferramentas["liberadas"] if f != DESENHOS]
+            pacote_do_agente["ferramentas"] = ferramentas
         if desenhos:
             archify = archify_seguro(archify)
             opcoes = {**opcoes, "escrita_permitida": FERRAMENTAS_DOS_DESENHOS}
@@ -537,12 +641,18 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             preparar_saida(copia.limpa)
         pacote = json.dumps(pacote_do_agente, ensure_ascii=False, indent=2)
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
-        s = rodar_agente(ad.montar_comando(claude, montar_pedido(prompt), modelo, modo, **opcoes),
-                         copia, cancelar, prazo_s=prazo_s)
+        extra = {} if executor == "claude" else {"adaptador": _adaptador(executor)}
+        pedido = montar_pedido(prompt)
+        s = _rodar(rodar_agente, _comando(executor, claude, pedido, modelo, modo, opcoes), copia, cancelar, prazo_s,
+                   extra)
         r = _resposta(s, limite)
         rodadas = 0
+        # o Codex não tem sessão: cada rodada leva o prompt de novo e todos os resultados até aqui
+        sem_sessao = executor == "codex"
+        continuacoes: list[str] = []
         # o crítico do plano não pede ferramenta ao Flow: só lê o pacote (e a cópia do projeto, quando há)
-        while "saida" in r and not critico and _pedidos(r["saida"]) and rodadas < MAX_RODADAS and s.sessao:
+        while ("saida" in r and not critico and _pedidos(r["saida"]) and rodadas < MAX_RODADAS
+               and (s.sessao or sem_sessao)):
             if cancelar.is_set():
                 return {"tipo": "cancelada"}
             try:
@@ -550,8 +660,13 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             except flow_.TurnoObsoleto:
                 return {"tipo": "cancelada"}
             rodadas += 1
-            comando = ad.montar_comando(claude, _continuacao(resultados), modelo, modo, sessao=s.sessao, **opcoes)
-            s = rodar_agente(comando, copia, cancelar, prazo_s=prazo_s)
+            continuacoes.append(_continuacao(resultados))
+            if sem_sessao:
+                texto = "\n\n".join([pedido, *juntar_continuacoes(continuacoes)])
+                comando = _comando(executor, claude, texto, modelo, modo, opcoes)
+            else:
+                comando = _comando(executor, claude, continuacoes[-1], modelo, modo, opcoes, sessao=s.sessao)
+            s = _rodar(rodar_agente, comando, copia, cancelar, prazo_s, extra)
             r = _resposta(s, limite)
         if "falha" in r:
             return r["falha"]
@@ -596,10 +711,13 @@ def ler_tela(pasta: pathlib.Path) -> str | dict:
 
 
 def desenhar(tarefa: dict, ws, rodar_agente, claude: str, modelo: str, cancelar: threading.Event,
-             prazo_s: int) -> dict:
+             prazo_s: int, executor: str = "claude") -> dict:
     """Turno `desenhar`: numa pasta vazia com `tela.html` (a versão base) e o pacote, o agente muda só a tela,
     com o mesmo isolamento da conversa (sem web, sem MCP, sem config do repositório ou da conta) e escrita só em
     `tela.html`, sem shell. O worker lê a tela com os limites do desenho e junta à resposta do agente."""
+    recusa = recusa_do_executor(executor, "desenhar")
+    if recusa is not None:
+        return {"tipo": "erro_de_configuracao", "motivo": recusa}
     desenho = tarefa.get("desenho") or {}
     base, pacote = desenho.get("html"), desenho.get("pacote")
     if not isinstance(base, str) or not isinstance(pacote, dict):
@@ -613,8 +731,9 @@ def desenhar(tarefa: dict, ws, rodar_agente, claude: str, modelo: str, cancelar:
             ARQUIVO_DA_TELA: base,
         })
         pedido = PROMPT_DO_DESENHO.read_text(encoding="utf-8")
-        s = rodar_agente(ad.montar_comando(claude, pedido, modelo, "escrita", **opcoes),
-                         copia, cancelar, prazo_s=prazo_s)
+        extra = {} if executor == "claude" else {"adaptador": _adaptador(executor)}
+        s = _rodar(rodar_agente, _comando(executor, claude, pedido, modelo, "escrita", opcoes), copia, cancelar,
+                   prazo_s, extra)
         r = _resposta(s)
         if "falha" in r:
             return r["falha"]

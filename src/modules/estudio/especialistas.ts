@@ -38,7 +38,7 @@ export const MODELO_PADRAO_DO_ESPECIALISTA = 'claude:sonnet'
 /** Pedidos abertos (na fila ou em curso) por ideia; o parceiro e o dono contam juntos. */
 export const MAX_PEDIDOS_ABERTOS_POR_IDEIA = 3
 
-/** O outro modelo Claude do parceiro; parceiro fora do Claude → 'claude:sonnet'. */
+/** O outro modelo Claude do parceiro; parceiro Codex ou Antigravity → 'claude:sonnet' (outro executor, E22). */
 export function modeloDoCritico(parceiro: string): string {
   if (parceiro === 'claude:sonnet') return 'claude:opus'
   return 'claude:sonnet'
@@ -48,18 +48,37 @@ export function modeloDoCritico(parceiro: string): string {
  * O crítico do plano mestre (E15a): o outro modelo Claude de quem **planejou** a revisão (`modeloPlanejador`, curto
  * como `opus` ou `claude:opus`); sem ele, o do parceiro. Nunca o mesmo modelo do planejador.
  */
-export function modeloDoCriticoDoPlano(parceiro: string, planejador: string | null): string {
+export function modeloDoCriticoDoPlano(
+  parceiro: string,
+  planejador: string | null,
+  /** O executor da conta do turno que planejou (E22); sem ele, o modelo curto é Claude. */
+  executorDoPlanejador: string | null = null,
+): string {
   if (planejador === null || planejador.trim() === '') return modeloDoCritico(parceiro)
-  return modeloDoCritico(planejador.includes(':') ? planejador : `claude:${planejador}`)
+  return modeloDoCritico(valorDoModelo(planejador, executorDoPlanejador)!)
 }
 
-/** Valor da folha → escolha; só executor 'claude' no P2 (os outros: null, "Chega no E22"). */
+/** Valor da folha → escolha, de qualquer executor com conta ligada (E22). */
 export function lerModeloDoEspecialista(
   valor: string,
   contas: readonly ContaLigada[],
 ): Escolha | null {
-  if (!valor.startsWith('claude:')) return null
   return lerModeloEscolhido(valor, contas)
+}
+
+/**
+ * O `executor:modelo` de um turno: o turno guarda o modelo curto (`gpt-6.2-sol`) e a conta; o executor vem da
+ * conta (`ContaDeExecucao`). Sem executor conhecido, o modelo curto é Claude (os turnos de antes do E22).
+ */
+export function valorDoModelo(modelo: string | null, executor: string | null): string | null {
+  if (!modelo) return null
+  if (modelo.includes(':')) return modelo
+  return `${executor ?? 'claude'}:${modelo}`
+}
+
+/** `codex:gpt-6.2-sol` → "Codex GPT-6.2 Sol" (o "quem" da fala); formato inválido → null. */
+export function nomeDoModelo(valor: string): string | null {
+  return rotuloDoModeloEscolhido(valor)?.replace(' · ', ' ') ?? null
 }
 
 /**
@@ -74,8 +93,7 @@ export function rotuloDaFala(e: {
 }): string {
   const partes = [ROTULO_DO_PAPEL[e.papel]]
   if (e.modelo) {
-    const valor = e.modelo.includes(':') ? e.modelo : `claude:${e.modelo}`
-    partes.push((rotuloDoModeloEscolhido(valor) ?? e.modelo).replace(' · ', ' '))
+    partes.push(nomeDoModelo(valorDoModelo(e.modelo, null)!) ?? e.modelo)
   }
   if (e.papel !== 'segunda_opiniao' && e.papel !== 'critico') partes.push('segunda opinião')
   if (e.contaTrocada) partes.push('outra conta')
@@ -124,4 +142,35 @@ export function mascararSegredos(texto: string): string {
     .replace(LONGO, (s) =>
       /\d/.test(s) && /[A-Za-z]/.test(s) && !UUID.test(s) ? SEGREDO_OMITIDO : s,
     )
+}
+
+/**
+ * Campos que são ids, refs, caminhos ou o HTML de uma tela (conferidos pelo Flow), nunca texto livre: não se mascaram.
+ * O HTML de tela fica de fora porque imagem `data:` em base64 tem cara de token.
+ */
+const SEM_MASCARA = new Set([
+  'ref',
+  'refs',
+  'projetoId',
+  'caminhos',
+  'ferramenta',
+  'nome',
+  'html',
+  'arquivo',
+])
+
+/**
+ * Cada texto livre de uma resposta do Estúdio, mascarado (`mascararSegredos`); a forma não muda. Vale para toda
+ * resposta (conversa, especialista, consolidar, crítico e desenhar; revisão do #384): o agente pode ler um segredo
+ * no código do projeto e copiá-lo; a conversa e o plano são lidos por outros.
+ */
+export function mascararTextos(v: unknown): unknown {
+  if (typeof v === 'string') return mascararSegredos(v)
+  if (Array.isArray(v)) return v.map(mascararTextos)
+  if (typeof v === 'object' && v !== null) {
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, SEM_MASCARA.has(k) ? x : mascararTextos(x)]),
+    )
+  }
+  return v
 }

@@ -50,6 +50,11 @@ export interface PropsDoCompositor {
   /** Modo de "Diagramas e Canvas": chips Diagrama e Desenhar tela (E9). */
   desenhos: ModoDaFerramenta
   webLiberada: boolean
+  /**
+   * Parceiro Codex ou Antigravity (E22): com a web liberada, o texto "Pesquisa só com Claude" no lugar dos chips;
+   * sem ela, "Liberar pesquisa e navegador" desabilitado com o mesmo motivo.
+   */
+  pesquisaSoComClaude?: boolean
   /** Ideia consolidada ou arquivada: só leitura. */
   fechada: boolean
   /** Reuniões do projeto da ideia (E16); `null` sem projeto: o clipe só anexa arquivo ou áudio. */
@@ -171,20 +176,30 @@ function Clipe({
   )
 }
 
-function LiberarWeb({ ideiaId }: { ideiaId: string }) {
+function LiberarWeb({ ideiaId, soComClaude }: { ideiaId: string; soComClaude: boolean }) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(liberarWebAction, {})
   return (
     <form action={acao} className="contents">
       <input type="hidden" name="ideiaId" value={ideiaId} />
       <button
         type="submit"
-        disabled={enviando}
-        title="O parceiro passa a poder pesquisar na web e abrir sites nesta ideia."
+        disabled={enviando || soComClaude}
+        aria-describedby={soComClaude ? `so-com-claude-${ideiaId}` : undefined}
+        title={
+          soComClaude
+            ? 'Pesquisa só com Claude'
+            : 'O parceiro passa a poder pesquisar na web e abrir sites nesta ideia.'
+        }
         className={cn(CHIP, 'border-border text-text-secondary hover:bg-surface-subtle')}
       >
         <Globe aria-hidden="true" className="size-3.5" />
         Liberar pesquisa e navegador
       </button>
+      {soComClaude ? (
+        <span id={`so-com-claude-${ideiaId}`} className="text-xs text-text-secondary">
+          Pesquisa só com Claude
+        </span>
+      ) : null}
       {estado.erro ? (
         <span role="alert" className="text-xs text-erro">
           {estado.erro}
@@ -199,6 +214,7 @@ export function Compositor({
   ferramentasManuais,
   desenhos,
   webLiberada,
+  pesquisaSoComClaude = false,
   fechada,
   reunioes = null,
   siteDoProjeto = null,
@@ -411,7 +427,12 @@ export function Compositor({
               </button>
             )
           })}
-        {webLiberada ? (
+        {webLiberada && pesquisaSoComClaude ? (
+          <span className={cn(CHIP, 'border-border text-text-secondary')}>
+            <Globe aria-hidden="true" className="size-3.5" />
+            Pesquisa só com Claude
+          </span>
+        ) : webLiberada ? (
           <>
             {/* no celular os chips somem (tela 3: só no computador); fica o aviso de que está liberada */}
             <span className={cn(CHIP, 'border-border text-text-secondary lg:hidden')}>
@@ -442,7 +463,7 @@ export function Compositor({
             </button>
           </>
         ) : (
-          <LiberarWeb ideiaId={ideiaId} />
+          <LiberarWeb ideiaId={ideiaId} soComClaude={pesquisaSoComClaude} />
         )}
       </div>
     </div>

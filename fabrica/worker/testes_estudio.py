@@ -1125,3 +1125,250 @@ class ConsolidarNoWorkerTest(unittest.TestCase):
             "ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(grande) + "\nFABRICA_RESPOSTA_FIM")
         w.ciclo()
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "saida_invalida")
+
+
+class EstudioEmOutrosExecutoresTest(unittest.TestCase):
+    """E22: o Estúdio no Codex e no Antigravity, com isolamento equivalente ao do Claude (sem web, sem rede)."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.ContasTest.worker
+    _com_outros = tw.ExecutoresTest._com_outros
+
+    def _tarefa(self, executor="codex", texto="Quero uma agenda", web=False, finalidade="conversar", papel="parceiro",
+                desenhos=False, **kw):
+        conta, modelo = {"codex": ("fabrica-codex", "gpt-6.2-sol"), "agy": ("fabrica-agy", "gemini-4-neon-high")}[executor]
+        c = conversa(texto=texto, web=web)
+        if desenhos:
+            c["ferramentas"]["liberadas"] = ["conhecimento", "diagramas_e_telas"]
+        return tw.tarefa(
+            finalidade=finalidade, papel=papel, tipoDaEtapa="leitura", etapaChave="estudio", instrucoes="",
+            verificacao="", repo="", modelo=modelo, conta=conta, executor=executor, conversa=c, **kw,
+        )
+
+    def _ciclo(self, tarefa, respostas=()):
+        self._com_outros()
+        f = FlowComFerramentas([tarefa], respostas)
+        comandos = []
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        original = w.rodar
+
+        def rodar(cmd, *a, **kw):
+            comandos.append(cmd)
+            return original(cmd, *a, **kw)
+
+        w.rodar = rodar
+        w.ciclo()
+        return f, comandos
+
+    def test_conversar_com_codex_monta_read_only_sem_rede_e_sem_busca(self):
+        f, comandos = self._ciclo(self._tarefa(web=True))
+        envio = f.enviados[0][1]
+        r = envio["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["modelo"], "gpt-6.2-sol")
+        s = r["saida"]
+        self.assertEqual(s["sandbox"], "read-only")
+        self.assertFalse(s["rede"])
+        self.assertTrue(s["buscaDesligada"])
+        self.assertFalse(s["busca"])
+        # o pacote diz o que o agente tem de fato: sem web, mesmo liberada (só com o Claude no P3)
+        self.assertFalse(s["webNoPacote"])
+        self.assertEqual(self.rodadas, [("fabrica-codex", tw.CODEX_FALSO)])
+
+    def test_tokens_do_codex_e_do_agy_voltam_no_resultado_do_turno(self):
+        f, _ = self._ciclo(self._tarefa())
+        self.assertEqual(f.enviados[0][1]["tokens"], 100 - 40 + 7)
+        f, _ = self._ciclo(self._tarefa(executor="agy"))
+        self.assertEqual(f.enviados[0][1]["tokens"], 50 + 3)
+
+    def test_conversar_com_codex_e_desenhos_liberados_escreve_sem_rede(self):
+        f, _ = self._ciclo(self._tarefa(desenhos=True))
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertEqual(s["sandbox"], "workspace-write")
+        self.assertFalse(s["rede"])
+        self.assertTrue(s["buscaDesligada"])
+
+    def test_conversar_com_agy_monta_mode_plan_sem_web_nem_desenhos(self):
+        f, comandos = self._ciclo(self._tarefa(executor="agy", desenhos=True))
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertEqual(s["modo"], "plan")
+        self.assertFalse(s["webNoPacote"])
+        self.assertNotIn("diagramas_e_telas", s["liberadas"])
+        self.assertEqual(comandos[0][comandos[0].index("--mode") + 1], "plan")
+
+    def test_agy_com_web_liberada_no_pacote_e_recusado_sem_rodar(self):
+        """Decisão 8: web e navegador só com o Claude; o Flow manda `web: false`, e o worker não confia nisso."""
+        f, comandos = self._ciclo(self._tarefa(executor="agy", web=True))
+        self.assertEqual(comandos, [])
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("web", r["motivo"])
+
+    def test_continuacao_no_codex_reenvia_o_pacote_com_os_resultados(self):
+        resposta = {"ferramenta": "conhecimento", "itens": [ITEM], "trechos": []}
+        f, comandos = self._ciclo(self._tarefa(texto="PEDE_FERRAMENTA"), [resposta])
+        self.assertEqual(len(comandos), 2)
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertTrue(s["continuacao"])
+        # sem sessão no Codex: o pedido novo leva o prompt de novo e os resultados
+        self.assertTrue(s["pedidoTemOPrompt"])
+        self.assertTrue(s["resultadosNoPedido"])
+        self.assertTrue(s["pacoteNoPedido"])
+        self.assertNotIn("resume", " ".join(comandos[1]))
+        self.assertEqual(comandos[1][comandos[1].index("--sandbox") + 1], "read-only")
+
+    def test_continuacao_no_agy_usa_conversation(self):
+        f, comandos = self._ciclo(self._tarefa(executor="agy", texto="PEDE_FERRAMENTA"))
+        self.assertEqual(len(comandos), 2)
+        self.assertNotIn("--conversation", comandos[0])
+        self.assertEqual(comandos[1][comandos[1].index("--conversation") + 1], "agy-falso-1")
+        self.assertEqual(comandos[1][comandos[1].index("--mode") + 1], "plan")
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertEqual(s["conversa"], "agy-falso-1")
+
+    def test_cota_do_codex_na_saida_vira_limite_de_uso_com_o_retorno(self):
+        f, _ = self._ciclo(self._tarefa(texto="LIMITE"))
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "limite_de_uso")
+        self.assertIsNotNone(r["retornoEm"])
+
+    def test_cota_do_agy_vira_limite_de_uso(self):
+        f, _ = self._ciclo(self._tarefa(executor="agy", texto="LIMITE"))
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "limite_de_uso")
+
+    def test_json_do_codex_dentro_de_cerca_de_codigo_e_aceito(self):
+        f, _ = self._ciclo(self._tarefa(texto="CERCA"))
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["mensagem"], "Sobre Agenda online")
+
+    def test_texto_sem_json_conta_falha_saida_invalida(self):
+        f, _ = self._ciclo(self._tarefa(texto="SEM_JSON"))
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "saida_invalida")
+
+    def test_especialista_no_codex_roda_so_leitura(self):
+        t = self._tarefa(finalidade="especialista", papel="especialista", especialista=especialista())
+        f, _ = self._ciclo(t)
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertEqual(s["sandbox"], "read-only")
+        self.assertTrue(s["buscaDesligada"])
+
+    def test_desenhar_com_codex_monta_workspace_write_sem_network_access(self):
+        t = tw.tarefa(
+            finalidade="desenhar", papel="designer", tipoDaEtapa="desenho", etapaChave="estudio", instrucoes="",
+            verificacao="", repo="", modelo="gpt-6.2-sol", conta="fabrica-codex", executor="codex",
+            desenho={"pacote": pacote_do_desenho("Deixar o botão maior"), "html": TELA_BASE},
+        )
+        f, comandos = self._ciclo(t)
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertIn('class="maior"', r["saida"]["html"])
+        self.assertEqual(r["saida"]["sandbox"], "workspace-write")
+        self.assertFalse(r["saida"]["rede"])
+        self.assertTrue(r["saida"]["buscaDesligada"])
+
+    def test_desenhar_com_agy_e_recusado_sem_rodar(self):
+        t = tw.tarefa(
+            finalidade="desenhar", papel="designer", tipoDaEtapa="desenho", etapaChave="estudio", instrucoes="",
+            verificacao="", repo="", modelo="gemini-4-neon-high", conta="fabrica-agy", executor="agy",
+            desenho={"pacote": pacote_do_desenho("Deixar o botão maior"), "html": TELA_BASE},
+        )
+        f, comandos = self._ciclo(t)
+        self.assertEqual(comandos, [])
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("Antigravity", r["motivo"])
+
+
+class CodexSemBuscaDesligadaTest(unittest.TestCase):
+    """Revisão do #384: Codex que não aceita `web_search="disabled"` fica fora dos turnos do Estúdio, com motivo; a
+    etapa (D1) continua."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.ContasTest.worker
+    _com_outros = tw.ExecutoresTest._com_outros
+    _tarefa = EstudioEmOutrosExecutoresTest._tarefa
+
+    def test_codex_antigo_recusa_o_estudio_e_faz_a_etapa(self):
+        self._com_outros()
+        antigo = pathlib.Path(tempfile.mkdtemp()) / "codex"
+        antigo.write_text(
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "if sys.argv[1:] == ['--version']:\n    print('codex-cli 0.40.0'); sys.exit(0)\n"
+            f"os.execv(sys.executable, [sys.executable, {tw.CODEX_FALSO!r}, *sys.argv[1:]])\n"
+        )
+        antigo.chmod(0o755)
+        import config as cfg
+
+        self.config.contas["fabrica-codex"] = cfg.Conta("fabrica-codex", "codex", str(antigo), ("gpt-6.2-sol",))
+        f = FlowComFerramentas([
+            self._tarefa(),
+            tw.tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol"),
+        ])
+        w = self.worker(f)
+        w.ciclo()
+        w.ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("web_search", r["motivo"])
+        self.assertEqual(f.enviados[1][1]["resultado"]["tipo"], "pr_aberto")
+
+
+class CodexPelaEntradaTest(unittest.TestCase):
+    """Revisão do #384: o pedido do Codex vai pela entrada padrão (`codex exec -`) e as continuações somam no máximo
+    ~60 KB, cortando os resultados mais antigos com uma nota."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.ContasTest.worker
+    _com_outros = tw.ExecutoresTest._com_outros
+    _tarefa = EstudioEmOutrosExecutoresTest._tarefa
+    _ciclo = EstudioEmOutrosExecutoresTest._ciclo
+
+    def test_tres_rodadas_grandes_com_acentos_vao_pela_entrada_e_cortam_as_antigas(self):
+        grande = {"ferramenta": "conhecimento", "itens": [], "trechos": [{"texto": "ação é decisão çã " * 2500}]}
+        f, comandos = self._ciclo(self._tarefa(texto="SEMPRE_PEDE"), [grande, grande, grande])
+        self.assertEqual(len(comandos), 4)
+        for c in comandos:
+            self.assertEqual(c[-1], "-")
+            self.assertNotIn("--", c)
+            self.assertFalse(any("Pedido da Fábrica" in a for a in c))
+        s = f.enviados[0][1]["resultado"]["saida"]
+        self.assertTrue(s["pedidoTemOPrompt"])
+        self.assertTrue(s["notaDeCorte"])
+        prompt = len(estudio.montar_pedido().encode("utf-8"))
+        self.assertLessEqual(s["bytesDoPedido"], prompt + estudio.LIMITE_DAS_CONTINUACOES + 2048)
+
+    def test_continuacoes_que_cabem_vao_inteiras_sem_nota(self):
+        juntas = estudio.juntar_continuacoes(["um", "dois"])
+        self.assertEqual(juntas, ["um", "dois"])
+
+    def test_corta_as_mais_antigas_e_avisa(self):
+        a, b, c = ("á" * 30_000, "b" * 30_000, "c" * 20_000)
+        juntas = estudio.juntar_continuacoes([a, b, c])
+        self.assertEqual(juntas[0], estudio.NOTA_DO_CORTE)
+        self.assertEqual(juntas[-1], c)
+        self.assertNotIn(a, juntas)
+        self.assertLessEqual(sum(len(x.encode("utf-8")) for x in juntas), estudio.LIMITE_DAS_CONTINUACOES + 200)
+
+
+class ExtrairRespostaTest(unittest.TestCase):
+    def test_marcadores_valem_primeiro(self):
+        self.assertEqual(estudio.extrair_resposta('x\nFABRICA_RESPOSTA_INICIO\n{"a": 1}\nFABRICA_RESPOSTA_FIM'), {"a": 1})
+
+    def test_cerca_sem_marcadores_e_aceita(self):
+        self.assertEqual(estudio.extrair_resposta('Aqui:\n```json\n{"a": 1}\n```'), {"a": 1})
+
+    def test_objeto_puro_e_aceito(self):
+        self.assertEqual(estudio.extrair_resposta('  {"a": 1}  '), {"a": 1})
+
+    def test_texto_sem_json_e_lista_sao_recusados(self):
+        self.assertIsNone(estudio.extrair_resposta("não sei"))
+        self.assertIsNone(estudio.extrair_resposta("```json\n[1, 2]\n```"))
+        self.assertIsNone(estudio.extrair_resposta(None))
+
+
+class PromptsDosExecutoresTest(unittest.TestCase):
+    def test_todos_os_prompts_do_estudio_pedem_o_json_sem_cercas(self):
+        for prompt in (*estudio.PROMPTS.values(), estudio.PROMPT_DO_DESENHO):
+            texto = prompt.read_text(encoding="utf-8")
+            self.assertIn("Responda só com o JSON pedido entre os marcadores, sem cercas de código", texto, prompt.name)

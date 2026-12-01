@@ -119,6 +119,51 @@ export function decidir(
   }
 }
 
+/**
+ * Conta para um turno do Estúdio (E22): parceiro, especialista, consolidar, desenhar e crítico do plano usam o
+ * `executor:modelo` escolhido (já validado contra as contas ligadas). Só contas do mesmo executor com o mesmo
+ * modelo, ligadas e declaradas por algum worker, servem; a primeira livre pela ordem vence e, se não for a da
+ * escolha, a troca volta registrada. Nunca outro executor: sem conta livre, espera até a primeira que volta da cota
+ * (`espera`) ou, se nenhuma máquina declara uma conta que sirva, `espera: null`.
+ */
+export function decidirNoEstudio(
+  escolha: Escolha,
+  contas: readonly ContaLigada[],
+  declaradas: ReadonlySet<string>,
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+):
+  | { conta: string; trocou: { de: string; motivo: 'sem_cota' | 'desligada' } | null }
+  | { espera: Date | null } {
+  const servem = [...contas]
+    .sort((a, b) => a.ordem - b.ordem)
+    .filter(
+      (c) =>
+        c.executor === escolha.executor &&
+        declaradas.has(c.chave) &&
+        (escolha.modelo === null || c.modelos.includes(escolha.modelo)),
+    )
+  const volta = (c: ContaLigada) => semCotaAte.get(c.chave)
+  const livre = (c: ContaLigada) => {
+    const ate = volta(c)
+    return ate === undefined || ate <= agora
+  }
+  const conta = servem.find(livre)
+  if (conta === undefined) {
+    const voltas = servem.map(volta).filter((d): d is Date => d !== undefined)
+    return {
+      espera: voltas.length > 0 ? new Date(Math.min(...voltas.map((d) => d.getTime()))) : null,
+    }
+  }
+  const prevista = escolha.conta
+  if (prevista === null || conta.chave === prevista) return { conta: conta.chave, trocou: null }
+  const daEscolha = servem.find((c) => c.chave === prevista)
+  return {
+    conta: conta.chave,
+    trocou: { de: prevista, motivo: daEscolha ? 'sem_cota' : 'desligada' },
+  }
+}
+
 export interface Rotada {
   escolha: Escolha
   /** A conta que a regra queria: igual a `escolha.conta`, salvo troca por cota ou conta desligada. */

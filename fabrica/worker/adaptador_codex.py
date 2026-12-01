@@ -26,18 +26,66 @@ _EPOCA = re.compile(r"\"resets_at\"\s*:\s*(\d{10})")
 RETORNO_MAXIMO = timedelta(days=8)
 
 
-def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None) -> list[str]:
-    """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido)."""
+def entrada(pedido: str) -> str:
+    """O pedido como vai pela entrada padrão (`montar_comando(..., pela_entrada=True)`), com o mesmo prefixo fixo."""
+    return PREFIXO_DO_PEDIDO + pedido
+
+
+def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None,
+                   rede: bool = True, pela_entrada: bool = False) -> list[str]:
+    """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido).
+    `rede=False` (turnos do Estúdio, E22): nem rede no shell da escrita nem a busca na web do próprio Codex."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     comando = [binario, "exec", "--json", "--model", modelo, "--skip-git-repo-check"]
     if modo == "leitura":
         comando += ["--sandbox", "read-only"]
-    else:
+    elif rede:
         # o isolamento é o usuário Unix (como no Claude); a rede fica aberta para instalar dependências
         comando += ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
+    else:
+        # escrita só na pasta do turno, sem rede (o padrão do workspace-write); nem /tmp nem o $TMPDIR (a casa
+        # descartável) ficam graváveis: o agente não planta nada para a rodada seguinte do turno
+        comando += ["--sandbox", "workspace-write",
+                    "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                    "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"]
+    if not rede:
+        # a busca na web roda nos servidores do Codex (fora do sandbox): desligada no Estúdio
+        comando += ["-c", 'web_search="disabled"']
+    if pela_entrada:
+        # `-`: o Codex lê o pedido da entrada padrão (`entrada(pedido)`); nada do pedido vai na linha de comando
+        return comando + ["-"]
     # o pedido vem depois de `--`: um pedido que comece com `--` nunca vira opção
     return comando + ["--", PREFIXO_DO_PEDIDO + pedido]
+
+
+# a versão instalada e provada na oficina (P3a); `web_search="disabled"` no Estúdio exige pelo menos esta
+VERSAO_MINIMA_DA_BUSCA = (0, 172, 0)
+_VERSAO_NO_CAMINHO = re.compile(r"/codex-(\d+)\.(\d+)\.(\d+)(?:/|$)")
+_VERSAO = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def motivo_sem_busca_desligada(binario: str, rodar=None) -> str | None:
+    """Por que este Codex não roda o Estúdio (não garante `web_search="disabled"`), ou None. A versão sai do caminho
+    de /opt (`/opt/codex/codex-<versão>/...`, sem rodar nada) ou, fora dele, de `codex --version`; versão abaixo da
+    mínima ou desconhecida deixa o Codex fora dos turnos do Estúdio (a etapa continua)."""
+    m = _VERSAO_NO_CAMINHO.search(binario)
+    if m is None:
+        import subprocess
+
+        try:
+            r = (rodar or subprocess.run)([binario, "--version"], capture_output=True, text=True, timeout=15)
+            m = _VERSAO.search(f"{r.stdout}\n{r.stderr}") if r.returncode == 0 else None
+        except (OSError, ValueError, Exception):  # noqa: BLE001 - qualquer falha vira versão desconhecida
+            m = None
+    if m is None:
+        return 'o Codex desta conta tem versão desconhecida; sem a garantia de web_search="disabled", não roda o Estúdio'
+    versao = tuple(int(x) for x in m.groups())
+    if versao < VERSAO_MINIMA_DA_BUSCA:
+        texto = ".".join(map(str, versao))
+        minima = ".".join(map(str, VERSAO_MINIMA_DA_BUSCA))
+        return f'o Codex {texto} desta conta não garante web_search="disabled" (mínimo {minima}); não roda o Estúdio'
+    return None
 
 
 def _eventos(texto: str) -> list[dict]:

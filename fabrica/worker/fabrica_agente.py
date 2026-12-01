@@ -56,6 +56,14 @@ NEGADOS_AO_AGY = (
 )
 
 
+# o que o agy nunca usa na leitura (turnos do Estúdio): pesquisa na web, leitura de URL e navegador. Nomes das
+# ferramentas conhecidas do Antigravity e do Gemini CLI; a web no Estúdio é só do Claude (decisão 8 do P3)
+NEGADOS_DA_WEB_AO_AGY = (
+    "search_web", "read_url_content", "read_url", "web_fetch", "google_web_search", "browser_subagent",
+    "open_browser_url", "read_browser_page",
+)
+
+
 class Recusado(Exception):
     pass
 
@@ -217,11 +225,27 @@ def _arquivo_comum(caminho: str) -> bool:
     return os.path.isfile(caminho) and not os.path.islink(caminho)
 
 
+MARCA_DA_CASA = ".fabrica-executor"
+
+
 def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) -> str:
-    """Casa nova com só a credencial do executor, copiada da casa real do agente. Devolve a casa real."""
+    """A casa descartável do turno, com só a credencial do executor, copiada da casa real do agente. Devolve a casa
+    real. Vive o turno inteiro (revisão do #384): a rodada seguinte do mesmo turno e do mesmo executor reaproveita a
+    casa, onde ficou a sessão que o `--resume` (Claude) e o `--conversation` (agy) retomam; `preparar` (começo do
+    turno) e `limpar` (fim) a apagam. Outro executor na mesma pasta começa de uma casa nova."""
     real = pwd.getpwuid(os.getuid()).pw_dir
-    shutil.rmtree(casa, ignore_errors=True)
-    os.makedirs(os.path.join(casa, "tmp"), 0o700)
+    marca = os.path.join(casa, MARCA_DA_CASA)
+    try:
+        with open(marca) as f:
+            reaproveita = f.read() == executor and not os.path.islink(casa)
+    except OSError:
+        reaproveita = False
+    if not reaproveita:
+        shutil.rmtree(casa, ignore_errors=True)
+        os.makedirs(os.path.join(casa, "tmp"), 0o700)
+        with open(marca, "w") as f:
+            f.write(executor)
+    os.makedirs(os.path.join(casa, "tmp"), 0o700, exist_ok=True)
     for relativo in CREDENCIAIS[executor]:
         origem = os.path.join(real, relativo)
         destino = os.path.join(casa, relativo)
@@ -230,8 +254,9 @@ def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) 
             shutil.copyfile(origem, destino)
     if executor == "claude":
         os.makedirs(os.path.join(casa, ".claude"), 0o700, exist_ok=True)
-        with open(os.path.join(casa, ".claude.json"), "w") as f:
-            json.dump({"hasCompletedOnboarding": True}, f)
+        if not os.path.exists(os.path.join(casa, ".claude.json")):
+            with open(os.path.join(casa, ".claude.json"), "w") as f:
+                json.dump({"hasCompletedOnboarding": True}, f)
     if executor == "agy":
         # créditos pagos depois da cota sempre desligados; só a pasta da execução é confiável. Na leitura,
         # nada liberado (sem shell e sem escrita); na escrita, a pasta e o shell (como o Bash do Claude), menos
@@ -242,7 +267,11 @@ def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) 
                 "useG1Credits": False,
                 "agentMode": "plan" if leitura else "accept-edits",
                 "trustedWorkspaces": [pasta],
-                "permissions": {"allow": liberado, "deny": [*NEGADOS_AO_AGY, f"write_file({casa}/.gemini/)"]},
+                "permissions": {
+                    "allow": liberado,
+                    "deny": [*NEGADOS_AO_AGY, *(NEGADOS_DA_WEB_AO_AGY if leitura else ()),
+                             f"write_file({casa}/.gemini/)"],
+                },
             }, f)
     return real
 
@@ -328,6 +357,8 @@ def principal(args: list[str], base: str = BASE) -> int:
         if len(pacote) > LIMITE_DO_PACOTE:
             raise Recusado("pacote grande demais")
         shutil.rmtree(pasta, ignore_errors=True)
+        # o turno começa sem nada de outro: a casa nasce na primeira rodada e vive até o `limpar`
+        shutil.rmtree(_casa(base, resto[0]), ignore_errors=True)
         os.mkdir(pasta, 0o700)
         desempacotar(pacote, pasta)
         return 0

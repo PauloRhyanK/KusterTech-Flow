@@ -5,9 +5,13 @@
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
-import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
-import { decidir, paraOWorker, voltaDaCotaClaude } from '@/modules/fabrica-operacao/roteamento'
+import {
+  decidirNoEstudio,
+  paraOWorker,
+  type ContaLigada,
+  type Escolha,
+} from '@/modules/fabrica-operacao/roteamento'
 import {
   contextoDeContas,
   semCotaAte,
@@ -56,8 +60,10 @@ import {
   AVISO_DE_FALHAS,
   ehAudioCurto,
   ehOrigem,
+  executorDoParceiro,
   lerEscopo,
   lerParceiro,
+  limitesDoExecutor,
   MAX_SEGUIDOS_SEM_O_DONO,
   vezDoDesenho,
   vezDoTurnoDoEstudio,
@@ -595,8 +601,29 @@ async function avisar(tx: Tx, ideiaId: string, texto: string, agora: Date): Prom
   })
 }
 
-/** O aviso de cota sai uma vez por espera: não repete se já há um depois da última fala do dono. */
-async function avisarCota(tx: Tx, ideiaId: string, volta: Date, agora: Date): Promise<void> {
+const NOME_DO_EXECUTOR: Record<ContaLigada['executor'], string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Antigravity',
+}
+/** O começo do aviso de cota de cada executor (o do Claude é o de sempre). */
+const prefixoDaCota = (executor: ContaLigada['executor']) =>
+  executor === 'claude'
+    ? PREFIXO_DO_AVISO_DE_COTA
+    : `A conta do ${NOME_DO_EXECUTOR[executor]} está sem cota`
+
+/**
+ * O aviso de cota sai uma vez por espera: não repete se já há um depois da última fala do dono. Diz o executor que
+ * espera (E22): o turno nunca muda de executor para não esperar.
+ */
+async function avisarCota(
+  tx: Tx,
+  ideiaId: string,
+  executor: ContaLigada['executor'],
+  volta: Date,
+  agora: Date,
+): Promise<void> {
+  const prefixo = prefixoDaCota(executor)
   const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
     where: { ideiaId, autor: 'dono' },
     orderBy: { seq: 'desc' },
@@ -606,13 +633,31 @@ async function avisarCota(tx: Tx, ideiaId: string, volta: Date, agora: Date): Pr
     where: {
       ideiaId,
       autor: 'sistema',
-      texto: { startsWith: PREFIXO_DO_AVISO_DE_COTA },
+      texto: { startsWith: prefixo },
       seq: { gt: ultimaDoDono?.seq ?? BigInt(0) },
       criadaEm: { gte: new Date(volta.getTime() - 6 * 60 * 60_000) },
     },
   })
   if (ja > 0) return
-  await avisar(tx, ideiaId, `${PREFIXO_DO_AVISO_DE_COTA}; volto às ${HORA.format(volta)}.`, agora)
+  const texto =
+    executor === 'claude'
+      ? `${prefixo}; volto às ${HORA.format(volta)}.`
+      : `${prefixo}; o turno espera até ${HORA.format(volta)}.`
+  await avisar(tx, ideiaId, texto, agora)
+}
+
+/** Um aviso só na ideia desde `desde` (null: desde sempre), qualquer que seja a fala do dono depois. */
+async function avisarUmaVezDesde(
+  tx: Tx,
+  ideiaId: string,
+  texto: string,
+  desde: Date | null,
+  agora: Date,
+): Promise<void> {
+  const ja = await tx.mensagemDaIdeia.count({
+    where: { ideiaId, autor: 'sistema', texto, ...(desde ? { criadaEm: { gte: desde } } : {}) },
+  })
+  if (ja === 0) await avisar(tx, ideiaId, texto, agora)
 }
 
 /** Um aviso de sistema por espera: não repete se o mesmo já saiu depois da última fala do dono. */
@@ -929,6 +974,45 @@ export const AVISO_DA_AUDITORIA_CANCELADA =
 export const AVISO_DO_MODELO_DO_ESPECIALISTA =
   'O modelo escolhido para o especialista não está mais ligado. Peça de novo com outro modelo.'
 
+// ---------------------------------------------------------------- executores (E22)
+
+/** A web e o navegador só com o Claude no P3 (Pergunta 8): o turno roda sem eles e o dono sabe uma vez. */
+export const AVISO_DA_WEB_SO_CLAUDE = 'Pesquisa e navegador só funcionam com o Claude por enquanto.'
+/** O Antigravity não escreve arquivos no Estúdio (a escrita dele libera shell): "Diagramas e Canvas" fica fora. */
+export const AVISO_DOS_DESENHOS_SEM_ANTIGRAVITY =
+  'Diagramas e telas só funcionam com o Claude ou o Codex por enquanto.'
+export const AVISO_DO_DESENHO_SEM_ANTIGRAVITY = (n: number) =>
+  `O Antigravity ainda não desenha telas; o pedido na tela ${n} foi cancelado. Para desenhar, use o Claude ou o Codex.`
+export const AVISO_DO_PARCEIRO_DESLIGADO =
+  'A conta do parceiro está desligada em Contas e cotas; o turno espera.'
+export const avisoSemMaquina = (executor: ContaLigada['executor']) =>
+  `Nenhuma máquina tem a conta do ${NOME_DO_EXECUTOR[executor]} agora; o turno espera.`
+
+/**
+ * O que o executor do turno não faz no P3 sai das ferramentas (pacote e turno), com um aviso na conversa uma vez:
+ * web e navegador fora do Claude; "Diagramas e Canvas" no Antigravity. Nunca troca de executor para ter a ferramenta.
+ */
+async function restringirAoExecutor(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  executor: Escolha['executor'],
+  ferramentas: { liberadas: NomeDaFerramenta[]; web: boolean },
+  agora: Date,
+): Promise<{ liberadas: NomeDaFerramenta[]; web: boolean }> {
+  if (executor === 'conteiner') return ferramentas
+  const limites = limitesDoExecutor(executor)
+  let { liberadas, web } = ferramentas
+  if (web && !limites.web) {
+    web = false
+    await avisarUmaVezDesde(tx, ideia.id, AVISO_DA_WEB_SO_CLAUDE, ideia.webLiberadaEm, agora)
+  }
+  if (!limites.desenho && liberadas.includes('diagramas_e_telas')) {
+    liberadas = liberadas.filter((f) => f !== 'diagramas_e_telas')
+    await avisarUmaVezDesde(tx, ideia.id, AVISO_DOS_DESENHOS_SEM_ANTIGRAVITY, null, agora)
+  }
+  return { liberadas, web }
+}
+
 type PedidoDeEspecialistaLido = Prisma.PedidoDeEspecialistaGetPayload<object>
 
 /** Turnos `especialista` deste pedido (o id vai em `ferramentas.pedidoId`): o último e as falhas seguidas. */
@@ -1090,6 +1174,7 @@ export async function pegarTurnoDaConversa(
     const ideias = candidatas.map((id) => porId.get(id)).filter((i) => i !== undefined)
     let contas: Awaited<ReturnType<typeof contextoDeContas>> | null = null
     let semCota: Map<string, Date> | null = null
+    let ligadas: ContaLigada[] | null = null
 
     // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a conta
     // segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
@@ -1102,35 +1187,69 @@ export async function pegarTurnoDaConversa(
       avisoSemModelo: string = AVISO_DO_MODELO_FORA_DO_AR,
     ) => {
       if (bloqueado('parceiro')) return null
-      const parceiro = lerParceiro(ideia.parceiro)
-      if (parceiro === null && modeloDoEspecialista === undefined) return null
       contas ??= await contextoDeContas(tx, workerId, agora)
       semCota ??= await semCotaAte(tx, agora)
-      const doDono =
-        modeloDoEspecialista !== undefined
-          ? lerModeloDoEspecialista(modeloDoEspecialista, contas.todas)
-          : (lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro)
-      // a conta do modelo está ligada, mas nenhuma máquina a declara agora: o pedido espera, com um aviso
-      if (doDono === null) {
-        if (modeloDoEspecialista !== undefined) {
-          await avisarUmaVez(tx, ideia.id, avisoSemModelo, agora)
+      ligadas ??= await contasLigadas(tx)
+      const especial = modeloDoEspecialista !== undefined
+      // E22: qualquer executor com conta ligada em Contas e cotas; o executor e o modelo nunca mudam
+      const escolha = especial
+        ? lerModeloDoEspecialista(modeloDoEspecialista, ligadas)
+        : lerParceiro(ideia.parceiro, ligadas)
+      if (escolha === null) {
+        await avisarUmaVez(
+          tx,
+          ideia.id,
+          especial ? avisoSemModelo : AVISO_DO_PARCEIRO_DESLIGADO,
+          agora,
+        )
+        return null
+      }
+      const declaradas = new Set(contas.todas.map((c) => c.chave))
+      const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora)
+      if ('espera' in d) {
+        if (d.espera !== null)
+          await avisarCota(
+            tx,
+            ideia.id,
+            escolha.executor as ContaLigada['executor'],
+            d.espera,
+            agora,
+          )
+        else {
+          const texto = especial
+            ? avisoSemModelo
+            : avisoSemMaquina(escolha.executor as ContaLigada['executor'])
+          await avisarUmaVez(tx, ideia.id, texto, agora)
         }
         return null
       }
-      const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, doDono)
-      if (decisao === null) {
-        const volta =
-          voltaDaCotaClaude(contas.todas, semCota, agora) ?? semCota.get(doDono.conta ?? 'fabrica')
-        if (volta !== undefined && volta > agora) await avisarCota(tx, ideia.id, volta, agora)
-        return null
-      }
-      return paraOWorker(decisao, contas.todas, contas.doWorker, contas.ligadas, semCota, agora)
+      return paraOWorker(
+        { escolha: { ...escolha, conta: d.conta }, trocou: d.trocou },
+        contas.todas,
+        contas.doWorker,
+        contas.ligadas,
+        semCota,
+        agora,
+      )
     }
 
     for (const ideia of ideias) {
       const lida = await fotografar(tx, ideia)
       const desenho = await pedidoDaVez(tx, ideia, lida.foto, agora)
-      if (desenho !== null) {
+      if (
+        desenho !== null &&
+        !limitesDoExecutor(executorDoParceiro(ideia.parceiro) ?? 'claude').desenho
+      ) {
+        // o Antigravity não desenha (E22): o pedido falha com o aviso, sem afrouxar o isolamento; a conversa segue
+        const { count } = await tx.pedidoNaTela.updateMany({
+          where: { id: desenho.pedido.id, estado: 'aberto' },
+          data: { estado: 'falhou' },
+        })
+        if (count > 0) {
+          const n = await numeroDaTela(tx, desenho.pedido.telaId)
+          await avisar(tx, ideia.id, AVISO_DO_DESENHO_SEM_ANTIGRAVITY(n), agora)
+        }
+      } else if (desenho !== null) {
         const rotada = await escolherConta(ideia)
         if (rotada === null) continue
         const { escolha } = rotada
@@ -1211,61 +1330,67 @@ export async function pegarTurnoDaConversa(
           })
           if (count > 0) await avisar(tx, ideia.id, AVISO_DO_MODELO_DO_ESPECIALISTA, agora)
         } else {
+          // sem conta para o modelo do especialista, o pedido espera (com o aviso) e o parceiro segue
           const rotada = await escolherConta(ideia, pedido.modelo)
-          if (rotada === null) continue
-          const { escolha } = rotada
-          const { pacote, ferramentas } = await montarPacoteDoEspecialista(
-            tx,
-            ideia,
-            { ...pedido, papel },
-            lida,
-          )
-          const turno = await tx.turnoDePlanejamento.create({
-            data: {
-              ideiaId: ideia.id,
+          if (rotada !== null) {
+            const { escolha } = rotada
+            const montado = await montarPacoteDoEspecialista(tx, ideia, { ...pedido, papel }, lida)
+            const restrito = await restringirAoExecutor(
+              tx,
+              ideia,
+              escolha.executor,
+              montado.ferramentas,
+              agora,
+            )
+            const ferramentas = { ...montado.ferramentas, ...restrito }
+            const pacote = { ...montado.pacote, ferramentas: restrito }
+            const turno = await tx.turnoDePlanejamento.create({
+              data: {
+                ideiaId: ideia.id,
+                finalidade: 'especialista',
+                motivo: papel,
+                podePerguntar: false,
+                // o pedido vai junto: as falhas contam por pedido
+                ferramentas: json({ ...ferramentas, pedidoId: pedido.id }),
+                modelo: escolha.modelo,
+                conta: escolha.conta,
+                contaPrevista: rotada.contaPrevista,
+                workerId,
+                reservaExpiraEm: expiracao(agora),
+                iniciadoEm: agora,
+              },
+              select: { id: true },
+            })
+            const { count } = await tx.pedidoDeEspecialista.updateMany({
+              where: { id: pedido.id, estado: 'aberto' },
+              data: { estado: 'em_curso', turnoId: turno.id },
+            })
+            if (count === 0) {
+              // o pedido saiu da fila: o turno não sai
+              await tx.turnoDePlanejamento.delete({ where: { id: turno.id } })
+              continue
+            }
+            return {
+              execucaoId: turno.id,
+              etapaId: turno.id,
+              geracao: 1,
+              tipo: 'executar',
               finalidade: 'especialista',
-              motivo: papel,
-              podePerguntar: false,
-              // o pedido vai junto: as falhas contam por pedido
-              ferramentas: json({ ...ferramentas, pedidoId: pedido.id }),
+              sha: null,
+              verificacao: '',
+              correcao: null,
+              etapaChave: 'estudio',
+              tipoDaEtapa: 'leitura',
+              instrucoes: '',
+              papel: 'especialista',
+              repo: pacote.repositorio ?? '',
+              prUrl: null,
+              expiraEm: expiracao(agora).toISOString(),
+              especialista: pacote,
               modelo: escolha.modelo,
               conta: escolha.conta,
-              contaPrevista: rotada.contaPrevista,
-              workerId,
-              reservaExpiraEm: expiracao(agora),
-              iniciadoEm: agora,
-            },
-            select: { id: true },
-          })
-          const { count } = await tx.pedidoDeEspecialista.updateMany({
-            where: { id: pedido.id, estado: 'aberto' },
-            data: { estado: 'em_curso', turnoId: turno.id },
-          })
-          if (count === 0) {
-            // o pedido saiu da fila: o turno não sai
-            await tx.turnoDePlanejamento.delete({ where: { id: turno.id } })
-            continue
-          }
-          return {
-            execucaoId: turno.id,
-            etapaId: turno.id,
-            geracao: 1,
-            tipo: 'executar',
-            finalidade: 'especialista',
-            sha: null,
-            verificacao: '',
-            correcao: null,
-            etapaChave: 'estudio',
-            tipoDaEtapa: 'leitura',
-            instrucoes: '',
-            papel: 'especialista',
-            repo: pacote.repositorio ?? '',
-            prUrl: null,
-            expiraEm: expiracao(agora).toISOString(),
-            especialista: pacote,
-            modelo: escolha.modelo,
-            conta: escolha.conta,
-            executor: escolha.executor,
+              executor: escolha.executor,
+            }
           }
         }
       }
@@ -1287,7 +1412,17 @@ export async function pegarTurnoDaConversa(
       const rotada = await escolherConta(ideia)
       if (rotada === null) continue
       const { escolha } = rotada
-      const { pacote, ateSeq, ferramentas } = await montarPacote(tx, ideia, vez.motivo, lida)
+      const montado = await montarPacote(tx, ideia, vez.motivo, lida)
+      const { ateSeq } = montado
+      const restrito = await restringirAoExecutor(
+        tx,
+        ideia,
+        escolha.executor,
+        montado.ferramentas,
+        agora,
+      )
+      const ferramentas = { ...montado.ferramentas, ...restrito }
+      const pacote = { ...montado.pacote, ferramentas: restrito }
       const turno = await tx.turnoDePlanejamento.create({
         data: {
           ideiaId: ideia.id,

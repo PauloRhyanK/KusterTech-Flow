@@ -103,3 +103,5 @@ Só `mensagem` é obrigatório. Exemplo mínimo:
 FABRICA_RESPOSTA_INICIO
 {"mensagem": "O agendamento pede o motivo da consulta: é dado de saúde. Peça só nome e telefone.", "propostas": {"decisoes": [{"texto": "Não pedir o motivo da consulta no agendamento"}]}}
 FABRICA_RESPOSTA_FIM
+
+Responda só com o JSON pedido entre os marcadores, sem cercas de código: vale para qualquer executor (Claude, Codex ou Antigravity).

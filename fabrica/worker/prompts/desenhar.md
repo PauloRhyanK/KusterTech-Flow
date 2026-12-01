@@ -27,3 +27,5 @@ FABRICA_RESPOSTA_FIM
 - `mensagem`: uma ou duas frases para o dono, em português do Brasil.
 - `resumo`: até 120 caracteres; aparece na lista de versões.
 - `mudancas`: de 1 a 8 itens; `sinal` é `+` (entrou), `~` (mudou) ou `-` (saiu).
+
+Responda só com o JSON pedido entre os marcadores, sem cercas de código: vale para qualquer executor (Claude, Codex ou Antigravity).

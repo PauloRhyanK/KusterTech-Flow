@@ -10,6 +10,7 @@ import { removerFonte } from '@/modules/conhecimento/fontes'
 import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
+import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -224,7 +225,6 @@ export async function configurarIdeia(
   agora: Date = new Date(),
 ): Promise<void> {
   exigirPermissao(s, 'configuracoes.gerenciar')
-  if (lerParceiro(e.parceiro) === null) throw new ErroDeDominio('Escolha um parceiro ligado.')
   if (!umDe(AUTONOMIAS, e.autonomiaDoPlanejamento)) throw new ErroDeDominio('Escolha a autonomia.')
   if (!umDe(APROVACOES_VISUAIS, e.aprovacaoVisual)) {
     throw new ErroDeDominio('Escolha como aprovar os desenhos.')
@@ -247,6 +247,10 @@ export async function configurarIdeia(
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
 
   await db.$transaction(async (tx) => {
+    // o parceiro é o `executor:modelo` de uma conta ligada agora em Contas e cotas (E22), conferido na transação
+    if (lerParceiro(e.parceiro, await contasLigadas(tx)) === null) {
+      throw new ErroDeDominio('Escolha um parceiro ligado.')
+    }
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
       select: {
