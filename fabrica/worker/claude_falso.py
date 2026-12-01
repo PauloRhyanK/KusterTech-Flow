@@ -11,8 +11,13 @@ pedido = args[args.index("-p") + 1]
 sessao = args[args.index("--resume") + 1] if "--resume" in args else "sessao-falsa-1"
 
 
+EVENTOS = []  # eventos do stream antes do resultado (ferramentas usadas)
+
+
 def fim(texto, erro=False, codigo=0):
     print(json.dumps({"type": "system", "subtype": "init", "session_id": sessao}))
+    for evento in EVENTOS:
+        print(json.dumps(evento))
     print(json.dumps({
         "type": "result", "is_error": erro, "result": texto, "session_id": sessao,
         "usage": {"input_tokens": 10, "output_tokens": 5}, "total_cost_usd": 0.0123,
@@ -127,6 +132,14 @@ if "_ESTUDIO_TURNO.json" in pedido:
         "arquivos": sorted(p for p in os.listdir(".") if p != "_ESTUDIO_TURNO.json"),
         "bloqueadas": [b for b in bloqueadas if not b.startswith("--")],
     }
+    if "USA_A_WEB" in ultima:
+        # duas buscas e um navegador que deram certo, uma busca negada e uma leitura (não é da web)
+        for i, (nome, erro) in enumerate([("WebSearch", False), ("WebSearch", False), ("WebSearch", True),
+                                         ("mcp__playwright__browser_navigate", False), ("Read", False)]):
+            EVENTOS.append({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": f"u{i}", "name": nome, "input": {}}]}})
+            EVENTOS.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"u{i}", "is_error": erro}]}})
     if "PEDE_FERRAMENTA" in ultima:
         resposta["pedidosDeFerramenta"] = [CONHECIMENTO]
     if "SEMPRE_PEDE" in ultima:

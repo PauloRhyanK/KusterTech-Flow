@@ -272,10 +272,13 @@ class ClienteFlow:
             raise TurnoObsoleto("POST ferramenta: o turno não é mais deste worker")
         raise FlowIndisponivel(f"POST ferramenta: HTTP {status}")
 
-    def confirmar_leitura(self, turno_id: str, projeto_id: str, caminhos: list[str]) -> list[str]:
-        """Conta ao Flow os caminhos lidos de fato de um projeto autorizado; devolve as refs citáveis.
-        403/413/422: nenhuma; 409: `TurnoObsoleto`; outro: indisponível."""
+    def confirmar_leitura(self, turno_id: str, projeto_id: str, caminhos: list[str], ms: int | None = None) -> list[str]:
+        """Conta ao Flow os caminhos lidos de fato de um projeto autorizado; devolve as refs citáveis. `ms`: quanto
+        a leitura levou no worker (E21; o Flow limita). 403/413/422: nenhuma; 409: `TurnoObsoleto`; outro:
+        indisponível."""
         corpo = {"leitura": {"projetoId": projeto_id, "caminhos": list(caminhos)}}
+        if ms is not None:
+            corpo["leitura"]["ms"] = ms
         status, r = self._chamar("POST", f"/api/estudio/worker/turnos/{turno_id}/ferramentas", corpo)
         if status == 200 and isinstance(r, dict) and isinstance(r.get("refs"), list):
             return [x for x in r["refs"] if isinstance(x, str)]

@@ -204,6 +204,12 @@ class BuscasTest(unittest.TestCase):
         self.assertEqual(corpo, {"leitura": {"projetoId": "p", "caminhos": ["LEIA.md"]}})
         self.assertEqual(c.confirmar_leitura("t1", "p", ["x"]), [])
 
+    def test_confirmar_leitura_leva_o_tempo_da_leitura_no_worker(self):
+        c, t = cliente((200, {"refs": []}))
+        c.confirmar_leitura("t1", "p", [], ms=1234)
+        _, _, _, corpo = t.chamadas[0]
+        self.assertEqual(corpo, {"leitura": {"projetoId": "p", "caminhos": [], "ms": 1234}})
+
     def test_confirmar_leitura_409_e_turno_obsoleto(self):
         c, _ = cliente((409, {"resultado": "obsoleto"}))
         with self.assertRaises(flow.TurnoObsoleto):

@@ -124,3 +124,59 @@ export function ferramentasLiberadas(
     return modo === 'auto' || (modo === 'manual' && pedidasPeloDono.includes(f.nome))
   }).map((f) => f.nome)
 }
+
+// ---------------------------------------------------------------- medida (E21)
+
+/** Teto do tempo de uma chamada (10 min): número do worker é de fora; acima disso é cortado. */
+export const MAX_MS_DA_FERRAMENTA = 10 * 60_000
+/** Usos de cada ferramenta do CLI por turno (o mesmo `MAX_USOS_POR_FERRAMENTA` do adaptador do worker). */
+export const MAX_USOS_DO_CLI = 50
+const MAX_NOMES_DO_CLI = 20
+
+/** As ferramentas do navegador que o worker libera (`NAVEGADOR_PERMITIDO` de `estudio.py`, conferido por teste). */
+export const NAVEGADOR_DO_CLI = [
+  'browser_navigate',
+  'browser_navigate_back',
+  'browser_snapshot',
+  'browser_click',
+  'browser_hover',
+  'browser_type',
+  'browser_press_key',
+  'browser_select_option',
+  'browser_take_screenshot',
+  'browser_wait_for',
+  'browser_tabs',
+  'browser_resize',
+  'browser_close',
+] as const
+
+const DA_WEB = ['WebSearch', 'WebFetch']
+const DO_NAVEGADOR = /^mcp__[A-Za-z0-9-]{1,40}__([a-z_]{1,40})$/
+
+function nomeDoCliConhecido(nome: string): boolean {
+  if (DA_WEB.includes(nome)) return true
+  const m = DO_NAVEGADOR.exec(nome)
+  return m !== null && (NAVEGADOR_DO_CLI as readonly string[]).includes(m[1]!)
+}
+
+/** Tempo medido de uma chamada: inteiro de 0 ao teto; negativo, NaN ou fora de número = sem medida (`null`). */
+export function msDaFerramenta(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null
+  return Math.min(Math.round(v), MAX_MS_DA_FERRAMENTA)
+}
+
+/**
+ * Uso das ferramentas do CLI que o worker contou no turno (E21): só nomes conhecidos (web e navegador liberado),
+ * contagem inteira de 1 a 50 (acima, cortada), até 20 nomes. O resto é descartado sem derrubar o turno.
+ */
+export function lerFerramentasDoCli(v: unknown): Record<string, number> {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return {}
+  const lido: Record<string, number> = {}
+  for (const [nome, n] of Object.entries(v)) {
+    if (Object.keys(lido).length >= MAX_NOMES_DO_CLI) break
+    if (!nomeDoCliConhecido(nome)) continue
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) continue
+    lido[nome] = Math.min(n, MAX_USOS_DO_CLI)
+  }
+  return lido
+}
