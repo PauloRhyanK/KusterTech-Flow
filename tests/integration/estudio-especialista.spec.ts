@@ -399,4 +399,40 @@ describe('revisão do #376', () => {
     ).toMatchObject({ estado: 'cancelado', turnoId: null })
     expect(await db.turnoDePlanejamento.count({ where: { finalidade: 'especialista' } })).toBe(0)
   })
+
+  test('limite de uso não conta nas 3 falhas seguidas do especialista', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, seguranca, AGORA)
+    let agora = AGORA
+    for (let i = 1; i <= 3; i++) {
+      const t = await pedir(agora)
+      expect(t?.finalidade).toBe('especialista')
+      const retornoEm = new Date(agora.getTime() + 30 * 60_000).toISOString()
+      expect(await enviar(a, t!, { tipo: 'limite_de_uso', retornoEm }, agora)).toBe('aplicado')
+      expect(
+        (await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } })).estado,
+      ).toBe('aberto')
+      agora = new Date(agora.getTime() + 2 * 60 * 60_000)
+    }
+    expect(
+      await db.mensagemDaIdeia.count({ where: { ideiaId, texto: AVISO_DO_ESPECIALISTA_FALHO } }),
+    ).toBe(0)
+    expect((await pedir(agora))?.finalidade).toBe('especialista')
+  })
+
+  test('limite de uso não conta nas 3 falhas seguidas do desenhar', async () => {
+    const { pedidoId } = await criarCenario(a)
+    let agora = AGORA
+    for (let i = 1; i <= 3; i++) {
+      const t = await pedir(agora)
+      expect(t?.finalidade).toBe('desenhar')
+      const retornoEm = new Date(agora.getTime() + 30 * 60_000).toISOString()
+      await enviar(a, t!, { tipo: 'limite_de_uso', retornoEm }, agora)
+      expect((await db.pedidoNaTela.findUniqueOrThrow({ where: { id: pedidoId! } })).estado).toBe(
+        'aberto',
+      )
+      agora = new Date(agora.getTime() + 2 * 60 * 60_000)
+    }
+    expect((await pedir(agora))?.finalidade).toBe('desenhar')
+  })
 })

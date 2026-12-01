@@ -646,6 +646,20 @@ export async function numeroDaTela(tx: Tx | typeof db, telaId: string): Promise<
   )
 }
 
+/**
+ * Falhas seguidas, do turno mais novo para trás: o fim da cota (`limite_de_uso`) não é falha do agente e não
+ * conta (nem interrompe a sequência); o recuo até a volta da cota continua valendo pelo `tentarDepoisDe`.
+ */
+function falhasSemACota(turnos: readonly { falhou: boolean; resultado: unknown }[]): number {
+  let n = 0
+  for (const t of turnos) {
+    if ((t.resultado as { tipo?: unknown } | null)?.tipo === 'limite_de_uso') continue
+    if (!t.falhou) break
+    n++
+  }
+  return n
+}
+
 /** Turnos `desenhar` da ideia desde o pedido: o último e as falhas seguidas (o recuo é o de sempre). */
 async function falhasDoDesenho(
   tx: Tx,
@@ -661,13 +675,9 @@ async function falhasDoDesenho(
     },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
-    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true },
+    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true, resultado: true },
   })
-  let falhasSeguidas = 0
-  for (const t of turnos) {
-    if (!t.falhou) break
-    falhasSeguidas++
-  }
+  const falhasSeguidas = falhasSemACota(turnos)
   const u = turnos[0]
   return {
     ultimoTurno: u
@@ -866,13 +876,9 @@ async function falhasDoPedidoDeEspecialista(
     },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
-    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true },
+    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true, resultado: true },
   })
-  let falhasSeguidas = 0
-  for (const t of turnos) {
-    if (!t.falhou) break
-    falhasSeguidas++
-  }
+  const falhasSeguidas = falhasSemACota(turnos)
   const u = turnos[0]
   return {
     ultimoTurno: u
