@@ -1280,6 +1280,40 @@ class EstudioEmOutrosExecutoresTest(unittest.TestCase):
         self.assertIn("Antigravity", r["motivo"])
 
 
+class CodexSemBuscaDesligadaTest(unittest.TestCase):
+    """Revisão do #384: Codex que não aceita `web_search="disabled"` fica fora dos turnos do Estúdio, com motivo; a
+    etapa (D1) continua."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.ContasTest.worker
+    _com_outros = tw.ExecutoresTest._com_outros
+    _tarefa = EstudioEmOutrosExecutoresTest._tarefa
+
+    def test_codex_antigo_recusa_o_estudio_e_faz_a_etapa(self):
+        self._com_outros()
+        antigo = pathlib.Path(tempfile.mkdtemp()) / "codex"
+        antigo.write_text(
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "if sys.argv[1:] == ['--version']:\n    print('codex-cli 0.40.0'); sys.exit(0)\n"
+            f"os.execv(sys.executable, [sys.executable, {tw.CODEX_FALSO!r}, *sys.argv[1:]])\n"
+        )
+        antigo.chmod(0o755)
+        import config as cfg
+
+        self.config.contas["fabrica-codex"] = cfg.Conta("fabrica-codex", "codex", str(antigo), ("gpt-6.2-sol",))
+        f = FlowComFerramentas([
+            self._tarefa(),
+            tw.tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol"),
+        ])
+        w = self.worker(f)
+        w.ciclo()
+        w.ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("web_search", r["motivo"])
+        self.assertEqual(f.enviados[1][1]["resultado"]["tipo"], "pr_aberto")
+
+
 class CodexPelaEntradaTest(unittest.TestCase):
     """Revisão do #384: o pedido do Codex vai pela entrada padrão (`codex exec -`) e as continuações somam no máximo
     ~60 KB, cortando os resultados mais antigos com uma nota."""

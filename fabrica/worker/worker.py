@@ -18,6 +18,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import adaptador_claude  # noqa: E402
+import adaptador_codex  # noqa: E402
 import executores  # noqa: E402
 import buscador as buscador_  # noqa: E402
 import caixa as caixa_  # noqa: E402
@@ -270,6 +271,8 @@ class Worker:
             finalidade = tarefa.get("finalidade", "executar")
             if conta.executor != "claude" and finalidade != "executar":
                 recusa = estudio.recusa_do_executor(conta.executor, finalidade)
+                if recusa is None and conta.executor == "codex" and finalidade in estudio.FINALIDADES:
+                    recusa = self._codex_sem_busca(conta)
                 if recusa is not None:
                     return {"tipo": "erro_de_configuracao", "motivo": _motivo(recusa)}
         else:
@@ -283,6 +286,15 @@ class Worker:
             finally:
                 self.workspace.agente = anterior
                 self._conta = self.contas[self.conta_padrao]
+
+    def _codex_sem_busca(self, conta) -> str | None:
+        """O Codex da conta garante `web_search="disabled"`? Conferido uma vez por binário (revisão do #384)."""
+        cache = self.__dict__.setdefault("_busca_do_codex", {})
+        if conta.binario not in cache:
+            cache[conta.binario] = adaptador_codex.motivo_sem_busca_desligada(conta.binario)
+            if cache[conta.binario]:
+                print(f"conta {conta.chave}: {cache[conta.binario]}", file=sys.stderr)
+        return cache[conta.binario]
 
     def _executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         repo = tarefa["repo"]
