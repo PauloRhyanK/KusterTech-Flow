@@ -5,6 +5,7 @@ import {
   aprovadasParaOTeste,
   comparacoesDoResultado,
   historicoDasVersoes,
+  semLinks,
   VERSOES_NO_HISTORICO,
   respostaDoCriticoSchema,
   respostaDoDonoSchema,
@@ -376,5 +377,23 @@ describe('comparacoesDoResultado (E20)', () => {
       linhas: [],
       descartadas: 1,
     })
+  })
+})
+
+describe('semLinks (E20)', () => {
+  test('tira todo <link> (preconnect, dns-prefetch, folha de estilo), em qualquer caixa', () => {
+    const html =
+      '<head><link rel="preconnect" href="https://x.invalid"><LINK REL=dns-prefetch HREF=//y.invalid>' +
+      "<link\nrel='stylesheet' href='a.css'/></head><main>ok</main>"
+    expect(semLinks(html)).toBe('<head></head><main>ok</main>')
+  })
+
+  test('aspas com > dentro não deixam pedaço da tag', () => {
+    expect(semLinks('<link href="a>b" rel=preconnect><p>x</p>')).toBe('<p>x</p>')
+  })
+
+  test('tag emendada depois de tirar uma também sai; <linkx> e texto ficam', () => {
+    expect(semLinks('<li<link rel=x>nk rel=preconnect href=//z.invalid>')).toBe('')
+    expect(semLinks('<linkx>link</linkx>')).toBe('<linkx>link</linkx>')
   })
 })

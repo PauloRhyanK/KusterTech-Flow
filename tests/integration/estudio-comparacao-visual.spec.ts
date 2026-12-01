@@ -550,11 +550,11 @@ describe('o Flow guarda a comparação visual (E20)', () => {
     expect(await db.comparacaoVisual.count({ where: { demandaId } })).toBe(0)
   })
 
-  test('o HTML aprovado vai sem <meta http-equiv>', async () => {
+  test('o HTML aprovado vai sem <meta http-equiv> nem <link>', async () => {
     await db.versaoDaTela.update({
       where: { id: telas[0]!.versaoId },
       data: {
-        html: '<head><META HTTP-EQUIV="refresh" content="0;url=https://exemplo.invalid"></head><main>ok</main>',
+        html: '<head><META HTTP-EQUIV="refresh" content="0;url=https://exemplo.invalid"><link rel="dns-prefetch" href="//exemplo.invalid"></head><main>ok</main>',
       },
     })
     await demandaEmTeste(rotas())

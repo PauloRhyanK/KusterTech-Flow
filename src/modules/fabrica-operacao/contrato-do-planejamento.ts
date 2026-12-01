@@ -319,3 +319,45 @@ export function comparacoesDoResultado(
 /** O nome do arquivo COMPARACAO de uma rota: `desktop-<indice>-aprovada.png` ou `-diferenca.png`. */
 export const nomeDaImagemDaComparacao = (indice: number, papel: 'aprovada' | 'diferenca') =>
   `desktop-${indice}-${papel}.png`
+
+const ABRE_LINK = /<link(?=[\s/>])/gi
+
+/** Fim de uma tag aberta em `de` (depois do `>`); aspas só contam depois de `=`, como no navegador. */
+function fimDaTag(html: string, de: number): number {
+  for (let j = de; j < html.length; j++) {
+    if (html[j] === '>') return j + 1
+    if (html[j] !== '=') continue
+    j++
+    while (j < html.length && /\s/.test(html[j]!)) j++
+    const aspa = html[j]
+    if (aspa === '"' || aspa === "'") {
+      const fecha = html.indexOf(aspa, j + 1)
+      if (fecha < 0) return html.length
+      j = fecha
+    } else {
+      j--
+    }
+  }
+  return html.length
+}
+
+/**
+ * Tira todo `<link>` do HTML aprovado antes do teste (E20): no navegador sem rede nenhum deles carrega, e
+ * `preconnect`/`dns-prefetch` poderiam resolver um nome fora da rota bloqueada. Repete até estabilizar,
+ * porque tirar uma tag pode emendar outra.
+ */
+export function semLinks(html: string): string {
+  let atual = html
+  for (;;) {
+    let saida = ''
+    let desde = 0
+    for (const m of atual.matchAll(ABRE_LINK)) {
+      if (m.index < desde) continue
+      saida += atual.slice(desde, m.index)
+      desde = fimDaTag(atual, m.index + m[0].length)
+    }
+    saida += atual.slice(desde)
+    if (saida === atual) return saida
+    atual = saida
+  }
+}

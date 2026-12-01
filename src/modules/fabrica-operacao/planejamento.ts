@@ -33,6 +33,7 @@ import {
   comparacoesDoResultado,
   nomeDaImagemDaComparacao,
   resultadoDoTesteSchema,
+  semLinks,
   type ComparacaoPedida,
   VERSOES_NO_HISTORICO,
   type VersaoAnterior,
@@ -782,8 +783,9 @@ async function aprovadasDoTeste(
     semEspaco: livre < ESPACO_MINIMO_DAS_COMPARACOES,
   })
   return {
-    // o HTML é conteúdo de fora: sem `<meta http-equiv>` (refresh, CSP), como no visualizador do Flow
-    enviadas: r.enviadas.map((a) => ({ ...a, html: semMetaHttpEquiv(a.html) })),
+    // o HTML é conteúdo de fora: sem `<meta http-equiv>` (refresh, CSP), como no visualizador do Flow, e sem
+    // `<link>` (preconnect e dns-prefetch resolveriam nomes fora da rota bloqueada)
+    enviadas: r.enviadas.map((a) => ({ ...a, html: semLinks(semMetaHttpEquiv(a.html)) })),
     // a rota vai junto: o plano pode mudar até o resultado chegar
     pedidas: r.pedidas.map((p) => ({ ...p, rota: rotaDoQa(rotas[p.indice]) })),
   }
