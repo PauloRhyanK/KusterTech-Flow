@@ -25,6 +25,8 @@ export interface Escolha {
 export interface ContaLigada {
   chave: string
   executor: Exclude<Executor, 'conteiner'>
+  /** `assinatura` (cota do plano) ou `api` (chave de API, só entra pela fila da demanda/ideia). */
+  tipo: 'assinatura' | 'api'
   ordem: number
   modeloPadrao: string
   modelos: readonly string[]

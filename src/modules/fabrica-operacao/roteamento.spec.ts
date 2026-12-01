@@ -16,6 +16,7 @@ const DEPOIS = new Date('2026-11-29T19:00:00Z')
 const PRINCIPAL: ContaLigada = {
   chave: 'fabrica',
   executor: 'claude',
+  tipo: 'assinatura',
   ordem: 1,
   modeloPadrao: 'sonnet',
   modelos: ['opus', 'sonnet', 'haiku'],
@@ -24,6 +25,7 @@ const RESERVA: ContaLigada = { ...PRINCIPAL, chave: 'fabrica-reserva', ordem: 2 
 const CODEX: ContaLigada = {
   chave: 'fabrica-codex',
   executor: 'codex',
+  tipo: 'assinatura',
   ordem: 3,
   modeloPadrao: 'gpt-6.2-sol',
   modelos: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-luna'],
@@ -31,6 +33,7 @@ const CODEX: ContaLigada = {
 const AGY: ContaLigada = {
   chave: 'fabrica-agy',
   executor: 'agy',
+  tipo: 'assinatura',
   ordem: 4,
   modeloPadrao: 'gemini-4-neon-high',
   modelos: ['gemini-4-neon-high', 'gemini-4-carbon-high', 'gemini-3.8-flash-medium'],

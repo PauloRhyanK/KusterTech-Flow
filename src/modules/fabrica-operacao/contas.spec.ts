@@ -12,6 +12,7 @@ const CONTAS: ContaLigada[] = [
   {
     chave: 'fabrica-reserva',
     executor: 'claude',
+    tipo: 'assinatura',
     ordem: 2,
     modeloPadrao: 'sonnet',
     modelos: ['opus', 'sonnet'],
@@ -19,6 +20,7 @@ const CONTAS: ContaLigada[] = [
   {
     chave: 'fabrica',
     executor: 'claude',
+    tipo: 'assinatura',
     ordem: 1,
     modeloPadrao: 'sonnet',
     modelos: ['opus', 'sonnet', 'haiku'],
@@ -26,6 +28,7 @@ const CONTAS: ContaLigada[] = [
   {
     chave: 'fabrica-codex',
     executor: 'codex',
+    tipo: 'assinatura',
     ordem: 3,
     modeloPadrao: 'gpt-6.2-sol',
     modelos: ['gpt-6.2-sol', 'gpt-6.2-astra'],

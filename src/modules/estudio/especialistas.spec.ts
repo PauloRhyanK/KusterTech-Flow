@@ -27,6 +27,7 @@ const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
 const conta = (o: Partial<ContaLigada> = {}): ContaLigada => ({
   chave: 'fabrica',
   executor: 'claude',
+  tipo: 'assinatura',
   ordem: 0,
   modeloPadrao: 'sonnet',
   modelos: ['opus', 'sonnet'],

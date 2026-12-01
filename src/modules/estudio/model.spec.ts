@@ -36,6 +36,7 @@ const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
 const CLAUDE: ContaLigada = {
   chave: 'fabrica',
   executor: 'claude',
+  tipo: 'assinatura',
   ordem: 1,
   modeloPadrao: 'sonnet',
   modelos: ['opus', 'sonnet', 'haiku'],
@@ -43,6 +44,7 @@ const CLAUDE: ContaLigada = {
 const CODEX: ContaLigada = {
   chave: 'fabrica-codex',
   executor: 'codex',
+  tipo: 'assinatura',
   ordem: 3,
   modeloPadrao: 'gpt-6.2-sol',
   modelos: ['gpt-6.2-sol', 'gpt-6.2-astra'],
@@ -50,6 +52,7 @@ const CODEX: ContaLigada = {
 const AGY: ContaLigada = {
   chave: 'fabrica-agy',
   executor: 'agy',
+  tipo: 'assinatura',
   ordem: 4,
   modeloPadrao: 'gemini-4-neon-high',
   modelos: ['gemini-4-neon-high'],

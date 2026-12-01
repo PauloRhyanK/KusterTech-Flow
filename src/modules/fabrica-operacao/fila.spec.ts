@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import { filaTemChave, validarFila } from './fila'
+import type { ContaLigada } from './roteamento'
+
+const conta = (o: Partial<ContaLigada> & Pick<ContaLigada, 'chave'>): ContaLigada => ({
+  executor: 'claude',
+  tipo: 'assinatura',
+  ordem: 0,
+  modeloPadrao: 'opus',
+  modelos: ['opus', 'sonnet'],
+  ...o,
+})
+
+const LIGADAS: ContaLigada[] = [
+  conta({ chave: 'fabrica' }),
+  conta({ chave: 'fabrica-reserva', ordem: 1 }),
+  conta({ chave: 'fabrica-sonnet', ordem: 2, modelos: ['sonnet'] }),
+  conta({ chave: 'fabrica-api', ordem: 3, tipo: 'api' }),
+  conta({ chave: 'fabrica-codex', executor: 'codex', modeloPadrao: 'gpt', modelos: ['gpt'] }),
+  conta({ chave: 'fabrica-codex-api', executor: 'codex', tipo: 'api', modelos: [] }),
+]
+
+const fila = (contas: string[], tetoApiUsd: number | null = null) => ({ contas, tetoApiUsd })
+
+describe('validarFila', () => {
+  it('aceita fila vazia', () => {
+    expect(validarFila(fila([]), 'claude', 'opus', LIGADAS)).toEqual({ ok: true })
+  })
+
+  it('aceita assinatura reserva e chave com teto', () => {
+    const r = validarFila(fila(['fabrica-reserva', 'fabrica-api'], 50), 'claude', 'opus', LIGADAS)
+    expect(r).toEqual({ ok: true })
+  })
+
+  it('recusa conta de outro executor', () => {
+    const r = validarFila(fila(['fabrica', 'fabrica-codex']), 'claude', 'opus', LIGADAS)
+    expect(r).toEqual({ ok: false, erro: 'A fila só pode ter contas do mesmo executor.' })
+  })
+
+  it('recusa conta repetida', () => {
+    const r = validarFila(fila(['fabrica', 'fabrica']), 'claude', 'opus', LIGADAS)
+    expect(r).toEqual({ ok: false, erro: 'Conta repetida na fila.' })
+  })
+
+  it('recusa conta inexistente ou desligada', () => {
+    const r = validarFila(fila(['fabrica-fantasma']), 'claude', 'opus', LIGADAS)
+    expect(r).toEqual({ ok: false, erro: 'Essa conta não está ligada.' })
+  })
+
+  it('recusa conta de assinatura sem o modelo', () => {
+    const r = validarFila(fila(['fabrica-sonnet']), 'claude', 'opus', LIGADAS)
+    expect(r).toEqual({ ok: false, erro: 'A conta fabrica-sonnet não tem esse modelo.' })
+  })
+
+  it.each([null, 0])('exige teto com a chave na fila (teto %s)', (teto) => {
+    const r = validarFila(fila(['fabrica', 'fabrica-api'], teto), 'claude', 'opus', LIGADAS)
+    expect(r).toEqual({
+      ok: false,
+      erro: 'Com a chave de API na fila, o teto em US$ é obrigatório.',
+    })
+  })
+
+  it('recusa chave de API de executor que não é o claude', () => {
+    const r = validarFila(fila(['fabrica-codex-api'], 10), 'codex', 'gpt', LIGADAS)
+    expect(r).toEqual({ ok: false, erro: 'Só a chave da Anthropic é aceita por enquanto.' })
+  })
+})
+
+describe('filaTemChave', () => {
+  it('detecta a conta de API na fila', () => {
+    expect(filaTemChave(fila(['fabrica', 'fabrica-api'], 5), LIGADAS)).toBe(true)
+    expect(filaTemChave(fila(['fabrica']), LIGADAS)).toBe(false)
+    expect(filaTemChave(fila([]), LIGADAS)).toBe(false)
+  })
+})
