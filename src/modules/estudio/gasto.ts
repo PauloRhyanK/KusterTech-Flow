@@ -7,7 +7,7 @@ import { formatarTokens } from '@/modules/fabrica-operacao/cotas'
 export interface GastoDaIdeia {
   tempoMs: number
   tokens: number | null
-  /** Turnos e execuções que não trouxeram tokens. */
+  /** Turnos e execuções que não trouxeram tokens (contam juntos). */
   semMedida: number
 }
 
@@ -21,19 +21,26 @@ export function textoDoTempo(ms: number | null): string {
   return min % 60 === 0 ? `${h} h` : `${h} h ${min % 60} min`
 }
 
-/** "1,2 mi" | "640 mil (2 sem medida)" | "sem medida". */
+/** "(2 turnos ou execuções sem medida)"; vazio sem nada faltando. Turnos e execuções contam juntos. */
+function parteSemMedida(semMedida: number): string {
+  if (semMedida <= 0) return ''
+  return semMedida === 1
+    ? ' (1 turno ou execução sem medida)'
+    : ` (${semMedida} turnos ou execuções sem medida)`
+}
+
+/** "1,2 mi" | "640 mil (2 turnos ou execuções sem medida)" | "sem medida". */
 export function textoDosTokens(tokens: number | null, semMedida: number): string {
   if (tokens === null) return 'sem medida'
-  const base = formatarTokens(tokens)
-  return semMedida > 0 ? `${base} (${semMedida} sem medida)` : base
+  return `${formatarTokens(tokens)}${parteSemMedida(semMedida)}`
 }
 
 /** "1,2 mi tokens · 48 min" | "tokens sem medida · 6 min" | "sem medida" (nada medido ainda). */
 export function textoDoGasto(g: GastoDaIdeia): string {
   if (g.tokens === null && g.tempoMs === 0) return 'sem medida'
-  const parte =
-    g.semMedida > 0 ? ` (${g.semMedida} ${g.semMedida === 1 ? 'turno' : 'turnos'} sem medida)` : ''
   const tokens =
-    g.tokens === null ? 'tokens sem medida' : `${formatarTokens(g.tokens)} tokens${parte}`
+    g.tokens === null
+      ? 'tokens sem medida'
+      : `${formatarTokens(g.tokens)} tokens${parteSemMedida(g.semMedida)}`
   return `${tokens} · ${textoDoTempo(g.tempoMs)}`
 }

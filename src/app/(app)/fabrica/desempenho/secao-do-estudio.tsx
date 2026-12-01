@@ -60,7 +60,7 @@ export function SecaoDoEstudio({ m }: { m: MetricasDoEstudio | null }) {
         <p className="text-sm text-text-secondary">Nenhum uso do Estúdio no período.</p>
       ) : (
         <>
-          <Tabela nome="Ideias" colunas={['Ideia', 'Turnos', 'Tokens', 'Tempo']}>
+          <Tabela nome="Ideias" colunas={['Ideia', 'Turnos e execuções', 'Tokens', 'Tempo']}>
             {m.porIdeia.map((i) => (
               <tr key={i.ideiaId}>
                 <td>{i.titulo}</td>
@@ -71,7 +71,7 @@ export function SecaoDoEstudio({ m }: { m: MetricasDoEstudio | null }) {
             ))}
           </Tabela>
           <div className="grid gap-4 lg:grid-cols-2">
-            <Tabela nome="Modelos" colunas={['Modelo', 'Turnos', 'Tokens', 'Tempo']}>
+            <Tabela nome="Modelos" colunas={['Modelo', 'Turnos e execuções', 'Tokens', 'Tempo']}>
               {m.porModelo.map((x) => (
                 <tr key={x.modelo}>
                   <td className="whitespace-nowrap">{x.modelo}</td>

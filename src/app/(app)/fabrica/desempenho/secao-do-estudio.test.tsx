@@ -67,6 +67,11 @@ describe('SecaoDoEstudio', () => {
     // sem medida, nunca zero
     expect(ideias.getByText('sem medida')).toBeInTheDocument()
     expect(within(tabela('Modelos')).getByText('codex:gpt-6.2-sol')).toBeInTheDocument()
+    // turnos e execuções contam juntos (a execução da filha também é medida)
+    for (const nome of ['Ideias', 'Modelos'])
+      expect(
+        within(tabela(nome)).getByRole('columnheader', { name: 'Turnos e execuções' }),
+      ).toBeInTheDocument()
     expect(
       screen.getByText('Tokens são por turno; ferramenta mostra chamadas e tempo.', {
         exact: false,

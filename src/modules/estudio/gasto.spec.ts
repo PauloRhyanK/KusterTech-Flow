@@ -15,7 +15,8 @@ describe('textoDosTokens', () => {
   test('sem medida nunca vira zero', () => {
     expect(textoDosTokens(null, 3)).toBe('sem medida')
     expect(textoDosTokens(1_200_000, 0)).toBe('1,2 mi')
-    expect(textoDosTokens(640_000, 2)).toBe('640 mil (2 sem medida)')
+    expect(textoDosTokens(640_000, 2)).toBe('640 mil (2 turnos ou execuções sem medida)')
+    expect(textoDosTokens(640_000, 1)).toBe('640 mil (1 turno ou execução sem medida)')
   })
 })
 
@@ -28,7 +29,7 @@ describe('textoDoGasto', () => {
 
   test('parte sem medida é dita', () => {
     expect(textoDoGasto({ tempoMs: 21 * 60_000, tokens: 640_000, semMedida: 1 })).toBe(
-      '640 mil tokens (1 turno sem medida) · 21 min',
+      '640 mil tokens (1 turno ou execução sem medida) · 21 min',
     )
   })
 
