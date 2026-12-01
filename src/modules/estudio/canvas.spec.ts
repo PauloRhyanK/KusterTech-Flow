@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import {
+  efeitoDaAprovacao,
+  efeitoDeManter,
+  elementoSchema,
+  podeAprovar,
+  podePedirMudanca,
   versaoVigente,
   alvosDeNavegacao,
   htmlComparavel,
@@ -422,5 +427,117 @@ describe('versaoVigente (decisão 14)', () => {
   test('sem vigente, a mais nova não recusada; sem versão, null', () => {
     expect(versaoVigente([v(2, 'recusada'), v(1, 'antiga')])).toEqual(v(1, 'antiga'))
     expect(versaoVigente([])).toBeNull()
+  })
+})
+
+describe('podePedirMudanca (E8a)', () => {
+  const ok = {
+    ideiaEstado: 'explorando',
+    versaoBaseEhAtual: true,
+    pedidoAbertoNaTela: false,
+    texto: 'Botão maior',
+  }
+  test('pode', () => {
+    expect(podePedirMudanca(ok)).toEqual({ ok: true })
+  })
+  test('ideia fora da conversa', () => {
+    expect(podePedirMudanca({ ...ok, ideiaEstado: 'consolidada' })).toEqual({
+      ok: false,
+      motivo: 'Comece a conversa antes de pedir.',
+    })
+  })
+  test('base que não é a atual', () => {
+    expect(podePedirMudanca({ ...ok, versaoBaseEhAtual: false })).toEqual({
+      ok: false,
+      motivo: 'Há uma versão mais nova desta tela.',
+    })
+  })
+  test('pedido já aberto na tela', () => {
+    expect(podePedirMudanca({ ...ok, pedidoAbertoNaTela: true })).toEqual({
+      ok: false,
+      motivo: 'Já há um pedido nesta tela; espere o parceiro.',
+    })
+  })
+  test('texto vazio', () => {
+    expect(podePedirMudanca({ ...ok, texto: '   ' })).toEqual({
+      ok: false,
+      motivo: 'Diga o que mudar.',
+    })
+  })
+})
+
+describe('podeAprovar (E8b)', () => {
+  test('a proposta mais nova pode', () => {
+    expect(podeAprovar({ estado: 'proposta', ehAMaisNova: true })).toEqual({ ok: true })
+  })
+  test('uma que não é a mais nova', () => {
+    expect(podeAprovar({ estado: 'proposta', ehAMaisNova: false })).toEqual({
+      ok: false,
+      motivo: 'Há uma versão mais nova desta tela.',
+    })
+  })
+  test('só proposta', () => {
+    for (const estado of ['aprovada', 'antiga', 'recusada', 'substituida'] as const) {
+      expect(podeAprovar({ estado, ehAMaisNova: true })).toEqual({
+        ok: false,
+        motivo: 'Só uma versão proposta pode ser aprovada.',
+      })
+    }
+  })
+})
+
+describe('efeitoDaAprovacao e efeitoDeManter (E8b)', () => {
+  test('aprovar v3 com v2 aprovada → v3 aprovada, v2 substituida', () => {
+    expect(
+      efeitoDaAprovacao(
+        [
+          { id: 'v3', estado: 'proposta' },
+          { id: 'v2', estado: 'aprovada' },
+          { id: 'v1', estado: 'antiga' },
+        ],
+        'v3',
+      ),
+    ).toEqual([
+      { id: 'v3', estado: 'aprovada' },
+      { id: 'v2', estado: 'substituida' },
+    ])
+  })
+  test('aprovar v3 com v1 e v2 propostas → v1 e v2 antigas', () => {
+    expect(
+      efeitoDaAprovacao(
+        [
+          { id: 'v3', estado: 'proposta' },
+          { id: 'v2', estado: 'proposta' },
+          { id: 'v1', estado: 'proposta' },
+        ],
+        'v3',
+      ),
+    ).toEqual([
+      { id: 'v3', estado: 'aprovada' },
+      { id: 'v2', estado: 'antiga' },
+      { id: 'v1', estado: 'antiga' },
+    ])
+  })
+  test('manter recusa a v3 e a aprovada volta a ser a atual', () => {
+    const versoes = [
+      { id: 'v3', numero: 3, estado: 'proposta' as const },
+      { id: 'v2', numero: 2, estado: 'aprovada' as const },
+    ]
+    expect(efeitoDeManter(versoes, 'v3')).toEqual([{ id: 'v3', estado: 'recusada' }])
+  })
+  test('manter só recusa uma proposta', () => {
+    expect(efeitoDeManter([{ id: 'v2', numero: 2, estado: 'aprovada' }], 'v2')).toEqual([])
+  })
+})
+
+describe('elementoSchema (E8a)', () => {
+  const ok = { doopId: 'confirmar', seletor: 'body>main>button', nome: 'Confirmar', texto: '' }
+  test('aceita o elemento do visualizador e o do link do Doop', () => {
+    expect(elementoSchema.safeParse(ok).success).toBe(true)
+    expect(elementoSchema.safeParse({ ...ok, doopId: null }).success).toBe(true)
+  })
+  test('recusa doopId com espaço e campo a mais', () => {
+    expect(elementoSchema.safeParse({ ...ok, doopId: 'a b' }).success).toBe(false)
+    expect(elementoSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false)
   })
 })
