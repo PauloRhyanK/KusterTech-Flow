@@ -265,9 +265,13 @@ class Worker:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
             if chave not in self._contas_boas:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
-            # Codex e Antigravity só fazem a etapa (D1); planejar, criticar e revisar são sempre do Claude
-            if conta.executor != "claude" and tarefa.get("finalidade", "executar") != "executar":
-                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"o executor {conta.executor} não faz {tarefa.get('finalidade')}")}
+            # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
+            # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
+            finalidade = tarefa.get("finalidade", "executar")
+            if conta.executor != "claude" and finalidade != "executar":
+                recusa = estudio.recusa_do_executor(conta.executor, finalidade)
+                if recusa is not None:
+                    return {"tipo": "erro_de_configuracao", "motivo": _motivo(recusa)}
         else:
             conta, agente = None, None
         anterior = self.workspace.agente
@@ -472,6 +476,7 @@ class Worker:
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
             config_git=config_git, archify=self.config.archify, prompt=estudio.PROMPTS[finalidade], campo=campo,
+            executor=self._conta.executor,
         )
 
     def _desenhar(self, tarefa: dict, cancelar: threading.Event) -> dict:
@@ -481,7 +486,7 @@ class Worker:
             return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
         return estudio.desenhar(
             tarefa, self.workspace, self._rodar_agente, self._conta.binario, modelo, cancelar,
-            self.config.prazo_da_conversa_s,
+            self.config.prazo_da_conversa_s, executor=self._conta.executor,
         )
 
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:

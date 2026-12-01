@@ -713,20 +713,27 @@ class ExecutoresTest(unittest.TestCase):
         self.worker(f).ciclo()
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
 
-    def test_consolidar_no_codex_e_recusado(self):
+    def test_worker_aceita_codex_no_conversar_e_recusa_no_planejar(self):
         self._com_outros()
-        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="consolidar",
-                              papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio", repo="",
-                              consolidacao={"repositorio": None})])
-        self.worker(f).ciclo()
-        self.assertEqual(self.rodadas, [])
-        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+        import testes_estudio as te
 
-    def test_criticar_plano_no_codex_e_recusado(self):
+        f = FlowFalso([
+            tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="conversar",
+                   papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio", repo="", conversa=te.conversa()),
+            tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="planejar",
+                   planejamento={}),
+        ])
+        w = self.worker(f)
+        w.ciclo()
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")
+        self.assertEqual(f.enviados[1][1]["resultado"]["tipo"], "erro_de_configuracao")
+        self.assertEqual(self.rodadas, [("fabrica-codex", CODEX_FALSO)])
+
+    def test_criticar_e_revisar_continuam_so_do_claude(self):
         self._com_outros()
-        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol",
-                              finalidade="criticar_plano", papel="critico", tipoDaEtapa="leitura",
-                              etapaChave="estudio", repo="", criticaDoPlano={"repositorio": None})])
+        f = FlowFalso([tarefa(conta="fabrica-agy", executor="agy", modelo="gemini-4-neon-high", finalidade="criticar",
+                              planejamento={})])
         self.worker(f).ciclo()
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
@@ -739,14 +746,6 @@ class ExecutoresTest(unittest.TestCase):
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
 
-
-    def test_especialista_com_executor_codex_devolve_erro_de_configuracao(self):
-        self._com_outros()
-        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="especialista",
-                              papel="especialista", tipoDaEtapa="leitura", repo="", especialista={})])
-        self.worker(f).ciclo()
-        self.assertEqual(self.rodadas, [])
-        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
 
 
 class EspecialistaNoWorkerTest(unittest.TestCase):
@@ -810,7 +809,7 @@ class DespachoDoEstudioTest(unittest.TestCase):
         chamadas = []
         original = estudio.desenhar
 
-        def falso(t, ws, rodar_agente, claude, modelo, cancelar, prazo_s):
+        def falso(t, ws, rodar_agente, claude, modelo, cancelar, prazo_s, **_):
             chamadas.append((t["execucaoId"], modelo, prazo_s))
             return {"tipo": "turno", "modelo": modelo, "saida": {"html": "<main/>"}}
 

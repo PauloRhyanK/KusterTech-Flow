@@ -31,6 +31,24 @@ COTA = "\n".join([
 
 
 class ComandoTest(unittest.TestCase):
+    def test_escrita_sem_rede_tira_network_access_e_a_busca(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "desenhe", "gpt-6.2-sol", "escrita", rede=False)
+        self.assertEqual(c[c.index("--sandbox") + 1], "workspace-write")
+        self.assertNotIn("sandbox_workspace_write.network_access=true", c)
+        self.assertIn('web_search="disabled"', c)
+        self.assertNotIn("--search", c)
+        self.assertLess(c.index('web_search="disabled"'), c.index("--"))
+
+    def test_leitura_sem_rede_desliga_a_busca(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "olhe", "gpt-6.2-sol", "leitura", rede=False)
+        self.assertEqual(c[c.index("--sandbox") + 1], "read-only")
+        self.assertIn('web_search="disabled"', c)
+
+    def test_padrao_continua_com_rede_na_escrita_da_etapa(self):
+        c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "faça", "gpt-6.2-sol", "escrita")
+        self.assertIn("sandbox_workspace_write.network_access=true", c)
+        self.assertNotIn('web_search="disabled"', c)
+
     def test_leitura_usa_sandbox_read_only(self):
         c = ac.montar_comando("/opt/codex/codex-1/bin/codex", "olhe", "gpt-6.2-sol", "leitura")
         self.assertEqual(c[:2], ["/opt/codex/codex-1/bin/codex", "exec"])

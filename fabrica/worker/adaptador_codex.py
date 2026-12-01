@@ -26,16 +26,24 @@ _EPOCA = re.compile(r"\"resets_at\"\s*:\s*(\d{10})")
 RETORNO_MAXIMO = timedelta(days=8)
 
 
-def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None) -> list[str]:
-    """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido)."""
+def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None,
+                   rede: bool = True) -> list[str]:
+    """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido).
+    `rede=False` (turnos do Estúdio, E22): nem rede no shell da escrita nem a busca na web do próprio Codex."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     comando = [binario, "exec", "--json", "--model", modelo, "--skip-git-repo-check"]
     if modo == "leitura":
         comando += ["--sandbox", "read-only"]
-    else:
+    elif rede:
         # o isolamento é o usuário Unix (como no Claude); a rede fica aberta para instalar dependências
         comando += ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
+    else:
+        # escrita só na pasta do turno, sem rede (o padrão do workspace-write)
+        comando += ["--sandbox", "workspace-write"]
+    if not rede:
+        # a busca na web roda nos servidores do Codex (fora do sandbox): desligada no Estúdio
+        comando += ["-c", 'web_search="disabled"']
     # o pedido vem depois de `--`: um pedido que comece com `--` nunca vira opção
     return comando + ["--", PREFIXO_DO_PEDIDO + pedido]
 
