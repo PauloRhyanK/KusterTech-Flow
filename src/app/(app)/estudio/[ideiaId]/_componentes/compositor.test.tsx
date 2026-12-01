@@ -2,15 +2,23 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
+const ir = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: ir }) }))
 vi.mock('@/lib/ui/gravador-de-audio', () => ({ GravadorDeAudio: () => null }))
 vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
   responderAction: vi.fn(async () => ({})),
   liberarWebAction: vi.fn(async () => ({})),
   anexarReuniaoAction: vi.fn(async () => ({ enviadoEm: 1 })),
+  pedirCriticaAction: vi.fn(async () => ({ destino: 'conversa', enviadoEm: 1 })),
+  pedirEspecialistaAction: vi.fn(async () => ({})),
 }))
 
-import { anexarReuniaoAction, responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
+import {
+  anexarReuniaoAction,
+  pedirCriticaAction,
+  responderAction,
+} from '@/app/(app)/estudio/[ideiaId]/actions'
+import type { TelaDaConversa } from '@/modules/estudio/queries'
 import { Compositor, type PropsDoCompositor } from './compositor'
 
 const PROPS: PropsDoCompositor = {
@@ -176,5 +184,29 @@ describe('chips de pesquisa e navegador (E17)', () => {
     render(<Compositor {...PROPS} />)
     await userEvent.click(screen.getByRole('button', { name: 'Abrir site' }))
     expect(caixa().value).toBe('Abra o site ')
+  })
+})
+
+describe('Pedir crítica (E15b)', () => {
+  const ESPECIALISTAS: TelaDaConversa['especialistas'] = {
+    papeis: [],
+    modelos: [],
+    padrao: null,
+    fila: [],
+  }
+
+  test('sem plano mestre o crítico entra na fila e a tela fica', async () => {
+    render(<Compositor {...PROPS} ideiaId="i-1" especialistas={ESPECIALISTAS} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Pedir crítica' }))
+    await waitFor(() => expect(pedirCriticaAction).toHaveBeenCalled())
+    expect(vi.mocked(pedirCriticaAction).mock.calls[0]![1].get('ideiaId')).toBe('i-1')
+    expect(ir).not.toHaveBeenCalled()
+  })
+
+  test('com plano mestre o chip leva à tela do crítico', async () => {
+    vi.mocked(pedirCriticaAction).mockResolvedValueOnce({ destino: 'critica', enviadoEm: 2 })
+    render(<Compositor {...PROPS} ideiaId="i-1" especialistas={ESPECIALISTAS} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Pedir crítica' }))
+    await waitFor(() => expect(ir).toHaveBeenCalledWith('/estudio/i-1/critica'))
   })
 })

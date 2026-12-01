@@ -77,6 +77,44 @@ function Pergunta({ ideiaId, m }: { ideiaId: string; m: MensagemNaConversa }) {
   )
 }
 
+const GRUPOS = [
+  { classe: 'bloqueador', um: 'bloqueador', varios: 'bloqueadores', cor: 'text-erro' },
+  { classe: 'importante', um: 'importante', varios: 'importantes', cor: 'text-atencao' },
+  { classe: 'sugestao', um: 'sugestão', varios: 'sugestões', cor: 'text-neutro' },
+] as const
+
+/** Os achados do crítico da conversa em três grupos recolhíveis, no estilo do cartão de ferramentas (E15b). */
+function AchadosDoCritico({ achados }: { achados: NonNullable<MensagemNaConversa['achados']> }) {
+  return (
+    <div className="mt-1.5 grid gap-1.5">
+      {GRUPOS.map((g) => {
+        const doGrupo = achados.filter((a) => a.classe === g.classe)
+        if (doGrupo.length === 0) return null
+        return (
+          <details
+            key={g.classe}
+            open={g.classe === 'bloqueador'}
+            className="rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs"
+          >
+            <summary className="cursor-pointer text-text-secondary">
+              <b className={cn('font-semibold', g.cor)}>{doGrupo.length}</b>{' '}
+              {doGrupo.length === 1 ? g.um : g.varios}
+            </summary>
+            <ul className="mt-2 grid gap-1.5">
+              {doGrupo.map((a) => (
+                <li key={a.titulo} className="text-text-primary">
+                  <b className="font-semibold">{a.titulo}</b>
+                  {a.detalhe ? <span className="text-text-secondary"> {a.detalhe}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )
+      })}
+    </div>
+  )
+}
+
 function Mensagem({
   ideiaId,
   m,
@@ -179,6 +217,7 @@ function Mensagem({
             </ul>
           </details>
         ) : null}
+        {m.achados && m.achados.length > 0 ? <AchadosDoCritico achados={m.achados} /> : null}
         {m.texto ? (
           <div className="mt-1 whitespace-pre-wrap text-[14px] leading-relaxed text-text-primary">
             {m.texto}

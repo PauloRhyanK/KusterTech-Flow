@@ -8,12 +8,14 @@ import {
   Globe,
   LayoutTemplate,
   Paperclip,
+  Scale,
   SendHorizontal,
   Workflow,
 } from 'lucide-react'
 import {
   anexarReuniaoAction,
   liberarWebAction,
+  pedirCriticaAction,
   responderAction,
   type EstadoDaConversa,
 } from '@/app/(app)/estudio/[ideiaId]/actions'
@@ -177,6 +179,33 @@ function Clipe({
         />
       ) : null}
     </div>
+  )
+}
+
+/** "Pedir crítica" (E15b): com plano mestre, a action leva à tela 7; sem ele, o crítico entra na fila. */
+function PedirCritica({ ideiaId }: { ideiaId: string }) {
+  const [estado, acao, enviando] = useActionState(pedirCriticaAction, {})
+  const router = useRouter()
+  useEffect(() => {
+    if (estado.destino === 'critica') router.push(`/estudio/${ideiaId}/critica`)
+  }, [estado.destino, estado.enviadoEm, ideiaId, router])
+  return (
+    <form action={acao} className="contents">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      <button
+        type="submit"
+        disabled={enviando}
+        className={cn(CHIP, 'border-border text-text-secondary hover:bg-surface-subtle')}
+      >
+        <Scale aria-hidden="true" className="size-3.5" />
+        Pedir crítica
+      </button>
+      {estado.erro ? (
+        <span role="alert" className="text-xs text-erro">
+          {estado.erro}
+        </span>
+      ) : null}
+    </form>
   )
 }
 
@@ -473,6 +502,7 @@ export function Compositor({
         ) : (
           <LiberarWeb ideiaId={ideiaId} soComClaude={pesquisaSoComClaude} />
         )}
+        {especialistas ? <PedirCritica ideiaId={ideiaId} /> : null}
       </div>
     </div>
   )

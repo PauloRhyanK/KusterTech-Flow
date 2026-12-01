@@ -19,6 +19,7 @@ import {
 import {
   cancelarPedidoDeEspecialista,
   MAX_PERGUNTA_AO_ESPECIALISTA,
+  pedirCritica,
   pedirEspecialista,
 } from '@/modules/estudio/especialista-service'
 import { PAPEIS_DO_CHIP } from '@/modules/estudio/especialistas'
@@ -211,6 +212,28 @@ export async function cancelarEspecialistaAction(
   }
   revalidatePath(`/estudio/${lido.data.ideiaId}`)
   return {}
+}
+
+/**
+ * "Pedir crítica" (E15b): com plano mestre na mesa, o crítico é o do plano (a tela 7); sem ele, o crítico da
+ * conversa entra na fila da ideia.
+ */
+export async function pedirCriticaAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa & { destino?: 'critica' | 'conversa' }> {
+  const sessao = await exigirSessao()
+  const lido = id.safeParse(form.get('ideiaId'))
+  if (!lido.success) return { erro: 'Ideia inválida.' }
+  let destino: 'critica' | 'conversa'
+  try {
+    ;({ destino } = await pedirCritica(sessao.sujeito, lido.data))
+  } catch (erro) {
+    return traduzirErro(erro, 'pedir a crítica')
+  }
+  revalidatePath(`/estudio/${lido.data}`)
+  // a tela leva à tela 7 quando o crítico é o do plano mestre
+  return { destino, enviadoEm: Date.now() }
 }
 
 /** "Liberar pesquisa e navegador" nesta ideia. */

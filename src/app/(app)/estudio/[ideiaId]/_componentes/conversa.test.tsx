@@ -21,6 +21,7 @@ vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
   liberarWebAction: vi.fn(async () => ({})),
   pedirEspecialistaAction: vi.fn(async () => ({})),
   cancelarEspecialistaAction: vi.fn(async () => ({})),
+  pedirCriticaAction: vi.fn(async () => ({})),
 }))
 
 import { liberarWebAction, responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
@@ -496,5 +497,58 @@ describe('especialista na conversa (E12)', () => {
     render(<Conversa tela={TELA} />)
     await userEvent.click(screen.getByRole('button', { name: 'Especialista' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('Chamar especialista')
+  })
+})
+
+describe('crítico na conversa (E15b)', () => {
+  test('mensagem do crítico agrupa os achados', () => {
+    render(
+      <Conversa
+        tela={com({
+          mensagens: [
+            {
+              ...FALA_DO_ESPECIALISTA,
+              autor: 'critico',
+              papel: 'critico',
+              rotulo: 'Crítico · Claude Sonnet',
+              quem: 'Crítico · Claude Sonnet',
+              texto: 'Revisei a conversa.',
+              achados: [
+                { classe: 'bloqueador', titulo: 'Qualquer um vê os pacientes.', detalhe: '' },
+                { classe: 'importante', titulo: 'Sem limite por celular.', detalhe: '' },
+                { classe: 'importante', titulo: 'Fuso não citado.', detalhe: '' },
+                { classe: 'sugestao', titulo: 'Ordenar por horário.', detalhe: '' },
+              ],
+            },
+          ],
+        })}
+      />,
+    )
+    const fala = screen.getByText('Revisei a conversa.').closest('article')!
+    expect(fala).toHaveTextContent('Crítico · Claude Sonnet · independente')
+    const grupos = fala.querySelectorAll('details')
+    expect([...grupos].map((g) => g.querySelector('summary')!.textContent)).toEqual([
+      '1 bloqueador',
+      '2 importantes',
+      '1 sugestão',
+    ])
+    expect(grupos[0]).toHaveAttribute('open')
+  })
+
+  test('chip Pedir crítica sem plano mostra "Crítico está na fila…"', () => {
+    render(
+      <Conversa
+        tela={com({
+          especialistas: {
+            ...TELA.especialistas,
+            fila: [{ id: 'p9', papel: 'critico', rotulo: 'Crítico', estado: 'aberto' }],
+          },
+        })}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Pedir crítica' })).toBeInTheDocument()
+    expect(screen.getByText(/está na fila…/).closest('form')).toHaveTextContent(
+      'Crítico está na fila…',
+    )
   })
 })
