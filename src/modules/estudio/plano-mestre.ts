@@ -811,3 +811,55 @@ export function seguradaPor(
   if (ids.length > 0) return { tipo: 'pendencia', ids }
   return null
 }
+
+// ---------------------------------------------------------------- andamento das filhas (E14b, tela 6 depois de aprovado)
+
+export type AndamentoDaFilha =
+  | { tipo: 'no_ar'; rotulo: 'No ar' }
+  | { tipo: 'na_fabrica'; rotulo: 'Na Fábrica' }
+  | { tipo: 'encerrada'; rotulo: 'Encerrada sem ir ao ar' }
+  | { tipo: 'esperando' | 'espera_pendencia' | 'espera_voce'; rotulo: string }
+
+/**
+ * O estado vivo de uma filha no lugar do rótulo da liberação: "No ar", "Na Fábrica", "Depois da 1 no ar",
+ * "Espera: <pendência>" ou "Espera você: a demanda 1 foi encerrada sem ir ao ar" (Pergunta 7).
+ */
+export function andamentoDaFilha(
+  f: FilhaNaFoto,
+  filhas: readonly FilhaNaFoto[],
+  pendenciasAbertas: ReadonlySet<string>,
+  textoDaPendencia: ReadonlyMap<string, string>,
+): AndamentoDaFilha {
+  if (f.noArEm !== null) return { tipo: 'no_ar', rotulo: 'No ar' }
+  if (f.encerrada !== null) return { tipo: 'encerrada', rotulo: 'Encerrada sem ir ao ar' }
+  if (f.liberadaEm !== null) return { tipo: 'na_fabrica', rotulo: 'Na Fábrica' }
+  const s = seguradaPor(f, filhas, pendenciasAbertas)
+  if (s?.tipo === 'encerrada_sem_ar') {
+    return {
+      tipo: 'espera_voce',
+      rotulo: `Espera você: a demanda ${s.ordem} foi encerrada sem ir ao ar`,
+    }
+  }
+  if (s?.tipo === 'pendencia') {
+    const textos = s.ids.map((id) => textoDaPendencia.get(id) ?? 'uma pendência')
+    return { tipo: 'espera_pendencia', rotulo: `Espera: ${textos.join('; ')}` }
+  }
+  const ordem = new Map(filhas.map((x) => [x.id, x.ordem]))
+  return {
+    tipo: 'esperando',
+    rotulo:
+      s === null
+        ? 'Começa em instantes'
+        : rotuloDaLiberacao({
+            dependeDe: s.ordem.length > 0 ? s.ordem : f.dependeDe.map((d) => ordem.get(d) ?? 0),
+          }),
+  }
+}
+
+/** Pendência que segura filhas do plano (painel): "bloqueia a demanda 4 do plano" / "…as demandas 2 e 4…". */
+export function rotuloDaPendenciaNoPlano(ordens: readonly number[]): string | null {
+  const ns = [...new Set(ordens)].sort((a, b) => a - b)
+  if (ns.length === 0) return null
+  if (ns.length === 1) return `bloqueia a demanda ${ns[0]} do plano`
+  return `bloqueia as demandas ${ns.slice(0, -1).join(', ')} e ${ns.at(-1)} do plano`
+}

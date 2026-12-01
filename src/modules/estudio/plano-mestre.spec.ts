@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, test } from 'vitest'
 import { criticaDoPrototipo, planoDoPrototipo } from './__fixtures__/plano-mestre'
 import type { PlanoMestreProposto } from './contrato'
 import { MAX_DESCRICAO } from './model'
@@ -16,6 +16,8 @@ import {
   filhasDaAprovacao,
   liberacoes,
   seguradaPor,
+  andamentoDaFilha,
+  rotuloDaPendenciaNoPlano,
   type FilhaNaFoto,
   mensagemDaCritica,
   placar,
@@ -990,5 +992,55 @@ describe('seguradaPor', () => {
     const fs = base([{}, { liberadaEm: t }, { encerrada: 'cancelada' }])
     expect(seguradaPor(fs[1]!, fs, new Set())).toBeNull()
     expect(seguradaPor(fs[2]!, fs, new Set([PENDENCIA]))).toBeNull()
+  })
+})
+
+describe('andamentoDaFilha e rotuloDaPendenciaNoPlano (E14b)', () => {
+  const t = new Date(Date.UTC(2026, 11, 1, 12))
+  const f = (o: Partial<FilhaNaFoto> & { id: string; ordem: number }): FilhaNaFoto => ({
+    liberadaEm: null,
+    encerrada: null,
+    noArEm: null,
+    dependeDe: [],
+    aguardaDecisao: [],
+    ...o,
+  })
+  const textos = new Map([[PENDENCIA, 'WhatsApp ou e-mail?']])
+
+  test('no ar, na Fábrica, depois das anteriores, espera pendência e espera você', () => {
+    const fs = [
+      f({ id: 'f1', ordem: 1, liberadaEm: t, noArEm: t }),
+      f({ id: 'f2', ordem: 2, liberadaEm: t, dependeDe: ['f1'] }),
+      f({ id: 'f3', ordem: 3, dependeDe: ['f2'] }),
+      f({ id: 'f4', ordem: 4, dependeDe: ['f1'], aguardaDecisao: [PENDENCIA] }),
+    ]
+    const abertas = new Set([PENDENCIA])
+    expect(fs.map((x) => andamentoDaFilha(x, fs, abertas, textos))).toEqual([
+      { tipo: 'no_ar', rotulo: 'No ar' },
+      { tipo: 'na_fabrica', rotulo: 'Na Fábrica' },
+      { tipo: 'esperando', rotulo: 'Depois da 2 no ar' },
+      { tipo: 'espera_pendencia', rotulo: 'Espera: WhatsApp ou e-mail?' },
+    ])
+  })
+
+  test('anterior encerrada sem ir ao ar → espera você; a própria encerrada → encerrada', () => {
+    const fs = [
+      f({ id: 'f1', ordem: 1, liberadaEm: t, encerrada: 'cancelada' }),
+      f({ id: 'f2', ordem: 2, dependeDe: ['f1'] }),
+    ]
+    expect(andamentoDaFilha(fs[1]!, fs, new Set(), textos)).toEqual({
+      tipo: 'espera_voce',
+      rotulo: 'Espera você: a demanda 1 foi encerrada sem ir ao ar',
+    })
+    expect(andamentoDaFilha(fs[0]!, fs, new Set(), textos)).toEqual({
+      tipo: 'encerrada',
+      rotulo: 'Encerrada sem ir ao ar',
+    })
+  })
+
+  test('pendência que segura filhas: "bloqueia a demanda 4 do plano"', () => {
+    expect(rotuloDaPendenciaNoPlano([4])).toBe('bloqueia a demanda 4 do plano')
+    expect(rotuloDaPendenciaNoPlano([4, 2])).toBe('bloqueia as demandas 2 e 4 do plano')
+    expect(rotuloDaPendenciaNoPlano([])).toBeNull()
   })
 })
