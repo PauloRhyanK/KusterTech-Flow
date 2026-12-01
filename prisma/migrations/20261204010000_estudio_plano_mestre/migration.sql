@@ -3,6 +3,9 @@
 -- AlterTable
 ALTER TABLE "Ideia" ADD COLUMN     "pedidoDoCliente" BOOLEAN NOT NULL DEFAULT false;
 
+-- AlterTable
+ALTER TABLE "TurnoDePlanejamento" ADD COLUMN     "baseDoPainel" JSONB;
+
 -- CreateTable
 CREATE TABLE "PlanoMestre" (
     "id" TEXT NOT NULL,

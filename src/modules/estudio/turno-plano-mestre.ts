@@ -20,6 +20,7 @@ import {
   baseDoPainel,
   ehEstadoDoPlanoMestre,
   hashDoPlanoMestre,
+  lerBaseDoPainel,
   MOTIVOS_DA_CONSOLIDACAO,
   problemaDaUma,
   validarPlanoMestre,
@@ -323,10 +324,13 @@ export async function turnoDoPlanoMestre(
   const rotada = await e.escolherConta(ideia)
   if (rotada === null) return 'pular'
   const pacote = await montarPacoteDaConsolidacao(tx, ideia, plano, vez.motivo)
+  // a base do painel que o parceiro leu: a revisão nasce sobre ela (o que o dono aprovar depois a desatualiza)
+  const { base } = await painelDoPlano(tx, ideia.id, plano)
   const turno = await tx.turnoDePlanejamento.create({
     data: {
       ideiaId: ideia.id,
       finalidade: 'consolidar',
+      baseDoPainel: json(base),
       motivo: vez.motivo,
       podePerguntar: false,
       ferramentas: { ...pacote.ferramentas, chamadas: [] },
@@ -448,7 +452,9 @@ export async function aplicarDaConsolidacao(
   const lido = respostaDaConsolidacaoSchema.safeParse(semPedidosDeFerramenta(saida))
   if (!lido.success) return false
   const r = lido.data
-  const { ctx, base } = await painelDoPlano(tx, ideiaId, plano)
+  const { ctx, base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
+  // a base de quando o turno foi pego (o que o parceiro viu); mudou no meio, a revisão nasce desatualizada
+  const base = turno.baseDoPainel !== null ? lerBaseDoPainel(turno.baseDoPainel) : baseAgora
   const ultima = await tx.revisaoDoPlanoMestre.findFirst({
     where: { planoMestreId: plano.id },
     orderBy: { numero: 'desc' },

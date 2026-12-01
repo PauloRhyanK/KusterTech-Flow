@@ -1905,6 +1905,8 @@ model TurnoDePlanejamento {
   ideiaId         String?
   /// Ferramentas que o Flow executou para o parceiro neste turno (Estúdio).
   ferramentas     Json?
+  /// Turno `consolidar` (E13a): a base do painel quando o turno foi pego; a revisão nasce sobre ela.
+  baseDoPainel    Json?
   /// `planejar` ou `criticar`.
   finalidade      String
   revisaoId       String?

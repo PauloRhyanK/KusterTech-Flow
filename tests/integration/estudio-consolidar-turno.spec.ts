@@ -5,8 +5,10 @@ import { planoDoPrototipo } from '@/modules/estudio/__fixtures__/plano-mestre'
 import { cancelarConsolidacao, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import {
   AVISO_DAS_INVALIDAS,
+  baseDoPainel,
   hashDoPlanoMestre,
   lerBaseDoPainel,
+  mesmaBase,
 } from '@/modules/estudio/plano-mestre'
 import type { PlanoMestreProposto } from '@/modules/estudio/contrato'
 import type { PacoteDaConsolidacao } from '@/modules/estudio/turno-plano-mestre'
@@ -294,5 +296,28 @@ describe('turno consolidar', () => {
       AGORA,
     )
     expect(r.status).toBe(200)
+  })
+
+  test('decisão aprovada durante o turno: a revisão nasce com a base de quando o turno começou (desatualizada)', async () => {
+    const { ideiaId, planoMestreId, plano } = await ideiaConsolidando()
+    const t = await pedir()
+    // o dono aprova uma decisão enquanto o parceiro monta o plano
+    const nova = await registro(ideiaId, 'Confirmação por WhatsApp.', 'decisao', 'aprovada')
+    await responder(t!, plano, min(1))
+    const [r] = await revisoes(planoMestreId)
+    const base = lerBaseDoPainel(r!.baseDoPainel)
+    expect(base.decisoes).not.toContain(nova)
+    expect(base.decisoes).toHaveLength(2)
+    expect(r!.hash).toBe(hashDoPlanoMestre(plano, base))
+    const decisoesAgora = await db.registroDaIdeia.findMany({
+      where: { ideiaId, tipo: 'decisao', estado: 'aprovada' },
+      select: { id: true },
+    })
+    const agora = baseDoPainel({
+      decisoesAprovadas: decisoesAgora.map((d) => d.id),
+      versoesAprovadas: base.telas,
+      pendenciasAbertas: base.pendencias,
+    })
+    expect(mesmaBase(base, agora)).toBe(false)
   })
 })
