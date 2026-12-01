@@ -12,6 +12,7 @@ import {
 import type { Rotada } from '@/modules/fabrica-operacao/roteamento'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import { expiracao } from '@/modules/fabrica-operacao/turnos-reserva'
+import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
 import { telasParaConsolidar } from './canvas-consolidacao'
 import { respostaDaConsolidacaoSchema } from './contrato'
 import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
@@ -29,6 +30,7 @@ import {
   type MotivoDaConsolidacao,
   type VezDoPlanoMestre,
 } from './plano-mestre'
+import { fontesEntregues, reunioesDaIdeia } from './reunioes-da-ideia'
 import { TRAVA_DA_IDEIA } from './service'
 import {
   falhasSemACota,
@@ -69,6 +71,8 @@ export interface PacoteDaConsolidacao {
   ferramentas: { liberadas: NomeDaFerramenta[]; web: boolean }
   limites: { rodadasDeFerramenta: 3; pedidosPorRodada: 3 }
   repositorio: string | null
+  /** Reuniões anexadas e fontes da ideia já transcritas (E16): dado para dividir o trabalho. */
+  reunioes: ReuniaoNoPacote[]
 }
 
 const json = (v: unknown) => v as Prisma.InputJsonValue
@@ -289,6 +293,7 @@ async function montarPacoteDaConsolidacao(
     limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
     // a cópia só leitura do projeto, como na conversa: só com o projeto no escopo da ideia
     repositorio: lerProjeto ? (padrao?.nomeCompleto ?? null) : null,
+    reunioes: await reunioesDaIdeia(tx, ideia.id),
   }
 }
 
@@ -342,7 +347,11 @@ export async function turnoDoPlanoMestre(
       baseDoPainel: json(base),
       motivo: vez.motivo,
       podePerguntar: false,
-      ferramentas: { ...pacote.ferramentas, chamadas: [] },
+      ferramentas: json({
+        ...pacote.ferramentas,
+        chamadas: [],
+        fontes: fontesEntregues(pacote.reunioes),
+      }),
       modelo: rotada.escolha.modelo,
       conta: rotada.escolha.conta,
       contaPrevista: rotada.contaPrevista,

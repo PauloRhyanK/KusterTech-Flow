@@ -15,6 +15,7 @@ import { termosDaBusca } from '@/modules/conhecimento/model'
 import {
   reuniaoParaAnexar,
   reunioesParaOPlanejador,
+  textoDoAnexo,
   type ReuniaoNoPacote,
 } from '@/modules/conhecimento/reunioes'
 import {
@@ -1062,16 +1063,8 @@ export async function receberResultadoDoTurno(
  * O dono responde na conversa (texto livre e/ou uma opção da última pergunta). A resposta é a vez do
  * planejador: o próximo pedido de tarefa do worker leva o turno.
  */
-const DIA_E_MES = new Intl.DateTimeFormat('pt-BR', {
-  day: '2-digit',
-  month: '2-digit',
-  timeZone: 'America/Sao_Paulo',
-})
-
-/** A mensagem do dono quando ele só anexou a reunião. */
-export function textoDoAnexo(a: { titulo: string; data: Date }): string {
-  return `Anexei a reunião “${a.titulo}” (${DIA_E_MES.format(a.data)}).`
-}
+/** A mensagem do dono quando ele só anexou a reunião (a mesma no Estúdio, E16). */
+export { textoDoAnexo }
 
 export async function responderNoPlanejamento(
   sujeito: Sujeito,

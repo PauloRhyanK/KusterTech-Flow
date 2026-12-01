@@ -1777,6 +1777,7 @@ model FonteDeConhecimento {
   revisoes                RevisaoDaFonte[]
   relacoes                RelacaoDeConhecimento[]
   mensagensDoPlanejamento MensagemDoPlanejamento[]
+  mensagensDaIdeia        MensagemDaIdeia[]
 
   @@index([projetoId, estado])
   @@index([ideiaId])
@@ -1992,24 +1993,24 @@ model TarefaDeConhecimento {
 // Estúdio de Planejamento (P0): ideia, conversa com o parceiro e painel.
 
 model Ideia {
-  id                      String                @id @default(uuid())
+  id                      String                 @id @default(uuid())
   titulo                  String
   /// ideia, projeto_novo, evolucao, reuniao, documento.
   origem                  String
   clienteId               String?
   projetoId               String?
   /// rascunho, explorando, consolidada, arquivada.
-  estado                  String                @default("rascunho")
-  parceiro                String                @default("claude:opus")
+  estado                  String                 @default("rascunho")
+  parceiro                String                 @default("claude:opus")
   /// colaborativo, assistido, autonomo.
-  autonomiaDoPlanejamento String                @default("assistido")
+  autonomiaDoPlanejamento String                 @default("assistido")
   /// cada_tela, conjunto.
-  aprovacaoVisual         String                @default("cada_tela")
-  nivelDeExecucao         NivelDeAcompanhamento @default(APROVAR_DESENHO)
+  aprovacaoVisual         String                 @default("cada_tela")
+  nivelDeExecucao         NivelDeAcompanhamento  @default(APROVAR_DESENHO)
   /// "Tem tela?" dito no formulário de demanda (Planejar comigo); pré-preenche a folha de consolidar.
   temTela                 Boolean?
   /// "Planejamento pesado" pedido no formulário de demanda; vai para a demanda consolidada.
-  planejamentoPesado      Boolean               @default(false)
+  planejamentoPesado      Boolean                @default(false)
   /// "Quem faz o trabalho" (P3e) escolhido no formulário; vai para a demanda consolidada. Vazio: a Fábrica escolhe.
   modeloEscolhido         String?
   /// EscopoDaIdeia: { conversa, clientes[], projetos[], padroes }.
@@ -2019,15 +2020,15 @@ model Ideia {
   webLiberadaEm           DateTime?
   /// Pedido de cliente (P2, decisão 12 resolvida): marcado pelo dono ("Pedido do cliente") ou vindo de relato ou
   /// ticket. Define quando cada demanda filha do plano mestre volta ao dono.
-  pedidoDoCliente         Boolean               @default(false)
+  pedidoDoCliente         Boolean                @default(false)
   /// relato | ticket: a ideia veio do cliente (decisão 12); com ela, pedidoDoCliente fica ligado.
   origemExterna           String?
   criadaPorId             String?
-  criadaEm                DateTime              @default(now())
-  atualizadaEm            DateTime              @updatedAt
-  cliente                 Cliente?              @relation(fields: [clienteId], references: [id], onDelete: SetNull)
-  projeto                 Projeto?              @relation(fields: [projetoId], references: [id], onDelete: SetNull)
-  criadaPor               Usuario?              @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
+  criadaEm                DateTime               @default(now())
+  atualizadaEm            DateTime               @updatedAt
+  cliente                 Cliente?               @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  projeto                 Projeto?               @relation(fields: [projetoId], references: [id], onDelete: SetNull)
+  criadaPor               Usuario?               @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
   mensagens               MensagemDaIdeia[]
   pedidosDeEspecialista   PedidoDeEspecialista[]
   registros               RegistroDaIdeia[]
@@ -2204,8 +2205,8 @@ model PedidoNaTela {
 }
 
 model MensagemDaIdeia {
-  seq                BigInt   @id @default(autoincrement())
-  id                 String   @unique @default(uuid())
+  seq                BigInt               @id @default(autoincrement())
+  id                 String               @unique @default(uuid())
   ideiaId            String
   /// dono, parceiro, sistema.
   autor              String
@@ -2217,17 +2218,21 @@ model MensagemDaIdeia {
   pergunta           Json?
   opcao              String?
   /// Ferramentas que o dono pediu por chip (modo manual).
-  ferramentasPedidas String[] @default([])
+  ferramentasPedidas String[]             @default([])
   /// Áudio do dono (FonteDeConhecimento).
   fonteId            String?
-  turnoId            String?  @unique
+  turnoId            String?              @unique
   usuarioId          String?
   /// Especialista e crítico (autor 'especialista' | 'critico', E12): seguranca, dados, interface, ...
   papel              String?
-  criadaEm           DateTime @default(now())
-  ideia              Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  /// Reunião K2 do projeto anexada pelo dono (E16); a fonte apagada de vez solta a mensagem.
+  reuniaoId          String?
+  criadaEm           DateTime             @default(now())
+  ideia              Ideia                @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  reuniao            FonteDeConhecimento? @relation(fields: [reuniaoId], references: [id], onDelete: SetNull)
 
   @@index([ideiaId, seq])
+  @@index([reuniaoId])
 }
 
 /// Pedido de especialista na conversa (E12): o dono pede pelo chip; o parceiro pode pedir na resposta.
@@ -2279,10 +2284,10 @@ model RegistroDaIdeia {
 model MaterialDaIdeia {
   id       String   @id @default(uuid())
   ideiaId  String
-  /// audio, documento, referencia, pesquisa, diagrama.
+  /// audio, documento, referencia, pesquisa, diagrama, reuniao (E16).
   tipo     String
   titulo   String
-  /// FonteDeConhecimento (áudio, documento).
+  /// FonteDeConhecimento (áudio, documento; reunião do projeto no E16).
   fonteId  String?
   /// { ref, resumo } para referência e pesquisa.
   origem   Json?

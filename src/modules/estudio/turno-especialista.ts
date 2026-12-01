@@ -49,12 +49,14 @@ export async function aplicarDoEspecialista(
   if (!lido.success) return false
   const papel = pedido.papel
   const painel = await lerPainel(tx, ideiaId)
-  const { chamadas } = lerFerramentasDoTurno(turno.ferramentas)
+  const { chamadas, fontes } = lerFerramentasDoTurno(turno.ferramentas)
   const r = aplicarPropostas({
     resposta: comoRespostaDoParceiro(lido.data),
     painel,
     chamadas: new Set(chamadas.map((c) => c.nome)),
     refsDevolvidas: new Set(chamadas.flatMap((c) => c.refs)),
+    // as reuniões que o pacote do especialista levou (E16)
+    fontesEntregues: fontes,
   })
   const mensagem = await tx.mensagemDaIdeia.create({
     data: {
