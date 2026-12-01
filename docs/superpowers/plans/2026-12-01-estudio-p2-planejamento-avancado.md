@@ -1291,6 +1291,7 @@ Cada uma tem um **padrão**, que o plano segue se o dono disser só "segue"; mud
 3. Achado `media` numa demanda filha **não** para a aprovação automática: fica registrado como risco visível na demanda (decisão 3 prevalece sobre o #341 dentro de um plano mestre já aprovado). `alta` volta ao planejador; depois de 3 rodadas, vai ao dono.
 4–6. Seguem o padrão.
 7. Segue o padrão (segura as seguintes) e manda um cartão no Decidir avisando o dono; sem botão de "liberar mesmo assim" nesta fase.
+   *Confirmado na revisão do #381 (E14):* só as filhas que dependem da encerrada ficam seguras; as independentes seguem sozinhas. O cartão vai ao Decidir como item de planejamento da demanda encerrada (`filhasSegurasEsperandoODono`).
 8–10. Seguem o padrão (`.env` nunca).
 11. **Pede o dono:** os quatro elementos fora do protótipo ganham desenho antes do código (D74). O orquestrador acrescenta ao protótipo publicado e pede o ok numa vez só, antes do E13b/E15b/E14a.
 12. Segue o padrão.
