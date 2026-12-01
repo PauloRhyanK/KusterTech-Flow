@@ -47,6 +47,10 @@ import { comoParte } from './partes-service'
 import { cabecalhosDoArquivo, lerArquivo } from './arquivos'
 import { htmlDaTelaDaDemanda, telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
+  comparacoesDaDemanda,
+  podeVerAIdeiaDaDemanda,
+} from '@/modules/estudio/comparacao-visual-queries'
+import {
   desfechoDaTrava,
   type Destino,
   type EstadoDaTabela,
@@ -601,6 +605,8 @@ export async function obterPaginaDaDemanda(
     null,
   )
 
+  const telasDoEstudio = await telasDaDemanda(db, d.telasAprovadas)
+
   const triagem = d.triagem as unknown as TriagemDaDemanda | null
   const podeAgir = autorizar(sujeito, 'projetos.gerenciar')
   const faixa = d.encerrada
@@ -673,7 +679,7 @@ export async function obterPaginaDaDemanda(
           ehHtml: desenho.conteudo.split(';')[0]?.trim().toLowerCase() === 'text/html',
         }
       : null,
-    telasDoEstudio: (await telasDaDemanda(db, d.telasAprovadas)).map((t) => ({
+    telasDoEstudio: telasDoEstudio.map((t) => ({
       versaoId: t.versaoId,
       n: t.n,
       nome: t.nome,
@@ -681,6 +687,7 @@ export async function obterPaginaDaDemanda(
       largura: t.largura,
       altura: t.altura,
     })),
+    comparacoes: await comparacoesDaDemanda(sujeito, d, telasDoEstudio),
     artefatoUrl: linkDoArtefato(d.artefatoUrl),
     capturas: capturasPorTela(vivas),
     capturasApagadasEm: vivas.length === 0 ? apagadasEm : null,
@@ -715,9 +722,16 @@ export async function obterArquivoParaExibir(
   if (!UUID.test(demandaId) || !UUID.test(arquivoId)) return null
   const a = await db.arquivoDaDemanda.findFirst({
     where: { id: arquivoId, demandaId, apagadoEm: null },
-    select: { nome: true, conteudo: true },
+    select: { nome: true, conteudo: true, tipo: true, demanda: { select: { ideiaId: true } } },
   })
   if (!a) return null
+  // a imagem da tela aprovada (E20) só com o módulo do Estúdio e para quem vê a ideia da demanda
+  if (
+    a.tipo === 'COMPARACAO' &&
+    (!moduloAtivo('estudio') || !(await podeVerAIdeiaDaDemanda(sujeito, a.demanda.ideiaId)))
+  ) {
+    return null
+  }
   const corpo = await lerArquivo(demandaId, arquivoId)
   if (!corpo) return null
   return { corpo, cabecalhos: cabecalhosDoArquivo(a.conteudo, a.nome) }

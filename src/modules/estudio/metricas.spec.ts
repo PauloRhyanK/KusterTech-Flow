@@ -61,6 +61,7 @@ describe('métricas do Estúdio (E21)', () => {
       {
         ideiaId: 'ideia-a',
         titulo: 'Agenda online',
+        turnos: 3,
         tempoMs: 14 * 60_000,
         tokens: 1150,
         semMedida: 0,
@@ -74,7 +75,7 @@ describe('métricas do Estúdio (E21)', () => {
   test('turno da filha não conta duas vezes', () => {
     const t = turno({ demandaId: 'demanda-1', finalidade: 'planejar', tokens: 70 })
     const m = montar([t, t])
-    expect(m.porIdeia[0]).toMatchObject({ tempoMs: 2 * 60_000, tokens: 70 })
+    expect(m.porIdeia[0]).toMatchObject({ turnos: 1, tempoMs: 2 * 60_000, tokens: 70 })
     expect(m.porFinalidade).toEqual([
       { finalidade: 'planejar', turnos: 1, tempoMs: 2 * 60_000, tokens: 70, semMedida: 0 },
     ])

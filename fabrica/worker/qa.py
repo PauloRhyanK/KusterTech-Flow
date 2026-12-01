@@ -234,6 +234,9 @@ def _comparacoes(tarefa, flow, saida, aprovadas, vindas, implementadas) -> list:
         if len(imagens) < 2:
             saida_final.append(falhou("a imagem da comparação passou do limite ou não foi enviada"))
             continue
+        larguras = {
+            chave: c[chave] for chave in ("larguraComparada", "larguraImplementada") if c.get(chave) is not None
+        }
         saida_final.append({
             **base,
             "estado": "pronta",
@@ -242,6 +245,7 @@ def _comparacoes(tarefa, flow, saida, aprovadas, vindas, implementadas) -> list:
             "alturaAprovada": c.get("alturaAprovada"),
             "alturaImplementada": c.get("alturaImplementada"),
             "alturaComparada": c.get("alturaComparada"),
+            **larguras,
             "implementadaId": implementada,
             "aprovadaId": imagens["aprovada"],
             "diferencaId": imagens["diferenca"],

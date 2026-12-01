@@ -123,6 +123,9 @@ async function comparar(navegador, aprovada, implementada, i, prazo) {
           regioes: d.regioes,
           alturaImplementada: ib.naturalHeight,
           alturaComparada: altura,
+          // as regiões estão na escala do trecho comparado; a captura implementada pode ser mais larga
+          larguraComparada: largura,
+          larguraImplementada: ib.naturalWidth,
           diferenca: m.c.toDataURL('image/png'),
         }
       },
@@ -147,6 +150,8 @@ async function comparar(navegador, aprovada, implementada, i, prazo) {
       alturaAprovada,
       alturaImplementada: r.alturaImplementada,
       alturaComparada: r.alturaComparada,
+      larguraComparada: r.larguraComparada,
+      larguraImplementada: r.larguraImplementada,
       arquivoAprovada,
       arquivoDiferenca,
     }

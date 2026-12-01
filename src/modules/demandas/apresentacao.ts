@@ -1,4 +1,5 @@
 import type { EstadoDoPedido } from '@/modules/fila-de-publicacao/model'
+import type { ComparacoesDaTela } from '@/modules/estudio/comparacao-visual'
 import { formatarIdade } from '@/modules/inicio/model'
 import {
   FABRICA_SEM_BUSCAR_MS,
@@ -1211,6 +1212,11 @@ export interface PaginaDaDemanda {
     largura: number
     altura: number
   }[]
+  /**
+   * Aprovada × implementada (E20), por tela; vazio sem os módulos `estudio` e `fabrica-operacao` ou quando o
+   * leitor não vê a ideia da demanda (`podeVerIdeia`).
+   */
+  comparacoes: ComparacoesDaTela[]
   artefatoUrl: string | null
   capturas: { id: string; tela: 'desktop' | 'celular' }[]
   capturasApagadasEm: Date | null

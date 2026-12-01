@@ -2351,33 +2351,37 @@ model MaterialDaIdeia {
 /// Comparação visual da tela aprovada com a implementada (E20), feita pelo teste no navegador. Informação para
 /// o dono, nunca portão. Histórico: uma linha por teste; a nova não substitui a antiga (invariante 4).
 model ComparacaoVisual {
-  id                 String   @id @default(uuid())
-  demandaId          String
-  turnoId            String
-  telaId             String
+  id                  String   @id @default(uuid())
+  demandaId           String
+  turnoId             String
+  telaId              String
   /// Nula quando a tela não tinha versão aprovada na hora do teste.
-  versaoId           String?
-  rota               String
+  versaoId            String?
+  rota                String
   /// desktop (celular reservado; CHECK)
-  dispositivo        String   @default("desktop")
+  dispositivo         String   @default("desktop")
   /// pronta | falhou (CHECK)
-  estado             String
-  percentual         Float?
+  estado              String
+  percentual          Float?
   /// [{ x, y, largura, altura }], até 20
-  regioes            Json     @default("[]")
-  alturaAprovada     Int?
-  alturaImplementada Int?
+  regioes             Json     @default("[]")
+  alturaAprovada      Int?
+  alturaImplementada  Int?
   /// Até onde a comparação foi: a menor das duas alturas, no máximo 6000 px ("comparado até 6000 px").
-  alturaComparada    Int?
-  motivo             String?
+  alturaComparada     Int?
+  /// Largura do trecho comparado (até 1280); as regiões estão nesta escala. Nula nas comparações antigas.
+  larguraComparada    Int?
+  /// Largura real da captura implementada (a página pode ser mais larga que 1280).
+  larguraImplementada Int?
+  motivo              String?
   /// ArquivoDaDemanda COMPARACAO
-  aprovadaId         String?
+  aprovadaId          String?
   /// ArquivoDaDemanda CAPTURA
-  implementadaId     String?
+  implementadaId      String?
   /// ArquivoDaDemanda COMPARACAO
-  diferencaId        String?
-  criadaEm           DateTime @default(now())
-  demanda            Demanda  @relation(fields: [demandaId], references: [id], onDelete: Cascade)
+  diferencaId         String?
+  criadaEm            DateTime @default(now())
+  demanda             Demanda  @relation(fields: [demandaId], references: [id], onDelete: Cascade)
 
   @@unique([turnoId, telaId])
   @@index([demandaId, telaId, criadaEm])
