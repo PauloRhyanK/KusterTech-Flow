@@ -19,9 +19,7 @@ const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
 let admin: Sujeito
 let projetoId: string
 let repositorioId: string
-let demandaId: string
 let w1: string
-let token1: string
 
 /** Uma demanda nova do projeto, com a fila e o teto pedidos. */
 async function criarDemanda(fila: string[], teto: number | null): Promise<string> {
@@ -81,10 +79,8 @@ beforeEach(async () => {
       modelos: ['opus', 'sonnet', 'haiku'],
     },
   })
-  demandaId = await criarDemanda(['fabrica-api'], 10)
   const criado = await criarWorker(admin, 'oficina-1')
   w1 = criado.id
-  token1 = criado.token
   await registrarContas(w1, 'fabrica-reserva, fabrica-api', AGORA)
 })
 
