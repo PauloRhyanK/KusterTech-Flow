@@ -1,11 +1,28 @@
-import { describe, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
 import { retratoV2Schema } from '../contrato'
 import {
   combinarRetratos,
+  lerRetratoAtual,
   retratoAtual,
   retratoDoMotorNovo,
   type EntradaDoMotorNovo,
 } from './motor-novo'
+
+const { banco, moduloAtivo, obterLegado } = vi.hoisted(() => ({
+  banco: {
+    workerDaFabrica: { count: vi.fn(), aggregate: vi.fn() },
+    demanda: { findMany: vi.fn() },
+    execucaoOperacional: { findMany: vi.fn() },
+    turnoDePlanejamento: { findMany: vi.fn() },
+    pedidoDeConserto: { aggregate: vi.fn() },
+  },
+  moduloAtivo: vi.fn(),
+  obterLegado: vi.fn(),
+}))
+vi.mock('@/lib/db', () => ({ db: banco }))
+vi.mock('@/lib/modulos', () => ({ moduloAtivo }))
+vi.mock('../queries', () => ({ obterRetratoMaisRecente: obterLegado }))
 
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
 const entrada: EntradaDoMotorNovo = {
@@ -158,5 +175,67 @@ describe('retratoAtual', () => {
   test('o retrato do Warren só entra enquanto chega (até 30 min)', () => {
     expect(retratoAtual(legado(10), entrada, AGORA)?.recebidoEm).toEqual(legado(10).recebidoEm)
     expect(retratoAtual(legado(31), entrada, AGORA)?.recebidoEm).toEqual(AGORA)
+  })
+})
+
+describe('lerRetratoAtual: sinais da Fábrica', () => {
+  const ADMIN: Sujeito = { usuarioId: 'u1', papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  const minutosAtras = (n: number) => new Date(AGORA.getTime() - n * 60_000)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    moduloAtivo.mockReturnValue(true)
+    obterLegado.mockResolvedValue(null)
+    banco.workerDaFabrica.count.mockResolvedValue(0)
+    banco.workerDaFabrica.aggregate.mockResolvedValue({ _max: { ultimoSinalEm: null } })
+    banco.demanda.findMany.mockResolvedValue([])
+    banco.execucaoOperacional.findMany.mockResolvedValue([])
+    banco.turnoDePlanejamento.findMany.mockResolvedValue([])
+    banco.pedidoDeConserto.aggregate.mockResolvedValue({ _max: { pegoEm: null } })
+  })
+
+  test('maior sinal dos workers não revogados e não pausados, sem janela de tempo', async () => {
+    banco.workerDaFabrica.aggregate.mockResolvedValue({
+      _max: { ultimoSinalEm: minutosAtras(47) },
+    })
+    const { sinais } = await lerRetratoAtual(ADMIN, AGORA)
+    expect(sinais.sinalDosWorkers).toEqual(minutosAtras(47))
+    expect(banco.workerDaFabrica.aggregate).toHaveBeenCalledWith({
+      where: { revogadoEm: null, pausado: false },
+      _max: { ultimoSinalEm: true },
+    })
+  })
+
+  test('o recebidoEm do retrato antigo vem cru, mesmo fora dos 30 min', async () => {
+    obterLegado.mockResolvedValue({
+      retrato: retratoDoMotorNovo(entrada, AGORA),
+      versaoOriginal: 2,
+      geradoEm: minutosAtras(200),
+      recebidoEm: minutosAtras(200),
+    })
+    const { recebido, sinais } = await lerRetratoAtual(ADMIN, AGORA)
+    expect(recebido).toBeNull()
+    expect(sinais.recebidoEmDoLegado).toEqual(minutosAtras(200))
+  })
+
+  test('maior pegoEm do conserto em curso', async () => {
+    banco.pedidoDeConserto.aggregate.mockResolvedValue({ _max: { pegoEm: minutosAtras(20) } })
+    const { sinais } = await lerRetratoAtual(ADMIN, AGORA)
+    expect(sinais).toEqual({
+      sinalDosWorkers: null,
+      recebidoEmDoLegado: null,
+      consertoEmCursoDesde: minutosAtras(20),
+    })
+    expect(banco.pedidoDeConserto.aggregate).toHaveBeenCalledWith({
+      where: { estado: 'EM_CURSO' },
+      _max: { pegoEm: true },
+    })
+  })
+
+  test('sem a fila de publicação, o conserto não é consultado', async () => {
+    moduloAtivo.mockImplementation((id: string) => id !== 'fila-de-publicacao')
+    const { sinais } = await lerRetratoAtual(ADMIN, AGORA)
+    expect(sinais.consertoEmCursoDesde).toBeNull()
+    expect(banco.pedidoDeConserto.aggregate).not.toHaveBeenCalled()
   })
 })

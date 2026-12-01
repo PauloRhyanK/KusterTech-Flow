@@ -7,7 +7,13 @@ import { obterPilha } from '@/modules/decidir/queries'
 import { esperasDeDemandas } from '@/modules/demandas/queries'
 import { idsVisiveis, podeVerVisaoGlobal } from '@/modules/clientes/model'
 import type { RetratoV1 } from '@/modules/fabrica/contrato'
-import { planosEmCurso, retratoDesatualizado, type ResumoDoPlano } from '@/modules/fabrica/model'
+import {
+  planosEmCurso,
+  semNoticiasDaFabrica,
+  type ResumoDoPlano,
+  type SemNoticias,
+  type SinaisDaFabrica,
+} from '@/modules/fabrica/model'
 import { lerRetratoAtual } from '@/modules/fabrica/escritorio/motor-novo'
 import type { RetratoRecebido } from '@/modules/fabrica/queries'
 import { esperasDePublicacao } from '@/modules/fila-de-publicacao/queries'
@@ -38,6 +44,7 @@ import {
 const ID_INTEGRACAO = 'github'
 // Rota do inventário de máquinas; a página de cada máquina é `/maquinas/<id>`.
 const ROTA_DAS_MAQUINAS = '/maquinas'
+const ROTA_DA_FABRICA = '/fabrica'
 
 export interface ResumoDeProjetos {
   indicadores: Indicador[]
@@ -53,8 +60,9 @@ export interface Inicio {
     planos: PlanoNoInicio[]
     vagas: RetratoV1['vagas']
     recebidoEm: Date
-    desatualizado: boolean
   } | null
+  /** Aviso de Fábrica calada; null = em dia, não visível para o sujeito ou leitura com falha. */
+  semNoticias: (SemNoticias & { href: string }) | null
   // Quadro Máquinas: o resumo do Beszel e, como reserva, a leitura da oficina pelos arquivos.
   maquinas: {
     beszel: ResumoDoBeszel | 'falha'
@@ -268,10 +276,14 @@ async function nomesDosProjetos(repos: readonly string[]): Promise<Map<string, s
 async function lerFabrica(
   sujeito: Sujeito,
   agora: Date,
-): Promise<{ recebido: RetratoRecebido | null; nomes: Map<string, string> }> {
-  const { recebido } = await lerRetratoAtual(sujeito, agora)
+): Promise<{
+  recebido: RetratoRecebido | null
+  sinais: SinaisDaFabrica
+  nomes: Map<string, string>
+}> {
+  const { recebido, sinais } = await lerRetratoAtual(sujeito, agora)
   const nomes = await nomesDosProjetos(recebido?.retrato.planos.map((p) => p.repo) ?? [])
-  return { recebido, nomes }
+  return { recebido, sinais, nomes }
 }
 
 async function hrefDaMaquinaLocal(): Promise<string | null> {
@@ -463,6 +475,9 @@ export async function obterInicio(sujeito: Sujeito, agora: Date): Promise<Inicio
     })
   }
 
+  const semNoticias =
+    retrato === null || retrato === 'falha' ? null : semNoticiasDaFabrica(retrato.sinais, agora)
+
   return {
     escopo: total ? 'total' : 'cliente',
     espera: montarEsperaVoce(comDecidir(fontes, pilha)),
@@ -475,9 +490,10 @@ export async function obterInicio(sujeito: Sujeito, agora: Date): Promise<Inicio
             })),
             vagas: recebido.retrato.vagas,
             recebidoEm: recebido.recebidoEm,
-            desatualizado: retratoDesatualizado(recebido.recebidoEm, agora),
           }
         : null,
+    // Sem a máquina local (ou sem permissão de vê-la), o aviso leva à Fábrica.
+    semNoticias: semNoticias && { ...semNoticias, href: hrefDaMaquina ?? ROTA_DA_FABRICA },
     maquinas:
       beszel === null
         ? null

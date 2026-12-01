@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { FOLGA_DO_TETO_MS, TETO_DO_CONSERTO_MS } from '@/modules/fila-de-publicacao/model'
 import type { ESTADOS_DA_FILA, ExecucaoV2, RetratoV1, RetratoV2 } from './contrato'
 
 /** O v1 e o v2 têm os mesmos campos de plano que o painel e o Início leem. */
@@ -17,6 +18,39 @@ export function retratoDesatualizado(recebidoEm: Date, agora: Date): boolean {
 
 export function minutosDeAtraso(recebidoEm: Date, agora: Date): number {
   return Math.max(0, Math.floor((agora.getTime() - recebidoEm.getTime()) / 60_000))
+}
+
+const LIMITE_SEM_NOTICIAS_MS = 15 * 60_000
+
+export interface SinaisDaFabrica {
+  /** O sinal mais recente dos workers ativos (nem revogados, nem pausados). */
+  sinalDosWorkers: Date | null
+  /** Quando o retrato antigo chegou pela última vez, por mais velho que seja. */
+  recebidoEmDoLegado: Date | null
+  /** Quando o conserto de publicação em curso foi pego. */
+  consertoEmCursoDesde: Date | null
+}
+
+/** `desde` e `minutos` são nulos quando a Fábrica não tem nenhuma notícia datada. */
+export type SemNoticias = { minutos: number; desde: Date } | { minutos: null; desde: null }
+
+/**
+ * A Fábrica está calada há mais de 15 min? Vale a notícia mais recente das duas fontes. O worker que
+ * conserta uma publicação não dá sinal enquanto trabalha: até o teto do conserto (com a folga), não há aviso.
+ */
+export function semNoticiasDaFabrica(sinais: SinaisDaFabrica, agora: Date): SemNoticias | null {
+  const { sinalDosWorkers, recebidoEmDoLegado, consertoEmCursoDesde } = sinais
+  if (
+    consertoEmCursoDesde !== null &&
+    agora.getTime() - consertoEmCursoDesde.getTime() <= TETO_DO_CONSERTO_MS + FOLGA_DO_TETO_MS
+  ) {
+    return null
+  }
+  const datas = [sinalDosWorkers, recebidoEmDoLegado].filter((d): d is Date => d !== null)
+  if (datas.length === 0) return { minutos: null, desde: null }
+  const desde = new Date(Math.max(...datas.map((d) => d.getTime())))
+  if (agora.getTime() - desde.getTime() <= LIMITE_SEM_NOTICIAS_MS) return null
+  return { minutos: minutosDeAtraso(desde, agora), desde }
 }
 
 export function hashDoTokenDaFabrica(token: string): string {

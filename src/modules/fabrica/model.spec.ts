@@ -11,6 +11,8 @@ import {
   resolvidasNaSemana,
   resumirPlano,
   retratoDesatualizado,
+  semNoticiasDaFabrica,
+  type SinaisDaFabrica,
   rotuloDoExecutor,
   validarNomeDaFonteDaFabrica,
 } from './model'
@@ -206,5 +208,78 @@ describe('resolvidasNaSemana', () => {
         agora,
       ),
     ).toBe(2)
+  })
+})
+
+describe('semNoticiasDaFabrica', () => {
+  const agora = new Date('2026-11-30T15:00:00Z')
+  const atras = (minutos: number, ms = 0) => new Date(agora.getTime() - minutos * 60_000 - ms)
+  const sinais = (extra: Partial<SinaisDaFabrica> = {}): SinaisDaFabrica => ({
+    sinalDosWorkers: null,
+    recebidoEmDoLegado: null,
+    consertoEmCursoDesde: null,
+    ...extra,
+  })
+
+  test('até 15 min do último sinal não há aviso; passou disso, aparece', () => {
+    expect(semNoticiasDaFabrica(sinais({ sinalDosWorkers: atras(15) }), agora)).toBeNull()
+    expect(semNoticiasDaFabrica(sinais({ sinalDosWorkers: atras(15, 1) }), agora)).toEqual({
+      minutos: 15,
+      desde: atras(15, 1),
+    })
+    expect(semNoticiasDaFabrica(sinais({ sinalDosWorkers: atras(47) }), agora)).toEqual({
+      minutos: 47,
+      desde: atras(47),
+    })
+  })
+
+  test('vale a notícia mais recente, venha do worker ou do retrato antigo', () => {
+    expect(
+      semNoticiasDaFabrica(
+        sinais({ sinalDosWorkers: atras(90), recebidoEmDoLegado: atras(2) }),
+        agora,
+      ),
+    ).toBeNull()
+    expect(
+      semNoticiasDaFabrica(
+        sinais({ sinalDosWorkers: atras(2), recebidoEmDoLegado: atras(90) }),
+        agora,
+      ),
+    ).toBeNull()
+    expect(
+      semNoticiasDaFabrica(
+        sinais({ sinalDosWorkers: atras(40), recebidoEmDoLegado: atras(20) }),
+        agora,
+      ),
+    ).toEqual({ minutos: 20, desde: atras(20) })
+  })
+
+  test('sem worker, conta o retrato antigo, mesmo com mais de 30 min', () => {
+    expect(semNoticiasDaFabrica(sinais({ recebidoEmDoLegado: atras(3) }), agora)).toBeNull()
+    expect(semNoticiasDaFabrica(sinais({ recebidoEmDoLegado: atras(200) }), agora)).toEqual({
+      minutos: 200,
+      desde: atras(200),
+    })
+  })
+
+  test('sem nenhuma data, o aviso aparece sem minutos', () => {
+    expect(semNoticiasDaFabrica(sinais(), agora)).toEqual({ minutos: null, desde: null })
+  })
+
+  test('conserto em curso de até 75 min vence o aviso', () => {
+    const calado = { sinalDosWorkers: atras(60) }
+    expect(
+      semNoticiasDaFabrica(sinais({ ...calado, consertoEmCursoDesde: atras(75) }), agora),
+    ).toBeNull()
+    expect(semNoticiasDaFabrica(sinais({ consertoEmCursoDesde: atras(10) }), agora)).toBeNull()
+  })
+
+  test('conserto com mais de 75 min não segura o aviso', () => {
+    expect(
+      semNoticiasDaFabrica(
+        sinais({ sinalDosWorkers: atras(76), consertoEmCursoDesde: atras(75, 1) }),
+        agora,
+      ),
+    ).toEqual({ minutos: 76, desde: atras(76) })
   })
 })

@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 
-const { erroLog, obterRetrato, obterLeitura, obterPilha, obterBeszel } = vi.hoisted(() => ({
-  obterPilha: vi.fn(),
-  obterBeszel: vi.fn(),
-  erroLog: vi.fn(),
-  obterRetrato: vi.fn(),
-  obterLeitura: vi.fn(),
-}))
+const { erroLog, obterRetrato, obterSinais, obterLeitura, obterPilha, obterBeszel } = vi.hoisted(
+  () => ({
+    obterSinais: vi.fn(),
+    obterPilha: vi.fn(),
+    obterBeszel: vi.fn(),
+    erroLog: vi.fn(),
+    obterRetrato: vi.fn(),
+    obterLeitura: vi.fn(),
+  }),
+)
 
 vi.mock('@/lib/log', () => ({ log: { error: erroLog, warn: vi.fn(), info: vi.fn() } }))
 
@@ -22,6 +25,7 @@ vi.mock('@/modules/fabrica/escritorio/motor-novo', () => ({
   lerRetratoAtual: async (sujeito: unknown) => ({
     recebido: await obterRetrato(sujeito),
     motorNovo: null,
+    sinais: obterSinais(),
   }),
 }))
 
@@ -62,6 +66,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   obterBeszel.mockResolvedValue({ situacao: 'nao_configurado', lidaEm: null, maquinas: [] })
   obterRetrato.mockResolvedValue(null)
+  obterSinais.mockReturnValue({
+    sinalDosWorkers: AGORA,
+    recebidoEmDoLegado: null,
+    consertoEmCursoDesde: null,
+  })
   obterLeitura.mockResolvedValue(null)
   obterPilha.mockResolvedValue({ itens: [], guardados: [], conversas: {} })
   vi.mocked(db.integracaoGitHub.findUnique).mockResolvedValue({ configurada: true } as never)
@@ -231,11 +240,57 @@ describe('obterInicio', () => {
     })
     const comRetrato = await obterInicio(ADMIN, AGORA)
     expect(comRetrato.fabrica).toMatchObject({
-      desatualizado: false,
       planos: [{ id: 'p1', nomeDoProjeto: 'Portal' }],
     })
     expect(comRetrato.espera.itens).toEqual([
       expect.objectContaining({ tipo: 'decidir', titulo: '1 item espera sua resposta' }),
     ])
+  })
+})
+
+describe('obterInicio: semNoticias', () => {
+  const HA_47_MIN = new Date(AGORA.getTime() - 47 * 60_000)
+
+  beforeEach(() => {
+    obterSinais.mockReturnValue({
+      sinalDosWorkers: HA_47_MIN,
+      recebidoEmDoLegado: null,
+      consertoEmCursoDesde: null,
+    })
+  })
+
+  it('com a Fábrica em dia, é nulo', async () => {
+    obterSinais.mockReturnValue({
+      sinalDosWorkers: AGORA,
+      recebidoEmDoLegado: null,
+      consertoEmCursoDesde: null,
+    })
+    expect((await obterInicio(ADMIN, AGORA)).semNoticias).toBeNull()
+  })
+
+  it('calada, leva à máquina local cadastrada, mesmo sem retrato', async () => {
+    vi.mocked(db.recurso.findUnique).mockResolvedValue({ id: 'r1' } as never)
+
+    const inicio = await obterInicio(ADMIN, AGORA)
+
+    expect(inicio.fabrica).toBeNull()
+    expect(inicio.semNoticias).toEqual({ minutos: 47, desde: HA_47_MIN, href: '/maquinas/r1' })
+  })
+
+  it('sem máquina local cadastrada, ou com a busca dela falhando, leva à Fábrica', async () => {
+    expect((await obterInicio(ADMIN, AGORA)).semNoticias?.href).toBe('/fabrica')
+
+    vi.mocked(db.recurso.findUnique).mockRejectedValue(new Error('segredo-xyz'))
+    expect((await obterInicio(ADMIN, AGORA)).semNoticias?.href).toBe('/fabrica')
+  })
+
+  it('na falha da leitura da Fábrica é nulo', async () => {
+    obterRetrato.mockRejectedValue(new Error('segredo-xyz'))
+    expect((await obterInicio(ADMIN, AGORA)).semNoticias).toBeNull()
+  })
+
+  it('para quem não vê a Fábrica é nulo', async () => {
+    expect((await obterInicio(TESTADOR_A, AGORA)).semNoticias).toBeNull()
+    expect((await obterInicio(APROVADOR_GLOBAL, AGORA)).semNoticias).toBeNull()
   })
 })
