@@ -315,9 +315,11 @@ class FlowComFerramentas(tw.FlowFalso):
         self.respostas = list(respostas)
         self.pedidos = []
         self.leituras = []
+        self.tempos = []
 
-    def confirmar_leitura(self, turno_id, projeto_id, caminhos):
+    def confirmar_leitura(self, turno_id, projeto_id, caminhos, ms=None):
         self.leituras.append((turno_id, projeto_id, list(caminhos)))
+        self.tempos.append(ms)
         return [f"projeto:{projeto_id}:{c}" for c in caminhos]
 
     def usar_ferramenta(self, turno_id, pedido):
@@ -414,6 +416,30 @@ class RodadasDeFerramentaTest(unittest.TestCase):
         self.assertEqual(saida["arquivos"], [])
         self.assertEqual(list((self.config.raiz / "limpa").iterdir()), [])
 
+
+    def test_ler_projeto_manda_o_tempo_da_leitura_ao_flow(self):
+        autorizado = {"ferramenta": "ler_projeto", "repositorios": ["dono/repo"]}
+        f, _ = self._rodar("PEDE_PROJETO", [autorizado])
+        self.assertEqual(len(f.tempos), 1)
+        self.assertIsInstance(f.tempos[0], int)
+        self.assertGreaterEqual(f.tempos[0], 0)
+
+    def test_ferramentas_do_cli_vao_no_resultado_do_turno(self):
+        f, _ = self._rodar("USA_A_WEB")
+        r = self._resultado(f)
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["ferramentasDoCli"], {"WebSearch": 2, "mcp__playwright__browser_navigate": 1})
+
+    def test_turno_sem_ferramenta_do_cli_nao_leva_o_campo(self):
+        f, _ = self._rodar("Quero uma agenda")
+        self.assertNotIn("ferramentasDoCli", self._resultado(f))
+
+    def test_ferramentas_do_cli_somam_entre_as_rodadas_com_limite(self):
+        usadas = {}
+        estudio.somar_ferramentas(usadas, type("S", (), {"ferramentas": {"WebSearch": 40}})())
+        estudio.somar_ferramentas(usadas, type("S", (), {"ferramentas": {"WebSearch": 40, "WebFetch": 1}})())
+        estudio.somar_ferramentas(usadas, type("S", (), {})())
+        self.assertEqual(usadas, {"WebSearch": 50, "WebFetch": 1})
 
     def test_pedido_sem_ferramenta_conhecida_nao_vai_ao_flow(self):
         f = FlowComFerramentas([])

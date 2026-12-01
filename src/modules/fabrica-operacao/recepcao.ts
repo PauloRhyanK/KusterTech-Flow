@@ -128,6 +128,9 @@ export const resultadoDoTurnoSchema = z.discriminatedUnion('tipo', [
     saida: z.unknown(),
     // E9: HTML de `saida/` (caminho → HTML); o Estúdio valida e só usa com a ferramenta liberada
     arquivos: z.record(z.string().max(200), z.string()).optional(),
+    // E21: uso das ferramentas do CLI contado pelo worker; dado de fora, lido por `lerFerramentasDoCli`
+    // (fora do formato é descartado sem derrubar o turno)
+    ferramentasDoCli: z.unknown().optional(),
   }),
   z.strictObject({ tipo: z.literal('falha_tecnica'), motivo: texto(500) }),
   z.strictObject({

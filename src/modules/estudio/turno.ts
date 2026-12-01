@@ -54,7 +54,12 @@ import {
   type FerramentaNaMensagem,
   type FonteEntregue,
 } from './contrato'
-import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
+import {
+  ferramentasLiberadas,
+  lerFerramentasDoCli,
+  modosDasFerramentas,
+  msDaFerramenta,
+} from './ferramentas'
 import {
   AUTONOMIAS,
   AVISO_DE_FALHAS,
@@ -188,9 +193,12 @@ export const LIMITE_DOS_HTML_NO_PACOTE = 60_000
 export interface FerramentasDoTurno {
   liberadas: NomeDaFerramenta[]
   web: boolean
-  chamadas: { nome: NomeDaFerramenta; refs: string[] }[]
+  /** `ms` (E21): o tempo medido no Flow mais o da leitura no worker (`ler_projeto`); `null` sem medida. */
+  chamadas: { nome: NomeDaFerramenta; refs: string[]; ms?: number | null }[]
   /** As reuniões que o pacote levou (E16): só as citações delas valem no `aplicar`. */
   fontes: FonteEntregue[]
+  /** Uso das ferramentas do CLI (web, navegador) que o worker contou (E21), já validado. */
+  doCli?: Record<string, number>
 }
 
 const numero = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -218,12 +226,22 @@ export function lerFerramentasDoTurno(v: unknown): FerramentasDoTurno {
     liberadas: Array.isArray(o.liberadas) ? (o.liberadas as NomeDaFerramenta[]) : [],
     web: o.web === true,
     chamadas: chamadas
-      .filter((c): c is { nome: NomeDaFerramenta; refs: unknown } => typeof c?.nome === 'string')
-      .map((c) => ({
-        nome: c.nome,
-        refs: Array.isArray(c.refs) ? c.refs.filter((r): r is string => typeof r === 'string') : [],
-      })),
+      .filter(
+        (c): c is { nome: NomeDaFerramenta; refs: unknown; ms?: unknown; msNoWorker?: unknown } =>
+          typeof c?.nome === 'string',
+      )
+      .map((c) => {
+        const ms = msDaFerramenta(c.ms)
+        return {
+          nome: c.nome,
+          refs: Array.isArray(c.refs)
+            ? c.refs.filter((r): r is string => typeof r === 'string')
+            : [],
+          ms: ms === null ? null : ms + (msDaFerramenta(c.msNoWorker) ?? 0),
+        }
+      }),
     fontes: lerFontesEntregues(o.fontes),
+    doCli: lerFerramentasDoCli(o.doCli),
   }
 }
 

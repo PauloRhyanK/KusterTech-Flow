@@ -53,6 +53,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import uuid
 
 import adaptador_claude as ad
@@ -519,6 +520,7 @@ def executar_pedidos(pedidos: list[dict], flow, turno_id: str, ws, config_git) -
         except flow_.FlowIndisponivel:
             r = {"negado": "O Flow está indisponível agora; siga sem esta ferramenta."}
         if "negado" not in r and r.get("ferramenta") == "ler_projeto":
+            inicio = time.monotonic()
             lidos = []
             for repo in [x for x in r.get("repositorios") or [] if isinstance(x, str)][:MAX_REPOSITORIOS]:
                 try:
@@ -529,21 +531,23 @@ def executar_pedidos(pedidos: list[dict], flow, turno_id: str, ws, config_git) -
                 lidos.append(ler_repositorio(ws, url, repo, base, cabecalho, pedido.get("caminhos") or []))
             r = {"ferramenta": "ler_projeto", "projetoId": pedido.get("projetoId"), "repositorios": lidos,
                  "ref": f"projeto:{pedido.get('projetoId')}"}
-            _confirmar_leitura(flow, turno_id, pedido.get("projetoId"), lidos)
+            ms = round((time.monotonic() - inicio) * 1000)
+            _confirmar_leitura(flow, turno_id, pedido.get("projetoId"), lidos, ms)
         resultados.append({"pedido": pedido, "resultado": r})
     return resultados
 
 
-def _confirmar_leitura(flow, turno_id: str, projeto_id, lidos: list[dict]) -> None:
-    """Só o que foi lido de fato (texto, não recusado) é contado ao Flow e vira ref citável. `TurnoObsoleto`
-    sobe; Flow fora: os arquivos seguem sem ref."""
+def _confirmar_leitura(flow, turno_id: str, projeto_id, lidos: list[dict], ms: int | None = None) -> None:
+    """Só o que foi lido de fato (texto, não recusado) é contado ao Flow e vira ref citável; `ms` (quanto a
+    leitura levou aqui, E21) vai mesmo sem caminho lido. `TurnoObsoleto` sobe; Flow fora: os arquivos seguem sem
+    ref."""
     caminhos = sorted({
         a["caminho"] for lido in lidos for a in lido.get("arquivos") or [] if not a.get("binario")
     })
-    if not caminhos or not isinstance(projeto_id, str):
+    if (not caminhos and ms is None) or not isinstance(projeto_id, str):
         return
     try:
-        refs = set(flow.confirmar_leitura(turno_id, projeto_id, caminhos))
+        refs = set(flow.confirmar_leitura(turno_id, projeto_id, caminhos, ms=ms))
     except flow_.FlowIndisponivel:
         refs = set()
     for lido in lidos:
@@ -579,6 +583,16 @@ def _resposta(s, limite: int = planejamento.LIMITE_DA_SAIDA) -> dict:
     if len(json.dumps(saida).encode("utf-8")) > limite:
         return {"falha": {"tipo": "saida_invalida", "motivo": "a resposta do agente passou do tamanho aceito"}}
     return {"saida": saida}
+
+
+def somar_ferramentas(usadas: dict[str, int], s) -> None:
+    """Soma em `usadas` as ferramentas do CLI que a rodada `s` usou (E21), com o limite do adaptador."""
+    for nome, n in (getattr(s, "ferramentas", None) or {}).items():
+        usadas[nome] = min(usadas.get(nome, 0) + n, ad.MAX_USOS_POR_FERRAMENTA)
+
+
+def _com_ferramentas(r: dict, usadas: dict[str, int]) -> dict:
+    return {**r, "ferramentasDoCli": dict(usadas)} if usadas else r
 
 
 def _pedidos(saida) -> list:
@@ -646,6 +660,8 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         s = _rodar(rodar_agente, _comando(executor, claude, pedido, modelo, modo, opcoes), copia, cancelar, prazo_s,
                    extra)
         r = _resposta(s, limite)
+        usadas: dict[str, int] = {}
+        somar_ferramentas(usadas, s)
         rodadas = 0
         # o Codex não tem sessão: cada rodada leva o prompt de novo e todos os resultados até aqui
         sem_sessao = executor == "codex"
@@ -667,6 +683,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             else:
                 comando = _comando(executor, claude, continuacoes[-1], modelo, modo, opcoes, sessao=s.sessao)
             s = _rodar(rodar_agente, comando, copia, cancelar, prazo_s, extra)
+            somar_ferramentas(usadas, s)
             r = _resposta(s, limite)
         if "falha" in r:
             return r["falha"]
@@ -675,14 +692,14 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             # depois da última rodada os pedidos seguem (o Flow os ignora), dentro do contrato
             saida = {**saida, "pedidosDeFerramenta": _pedidos(saida)[:MAX_PEDIDOS_POR_RODADA]}
         if not desenhos:
-            return {"tipo": "turno", "modelo": modelo, "saida": saida}
+            return _com_ferramentas({"tipo": "turno", "modelo": modelo, "saida": saida}, usadas)
         try:
             ws.trazer_do_agente(copia)
             arquivos = ler_saida(copia.limpa, saida, renderizar_diagramas(copia.limpa, saida, archify))
         except (fabrica_agente.Recusado, workspace_.ErroDoAgente, tarfile.TarError, OSError):
             # pasta recusada (atalho para fora, tamanho): a resposta vale, os desenhos não
             arquivos = {}
-        return {"tipo": "turno", "modelo": modelo, "saida": saida, "arquivos": arquivos}
+        return _com_ferramentas({"tipo": "turno", "modelo": modelo, "saida": saida, "arquivos": arquivos}, usadas)
     finally:
         ws.limpar(copia)
 

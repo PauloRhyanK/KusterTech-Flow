@@ -1,8 +1,9 @@
 /** Leituras das telas do Estúdio. Exigem `desenvolvimento.ler`. */
+import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
-import { podeLer } from '@/modules/conhecimento/escopo'
+import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
@@ -58,6 +59,23 @@ const MAX_NA_CENTRAL = 30
 const estadoDe = (v: string): EstadoDaIdeia =>
   (ESTADOS_DA_IDEIA as readonly string[]).includes(v) ? (v as EstadoDaIdeia) : 'explorando'
 
+/**
+ * A regra de `podeVerIdeia` como filtro do Prisma (o SQL conta só o que o leitor vê; quem lê confere de novo com
+ * `podeVerIdeia`). Global: sem filtro.
+ */
+export function ideiasDoLeitor(leitor: EscopoDoLeitor): Prisma.IdeiaWhereInput {
+  if (leitor.global) return {}
+  return {
+    OR: [
+      {
+        clienteId: { in: leitor.clientes },
+        OR: [{ projetoId: null }, { projetoId: { in: leitor.projetos } }],
+      },
+      { clienteId: null, projetoId: { in: leitor.projetos } },
+    ],
+  }
+}
+
 /** Ideias não arquivadas, a mais recente primeiro (até 30), com o selo e a linha da Central. */
 export async function listarIdeias(
   s: Sujeito,
@@ -67,17 +85,7 @@ export async function listarIdeias(
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   if (!leitor.global && leitor.clientes.length === 0) return []
   // a mesma regra de `podeVerIdeia` no SQL (para o limite de 30 contar só o que o leitor vê)
-  const doLeitor = leitor.global
-    ? {}
-    : {
-        OR: [
-          {
-            clienteId: { in: leitor.clientes },
-            OR: [{ projetoId: null }, { projetoId: { in: leitor.projetos } }],
-          },
-          { clienteId: null, projetoId: { in: leitor.projetos } },
-        ],
-      }
+  const doLeitor = ideiasDoLeitor(leitor)
   const visiveis = await db.ideia.findMany({
     where: { estado: { not: 'arquivada' }, ...doLeitor },
     orderBy: [{ atualizadaEm: 'desc' }, { id: 'asc' }],
