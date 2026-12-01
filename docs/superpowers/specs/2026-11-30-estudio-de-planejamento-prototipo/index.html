@@ -386,6 +386,26 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .chave.on .trilho::after { left: 19px; }
 .cel .novo { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 
+
+/* ---------- 10. novos elementos da P3 ---------- */
+.mini-cel { width: 300px; max-width: 100%; border: 6px solid var(--nav-bg); border-radius: 26px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; }
+.mini-cel .topo-cel { padding: 10px 12px; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+.mini-cel .corpo-cel { padding: 12px; display: grid; gap: 10px; }
+.mini-cel .barra-fixa { display: flex; gap: 8px; padding: 10px 12px; background: var(--elevated); border-top: 1px solid var(--border-strong); }
+.mini-cel .barra-fixa .btn { flex: 1; justify-content: center; }
+.rolagem-real { height: 230px; overflow: auto; border: 1px dashed var(--border-strong); border-radius: 12px; background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.2px); background-size: 14px 14px; padding: 10px; }
+.rolagem-real .tel { width: 360px; height: 420px; transform: none; }
+.selo-rasc { font-size: 10px; font-weight: 650; padding: 1px 7px; border-radius: 99px; border: 1px dashed var(--border-strong); color: var(--t2); }
+.tab-met { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tab-met th { text-align: left; font-weight: 600; color: var(--t3); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.tab-met td { padding: 7px 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.rolagem-x { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.trio .lado-v { padding: 10px; }
+.trio .tel { width: 150px; height: 280px; }
+.regiao { box-shadow: 0 0 0 2px var(--warn) !important; }
+.cel .trio { grid-template-columns: minmax(0, 1fr); }
+
 /* ======================= CELULAR (container) ======================= */
 /* celular: classe .cel no #app (JS: tela estreita ou botão Celular) */
   .cel .casco { grid-template-columns: minmax(0, 1fr); min-height: 0; }
@@ -503,6 +523,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     <a href="#critico"><b>7</b> Crítico</a>
     <a href="#aprovacao"><b>8</b> Aprovação</a>
     <a href="#novos-p2"><b>9</b> Novos da P2</a>
+    <a href="#novos-p3"><b>10</b> Novos da P3</a>
   </nav>
   <div class="disp" role="group" aria-label="Tamanho da tela">
     <button type="button" id="btn-pc" class="on"><svg class="ic s"><use href="#i-desk"/></svg>Computador</button>
@@ -1150,11 +1171,109 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       </div>
     </main>
 
+
+    <!-- ============ 10. NOVOS ELEMENTOS DA P3 (para aprovação, D74) ============ -->
+    <main class="tela" data-tela="novos-p3" data-titulo="Novos da P3">
+      <div class="novos">
+        <div class="cab" style="margin:0"><div><p class="rotulo">Para a sua aprovação</p><h1>Oito elementos novos da P3</h1><p class="mute">Celular, avisos, comparação e gasto. Mesmo estilo das outras telas.</p></div></div>
+
+        <section class="novo">
+          <div><h3>F · Continuar de onde parou</h3><p>Na Central. Vale de um aparelho para o outro, com o texto que ficou escrito.</p></div>
+          <a class="item" href="#canvas">
+            <span class="t">Agenda online da Clínica Exemplo <span class="selo-rasc">rascunho</span></span>
+            <span class="m"><span>Você parou no Canvas · Tela 2</span><span>há 10 min, no celular</span></span>
+            <span class="s"><span class="btn peq">Continuar</span></span>
+          </a>
+        </section>
+
+        <section class="novo">
+          <div><h3>G · Tocar num elemento pelo celular</h3><p>"Selecionar" abre a tela em tamanho real. Você arrasta, acha o botão e toca.</p></div>
+          <div class="mini-cel">
+            <div class="topo-cel"><span>Tela 2 · tamanho real</span><button class="btn peq fant" type="button">Fechar</button></div>
+            <div class="corpo-cel">
+              <p class="small mute">Arraste para achar o elemento e toque nele.</p>
+              <div class="rolagem-real"><div class="tel"><div class="ttl">Seus dados</div><div class="sub">Ter, 09:00</div><div class="campo">Nome completo</div><div class="campo">Celular</div><div class="campo novo">Convênio (opcional)</div><div class="cta maior el sel" data-nome="Botão Confirmar">Confirmar horário</div></div></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>H · Aprovar pelo celular</h3><p>Barra fixa embaixo, acima das abas, nas telas de versões, plano e aprovação.</p></div>
+          <div class="mini-cel">
+            <div class="topo-cel"><span>Tela 2 · Seus dados</span></div>
+            <div class="corpo-cel"><div class="alerta small"><svg class="ic s"><use href="#i-alert"/></svg><div>A demanda 2 usa esta tela.</div></div><p class="small mute">v2 aprovada · v3 proposta</p></div>
+            <div class="barra-fixa"><button class="btn pri" type="button">Aprovar a v3</button><button class="btn" type="button">Manter a v2</button></div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>I · Gravação interrompida</h3><p>Se a tela do celular apagar ou a rede cair no meio do áudio, nada se perde.</p></div>
+          <div class="pilha" style="max-width:420px">
+            <div class="linha-estado aviso"><svg class="ic s"><use href="#i-mic"/></svg>Gravação interrompida em 0:42. Enviar?<span class="dir linha"><button class="btn peq pri" type="button">Enviar</button><button class="btn peq fant" type="button">Descartar</button></span></div>
+            <div class="linha-estado"><svg class="ic s"><use href="#i-clock"/></svg>Enviando… nova tentativa em 5 s</div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>J · Pergunta do Estúdio no Decidir</h3><p>Aparece quando o parceiro espera você há mais de 3 minutos. Sai quando você responde.</p></div>
+          <div class="cartao" style="max-width:520px">
+            <div class="linha" style="justify-content:space-between"><span class="rotulo">Estúdio · Agenda online da Clínica Exemplo</span><span class="est warn">Espera você</span></div>
+            <p style="margin:8px 0 12px"><strong>Como o paciente recebe a confirmação?</strong></p>
+            <div class="linha" style="flex-wrap:wrap"><a class="btn pri peq" href="#conversa">Abrir no Estúdio</a><button class="btn peq fant" type="button">Amanhã</button><button class="btn peq fant" type="button">Pular</button></div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>K · Avisos no Telegram</h3><p>Tela nova em Configurações. Leva só o título da ideia, nunca dado do cliente.</p></div>
+          <div class="cartao pilha" style="max-width:560px">
+            <div class="linha" style="justify-content:space-between"><h2>Avisos no Telegram</h2><span class="est ok">Ligado</span></div>
+            <div class="ferr">
+              <div class="f"><div><strong>O crítico terminou</strong></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+              <div class="f"><div><strong>Pergunta para você</strong><small>Depois de 3 min sem resposta</small></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+              <div class="f"><div><strong>Demanda liberada</strong></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+              <div class="f"><div><strong>Demanda segurada</strong></div><div class="seg"><button class="on" type="button">Ligado</button><button type="button">Desligado</button></div></div>
+            </div>
+            <div class="linha"><button class="btn peq" type="button">Enviar aviso de teste</button><span class="small mute">Até 6 por hora e 20 por dia</span></div>
+            <div><p class="rotulo" style="margin-bottom:6px">Últimos avisos</p>
+              <div class="reg"><div class="linha"><p>Pergunta para você</p><span class="est ok">Enviado</span></div><p class="mute3">hoje 14:10</p></div>
+              <div class="reg"><div class="linha"><p>Demanda liberada</p><span class="est neu">Desligado</span></div><p class="mute3">hoje 11:02</p></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>L · Aprovada × implementada</h3><p>Na página da demanda, depois do teste no navegador. É informação, não trava nada.</p></div>
+          <div class="pilha">
+            <div class="linha" style="flex-wrap:wrap"><strong>Tela 2 · v3 aprovada</strong><span class="chip">3,2% diferente · 2 regiões · comparado até 6000 px</span></div>
+            <div class="trio">
+              <div class="lado-v"><span class="small mute">Aprovada</span><div class="tel"><div class="ttl">Seus dados</div><div class="campo">Nome completo</div><div class="campo">Celular</div><div class="campo">Convênio (opcional)</div><div class="cta maior">Confirmar horário</div></div></div>
+              <div class="lado-v"><span class="small mute">Implementada</span><div class="tel"><div class="ttl">Seus dados</div><div class="campo">Nome completo</div><div class="campo regiao">Telefone</div><div class="campo">Convênio (opcional)</div><div class="cta regiao">Confirmar</div></div></div>
+              <div class="lado-v"><span class="small mute">Diferenças</span><ul class="small mute" style="margin:0;padding-left:16px;align-self:stretch"><li>Texto do campo: "Celular" virou "Telefone".</li><li>Botão menor e com outro texto.</li></ul></div>
+            </div>
+            <p class="small mute">No celular, as três vistas viram abas: Aprovada · Implementada · Diferenças.</p>
+          </div>
+        </section>
+
+        <section class="novo">
+          <div><h3>M · Gasto do Estúdio</h3><p>Seção nova no Desempenho (7 ou 30 dias) e uma linha no painel de cada ideia.</p></div>
+          <div class="pilha">
+            <div class="linha-estado"><svg class="ic s"><use href="#i-clock"/></svg>Gasto até agora: <strong>1,2 M tokens · 48 min</strong></div>
+            <div class="rolagem-x"><table class="tab-met"><thead><tr><th>Ideia</th><th>Turnos</th><th>Tokens</th><th>Tempo</th></tr></thead><tbody>
+              <tr><td>Agenda online da Clínica Exemplo</td><td>23</td><td>1,2 M</td><td>48 min</td></tr>
+              <tr><td>Relatórios mensais do Portal Exemplo</td><td>11</td><td>640 mil</td><td>21 min</td></tr>
+              <tr><td>Importar planilhas de estoque</td><td>4</td><td>sem medida</td><td>6 min</td></tr>
+            </tbody></table></div>
+            <p class="small mute">Também por modelo e por ferramenta. Tokens são por turno; ferramenta mostra chamadas e tempo.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+
     <nav class="abas" aria-label="Seções">
       <a href="#inicio" data-aba-cel="inicio comecar"><svg class="ic"><use href="#i-bulb"/></svg>Estúdio</a>
       <a href="#conversa" data-aba-cel="conversa"><svg class="ic"><use href="#i-chat"/></svg>Conversa</a>
       <a href="#canvas" data-aba-cel="canvas versoes"><svg class="ic"><use href="#i-canvas"/></svg>Canvas</a>
-      <a href="#plano" data-aba-cel="plano critico aprovacao novos-p2"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
+      <a href="#plano" data-aba-cel="plano critico aprovacao novos-p2 novos-p3"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
     </nav>
   </div>
 </div>
@@ -1164,7 +1283,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 <script>
 (function () {
-  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao", "novos-p2"];
+  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao", "novos-p2", "novos-p3"];
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
