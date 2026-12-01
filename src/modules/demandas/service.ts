@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { conferirFilaParaSalvar } from '@/modules/fabrica-operacao/fila-do-banco'
+import type { FilaDeContas } from '@/modules/fabrica-operacao/fila'
 import { moduloAtivo } from '@/lib/modulos'
 import {
   Prisma,
@@ -350,6 +352,9 @@ export async function criarDemanda(
     resolve?: string | null
     /** Vinda do Estúdio: a ideia consolidada nesta demanda. */
     ideiaId?: string
+    /** Fila de contas (chaves) e teto da chave de API em US$; vazia, a Fábrica escolhe como hoje. */
+    filaDeContas?: string[]
+    tetoApiUsd?: number | null
   },
   /** Roda na mesma transação, depois de abrir a demanda; qualquer falha desfaz a demanda. */
   naTransacao?: (tx: Prisma.TransactionClient, demandaId: string) => Promise<void>,
@@ -374,6 +379,11 @@ export async function criarDemanda(
     throw new ErroDeDominio(
       'Esse modelo não está disponível. Escolha outro ou deixe a Fábrica escolher.',
     )
+  }
+
+  const fila = e.filaDeContas ?? []
+  if (fila.length > 0 && !moduloAtivo('fabrica-operacao')) {
+    throw new ErroDeDominio('A fila de contas só vale com a Fábrica 2.0 ligada.')
   }
 
   const projeto = await db.projeto.findUnique({
@@ -408,6 +418,12 @@ export async function criarDemanda(
 
   const { id } = await db.$transaction(async (tx) => {
     const agora = new Date()
+    // as contas ligadas valem as de agora: a conferência é feita dentro da transação
+    const tetoApiUsd = await conferirFilaParaSalvar(tx, {
+      contas: fila,
+      tetoApiUsd: e.tetoApiUsd ?? null,
+      modeloEscolhido,
+    })
     // A trava da demanda com aviso vem antes da dos eventos, como em todo o módulo.
     if (e.resolve) await travarDemandas(tx, [e.resolve])
     const criada = await abrirDemanda(
@@ -425,6 +441,8 @@ export async function criarDemanda(
         origem: 'flow',
         usuarioId: sujeito.usuarioId,
         ...(e.ideiaId ? { ideiaId: e.ideiaId } : {}),
+        filaDeContas: fila,
+        tetoApiUsd: tetoApiUsd === null ? null : new Prisma.Decimal(tetoApiUsd),
       },
       agora,
     )
@@ -914,6 +932,50 @@ export async function alternarUrgencia(
     if (erro instanceof ErroDeDominio && erro.message === URGENCIA_SEM_MUDANCA) return
     throw erro
   }
+}
+
+/**
+ * O dono troca a fila de contas e o teto da chave de API da demanda. Vale com execução aberta (a que está
+ * rodando termina; a próxima decisão já usa a fila nova). Subir o teto apaga o aviso `teto` pendente.
+ */
+export async function alterarFilaDaDemanda(
+  sujeito: Sujeito,
+  demandaId: string,
+  fila: FilaDeContas,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  await db.$transaction(async (tx) => {
+    // a linha travada serializa com quem acrescenta avisos da chave (o resultado do worker)
+    const travada = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+    if (travada.length === 0) throw new ErroDeDominio('Demanda não encontrada.')
+    const demanda = await tx.demanda.findUniqueOrThrow({
+      where: { id: demandaId },
+      select: { modeloEscolhido: true, tetoApiUsd: true, avisosDaChave: true },
+    })
+    const teto = await conferirFilaParaSalvar(tx, {
+      contas: fila.contas,
+      tetoApiUsd: fila.tetoApiUsd,
+      modeloEscolhido: demanda.modeloEscolhido,
+    })
+    const anterior = demanda.tetoApiUsd === null ? null : Number(demanda.tetoApiUsd)
+    const subiu = teto !== null && (anterior === null || teto > anterior)
+    const avisos = Array.isArray(demanda.avisosDaChave) ? demanda.avisosDaChave : []
+    await tx.demanda.update({
+      where: { id: demandaId },
+      data: {
+        filaDeContas: [...fila.contas],
+        tetoApiUsd: teto === null ? null : new Prisma.Decimal(teto),
+        ...(subiu
+          ? {
+              avisosDaChave: avisos.filter(
+                (a) => !(typeof a === 'object' && a !== null && 'tipo' in a && a.tipo === 'teto'),
+              ) as Prisma.InputJsonValue,
+            }
+          : {}),
+      },
+    })
+  })
 }
 
 /** O Paulo desiste da demanda: ela fica encerrada como `descartada` e a Fábrica para nela. */

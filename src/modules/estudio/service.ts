@@ -11,6 +11,7 @@ import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { conferirFilaParaSalvar } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -692,18 +693,14 @@ export async function consolidarIdeia(
       planejamentoPesado: ideia.planejamentoPesado,
       // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
       modeloEscolhido: ideia.modeloEscolhido,
+      // a fila de contas e o teto da ideia seguem para a demanda; o gasto da demanda começa do zero
+      filaDeContas: ideia.filaDeContas,
+      tetoApiUsd: ideia.tetoApiUsd === null ? null : Number(ideia.tetoApiUsd),
       temTela: e.temTela || escolhidas.length > 0,
       anexos: [],
       ideiaId,
     },
     async (tx, demandaId) => {
-      // a fila de contas e o teto da ideia seguem para a demanda; o gasto da demanda começa do zero
-      if (ideia.filaDeContas.length > 0 || ideia.tetoApiUsd !== null) {
-        await tx.demanda.update({
-          where: { id: demandaId },
-          data: { filaDeContas: ideia.filaDeContas, tetoApiUsd: ideia.tetoApiUsd },
-        })
-      }
       await consolidarNaTransacao(tx, demandaId, {
         ideiaId,
         projetoId,
@@ -850,6 +847,9 @@ export async function criarIdeiaDaDemanda(
     planejamentoPesado: boolean
     /** "Quem faz o trabalho" (P3e): vai para a demanda consolidada; vazio, a Fábrica escolhe. */
     modeloEscolhido?: string | null
+    /** Fila de contas e teto da chave de API (só com `modeloEscolhido`); vão para a demanda consolidada. */
+    filaDeContas?: string[]
+    tetoApiUsd?: number | null
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -874,6 +874,11 @@ export async function criarIdeiaDaDemanda(
   await conferirEscopoDaIdeia(s, escopo)
 
   const ideia = await db.$transaction(async (tx) => {
+    const tetoApiUsd = await conferirFilaParaSalvar(tx, {
+      contas: e.filaDeContas ?? [],
+      tetoApiUsd: e.tetoApiUsd ?? null,
+      modeloEscolhido: e.modeloEscolhido || null,
+    })
     const criada = await tx.ideia.create({
       data: {
         titulo: titulo.length > MAX_TITULO ? `${titulo.slice(0, MAX_TITULO - 1)}…` : titulo,
@@ -881,6 +886,8 @@ export async function criarIdeiaDaDemanda(
         temTela: e.temTela,
         planejamentoPesado: e.planejamentoPesado,
         modeloEscolhido: e.modeloEscolhido || null,
+        filaDeContas: e.filaDeContas ?? [],
+        tetoApiUsd: tetoApiUsd === null ? null : new Prisma.Decimal(tetoApiUsd),
         clienteId: clientes.length === 1 ? clientes[0]! : null,
         projetoId: e.projetoId,
         escopo: { ...escopo },

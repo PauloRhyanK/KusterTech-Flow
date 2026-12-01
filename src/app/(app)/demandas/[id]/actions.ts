@@ -9,6 +9,7 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import {
+  alterarFilaDaDemanda,
   aprovarDesenho,
   concluirEtapaPeloPaulo,
   conferirTelasPeloPaulo,
@@ -217,5 +218,38 @@ export async function desfazerConferenciaAction(
     return { sucesso: 'Conferência desfeita.' }
   } catch (erro) {
     return traduzirErro(erro, 'desfazer a conferência')
+  }
+}
+
+/** "Fila de contas" da demanda: as contas em ordem (`contas`, repetido) e o teto em US$ da chave de API. */
+export async function alterarFilaDaDemandaAction(
+  _estado: EstadoDaDecisao,
+  form: FormData,
+): Promise<EstadoDaDecisao> {
+  const sessao = await exigirSessao()
+  const parse = z
+    .object({
+      demandaId,
+      contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
+      teto: z.preprocess(
+        (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : null),
+        z.number({ error: 'Teto inválido.' }).positive('Teto inválido.').max(100000).nullable(),
+      ),
+    })
+    .safeParse({
+      demandaId: form.get('demandaId') ?? undefined,
+      contas: form.getAll('contas').map(String),
+      teto: form.get('tetoApiUsd'),
+    })
+  if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
+  try {
+    await alterarFilaDaDemanda(sessao.sujeito, parse.data.demandaId, {
+      contas: parse.data.contas,
+      tetoApiUsd: parse.data.teto,
+    })
+    revalidar(parse.data.demandaId)
+    return { sucesso: 'Fila de contas salva.' }
+  } catch (erro) {
+    return traduzirErro(erro, 'salvar a fila de contas')
   }
 }

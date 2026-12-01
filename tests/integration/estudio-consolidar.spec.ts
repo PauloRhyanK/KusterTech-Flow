@@ -180,13 +180,30 @@ describe('consolidar a ideia', () => {
 
   test('a fila de contas e o teto da ideia vão para a demanda', async () => {
     const ideiaId = await ideiaEmConversa()
+    // a fila exige o modelo escolhido e o teto só vale com a chave de API nela
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api',
+        tipo: 'api',
+        executor: 'claude',
+        rotulo: 'Chave de API',
+        ordem: 0,
+        ligada: true,
+        modeloPadrao: 'sonnet',
+        modelos: ['opus', 'sonnet', 'haiku'],
+      },
+    })
     await db.ideia.update({
       where: { id: ideiaId },
-      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+      data: {
+        modeloEscolhido: 'claude:opus',
+        filaDeContas: ['fabrica-reserva', 'fabrica-api'],
+        tetoApiUsd: 12.5,
+      },
     })
     const { demandaId } = await consolidar(ideiaId)
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
-    expect(demanda.filaDeContas).toEqual(['fabrica-reserva', 'fabrica'])
+    expect(demanda.filaDeContas).toEqual(['fabrica-reserva', 'fabrica-api'])
     expect(demanda.tetoApiUsd?.toFixed(2)).toBe('12.50')
   })
 
