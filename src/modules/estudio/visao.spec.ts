@@ -4,6 +4,7 @@ import {
   contadores,
   grupoDaFeature,
   montarFilha,
+  organizarFeatures,
   resumirFeature,
   situacaoDaFilha,
   type DemandaDaVisao,
@@ -218,5 +219,29 @@ describe('contadores', () => {
       AGORA,
     )
     expect(c.noArNoMes).toBe(1)
+  })
+})
+
+describe('organizarFeatures', () => {
+  const com = (titulo: string, ...f: FilhaDaVisao[]) => ({ ...feature(f), titulo })
+  test('atenção, andamento, no ar; dentro do grupo a espera mais antiga primeiro', () => {
+    const lista = [
+      com('Pronta', filha('no_ar', { desde: dias(1) })),
+      com('Rodando', filha('em_execucao', { desde: dias(1) })),
+      com('Parada nova', filha('travada', { detalhe: 'x', desde: dias(1) })),
+      com('Parada velha', filha('travada', { detalhe: 'x', desde: dias(5) })),
+      com('Fora', filha('no_ar', { desde: dias(20) })),
+    ]
+    expect(organizarFeatures(lista, AGORA).map((x) => x.feature.titulo)).toEqual([
+      'Parada velha',
+      'Parada nova',
+      'Rodando',
+      'Pronta',
+    ])
+  })
+  test('corta no máximo pedido', () => {
+    const lista = Array.from({ length: 60 }, (_, i) => com(`F${i}`, filha('em_execucao')))
+    expect(organizarFeatures(lista, AGORA)).toHaveLength(50)
+    expect(organizarFeatures(lista, AGORA, 3)).toHaveLength(3)
   })
 })

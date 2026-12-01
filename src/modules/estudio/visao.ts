@@ -193,3 +193,32 @@ export function contadores(features: readonly FeatureDaVisao[], agora: Date): Co
     ).length,
   }
 }
+
+export const MAX_FEATURES_NA_TELA = 50
+
+const ORDEM_DO_GRUPO: Record<GrupoDaVisao, number> = { atencao: 0, andamento: 1, no_ar: 2 }
+
+/** As que aparecem, por grupo e, dentro dele, a espera mais antiga primeiro; no máximo `max`. */
+export function organizarFeatures(
+  features: readonly FeatureDaVisao[],
+  agora: Date,
+  max: number = MAX_FEATURES_NA_TELA,
+): { grupo: GrupoDaVisao; feature: FeatureDaVisao }[] {
+  const tempo = (f: FeatureDaVisao) => f.motivo?.desde?.getTime() ?? Number.POSITIVE_INFINITY
+  return features
+    .flatMap((feature) => {
+      const grupo = grupoDaFeature(feature, agora)
+      return grupo === null ? [] : [{ grupo, feature }]
+    })
+    .sort(
+      (a, b) =>
+        ORDEM_DO_GRUPO[a.grupo] - ORDEM_DO_GRUPO[b.grupo] ||
+        (tempo(a.feature) === tempo(b.feature)
+          ? 0
+          : tempo(a.feature) < tempo(b.feature)
+            ? -1
+            : 1) ||
+        a.feature.titulo.localeCompare(b.feature.titulo, 'pt-BR'),
+    )
+    .slice(0, max)
+}
