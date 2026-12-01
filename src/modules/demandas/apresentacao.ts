@@ -1143,7 +1143,12 @@ export function textoDoEvento(tipo: string, dados: unknown): string {
   if (tipo === 'teste')
     return d.resultado === 'passou' ? 'Teste no navegador passou' : 'Teste no navegador falhou'
   if ((tipo === 'desenho_aprovado' || tipo === 'ajuste_pedido') && typeof d.versao === 'number') {
-    const qual = d.versao === 0 ? 'artefato do Claude' : `versão ${d.versao}`
+    const qual =
+      d.versao !== 0
+        ? `versão ${d.versao}`
+        : d.peloEstudio === true
+          ? 'telas aprovadas no Estúdio'
+          : 'artefato do Claude'
     return `${TEXTO_DO_EVENTO[tipo]} (${qual})`
   }
   if (
@@ -1196,6 +1201,15 @@ export interface PaginaDaDemanda {
   impacto: { quadros: QuadroDeImpacto[]; podeQuebrar: string[]; pilulas: string[] }
   /** Na fechada, o desenho aprovado; antes disso, a versão mais nova. */
   desenho: DesenhoNaPagina | null
+  /** As telas aprovadas no Estúdio que a demanda leva (E10); vazio sem Estúdio. */
+  telasDoEstudio: {
+    versaoId: string
+    posicao: number
+    nome: string
+    numero: number
+    largura: number
+    altura: number
+  }[]
   artefatoUrl: string | null
   capturas: { id: string; tela: 'desktop' | 'celular' }[]
   capturasApagadasEm: Date | null

@@ -143,6 +143,8 @@ export interface ContextoDaValidacao {
   origem: 'planejador' | 'dono'
   /** A demanda tem tela: o plano desenha antes do código (D74). */
   temTela?: boolean
+  /** As telas já foram aprovadas no Estúdio (E10): o desenho antes do código não é exigido. */
+  telasAprovadas?: boolean
 }
 
 /** Problemas do plano, em português; vazio = válido. */
@@ -216,7 +218,9 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
   }
   const ciclo = acharCiclo(p.etapas)
   if (ciclo !== null) problemas.push(`O plano tem um ciclo de dependências: ${ciclo}.`)
-  if (ctx.temTela && ciclo === null) problemas.push(...desenhoAntesDoCodigo(p.etapas))
+  if (ctx.temTela && !ctx.telasAprovadas && ciclo === null) {
+    problemas.push(...desenhoAntesDoCodigo(p.etapas))
+  }
   if (ctx.temTela && ctx.origem === 'planejador') {
     const qa = (p.conteudo as { qa?: unknown } | null)?.qa
     if (!Array.isArray(qa) || qa.length === 0) {

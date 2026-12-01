@@ -52,6 +52,7 @@ async function fotografar(demandaId: string): Promise<{
       projetoId: true,
       versaoDoDesenho: true,
       desenhoAprovado: true,
+      telasAprovadas: true,
       partes: {
         orderBy: { ordem: 'asc' },
         select: {
@@ -269,6 +270,7 @@ async function fotografar(demandaId: string): Promise<{
         : null,
       versaoDoDesenho: d.versaoDoDesenho,
       desenhoAprovado: d.desenhoAprovado,
+      telasAprovadas: d.telasAprovadas.length,
       teste: {
         possivel: doTeste !== null && Array.isArray(conteudo.qa) && conteudo.qa.length > 0,
         esgotado:

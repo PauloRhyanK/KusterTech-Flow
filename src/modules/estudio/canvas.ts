@@ -345,3 +345,19 @@ export function demandasAfetadas(
     avisar: usam.filter((d) => !ANTES_DO_CODIGO.includes(d.marco)).map(so),
   }
 }
+
+/**
+ * O nome do arquivo da tela na pasta `.fabrica-telas/` do executor e no pacote do planejador: a posição dela
+ * em `Demanda.telasAprovadas` (1..N) e o nome sem acento. Só `[a-z0-9-]`: nunca sai da pasta.
+ */
+export function arquivoDaTelaNaDemanda(posicao: number, nome: string): string {
+  const slug = nome
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '')
+  return slug === '' ? `tela-${posicao}.html` : `tela-${posicao}-${slug}.html`
+}

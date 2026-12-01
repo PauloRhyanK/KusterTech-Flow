@@ -387,6 +387,7 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
       encerrada: true,
       entregueEm: true,
       temTela: true,
+      telasAprovadas: true,
       projeto: { select: { repositorios: { select: { id: true } } } },
     },
   })
@@ -400,6 +401,7 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
   return {
     repositorioId: demanda.repositorioId,
     temTela: demanda.temTela,
+    telasAprovadas: demanda.telasAprovadas.length > 0,
     repositoriosDoProjeto: demanda.projeto.repositorios.map((r) => r.id),
   }
 }
@@ -585,6 +587,7 @@ export async function proporRevisaoNa(
         repositoriosDoProjeto: demanda.repositoriosDoProjeto,
         origem: e.origem,
         temTela: demanda.temTela,
+        telasAprovadas: demanda.telasAprovadas,
       })
     : lidas.problemas
   // reaproveitamento citado: o item existe, esta demanda pode usá-lo e a versão é a do catálogo (AC05/AC16)

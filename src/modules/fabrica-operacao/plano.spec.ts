@@ -156,6 +156,18 @@ describe('validarPlano', () => {
     }
   })
 
+  test('temTela com telasAprovadas aceita plano sem desenho (E10); qa continua exigido', () => {
+    const comTelas = { ...ctx, temTela: true, telasAprovadas: true }
+    const comQa = { ...conteudo, qa: [{ rota: '/agenda', conferir: 'Os horários aparecem.' }] }
+    expect(validarPlano(plano({ conteudo: comQa }), comTelas)).toEqual([])
+    expect(validarPlano(plano(), comTelas).join()).toMatch(/teste no navegador/)
+  })
+
+  test('temTela sem telas continua exigindo o desenho', () => {
+    const semTelas = { ...ctx, temTela: true, telasAprovadas: false }
+    expect(validarPlano(plano(), semTelas).join()).toMatch(/etapa de desenho/)
+  })
+
   test('só uma etapa de desenho', () => {
     const d = (chave: string) => etapa(chave, { tipo: 'desenho', arquivos: [], verificacao: '' })
     expect(validarPlano(plano({ etapas: [d('d1'), d('d2')] }), ctx).join()).toMatch(/só uma etapa/)

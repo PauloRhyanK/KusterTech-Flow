@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  arquivoDaTelaNaDemanda,
   demandasAfetadas,
   telaParaADemanda,
   versaoVigente,
@@ -502,5 +503,18 @@ describe('demandasAfetadas (E10, Pergunta 4)', () => {
     expect(
       demandasAfetadas('v2', [d('a', 'desenho', ['v2'], 'entregue'), d('b', 'desenho', ['v1'])]),
     ).toEqual({ trocar: [], avisar: [] })
+  })
+})
+
+describe('arquivoDaTelaNaDemanda (E10)', () => {
+  test('posição e nome sem acento, só [a-z0-9-], .html', () => {
+    expect(arquivoDaTelaNaDemanda(1, 'Escolher horário')).toBe('tela-1-escolher-horario.html')
+    expect(arquivoDaTelaNaDemanda(12, '  Seus dados / Convênio!! ')).toBe(
+      'tela-12-seus-dados-convenio.html',
+    )
+  })
+  test('nome vazio ou só símbolos vira só a posição; nome longo é cortado', () => {
+    expect(arquivoDaTelaNaDemanda(3, '***')).toBe('tela-3.html')
+    expect(arquivoDaTelaNaDemanda(2, 'a'.repeat(200))).toBe(`tela-2-${'a'.repeat(40)}.html`)
   })
 })

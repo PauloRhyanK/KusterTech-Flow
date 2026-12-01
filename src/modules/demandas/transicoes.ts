@@ -24,8 +24,14 @@ export type EventoAplicavel =
       tipo: 'destino_decidido'
       dados: { destino: Exclude<Destino, 'decisao_do_paulo'>; nivel?: Nivel; escopo?: string }
     }
-  /** `peloArtefato`: a versão 0, aprovada olhando o artefato do Claude (planejar comigo). */
-  | { tipo: 'desenho_aprovado'; dados: { versao: number; peloArtefato?: true } }
+  /**
+   * `peloArtefato`: a versão 0, aprovada olhando o artefato do Claude (planejar comigo). `peloEstudio` (E10): a
+   * versão 0 são as telas aprovadas no Canvas do Estúdio; a Fábrica registra sozinha, sem etapa de desenho.
+   */
+  | {
+      tipo: 'desenho_aprovado'
+      dados: { versao: number; peloArtefato?: true; peloEstudio?: true }
+    }
   | { tipo: 'ajuste_pedido'; dados: { versao: number; texto: string } }
   | {
       tipo: 'plano_entregue'
@@ -52,6 +58,8 @@ export interface ContextoDaTransicao {
   capturas: readonly { id: string; tela: 'desktop' | 'celular' }[]
   /** O link do artefato do Claude já gravado na demanda (planejar comigo). */
   artefato?: string | null
+  /** A demanda leva telas aprovadas no Estúdio (`Demanda.telasAprovadas`, E10): elas são a versão 0. */
+  telasDoEstudio?: boolean
 }
 
 export type ResultadoDaTransicao =
@@ -71,7 +79,8 @@ const ATORES: Record<EventoAplicavel['tipo'], readonly Ator[]> = {
   parte_planejada: ['fabrica'],
   parte_feita: ['fabrica'],
   destino_decidido: ['paulo'],
-  desenho_aprovado: ['paulo'],
+  // a Fábrica só pelo Estúdio (E10), conferido em `aplicarEvento`
+  desenho_aprovado: ['paulo', 'fabrica'],
   ajuste_pedido: ['paulo'],
   plano_entregue: ['sessao', 'paulo'],
   retomada: ['paulo'],
@@ -99,6 +108,7 @@ const URGENCIA_SO_NA_FILA =
   'A urgência só se alterna na fila de agentes; esta demanda tem outro destino.'
 
 const SEM_VERSAO = 'O desenho ainda não tem versão para aprovar.'
+export const TELAS_MUDAM_NO_ESTUDIO = 'As telas desta demanda são mudadas no Canvas do Estúdio.'
 
 function destravar(e: EstadoDaDemanda): EstadoDaDemanda {
   if (e.espera !== 'travada') return { ...e, espera: null, esperaMotivo: null }
@@ -121,6 +131,14 @@ export function aplicarEvento(
 ): ResultadoDaTransicao {
   if (estado.encerrada) return recusa('A demanda já foi encerrada.')
   if (!ATORES[evento.tipo].includes(evento.ator)) {
+    return recusa('Este evento não pode vir deste ator.')
+  }
+  // a Fábrica aprova desenho só quando são as telas do Estúdio (versão 0): o resto é decisão do Paulo
+  if (
+    evento.tipo === 'desenho_aprovado' &&
+    evento.ator === 'fabrica' &&
+    !(evento.dados.peloEstudio && evento.dados.versao === 0 && ctx.telasDoEstudio)
+  ) {
     return recusa('Este evento não pode vir deste ator.')
   }
   const atual = ctx.etapas.find((e) => e.chave === estado.etapaAtual)
@@ -224,10 +242,18 @@ export function aplicarEvento(
       return concluir({ ...base, desenhoAprovado: versao, espera: null, esperaMotivo: null })
     }
     case 'desenho_aprovado': {
+      if (evento.ator === 'fabrica') {
+        // E10: as telas aprovadas no Estúdio cumprem o desenho (o plano não tem etapa de desenho)
+        if (atual.marco !== 'desenho') return naoE('desenho')
+        if (estado.versaoDoDesenho !== 0) return recusa('Há uma versão mais nova do desenho.')
+        return concluir({ ...estado, desenhoAprovado: 0, espera: null, esperaMotivo: null })
+      }
       if (estado.espera !== 'aprovar_desenho' || evento.dados.versao !== estado.versaoDoDesenho) {
         return recusa('Há uma versão mais nova do desenho.')
       }
-      if (evento.dados.versao === 0 && !ctx.artefato) return recusa(SEM_VERSAO)
+      if (evento.dados.versao === 0 && !ctx.artefato && !ctx.telasDoEstudio) {
+        return recusa(SEM_VERSAO)
+      }
       return concluir({
         ...estado,
         desenhoAprovado: evento.dados.versao,
@@ -241,6 +267,7 @@ export function aplicarEvento(
       }
       const recusas = estado.recusasDoDesenho + 1
       if (evento.dados.versao === 0) {
+        if (ctx.telasDoEstudio) return recusa(TELAS_MUDAM_NO_ESTUDIO)
         if (!ctx.artefato) return recusa(SEM_VERSAO)
         // O artefato é da sessão: quem refaz é ela, não a Fábrica.
         return aceita({
