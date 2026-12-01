@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   configuracaoAberta,
   descricaoDaIdeia,
+  ehOrigemExterna,
   ehPedidoDoCliente,
   escopoPadrao,
   escopoPermitido,
@@ -624,5 +625,14 @@ describe('ehPedidoDoCliente (decisão 12, pergunta 1 resolvida)', () => {
   })
   it('de ticket → true', () => {
     expect(ehPedidoDoCliente({ marcadaPeloDono: false, origemExterna: 'ticket' })).toBe(true)
+  })
+})
+
+describe('ehOrigemExterna', () => {
+  it('relato e ticket valem; o resto não', () => {
+    expect(ehOrigemExterna('relato')).toBe(true)
+    expect(ehOrigemExterna('ticket')).toBe(true)
+    expect(ehOrigemExterna('email')).toBe(false)
+    expect(ehOrigemExterna(null)).toBe(false)
   })
 })

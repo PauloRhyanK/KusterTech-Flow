@@ -141,3 +141,47 @@ describe('pedido de cliente', () => {
     )
   })
 })
+
+describe('origem externa da ideia (revisão #377)', () => {
+  const config: ConfiguracaoDaIdeia = {
+    parceiro: 'claude:opus',
+    autonomiaDoPlanejamento: 'assistido',
+    aprovacaoVisual: 'cada_tela',
+    nivelDeExecucao: 'aprovar_desenho',
+    escopo: { clientes: [], projetos: [], padroes: false },
+    ferramentas: {},
+  }
+
+  test('ideia de relato guarda a origem e nasce pedido de cliente', async () => {
+    const i = await db.ideia.findUniqueOrThrow({
+      where: { id: await ideia({ origemExterna: 'ticket' }) },
+    })
+    expect(i).toMatchObject({ origemExterna: 'ticket', pedidoDoCliente: true })
+  })
+
+  test('a chave não desliga o pedido de cliente de uma ideia de relato', async () => {
+    const ideiaId = await ideia({ origemExterna: 'relato' })
+    const c = { ...config, escopo: { clientes: [clinica], projetos: [], padroes: false } }
+    await expect(
+      configurarIdeia(admin, ideiaId, { ...c, pedidoDoCliente: false }, AGORA),
+    ).rejects.toThrow(
+      'Esta ideia veio de um relato ou ticket do cliente: continua pedido de cliente.',
+    )
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).pedidoDoCliente).toBe(
+      true,
+    )
+    // ligada (ou sem a chave no envio) segue normal
+    await configurarIdeia(admin, ideiaId, { ...c, pedidoDoCliente: true }, AGORA)
+    await configurarIdeia(admin, ideiaId, c, AGORA)
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).pedidoDoCliente).toBe(
+      true,
+    )
+  })
+
+  test('origem fora da lista é recusada pelo banco', async () => {
+    const ideiaId = await ideia()
+    await expect(
+      db.ideia.update({ where: { id: ideiaId }, data: { origemExterna: 'email' } }),
+    ).rejects.toThrow()
+  })
+})

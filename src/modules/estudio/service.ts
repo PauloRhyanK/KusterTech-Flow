@@ -23,6 +23,7 @@ import {
   descricaoDaIdeia,
   ehOrigem,
   MAX_DESCRICAO,
+  ehOrigemExterna,
   ehPedidoDoCliente,
   escopoPadrao,
   lerEscopo,
@@ -47,6 +48,8 @@ import {
 
 export const MAX_TITULO = 120
 export const MAX_TEXTO_DA_MENSAGEM = 20_000
+export const PEDIDO_DE_CLIENTE_FIXO =
+  'Esta ideia veio de um relato ou ticket do cliente: continua pedido de cliente.'
 
 /** As ferramentas da configuração, cada uma no modo padrão do catálogo. */
 const FERRAMENTAS_PADRAO: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>> = Object.fromEntries(
@@ -123,6 +126,7 @@ export async function criarIdeia(
         projetoId: escopo.projetoId,
         escopo: { ...escopoPadrao(escopo) },
         ferramentas: FERRAMENTAS_PADRAO,
+        origemExterna: e.origemExterna ?? null,
         pedidoDoCliente: ehPedidoDoCliente({
           marcadaPeloDono: false,
           origemExterna: e.origemExterna ?? null,
@@ -244,9 +248,20 @@ export async function configurarIdeia(
   await db.$transaction(async (tx) => {
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
-      select: { estado: true, origem: true, clienteId: true, projetoId: true, ferramentas: true },
+      select: {
+        estado: true,
+        origem: true,
+        clienteId: true,
+        projetoId: true,
+        ferramentas: true,
+        origemExterna: true,
+      },
     })
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+    const origemExterna = ehOrigemExterna(ideia.origemExterna) ? ideia.origemExterna : null
+    if (e.pedidoDoCliente === false && origemExterna !== null) {
+      throw new ErroDeDominio(PEDIDO_DE_CLIENTE_FIXO)
+    }
     if (ideia.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
     if (ideia.estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
     if (ideia.origem === 'evolucao' && ideia.projetoId === null && projetoId === null) {
@@ -270,7 +285,12 @@ export async function configurarIdeia(
         ferramentas: { ...modosDasFerramentas(ideia.ferramentas), ...e.ferramentas },
         ...(projetoId !== null && ideia.projetoId === null ? { projetoId } : {}),
         ...(e.pedidoDoCliente !== undefined
-          ? { pedidoDoCliente: ehPedidoDoCliente({ marcadaPeloDono: e.pedidoDoCliente }) }
+          ? {
+              pedidoDoCliente: ehPedidoDoCliente({
+                marcadaPeloDono: e.pedidoDoCliente,
+                origemExterna,
+              }),
+            }
           : {}),
         ...(ideia.estado === 'rascunho' ? { estado: 'explorando' } : {}),
         atualizadaEm: agora,

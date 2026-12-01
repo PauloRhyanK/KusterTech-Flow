@@ -2020,6 +2020,8 @@ model Ideia {
   /// Pedido de cliente (P2, decisão 12 resolvida): marcado pelo dono ("Pedido do cliente") ou vindo de relato ou
   /// ticket. Define quando cada demanda filha do plano mestre volta ao dono.
   pedidoDoCliente         Boolean               @default(false)
+  /// relato | ticket: a ideia veio do cliente (decisão 12); com ela, pedidoDoCliente fica ligado.
+  origemExterna           String?
   criadaPorId             String?
   criadaEm                DateTime              @default(now())
   atualizadaEm            DateTime              @updatedAt

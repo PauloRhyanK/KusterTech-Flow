@@ -1,7 +1,9 @@
 -- Plano mestre (P2, E13a). Pedido de cliente começa desligado em todas as ideias: a resolução da pergunta 1
 -- (01/12) define "pedido de cliente" pela chave do dono ou pela origem em relato/ticket, nunca só pelo cliente.
 -- AlterTable
-ALTER TABLE "Ideia" ADD COLUMN     "pedidoDoCliente" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Ideia" ADD COLUMN     "pedidoDoCliente" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "origemExterna" TEXT;
+ALTER TABLE "Ideia" ADD CONSTRAINT "Ideia_origemExterna_valida" CHECK ("origemExterna" IS NULL OR "origemExterna" IN ('relato', 'ticket'));
 
 -- AlterTable
 ALTER TABLE "TurnoDePlanejamento" ADD COLUMN     "baseDoPainel" JSONB;
