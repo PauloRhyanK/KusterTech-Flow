@@ -143,12 +143,13 @@ export async function anexarReuniaoNaIdeia(
   const r = (await reunioesParaAnexarNaIdeia(s, ideiaId)).find((f) => f.id === fonteId)
   if (!r) throw new ErroDeDominio('Reunião não encontrada neste projeto.')
   if (!r.pronta) throw new ErroDeDominio('Esta reunião ainda não foi transcrita.')
+  const leitor = await escopoDoLeitor(s)
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
     await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
     const atual = await tx.ideia.findUniqueOrThrow({
       where: { id: ideiaId },
-      select: { id: true, estado: true, clienteId: true, escopo: true },
+      select: { id: true, estado: true, clienteId: true, projetoId: true, escopo: true },
     })
     if (atual.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
     if (atual.estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
@@ -159,6 +160,35 @@ export async function anexarReuniaoNaIdeia(
       fonteId,
     ])
     if (!servem.has(fonteId)) throw new ErroDeDominio('Reunião não encontrada neste projeto.')
+    // a lista que o dono viu pode estar velha: a reunião é conferida de novo, presa, dentro da transação
+    await tx.$executeRaw`SELECT 1 FROM "FonteDeConhecimento" WHERE "id" = ${fonteId} FOR SHARE`
+    const fonte = await tx.fonteDeConhecimento.findUnique({
+      where: { id: fonteId },
+      select: {
+        estado: true,
+        ideiaId: true,
+        clienteId: true,
+        projetoId: true,
+        revisoes: {
+          orderBy: { numero: 'desc' },
+          take: 1,
+          select: { _count: { select: { fragmentos: true } } },
+        },
+      },
+    })
+    if (
+      !fonte ||
+      fonte.estado === 'removida' ||
+      fonte.ideiaId !== null ||
+      fonte.projetoId === null ||
+      fonte.projetoId !== atual.projetoId ||
+      !podeLer(fonte, leitor)
+    ) {
+      throw new ErroDeDominio('Reunião não encontrada neste projeto.')
+    }
+    if (fonte.estado !== 'disponivel' || (fonte.revisoes[0]?._count.fragmentos ?? 0) === 0) {
+      throw new ErroDeDominio('Esta reunião ainda não foi transcrita.')
+    }
     const material =
       (await tx.materialDaIdeia.findFirst({
         where: { ideiaId, tipo: 'reuniao', fonteId },

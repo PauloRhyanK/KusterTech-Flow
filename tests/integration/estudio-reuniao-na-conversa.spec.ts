@@ -33,6 +33,17 @@ vi.mock('@/lib/modulos', async (original) => {
   }
 })
 
+// a lista que o seletor viu pode estar velha: a anexação confere de novo dentro da transação
+const listaVelha = vi.hoisted(() => ({ reunioes: null as unknown[] | null }))
+vi.mock('@/modules/conhecimento/reunioes', async (original) => {
+  const real = await original<typeof import('@/modules/conhecimento/reunioes')>()
+  return {
+    ...real,
+    reunioesDoProjeto: async (...a: Parameters<typeof real.reunioesDoProjeto>) =>
+      listaVelha.reunioes ?? real.reunioesDoProjeto(...a),
+  }
+})
+
 const AGORA = new Date('2026-11-30T15:00:00.000Z')
 const min = (n: number) => new Date(AGORA.getTime() + n * 60_000)
 const anterior = process.env.FLOW_ARQUIVOS_DIR
@@ -48,6 +59,7 @@ let token: string
 
 beforeEach(async () => {
   modulos.estudio = true
+  listaVelha.reunioes = null
   dir = await mkdtemp(join(tmpdir(), 'flow-estudio-reuniao-'))
   process.env.FLOW_ARQUIVOS_DIR = dir
   await limparBanco()
@@ -334,6 +346,35 @@ describe('anexar reunião na conversa', () => {
     expect(b.materialId).toBe(a.materialId)
     expect(await db.materialDaIdeia.count({ where: { ideiaId } })).toBe(1)
     expect(await db.mensagemDaIdeia.count({ where: { ideiaId, reuniaoId: pronta } })).toBe(2)
+  })
+
+  test('a lista velha não basta: removida ou não transcrita é conferida dentro da transação', async () => {
+    const pronta = await reuniao()
+    const aguardando = await reuniao({ transcrita: false, titulo: 'Reunião de 20/11' })
+    const ideiaId = await ideia()
+    const comoPronta = (id: string) => ({
+      id,
+      titulo: 'Reunião',
+      data: AGORA,
+      duracaoSeg: 1200,
+      pronta: true,
+      itens: 0,
+    })
+    listaVelha.reunioes = [comoPronta(pronta), comoPronta(aguardando)]
+    await db.fonteDeConhecimento.update({ where: { id: pronta }, data: { estado: 'removida' } })
+    await expect(anexarReuniaoNaIdeia(admin, ideiaId, pronta, AGORA)).rejects.toEqual(
+      new ErroDeDominio('Reunião não encontrada neste projeto.'),
+    )
+    await expect(anexarReuniaoNaIdeia(admin, ideiaId, aguardando, AGORA)).rejects.toEqual(
+      new ErroDeDominio('Esta reunião ainda não foi transcrita.'),
+    )
+    // de outro projeto, mesmo que a lista diga que é deste
+    const deFora = await reuniao({ projetoId: outroProjeto, titulo: 'De outro projeto' })
+    listaVelha.reunioes = [comoPronta(deFora)]
+    await expect(anexarReuniaoNaIdeia(admin, ideiaId, deFora, AGORA)).rejects.toEqual(
+      new ErroDeDominio('Reunião não encontrada neste projeto.'),
+    )
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId, reuniaoId: { not: null } } })).toBe(0)
   })
 
   test('ideia consolidada recusa', async () => {
