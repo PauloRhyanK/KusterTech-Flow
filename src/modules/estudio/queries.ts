@@ -9,6 +9,7 @@ import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import { telasParaConsolidar } from './canvas-consolidacao'
+import { rotuloDaPendenciaNoPlano } from './plano-mestre'
 import { ehPapel, nomeDoModelo, rotuloDaFala, valorDoModelo, type Papel } from './especialistas'
 import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
 import {
@@ -164,6 +165,10 @@ export interface ConfiguracaoDaTela {
     nivelDeExecucao: NivelDeExecucao
     escopo: EscopoDaIdeia
     ferramentas: Record<NomeDaFerramenta, ModoDaFerramenta>
+    /** Chave "Pedido do cliente" (decisão 12). */
+    pedidoDoCliente: boolean
+    /** relato | ticket: a chave fica ligada. */
+    origemExterna: string | null
   }
   clientes: { id: string; nome: string }[]
   projetos: { id: string; nome: string }[]
@@ -195,6 +200,8 @@ export async function obterConfiguracao(
       nivelDeExecucao: true,
       escopo: true,
       ferramentas: true,
+      pedidoDoCliente: true,
+      origemExterna: true,
     },
   })
   if (!i || !podeVerIdeia(i, leitor)) return null
@@ -602,6 +609,15 @@ export async function obterConversa(
         fonte,
       }
     })
+  // E14b: filhas do plano mestre aprovado que ainda esperam uma pendência ("bloqueia a demanda 4 do plano")
+  const filhasQueEsperam = await db.demanda.findMany({
+    where: { planoMestre: { ideiaId }, liberadaEm: null, encerrada: null },
+    select: { ordemNoPlano: true, aguardaDecisao: true },
+  })
+  const noPlano = (id: string) =>
+    rotuloDaPendenciaNoPlano(
+      filhasQueEsperam.filter((f) => f.aguardaDecisao.includes(id)).map((f) => f.ordemNoPlano ?? 0),
+    )
   const pendencias: RegistroNoPainel[] = registros
     .filter((r) => r.tipo === 'pendencia' && r.estado === 'aberta')
     .map((r) => {
@@ -612,7 +628,7 @@ export async function obterConversa(
         selo: daPergunta
           ? { texto: 'Espera você', tom: 'atencao' as const }
           : { texto: 'Aberta', tom: 'neutro' as const },
-        detalhe: r.bloqueia ? 'bloqueia o plano' : null,
+        detalhe: noPlano(r.id) ?? (r.bloqueia ? 'bloqueia o plano' : null),
         decidir: false,
         resolver: true,
       }
@@ -669,9 +685,8 @@ export async function obterConversa(
       estado,
       turnoEmCurso: lida.foto.turnoEmCurso,
       mensagensDoDono: mensagens.filter((m) => m.autor === 'dono').length,
-      pendenciasQueBloqueiam: registros.filter(
-        (r) => r.tipo === 'pendencia' && r.estado === 'aberta' && r.bloqueia,
-      ).length,
+      // P2: a pendência que bloqueia não impede pedir o plano; vai para o `aguarda` das demandas (pedirConsolidacao)
+      pendenciasQueBloqueiam: 0,
       projeto: ideia.projeto ? { motorPadrao: ideia.projeto.motorPadrao } : null,
     }),
     // só as do parceiro viram chip; a auditoria (especialista, E17) não

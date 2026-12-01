@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useActionState, useState } from 'react'
 import { consolidarAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { Button } from '@/components/ui/button'
@@ -28,14 +29,27 @@ export interface PropsDoConsolidar {
   /** Motivo de `podeConsolidar`; `null` quando pode. */
   motivo: string | null
   dados: DadosDaConsolidacao | null
+  /** A ideia já tem plano mestre (E13b): o botão leva a ele em vez de abrir a folha. */
+  planoMestre?: boolean
 }
 
 /**
- * "Consolidar plano" (tela 3 do protótipo) e a folha que cria a demanda: título, projeto (quando a ideia
- * não tem), repositório (quando há mais de um) e "Tem tela?". A ideia sem projeto não bloqueia: a folha pede.
+ * "Consolidar plano" (tela 3 do protótipo) e a folha que pede o plano (E13b): título, projeto (quando a ideia
+ * não tem), repositório (quando há mais de um), telas e "Tem tela?". O turno `consolidar` decide entre uma
+ * demanda só e um plano mestre; a tela 6 acompanha. A ideia sem projeto não bloqueia: a folha pede.
  */
-export function Consolidar({ ideiaId, motivo, dados }: PropsDoConsolidar) {
+export function Consolidar({ ideiaId, motivo, dados, planoMestre = false }: PropsDoConsolidar) {
   const [aberta, setAberta] = useState(false)
+  if (planoMestre) {
+    return (
+      <Link
+        href={`/estudio/${ideiaId}/plano`}
+        className="inline-flex items-center rounded-compacto bg-action-primary px-3.5 py-2 text-[13px] font-semibold text-action-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+      >
+        Plano mestre
+      </Link>
+    )
+  }
   const pedeProjeto = dados !== null && dados.projetoDaIdeia === null
   const bloqueio =
     motivo === MOTIVO_SEM_PROJETO && pedeProjeto
@@ -59,9 +73,9 @@ export function Consolidar({ ideiaId, motivo, dados }: PropsDoConsolidar) {
         <Sheet open={aberta} onOpenChange={setAberta}>
           <SheetContent side="right" className="w-full overflow-y-auto px-4 pb-6 sm:max-w-md">
             <SheetHeader className="px-0">
-              <SheetTitle>Consolidar em uma demanda</SheetTitle>
+              <SheetTitle>Consolidar plano</SheetTitle>
               <SheetDescription>
-                As decisões aprovadas e o que ficou em aberto vão na descrição.
+                As decisões aprovadas, os desenhos e o que ficou em aberto vão para o plano.
               </SheetDescription>
             </SheetHeader>
             <Folha ideiaId={ideiaId} dados={dados} pedeProjeto={pedeProjeto} />
@@ -198,10 +212,10 @@ function Folha({
 
       <div className="space-y-2">
         <Button type="submit" aria-busy={enviando} disabled={enviando}>
-          Criar a demanda
+          Consolidar
         </Button>
         <p className="text-xs text-text-secondary">
-          A Fábrica segue o fluxo de hoje: plano, crítica e a sua aprovação.
+          O parceiro decide: pedido pequeno sai como uma demanda só; grande vira um plano mestre.
         </p>
       </div>
     </form>

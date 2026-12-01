@@ -49,27 +49,39 @@ beforeEach(() => {
 })
 
 describe('Consolidar', () => {
-  test('abre a folha com o título da ideia, "Tem tela?" e a nota da Fábrica', async () => {
+  test('abre a folha "Consolidar plano" com o título da ideia, "Tem tela?" e a nota do plano', async () => {
     render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} />)
     await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+    expect(screen.getByRole('dialog', { name: 'Consolidar plano' })).toBeInTheDocument()
     expect(screen.getByLabelText('Título da demanda')).toHaveValue(
       'Agenda online da Clínica Exemplo',
     )
     expect(screen.getByRole('radio', { name: 'Sim' })).toBeChecked()
     expect(
-      screen.getByText('A Fábrica segue o fluxo de hoje: plano, crítica e a sua aprovação.'),
+      screen.getByText(
+        'O parceiro decide: pedido pequeno sai como uma demanda só; grande vira um plano mestre.',
+      ),
     ).toBeInTheDocument()
     // a ideia já tem projeto com um repositório: nada a escolher
     expect(screen.queryByLabelText('Projeto')).toBeNull()
     expect(screen.queryByLabelText('Repositório')).toBeNull()
 
     await userEvent.click(screen.getByRole('radio', { name: 'Não' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar' }))
     await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
     const form = enviado()
     expect(form.get('ideiaId')).toBe(ID)
     expect(form.get('temTela')).toBe('nao')
     expect(form.get('titulo')).toBe('Agenda online da Clínica Exemplo')
+  })
+
+  test('com plano mestre, o botão vira o link do plano', () => {
+    render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} planoMestre />)
+    expect(screen.queryByRole('button', { name: 'Consolidar plano' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Plano mestre' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/plano`,
+    )
   })
 
   test('"Tem tela?" vem preenchido com o que o dono disse no formulário', async () => {
@@ -86,7 +98,7 @@ describe('Consolidar', () => {
     const projeto = screen.getByLabelText('Projeto')
     expect(projeto).toHaveValue('')
     await userEvent.selectOptions(projeto, PORTAL.id)
-    await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar' }))
     await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
     expect(enviado().get('projetoId')).toBe(PORTAL.id)
   })
@@ -99,7 +111,7 @@ describe('Consolidar', () => {
     const repo = screen.getByLabelText('Repositório')
     expect(repo).toHaveValue('r-2')
     await userEvent.selectOptions(repo, 'r-3')
-    await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar' }))
     await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
     expect(enviado().get('repositorioId')).toBe('r-3')
   })
@@ -160,7 +172,7 @@ describe('Consolidar', () => {
       expect(screen.queryByRole('radio', { name: 'Sim' })).toBeNull()
 
       await userEvent.click(screen.getByRole('checkbox', { name: /Tela 3/ }))
-      await userEvent.click(screen.getByRole('button', { name: 'Criar a demanda' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Consolidar' }))
       await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
       expect(enviado().getAll('telas')).toEqual(['t-1'])
       expect(enviado().get('temTela')).toBe('sim')
