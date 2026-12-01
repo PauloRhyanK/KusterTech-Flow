@@ -30,7 +30,13 @@ import {
   type VezDoPlanoMestre,
 } from './plano-mestre'
 import { TRAVA_DA_IDEIA } from './service'
-import { lerPainel, MENSAGENS_NA_CONVERSA, textoDoAudio, type PacoteDaConversa } from './turno'
+import {
+  falhasSemACota,
+  lerPainel,
+  MENSAGENS_NA_CONVERSA,
+  textoDoAudio,
+  type PacoteDaConversa,
+} from './turno'
 
 type Tx = Prisma.TransactionClient
 type LinhaDaIdeia = Prisma.IdeiaGetPayload<object>
@@ -95,13 +101,16 @@ export async function vezDaIdeiaNoPlano(
     where: { ideiaId, finalidade: 'consolidar', encerradoEm: { not: null } },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
-    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true, iniciadoEm: true },
+    select: {
+      falhou: true,
+      encerradoEm: true,
+      tentarDepoisDe: true,
+      iniciadoEm: true,
+      resultado: true,
+    },
   })
-  let falhasSeguidas = 0
-  for (const t of turnos.filter((t) => t.iniciadoEm > desde)) {
-    if (!t.falhou) break
-    falhasSeguidas++
-  }
+  // o fim da cota não conta como falha do agente (a mesma regra da conversa e do especialista)
+  const falhasSeguidas = falhasSemACota(turnos.filter((t) => t.iniciadoEm > desde))
   const revisoes = await tx.revisaoDoPlanoMestre.findMany({
     where: { planoMestreId: plano.id },
     orderBy: { numero: 'desc' },

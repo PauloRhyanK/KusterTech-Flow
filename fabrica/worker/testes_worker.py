@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import caixa
 import config as cfg
@@ -728,6 +729,39 @@ class ExecutoresTest(unittest.TestCase):
         self.worker(f).ciclo()
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+
+    def test_especialista_com_executor_codex_devolve_erro_de_configuracao(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="especialista",
+                              papel="especialista", tipoDaEtapa="leitura", repo="", especialista={})])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+
+class EspecialistaNoWorkerTest(unittest.TestCase):
+    """E12: a finalidade `especialista` chega ao `estudio.turno` com o prompt do especialista."""
+
+    setUp = WorkerTest.setUp
+    worker = WorkerTest.worker
+
+    def test_finalidade_especialista_chega_ao_estudio_turno(self):
+        import estudio
+
+        chamadas = []
+
+        def turno(tarefa, *a, **kw):
+            chamadas.append((tarefa["finalidade"], kw.get("prompt")))
+            return {"tipo": "turno", "modelo": "sonnet", "saida": {"mensagem": "ok"}}
+
+        especialista = {"papel": "seguranca", "pergunta": "", "repositorio": None, "ideia": {"titulo": "Agenda"}}
+        f = FlowFalso([tarefa(finalidade="especialista", papel="especialista", tipoDaEtapa="leitura", repo="",
+                              modelo="sonnet", especialista=especialista)])
+        with mock.patch.object(estudio, "turno", side_effect=turno):
+            self.worker(f).ciclo()
+        self.assertEqual(chamadas, [("especialista", estudio.PROMPTS["especialista"])])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")
 
 
 class ContasDoAmbienteTest(unittest.TestCase):

@@ -64,21 +64,23 @@ export const arquivosDaSaidaSchema = z
   )
 export type ArquivosDaSaida = z.infer<typeof arquivosDaSaidaSchema>
 
+const ferramentasUsadasSchema = z
+  .array(
+    z.object({
+      nome: z.enum(NOMES_DAS_FERRAMENTAS),
+      resumo: cortado(300),
+      fontes: z
+        .array(z.object({ rotulo: cortado(200), ref: refSchema }))
+        .max(10)
+        .default([]),
+    }),
+  )
+  .max(5)
+  .default([])
+
 export const respostaDoParceiroSchema = z.object({
   mensagem: cortado(6000),
-  ferramentasUsadas: z
-    .array(
-      z.object({
-        nome: z.enum(NOMES_DAS_FERRAMENTAS),
-        resumo: cortado(300),
-        fontes: z
-          .array(z.object({ rotulo: cortado(200), ref: refSchema }))
-          .max(10)
-          .default([]),
-      }),
-    )
-    .max(5)
-    .default([]),
+  ferramentasUsadas: ferramentasUsadasSchema,
   propostas: z
     .object({
       decisoes: z
@@ -133,8 +135,61 @@ export const respostaDoParceiroSchema = z.object({
     .optional(),
   continuar: z.boolean().default(false),
   pedidosDeFerramenta: z.array(pedidoDeFerramentaSchema).max(3).default([]),
+  /**
+   * O parceiro chama um especialista (no máximo um por turno, com o modelo padrão); o crítico tem chip próprio e
+   * não entra aqui.
+   */
+  especialista: z
+    .object({
+      papel: z.enum(['seguranca', 'dados', 'interface', 'segunda_opiniao']),
+      pergunta: texto(1, 500),
+    })
+    .optional(),
 })
 export type RespostaDoParceiro = z.infer<typeof respostaDoParceiroSchema>
+
+/**
+ * Resposta do turno `especialista` (E12): o especialista só fala e propõe (nunca grava arquivo nem desenha).
+ * `achados` só valem para o crítico da conversa (papel 'critico'); nos outros papéis são ignorados.
+ */
+export const respostaDoEspecialistaSchema = z.object({
+  mensagem: cortado(4000),
+  ferramentasUsadas: ferramentasUsadasSchema,
+  propostas: z
+    .object({
+      decisoes: z
+        .array(z.object({ texto: texto(1, 500), ref: refSchema.optional() }))
+        .max(3)
+        .default([]),
+      pendencias: z
+        .array(z.object({ texto: texto(1, 500), bloqueia: z.boolean().default(false) }))
+        .max(3)
+        .default([]),
+    })
+    .default({ decisoes: [], pendencias: [] }),
+  achados: z
+    .array(z.object({ gravidade: z.enum(['alta', 'media', 'baixa']), texto: cortado(1500) }))
+    .max(20)
+    .default([]),
+  pedidosDeFerramenta: z.array(pedidoDeFerramentaSchema).max(3).default([]),
+})
+export type RespostaDoEspecialista = z.infer<typeof respostaDoEspecialistaSchema>
+
+/** A resposta do especialista na forma da do parceiro, para `aplicarPropostas` (sem materiais, telas e pergunta). */
+export function comoRespostaDoParceiro(r: RespostaDoEspecialista): RespostaDoParceiro {
+  return {
+    mensagem: r.mensagem,
+    ferramentasUsadas: r.ferramentasUsadas,
+    propostas: {
+      decisoes: r.propostas.decisoes,
+      pendencias: r.propostas.pendencias,
+      materiais: [],
+      telas: [],
+    },
+    continuar: false,
+    pedidosDeFerramenta: [],
+  }
+}
 
 export interface FerramentaNaMensagem {
   nome: NomeDaFerramenta

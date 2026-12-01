@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
   respostaDoDesenhoSchema,
+  respostaDoEspecialistaSchema,
   aplicarPropostas,
   pedidoDeFerramentaSchema,
   arquivosDaSaidaSchema,
@@ -572,5 +573,51 @@ describe('respostaDaConsolidacaoSchema (E13a)', () => {
       ...p.demandas.slice(1),
     ]
     expect(respostaDaConsolidacaoSchema.safeParse({ ...p, demandas }).success).toBe(false)
+  })
+})
+
+describe('respostaDoEspecialistaSchema', () => {
+  const lerEsp = (r: unknown) => respostaDoEspecialistaSchema.safeParse(r)
+  it('resposta mínima vale com padrões vazios', () => {
+    expect(lerEsp({ mensagem: 'Cuidado com o dado de saúde.' }).data).toEqual({
+      mensagem: 'Cuidado com o dado de saúde.',
+      ferramentasUsadas: [],
+      propostas: { decisoes: [], pendencias: [] },
+      achados: [],
+      pedidosDeFerramenta: [],
+    })
+  })
+  it('resposta do especialista com 4 decisões é inválida', () => {
+    const decisoes = [1, 2, 3, 4].map((n) => ({ texto: `Decisão ${n}` }))
+    expect(lerEsp({ mensagem: 'ok', propostas: { decisoes } }).success).toBe(false)
+  })
+  it('achado com gravidade desconhecida é inválido', () => {
+    expect(
+      lerEsp({ mensagem: 'ok', achados: [{ gravidade: 'critica', texto: 'x' }] }).success,
+    ).toBe(false)
+  })
+  it('mensagem longa é cortada em 4000', () => {
+    expect(lerEsp({ mensagem: 'a'.repeat(5000) }).data?.mensagem).toHaveLength(4000)
+  })
+})
+
+describe('respostaDoParceiroSchema: especialista', () => {
+  it('o parceiro pede um especialista do chip', () => {
+    const r = respostaDoParceiroSchema.parse({
+      mensagem: 'Vou chamar segurança.',
+      especialista: { papel: 'seguranca', pergunta: 'O agendamento expõe dado de saúde?' },
+    })
+    expect(r.especialista).toEqual({
+      papel: 'seguranca',
+      pergunta: 'O agendamento expõe dado de saúde?',
+    })
+  })
+  it("parceiro com especialista papel 'critico' é inválido", () => {
+    expect(
+      respostaDoParceiroSchema.safeParse({
+        mensagem: 'x',
+        especialista: { papel: 'critico', pergunta: 'Revise.' },
+      }).success,
+    ).toBe(false)
   })
 })

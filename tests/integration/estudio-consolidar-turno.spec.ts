@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { planoDoPrototipo } from '@/modules/estudio/__fixtures__/plano-mestre'
 import { cancelarConsolidacao, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import {
+  AVISO_DAS_FALHAS_DO_PLANO,
   AVISO_DAS_INVALIDAS,
   baseDoPainel,
   hashDoPlanoMestre,
@@ -370,5 +371,30 @@ describe('turno consolidar', () => {
     expect(r.status).toBe(200)
     // chegou e foi conferido (os ids inventados deixam a revisão inválida, mas ela existe)
     expect(await db.revisaoDoPlanoMestre.count()).toBe(1)
+  })
+
+  test('fim da cota não conta como falha do consolidar (sem aviso de três falhas)', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    for (let i = 0; i < 3; i++) {
+      const t = await pedir(min(i * 60))
+      expect(t?.finalidade).toBe('consolidar')
+      await receberResultadoDoTurno(
+        a.workerId,
+        {
+          idExterno: randomUUID(),
+          turnoId: t!.execucaoId,
+          geracao: 1,
+          resultado: {
+            tipo: 'limite_de_uso',
+            retornoEm: min(i * 60 + 1).toISOString(),
+          },
+        },
+        min(i * 60),
+      )
+    }
+    expect((await pedir(min(240)))?.finalidade).toBe('consolidar')
+    expect(
+      await db.mensagemDaIdeia.count({ where: { ideiaId, texto: AVISO_DAS_FALHAS_DO_PLANO } }),
+    ).toBe(0)
   })
 })

@@ -11,6 +11,10 @@ com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de
 o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
 do agente e é apagada no fim.
 
+Especialista (E12): o turno `especialista` roda igual à conversa (mesmo isolamento, web só liberada, mesmo laço de
+ferramentas), com o prompt `especialista.md` e o pacote do especialista (papel, pergunta, conversa); nunca escreve:
+nem `saida/`, nem desenhos.
+
 Desenhar (E8a): o turno `desenhar` muda uma tela só (`tela.html`, a versão base) a pedido do dono; ver
 `desenhar`.
 
@@ -48,8 +52,6 @@ import workspace as workspace_
 ARQUIVO_DO_PACOTE = "_ESTUDIO_TURNO.json"
 PROMPT = pathlib.Path(__file__).resolve().parent / "prompts" / "parceiro.md"
 PROMPT_DO_CONSOLIDAR = pathlib.Path(__file__).resolve().parent / "prompts" / "consolidar.md"
-# o prompt de cada turno do Estúdio que roda pelo `turno` (mesmo isolamento, mesmo laço de ferramentas)
-PROMPTS = {"conversar": PROMPT, "consolidar": PROMPT_DO_CONSOLIDAR}
 # o plano mestre no pior caso válido passa de 300 KB com os acentos escapados: limite próprio, o mesmo do Flow
 # (`LIMITE_DO_CORPO_DO_CONSOLIDAR`, recepcao.ts), com folga para o envelope do resultado
 LIMITE_DO_CORPO_DO_CONSOLIDAR = 384 * 1024
@@ -58,6 +60,10 @@ LIMITE_DA_SAIDA_DO_CONSOLIDAR = LIMITE_DO_CORPO_DO_CONSOLIDAR - 8 * 1024
 ARQUIVO_DA_TELA = "tela.html"
 PROMPT_DO_DESENHO = pathlib.Path(__file__).resolve().parent / "prompts" / "desenhar.md"
 FERRAMENTAS_DO_DESENHO = ("Read", "Glob", "Grep", f"Write(./{ARQUIVO_DA_TELA})", f"Edit(./{ARQUIVO_DA_TELA})")
+# turno `especialista` (E12): só fala e propõe
+PROMPT_DO_ESPECIALISTA = pathlib.Path(__file__).resolve().parent / "prompts" / "especialista.md"
+# o prompt de cada turno que roda pelo `turno` (o `criticar_plano` entra na Task 14)
+PROMPTS = {"conversar": PROMPT, "especialista": PROMPT_DO_ESPECIALISTA, "consolidar": PROMPT_DO_CONSOLIDAR}
 
 MAX_RODADAS = 3
 MAX_PEDIDOS_POR_RODADA = 3
@@ -478,8 +484,12 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
           config_git=None, archify: str | None = None, prompt: pathlib.Path = PROMPT,
           campo: str = "conversa") -> dict:
     """`rodar_agente(comando, copia, cancelar, prazo_s=...)`; `config_git(repo) -> (url, base, cabecalho)`
-    para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta). `prompt` e `campo` (onde o
-    pacote vem na tarefa) mudam por turno (`PROMPTS`); só a conversa (`parceiro.md`) pode gravar desenhos."""
+    para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta). `prompt`: o de `PROMPTS`
+    pela finalidade; `campo`: onde o pacote vem na tarefa (`conversa`, `consolidacao`); o especialista leva o
+    pacote dele (`tarefa.especialista`). Só a conversa (`parceiro.md`) pode gravar desenhos."""
+    especialista = tarefa.get("finalidade") == "especialista"
+    if especialista and campo == "conversa":
+        campo = "especialista"
     conversa = tarefa.get(campo) or {}
     turno_id = tarefa["execucaoId"]
     repo = conversa.get("repositorio")
@@ -488,7 +498,8 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     else:
         copia = ws.preparar_vazia(turno_id)
     try:
-        desenhos = prompt == PROMPT and desenhos_liberados(conversa)
+        # só a conversa grava desenhos: o especialista e o consolidar nunca, mesmo com "diagramas_e_telas"
+        desenhos = prompt == PROMPT and not especialista and desenhos_liberados(conversa)
         limite = LIMITE_DA_SAIDA_DO_CONSOLIDAR if prompt == PROMPT_DO_CONSOLIDAR else planejamento.LIMITE_DA_SAIDA
         modo = "escrita" if desenhos else "leitura"
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas
