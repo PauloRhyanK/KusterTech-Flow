@@ -25,6 +25,7 @@ import {
   reabrirRessalvaPeloPaulo,
 } from '@/modules/demandas/ressalva-service'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { TETO_ABAIXO_DO_MINIMO, TETO_MINIMO_USD } from '@/modules/fabrica-operacao/fila'
 
 export interface EstadoDaDecisao {
   erro?: string
@@ -233,7 +234,12 @@ export async function alterarFilaDaDemandaAction(
       contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
       teto: z.preprocess(
         (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : null),
-        z.number({ error: 'Teto inválido.' }).positive('Teto inválido.').max(100000).nullable(),
+        z
+          .number({ error: 'Teto inválido.' })
+          .positive('Teto inválido.')
+          .min(TETO_MINIMO_USD, TETO_ABAIXO_DO_MINIMO)
+          .max(100000)
+          .nullable(),
       ),
     })
     .safeParse({

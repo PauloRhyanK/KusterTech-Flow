@@ -14,6 +14,7 @@ import { NIVEIS } from '@/modules/demandas/contrato'
 import { criarDemanda } from '@/modules/demandas/service'
 import { criarIdeiaDaDemanda } from '@/modules/estudio/service'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { TETO_ABAIXO_DO_MINIMO, TETO_MINIMO_USD } from '@/modules/fabrica-operacao/fila'
 
 export interface EstadoDaNovaDemanda {
   erro?: string
@@ -49,7 +50,12 @@ const schema = z.object({
   contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
   tetoApiUsd: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : null),
-    z.number({ error: 'Teto inválido.' }).positive('Teto inválido.').max(100000).nullable(),
+    z
+      .number({ error: 'Teto inválido.' })
+      .positive('Teto inválido.')
+      .min(TETO_MINIMO_USD, TETO_ABAIXO_DO_MINIMO)
+      .max(100000)
+      .nullable(),
   ),
   // Vinda do "Resolver".
   resolver: z.uuid({ error: DADOS_INVALIDOS }).nullable(),

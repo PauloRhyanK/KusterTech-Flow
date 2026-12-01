@@ -60,6 +60,16 @@ describe('validarFila', () => {
     })
   })
 
+  it('recusa teto da chave abaixo de US$ 0,01 e aceita 0,01', () => {
+    expect(validarFila(fila(['fabrica-api'], 0.009), 'claude', 'opus', LIGADAS)).toEqual({
+      ok: false,
+      erro: 'O teto mínimo é US$ 0,01.',
+    })
+    expect(validarFila(fila(['fabrica-api'], 0.01), 'claude', 'opus', LIGADAS)).toEqual({
+      ok: true,
+    })
+  })
+
   it('recusa chave de API de executor que não é o claude', () => {
     const r = validarFila(fila(['fabrica-codex-api'], 10), 'codex', 'gpt', LIGADAS)
     expect(r).toEqual({ ok: false, erro: 'Só a chave da Anthropic é aceita por enquanto.' })

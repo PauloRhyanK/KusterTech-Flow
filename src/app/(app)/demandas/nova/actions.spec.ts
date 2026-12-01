@@ -243,6 +243,12 @@ describe('criarDemandaAction: fila de contas', () => {
     )
   })
 
+  test('teto abaixo de US$ 0,01 é recusado sem criar', async () => {
+    const r = await criarDemandaAction({}, comFila({ tetoApiUsd: '0,001' }))
+    expect(r.erro).toBe('O teto mínimo é US$ 0,01.')
+    expect(criarDemandaMock).not.toHaveBeenCalled()
+  })
+
   test('teto inválido é recusado sem criar', async () => {
     const r = await criarDemandaAction({}, comFila({ tetoApiUsd: 'muito' }))
     expect(r.erro).toBe('Teto inválido.')

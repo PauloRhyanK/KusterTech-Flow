@@ -5,6 +5,10 @@ export type FilaDeContas = { contas: readonly string[]; tetoApiUsd: number | nul
 
 export type ResultadoDaFila = { ok: true } | { ok: false; erro: string }
 
+/** O menor teto da chave de API aceito (o custo é gravado com 4 casas; abaixo de 1 centavo não roda nada). */
+export const TETO_MINIMO_USD = 0.01
+export const TETO_ABAIXO_DO_MINIMO = 'O teto mínimo é US$ 0,01.'
+
 /** Confere a fila contra as contas ligadas: um executor só, sem repetição, modelo aceito e teto da chave. */
 export function validarFila(
   fila: FilaDeContas,
@@ -36,6 +40,9 @@ export function validarFila(
   }
   if (contas.some((c) => c.tipo === 'api') && !(fila.tetoApiUsd !== null && fila.tetoApiUsd > 0)) {
     return { ok: false, erro: 'Com a chave de API na fila, o teto em US$ é obrigatório.' }
+  }
+  if (contas.some((c) => c.tipo === 'api') && fila.tetoApiUsd! < TETO_MINIMO_USD) {
+    return { ok: false, erro: TETO_ABAIXO_DO_MINIMO }
   }
   return { ok: true }
 }

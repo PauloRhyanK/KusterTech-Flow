@@ -125,6 +125,9 @@ sudo -u fabrica-api /usr/local/sbin/fabrica-agente conferir claude   # {"login":
 FABRICA_CONTAS='{"fabrica":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"]},"fabrica-api":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"],"tipo":"api"}}'
 ```
 
+Não crie arquivo de chave para uma conta de assinatura (ex.: `fabrica.env`): com ele, essa conta passa a rodar o
+Claude na chave paga.
+
 Para trocar a chave, o dono repete o `sudo -e` do passo 3. Para tirar a conta do ar, basta apagar o arquivo
 (`sudo rm /etc/fabrica/chaves/fabrica-api.env`): o `conferir` passa a dar `"api": false` e o `rodar` recusa.
 
