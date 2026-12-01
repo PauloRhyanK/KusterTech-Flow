@@ -72,7 +72,7 @@ describe('Visão das features', () => {
     expect(within(grupo).getByRole('button', { name: /Travadas/ })).toHaveTextContent('1')
     expect(within(grupo).getByRole('button', { name: /Esperando você/ })).toHaveTextContent('1')
     expect(within(grupo).getByRole('button', { name: /Em andamento/ })).toHaveTextContent('2')
-    expect(within(grupo).getByRole('button', { name: /No ar este mês/ })).toHaveTextContent('4')
+    expect(within(grupo).getByRole('button', { name: /No ar em 7 dias/ })).toHaveTextContent('4')
   })
 
   test('agrupa por atenção e andamento, com a feature travada primeiro', () => {
@@ -126,6 +126,13 @@ describe('Visão das features', () => {
   test('esperando você leva à demanda com "Decidir"', () => {
     montar([fila])
     expect(screen.getByRole('link', { name: 'Decidir' })).toHaveAttribute('href', '/demandas/f2')
+  })
+
+  test('filtro sem resultado diz que não há nada, em vez de deixar a tela em branco', async () => {
+    const u = userEvent.setup()
+    montar([origem])
+    await u.click(screen.getByRole('button', { name: /Travadas/ }))
+    expect(screen.getByText('Nenhuma feature nesse filtro.')).toBeInTheDocument()
   })
 
   test('sem features mostra o estado vazio', () => {

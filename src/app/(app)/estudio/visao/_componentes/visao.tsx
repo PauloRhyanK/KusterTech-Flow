@@ -7,7 +7,7 @@ import { EstadoVazio } from '@/lib/ui/estado-vazio'
 import { cn } from '@/lib/utils'
 import { formatarIdade } from '@/modules/inicio/model'
 import {
-  ehDoMesDe,
+  DIAS_NO_AR_NA_TELA,
   type ContadoresDaVisao,
   type FeatureDaVisao,
   type FilhaDaVisao,
@@ -16,7 +16,7 @@ import {
 } from '@/modules/estudio/visao'
 import { Atualizar } from '../../[ideiaId]/plano/_componentes/atualizar'
 
-type Filtro = 'travada' | 'espera_voce' | 'em_execucao' | 'no_ar_no_mes'
+type Filtro = 'travada' | 'espera_voce' | 'em_execucao' | 'no_ar_recente'
 
 const SELO: Record<SituacaoDaFilha, { tom: TomDeEstado; texto: string; barra: string }> = {
   no_ar: { tom: 'sucesso', texto: 'No ar', barra: 'bg-sucesso' },
@@ -42,14 +42,16 @@ const BOTOES: {
   { filtro: 'travada', rotulo: 'Travadas', campo: 'travadas', cor: 'text-erro' },
   { filtro: 'espera_voce', rotulo: 'Esperando você', campo: 'esperandoVoce', cor: 'text-atencao' },
   { filtro: 'em_execucao', rotulo: 'Em andamento', campo: 'emAndamento', cor: 'text-execucao' },
-  { filtro: 'no_ar_no_mes', rotulo: 'No ar este mês', campo: 'noArNoMes', cor: 'text-sucesso' },
+  { filtro: 'no_ar_recente', rotulo: 'No ar em 7 dias', campo: 'noArRecente', cor: 'text-sucesso' },
 ]
 
 function passaNoFiltro(f: FeatureDaVisao, filtro: Filtro | null, agora: Date): boolean {
   if (filtro === null) return true
   return f.filhas.some((x) =>
-    filtro === 'no_ar_no_mes'
-      ? x.situacao === 'no_ar' && x.desde !== null && ehDoMesDe(x.desde, agora)
+    filtro === 'no_ar_recente'
+      ? x.situacao === 'no_ar' &&
+        x.desde !== null &&
+        x.desde.getTime() >= agora.getTime() - DIAS_NO_AR_NA_TELA * 86_400_000
       : x.situacao === filtro,
   )
 }
@@ -185,7 +187,7 @@ export function Visao({
   const mostradas = features.filter((x) => passaNoFiltro(x.feature, filtro, agora))
   return (
     <div className="mx-auto max-w-[880px]">
-      <Atualizar />
+      <Atualizar cadaMs={15_000} />
       <h1 className="text-[21px] font-semibold text-text-primary sm:text-[26px]">
         Visão das features
       </h1>
@@ -219,6 +221,13 @@ export function Visao({
           tipo="nenhum-registro"
           titulo="Nenhuma feature aprovada ainda."
           descricao="Quando um plano mestre for aprovado, ele aparece aqui."
+          className="mt-5"
+        />
+      ) : mostradas.length === 0 ? (
+        <EstadoVazio
+          tipo="nenhum-registro"
+          titulo="Nenhuma feature nesse filtro."
+          descricao="Toque no contador de novo para ver todas."
           className="mt-5"
         />
       ) : (

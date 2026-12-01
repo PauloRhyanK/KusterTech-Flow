@@ -207,18 +207,25 @@ describe('contadores', () => {
     )
     expect(c).toMatchObject({ travadas: 2, esperandoVoce: 1, emAndamento: 2 })
   })
-  test('no ar este mês usa o mês de São Paulo', () => {
+  test('no ar recente conta só o que foi ao ar nos últimos 7 dias', () => {
     const c = contadores(
       [
         feature([
-          filha('no_ar', { desde: new Date('2026-12-01T02:00:00.000Z') }), // 30/11 23h em SP
-          filha('no_ar', { ordem: 2, desde: new Date('2026-12-02T12:00:00.000Z') }),
-          filha('no_ar', { ordem: 3, desde: new Date('2026-11-20T12:00:00.000Z') }),
+          filha('no_ar', { desde: dias(2) }),
+          filha('no_ar', { ordem: 2, desde: dias(6) }),
+          filha('no_ar', { ordem: 3, desde: dias(9) }),
         ]),
       ],
       AGORA,
     )
-    expect(c.noArNoMes).toBe(1)
+    expect(c.noArRecente).toBe(2)
+  })
+})
+
+describe('esperaMotivo vazio', () => {
+  test('motivo em branco cai no texto da espera', () => {
+    const f = montarFilha(demanda({ espera: 'travada', esperaMotivo: '  ' }), NA_FABRICA)
+    expect(f.detalhe).toBe('Travada')
   })
 })
 

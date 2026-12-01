@@ -9,6 +9,7 @@ import { podeVerIdeia } from './model'
 import { andamentoDaFilha, type FilhaNaFoto } from './plano-mestre'
 import {
   contadores,
+  DIAS_NO_AR_NA_TELA,
   montarFilha,
   organizarFeatures,
   resumirFeature,
@@ -33,7 +34,17 @@ export async function obterVisaoDasFeatures(s: Sujeito, agora: Date): Promise<Vi
   exigirPermissao(s, 'desenvolvimento.ler')
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   const planos = await db.planoMestre.findMany({
-    where: { estado: 'aprovado', aprovadoEm: { not: null }, demandas: { some: {} } },
+    where: {
+      estado: 'aprovado',
+      aprovadoEm: { not: null },
+      demandas: { some: {} },
+      // plano todo no ar há mais de 7 dias não aparece: não precisa nem ser lido
+      NOT: {
+        demandas: {
+          every: { noArEm: { lt: new Date(agora.getTime() - DIAS_NO_AR_NA_TELA * 86_400_000) } },
+        },
+      },
+    },
     select: {
       ideiaId: true,
       titulo: true,
@@ -115,5 +126,13 @@ export async function obterVisaoDasFeatures(s: Sujeito, agora: Date): Promise<Vi
     }
   })
 
-  return { features: organizarFeatures(features, agora), contadores: contadores(features, agora) }
+  const mostradas = organizarFeatures(features, agora)
+  // os contadores somam só o que a lista mostra, para o filtro bater com o número
+  return {
+    features: mostradas,
+    contadores: contadores(
+      mostradas.map((x) => x.feature),
+      agora,
+    ),
+  }
 }

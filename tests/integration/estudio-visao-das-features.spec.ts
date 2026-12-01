@@ -60,7 +60,7 @@ describe('visão das features', () => {
     expect([f.situacao, f.noAr, f.total]).toEqual(['travada', 1, 4])
     expect(f.motivo?.texto).toBe('d2: Teste do filtro falha · 3 falhas no teste')
     expect(f.filhas[1]?.href).toBe(`/demandas/${ids[1]}`)
-    expect(v.contadores).toMatchObject({ travadas: 1, noArNoMes: 1 })
+    expect(v.contadores).toMatchObject({ travadas: 1, noArRecente: 1 })
   })
 
   test('plano que ainda não foi aprovado não aparece', async () => {
@@ -74,7 +74,7 @@ describe('visão das features', () => {
     await db.demanda.deleteMany({ where: { id: { in: ids } } })
     const v = await obterVisaoDasFeatures(a.admin, AGORA)
     expect(v.features).toEqual([])
-    expect(v.contadores).toEqual({ travadas: 0, esperandoVoce: 0, emAndamento: 0, noArNoMes: 0 })
+    expect(v.contadores).toEqual({ travadas: 0, esperandoVoce: 0, emAndamento: 0, noArRecente: 0 })
   })
 
   test('tudo no ar há 6 dias aparece; há 8 dias sai', async () => {
@@ -83,6 +83,14 @@ describe('visão das features', () => {
     expect((await obterVisaoDasFeatures(a.admin, AGORA)).features).toHaveLength(1)
     await db.demanda.updateMany({ where: { id: { in: ids } }, data: { noArEm: diasAntes(8) } })
     expect((await obterVisaoDasFeatures(a.admin, AGORA)).features).toEqual([])
+  })
+
+  test('os contadores só somam o que a lista mostra', async () => {
+    const { ids } = await aprovado()
+    await db.demanda.updateMany({ where: { id: { in: ids } }, data: { noArEm: diasAntes(8) } })
+    const v = await obterVisaoDasFeatures(a.admin, AGORA)
+    expect(v.features).toEqual([])
+    expect(v.contadores.noArRecente).toBe(0)
   })
 
   test('leitor de outro cliente não vê a feature nem soma nos contadores', async () => {

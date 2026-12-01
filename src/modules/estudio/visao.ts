@@ -83,7 +83,7 @@ function detalheDaFilha(
 ): string | null {
   switch (situacao) {
     case 'travada': {
-      const base = d.esperaMotivo ?? textoDaEspera(d)
+      const base = d.esperaMotivo?.trim() || textoDaEspera(d)
       if (d.falhasDoTeste <= 0) return base
       return `${base} · ${d.falhasDoTeste} ${d.falhasDoTeste === 1 ? 'falha' : 'falhas'} no teste`
     }
@@ -167,33 +167,23 @@ export function grupoDaFeature(f: FeatureDaVisao, agora: Date): GrupoDaVisao | n
   return null
 }
 
-const MES = new Intl.DateTimeFormat('pt-BR', {
-  year: 'numeric',
-  month: '2-digit',
-  timeZone: 'America/Sao_Paulo',
-})
-
-/** Mesmo mês do calendário de São Paulo. */
-export function ehDoMesDe(data: Date, agora: Date): boolean {
-  return MES.format(data) === MES.format(agora)
-}
-
 export interface ContadoresDaVisao {
   travadas: number
   esperandoVoce: number
   emAndamento: number
-  noArNoMes: number
+  noArRecente: number
 }
 
-/** Conta demandas, não features. */
+/** Conta demandas, não features. Quem chama passa só as features que a tela mostra. */
 export function contadores(features: readonly FeatureDaVisao[], agora: Date): ContadoresDaVisao {
   const filhas = features.flatMap((f) => f.filhas)
+  const limite = agora.getTime() - DIAS_NO_AR_NA_TELA * 86_400_000
   return {
     travadas: filhas.filter((f) => f.situacao === 'travada').length,
     esperandoVoce: filhas.filter((f) => f.situacao === 'espera_voce').length,
     emAndamento: filhas.filter((f) => f.situacao === 'em_execucao').length,
-    noArNoMes: filhas.filter(
-      (f) => f.situacao === 'no_ar' && f.desde !== null && ehDoMesDe(f.desde, agora),
+    noArRecente: filhas.filter(
+      (f) => f.situacao === 'no_ar' && f.desde !== null && f.desde.getTime() >= limite,
     ).length,
   }
 }
