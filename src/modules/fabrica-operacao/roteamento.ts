@@ -414,12 +414,11 @@ export function rotearNaFila(
   modeloEscolhido: string | null,
   fila: ContextoDaFila | null = null,
 ): Roteamento {
-  if (
-    fila !== null &&
-    fila.fila.contas.length > 0 &&
-    tarefa !== 'verificar' &&
-    modeloEscolhido !== null
-  ) {
+  // planejar, criticar e revisar são sempre do Claude (D1): com fila de outro executor, seguem a rota sem fila
+  const filaVale =
+    modeloEscolhido !== null &&
+    (PODE_TROCAR_DE_EXECUTOR.includes(tarefa) || modeloEscolhido.startsWith('claude:'))
+  if (fila !== null && fila.fila.contas.length > 0 && tarefa !== 'verificar' && filaVale) {
     const escolha = lerModeloEscolhido(modeloEscolhido, contas.todas)
     if (escolha === null) return { rotada: null, esperaDaFila: null }
     const d = decidirPelaFila(tarefa, risco, escolha, fila, contas.todas, semCotaAte, agora)

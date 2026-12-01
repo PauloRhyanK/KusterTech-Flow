@@ -54,7 +54,6 @@ import { lerContasDeclaradas } from './contas'
 import { contasLigadas } from './contas-do-banco'
 import {
   lerRisco,
-  emQuatroCasas,
   rotearNaFila,
   type ContaLigada,
   type ContextoDaFila,
@@ -1098,14 +1097,7 @@ async function reatribuirVencida(
       etapa: {
         include: {
           repositorio: { select: { nomeCompleto: true } },
-          revisao: {
-            select: {
-              conteudo: true,
-              plano: {
-                select: { demanda: { select: { id: true, filaDeContas: true, tetoApiUsd: true } } },
-              },
-            },
-          },
+          revisao: { select: { conteudo: true } },
         },
       },
     },
@@ -1132,27 +1124,11 @@ async function reatribuirVencida(
   }
   // revisão repetida segue a regra da revisão de novo, não a conta da vez anterior (reconciliar uma
   // execução não roda o agente; verificar roda no contêiner)
-  // com fila na demanda, a revisão repetida continua na conta da execução (a fila já a escolheu): só a pega o
-  // worker que a declara, e a chave leva o que resta do teto
-  const demanda = vencida.etapa.revisao.plano.demanda
-  const naConta =
-    vencida.finalidade === 'revisar' && demanda.filaDeContas.length > 0 && vencida.conta !== null
-  let orcamentoUsd: number | null = null
-  if (naConta) {
-    const { doWorker } = await contextoDeContas(tx, workerId, agora)
-    if (!doWorker.has(vencida.conta!)) return null
-    if (await ehContaDaChave(tx, vencida.conta)) {
-      const fila = await filaDaDemanda(tx, demanda)
-      const restante = (fila?.fila.tetoApiUsd ?? 0) - (fila?.gastoNaChaveUsd ?? 0)
-      if (!(restante > 0)) return null // a chave no teto: a revisão espera o dono
-      orcamentoUsd = emQuatroCasas(restante)
-    }
-  }
   const deNovo =
-    vencida.finalidade === 'revisar' && !naConta
+    vencida.finalidade === 'revisar'
       ? rota('revisar', triagemDe(vencida.etapa.revisao.conteudo))
       : null
-  if (vencida.finalidade === 'revisar' && !naConta && deNovo === null) return null
+  if (vencida.finalidade === 'revisar' && deNovo === null) return null
   // condicional: um resultado gravado entre a leitura e aqui encerra a execução e ela não reabre
   const { count } = await tx.execucaoOperacional.updateMany({
     where: {
@@ -1201,7 +1177,6 @@ async function reatribuirVencida(
     // reconciliar só lê o GitHub, não roda o agente: nenhuma conta (pode ser de outro worker)
     conta: vencida.finalidade === 'executar' ? null : atualizada.conta,
     executor: vencida.finalidade === 'executar' ? null : (atualizada.executor as Executor | null),
-    orcamentoUsd,
   }
 }
 

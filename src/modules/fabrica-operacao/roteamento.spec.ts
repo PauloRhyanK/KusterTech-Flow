@@ -861,6 +861,39 @@ describe('decidirPelaFila', () => {
       expect(rotearNaFila(...args)).toEqual({ rotada: rotear(...args), esperaDaFila: null })
     })
 
+    test('fila do Codex: revisar, planejar e criticar ignoram a fila e seguem no Claude (D1)', () => {
+      const filaCodex = ctx(0, { contas: ['fabrica-codex'], tetoApiUsd: null })
+      const contas = doWorker('fabrica', 'fabrica-codex')
+      for (const tarefa of ['revisar', 'planejar', 'criticar'] as const) {
+        const comFila = rotearNaFila(
+          tarefa,
+          'medio',
+          contas,
+          SEM_NADA,
+          MEIO_DIA,
+          'codex:gpt-6.2-sol',
+          filaCodex,
+        )
+        expect(comFila).toEqual({
+          rotada: rotear(tarefa, 'medio', contas, SEM_NADA, MEIO_DIA, null),
+          esperaDaFila: null,
+        })
+        expect(comFila.rotada?.escolha).toMatchObject({ executor: 'claude', conta: 'fabrica' })
+      }
+      // a etapa segue a fila do Codex
+      expect(
+        rotearNaFila(
+          'implementacao',
+          'medio',
+          contas,
+          SEM_NADA,
+          MEIO_DIA,
+          'codex:gpt-6.2-sol',
+          filaCodex,
+        ).rotada?.escolha,
+      ).toMatchObject({ executor: 'codex', conta: 'fabrica-codex' })
+    })
+
     test('rotearNaFila sem fila → a rotada de hoje, sem espera da fila', () => {
       const args = ['revisar', 'medio', doWorker('fabrica'), SEM_NADA, MEIO_DIA, null] as const
       expect(rotearNaFila(...args)).toEqual({ rotada: rotear(...args), esperaDaFila: null })

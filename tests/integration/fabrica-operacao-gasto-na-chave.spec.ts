@@ -415,21 +415,50 @@ describe('fila nos gates e no planejamento (F4)', () => {
     expect(avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
   })
 
-  test('revisão vencida de demanda com fila continua na conta da execução, com orçamento', async () => {
-    const demanda = await criarDemanda(['fabrica-reserva', 'fabrica-api'], 10)
-    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+  test('fila do Codex: o gate revisar segue no Claude, sem a fila (D1)', async () => {
+    const demanda = await criarDemanda(['fabrica-codex'], null)
+    await db.contaDeExecucao.update({ where: { chave: 'fabrica-codex' }, data: { ligada: true } })
+    await db.demanda.update({
+      where: { id: demanda },
+      data: { modeloEscolhido: 'codex:gpt-6.2-sol' },
+    })
+    await registrarContas(w1, 'fabrica, fabrica-codex', AGORA)
     await prontaParaRevisar(demanda)
     const t = await pegarTarefa(w1, AGORA)
-    expect(t).toMatchObject({ finalidade: 'revisar', conta: 'fabrica-api' })
-    // o worker caiu: a reserva vence e a revisão volta na mesma conta, não na regra sem fila
-    const repetida = await pegarTarefa(w1, depois(60 * 24))
-    expect(repetida).toMatchObject({
-      execucaoId: t!.execucaoId,
-      finalidade: 'revisar',
-      geracao: 2,
-      conta: 'fabrica-api',
-      orcamentoUsd: 10,
+    expect(t).toMatchObject({ finalidade: 'revisar', executor: 'claude', conta: 'fabrica' })
+    expect(t!.orcamentoUsd ?? null).toBeNull()
+  })
+
+  test('revisão vencida na chave fora deste worker não trava a reconciliação de outra vencida', async () => {
+    const demanda = await criarDemanda(['fabrica-reserva', 'fabrica-api'], 10)
+    await registrarContas(w1, 'fabrica', AGORA)
+    await plano(demanda, [etapa('a'), etapa('b')])
+    const [a, b] = await db.etapaOperacional.findMany({
+      where: { revisao: { plano: { demandaId: demanda } } },
+      orderBy: { chave: 'asc' },
     })
+    const vencida = (etapaId: string, finalidade: string, conta: string, min: number) =>
+      db.execucaoOperacional.create({
+        data: {
+          etapaId,
+          tentativa: 1,
+          papel: finalidade === 'revisar' ? 'revisor' : 'backend',
+          finalidade,
+          executor: 'claude',
+          conta,
+          modelo: 'sonnet',
+          sha: finalidade === 'revisar' ? SHA : null,
+          workerId: w1,
+          geracao: 1,
+          reservaExpiraEm: depois(min),
+          iniciadaEm: depois(min - 30),
+        },
+      })
+    // a mais antiga é a revisão na chave, que este worker não declara
+    const revisao = await vencida(a!.id, 'revisar', 'fabrica-api', -20)
+    const outra = await vencida(b!.id, 'executar', 'fabrica', -10)
+    const pegas = [await pegarTarefa(w1, AGORA), await pegarTarefa(w1, depois(1))]
+    expect(pegas.map((t) => t?.execucaoId).sort()).toEqual([revisao.id, outra.id].sort())
   })
 
   test('revisar com a chave no teto espera e avisa o teto', async () => {
