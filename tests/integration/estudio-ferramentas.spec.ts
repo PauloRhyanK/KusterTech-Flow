@@ -612,3 +612,101 @@ describe('projetos de vários clientes ou sem cliente', () => {
     expect(r.itens.map((i) => i.titulo)).toEqual(['Retorno interno'])
   })
 })
+
+describe('medida das ferramentas (E21)', () => {
+  const ferramentasDoTurno = async (turnoId: string) =>
+    (await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: turnoId } })).ferramentas as {
+      chamadas: { nome: string; ms?: number; msNoWorker?: number }[]
+      doCli?: Record<string, number>
+    }
+
+  const responderCom = (turnoId: string, extra: { tokens?: number; ferramentasDoCli?: unknown }) =>
+    receberResultadoDoTurno(
+      workerId,
+      {
+        idExterno: randomUUID(),
+        turnoId,
+        geracao: 1,
+        resultado: {
+          tipo: 'turno',
+          modelo: 'opus',
+          saida: { mensagem: 'Pesquisei.' },
+          ...(extra.ferramentasDoCli === undefined
+            ? {}
+            : { ferramentasDoCli: extra.ferramentasDoCli }),
+        },
+        ...(extra.tokens === undefined ? {} : { tokens: extra.tokens }),
+      },
+      AGORA,
+    )
+
+  test('chamada da base de conhecimento grava ms', async () => {
+    await ideia()
+    const t = await turno()
+    await conhecimento(t.execucaoId)
+    const [chamada] = (await ferramentasDoTurno(t.execucaoId)).chamadas
+    expect(chamada!.nome).toBe('conhecimento')
+    expect(Number.isInteger(chamada!.ms)).toBe(true)
+    expect(chamada!.ms).toBeGreaterThanOrEqual(0)
+    expect(chamada!.ms).toBeLessThan(60_000)
+  })
+
+  test('leitura do projeto guarda o tempo do worker, limitado; negativo é ignorado', async () => {
+    await ideia()
+    const t = await turno()
+    await usar(t.execucaoId, { ferramenta: 'ler_projeto', projetoId: agenda, caminhos: [] })
+    expect(
+      (await usar(t.execucaoId, { leitura: { projetoId: agenda, caminhos: [], ms: 1e12 } })).status,
+    ).toBe(200)
+    expect((await ferramentasDoTurno(t.execucaoId)).chamadas[0]!.msNoWorker).toBe(600_000)
+    expect(
+      (await usar(t.execucaoId, { leitura: { projetoId: agenda, caminhos: [], ms: -3 } })).status,
+    ).toBe(200)
+    expect((await ferramentasDoTurno(t.execucaoId)).chamadas[0]!.msNoWorker).toBe(600_000)
+    await usar(t.execucaoId, { leitura: { projetoId: agenda, caminhos: [], ms: 1500 } })
+    expect((await ferramentasDoTurno(t.execucaoId)).chamadas[0]!.msNoWorker).toBe(1500)
+  })
+
+  test('ferramentasDoCli com nome desconhecido é descartado', async () => {
+    const ideiaId = await ideia()
+    await db.ideia.update({ where: { id: ideiaId }, data: { webLiberadaEm: min(-30) } })
+    const t = await turno()
+    expect(
+      await responderCom(t.execucaoId, {
+        ferramentasDoCli: { WebSearch: 3, Bash: 9, mcp__playwright__browser_navigate: 99 },
+      }),
+    ).toBe('aplicado')
+    expect((await ferramentasDoTurno(t.execucaoId)).doCli).toEqual({
+      WebSearch: 3,
+      mcp__playwright__browser_navigate: 50,
+    })
+  })
+
+  test('ferramentasDoCli fora do formato não derruba o turno', async () => {
+    const ideiaId = await ideia()
+    await db.ideia.update({ where: { id: ideiaId }, data: { webLiberadaEm: min(-30) } })
+    const t = await turno()
+    expect(await responderCom(t.execucaoId, { ferramentasDoCli: 'muitas' })).toBe('aplicado')
+    expect((await ferramentasDoTurno(t.execucaoId)).doCli).toBeUndefined()
+  })
+
+  test('ferramentasDoCli de turno sem a web liberada não é gravado', async () => {
+    await ideia()
+    const t = await turno()
+    expect(await responderCom(t.execucaoId, { ferramentasDoCli: { WebSearch: 2 } })).toBe(
+      'aplicado',
+    )
+    expect((await ferramentasDoTurno(t.execucaoId)).doCli).toBeUndefined()
+  })
+
+  test('turno conversar grava tokens', async () => {
+    await ideia()
+    const t = await turno()
+    expect(await responderCom(t.execucaoId, { tokens: 1234 })).toBe('aplicado')
+    const guardado = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t.execucaoId },
+    })
+    expect(guardado.tokens).toBe(1234)
+    expect(guardado.encerradoEm).toEqual(AGORA)
+  })
+})

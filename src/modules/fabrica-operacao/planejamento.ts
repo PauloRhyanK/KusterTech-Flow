@@ -50,8 +50,10 @@ import {
   devolverPedidosDeEspecialistaParados,
   devolverPedidosParados,
   DO_ESTUDIO,
+  lerFerramentasDoTurno,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
+import { lerFerramentasDoCli } from '@/modules/estudio/ferramentas'
 import {
   aplicarDaConsolidacao,
   aplicarDaCriticaDoPlano,
@@ -239,7 +241,14 @@ async function estudioDaDemanda(tx: Tx, ideiaId: string | null): Promise<Estudio
 }
 
 export type ResultadoDoTurno =
-  | { tipo: 'turno'; modelo: string; saida: unknown; arquivos?: Record<string, string> }
+  | {
+      tipo: 'turno'
+      modelo: string
+      saida: unknown
+      arquivos?: Record<string, string>
+      /** E21: uso das ferramentas do CLI contado pelo worker (dado de fora; `lerFerramentasDoCli`). */
+      ferramentasDoCli?: unknown
+    }
   | Exclude<ResultadoDaExecucao, { tipo: 'pr_aberto' } | { tipo: 'sem_pr' }>
 
 const nivelDe = (n: string) => n.toLowerCase() as NivelDaDemanda
@@ -1240,6 +1249,24 @@ function semOHtmlDosArquivos(r: ResultadoDoTurno): unknown {
   return { ...r, arquivos }
 }
 
+/** Grava em `ferramentas.doCli` o uso do CLI que o worker contou (E21), validado; nada quando não há web. */
+async function gravarFerramentasDoCli(tx: Tx, turnoId: string, r: ResultadoDoTurno): Promise<void> {
+  if (r.tipo !== 'turno' || r.ferramentasDoCli === undefined) return
+  const doCli = lerFerramentasDoCli(r.ferramentasDoCli)
+  if (Object.keys(doCli).length === 0) return
+  const atual = await tx.turnoDePlanejamento.findUnique({
+    where: { id: turnoId },
+    select: { ferramentas: true },
+  })
+  const f = atual?.ferramentas
+  if (typeof f !== 'object' || f === null || Array.isArray(f)) return
+  if (!lerFerramentasDoTurno(f).web) return
+  await tx.turnoDePlanejamento.update({
+    where: { id: turnoId },
+    data: { ferramentas: { ...f, doCli } as Prisma.InputJsonValue },
+  })
+}
+
 /**
  * Aplica o resultado de um turno uma única vez (mesmo `idExterno` e conteúdo: `repetido`). Saída fora do
  * formato conta como falha do turno; o planejamento tenta de novo e avisa o dono depois de 3 seguidas.
@@ -1337,6 +1364,10 @@ export async function receberResultadoDoTurno(
       }
       if (r.tipo === 'incerto') r = { tipo: 'falha_tecnica', motivo: 'resultado incerto' }
       if (r.tipo !== 'turno') await falhar(tx, turno, r, agora)
+      // E21: uso das ferramentas do CLI contado pelo worker, só com a web liberada no turno e só nomes conhecidos
+      if (r.tipo === 'turno' && (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)) {
+        await gravarFerramentasDoCli(tx, turno.id, envio.resultado)
+      }
       // tokens gastos contam mesmo quando o turno falhou
       if (envio.tokens) {
         await tx.turnoDePlanejamento.update({
