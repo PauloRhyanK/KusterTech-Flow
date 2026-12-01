@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { ErroDeDominio } from '@/lib/erros'
 import { abrirDemanda } from '@/modules/demandas/service'
 import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { obterComparacao } from '@/modules/estudio/canvas-queries'
@@ -10,7 +11,15 @@ import {
   manterVersaoAprovada,
 } from '@/modules/estudio/canvas-service'
 import { ClienteDoopFalso } from '@/modules/estudio/doop-falso'
-import { AGORA, cenario, min, prepararAmbiente, type Ambiente } from './estudio-canvas-cenario'
+import {
+  AGORA,
+  cenario,
+  enviar,
+  min,
+  pedir,
+  prepararAmbiente,
+  type Ambiente,
+} from './estudio-canvas-cenario'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -287,5 +296,62 @@ describe('comparar versões e aprovar tela por tela (E8b)', () => {
       'Tela 2 aprovada na v2.',
       'A demanda Marcação pelo paciente passa a usar a v2 da tela 2.',
     ])
+  })
+  test('manter com uma antiga entre a aprovada e a proposta leva a aprovada ao Doop (revisão #373)', async () => {
+    const doop = new ClienteDoopFalso()
+    const { canvasId, telaId, v1, v2 } = await comProposta()
+    await db.canvas.update({ where: { id: canvasId }, data: { editor: 'doop' } })
+    for (const s of [0, 1, 2, 3]) await sincronizarCanvases(doop, min(s))
+    // v2 vira antiga (feita sobre versão desatualizada) e chega a v3 proposta
+    await db.versaoDaTela.update({ where: { id: v2 }, data: { estado: 'antiga' } })
+    const v3 = await db.versaoDaTela.create({
+      data: {
+        telaId,
+        numero: 3,
+        html: '<main>v3 do parceiro</main>',
+        autor: 'parceiro',
+        resumo: 'v3',
+      },
+    })
+    await sincronizarCanvases(doop, min(4))
+    const tela = await db.telaDoCanvas.findUniqueOrThrow({ where: { id: telaId } })
+    expect(doop.frames.get(tela.externoId!)!.html).toBe('<main>v3 do parceiro</main>')
+    await manterVersaoAprovada(a.admin, v3.id, min(5))
+    for (const s of [6, 7]) await sincronizarCanvases(doop, min(s))
+    const html = doop.frames.get(tela.externoId!)!.html
+    expect(html).not.toContain('Confirmar horário') // a v2 antiga nunca vai
+    expect(html).not.toContain('v3 do parceiro')
+    const v1Html = (await db.versaoDaTela.findUniqueOrThrow({ where: { id: v1 } })).html
+    expect(html).toContain(v1Html.slice(-20))
+  })
+
+  test('aprovar e o resultado do desenhar na mesma tela ao mesmo tempo terminam os dois', async () => {
+    for (let i = 0; i < 3; i++) {
+      a = await prepararAmbiente('admin-aprovar@local.test')
+      const { telaId, versaoId } = await cenario(a)
+      const t = (await pedir(a))!
+      expect(t.finalidade).toBe('desenhar')
+      const [r1, r2] = await Promise.allSettled([
+        enviar(a, t, {
+          tipo: 'turno',
+          modelo: 'opus',
+          saida: {
+            mensagem: 'Fiz a v2.',
+            resumo: 'Botão maior',
+            mudancas: [{ sinal: '~', texto: 'Botão maior' }],
+            html: '<main><button data-doop-id="confirmar">Maior</button></main>',
+          },
+        }),
+        aprovarVersaoDaTela(a.admin, versaoId, AGORA),
+      ])
+      expect(r1).toEqual({ status: 'fulfilled', value: 'aplicado' })
+      // aprovar a v1 vale se veio antes; depois da v2 a regra recusa, nunca um deadlock
+      if (r2.status === 'rejected') {
+        expect(r2.reason).toBeInstanceOf(ErroDeDominio)
+      }
+      expect(
+        await db.versaoDaTela.count({ where: { telaId, numero: 2, estado: 'proposta' } }),
+      ).toBe(1)
+    }
   })
 })
