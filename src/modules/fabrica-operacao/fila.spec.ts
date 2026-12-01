@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filaTemChave, validarFila } from './fila'
+import { filaHerdada, filaTemChave, validarFila } from './fila'
 import type { ContaLigada } from './roteamento'
 
 const conta = (o: Partial<ContaLigada> & Pick<ContaLigada, 'chave'>): ContaLigada => ({
@@ -71,5 +71,30 @@ describe('filaTemChave', () => {
     expect(filaTemChave(fila(['fabrica', 'fabrica-api'], 5), LIGADAS)).toBe(true)
     expect(filaTemChave(fila(['fabrica']), LIGADAS)).toBe(false)
     expect(filaTemChave(fila([]), LIGADAS)).toBe(false)
+  })
+})
+
+describe('filaHerdada', () => {
+  it('tira as contas que não estão mais ligadas e mantém a ordem', () => {
+    expect(filaHerdada(fila(['fabrica-desligada', 'fabrica-reserva', 'fabrica']), LIGADAS)).toEqual(
+      fila(['fabrica-reserva', 'fabrica']),
+    )
+  })
+
+  it('com a chave ainda ligada, o teto segue', () => {
+    expect(filaHerdada(fila(['fabrica-reserva', 'fabrica-api'], 12.5), LIGADAS)).toEqual(
+      fila(['fabrica-reserva', 'fabrica-api'], 12.5),
+    )
+  })
+
+  it('a chave saiu: o teto vira null', () => {
+    const semChave = LIGADAS.filter((c) => c.chave !== 'fabrica-api')
+    expect(filaHerdada(fila(['fabrica-reserva', 'fabrica-api'], 12.5), semChave)).toEqual(
+      fila(['fabrica-reserva']),
+    )
+  })
+
+  it('sem chave na fila, o teto não vale nada', () => {
+    expect(filaHerdada(fila(['fabrica'], 3), LIGADAS)).toEqual(fila(['fabrica']))
   })
 })

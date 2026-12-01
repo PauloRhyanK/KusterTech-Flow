@@ -1008,7 +1008,7 @@ export const AVISO_DO_PARCEIRO_DESLIGADO =
   'A conta do parceiro está desligada em Contas e cotas; o turno espera.'
 /** A fila da ideia só tem a chave de API que serve e ela chegou ao teto em US$ (gasto ≥ teto). */
 export const AVISO_DO_TETO_DA_CHAVE =
-  'A chave de API chegou ao teto desta ideia; o turno espera. Aumente o teto ou mude a fila.'
+  'A chave de API chegou ao teto desta ideia; o planejamento espera.'
 export const avisoSemMaquina = (executor: ContaLigada['executor']) =>
   `Nenhuma máquina tem a conta do ${NOME_DO_EXECUTOR[executor]} agora; o turno espera.`
 

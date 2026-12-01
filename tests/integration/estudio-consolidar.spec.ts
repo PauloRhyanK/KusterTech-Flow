@@ -207,6 +207,34 @@ describe('consolidar a ideia', () => {
     expect(demanda.tetoApiUsd?.toFixed(2)).toBe('12.50')
   })
 
+  test('conta da fila que não está mais ligada sai da herança; sem a chave, o teto vira null', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api',
+        tipo: 'api',
+        executor: 'claude',
+        rotulo: 'Chave de API',
+        ordem: 0,
+        ligada: false,
+        modeloPadrao: 'sonnet',
+        modelos: ['opus', 'sonnet', 'haiku'],
+      },
+    })
+    await db.ideia.update({
+      where: { id: ideiaId },
+      data: {
+        modeloEscolhido: 'claude:opus',
+        filaDeContas: ['fabrica-reserva', 'fabrica-api'],
+        tetoApiUsd: 12.5,
+      },
+    })
+    const { demandaId } = await consolidar(ideiaId)
+    const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
+    expect(demanda.filaDeContas).toEqual(['fabrica-reserva'])
+    expect(demanda.tetoApiUsd).toBeNull()
+  })
+
   test('a ideia vira consolidada', async () => {
     const ideiaId = await ideiaEmConversa()
     await consolidar(ideiaId)

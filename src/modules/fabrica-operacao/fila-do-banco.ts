@@ -1,9 +1,10 @@
 /** Confere, dentro da transação, a fila de contas que o dono quer salvar (demanda ou ideia). */
 import type { Prisma } from '@prisma/client'
+import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { lerModeloEscolhido } from './contas'
 import { contasLigadas } from './contas-do-banco'
-import { filaTemChave, validarFila } from './fila'
+import { filaHerdada, filaTemChave, validarFila } from './fila'
 
 export const FILA_SEM_MODELO = 'Escolha o modelo antes da fila de contas.'
 
@@ -33,4 +34,18 @@ export async function conferirFilaParaSalvar(
   )
   if (!r.ok) throw new ErroDeDominio(r.erro)
   return filaTemChave(fila, ligadas) ? e.tetoApiUsd : null
+}
+
+/**
+ * A fila e o teto da ideia como a demanda os herda (os três caminhos do Estúdio usam esta): sem as contas que
+ * não estão mais ligadas agora e, sem a chave, sem teto.
+ */
+export async function herdarFilaDaIdeia(
+  tx: Prisma.TransactionClient | typeof db,
+  ideia: { filaDeContas: readonly string[]; tetoApiUsd: Prisma.Decimal | number | null },
+): Promise<{ filaDeContas: string[]; tetoApiUsd: number | null }> {
+  const teto = ideia.tetoApiUsd === null ? null : Number(ideia.tetoApiUsd)
+  if (ideia.filaDeContas.length === 0) return { filaDeContas: [], tetoApiUsd: teto }
+  const f = filaHerdada({ contas: ideia.filaDeContas, tetoApiUsd: teto }, await contasLigadas(tx))
+  return { filaDeContas: [...f.contas], tetoApiUsd: f.tetoApiUsd }
 }

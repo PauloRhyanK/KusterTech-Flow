@@ -11,7 +11,7 @@ import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
-import { conferirFilaParaSalvar } from '@/modules/fabrica-operacao/fila-do-banco'
+import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -681,6 +681,8 @@ export async function consolidarIdeia(
   const telasAntes = versoesEscolhidas(await telasParaConsolidar(db, ideiaId), escolhidas)
   if (!telasAntes.ok) throw new ErroDeDominio(telasAntes.motivo)
   const titulo = (e.titulo ?? ideia.titulo).trim().slice(0, MAX_TITULO)
+  // a demanda confere a fila de novo na transação; aqui só saem as contas que não estão mais ligadas
+  const herdada = await herdarFilaDaIdeia(db, ideia)
 
   const { id } = await criarDemanda(
     s,
@@ -693,9 +695,10 @@ export async function consolidarIdeia(
       planejamentoPesado: ideia.planejamentoPesado,
       // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
       modeloEscolhido: ideia.modeloEscolhido,
-      // a fila de contas e o teto da ideia seguem para a demanda; o gasto da demanda começa do zero
-      filaDeContas: ideia.filaDeContas,
-      tetoApiUsd: ideia.tetoApiUsd === null ? null : Number(ideia.tetoApiUsd),
+      // a fila de contas e o teto da ideia seguem para a demanda (sem as contas desligadas); o gasto da
+      // demanda começa do zero
+      filaDeContas: herdada.filaDeContas,
+      tetoApiUsd: herdada.tetoApiUsd,
       temTela: e.temTela || escolhidas.length > 0,
       anexos: [],
       ideiaId,

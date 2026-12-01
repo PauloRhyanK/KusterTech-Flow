@@ -151,6 +151,10 @@ describe('ideia com fila', () => {
     expect(await pedir(min(1))).toBeNull()
     const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
     expect(avisos.map((m) => m.texto)).toEqual([AVISO_DO_TETO_DA_CHAVE])
+    // a ideia não tem tela de teto nem de fila: o aviso não promete o que o dono não acha
+    expect(AVISO_DO_TETO_DA_CHAVE).toBe(
+      'A chave de API chegou ao teto desta ideia; o planejamento espera.',
+    )
   })
 
   test('o custo do turno volta do worker e entra no gasto da ideia', async () => {

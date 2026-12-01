@@ -108,17 +108,43 @@ describe('aprovar o plano mestre (E14a)', () => {
   })
 
   test('as filhas herdam a fila de contas e o teto da ideia', async () => {
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api',
+        tipo: 'api',
+        executor: 'claude',
+        rotulo: 'Chave de API',
+        ordem: 9,
+        ligada: true,
+        modeloPadrao: 'sonnet',
+        modelos: ['opus', 'sonnet', 'haiku'],
+      },
+    })
     const p = await planoPronto(a)
     await db.ideia.update({
       where: { id: p.ideiaId },
-      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica-api'], tetoApiUsd: 12.5 },
     })
     await aprovar(p)
     const fs = await filhas(p.planoMestreId)
     expect(fs).toHaveLength(4)
     for (const f of fs) {
-      expect(f.filaDeContas).toEqual(['fabrica-reserva', 'fabrica'])
+      expect(f.filaDeContas).toEqual(['fabrica-reserva', 'fabrica-api'])
       expect(f.tetoApiUsd?.toFixed(2)).toBe('12.50')
+    }
+  })
+
+  test('conta da fila que não está mais ligada sai da herança das filhas', async () => {
+    const p = await planoPronto(a)
+    await db.ideia.update({
+      where: { id: p.ideiaId },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+    })
+    await db.contaDeExecucao.update({ where: { chave: 'fabrica' }, data: { ligada: false } })
+    await aprovar(p)
+    for (const f of await filhas(p.planoMestreId)) {
+      expect(f.filaDeContas).toEqual(['fabrica-reserva'])
+      expect(f.tetoApiUsd).toBeNull()
     }
   })
 

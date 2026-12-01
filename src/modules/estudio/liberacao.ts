@@ -9,6 +9,7 @@
  * eventos → ideia → linha da ideia → plano mestre, sem a TRAVA_DO_PLANEJAMENTO.
  */
 import { Prisma } from '@prisma/client'
+import { herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
@@ -183,6 +184,7 @@ async function abrirAUma(planoMestreId: string, ideiaId: string, agora: Date): P
       if (repositorioId === null || !ativos.includes(repositorioId)) {
         throw new ErroDeDominio('Escolha o repositório da demanda.')
       }
+      const herdada = await herdarFilaDaIdeia(tx, ideia)
       const { id } = await abrirDemanda(
         tx,
         {
@@ -194,9 +196,9 @@ async function abrirAUma(planoMestreId: string, ideiaId: string, agora: Date): P
           nivel: nivelDaTela(ideia.nivelDeExecucao),
           planejamentoPesado: ideia.planejamentoPesado,
           modeloEscolhido: ideia.modeloEscolhido,
-          // a fila de contas e o teto da ideia seguem; o gasto da demanda começa do zero
-          filaDeContas: ideia.filaDeContas,
-          tetoApiUsd: ideia.tetoApiUsd,
+          // a fila de contas e o teto da ideia seguem (sem as contas desligadas); o gasto começa do zero
+          filaDeContas: herdada.filaDeContas,
+          tetoApiUsd: herdada.tetoApiUsd === null ? null : new Prisma.Decimal(herdada.tetoApiUsd),
           temTela: plano.temTela || plano.telas.length > 0,
           origem: 'flow',
           ...(plano.pedidoPorId ? { usuarioId: plano.pedidoPorId } : {}),

@@ -44,3 +44,13 @@ export function validarFila(
 export function filaTemChave(fila: FilaDeContas, ligadas: readonly ContaLigada[]): boolean {
   return fila.contas.some((chave) => ligadas.find((l) => l.chave === chave)?.tipo === 'api')
 }
+
+/**
+ * A fila que a demanda herda da ideia do Estúdio: sem as contas que não estão mais ligadas (a ideia não falha por
+ * isso), na mesma ordem. Sem a chave na fila que sobrou, o teto vira null.
+ */
+export function filaHerdada(fila: FilaDeContas, ligadas: readonly ContaLigada[]): FilaDeContas {
+  const contas = fila.contas.filter((chave) => ligadas.some((l) => l.chave === chave))
+  const sobrou = { contas, tetoApiUsd: fila.tetoApiUsd }
+  return { contas, tetoApiUsd: filaTemChave(sobrou, ligadas) ? fila.tetoApiUsd : null }
+}
