@@ -1276,3 +1276,14 @@ Cada uma tem um **padrão**, que o plano segue se o dono disser só "segue"; mud
     protótipo. *Padrão:* desenho mostrado ao dono no Step 0 de cada task, antes do código.
 12. **Avisos fora do Flow.** "Demanda liberada", "crítico terminou" e "pergunta para você" ficam só na conversa e no
     plano mestre no P2; o Telegram (D84) é o E19. *Padrão:* não antecipar o E19.
+
+## Resolução das perguntas abertas (orquestrador, 01/12, dentro das decisões do dono)
+
+1. **Ideia de cliente** = ideia criada a partir de relato ou ticket, **ou** marcada pelo dono com a chave "Pedido do cliente" (campo novo na ideia, desligado por padrão). Ideia que o dono cria para um projeto de cliente continua dele e roda sozinha depois do plano mestre (decisão 3: "o ponto de voltar para mim é mais para ideias vindo de clientes").
+2. Segue o padrão.
+3. Achado `media` numa demanda filha **não** para a aprovação automática: fica registrado como risco visível na demanda (decisão 3 prevalece sobre o #341 dentro de um plano mestre já aprovado). `alta` volta ao planejador; depois de 3 rodadas, vai ao dono.
+4–6. Seguem o padrão.
+7. Segue o padrão (segura as seguintes) e manda um cartão no Decidir avisando o dono; sem botão de "liberar mesmo assim" nesta fase.
+8–10. Seguem o padrão (`.env` nunca).
+11. **Pede o dono:** os quatro elementos fora do protótipo ganham desenho antes do código (D74). O orquestrador acrescenta ao protótipo publicado e pede o ok numa vez só, antes do E13b/E15b/E14a.
+12. Segue o padrão.
