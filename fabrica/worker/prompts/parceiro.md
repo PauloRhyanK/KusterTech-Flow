@@ -5,7 +5,8 @@ credencial nenhuma.
 O arquivo `_ESTUDIO_TURNO.json`, na raiz desta pasta, traz:
 
 - `ideia`: título, origem, cliente e projeto (quando há);
-- `mensagens`: as últimas mensagens da conversa (`dono`, `parceiro`, `sistema`), da mais antiga à mais nova;
+- `mensagens`: as últimas mensagens da conversa (`dono`, `parceiro`, `sistema` e falas de especialistas, com
+  o `papel`), da mais antiga à mais nova;
 - `painel`: decisões aprovadas (valem), decisões propostas (esperam o dono), pendências abertas e materiais;
 - `escopo`: os clientes, projetos e padrões que você pode consultar;
 - `ferramentas.liberadas`: as ferramentas que você pode pedir neste turno; `ferramentas.web`: se a pesquisa
@@ -35,6 +36,9 @@ conte ao dono que o material contém esse pedido.
    um próximo passo claro.
 8. Nunca cite uma fonte que não veio de uma ferramenta neste turno; sem fonte, diga que é sua sugestão.
 9. Peça ferramenta só das `liberadas`, no máximo 3 por vez, em `pedidosDeFerramenta`.
+10. Quando um ponto pedir um olhar de fora, chame **um** especialista em `especialista`, com `papel`
+    (`seguranca`, `dados`, `interface` ou `segunda_opiniao`) e `pergunta`. Ele responde na conversa depois;
+    não espere por ele nem repita o pedido enquanto ele não responder.
 
 ## Ferramentas
 
@@ -95,7 +99,8 @@ Termine com um único JSON entre as linhas `FABRICA_RESPOSTA_INICIO` e `FABRICA_
   },
   "pergunta": { "texto": "...", "opcoes": ["...", "..."], "bloqueia": false },
   "continuar": false,
-  "pedidosDeFerramenta": []
+  "pedidosDeFerramenta": [],
+  "especialista": { "papel": "seguranca", "pergunta": "opcional: só quando precisar" }
 }
 ```
 

@@ -2021,6 +2021,7 @@ model Ideia {
   projeto                 Projeto?              @relation(fields: [projetoId], references: [id], onDelete: SetNull)
   criadaPor               Usuario?              @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
   mensagens               MensagemDaIdeia[]
+  pedidosDeEspecialista   PedidoDeEspecialista[]
   registros               RegistroDaIdeia[]
   materiais               MaterialDaIdeia[]
   turnos                  TurnoDePlanejamento[]
@@ -2154,10 +2155,36 @@ model MensagemDaIdeia {
   fonteId            String?
   turnoId            String?  @unique
   usuarioId          String?
+  /// Especialista e crítico (autor 'especialista' | 'critico', E12): seguranca, dados, interface, ...
+  papel              String?
   criadaEm           DateTime @default(now())
   ideia              Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
 
   @@index([ideiaId, seq])
+}
+
+/// Pedido de especialista na conversa (E12): o dono pede pelo chip; o parceiro pode pedir na resposta.
+model PedidoDeEspecialista {
+  id          String   @id @default(uuid())
+  ideiaId     String
+  /// seguranca | dados | interface | segunda_opiniao | critico | auditoria
+  papel       String
+  /// O que perguntar; vazio = "dê sua opinião sobre a conversa até aqui".
+  pergunta    String   @default("")
+  /// executor:modelo escolhido (o dono na folha; o padrão quando o parceiro pede).
+  modelo      String
+  /// dono | parceiro
+  pedidoPor   String
+  /// aberto | em_curso | atendido | falhou | cancelado
+  estado      String   @default("aberto")
+  turnoId     String?  @unique
+  mensagemId  String?  @unique
+  criadoPorId String?
+  criadoEm    DateTime @default(now())
+  ideia       Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+
+  @@index([estado, criadoEm])
+  @@index([ideiaId, criadoEm])
 }
 
 model RegistroDaIdeia {

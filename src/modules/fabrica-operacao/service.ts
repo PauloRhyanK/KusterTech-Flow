@@ -39,7 +39,11 @@ import {
 } from './plano'
 import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
-import type { PacoteDaConversa, PacoteDoDesenho } from '@/modules/estudio/turno'
+import type {
+  PacoteDaConversa,
+  PacoteDoDesenho,
+  PacoteDoEspecialista,
+} from '@/modules/estudio/turno'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
 import { lerContasDeclaradas } from './contas'
 import { contasLigadas } from './contas-do-banco'
@@ -64,7 +68,8 @@ export interface TarefaParaWorker {
   /** `reconciliar`: a reserva anterior venceu; confira sessão, commits e PR antes de repetir qualquer efeito. */
   tipo: 'executar' | 'reconciliar'
   /** `executar` a etapa, ou um gate do PR no `sha`: `verificar` (contêiner) e `revisar` (revisão cega). */
-  finalidade: Finalidade | 'planejar' | 'criticar' | 'testar' | 'conversar' | 'desenhar'
+  finalidade:
+    Finalidade | 'planejar' | 'criticar' | 'testar' | 'conversar' | 'desenhar' | 'especialista'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -80,6 +85,8 @@ export interface TarefaParaWorker {
   planejamento?: PacoteDoTurno
   /** Só no turno `conversar` do Estúdio: o pacote da conversa (memória, escopo e ferramentas). */
   conversa?: PacoteDaConversa
+  /** Só no turno `especialista` do Estúdio (E12): a conversa, o papel e a pergunta. */
+  especialista?: PacoteDoEspecialista
   /** Só no turno `desenhar` do Estúdio (E8a): o pacote e o HTML da versão base (vai em `tela.html`). */
   desenho?: { pacote: PacoteDoDesenho; html: string }
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */

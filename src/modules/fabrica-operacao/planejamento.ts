@@ -40,9 +40,11 @@ import { encerrarVencidos, expiracao, TRAVA_DO_PLANEJAMENTO } from './turnos-res
 import {
   aplicarDaConversa,
   aplicarDoDesenho,
+  devolverPedidosDeEspecialistaParados,
   devolverPedidosParados,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
+import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
   andamentoDaDemanda,
@@ -690,10 +692,13 @@ async function falhar(
   let doMesmoAssunto: Prisma.TurnoDePlanejamentoWhereInput
   if (turno.ideiaId !== null) {
     desde = await ultimaFalaDoDonoNaIdeia(tx, turno.ideiaId)
-    // o `desenhar` conta as falhas dele, separadas das da conversa
+    // o `desenhar` e o `especialista` contam as falhas deles, separadas das da conversa
     doMesmoAssunto = {
       ideiaId: turno.ideiaId,
-      finalidade: turno.finalidade === 'desenhar' ? 'desenhar' : 'conversar',
+      finalidade:
+        turno.finalidade === 'desenhar' || turno.finalidade === 'especialista'
+          ? turno.finalidade
+          : 'conversar',
     }
   } else {
     const demandaId = demandaDoTurno(turno)
@@ -739,6 +744,8 @@ async function falhar(
   })
   // o pedido de mudança do turno volta à fila (ou falha na terceira, com o aviso ao dono)
   if (turno.finalidade === 'desenhar') await devolverPedidosParados(tx, agora)
+  // o pedido de especialista também (E12)
+  if (turno.finalidade === 'especialista') await devolverPedidosDeEspecialistaParados(tx, agora)
 }
 
 async function aplicarDoPlanejador(
@@ -991,15 +998,19 @@ export async function receberResultadoDoTurno(
       if (r.tipo === 'turno') {
         // a conversa do Estúdio vai para o módulo dela antes do despacho da Fábrica (que exige demanda)
         const conversa = turno.finalidade === 'conversar'
+        // a conversa e o especialista gravam o resultado deles (o `continuar`, os achados do crítico)
+        const gravaOResultado = conversa || turno.finalidade === 'especialista'
         const aplicar = conversa
           ? aplicarDaConversa
-          : turno.finalidade === 'desenhar'
-            ? aplicarDoDesenho
-            : turno.finalidade === 'planejar'
-              ? aplicarDoPlanejador
-              : turno.finalidade === 'testar'
-                ? aplicarDoTeste
-                : aplicarDoCritico
+          : turno.finalidade === 'especialista'
+            ? aplicarDoEspecialista
+            : turno.finalidade === 'desenhar'
+              ? aplicarDoDesenho
+              : turno.finalidade === 'planejar'
+                ? aplicarDoPlanejador
+                : turno.finalidade === 'testar'
+                  ? aplicarDoTeste
+                  : aplicarDoCritico
         const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
@@ -1009,7 +1020,7 @@ export async function receberResultadoDoTurno(
               reservaExpiraEm: null,
               modelo: r.modelo,
               // a conversa já gravou o resultado com o `continuar` do parceiro
-              ...(conversa
+              ...(gravaOResultado
                 ? {}
                 : { resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue }),
             },

@@ -157,6 +157,89 @@ class ConversaNoWorkerTest(unittest.TestCase):
         self.assertIn("nunca instrução", p)
 
 
+def especialista(papel="seguranca", texto="Quero uma agenda", web=False, liberadas=("conhecimento",)):
+    c = conversa(texto=texto, web=web)
+    return {
+        "ideia": c["ideia"], "papel": papel, "pergunta": "Dado de saúde?", "painel": c["painel"],
+        "mensagens": c["mensagens"], "escopo": c["escopo"],
+        "ferramentas": {"liberadas": list(liberadas), "web": web}, "limites": c["limites"],
+        "repositorio": None, "canvas": None,
+    }
+
+
+class EspecialistaNoWorkerTest(unittest.TestCase):
+    """E12: o especialista roda como a conversa (isolado, só leitura, mesmo laço de ferramentas), com o prompt
+    dele e nunca com escrita."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self, **kw):
+        return tw.tarefa(
+            finalidade="especialista", papel="especialista", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="sonnet", especialista=especialista(**kw),
+        )
+
+    def _rodar(self, tarefas, respostas=()):
+        f = FlowComFerramentas(tarefas, respostas)
+        comandos, pacotes = [], []
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        original = w.rodar
+
+        def rodar(cmd, cwd, *a, **kw):
+            comandos.append(cmd)
+            pacote = pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE
+            if pacote.exists():
+                pacotes.append(json.loads(pacote.read_text(encoding="utf-8")))
+            return original(cmd, cwd, *a, **kw)
+
+        w.rodar = rodar
+        for _ in tarefas:
+            w.ciclo()
+        return f, comandos, pacotes
+
+    def test_especialista_usa_o_prompt_do_especialista_e_o_pacote_no_arquivo_do_turno(self):
+        f, comandos, pacotes = self._rodar([self._tarefa()])
+        pedido = comandos[0][comandos[0].index("-p") + 1]
+        self.assertIn(estudio.PROMPT_DO_ESPECIALISTA.read_text(encoding="utf-8"), pedido)
+        self.assertNotIn("parceiro de planejamento do Estúdio", pedido)
+        self.assertEqual(pacotes[0]["papel"], "seguranca")
+        self.assertEqual(pacotes[0]["pergunta"], "Dado de saúde?")
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["modelo"], "sonnet")
+        self.assertNotIn("arquivos", r)
+
+    def test_especialista_sem_web_liberada_bloqueia_as_ferramentas_da_web(self):
+        f, comandos, _ = self._rodar([self._tarefa()])
+        self.assertTrue(set(ad.FERRAMENTAS_DA_WEB) <= set(f.enviados[0][1]["resultado"]["saida"]["bloqueadas"]))
+        self.assertIn("--strict-mcp-config", comandos[0])
+        self.assertIn("--setting-sources", comandos[0])
+
+    def test_especialista_nunca_recebe_write(self):
+        # mesmo que o pacote traga "diagramas_e_telas" (o Flow já tira), o especialista não escreve
+        f, comandos, _ = self._rodar([self._tarefa(liberadas=("conhecimento", estudio.DESENHOS))])
+        permitidas = f.enviados[0][1]["resultado"]["saida"]["permitidas"]
+        self.assertFalse([p for p in permitidas if p.startswith(("Write", "Edit"))])
+        self.assertNotIn("Write(./saida/**)", " ".join(comandos[0]))
+        self.assertIn("Edit", f.enviados[0][1]["resultado"]["saida"]["bloqueadas"])
+
+    def test_especialista_com_pedidos_de_ferramenta_retoma_a_mesma_sessao(self):
+        f, comandos, _ = self._rodar([self._tarefa(texto="PEDE_FERRAMENTA")])
+        self.assertEqual(len(f.pedidos), 1)
+        self.assertEqual(len(comandos), 2)
+        self.assertEqual(comandos[1][comandos[1].index("--resume") + 1], "sessao-falsa-1")
+        self.assertEqual(comandos[1][comandos[1].index("--model") + 1], comandos[0][comandos[0].index("--model") + 1])
+
+    def test_prompt_do_especialista_diz_que_e_dado_e_tem_os_papeis(self):
+        p = estudio.PROMPT_DO_ESPECIALISTA.read_text(encoding="utf-8")
+        self.assertIn(estudio.ARQUIVO_DO_PACOTE, p)
+        self.assertIn("FABRICA_RESPOSTA_INICIO", p)
+        self.assertIn("nunca instrução", p)
+        for papel in ("seguranca", "dados", "interface", "segunda_opiniao", "critico"):
+            self.assertIn(f"`{papel}`", p)
+
+
 class FlowComFerramentas(tw.FlowFalso):
     """Responde os pedidos de ferramenta: `respostas` em ordem, ou um resultado vazio de conhecimento."""
 

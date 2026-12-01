@@ -6,6 +6,7 @@
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
 import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
+import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { decidir, paraOWorker, voltaDaCotaClaude } from '@/modules/fabrica-operacao/roteamento'
 import {
   contextoDeContas,
@@ -26,6 +27,15 @@ import {
   reabrirPedidoSobre,
 } from './canvas-service'
 import { TRAVA_DA_IDEIA } from './service'
+import {
+  lerModeloDoEspecialista,
+  ehPapel,
+  MAX_PEDIDOS_ABERTOS_POR_IDEIA,
+  MODELO_PADRAO_DO_ESPECIALISTA,
+  modeloDoCritico,
+  vezDoEspecialista,
+  type Papel,
+} from './especialistas'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -54,7 +64,7 @@ import {
 
 type Tx = Prisma.TransactionClient
 
-export const DO_ESTUDIO = ['conversar', 'desenhar'] as const
+export const DO_ESTUDIO = ['conversar', 'desenhar', 'especialista'] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
 export const SEM_TRANSCRICAO = '[áudio sem transcrição]'
@@ -79,7 +89,9 @@ export interface PacoteDaConversa {
     materiais: { titulo: string; tipo: string }[]
   }
   mensagens: {
-    autor: 'dono' | 'parceiro' | 'sistema'
+    autor: 'dono' | 'parceiro' | 'sistema' | 'especialista' | 'critico'
+    /** Só nas falas de especialista e crítico (E12). */
+    papel?: string
     texto: string
     opcao: string | null
     pergunta: { texto: string; opcoes: string[] } | null
@@ -123,6 +135,23 @@ export interface PacoteDoDesenho {
   /** Para a navegação com `data-ir="<id>"`. */
   outrasTelas: { id: string; nome: string }[]
   identidade: string | null
+}
+
+/**
+ * O pacote do turno `especialista` (E12): a conversa como o parceiro a vê, o papel e a pergunta. Sem HTML das
+ * telas e sem "Diagramas e Canvas" (o especialista só fala e propõe; nunca grava arquivo).
+ */
+export interface PacoteDoEspecialista {
+  ideia: PacoteDaConversa['ideia']
+  papel: Papel
+  pergunta: string
+  painel: PacoteDaConversa['painel']
+  mensagens: PacoteDaConversa['mensagens']
+  escopo: PacoteDaConversa['escopo']
+  ferramentas: { liberadas: NomeDaFerramenta[]; web: boolean }
+  limites: { rodadasDeFerramenta: 3; pedidosPorRodada: 3 }
+  repositorio: string | null
+  canvas: { telas: { id: string; nome: string; trilha: string; versao: number | null }[] } | null
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -356,7 +385,15 @@ async function montarPacote(
       where: { ideiaId: ideia.id },
       orderBy: { seq: 'desc' },
       take: MENSAGENS_NA_CONVERSA,
-      select: { seq: true, autor: true, texto: true, opcao: true, pergunta: true, fonteId: true },
+      select: {
+        seq: true,
+        autor: true,
+        papel: true,
+        texto: true,
+        opcao: true,
+        pergunta: true,
+        fonteId: true,
+      },
     }),
     tx.cliente.findMany({
       where: { id: { in: escopo.clientes } },
@@ -400,7 +437,8 @@ async function montarPacote(
     if (texto === '' && m.fonteId !== null) texto = (await textoDoAudio(tx, m.fonteId)) ?? ''
     const p = perguntaDe(m.pergunta)
     mensagens.push({
-      autor: m.autor as 'dono' | 'parceiro' | 'sistema',
+      autor: m.autor as PacoteDaConversa['mensagens'][number]['autor'],
+      ...(m.papel !== null ? { papel: m.papel } : {}),
       texto,
       opcao: m.opcao,
       pergunta: p ? { texto: p.texto, opcoes: p.opcoes } : null,
@@ -532,6 +570,19 @@ async function avisarCota(tx: Tx, ideiaId: string, volta: Date, agora: Date): Pr
   await avisar(tx, ideiaId, `${PREFIXO_DO_AVISO_DE_COTA}; volto às ${HORA.format(volta)}.`, agora)
 }
 
+/** Um aviso de sistema por espera: não repete se o mesmo já saiu depois da última fala do dono. */
+async function avisarUmaVez(tx: Tx, ideiaId: string, texto: string, agora: Date): Promise<void> {
+  const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
+    where: { ideiaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { seq: true },
+  })
+  const ja = await tx.mensagemDaIdeia.count({
+    where: { ideiaId, autor: 'sistema', texto, seq: { gt: ultimaDoDono?.seq ?? BigInt(0) } },
+  })
+  if (ja === 0) await avisar(tx, ideiaId, texto, agora)
+}
+
 /**
  * Ideias que podem ter a vez do parceiro, filtradas no banco (a escolha roda sob a trava global a cada
  * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
@@ -556,6 +607,11 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           WHERE m."ideiaId" = i."id" AND m."autor" = 'dono' AND m."seq" > COALESCE(ok."ateSeq", 0)
         )
         OR ok."resultado"->>'continuar' = 'true'
+        -- pedido de especialista na fila (turno especialista, E12)
+        OR EXISTS (
+          SELECT 1 FROM "PedidoDeEspecialista" pe
+          WHERE pe."ideiaId" = i."id" AND pe."estado" = 'aberto'
+        )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (
           SELECT 1 FROM "PedidoNaTela" p
@@ -603,6 +659,20 @@ export async function numeroDaTela(tx: Tx | typeof db, telaId: string): Promise<
   )
 }
 
+/**
+ * Falhas seguidas, do turno mais novo para trás: o fim da cota (`limite_de_uso`) não é falha do agente e não
+ * conta (nem interrompe a sequência); o recuo até a volta da cota continua valendo pelo `tentarDepoisDe`.
+ */
+function falhasSemACota(turnos: readonly { falhou: boolean; resultado: unknown }[]): number {
+  let n = 0
+  for (const t of turnos) {
+    if ((t.resultado as { tipo?: unknown } | null)?.tipo === 'limite_de_uso') continue
+    if (!t.falhou) break
+    n++
+  }
+  return n
+}
+
 /** Turnos `desenhar` da ideia desde o pedido: o último e as falhas seguidas (o recuo é o de sempre). */
 async function falhasDoDesenho(
   tx: Tx,
@@ -618,13 +688,9 @@ async function falhasDoDesenho(
     },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
-    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true },
+    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true, resultado: true },
   })
-  let falhasSeguidas = 0
-  for (const t of turnos) {
-    if (!t.falhou) break
-    falhasSeguidas++
-  }
+  const falhasSeguidas = falhasSemACota(turnos)
   const u = turnos[0]
   return {
     ultimoTurno: u
@@ -801,6 +867,146 @@ async function montarPacoteDoDesenho(
   }
 }
 
+// ---------------------------------------------------------------- especialista (E12)
+
+export const AVISO_DO_ESPECIALISTA_FALHO =
+  'O especialista não conseguiu responder. Peça de novo quando quiser.'
+export const AVISO_DO_MODELO_FORA_DO_AR = 'Nenhuma máquina tem esse modelo agora; o pedido espera.'
+export const AVISO_DO_MODELO_DO_ESPECIALISTA =
+  'O modelo escolhido para o especialista não está mais ligado. Peça de novo com outro modelo.'
+
+type PedidoDeEspecialistaLido = Prisma.PedidoDeEspecialistaGetPayload<object>
+
+/** Turnos `especialista` deste pedido (o id vai em `ferramentas.pedidoId`): o último e as falhas seguidas. */
+async function falhasDoPedidoDeEspecialista(
+  tx: Tx,
+  pedidoId: string,
+): Promise<{ ultimoTurno: FotoDaIdeia['ultimoTurno']; falhasSeguidas: number }> {
+  const turnos = await tx.turnoDePlanejamento.findMany({
+    where: {
+      finalidade: 'especialista',
+      encerradoEm: { not: null },
+      ferramentas: { path: ['pedidoId'], equals: pedidoId },
+    },
+    orderBy: { iniciadoEm: 'desc' },
+    take: 10,
+    select: { falhou: true, encerradoEm: true, tentarDepoisDe: true, resultado: true },
+  })
+  const falhasSeguidas = falhasSemACota(turnos)
+  const u = turnos[0]
+  return {
+    ultimoTurno: u
+      ? { falhou: u.falhou, em: u.encerradoEm!, tentarDepoisDe: u.tentarDepoisDe }
+      : null,
+    falhasSeguidas,
+  }
+}
+
+/**
+ * Pedidos de especialista `em_curso` cujo turno terminou sem resposta (falha, saída inválida, reserva vencida):
+ * voltam a `aberto`; na terceira falha seguida o pedido falha e o dono é avisado na conversa.
+ */
+export async function devolverPedidosDeEspecialistaParados(tx: Tx, agora: Date): Promise<void> {
+  const pedidos = await tx.pedidoDeEspecialista.findMany({
+    where: { estado: 'em_curso' },
+    select: { id: true, ideiaId: true, turnoId: true },
+  })
+  if (pedidos.length === 0) return
+  const ativos = new Set(
+    (
+      await tx.turnoDePlanejamento.findMany({
+        where: {
+          id: { in: pedidos.flatMap((p) => (p.turnoId ? [p.turnoId] : [])) },
+          encerradoEm: null,
+        },
+        select: { id: true },
+      })
+    ).map((t) => t.id),
+  )
+  for (const p of pedidos) {
+    if (p.turnoId !== null && ativos.has(p.turnoId)) continue
+    const { falhasSeguidas } = await falhasDoPedidoDeEspecialista(tx, p.id)
+    if (falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
+      await tx.pedidoDeEspecialista.update({ where: { id: p.id }, data: { estado: 'falhou' } })
+      await avisar(tx, p.ideiaId, AVISO_DO_ESPECIALISTA_FALHO, agora)
+    } else {
+      await tx.pedidoDeEspecialista.update({
+        where: { id: p.id },
+        data: { estado: 'aberto', turnoId: null },
+      })
+    }
+  }
+}
+
+/** O pedido de especialista aberto mais antigo da ideia, se for a vez dele (`vezDoEspecialista`). */
+async function pedidoDeEspecialistaDaVez(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  foto: FotoDaIdeia,
+  agora: Date,
+): Promise<PedidoDeEspecialistaLido | null> {
+  const doDaVez = () =>
+    tx.pedidoDeEspecialista.findFirst({
+      where: { ideiaId: ideia.id, estado: 'aberto' },
+      orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
+    })
+  if ((await doDaVez()) === null) return null
+  // com pedido na fila, a ideia fica presa até o fim da reserva (planejamento → ideia → linha): o cancelar do
+  // dono espera, e o pedido é relido sob a trava (cancelado no meio não roda)
+  await travarIdeia(tx, ideia.id)
+  const pedido = await doDaVez()
+  if (!pedido || !ehPapel(pedido.papel)) return null
+  const vez = vezDoEspecialista(
+    {
+      ideiaExplorando: ideia.estado === 'explorando',
+      turnoEmCurso: foto.turnoEmCurso,
+      pedidoAberto: pedido,
+      ...(await falhasDoPedidoDeEspecialista(tx, pedido.id)),
+    },
+    agora,
+  )
+  return vez === null ? null : pedido
+}
+
+/** A conversa como o parceiro a vê, sem HTML das telas e sem "Diagramas e Canvas" (o especialista só fala). */
+async function montarPacoteDoEspecialista(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  pedido: PedidoDeEspecialistaLido & { papel: Papel },
+  lida: FotoLida,
+): Promise<{ pacote: PacoteDoEspecialista; ferramentas: FerramentasDoTurno }> {
+  // as ferramentas manuais pedidas pelo dono são para o parceiro; o especialista fica com as automáticas
+  const { pacote: base, ferramentas } = await montarPacote(tx, ideia, 'mensagem', {
+    ...lida,
+    pedidasPeloDono: [],
+  })
+  const liberadas = ferramentas.liberadas.filter((f) => f !== 'diagramas_e_telas')
+  return {
+    ferramentas: { liberadas, web: ferramentas.web, chamadas: [] },
+    pacote: {
+      ideia: base.ideia,
+      papel: pedido.papel,
+      pergunta: pedido.pergunta,
+      painel: base.painel,
+      mensagens: base.mensagens,
+      escopo: base.escopo,
+      ferramentas: { liberadas, web: ferramentas.web },
+      limites: base.limites,
+      repositorio: base.repositorio,
+      canvas: base.canvas
+        ? {
+            telas: base.canvas.telas.map((t) => ({
+              id: t.id,
+              nome: t.nome,
+              trilha: t.trilha,
+              versao: t.versao,
+            })),
+          }
+        : null,
+    },
+  }
+}
+
 // ---------------------------------------------------------------- pegar o turno
 
 /**
@@ -817,6 +1023,7 @@ export async function pegarTurnoDaConversa(
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
     await devolverPedidosParados(tx, agora)
+    await devolverPedidosDeEspecialistaParados(tx, agora)
     const candidatas = await candidatasAoTurno(tx)
     const porId = new Map(
       (await tx.ideia.findMany({ where: { id: { in: candidatas } } })).map((i) => [i.id, i]),
@@ -828,13 +1035,24 @@ export async function pegarTurnoDaConversa(
     // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a conta
     // segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
     // `contaPrevista`; sem nenhuma que sirva, a ideia espera e avisa
-    const escolherConta = async (ideia: LinhaDaIdeia) => {
+    // o especialista (E12) usa o modelo do pedido, validado contra as contas: nunca o do parceiro no lugar
+    const escolherConta = async (ideia: LinhaDaIdeia, modeloDoEspecialista?: string) => {
       if (bloqueado('parceiro')) return null
       const parceiro = lerParceiro(ideia.parceiro)
-      if (parceiro === null) return null
+      if (parceiro === null && modeloDoEspecialista === undefined) return null
       contas ??= await contextoDeContas(tx, workerId, agora)
       semCota ??= await semCotaAte(tx, agora)
-      const doDono = lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro
+      const doDono =
+        modeloDoEspecialista !== undefined
+          ? lerModeloDoEspecialista(modeloDoEspecialista, contas.todas)
+          : (lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro)
+      // a conta do modelo está ligada, mas nenhuma máquina a declara agora: o pedido espera, com um aviso
+      if (doDono === null) {
+        if (modeloDoEspecialista !== undefined) {
+          await avisarUmaVez(tx, ideia.id, AVISO_DO_MODELO_FORA_DO_AR, agora)
+        }
+        return null
+      }
       const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, doDono)
       if (decisao === null) {
         const volta =
@@ -900,6 +1118,76 @@ export async function pegarTurnoDaConversa(
           executor: escolha.executor,
         }
       }
+      const pedido = await pedidoDeEspecialistaDaVez(tx, ideia, lida.foto, agora)
+      if (pedido !== null && ehPapel(pedido.papel)) {
+        const papel: Papel = pedido.papel
+        // o modelo saiu das contas ligadas depois do pedido: o pedido falha com o aviso (nunca troca de modelo)
+        if (lerModeloDoEspecialista(pedido.modelo, await contasLigadas(tx)) === null) {
+          // só o que ainda está na fila (nunca sobrescreve um cancelado)
+          const { count } = await tx.pedidoDeEspecialista.updateMany({
+            where: { id: pedido.id, estado: 'aberto' },
+            data: { estado: 'falhou' },
+          })
+          if (count > 0) await avisar(tx, ideia.id, AVISO_DO_MODELO_DO_ESPECIALISTA, agora)
+        } else {
+          const rotada = await escolherConta(ideia, pedido.modelo)
+          if (rotada === null) continue
+          const { escolha } = rotada
+          const { pacote, ferramentas } = await montarPacoteDoEspecialista(
+            tx,
+            ideia,
+            { ...pedido, papel },
+            lida,
+          )
+          const turno = await tx.turnoDePlanejamento.create({
+            data: {
+              ideiaId: ideia.id,
+              finalidade: 'especialista',
+              motivo: papel,
+              podePerguntar: false,
+              // o pedido vai junto: as falhas contam por pedido
+              ferramentas: { ...ferramentas, pedidoId: pedido.id },
+              modelo: escolha.modelo,
+              conta: escolha.conta,
+              contaPrevista: rotada.contaPrevista,
+              workerId,
+              reservaExpiraEm: expiracao(agora),
+              iniciadoEm: agora,
+            },
+            select: { id: true },
+          })
+          const { count } = await tx.pedidoDeEspecialista.updateMany({
+            where: { id: pedido.id, estado: 'aberto' },
+            data: { estado: 'em_curso', turnoId: turno.id },
+          })
+          if (count === 0) {
+            // o pedido saiu da fila: o turno não sai
+            await tx.turnoDePlanejamento.delete({ where: { id: turno.id } })
+            continue
+          }
+          return {
+            execucaoId: turno.id,
+            etapaId: turno.id,
+            geracao: 1,
+            tipo: 'executar',
+            finalidade: 'especialista',
+            sha: null,
+            verificacao: '',
+            correcao: null,
+            etapaChave: 'estudio',
+            tipoDaEtapa: 'leitura',
+            instrucoes: '',
+            papel: 'especialista',
+            repo: pacote.repositorio ?? '',
+            prUrl: null,
+            expiraEm: expiracao(agora).toISOString(),
+            especialista: pacote,
+            modelo: escolha.modelo,
+            conta: escolha.conta,
+            executor: escolha.executor,
+          }
+        }
+      }
       const vez = vezDoTurnoDoEstudio(lida.foto, agora)
       if (vez === null) continue
       if (vez.tipo === 'avisar_dono') {
@@ -962,7 +1250,7 @@ const json = (v: unknown) => v as Prisma.InputJsonValue
  * aprovar, manter, consolidar): ideia → linha da ideia → telas. Quem aplica turno já segura a
  * TRAVA_DO_PLANEJAMENTO, que vem antes de todas.
  */
-async function travarIdeia(tx: Tx, ideiaId: string): Promise<void> {
+export async function travarIdeia(tx: Tx, ideiaId: string): Promise<void> {
   await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
   await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
 }
@@ -988,7 +1276,7 @@ export async function aplicarDaConversa(
   // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
   const ideia = await tx.ideia.findUnique({
     where: { id: ideiaId },
-    select: { estado: true, ferramentas: true },
+    select: { estado: true, ferramentas: true, parceiro: true },
   })
   if (ideia?.estado !== 'explorando') {
     await tx.turnoDePlanejamento.update({
@@ -1103,12 +1391,43 @@ export async function aplicarDaConversa(
       data: { ferramentas: json([...r.mensagem.ferramentas, desenhos]) },
     })
   }
+  if (lido.data.especialista) {
+    await pedirEspecialistaPeloParceiro(tx, ideiaId, ideia.parceiro, lido.data.especialista, agora)
+  }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
     data: { resultado: json({ tipo: 'turno', modelo, continuar: lido.data.continuar }) },
   })
   await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   return true
+}
+
+/**
+ * O parceiro chama um especialista (E12): roda sozinho em qualquer autonomia (só leitura, um por turno), com o
+ * modelo padrão (segunda opinião: o outro modelo Claude do parceiro). Com a fila cheia, é descartado.
+ */
+async function pedirEspecialistaPeloParceiro(
+  tx: Tx,
+  ideiaId: string,
+  parceiro: string,
+  e: { papel: 'seguranca' | 'dados' | 'interface' | 'segunda_opiniao'; pergunta: string },
+  agora: Date,
+): Promise<void> {
+  const abertos = await tx.pedidoDeEspecialista.count({
+    where: { ideiaId, estado: { in: ['aberto', 'em_curso'] } },
+  })
+  if (abertos >= MAX_PEDIDOS_ABERTOS_POR_IDEIA) return
+  await tx.pedidoDeEspecialista.create({
+    data: {
+      ideiaId,
+      papel: e.papel,
+      pergunta: e.pergunta,
+      modelo:
+        e.papel === 'segunda_opiniao' ? modeloDoCritico(parceiro) : MODELO_PADRAO_DO_ESPECIALISTA,
+      pedidoPor: 'parceiro',
+      criadoEm: agora,
+    },
+  })
 }
 
 /** Telas da resposta no Canvas da ideia (aberto aqui se preciso): quantas viraram tela ou versão nova. */

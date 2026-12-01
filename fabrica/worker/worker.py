@@ -291,7 +291,7 @@ class Worker:
         if finalidade == "testar" and not (tarefa.get("qa") or {}).get("ambiente"):
             # teste no navegador: o worker abre o site no ar; não mexe no repositório nem roda o agente
             return qa.testar(tarefa, self.config, self.flow)
-        if finalidade == "conversar":
+        if finalidade in ("conversar", "especialista"):
             return self._conversar(tarefa, cancelar)
         if finalidade == "desenhar":
             return self._desenhar(tarefa, cancelar)
@@ -436,11 +436,13 @@ class Worker:
             self.workspace.limpar(copia)
 
     def _conversar(self, tarefa: dict, cancelar: threading.Event) -> dict:
-        """Turno do parceiro do Estúdio: sem repositório, pasta vazia (nem consulta o GitHub)."""
+        """Turno do parceiro (ou do especialista, E12) do Estúdio: sem repositório, pasta vazia (nem consulta o
+        GitHub). O especialista usa o prompt dele e o pacote em `tarefa.especialista`; nunca outro modelo."""
         modelo = self._modelo(tarefa, "parceiro")
         if modelo is None:
             return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
-        repo = (tarefa.get("conversa") or {}).get("repositorio")
+        finalidade = tarefa.get("finalidade", "conversar")
+        repo = (tarefa.get(finalidade if finalidade == "especialista" else "conversa") or {}).get("repositorio")
         base = url = cabecalho = None
         if repo:
             base = self.github.branch_padrao(repo)
@@ -458,7 +460,7 @@ class Worker:
         return estudio.turno(
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
-            config_git=config_git, archify=self.config.archify,
+            config_git=config_git, archify=self.config.archify, prompt=estudio.PROMPTS[finalidade],
         )
 
     def _desenhar(self, tarefa: dict, cancelar: threading.Event) -> dict:
