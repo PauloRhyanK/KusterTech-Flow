@@ -73,6 +73,11 @@ describe('modeloDoCriticoDoPlano', () => {
     expect(modeloDoCriticoDoPlano('codex:gpt-6.2-sol', null)).toBe('claude:sonnet')
     expect(modeloDoCritico('agy:gemini-4-neon-high')).toBe('claude:sonnet')
   })
+  it('o executor do planejador vem da conta do turno (revisão do #384)', () => {
+    expect(modeloDoCriticoDoPlano('claude:opus', 'gpt-6.2-sol', 'codex')).toBe('claude:sonnet')
+    expect(modeloDoCriticoDoPlano('codex:gpt-6.2-sol', 'sonnet', 'claude')).toBe('claude:opus')
+    expect(modeloDoCriticoDoPlano('codex:gpt-6.2-sol', 'opus', null)).toBe('claude:sonnet')
+  })
   it('sem o modelo do planejador, pelo parceiro', () => {
     expect(modeloDoCriticoDoPlano('claude:sonnet', null)).toBe('claude:opus')
     expect(modeloDoCriticoDoPlano('claude:opus', '')).toBe('claude:sonnet')

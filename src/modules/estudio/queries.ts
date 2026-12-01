@@ -285,7 +285,7 @@ export interface TelaDaConversa {
     parceiroRotulo: string
     autonomiaRotulo: string
     webLiberada: boolean
-    /** Web liberada, mas o parceiro não é Claude (E22): no lugar dos chips, "Pesquisa só com Claude". */
+    /** O parceiro não é Claude (E22): web e navegador não rodam; a tela diz "Pesquisa só com Claude". */
     pesquisaSoComClaude: boolean
     /** O endereço público do projeto (produção, depois QA e DEV) para o chip "Abrir site" (E17). */
     siteDoProjeto: string | null
@@ -645,9 +645,7 @@ export async function obterConversa(
             : 'assistido'
         ],
       webLiberada: ideia.webLiberadaEm !== null,
-      pesquisaSoComClaude:
-        ideia.webLiberadaEm !== null &&
-        !limitesDoExecutor(executorDoParceiro(ideia.parceiro) ?? 'claude').web,
+      pesquisaSoComClaude: !limitesDoExecutor(executorDoParceiro(ideia.parceiro) ?? 'claude').web,
       siteDoProjeto,
       estado,
     },

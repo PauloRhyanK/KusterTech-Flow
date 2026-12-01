@@ -143,6 +143,12 @@ describe('chips de pesquisa e navegador (E17)', () => {
     expect(screen.queryByRole('button', { name: 'Liberar pesquisa e navegador' })).toBeNull()
   })
 
+  test('parceiro fora do Claude: "Liberar pesquisa e navegador" desabilitado com o motivo', () => {
+    render(<Compositor {...PROPS} webLiberada={false} pesquisaSoComClaude />)
+    expect(screen.getByRole('button', { name: 'Liberar pesquisa e navegador' })).toBeDisabled()
+    expect(screen.getByText('Pesquisa só com Claude')).toBeVisible()
+  })
+
   test('sem web mostra só Liberar pesquisa e navegador', () => {
     render(<Compositor {...PROPS} webLiberada={false} />)
     expect(screen.queryByRole('button', { name: 'Pesquisar na web' })).toBeNull()

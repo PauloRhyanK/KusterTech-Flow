@@ -547,7 +547,22 @@ async function turnoDoCritico(
 ): Promise<TarefaParaWorker | 'pular' | null> {
   const revisao = await tx.revisaoDoPlanoMestre.findUnique({ where: { id: revisaoId } })
   if (revisao?.planoMestreId !== plano.id || revisao.estado !== 'validada') return null
-  const modelo = modeloDoCriticoDoPlano(ideia.parceiro, revisao.modeloPlanejador)
+  // o executor de quem planejou vem da conta do turno da revisão (um `gpt-6.2-sol` curto é do Codex)
+  const doPlanejador = revisao.turnoId
+    ? await tx.turnoDePlanejamento.findUnique({
+        where: { id: revisao.turnoId },
+        select: { conta: true },
+      })
+    : null
+  const executor = doPlanejador?.conta
+    ? ((
+        await tx.contaDeExecucao.findUnique({
+          where: { chave: doPlanejador.conta },
+          select: { executor: true },
+        })
+      )?.executor ?? null)
+    : null
+  const modelo = modeloDoCriticoDoPlano(ideia.parceiro, revisao.modeloPlanejador, executor)
   const rotada = await e.escolherConta(ideia, modelo, avisoDoCriticoSemModelo(modelo))
   if (rotada === null) return 'pular'
   const pacote = await montarPacoteDaCritica(tx, ideia, plano, revisao)

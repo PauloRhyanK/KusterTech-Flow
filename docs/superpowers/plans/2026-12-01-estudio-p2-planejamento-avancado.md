@@ -348,9 +348,9 @@ export async function aplicarDoEspecialista(tx: Tx, turno: TurnoDePlanejamento, 
 ```
 `pegarTurnoDaConversa`: depois do `desenhar` e antes do `conversar` da mesma ideia, `vezDoEspecialista` com o pedido
 aberto mais antigo; a conta pelo `escolherConta` de hoje, mas com `lerModeloDoEspecialista(pedido.modelo, contas)`
-no lugar do parceiro (sem conta: `avisarCota` e a ideia espera; nunca troca de modelo). **Um especialista
-esperando cota (ou esperando uma máquina que declare o modelo) segura também o `conversar` da mesma ideia**: a ideia
-espera inteira, como no `desenhar`. Modelo ligado sem nenhuma máquina que o declare: aviso único "Nenhuma máquina tem
+no lugar do parceiro (sem conta: `avisarCota` e a ideia espera; nunca troca de modelo). Um especialista
+esperando cota (ou esperando uma máquina que declare o modelo) **não segura** o `conversar` da mesma ideia (mudou no
+E22, revisão do #384: antes a ideia esperava inteira): o pedido fica na fila com o aviso e o parceiro segue. Modelo ligado sem nenhuma máquina que o declare: aviso único "Nenhuma máquina tem
 esse modelo agora; o pedido espera."; modelo que saiu das contas ligadas: o pedido falha com aviso. A reserva relê o
 pedido sob `TRAVA_DA_IDEIA` (planejamento → ideia → linha) e só passa de `aberto` para `em_curso` (cancelado no meio
 não roda). Turno `finalidade: 'especialista'`, `motivo: papel`, `podePerguntar: false`, `ferramentas.pedidoId`;
