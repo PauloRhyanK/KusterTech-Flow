@@ -209,12 +209,13 @@ class Worker:
             fim_do_sinal.set()
             batimento.join(timeout=5)
             self._cancelar_atual = None
+            custo, self._custo, self._orcamento = self._custo, None, None  # nada vaza para a tarefa nem o conserto seguintes
 
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
         if self._tokens:
             envio["tokens"] = self._tokens
-        if self._custo is not None:
-            envio["custoUsd"] = round(self._custo, 4)
+        if custo is not None:
+            envio["custoUsd"] = round(custo, 4)
         try:
             self.caixa.guardar(tarefa["execucaoId"], envio)
         except OSError as erro:  # disco cheio: segue para o envio direto; a reconciliação cobre a perda
@@ -412,6 +413,7 @@ class Worker:
             c = self.flow.pegar_conserto()
             if c is None:
                 return "sem_tarefa"
+            self._orcamento = self._custo = None  # o conserto nunca herda o orçamento de uma tarefa
             cancelar = threading.Event()
             self._cancelar_atual = cancelar
             try:
@@ -566,11 +568,14 @@ class Worker:
 
     def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
-        if self._orcamento is not None and adaptador is adaptador_claude:
-            # chave de API: o que já foi gasto nesta tarefa sai do orçamento de cada chamada
+        if self._orcamento is not None and adaptador is not adaptador_claude:
+            return adaptador_claude.Saida("falha_tecnica", motivo="orçamento só vale para a chave do Claude")
+        if self._orcamento is not None:
+            # chave de API: o que já foi gasto nesta tarefa sai do orçamento de cada chamada. Esgotado não é
+            # `limite_de_uso` (marcaria a conta inteira sem cota); o Flow barra a demanda pelo gasto >= teto
             restante = round(self._orcamento - (self._custo or 0.0), 4)
             if restante <= 0:
-                return adaptador_claude.Saida("limite_de_uso", texto="orçamento da chave de API esgotado")
+                return adaptador_claude.Saida("falha_tecnica", motivo=adaptador_claude.MOTIVO_DO_ORCAMENTO)
             comando = adaptador_claude.com_orcamento(comando, restante)
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
         if entrada is not None:

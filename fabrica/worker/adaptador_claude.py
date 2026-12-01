@@ -31,7 +31,14 @@ PREFIXO_DO_PEDIDO = "Pedido da Fábrica:\n"
 AMBIENTE_PERMITIDO = ("PATH", "HOME", "LANG", "TERM", "CLAUDE_CONFIG_DIR")
 ESPERA_DO_SIGKILL_S = 20
 
-_LIMITE = re.compile(r"usage limit|rate limit|limit reached|hit your limit|\b429\b|credit balance is too low|insufficient_quota", re.IGNORECASE)
+_LIMITE = re.compile(
+    r"usage limit|rate limit|limit reached|hit your limit|\b429\b|credit balance is too low|insufficient_quota",
+    re.IGNORECASE,
+)
+# o teto de `--max-budget-usd` estourou (suposição: subtype `error_max_budget_usd` ou texto com "maximum budget"):
+# é o fim do orçamento da demanda, não da conta; nunca `limite_de_uso`, que marcaria a chave inteira sem cota
+_ORCAMENTO = re.compile(r"max[_ -]?budget|maximum budget|budget (?:exceeded|limit)", re.IGNORECASE)
+MOTIVO_DO_ORCAMENTO = "orçamento da chave esgotado"
 _MODELO = re.compile(r"selected model|model .*(not exist|not found|invalid)", re.IGNORECASE)
 _EPOCA = re.compile(r"\|(\d{10})\b")
 
@@ -173,6 +180,8 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
     if not falhou:
         # o texto de uma execução boa pode falar de "rate limit" ou de "model": não classifica por ele
         return Saida("ok", texto=texto, **base)
+    if _ORCAMENTO.search(f"{mensagem}\n{(fim or {}).get('subtype') or ''}"):
+        return Saida("falha_tecnica", texto=texto, motivo=MOTIVO_DO_ORCAMENTO, **base)
     if _LIMITE.search(mensagem):
         return Saida("limite_de_uso", texto=texto, retorno_em=_retorno(mensagem, agora), **base)
     if _MODELO.search(mensagem):

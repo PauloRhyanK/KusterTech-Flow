@@ -170,6 +170,18 @@ class RodarTest(unittest.TestCase):
                 s = ad.classificar(1, json.dumps({"type": "result", "is_error": True, "result": texto}), "", self.agora)
                 self.assertEqual(s.tipo, "limite_de_uso")
 
+    def test_orcamento_estourado_e_falha_tecnica_com_custo_e_nunca_limite_de_uso(self):
+        # suposição: a CLI encerra com subtype `error_max_budget_usd` (sem referência no repositório)
+        saida = json.dumps({"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "result": "",
+                            "total_cost_usd": 3.2})
+        s = ad.classificar(1, saida, "", self.agora)
+        self.assertEqual((s.tipo, s.motivo, s.custo_usd), ("falha_tecnica", "orçamento da chave esgotado", 3.2))
+        for texto in ("Reached maximum budget ($40.00)", "exceeded --max-budget-usd"):
+            with self.subTest(texto=texto):
+                s = ad.classificar(1, json.dumps({"type": "result", "is_error": True, "result": texto}), "", self.agora)
+                self.assertEqual((s.tipo, s.motivo), ("falha_tecnica", "orçamento da chave esgotado"))
+                self.assertIsNone(ad._LIMITE.search(texto))
+
     def test_resultado_ok_que_fala_de_rate_limit_continua_ok(self):
         s = ad.classificar(0, '{"type":"result","is_error":false,"result":"adicionei rate limit 429 e selected model"}', "", self.agora)
         self.assertEqual(s.tipo, "ok")

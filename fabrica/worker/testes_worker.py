@@ -6,6 +6,8 @@ import threading
 import unittest
 from unittest import mock
 
+import adaptador_claude
+import adaptador_codex
 import caixa
 import config as cfg
 import flow
@@ -195,6 +197,47 @@ class WorkerTest(unittest.TestCase):
         w.ciclo()
         self.assertNotIn("--max-budget-usd", comandos[0])
         self.assertEqual(f.enviados[0][1]["custoUsd"], 0.0123)
+
+    def test_orcamento_esgotado_antes_da_chamada_e_falha_tecnica_sem_limite_de_uso(self):
+        f = FlowFalso([tarefa(orcamentoUsd=0)])
+        w = self.worker(f)
+        chamadas = []
+        w.rodar = lambda *a, **kw: chamadas.append(a)
+        w.ciclo()
+        self.assertEqual(chamadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "orçamento da chave esgotado"})
+
+    def test_orcamento_gasto_no_meio_da_tarefa_e_falha_tecnica_com_o_custo_acumulado(self):
+        w = self.worker(FlowFalso([]))
+        w._orcamento, w._custo = 5.0, 5.0
+        s = w._rodar_agente(["claude", "-p", "x"], None, threading.Event())
+        self.assertEqual((s.tipo, s.motivo), ("falha_tecnica", "orçamento da chave esgotado"))
+        f = FlowFalso([tarefa(orcamentoUsd=5.0)])
+        w = self.worker(f)
+        w.rodar = lambda *a, **kw: adaptador_claude.Saida("falha_tecnica", motivo="orçamento da chave esgotado", custo_usd=5.0)
+        w.ciclo()
+        envio = f.enviados[0][1]
+        self.assertEqual(envio["resultado"]["tipo"], "falha_tecnica")
+        self.assertEqual(envio["custoUsd"], 5.0)
+
+    def test_orcamento_nao_vaza_para_o_conserto(self):
+        f = FlowFalso([tarefa(orcamentoUsd=40.0)], consertos=[conserto("ESCREVE")])
+        w = self.worker(f, GitHubFalso())
+        comandos = []
+        original = w.rodar
+        w.rodar = lambda cmd, *a, **kw: (comandos.append(cmd), original(cmd, *a, **kw))[1]
+        w.ciclo()
+        self.assertEqual(w._orcamento, None)
+        self.assertEqual(w._custo, None)
+        w.ciclo()
+        self.assertEqual(len(comandos), 2)
+        self.assertNotIn("--max-budget-usd", comandos[1])
+
+    def test_orcamento_em_adaptador_que_nao_e_o_do_claude_e_recusado(self):
+        w = self.worker(FlowFalso([]))
+        w._orcamento = 10.0
+        s = w._rodar_agente(["codex"], None, threading.Event(), adaptador_codex)
+        self.assertEqual((s.tipo, s.motivo), ("falha_tecnica", "orçamento só vale para a chave do Claude"))
 
     def test_implementacao_sem_mudanca_e_sem_pr(self):
         f, gh = FlowFalso([tarefa(instrucoes="nada a fazer")]), GitHubFalso()
