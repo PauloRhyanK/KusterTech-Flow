@@ -99,7 +99,14 @@ export async function obterCritica(
   const chaves = new Set(todos.map((a) => chaveDoAchado(a.texto)))
   const corrigidos = anterior
     ? achadosDaRevisao(anterior.critica, decisoesDe(anterior))
-        .filter((a) => a.classe !== 'sugestao' && !chaves.has(chaveDoAchado(a.texto)))
+        // aceito como risco ou discordado não foi corrigido: só saiu da lista (o crítico não reabre)
+        .filter(
+          (a) =>
+            a.classe !== 'sugestao' &&
+            a.decisao?.acao !== 'aceitar_risco' &&
+            a.decisao?.acao !== 'discordar' &&
+            !chaves.has(chaveDoAchado(a.texto)),
+        )
         .map((a) => ({ classe: a.classe, titulo: a.titulo, versao: mostrada!.numero }))
     : []
 

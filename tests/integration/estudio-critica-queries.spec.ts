@@ -177,4 +177,26 @@ describe('tela do crítico (E15b)', () => {
       podeAprovar: { ok: false },
     })
   })
+
+  test('achado aceito como risco que some na versão nova não aparece como corrigido', async () => {
+    const { ideiaId } = await planoConsolidado()
+    await criticar(SO_IMPORTANTES, min(1))
+    const tela1 = await obterCritica(a.admin, ideiaId, min(2))
+    await decidirAchado(a.admin, tela1!.revisaoId!, { indice: 0, acao: 'aceitar_risco' }, min(3))
+    await decidirAchado(a.admin, tela1!.revisaoId!, { indice: 1, acao: 'corrigir' }, min(4))
+    const t = await pedir(min(5))
+    expect(t?.finalidade).toBe('consolidar')
+    expect(await responder(t!, await ultimoConteudo(ideiaId), min(5))).toBe('aplicado')
+    await criticar({ veredito: 'aprovado', resumo: '', achados: [] }, min(6))
+    const tela = await obterCritica(a.admin, ideiaId, min(7))
+    expect(tela!.corrigidos.map((c) => c.titulo)).toEqual(['Horário de verão e fuso não citados.'])
+  })
 })
+
+async function ultimoConteudo(ideiaId: string) {
+  const r = await db.revisaoDoPlanoMestre.findFirstOrThrow({
+    where: { planoMestre: { ideiaId } },
+    orderBy: { numero: 'desc' },
+  })
+  return r.conteudo
+}
