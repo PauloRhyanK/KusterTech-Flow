@@ -31,10 +31,12 @@ class Conta:
     executor: str
     binario: str
     modelos: tuple[str, ...]
+    # `api`: a chave de API da Anthropic (só Claude, F2); vale só aqui, o Flow lê o tipo do banco
+    tipo: str = "assinatura"
 
 
 def contas_do_ambiente(env, claude: str) -> dict[str, "Conta"]:
-    """`FABRICA_CONTAS` (JSON `{chave: {executor, binario, modelos}}`); sem ela, a conta é o usuário do agente
+    """`FABRICA_CONTAS` (JSON `{chave: {executor, binario, modelos[, tipo]}}`); sem ela, a conta é o usuário do agente
     (ou `fabrica`), com o Claude da config. Cada conta é de um worker só: o auxiliar mata os processos dela."""
     if not env.get("FABRICA_CONTAS"):
         chave = env.get("FABRICA_USUARIO_DO_AGENTE") or "fabrica"
@@ -49,7 +51,12 @@ def contas_do_ambiente(env, claude: str) -> dict[str, "Conta"]:
             raise ValueError(f"conta inválida em FABRICA_CONTAS: {chave!r}")
         if c.get("executor") not in EXECUTORES or not c.get("binario") or not c.get("modelos"):
             raise ValueError(f"a conta {chave} precisa de executor (claude, codex ou agy), binario e modelos")
-        contas[chave] = Conta(chave, c["executor"], str(c["binario"]), tuple(str(m) for m in c["modelos"]))
+        tipo = c.get("tipo", "assinatura")
+        if tipo not in ("assinatura", "api"):
+            raise ValueError(f"a conta {chave} tem tipo inválido (assinatura ou api)")
+        if tipo == "api" and c["executor"] != "claude":
+            raise ValueError(f"a conta {chave} é de chave de API: só o executor claude aceita (F2)")
+        contas[chave] = Conta(chave, c["executor"], str(c["binario"]), tuple(str(m) for m in c["modelos"]), tipo)
     conta_padrao(contas)
     return contas
 

@@ -134,6 +134,22 @@ class ConversaNoWorkerTest(unittest.TestCase):
         self.worker(f).ciclo()
         self.assertEqual(self._resultado(f)["tipo"], "limite_de_uso")
 
+    def test_turno_com_orcamento_limita_o_comando_e_devolve_o_custo(self):
+        comandos = []
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            return ad.Saida("ok", texto='FABRICA_RESPOSTA_INICIO\n{"mensagem": "oi"}\nFABRICA_RESPOSTA_FIM', custo_usd=1.5)
+
+        t = self._tarefa()
+        t["orcamentoUsd"] = 12.5
+        f = tw.FlowFalso([t])
+        w = self.worker(f)
+        w.rodar = rodar
+        w.ciclo()
+        self.assertEqual(comandos[0][comandos[0].index("--max-budget-usd") + 1], "12.5")
+        self.assertEqual(f.enviados[0][1]["custoUsd"], 1.5)
+
     def test_prazo_da_conversa_usa_prazo_da_conversa_s(self):
         prazos = []
 

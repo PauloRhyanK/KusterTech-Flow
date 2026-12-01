@@ -170,6 +170,32 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.caixa.pendentes(), [])
         self.assertFalse((self.config.raiz / "trabalho" / execucao).exists())
 
+    def test_orcamento_da_chave_vai_ao_comando_e_o_custo_volta_no_resultado(self):
+        f = FlowFalso([tarefa(orcamentoUsd=40.0)])
+        w = self.worker(f)
+        comandos = []
+        original = w.rodar
+
+        def rodar(cmd, *a, **kw):
+            comandos.append(cmd)
+            return original(cmd, *a, **kw)
+
+        w.rodar = rodar
+        w.ciclo()
+        cmd = comandos[0]
+        self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "40.0")
+        self.assertEqual(f.enviados[0][1]["custoUsd"], 0.0123)
+
+    def test_sem_orcamento_o_comando_nao_limita_e_o_custo_ainda_volta(self):
+        f = FlowFalso([tarefa(orcamentoUsd=None)])
+        w = self.worker(f)
+        comandos = []
+        original = w.rodar
+        w.rodar = lambda cmd, *a, **kw: (comandos.append(cmd), original(cmd, *a, **kw))[1]
+        w.ciclo()
+        self.assertNotIn("--max-budget-usd", comandos[0])
+        self.assertEqual(f.enviados[0][1]["custoUsd"], 0.0123)
+
     def test_implementacao_sem_mudanca_e_sem_pr(self):
         f, gh = FlowFalso([tarefa(instrucoes="nada a fazer")]), GitHubFalso()
         self.worker(f, gh).ciclo()
@@ -787,6 +813,18 @@ class ContasDoAmbienteTest(unittest.TestCase):
         contas = cfg.contas_do_ambiente(env, "claude")
         self.assertEqual(contas["fabrica-codex"].executor, "codex")
         self.assertEqual(contas["fabrica-codex"].modelos, ("gpt-6.2-sol",))
+
+    def test_tipo_da_conta_vale_assinatura_sem_o_campo_e_api_so_com_claude(self):
+        contas = cfg.contas_do_ambiente({"FABRICA_CONTAS": '{"fabrica": {"executor": "claude", "binario": "c", "modelos": ["opus"]},'
+                                         ' "fabrica-api": {"executor": "claude", "binario": "c", "modelos": ["opus"], "tipo": "api"}}'},
+                                        "claude")
+        self.assertEqual(contas["fabrica"].tipo, "assinatura")
+        self.assertEqual(contas["fabrica-api"].tipo, "api")
+        for ruim in ('{"fabrica": {"executor": "claude", "binario": "c", "modelos": ["m"]},'
+                     ' "fabrica-codex": {"executor": "codex", "binario": "x", "modelos": ["m"], "tipo": "api"}}',
+                     '{"fabrica": {"executor": "claude", "binario": "c", "modelos": ["m"], "tipo": "outro"}}'):
+            with self.subTest(ruim=ruim), self.assertRaises(ValueError):
+                cfg.contas_do_ambiente({"FABRICA_CONTAS": ruim}, "claude")
 
     def test_conta_com_nome_ou_executor_invalido_e_recusada(self):
         for ruim in ('nao-e-json', '{"fabrica-codex": {"executor": "codex", "binario": "x", "modelos": ["m"]}}',

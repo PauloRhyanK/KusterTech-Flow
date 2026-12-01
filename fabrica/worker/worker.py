@@ -148,6 +148,8 @@ class Worker:
         self.toolkit = toolkit  # toolkit_.Conferencia; None: não confere (testes)
         self.parar = threading.Event()
         self._tokens: int | None = None
+        self._custo: float | None = None  # US$ da execução (`total_cost_usd` das chamadas do Claude)
+        self._orcamento: float | None = None  # o que resta da chave de API para a tarefa; None fora dela
         self._cancelar_atual: threading.Event | None = None
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
         # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
@@ -195,6 +197,9 @@ class Worker:
         batimento = threading.Thread(target=self._sinalizar, args=(tarefa, cancelar, fim_do_sinal), daemon=True)
         batimento.start()
         self._tokens = None
+        self._custo = None
+        orcamento = tarefa.get("orcamentoUsd")
+        self._orcamento = float(orcamento) if isinstance(orcamento, (int, float)) and not isinstance(orcamento, bool) else None
         try:
             with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
                 resultado = self.executar(tarefa, cancelar)
@@ -208,6 +213,8 @@ class Worker:
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
         if self._tokens:
             envio["tokens"] = self._tokens
+        if self._custo is not None:
+            envio["custoUsd"] = round(self._custo, 4)
         try:
             self.caixa.guardar(tarefa["execucaoId"], envio)
         except OSError as erro:  # disco cheio: segue para o envio direto; a reconciliação cobre a perda
@@ -559,6 +566,12 @@ class Worker:
 
     def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
+        if self._orcamento is not None and adaptador is adaptador_claude:
+            # chave de API: o que já foi gasto nesta tarefa sai do orçamento de cada chamada
+            restante = round(self._orcamento - (self._custo or 0.0), 4)
+            if restante <= 0:
+                return adaptador_claude.Saida("limite_de_uso", texto="orçamento da chave de API esgotado")
+            comando = adaptador_claude.com_orcamento(comando, restante)
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
         if entrada is not None:
             extra["entrada"] = entrada  # o pedido pela entrada padrão (Codex no Estúdio)
@@ -577,6 +590,9 @@ class Worker:
         tokens = adaptador.tokens(saida) if hasattr(saida, "uso") else 0
         if tokens > 0:
             self._tokens = (self._tokens or 0) + tokens
+        custo = getattr(saida, "custo_usd", None)
+        if isinstance(custo, (int, float)) and not isinstance(custo, bool) and custo >= 0:
+            self._custo = (self._custo or 0.0) + custo
         return saida
 
     def _abrir_pr(self, tarefa: dict, branch: str, base: str) -> str:

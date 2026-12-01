@@ -21,6 +21,13 @@ class MontarComandoTest(unittest.TestCase):
         self.assertEqual(c[c.index("--model") + 1], "sonnet")
         self.assertEqual(c[c.index("--output-format") + 1], "stream-json")
 
+    def test_max_custo_usd_so_entra_quando_informado(self):
+        com = ad.montar_comando("claude", "x", "opus", "escrita", max_custo_usd=40.0)
+        self.assertEqual(com[com.index("--max-budget-usd") + 1], "40.0")
+        self.assertEqual(com[:3], ["claude", "-p", "Pedido da Fábrica:\nx"])
+        self.assertNotIn("--max-budget-usd", ad.montar_comando("claude", "x", "opus", "escrita", max_custo_usd=None))
+        self.assertNotIn("--max-budget-usd", ad.montar_comando("claude", "x", "opus", "leitura"))
+
     def test_pedido_que_parece_opcao_nao_vira_opcao(self):
         c = ad.montar_comando("claude", "--settings=/tmp/x.json", "m", "escrita")
         self.assertFalse(c[2].startswith("-"))
@@ -156,6 +163,12 @@ class RodarTest(unittest.TestCase):
         s = self.rodar("LIMITE")
         self.assertEqual(s.tipo, "limite_de_uso")
         self.assertEqual(s.retorno_em, "2026-11-28T14:00:00+00:00")
+
+    def test_credito_acabado_da_chave_de_api_e_limite_de_uso(self):
+        for texto in ("Credit balance is too low", '{"type":"insufficient_quota"}'):
+            with self.subTest(texto=texto):
+                s = ad.classificar(1, json.dumps({"type": "result", "is_error": True, "result": texto}), "", self.agora)
+                self.assertEqual(s.tipo, "limite_de_uso")
 
     def test_resultado_ok_que_fala_de_rate_limit_continua_ok(self):
         s = ad.classificar(0, '{"type":"result","is_error":false,"result":"adicionei rate limit 429 e selected model"}', "", self.agora)
