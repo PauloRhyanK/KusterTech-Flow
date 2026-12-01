@@ -362,6 +362,7 @@ export async function pedirMudancaNaTela(
 async function travarTelaDaIdeia(
   tx: Tx,
   telaId: string,
+  leitor: Awaited<ReturnType<typeof escopoDoLeitor>>,
 ): Promise<{ ideiaId: string; canvasId: string; ideiaEstado: string }> {
   const tela = await tx.telaDoCanvas.findUnique({
     where: { id: telaId },
@@ -374,8 +375,10 @@ async function travarTelaDaIdeia(
   await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${telaId} FOR UPDATE`
   const ideia = await tx.ideia.findUniqueOrThrow({
     where: { id: tela.canvas.ideiaId },
-    select: { estado: true },
+    select: { estado: true, clienteId: true, projetoId: true },
   })
+  // quem não vê a ideia não escreve nela (a mesma resposta de tela inexistente)
+  if (!podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Tela não encontrada.')
   return { ideiaId: tela.canvas.ideiaId, canvasId: tela.canvasId, ideiaEstado: ideia.estado }
 }
 
@@ -430,13 +433,14 @@ export async function aprovarVersaoDaTela(
   agora: Date = new Date(),
 ): Promise<{ numero: number }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   return db.$transaction(async (tx) => {
     const versao = await tx.versaoDaTela.findUnique({
       where: { id: versaoId },
       select: { telaId: true },
     })
     if (!versao) throw new ErroDeDominio('Versão não encontrada.')
-    const { ideiaId, canvasId, ideiaEstado } = await travarTelaDaIdeia(tx, versao.telaId)
+    const { ideiaId, canvasId, ideiaEstado } = await travarTelaDaIdeia(tx, versao.telaId, leitor)
     if (ideiaEstado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
     const r = await aprovarNaTela(tx, s, versao.telaId, versaoId, agora)
     const n = await numeroNoCanvas(tx, canvasId, versao.telaId)
@@ -471,13 +475,14 @@ export async function manterVersaoAprovada(
   agora: Date = new Date(),
 ): Promise<{ numero: number }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   return db.$transaction(async (tx) => {
     const versao = await tx.versaoDaTela.findUnique({
       where: { id: versaoPropostaId },
       select: { telaId: true },
     })
     if (!versao) throw new ErroDeDominio('Versão não encontrada.')
-    const { ideiaId, canvasId } = await travarTelaDaIdeia(tx, versao.telaId)
+    const { ideiaId, canvasId } = await travarTelaDaIdeia(tx, versao.telaId, leitor)
     const versoes = await tx.versaoDaTela.findMany({
       where: { telaId: versao.telaId },
       orderBy: { numero: 'desc' },
@@ -516,6 +521,7 @@ export async function aprovarTodas(
   agora: Date = new Date(),
 ): Promise<{ aprovadas: number }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   return db.$transaction(async (tx) => {
     const canvas = await tx.canvas.findUnique({
       where: { id: canvasId },
@@ -532,7 +538,7 @@ export async function aprovarTodas(
     }
     let aprovadas = 0
     for (const t of canvas.telas) {
-      const { ideiaEstado } = await travarTelaDaIdeia(tx, t.id)
+      const { ideiaEstado } = await travarTelaDaIdeia(tx, t.id, leitor)
       if (ideiaEstado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
       const versoes = await tx.versaoDaTela.findMany({
         where: { telaId: t.id },
