@@ -42,6 +42,8 @@ REGRAS_DE_ESCRITA = (
 )
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
+# turnos do Estúdio que rodam pelo `estudio.turno` e o campo da tarefa onde vem o pacote de cada um
+CAMPO_DO_PACOTE = {"conversar": "conversa", "especialista": "especialista", "consolidar": "consolidacao"}
 CONFERIR_CONTAS_S = 600
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
@@ -291,7 +293,9 @@ class Worker:
         if finalidade == "testar" and not (tarefa.get("qa") or {}).get("ambiente"):
             # teste no navegador: o worker abre o site no ar; não mexe no repositório nem roda o agente
             return qa.testar(tarefa, self.config, self.flow)
-        if finalidade in ("conversar", "especialista"):
+        if finalidade in CAMPO_DO_PACOTE:
+            # conversa, especialista (E12) e consolidar do plano mestre (E13a): o mesmo turno, com o prompt e o
+            # pacote de cada um
             return self._conversar(tarefa, cancelar)
         if finalidade == "desenhar":
             return self._desenhar(tarefa, cancelar)
@@ -436,13 +440,15 @@ class Worker:
             self.workspace.limpar(copia)
 
     def _conversar(self, tarefa: dict, cancelar: threading.Event) -> dict:
-        """Turno do parceiro (ou do especialista, E12) do Estúdio: sem repositório, pasta vazia (nem consulta o
-        GitHub). O especialista usa o prompt dele e o pacote em `tarefa.especialista`; nunca outro modelo."""
+        """Turno do parceiro (ou do especialista, E12, ou do consolidar, E13a) do Estúdio: sem repositório, pasta
+        vazia (nem consulta o GitHub). Cada finalidade usa o prompt dela e o pacote no campo dela; nunca outro
+        modelo."""
         modelo = self._modelo(tarefa, "parceiro")
         if modelo is None:
             return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
         finalidade = tarefa.get("finalidade", "conversar")
-        repo = (tarefa.get(finalidade if finalidade == "especialista" else "conversa") or {}).get("repositorio")
+        campo = CAMPO_DO_PACOTE.get(finalidade, "conversa")
+        repo = (tarefa.get(campo) or {}).get("repositorio")
         base = url = cabecalho = None
         if repo:
             base = self.github.branch_padrao(repo)
@@ -460,7 +466,7 @@ class Worker:
         return estudio.turno(
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
-            config_git=config_git, archify=self.config.archify, prompt=estudio.PROMPTS[finalidade],
+            config_git=config_git, archify=self.config.archify, prompt=estudio.PROMPTS[finalidade], campo=campo,
         )
 
     def _desenhar(self, tarefa: dict, cancelar: threading.Event) -> dict:

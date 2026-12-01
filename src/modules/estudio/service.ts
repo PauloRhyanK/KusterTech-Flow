@@ -22,6 +22,9 @@ import {
   AUTONOMIAS,
   descricaoDaIdeia,
   ehOrigem,
+  MAX_DESCRICAO,
+  ehOrigemExterna,
+  ehPedidoDoCliente,
   escopoPadrao,
   lerEscopo,
   lerParceiro,
@@ -40,10 +43,13 @@ import {
   type NivelDeExecucao,
   type NomeDaFerramenta,
   type Origem,
+  type OrigemExterna,
 } from './model'
 
 export const MAX_TITULO = 120
 export const MAX_TEXTO_DA_MENSAGEM = 20_000
+export const PEDIDO_DE_CLIENTE_FIXO =
+  'Esta ideia veio de um relato ou ticket do cliente: continua pedido de cliente.'
 
 /** As ferramentas da configuração, cada uma no modo padrão do catálogo. */
 const FERRAMENTAS_PADRAO: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>> = Object.fromEntries(
@@ -64,7 +70,7 @@ export function tituloDaIdeia(texto: string, agora: Date): string {
 }
 
 /** Cliente e projeto ativos (arquivado conta como não encontrado). */
-async function conferirEscopo(e: {
+export async function conferirEscopo(e: {
   clienteId: string | null
   projetoId: string | null
 }): Promise<void> {
@@ -96,6 +102,8 @@ export async function criarIdeia(
     projetoId?: string | null
     /** Um áudio ou documento vem logo depois (`anexarNaIdeia`): a ideia pode começar sem texto. */
     comAnexo?: boolean
+    /** Ideia aberta a partir de um relato ou ticket: nasce pedido de cliente (decisão 12). */
+    origemExterna?: OrigemExterna | null
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -118,6 +126,11 @@ export async function criarIdeia(
         projetoId: escopo.projetoId,
         escopo: { ...escopoPadrao(escopo) },
         ferramentas: FERRAMENTAS_PADRAO,
+        origemExterna: e.origemExterna ?? null,
+        pedidoDoCliente: ehPedidoDoCliente({
+          marcadaPeloDono: false,
+          origemExterna: e.origemExterna ?? null,
+        }),
         criadaPorId: s.usuarioId,
         criadaEm: agora,
         atualizadaEm: agora,
@@ -170,6 +183,8 @@ export interface ConfiguracaoDaIdeia {
   ferramentas: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>>
   /** Evolução: o projeto que a ideia evolui (só quando a ideia ainda não tem projeto). */
   projetoId?: string | null
+  /** A chave "Pedido do cliente" (decisão 12); ausente, fica o que estava. */
+  pedidoDoCliente?: boolean
 }
 
 const umDe = <T extends string>(lista: readonly T[], v: string): v is T =>
@@ -233,9 +248,20 @@ export async function configurarIdeia(
   await db.$transaction(async (tx) => {
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
-      select: { estado: true, origem: true, clienteId: true, projetoId: true, ferramentas: true },
+      select: {
+        estado: true,
+        origem: true,
+        clienteId: true,
+        projetoId: true,
+        ferramentas: true,
+        origemExterna: true,
+      },
     })
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+    const origemExterna = ehOrigemExterna(ideia.origemExterna) ? ideia.origemExterna : null
+    if (e.pedidoDoCliente === false && origemExterna !== null) {
+      throw new ErroDeDominio(PEDIDO_DE_CLIENTE_FIXO)
+    }
     if (ideia.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
     if (ideia.estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
     if (ideia.origem === 'evolucao' && ideia.projetoId === null && projetoId === null) {
@@ -258,6 +284,14 @@ export async function configurarIdeia(
         escopo: { ...escopo },
         ferramentas: { ...modosDasFerramentas(ideia.ferramentas), ...e.ferramentas },
         ...(projetoId !== null && ideia.projetoId === null ? { projetoId } : {}),
+        ...(e.pedidoDoCliente !== undefined
+          ? {
+              pedidoDoCliente: ehPedidoDoCliente({
+                marcadaPeloDono: e.pedidoDoCliente,
+                origemExterna,
+              }),
+            }
+          : {}),
         ...(ideia.estado === 'rascunho' ? { estado: 'explorando' } : {}),
         atualizadaEm: agora,
       },
@@ -468,7 +502,7 @@ export const CLIENTES_FORA_DO_PROJETO =
   'Este projeto não é de todos os clientes que a conversa leu. Escolha um projeto desses clientes ou desmarque o cliente em "Como vamos trabalhar".'
 
 /** Ideia sem projeto: o projeto escolhido tem de ser de todos os clientes do escopo da ideia. */
-async function conferirClientesDoEscopo(
+export async function conferirClientesDoEscopo(
   tx: Tx | typeof db,
   ideiaId: string,
   projetoId: string,
@@ -617,61 +651,106 @@ export async function consolidarIdeia(
       anexos: [],
       ideiaId,
     },
-    async (tx, demandaId) => {
-      // Quem serializa a consolidação é a TRAVA_DA_IDEIA (a mesma de quem escreve na conversa): o clique
-      // duplo espera aqui e, ao entrar, já vê a ideia `consolidada`. A linha da ideia fica presa até o fim
-      // com NO KEY UPDATE, porque a demanda já inserida segura a ideia em KEY SHARE (chave estrangeira) e
-      // FOR UPDATE travaria com ela. Sem TRAVA_DO_PLANEJAMENTO de propósito: esta transação já segura a
-      // trava compartilhada dos eventos, e quem aplica turno pega as duas na ordem inversa. Um turno de
-      // conversa criado no mesmo instante (ainda não confirmado) escapa da contagem; o resultado dele
-      // volta `obsoleto` e nada grava.
-      await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
-      await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
-      const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
-      if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
-      // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência
-      if (ideia.projetoId === null) await conferirClientesDoEscopo(tx, ideiaId, projetoId)
-      if (agoraNaTrava.descricao !== antes.descricao) {
-        // uma decisão mudou entre a leitura e a trava: a demanda leva o painel de agora
-        await tx.demanda.update({
-          where: { id: demandaId },
-          data: { descricao: agoraNaTrava.descricao },
-        })
-      }
-      // E10: as telas escolhidas, conferidas de novo com as linhas presas (uma aprovação ou versão nova no
-      // meio muda a resposta); o canvas fica com o projeto da demanda e nunca é apagado por ela
-      if (escolhidas.length > 0) {
-        await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join(escolhidas)}) ORDER BY id FOR UPDATE`
-      }
-      const telas = versoesEscolhidas(await telasParaConsolidar(tx, ideiaId), escolhidas)
-      if (!telas.ok) throw new ErroDeDominio(telas.motivo)
-      if (telas.versoes.length > 0) {
-        await tx.demanda.update({
-          where: { id: demandaId },
-          data: { telasAprovadas: telas.versoes },
-        })
-      }
-      await tx.canvas.updateMany({ where: { ideiaId }, data: { projetoId } })
-      // como em `arquivarIdeia`: turno que ficou aberto (reserva vencida) termina aqui
-      await tx.turnoDePlanejamento.updateMany({
-        where: { ideiaId, encerradoEm: null },
-        data: {
-          encerradoEm: agora,
-          reservaExpiraEm: null,
-          resultado: { tipo: 'obsoleto', motivo: 'a ideia virou demanda' },
-        },
-      })
-      await tx.ideia.update({
-        where: { id: ideiaId },
-        data: {
-          estado: 'consolidada',
-          ...(ideia.projetoId === null ? { projetoId } : {}),
-          atualizadaEm: agora,
-        },
-      })
-    },
+    (tx, demandaId) =>
+      consolidarNaTransacao(tx, demandaId, {
+        ideiaId,
+        projetoId,
+        ideiaTinhaProjeto: ideia.projetoId !== null,
+        descricaoLida: antes.descricao,
+        escolhidas,
+        agora,
+      }),
   )
   return { demandaId: id }
+}
+
+/** Os critérios de aceite da `uma` demanda (turno `consolidar`, E13a) no fim da descrição, dentro do limite. */
+export function descricaoComCriterios(descricao: string, criterios: readonly string[]): string {
+  if (criterios.length === 0) return descricao
+  const fim = `\n\nCritérios de aceite:\n${criterios.map((c) => `- ${c}`).join('\n')}`
+  const espaco = MAX_DESCRICAO - fim.length
+  if (espaco <= 0) return `${(descricao + fim).slice(0, MAX_DESCRICAO - 1)}…`
+  return descricao.length <= espaco ? descricao + fim : `${descricao.slice(0, espaco - 1)}…${fim}`
+}
+
+/**
+ * O corpo da transação que consolida a ideia na demanda recém-aberta (`criarDemanda`/`abrirDemanda`): trava a
+ * ideia, confere de novo, leva o painel de agora (com os critérios da `uma` demanda do turno `consolidar`, E13a),
+ * as telas aprovadas e o canvas, encerra os turnos abertos e marca a ideia `consolidada`. Usado por
+ * `consolidarIdeia` e pela `uma` demanda do plano mestre.
+ */
+export async function consolidarNaTransacao(
+  tx: Tx,
+  demandaId: string,
+  c: {
+    ideiaId: string
+    projetoId: string
+    /** A ideia já tinha projeto (senão, o projeto entra nela e os clientes do escopo são conferidos). */
+    ideiaTinhaProjeto: boolean
+    /** A descrição com que a demanda foi aberta; o painel lido sob a trava a substitui se mudou. */
+    descricaoLida: string
+    escolhidas: readonly string[]
+    agora: Date
+    criterios?: readonly string[]
+  },
+): Promise<void> {
+  const { ideiaId, projetoId, escolhidas, agora } = c
+  // Quem serializa a consolidação é a TRAVA_DA_IDEIA (a mesma de quem escreve na conversa): o clique
+  // duplo espera aqui e, ao entrar, já vê a ideia `consolidada`. A linha da ideia fica presa até o fim
+  // com NO KEY UPDATE, porque a demanda já inserida segura a ideia em KEY SHARE (chave estrangeira) e
+  // FOR UPDATE travaria com ela. Sem TRAVA_DO_PLANEJAMENTO de propósito: esta transação já segura a
+  // trava compartilhada dos eventos, e quem aplica turno pega as duas na ordem inversa. Um turno de
+  // conversa criado no mesmo instante (ainda não confirmado) escapa da contagem; o resultado dele
+  // volta `obsoleto` e nada grava.
+  await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+  await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+  // a linha do plano mestre vem depois da linha da ideia (ordem das travas, P2): consolidar direto deixa o
+  // plano em andamento cancelado (o resultado tardio do turno volta obsoleto); a `uma` demanda é a dele mesmo
+  await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+  await tx.planoMestre.updateMany({
+    where: { ideiaId, estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] } },
+    data: { estado: 'cancelado' },
+  })
+  const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
+  if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
+  // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência
+  if (!c.ideiaTinhaProjeto) await conferirClientesDoEscopo(tx, ideiaId, projetoId)
+  const descricao = descricaoComCriterios(agoraNaTrava.descricao, c.criterios ?? [])
+  if (descricao !== c.descricaoLida) {
+    // uma decisão mudou entre a leitura e a trava: a demanda leva o painel de agora
+    await tx.demanda.update({ where: { id: demandaId }, data: { descricao } })
+  }
+  // E10: as telas escolhidas, conferidas de novo com as linhas presas (uma aprovação ou versão nova no
+  // meio muda a resposta); o canvas fica com o projeto da demanda e nunca é apagado por ela
+  if (escolhidas.length > 0) {
+    await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join([...escolhidas])}) ORDER BY id FOR UPDATE`
+  }
+  const telas = versoesEscolhidas(await telasParaConsolidar(tx, ideiaId), escolhidas)
+  if (!telas.ok) throw new ErroDeDominio(telas.motivo)
+  if (telas.versoes.length > 0) {
+    await tx.demanda.update({
+      where: { id: demandaId },
+      data: { telasAprovadas: telas.versoes },
+    })
+  }
+  await tx.canvas.updateMany({ where: { ideiaId }, data: { projetoId } })
+  // como em `arquivarIdeia`: turno que ficou aberto (reserva vencida) termina aqui
+  await tx.turnoDePlanejamento.updateMany({
+    where: { ideiaId, encerradoEm: null },
+    data: {
+      encerradoEm: agora,
+      reservaExpiraEm: null,
+      resultado: { tipo: 'obsoleto', motivo: 'a ideia virou demanda' },
+    },
+  })
+  await tx.ideia.update({
+    where: { id: ideiaId },
+    data: {
+      estado: 'consolidada',
+      ...(!c.ideiaTinhaProjeto ? { projetoId } : {}),
+      atualizadaEm: agora,
+    },
+  })
 }
 
 /** Os campos de `podeConsolidar` que não dependem do projeto. */

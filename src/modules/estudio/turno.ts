@@ -27,6 +27,7 @@ import {
   reabrirPedidoSobre,
 } from './canvas-service'
 import { TRAVA_DA_IDEIA } from './service'
+import { turnoDoPlanoMestre } from './turno-plano-mestre'
 import {
   lerModeloDoEspecialista,
   ehPapel,
@@ -64,7 +65,7 @@ import {
 
 type Tx = Prisma.TransactionClient
 
-export const DO_ESTUDIO = ['conversar', 'desenhar', 'especialista'] as const
+export const DO_ESTUDIO = ['conversar', 'desenhar', 'especialista', 'consolidar'] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
 export const SEM_TRANSCRICAO = '[áudio sem transcrição]'
@@ -612,6 +613,11 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           SELECT 1 FROM "PedidoDeEspecialista" pe
           WHERE pe."ideiaId" = i."id" AND pe."estado" = 'aberto'
         )
+        -- plano mestre pedido ou refazendo (turno consolidar, E13a)
+        OR EXISTS (
+          SELECT 1 FROM "PlanoMestre" pm
+          WHERE pm."ideiaId" = i."id" AND pm."estado" IN ('consolidando', 'em_critica')
+        )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (
           SELECT 1 FROM "PedidoNaTela" p
@@ -663,7 +669,7 @@ export async function numeroDaTela(tx: Tx | typeof db, telaId: string): Promise<
  * Falhas seguidas, do turno mais novo para trás: o fim da cota (`limite_de_uso`) não é falha do agente e não
  * conta (nem interrompe a sequência); o recuo até a volta da cota continua valendo pelo `tentarDepoisDe`.
  */
-function falhasSemACota(turnos: readonly { falhou: boolean; resultado: unknown }[]): number {
+export function falhasSemACota(turnos: readonly { falhou: boolean; resultado: unknown }[]): number {
   let n = 0
   for (const t of turnos) {
     if ((t.resultado as { tipo?: unknown } | null)?.tipo === 'limite_de_uso') continue
@@ -1011,7 +1017,8 @@ async function montarPacoteDoEspecialista(
 
 /**
  * O próximo turno do Estúdio para este worker, se houver: a ideia em conversa há mais tempo sem atividade cuja
- * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto) e depois o `conversar`; um
+ * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto), depois o `consolidar` do plano
+ * mestre (E13a) e por fim o `conversar`; um
  * turno por ideia por vez. Nada em execução é tocado; só a ordem da fila muda (decisão 4).
  */
 export async function pegarTurnoDaConversa(
@@ -1188,6 +1195,15 @@ export async function pegarTurnoDaConversa(
           }
         }
       }
+      // o plano mestre (E13a) vem antes da conversa da mesma ideia
+      const doPlano = await turnoDoPlanoMestre(tx, ideia, {
+        workerId,
+        turnoEmCurso: lida.foto.turnoEmCurso,
+        agora,
+        escolherConta,
+      })
+      if (doPlano === 'pular') continue
+      if (doPlano !== null) return doPlano
       const vez = vezDoTurnoDoEstudio(lida.foto, agora)
       if (vez === null) continue
       if (vez.tipo === 'avisar_dono') {

@@ -37,6 +37,11 @@ type Saida<S extends number> = { status: S; corpo: object }
 export const LIMITE_DO_CORPO_DO_WORKER = 16_384
 /** O turno do planejador traz o plano inteiro (conteúdo e etapas). */
 export const LIMITE_DO_CORPO_DO_TURNO = 65_536
+/**
+ * O `consolidar` do plano mestre (E13a): o pior caso válido (8 demandas com 10 critérios e 10 itens fora do
+ * escopo de 300 caracteres) passa de 300 KB com os acentos escapados pelo worker. O mesmo número de `estudio.py`.
+ */
+export const LIMITE_DO_CORPO_DO_CONSOLIDAR = 384 * 1024
 /** O desenho traz o HTML inteiro (escapado no JSON pode crescer). */
 export const LIMITE_DO_CORPO_DO_DESENHO = 2 * LIMITE_DO_DESENHO
 /**
@@ -54,6 +59,7 @@ export const LIMITE_DA_LEITURA_DO_RESULTADO = Math.max(
   LIMITE_DO_CORPO_DO_DESENHO,
   LIMITE_DO_CORPO_DO_TURNO,
   LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS,
+  LIMITE_DO_CORPO_DO_CONSOLIDAR,
 )
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { erro: 'Não autorizado.' }
@@ -335,6 +341,7 @@ async function limiteDoTurno(turnoId: string): Promise<number> {
     select: { finalidade: true, ferramentas: true },
   })
   if (turno?.finalidade === 'desenhar') return LIMITE_DO_CORPO_DO_DESENHO
+  if (turno?.finalidade === 'consolidar') return LIMITE_DO_CORPO_DO_CONSOLIDAR
   if (turno?.finalidade !== 'conversar') return LIMITE_DO_CORPO_DO_TURNO
   const liberadas = (turno.ferramentas as { liberadas?: unknown } | null)?.liberadas
   return Array.isArray(liberadas) && liberadas.includes('diagramas_e_telas')

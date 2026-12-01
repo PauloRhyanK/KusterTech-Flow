@@ -68,6 +68,21 @@ export function escopoPadrao(i: {
   }
 }
 
+/** De onde veio a ideia quando não foi o dono que a contou (nenhum caminho cria ainda; a regra já fica pronta). */
+export const ORIGENS_EXTERNAS = ['relato', 'ticket'] as const
+export type OrigemExterna = (typeof ORIGENS_EXTERNAS)[number]
+export const ehOrigemExterna = (v: string | null): v is OrigemExterna =>
+  v !== null && (ORIGENS_EXTERNAS as readonly string[]).includes(v)
+
+/**
+ * Pedido de cliente (decisão 12; pergunta 1 resolvida em 01/12): a ideia veio de relato ou ticket, ou o dono a
+ * marcou com a chave "Pedido do cliente". Ideia que o dono cria para um projeto de cliente continua dele.
+ */
+export const ehPedidoDoCliente = (i: {
+  marcadaPeloDono: boolean
+  origemExterna?: OrigemExterna | null
+}): boolean => i.marcadaPeloDono || i.origemExterna != null
+
 // ---------------------------------------------------------------- parceiro
 
 /** Seam do P3: trocar o corpo por `lerModeloEscolhido(valor, contasLigadas)` quando o P3 entrar. */

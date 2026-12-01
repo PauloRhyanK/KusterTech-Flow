@@ -1,8 +1,8 @@
 /**
  * Endpoint de ferramentas do parceiro para o worker (E5): "o agente pede, o worker busca". O worker
- * autentica com o token `fw_`; o turno tem de ser `conversar` (ou `especialista`, E12), aberto e reservado
- * para ele. A ferramenta tem de estar entre as liberadas do turno (e não desligada depois), cada turno faz
- * até 9 chamadas, e o escopo é o **atual** da ideia, relido a cada chamada. O que foi devolvido fica em `turno.ferramentas.chamadas` na
+ * autentica com o token `fw_`; o turno tem de ser `conversar` (ou `especialista`, E12, ou `consolidar`, E13a),
+ * aberto e reservado para ele. A ferramenta tem de estar entre as liberadas do turno (e não desligada depois),
+ * cada turno faz até 9 chamadas, e o escopo é o **atual** da ideia, relido a cada chamada. O que foi devolvido fica em `turno.ferramentas.chamadas` na
  * mesma transação: é a lista de refs que `aplicarDaConversa` aceita.
  *
  * `ler_projeto` só autoriza (ref do projeto inteiro). Depois de ler, o worker manda `{ leitura }` no mesmo
@@ -22,6 +22,9 @@ import { modosDasFerramentas } from './ferramentas'
 import { executarFerramenta, MAX_CHAMADAS_POR_TURNO } from './ferramentas-do-flow'
 import { escopoPermitido, lerEscopo } from './model'
 import { lerFerramentasDoTurno } from './turno'
+
+/** Turnos do Estúdio que pedem ferramenta ao Flow: a conversa e o `consolidar` do plano mestre (E13a). */
+const TURNOS_COM_FERRAMENTAS: readonly string[] = ['conversar', 'especialista', 'consolidar']
 
 type Status = 200 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500
 
@@ -63,8 +66,8 @@ export async function usarFerramenta(
         turno.ideiaId === null ||
         turno.workerId !== worker.id ||
         turno.encerradoEm !== null ||
-        // o especialista (E12) usa as mesmas ferramentas do parceiro, com o que o turno liberou
-        (turno.finalidade !== 'conversar' && turno.finalidade !== 'especialista')
+        // o especialista (E12) e o consolidar (E13a) usam as mesmas ferramentas do parceiro, com o que o turno liberou
+        !TURNOS_COM_FERRAMENTAS.includes(turno.finalidade)
       ) {
         return OBSOLETO
       }

@@ -44,6 +44,7 @@ import {
   devolverPedidosParados,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
+import { aplicarDaConsolidacao } from '@/modules/estudio/turno-plano-mestre'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
@@ -692,14 +693,8 @@ async function falhar(
   let doMesmoAssunto: Prisma.TurnoDePlanejamentoWhereInput
   if (turno.ideiaId !== null) {
     desde = await ultimaFalaDoDonoNaIdeia(tx, turno.ideiaId)
-    // o `desenhar` e o `especialista` contam as falhas deles, separadas das da conversa
-    doMesmoAssunto = {
-      ideiaId: turno.ideiaId,
-      finalidade:
-        turno.finalidade === 'desenhar' || turno.finalidade === 'especialista'
-          ? turno.finalidade
-          : 'conversar',
-    }
+    // cada turno do Estúdio (`conversar`, `desenhar`, `especialista`, `consolidar`) conta as falhas dele
+    doMesmoAssunto = { ideiaId: turno.ideiaId, finalidade: turno.finalidade }
   } else {
     const demandaId = demandaDoTurno(turno)
     const doDono = await tx.mensagemDoPlanejamento.findFirst({
@@ -998,19 +993,23 @@ export async function receberResultadoDoTurno(
       if (r.tipo === 'turno') {
         // a conversa do Estúdio vai para o módulo dela antes do despacho da Fábrica (que exige demanda)
         const conversa = turno.finalidade === 'conversar'
-        // a conversa e o especialista gravam o resultado deles (o `continuar`, os achados do crítico)
-        const gravaOResultado = conversa || turno.finalidade === 'especialista'
+        // a conversa, o especialista e o consolidar gravam o resultado deles (o `continuar`, os achados do
+        // crítico, a revisão do plano mestre)
+        const gravaOResultado =
+          conversa || turno.finalidade === 'especialista' || turno.finalidade === 'consolidar'
         const aplicar = conversa
           ? aplicarDaConversa
           : turno.finalidade === 'especialista'
             ? aplicarDoEspecialista
             : turno.finalidade === 'desenhar'
               ? aplicarDoDesenho
-              : turno.finalidade === 'planejar'
-                ? aplicarDoPlanejador
-                : turno.finalidade === 'testar'
-                  ? aplicarDoTeste
-                  : aplicarDoCritico
+              : turno.finalidade === 'consolidar'
+                ? aplicarDaConsolidacao
+                : turno.finalidade === 'planejar'
+                  ? aplicarDoPlanejador
+                  : turno.finalidade === 'testar'
+                    ? aplicarDoTeste
+                    : aplicarDoCritico
         const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
