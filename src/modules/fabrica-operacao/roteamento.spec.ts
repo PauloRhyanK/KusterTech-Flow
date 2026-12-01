@@ -425,7 +425,7 @@ describe('decidirPelaFila', () => {
   test('gasto igual ao teto: a chave não serve, espera a reserva (Review Focus 4)', () => {
     expect(
       decidirPelaFila('implementacao', 'medio', SONNET, ctx(50), contas, reservaAte15, MEIO_DIA),
-    ).toEqual({ espera: QUINZE })
+    ).toEqual({ espera: QUINZE, motivo: 'sem_cota' })
   })
 
   test('a chave avisou falta de crédito (semCotaAte futuro) → pulada', () => {
@@ -435,7 +435,7 @@ describe('decidirPelaFila', () => {
     ])
     expect(
       decidirPelaFila('implementacao', 'medio', SONNET, ctx(0), contas, sem, MEIO_DIA),
-    ).toEqual({ espera: new Date('2026-12-01T13:00:00Z') })
+    ).toEqual({ espera: new Date('2026-12-01T13:00:00Z'), motivo: 'sem_cota' })
   })
 
   test('chave desligada (fora das contas) e reserva sem cota → espera (Review Focus 3)', () => {
@@ -449,7 +449,7 @@ describe('decidirPelaFila', () => {
         reservaAte15,
         MEIO_DIA,
       ),
-    ).toEqual({ espera: QUINZE })
+    ).toEqual({ espera: QUINZE, motivo: 'sem_cota' })
   })
 
   test('fila só com a reserva, fora do ar → espera sem hora, nunca outra conta (Review Focus 1)', () => {
@@ -464,7 +464,7 @@ describe('decidirPelaFila', () => {
         SEM_NADA,
         MEIO_DIA,
       ),
-    ).toEqual({ espera: null })
+    ).toEqual({ espera: null, motivo: 'desligada' })
   })
 
   test('o dono tirou a chave da fila: reserva sem cota → espera, nunca a chave (Review Focus 2)', () => {
@@ -479,7 +479,7 @@ describe('decidirPelaFila', () => {
         reservaAte15,
         MEIO_DIA,
       ),
-    ).toEqual({ espera: QUINZE })
+    ).toEqual({ espera: QUINZE, motivo: 'sem_cota' })
   })
 
   test('primeira da fila é a chave sem teto restante → reserva com troca por teto', () => {
@@ -501,6 +501,77 @@ describe('decidirPelaFila', () => {
       },
       orcamentoUsd: null,
     })
+  })
+
+  test('chave ocupada é pulada como sem cota: [chave, reserva] → reserva, troca por ocupada', () => {
+    const chavePrimeiro = { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        { ...ctx(0, chavePrimeiro), chaveOcupada: true },
+        contas,
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toEqual({
+      decisao: {
+        escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+        trocou: { de: 'fabrica-api', motivo: 'ocupada' },
+      },
+      orcamentoUsd: null,
+    })
+  })
+
+  test('reserva sem cota e chave ocupada → espera a reserva, com o motivo da primeira', () => {
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        { ...ctx(0), chaveOcupada: true },
+        contas,
+        reservaAte15,
+        MEIO_DIA,
+      ),
+    ).toEqual({ espera: QUINZE, motivo: 'sem_cota' })
+  })
+
+  test('só a chave na fila: ocupada → espera por ocupada; no teto → espera por teto', () => {
+    const soChave = { contas: ['fabrica-api'], tetoApiUsd: 50 }
+    const args = ['implementacao', 'medio', SONNET] as const
+    expect(
+      decidirPelaFila(
+        ...args,
+        { ...ctx(0, soChave), chaveOcupada: true },
+        contas,
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toEqual({ espera: null, motivo: 'ocupada' })
+    expect(decidirPelaFila(...args, ctx(50, soChave), contas, SEM_NADA, MEIO_DIA)).toEqual({
+      espera: null,
+      motivo: 'teto',
+    })
+  })
+
+  test('orçamento arredondado a 4 casas: gasto 0,3 e teto 10 → 9.7; gasto 1,1 + 2,2 e teto 5 → 1.7', () => {
+    const orcamento = (gasto: number, teto: number) => {
+      const d = decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(gasto, { contas: ['fabrica-api'], tetoApiUsd: teto }),
+        contas,
+        SEM_NADA,
+        MEIO_DIA,
+      )
+      return 'orcamentoUsd' in d ? d.orcamentoUsd : undefined
+    }
+    expect(orcamento(0.3, 10)).toBe(9.7)
+    // sem arredondar, 5 − 3,3000000000000003 = 1,6999999999999997
+    expect(orcamento(1.1 + 2.2, 5)).toBe(1.7)
   })
 
   test('revisar com fila → conta da fila com o modelo da MATRIZ (opus)', () => {
@@ -675,7 +746,10 @@ describe('decidirPelaFila', () => {
         'claude:sonnet',
         soReserva,
       ] as const
-      expect(rotearNaFila(...args)).toEqual({ rotada: null, esperaDaFila: { voltaEm: QUINZE } })
+      expect(rotearNaFila(...args)).toEqual({
+        rotada: null,
+        esperaDaFila: { voltaEm: QUINZE, motivo: 'sem_cota' },
+      })
       expect(rotear(...args)).toBeNull()
     })
 
@@ -697,8 +771,11 @@ describe('decidirPelaFila', () => {
       expect(rotearNaFila(...args)).toEqual({ rotada: rotear(...args), esperaDaFila: null })
     })
 
-    test('chave já ocupada pela demanda (execução aberta nela) → espera, sem orçamento repetido', () => {
-      const ocupada = { ...ctx(10), chaveOcupada: true }
+    test('chave ocupada e sem outra conta livre → espera com o motivo ocupada', () => {
+      const ocupada = {
+        ...ctx(10, { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }),
+        chaveOcupada: true,
+      }
       const args = [
         'implementacao',
         'medio',
@@ -708,20 +785,11 @@ describe('decidirPelaFila', () => {
         'claude:sonnet',
         ocupada,
       ] as const
-      expect(rotearNaFila(...args)).toEqual({ rotada: null, esperaDaFila: { voltaEm: null } })
+      expect(rotearNaFila(...args)).toEqual({
+        rotada: null,
+        esperaDaFila: { voltaEm: QUINZE, motivo: 'ocupada' },
+      })
       expect(rotear(...args)).toBeNull()
-      // a reserva livre não depende da chave: segue mesmo com a chave ocupada
-      expect(
-        rotear(
-          'implementacao',
-          'medio',
-          doWorker('fabrica-reserva', 'fabrica-api'),
-          SEM_NADA,
-          MEIO_DIA,
-          'claude:sonnet',
-          ocupada,
-        )?.escolha.conta,
-      ).toBe('fabrica-reserva')
     })
 
     test('decidirNoEstudio ignora a conta api', () => {

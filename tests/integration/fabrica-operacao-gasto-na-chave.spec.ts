@@ -230,6 +230,33 @@ describe('orçamento enviado ao worker', () => {
       orcamentoUsd: 6,
     })
   })
+
+  test('chave ocupada não é conta livre: [chave, reserva] → a segunda etapa vai para a reserva', async () => {
+    const chavePrimeiro = await criarDemanda(['fabrica-api', 'fabrica-reserva'], 10)
+    await plano(chavePrimeiro, [etapa('a'), etapa('b')])
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ conta: 'fabrica-api', orcamentoUsd: 10 })
+    const segunda = await pegarTarefa(w1, depois(1))
+    expect(segunda).toMatchObject({ conta: 'fabrica-reserva', orcamentoUsd: null })
+    expect(await execucao(segunda!.execucaoId)).toMatchObject({ contaPrevista: 'fabrica-api' })
+  })
+
+  test('turno do Estúdio aberto na chave com a demanda também ocupa a chave', async () => {
+    await db.turnoDePlanejamento.create({
+      data: { finalidade: 'planejar', conta: 'fabrica-api', demandaId, iniciadoEm: AGORA },
+    })
+    await plano(demandaId, [etapa('a')])
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    // turno encerrado: a chave volta a servir
+    await db.turnoDePlanejamento.updateMany({ where: { demandaId }, data: { encerradoEm: AGORA } })
+    expect(await pegarTarefa(w1, depois(1))).toMatchObject({ conta: 'fabrica-api' })
+  })
+
+  test('orçamento arredondado a 4 casas: gasto 0,1 + 0,2 e teto 10 → 9.7 exato', async () => {
+    await plano(demandaId, [etapa('a')])
+    await execucoesEncerradas(demandaId, [['fabrica-api', 0.1]])
+    await turnoNaConta('fabrica-api', 0.2, { demandaId })
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ conta: 'fabrica-api', orcamentoUsd: 9.7 })
+  })
 })
 
 describe('custo no resultado do worker', () => {

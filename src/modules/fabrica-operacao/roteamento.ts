@@ -43,7 +43,8 @@ export const PODE_TROCAR_DE_EXECUTOR: readonly TipoDeTarefa[] = [
   'desenho',
 ]
 
-export type MotivoDaTroca = 'sem_cota' | 'desligada' | 'teto'
+/** `ocupada`: a chave de API já roda outra execução (ou turno) da mesma demanda. */
+export type MotivoDaTroca = 'sem_cota' | 'desligada' | 'teto' | 'ocupada'
 
 export type Decisao =
   | { escolha: Escolha; trocou: null }
@@ -174,13 +175,16 @@ export function decidirNoEstudio(
   }
 }
 
+/** O orçamento vai ao worker com 4 casas (a precisão do custo no banco), sem resto de ponto flutuante. */
+const emQuatroCasas = (usd: number) => Math.round(usd * 10_000) / 10_000
+
 /** A fila da demanda (ou ideia) e quanto ela já gastou na chave de API. */
 export interface ContextoDaFila {
   fila: FilaDeContas
   gastoNaChaveUsd: number
   /**
-   * A demanda já tem uma execução aberta na chave: uma segunda levaria o mesmo orçamento restante e estouraria
-   * o teto, então a tarefa que cairia na chave espera.
+   * A demanda já tem uma execução ou turno aberto na chave: uma segunda tarefa levaria o mesmo orçamento
+   * restante e estouraria o teto. A fila pula a chave ocupada como pula uma conta sem cota.
    */
   chaveOcupada?: boolean
 }
@@ -190,7 +194,9 @@ export interface ContextoDaFila {
  * ligada e declarada (está em `contas`) e sem `semCotaAte` futuro; a chave (`api`) também precisa de gasto
  * abaixo do teto (estrito). Implementação, leitura e desenho usam o modelo escolhido; as outras tarefas, o da
  * `MATRIZ` quando a conta o tem. Conta que não é a primeira da fila é troca registrada, com o motivo da primeira.
- * Nenhuma livre: espera até a primeira volta de cota conhecida (ou null). Nunca sai da fila nem do executor.
+ * A chave já ocupada por outra execução da demanda (`chaveOcupada`) também é pulada (`ocupada`). Nenhuma livre:
+ * espera até a primeira volta de cota conhecida (ou null), com o motivo da primeira conta da fila. Nunca sai da
+ * fila nem do executor.
  * `verificar` ignora a fila (F4). Quem chama não passa fila vazia: ela segue o caminho sem fila.
  */
 export function decidirPelaFila(
@@ -201,7 +207,9 @@ export function decidirPelaFila(
   contas: readonly ContaLigada[],
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
-): { decisao: Decisao; orcamentoUsd: number | null } | { espera: Date | null } {
+):
+  | { decisao: Decisao; orcamentoUsd: number | null }
+  | { espera: Date | null; motivo: MotivoDaTroca } {
   if (tarefa === 'verificar') {
     return { decisao: { escolha: escolher(tarefa, risco), trocou: null }, orcamentoUsd: null }
   }
@@ -221,7 +229,9 @@ export function decidirPelaFila(
           ? 'sem_cota'
           : conta.tipo === 'api' && !(restante > 0)
             ? 'teto'
-            : null
+            : conta.tipo === 'api' && ctx.chaveOcupada === true
+              ? 'ocupada'
+              : null
     if (motivo !== null) {
       primeira ??= motivo
       continue
@@ -238,11 +248,13 @@ export function decidirPelaFila(
         escolha: { executor: conta!.executor, conta: chave, modelo },
         trocou: primeira === null ? null : { de: fila[0]!, motivo: primeira },
       },
-      orcamentoUsd: conta!.tipo === 'api' ? restante : null,
+      orcamentoUsd: conta!.tipo === 'api' ? emQuatroCasas(restante) : null,
     }
   }
   return {
     espera: voltas.length > 0 ? new Date(Math.min(...voltas.map((d) => d.getTime()))) : null,
+    // quem chama nunca passa fila vazia; se passar, nada serviu
+    motivo: primeira ?? 'desligada',
   }
 }
 
@@ -332,8 +344,11 @@ export interface ContasDoWorker {
 /** O roteamento com a espera da fila: `esperaDaFila` só quando foi a fila que mandou esperar. */
 export interface Roteamento {
   rotada: Rotada | null
-  /** `voltaEm`: a primeira volta de cota conhecida entre as contas da fila; null quando não há previsão. */
-  esperaDaFila: { voltaEm: Date | null } | null
+  /**
+   * `voltaEm`: a primeira volta de cota conhecida entre as contas da fila; null quando não há previsão.
+   * `motivo`: por que a primeira conta da fila não serviu (sem cota, teto, ocupada ou desligada).
+   */
+  esperaDaFila: { voltaEm: Date | null; motivo: MotivoDaTroca } | null
 }
 
 /**
@@ -356,7 +371,7 @@ export function rotear(
 
 /**
  * O mesmo que `rotear`, sem perder a hora em que a fila volta: quando a fila manda esperar (nenhuma conta dela
- * livre, ou a chave já ocupada por outra execução da demanda), `esperaDaFila` diz até quando.
+ * livre; a chave ocupada conta como não livre), `esperaDaFila` diz até quando e por quê.
  */
 export function rotearNaFila(
   tarefa: TipoDeTarefa,
@@ -376,10 +391,8 @@ export function rotearNaFila(
     const escolha = lerModeloEscolhido(modeloEscolhido, contas.todas)
     if (escolha === null) return { rotada: null, esperaDaFila: null }
     const d = decidirPelaFila(tarefa, risco, escolha, fila, contas.todas, semCotaAte, agora)
-    if ('espera' in d) return { rotada: null, esperaDaFila: { voltaEm: d.espera } }
-    // a chave só serve a uma execução da demanda por vez (orçamento é teto − gasto)
-    if (d.orcamentoUsd !== null && fila.chaveOcupada === true) {
-      return { rotada: null, esperaDaFila: { voltaEm: null } }
+    if ('espera' in d) {
+      return { rotada: null, esperaDaFila: { voltaEm: d.espera, motivo: d.motivo } }
     }
     const rotada = paraOWorker(
       d.decisao,

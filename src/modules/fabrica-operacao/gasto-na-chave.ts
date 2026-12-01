@@ -45,18 +45,26 @@ export async function gastoNaChaveDaIdeia(tx: Tx, ideiaId: string): Promise<numb
   return valor(turnos._sum.custoUsd)
 }
 
-/** A demanda já tem uma execução aberta numa conta de chave de API? (no máximo uma por vez) */
+/**
+ * A chave já está em uso pela demanda? Uma execução aberta (`encerradaEm` nulo) ou um turno do Estúdio aberto
+ * (`encerradoEm` nulo) numa conta de chave de API ocupa a chave: no máximo um por vez.
+ */
 export async function chaveOcupadaNaDemanda(tx: Tx, demandaId: string): Promise<boolean> {
   const contas = await contasDaChave(tx)
   if (contas.length === 0) return false
-  const abertas = await tx.execucaoOperacional.count({
-    where: {
-      encerradaEm: null,
-      conta: { in: contas },
-      etapa: { revisao: { plano: { demandaId } } },
-    },
-  })
-  return abertas > 0
+  const [execucoes, turnos] = await Promise.all([
+    tx.execucaoOperacional.count({
+      where: {
+        encerradaEm: null,
+        conta: { in: contas },
+        etapa: { revisao: { plano: { demandaId } } },
+      },
+    }),
+    tx.turnoDePlanejamento.count({
+      where: { encerradoEm: null, conta: { in: contas }, demandaId },
+    }),
+  ])
+  return execucoes + turnos > 0
 }
 
 /** A conta é uma chave de API? */
