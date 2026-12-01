@@ -649,4 +649,40 @@ describe('auditoria de segurança como especialista (E17)', () => {
     })
     expect(decisao.estado).toBe('proposta')
   })
+
+  test('a resposta da auditoria é gravada com os segredos mascarados', async () => {
+    const ideiaId = await ideiaComProjeto()
+    await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    const t = await pedir()
+    const chave = 'ghp_0123456789abcdefABCDEF0123456789abcd'
+    await enviar(
+      a,
+      t!,
+      {
+        tipo: 'turno',
+        modelo: 'sonnet',
+        saida: {
+          mensagem: `config/github.ts:3 guarda o token ${chave} no código.`,
+          propostas: {
+            decisoes: [{ texto: 'Tirar sk-exemplo1234567890 do código' }],
+            pendencias: [{ texto: 'Trocar -----BEGIN PRIVATE KEY-----\nMIIE', bloqueia: true }],
+          },
+        },
+      },
+      min(1),
+    )
+    const mensagem = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId, autor: 'especialista' },
+    })
+    expect(mensagem.texto).toBe('config/github.ts:3 guarda o token [segredo omitido] no código.')
+    const registros = await db.registroDaIdeia.findMany({
+      where: { ideiaId, origem: { path: ['especialista'], equals: 'auditoria' } },
+      orderBy: { tipo: 'asc' },
+    })
+    expect(registros.map((r) => r.texto)).toEqual([
+      'Tirar [segredo omitido] do código',
+      'Trocar [segredo omitido]',
+    ])
+    expect(JSON.stringify(await db.turnoDePlanejamento.findMany())).not.toContain(chave)
+  })
 })

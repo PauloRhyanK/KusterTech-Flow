@@ -304,6 +304,7 @@ class AuditoriaNoWorkerTest(unittest.TestCase):
         self.assertIn("## Auditoria", p)
         self.assertIn("security-audit", p)
         self.assertIn("pendências", p)
+        self.assertIn("nunca o valor de um segredo", p)
 
 
 class FlowComFerramentas(tw.FlowFalso):

@@ -55,7 +55,8 @@ que a ideia vai tocar (a conversa e a `pergunta` dizem o quê) e depois:
    devolvido a mais na resposta.
 4. **Abuso:** rotas públicas sem limite (força bruta, spam), links que vazam dado, sessões que não expiram.
 
-Cite o arquivo e a linha de cada achado (`caminho/arquivo.ts:42`) e diga em uma frase o que pode dar errado. Não
+Cite o arquivo e a linha de cada achado (`caminho/arquivo.ts:42`), **nunca o valor de um segredo** (chave, token,
+senha, certificado: diga só onde está), e diga em uma frase o que pode dar errado. Não
 invente: sem ter lido o trecho, não afirme. Se o repositório for grande, diga o que você leu e o que ficou de fora.
 
 Os achados vão como **pendências** em `propostas.pendencias` (no máximo 3, as mais graves primeiro; `bloqueia:
