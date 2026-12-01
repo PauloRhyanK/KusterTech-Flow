@@ -1,14 +1,17 @@
-import { randomUUID } from 'node:crypto'
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { abrirCanvas, criarTelaNoCanvas } from '@/modules/estudio/canvas-service'
-import { configurarIdeia, criarIdeia } from '@/modules/estudio/service'
-import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
-import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import { DURACAO_DA_RESERVA_MS } from '@/modules/fabrica-operacao/reserva'
-import { criarWorker, type TarefaParaWorker } from '@/modules/fabrica-operacao/service'
-import { limparBanco } from './banco-de-teste'
+import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
+import {
+  AGORA,
+  cenario as criarCenario,
+  enviar,
+  HTML_BASE,
+  min,
+  pedir as pedirDo,
+  prepararAmbiente,
+  type Ambiente,
+} from './estudio-canvas-cenario'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -19,29 +22,11 @@ vi.mock('@/lib/modulos', async (original) => {
   }
 })
 
-const AGORA = new Date('2026-11-30T15:00:00.000Z')
-const min = (n: number) => new Date(AGORA.getTime() + n * 60_000)
-
-let admin: Sujeito
-let clinica: string
-let workerId: string
-let token: string
+let a: Ambiente
 
 beforeEach(async () => {
   delete process.env.DOOP_URL_PUBLICA
-  await limparBanco()
-  const usuario = await db.usuario.create({
-    data: { email: 'admin-desenhar@local.test', nome: 'Dono Exemplo', senhaHash: 'x' },
-  })
-  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
-  clinica = (
-    await db.cliente.create({
-      data: { nome: 'Clínica Exemplo', nomeNormalizado: 'clinica exemplo' },
-    })
-  ).id
-  const w = await criarWorker(admin, 'oficina-desenhar')
-  workerId = w.id
-  token = w.token
+  a = await prepararAmbiente('admin-desenhar@local.test')
 })
 
 afterEach(() => {
@@ -54,80 +39,13 @@ afterAll(async () => {
   await db.$disconnect()
 })
 
-const HTML_BASE =
-  '<!doctype html><main><h1 data-doop-id="titulo">Seus dados</h1>' +
-  '<button data-doop-id="confirmar" data-ir="TELA">Confirmar</button></main>'
-
-/** Ideia em conversa (com a fala do dono ainda não lida), canvas com 2 telas e um pedido aberto na 2ª. */
-async function cenario(): Promise<{ ideiaId: string; telaId: string; pedidoId: string }> {
-  const { ideiaId } = await criarIdeia(
-    admin,
-    { origem: 'ideia', texto: 'Portal Exemplo', clienteId: clinica },
-    min(-60),
-  )
-  await configurarIdeia(
-    admin,
-    ideiaId,
-    {
-      parceiro: 'claude:opus',
-      autonomiaDoPlanejamento: 'assistido',
-      aprovacaoVisual: 'cada_tela',
-      nivelDeExecucao: 'aprovar_desenho',
-      escopo: { clientes: [clinica], projetos: [], padroes: false },
-      ferramentas: {},
-    },
-    min(-60),
-  )
-  const { canvasId } = await abrirCanvas(admin, ideiaId, min(-50))
-  const { telaId, versaoId } = await db.$transaction(async (tx) => {
-    await criarTelaNoCanvas(tx, canvasId, {
-      nome: 'Escolher horário',
-      trilha: 'Paciente',
-      formato: 'computador',
-      html: '<main>Horários</main>',
-      autor: 'conversa',
-      resumo: 'Primeira versão',
-    })
-    return criarTelaNoCanvas(tx, canvasId, {
-      nome: 'Seus dados',
-      trilha: 'Paciente',
-      formato: 'celular',
-      html: HTML_BASE,
-      autor: 'conversa',
-      resumo: 'Primeira versão',
-    })
-  })
-  await db.registroDaIdeia.create({
-    data: { ideiaId, tipo: 'decisao', texto: 'Agenda só online', estado: 'aprovada', origem: {} },
-  })
-  const pedido = await db.pedidoNaTela.create({
-    data: {
-      telaId,
-      versaoBaseId: versaoId,
-      elemento: { doopId: 'confirmar', seletor: 'body>main>button', nome: 'Confirmar', texto: '' },
-      texto: 'Deixar o botão maior',
-      criadoEm: min(-1),
-    },
-  })
-  return { ideiaId, telaId, pedidoId: pedido.id }
+const cenario = async () => {
+  const c = await criarCenario(a)
+  return { ...c, pedidoId: c.pedidoId! }
 }
-
-async function pedir(agora: Date = AGORA): Promise<TarefaParaWorker | null> {
-  const r = await pedirTarefa(`Bearer ${token}`, agora, 'planejamento,estudio')
-  return (r.corpo as { tarefa: TarefaParaWorker | null }).tarefa
-}
-
+const pedir = (agora: Date = AGORA) => pedirDo(a, agora)
 const falhar = (t: TarefaParaWorker, agora: Date) =>
-  receberResultadoDoTurno(
-    workerId,
-    {
-      idExterno: randomUUID(),
-      turnoId: t.execucaoId,
-      geracao: 1,
-      resultado: { tipo: 'falha_tecnica', motivo: 'caiu' },
-    },
-    agora,
-  )
+  enviar(a, t, { tipo: 'falha_tecnica', motivo: 'caiu' }, agora)
 
 describe('a vez do turno desenhar (E8a)', () => {
   test('pedido aberto gera turno desenhar antes do conversar da mesma ideia', async () => {

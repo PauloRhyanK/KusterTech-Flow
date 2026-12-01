@@ -192,3 +192,37 @@ function conferirNome(e: { nome: string; trilha: string }): { nome: string; tril
   }
   return { nome, trilha }
 }
+
+/**
+ * Decisão 14 com o pedido de mudança (E8a): a edição do dono no Doop venceu a versão que o parceiro fez para o
+ * pedido. O pedido antigo fica como falho (com a versão desatualizada que gerou) e um pedido novo, igual, nasce
+ * aberto sobre a versão do dono, para o parceiro refazer sobre ela. Se a tela já tem outro pedido pendente, nada
+ * nasce (o dono já pediu de novo). Interno: quem chama já travou a tela.
+ */
+export async function reabrirPedidoSobre(
+  tx: Tx,
+  pedidoId: string,
+  novaBaseId: string,
+  agora: Date,
+): Promise<boolean> {
+  const pedido = await tx.pedidoNaTela.findUnique({ where: { id: pedidoId } })
+  if (!pedido) return false
+  if (pedido.estado === 'aberto' || pedido.estado === 'em_curso') {
+    await tx.pedidoNaTela.update({ where: { id: pedidoId }, data: { estado: 'falhou' } })
+  }
+  const pendente = await tx.pedidoNaTela.count({
+    where: { telaId: pedido.telaId, estado: { in: ['aberto', 'em_curso'] } },
+  })
+  if (pendente > 0) return false
+  await tx.pedidoNaTela.create({
+    data: {
+      telaId: pedido.telaId,
+      versaoBaseId: novaBaseId,
+      elemento: pedido.elemento as Prisma.InputJsonValue,
+      texto: pedido.texto,
+      criadoPorId: pedido.criadoPorId,
+      criadoEm: agora,
+    },
+  })
+  return true
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
+  respostaDoDesenhoSchema,
   aplicarPropostas,
   pedidoDeFerramentaSchema,
   arquivosDaSaidaSchema,
@@ -488,5 +489,34 @@ describe('telas e diagramas da conversa (E9)', () => {
       Array.from({ length: 9 }, (_, i) => [`saida/telas/t-${i}.html`, 'a']),
     )
     expect(arquivosDaSaidaSchema.safeParse(nove).success).toBe(false)
+  })
+})
+
+describe('respostaDoDesenhoSchema (E8a)', () => {
+  const valida = {
+    mensagem: 'Fiz a v4 da tela 2.',
+    resumo: 'Campo convênio, botão maior',
+    mudancas: [{ sinal: '+', texto: 'Campo "Convênio", opcional' }],
+    html: '<main>v4</main>',
+  }
+  it('aceita a resposta com o HTML lido pelo worker', () => {
+    expect(respostaDoDesenhoSchema.safeParse(valida).success).toBe(true)
+  })
+  it('sem mudancas → inválida', () => {
+    expect(respostaDoDesenhoSchema.safeParse({ ...valida, mudancas: [] }).success).toBe(false)
+    expect(respostaDoDesenhoSchema.safeParse({ ...valida, mudancas: undefined }).success).toBe(
+      false,
+    )
+  })
+  it('html vazio → inválida', () => {
+    expect(respostaDoDesenhoSchema.safeParse({ ...valida, html: '' }).success).toBe(false)
+  })
+  it('sinal fora de + ~ - e mais de 8 mudanças → inválida', () => {
+    expect(
+      respostaDoDesenhoSchema.safeParse({ ...valida, mudancas: [{ sinal: '*', texto: 'x' }] })
+        .success,
+    ).toBe(false)
+    const nove = Array.from({ length: 9 }, () => ({ sinal: '~', texto: 'x' }))
+    expect(respostaDoDesenhoSchema.safeParse({ ...valida, mudancas: nove }).success).toBe(false)
   })
 })

@@ -39,6 +39,7 @@ import type { ResultadoDaExecucao } from './etapas'
 import { encerrarVencidos, expiracao, TRAVA_DO_PLANEJAMENTO } from './turnos-reserva'
 import {
   aplicarDaConversa,
+  aplicarDoDesenho,
   devolverPedidosParados,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
@@ -974,7 +975,7 @@ export async function receberResultadoDoTurno(
         const aplicar = conversa
           ? aplicarDaConversa
           : turno.finalidade === 'desenhar'
-            ? async () => false // aplicarDoDesenho chega na Task 13
+            ? aplicarDoDesenho
             : turno.finalidade === 'planejar'
               ? aplicarDoPlanejador
               : turno.finalidade === 'testar'

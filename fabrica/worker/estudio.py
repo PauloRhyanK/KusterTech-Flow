@@ -11,6 +11,9 @@ com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de
 o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
 do agente e é apagada no fim.
 
+Desenhar (E8a): o turno `desenhar` muda uma tela só (`tela.html`, a versão base) a pedido do dono; ver
+`desenhar`.
+
 Diagramas e telas (E9): com "diagramas_e_telas" liberada, o agente grava arquivos só em `saida/` (sem shell,
 sem web, com o mesmo isolamento): HTML de telas em `saida/telas/` e, para diagramas, a especificação do
 Archify em `saida/diagramas/<nome>.<tipo>.json` (ou um HTML simples). O agente nunca roda o Archify: depois do
@@ -44,6 +47,10 @@ import workspace as workspace_
 
 ARQUIVO_DO_PACOTE = "_ESTUDIO_TURNO.json"
 PROMPT = pathlib.Path(__file__).resolve().parent / "prompts" / "parceiro.md"
+# turno `desenhar` (E8a): uma tela, um arquivo
+ARQUIVO_DA_TELA = "tela.html"
+PROMPT_DO_DESENHO = pathlib.Path(__file__).resolve().parent / "prompts" / "desenhar.md"
+FERRAMENTAS_DO_DESENHO = ("Read", "Glob", "Grep", f"Write(./{ARQUIVO_DA_TELA})", f"Edit(./{ARQUIVO_DA_TELA})")
 
 MAX_RODADAS = 3
 MAX_PEDIDOS_POR_RODADA = 3
@@ -514,5 +521,69 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             # pasta recusada (atalho para fora, tamanho): a resposta vale, os desenhos não
             arquivos = {}
         return {"tipo": "turno", "modelo": modelo, "saida": saida, "arquivos": arquivos}
+    finally:
+        ws.limpar(copia)
+
+
+# ------------------------------------------------------------------ desenhar (E8a)
+
+def ler_tela(pasta: pathlib.Path) -> str | dict:
+    """O `tela.html` que o agente deixou, com os limites do desenho de hoje (sem atalho, 0 < tamanho ≤ limite,
+    UTF-8); fora deles, a falha `saida_invalida`."""
+    invalida = lambda motivo: {"tipo": "saida_invalida", "motivo": motivo}  # noqa: E731
+    alvo = pasta / ARQUIVO_DA_TELA
+    try:
+        if alvo.is_symlink() or not alvo.is_file():
+            return invalida("o agente não deixou a tela")
+        tamanho = alvo.lstat().st_size  # antes de ler: o agente não decide quanto o worker carrega
+        if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
+            return invalida("a tela está vazia ou passou do tamanho aceito")
+        html = alvo.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return invalida("a tela não está em UTF-8")
+    except OSError:
+        return invalida("não consegui ler a tela")
+    if len(json.dumps({"html": html})) > 2 * LIMITE_DO_DESENHO:
+        return invalida("a tela está vazia ou passou do tamanho aceito")
+    return html
+
+
+def desenhar(tarefa: dict, ws, rodar_agente, claude: str, modelo: str, cancelar: threading.Event,
+             prazo_s: int) -> dict:
+    """Turno `desenhar`: numa pasta vazia com `tela.html` (a versão base) e o pacote, o agente muda só a tela,
+    com o mesmo isolamento da conversa (sem web, sem MCP, sem config do repositório ou da conta) e escrita só em
+    `tela.html`, sem shell. O worker lê a tela com os limites do desenho e junta à resposta do agente."""
+    desenho = tarefa.get("desenho") or {}
+    base, pacote = desenho.get("html"), desenho.get("pacote")
+    if not isinstance(base, str) or not isinstance(pacote, dict):
+        return {"tipo": "erro_de_configuracao", "motivo": "o turno desenhar veio sem a tela"}
+    copia = ws.preparar_vazia(tarefa["execucaoId"])
+    try:
+        # as opções da conversa sem a web liberada (isolamento, web bloqueada, nenhum MCP)
+        opcoes = {**opcoes_do_agente({}, None), "escrita_permitida": FERRAMENTAS_DO_DESENHO}
+        ws.levar_ao_agente(copia, {
+            ARQUIVO_DO_PACOTE: json.dumps(pacote, ensure_ascii=False, indent=2),
+            ARQUIVO_DA_TELA: base,
+        })
+        pedido = PROMPT_DO_DESENHO.read_text(encoding="utf-8")
+        s = rodar_agente(ad.montar_comando(claude, pedido, modelo, "escrita", **opcoes),
+                         copia, cancelar, prazo_s=prazo_s)
+        r = _resposta(s)
+        if "falha" in r:
+            return r["falha"]
+        if not isinstance(r["saida"], dict):
+            return {"tipo": "saida_invalida", "motivo": "a resposta do agente não está no formato pedido"}
+        if cancelar.is_set():
+            return {"tipo": "cancelada"}
+        try:
+            ws.trazer_do_agente(copia)
+        except (fabrica_agente.Recusado, workspace_.ErroDoAgente, tarfile.TarError, OSError):
+            return {"tipo": "saida_invalida", "motivo": "a pasta do agente foi recusada"}
+        html = ler_tela(copia.limpa)
+        if isinstance(html, dict):
+            return html
+        if html == base:
+            return {"tipo": "saida_invalida", "motivo": "o desenho não mudou"}
+        return {"tipo": "turno", "modelo": modelo, "saida": {**r["saida"], "html": html}}
     finally:
         ws.limpar(copia)

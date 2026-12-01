@@ -327,3 +327,18 @@ export function telasDaConversa(e: {
   }
   return { novas, versoes, descartes }
 }
+
+/**
+ * Resposta do turno `desenhar` (E8a): o JSON do agente mais o `html` que o worker leu de `tela.html` (com os
+ * limites do desenho). Texto do agente é dado; fora daqui, saída inválida.
+ */
+export const respostaDoDesenhoSchema = z.object({
+  mensagem: cortado(2000),
+  resumo: texto(1, 120),
+  mudancas: z
+    .array(z.object({ sinal: z.enum(['+', '~', '-']), texto: texto(1, 200) }))
+    .min(1)
+    .max(8),
+  html: z.string().min(1).max(LIMITE_DO_HTML_DA_TELA),
+})
+export type RespostaDoDesenho = z.infer<typeof respostaDoDesenhoSchema>

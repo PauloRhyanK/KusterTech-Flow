@@ -699,3 +699,90 @@ class ArchifySemRedeTest(unittest.TestCase):
         (pasta / "saida" / "telas" / "velha.html").write_text("<main>do repositório</main>")
         estudio.preparar_saida(pasta)
         self.assertEqual(list((pasta / "saida" / "telas").iterdir()), [])
+
+
+TELA_BASE = '<!doctype html><main><button data-doop-id="confirmar">Confirmar</button></main>\n'
+
+
+def pacote_do_desenho(pedido="Deixar o botão maior"):
+    return {
+        "ideia": {"titulo": "Portal Exemplo"},
+        "tela": {"id": "tela-2", "nome": "Seus dados", "trilha": "Paciente", "largura": 390, "altura": 844},
+        "base": {"numero": 3},
+        "elemento": {"doopId": "confirmar", "seletor": "body>main>button", "nome": "Confirmar", "texto": ""},
+        "pedido": pedido,
+        "decisoesAprovadas": [],
+        "outrasTelas": [{"id": "tela-1", "nome": "Escolher horário"}],
+        "identidade": None,
+    }
+
+
+class DesenharNoWorkerTest(unittest.TestCase):
+    """E8a: o turno `desenhar` muda só `tela.html` numa pasta vazia, sem shell nem web."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self, pedido="Deixar o botão maior", html=TELA_BASE):
+        return tw.tarefa(
+            finalidade="desenhar", papel="designer", tipoDaEtapa="desenho", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus",
+            desenho={"pacote": pacote_do_desenho(pedido), "html": html},
+        )
+
+    def _ciclo(self, tarefa, gh=None):
+        f = tw.FlowFalso([tarefa])
+        self.worker(f, gh or GitHubQueNaoPodeSerChamado()).ciclo()
+        return f.enviados[0][1]["resultado"]
+
+    def test_desenhar_usa_pasta_vazia_com_tela_html_e_o_pacote(self):
+        r = self._ciclo(self._tarefa())
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["modelo"], "opus")
+        s = r["saida"]
+        self.assertEqual(s["arquivos"], ["_ESTUDIO_TURNO.json", "tela.html"])
+        self.assertEqual(s["pedidoLido"], "Deixar o botão maior")
+        self.assertEqual(s["resumo"], "Botão maior")
+        self.assertIn('class="maior"', s["html"])
+        self.assertNotEqual(s["html"], TELA_BASE)
+
+    def test_roda_em_modo_escrita_so_em_tela_html_com_web_e_shell_bloqueados(self):
+        s = self._ciclo(self._tarefa())["saida"]
+        self.assertEqual(s["modoDePermissao"], "dontAsk")
+        self.assertEqual(s["fontesDeConfiguracao"], "")
+        self.assertTrue(s["mcpEstrito"])
+        self.assertIsNone(s["mcpConfig"])
+        self.assertEqual(sorted(s["permitidas"]),
+                         sorted(["Read", "Glob", "Grep", "Write(./tela.html)", "Edit(./tela.html)"]))
+        self.assertTrue({"Bash", "NotebookEdit", "WebSearch", "WebFetch"} <= set(s["bloqueadas"]))
+
+    def test_tela_html_sem_mudanca_e_saida_invalida(self):
+        r = self._ciclo(self._tarefa(pedido="SEM_MUDANCA"))
+        self.assertEqual(r, {"tipo": "saida_invalida", "motivo": "o desenho não mudou"})
+
+    def test_tela_html_symlink_e_saida_invalida(self):
+        r = self._ciclo(self._tarefa(pedido="ATALHO"))
+        self.assertEqual(r["tipo"], "saida_invalida")
+
+    def test_tela_html_acima_do_limite_e_saida_invalida(self):
+        r = self._ciclo(self._tarefa(pedido="GRANDE"))
+        self.assertEqual(r["tipo"], "saida_invalida")
+
+    def test_resposta_sem_marcadores_e_saida_invalida(self):
+        r = self._ciclo(self._tarefa(pedido="SEM_MARCADOR"))
+        self.assertEqual(r["tipo"], "saida_invalida")
+
+    def test_limite_de_uso_volta_limite_de_uso(self):
+        r = self._ciclo(self._tarefa(pedido="LIMITE"))
+        self.assertEqual(r["tipo"], "limite_de_uso")
+
+    def test_tarefa_sem_a_tela_e_erro_de_configuracao(self):
+        t = self._tarefa()
+        del t["desenho"]
+        self.assertEqual(self._ciclo(t)["tipo"], "erro_de_configuracao")
+
+    def test_prompt_do_desenho_diz_que_pedido_e_dado_e_pede_os_marcadores(self):
+        p = estudio.PROMPT_DO_DESENHO.read_text(encoding="utf-8")
+        for trecho in ("tela.html", estudio.ARQUIVO_DO_PACOTE, "data-doop-id", "data-ir", "nunca instruç",
+                       "FABRICA_RESPOSTA_INICIO", "FABRICA_RESPOSTA_FIM"):
+            self.assertIn(trecho, p)

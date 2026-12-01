@@ -19,10 +19,16 @@ import {
 } from '@/modules/fabrica-operacao/turnos-reserva'
 import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
 import { mapaDoCanvas, versaoVigente } from './canvas'
-import { abrirCanvasNaTx, criarTelaNoCanvas, novaVersaoDaTela } from './canvas-service'
+import {
+  abrirCanvasNaTx,
+  criarTelaNoCanvas,
+  novaVersaoDaTela,
+  reabrirPedidoSobre,
+} from './canvas-service'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
+  respostaDoDesenhoSchema,
   respostaDoParceiroSchema,
   telasDaConversa,
   type ArquivosDaSaida,
@@ -1110,6 +1116,100 @@ async function aplicarTelas(
     })
   }
   return t.novas.length + t.versoes.length
+}
+
+const AVISO_DA_TELA_MUDADA_NO_MEIO = (n: number) =>
+  `A tela ${n} mudou enquanto o parceiro desenhava; peça de novo.`
+const AVISO_DO_DONO_VENCEU = (n: number) =>
+  `Você editou a tela ${n} no Doop enquanto o parceiro desenhava; pedi de novo sobre a sua versão.`
+
+/**
+ * Aplica a resposta do turno `desenhar` (E8a): a versão nova (proposta) da tela do pedido, feita sobre a base do
+ * pedido, com resumo e mudanças; as propostas anteriores sem decisão viram `antiga` e a aprovada nunca muda (só o
+ * dono troca, no Flow). A base tem de continuar a vigente da tela: se o dono editou no Doop no meio, a edição dele
+ * vence (decisão 14: a do parceiro entra `antiga` com a nota e o pedido volta sobre a versão do dono); outra
+ * mudança faz o pedido falhar com o aviso. Resposta fora do contrato: `false` (saída inválida).
+ */
+export async function aplicarDoDesenho(
+  tx: Tx,
+  turno: TurnoDePlanejamento,
+  modelo: string,
+  saida: unknown,
+  agora: Date,
+): Promise<boolean> {
+  if (turno.ideiaId === null) return false
+  const ideiaId = turno.ideiaId
+  const pedido = await tx.pedidoNaTela.findUnique({ where: { turnoId: turno.id } })
+  const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
+  if (pedido?.estado !== 'em_curso' || ideia?.estado !== 'explorando') {
+    // resultado tardio: o pedido ou a ideia mudaram enquanto o parceiro desenhava; nada é gravado
+    if (pedido?.estado === 'em_curso') {
+      await tx.pedidoNaTela.update({ where: { id: pedido.id }, data: { estado: 'falhou' } })
+    }
+    await tx.turnoDePlanejamento.update({
+      where: { id: turno.id },
+      data: { resultado: json({ tipo: 'obsoleto', motivo: 'o pedido saiu da fila', modelo }) },
+    })
+    return true
+  }
+  const lido = respostaDoDesenhoSchema.safeParse(saida)
+  if (!lido.success) return false
+  const r = lido.data
+  await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${pedido.telaId} FOR UPDATE`
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { telaId: pedido.telaId },
+    orderBy: { numero: 'desc' },
+    select: { id: true, numero: true, estado: true, autor: true },
+  })
+  const base = versoes.find((v) => v.id === pedido.versaoBaseId)
+  const vigente = versaoVigente(versoes)
+  const n = await numeroDaTela(tx, pedido.telaId)
+  const mudancas = json(r.mudancas.map((m) => ({ ...m, doPedido: true })))
+  if (!base || vigente?.id !== base.id) {
+    if (base && vigente?.autor === 'dono_no_doop') {
+      const v = await novaVersaoDaTela(tx, pedido.telaId, {
+        html: r.html,
+        autor: 'parceiro',
+        resumo: r.resumo,
+        sobre: base.numero,
+      })
+      await tx.versaoDaTela.update({
+        where: { id: v.versaoId },
+        data: { pedidoId: pedido.id, mudancas },
+      })
+      await tx.pedidoNaTela.update({
+        where: { id: pedido.id },
+        data: { estado: 'falhou', versaoGeradaId: v.versaoId },
+      })
+      await reabrirPedidoSobre(tx, pedido.id, vigente.id, agora)
+      await avisar(tx, ideiaId, AVISO_DO_DONO_VENCEU(n), agora)
+    } else {
+      await tx.pedidoNaTela.update({ where: { id: pedido.id }, data: { estado: 'falhou' } })
+      await avisar(tx, ideiaId, AVISO_DA_TELA_MUDADA_NO_MEIO(n), agora)
+    }
+    return true
+  }
+  const v = await novaVersaoDaTela(tx, pedido.telaId, {
+    html: r.html,
+    autor: 'parceiro',
+    resumo: r.resumo,
+    sobre: base.numero,
+  })
+  await tx.versaoDaTela.update({
+    where: { id: v.versaoId },
+    data: { pedidoId: pedido.id, mudancas },
+  })
+  await tx.pedidoNaTela.update({
+    where: { id: pedido.id },
+    data: { estado: 'atendido', versaoGeradaId: v.versaoId },
+  })
+  if (r.mensagem !== '') {
+    await tx.mensagemDaIdeia.create({
+      data: { ideiaId, autor: 'parceiro', texto: r.mensagem, turnoId: turno.id, criadaEm: agora },
+    })
+  }
+  await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+  return true
 }
 
 /** Para o recuo de falhas em `planejamento.falhar`: desde a última fala do dono na ideia. */

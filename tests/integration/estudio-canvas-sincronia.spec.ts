@@ -175,6 +175,62 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
     ])
   })
 
+  test('dono edita no Doop antes do envio da versão do pedido → o pedido volta aberto sobre a do dono (E8a)', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    const v1 = (await versoes(tela.id))[0]!
+    const pedido = await db.pedidoNaTela.create({
+      data: {
+        telaId: tela.id,
+        versaoBaseId: v1.id,
+        elemento: { doopId: null, seletor: 'body>main', nome: 'Tela', texto: '' },
+        texto: 'Mais espaço',
+        estado: 'atendido',
+      },
+    })
+    const v2 = await db.versaoDaTela.create({
+      data: {
+        telaId: tela.id,
+        numero: 2,
+        html: '<main>do parceiro</main>',
+        autor: 'parceiro',
+        pedidoId: pedido.id,
+      },
+    })
+    await db.pedidoNaTela.update({ where: { id: pedido.id }, data: { versaoGeradaId: v2.id } })
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    for (const s of [60, 80]) await sincronizarCanvases(doop, seg(s))
+    const v3 = (await versoes(tela.id))[2]!
+    expect(v3).toMatchObject({ autor: 'dono_no_doop', estado: 'proposta' })
+    const aberto = await db.pedidoNaTela.findFirstOrThrow({
+      where: { telaId: tela.id, estado: 'aberto' },
+    })
+    expect(aberto).toMatchObject({ versaoBaseId: v3.id, texto: 'Mais espaço' })
+    expect((await db.pedidoNaTela.findUniqueOrThrow({ where: { id: pedido.id } })).estado).toBe(
+      'atendido',
+    )
+  })
+
+  test('pedido ainda aberto passa a valer sobre a edição do dono (E8a)', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    const v1 = (await versoes(tela.id))[0]!
+    const pedido = await db.pedidoNaTela.create({
+      data: {
+        telaId: tela.id,
+        versaoBaseId: v1.id,
+        elemento: { doopId: null, seletor: 'body>main', nome: 'Tela', texto: '' },
+        texto: 'Mais espaço',
+      },
+    })
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    await sincronizarCanvases(doop, seg(60))
+    const v2 = (await versoes(tela.id))[1]!
+    expect(v2.autor).toBe('dono_no_doop')
+    expect(await db.pedidoNaTela.findUniqueOrThrow({ where: { id: pedido.id } })).toMatchObject({
+      estado: 'aberto',
+      versaoBaseId: v2.id,
+    })
+  })
+
   test('editando duas vezes cada, o dono nunca é sobrescrito', async () => {
     const { tela, frameId } = await telaSincronizada()
     let s = 60

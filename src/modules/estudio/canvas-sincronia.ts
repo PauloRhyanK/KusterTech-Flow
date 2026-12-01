@@ -15,6 +15,7 @@ import {
   type AcaoDaSincronia,
   type TelaParaSincronia,
 } from './canvas'
+import { reabrirPedidoSobre } from './canvas-service'
 import { ErroDoDoop, type ClienteDoop, type FrameNoDoop, type TipoDeErroDoDoop } from './doop'
 
 export const INTERVALO_DA_SINCRONIA_MS = 20_000
@@ -323,7 +324,12 @@ async function trazerEdicao(
           versaoExterna: lido.versao,
         },
       })
-      // propostas do Flow que não chegaram ao Doop: feitas sobre versão desatualizada
+      // propostas do Flow que não chegaram ao Doop: feitas sobre versão desatualizada; o pedido de mudança que
+      // gerou alguma delas volta aberto sobre a versão do dono (E8a)
+      const desatualizadas = await tx.versaoDaTela.findMany({
+        where: { telaId, estado: 'proposta', versaoExterna: null, pedidoId: { not: null } },
+        select: { pedidoId: true },
+      })
       await tx.versaoDaTela.updateMany({
         where: { telaId, estado: 'proposta', versaoExterna: null },
         data: {
@@ -336,6 +342,12 @@ async function trazerEdicao(
         where: { telaId, estado: 'proposta', id: { not: nova.id } },
         data: { estado: 'antiga' },
       })
+      // pedido ainda aberto passa a valer sobre a versão do dono; o em curso é resolvido quando o turno volta
+      await tx.pedidoNaTela.updateMany({
+        where: { telaId, estado: 'aberto' },
+        data: { versaoBaseId: nova.id },
+      })
+      for (const d of desatualizadas) await reabrirPedidoSobre(tx, d.pedidoId!, nova.id, agora)
       await lembrar()
     })
   } catch (e) {
