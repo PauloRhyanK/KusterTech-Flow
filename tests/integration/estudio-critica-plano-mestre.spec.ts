@@ -394,13 +394,21 @@ describe('crítico do plano mestre (E15a)', () => {
     ).toEqual({ ok: true })
   })
 
-  test('decidir duas vezes o mesmo achado recusa; ação que não vale para o achado também', async () => {
+  test('a mesma decisão repetida não muda nada; outra ação no achado decidido recusa', async () => {
     const { planoMestreId, plano } = await ideiaConsolidando()
     await consolidar(plano, AGORA)
     await criticar(criticaDoPrototipo(), min(1))
     const r = await ultimaRevisao(planoMestreId)
-    await decidir(r.id, 1, 'aceitar_risco')
-    await expect(decidir(r.id, 1, 'aceitar_risco')).rejects.toThrow('Este achado já foi decidido.')
+    await decidir(r.id, 1, 'aceitar_risco', 'Vale o risco.')
+    const antes = await db.decisaoSobreAchado.findFirstOrThrow({ where: { revisaoId: r.id } })
+    const planoAntes = await planoMestre(planoMestreId)
+    // clique duplo: sem efeito (também com o parceiro refazendo o plano, no fim)
+    await decidirAchado(a.admin, r.id, { indice: 1, acao: 'aceitar_risco' }, min(40))
+    expect(await db.decisaoSobreAchado.findFirstOrThrow({ where: { revisaoId: r.id } })).toEqual(
+      antes,
+    )
+    expect(await planoMestre(planoMestreId)).toEqual(planoAntes)
+    await expect(decidir(r.id, 1, 'corrigir')).rejects.toThrow('Este achado já foi decidido.')
     await expect(decidir(r.id, 0, 'aceitar_risco')).rejects.toThrow(
       'Esta ação não vale para este achado.',
     )
@@ -409,6 +417,10 @@ describe('crítico do plano mestre (E15a)', () => {
     )
     await expect(decidir(r.id, 9, 'corrigir')).rejects.toThrow('Achado não encontrado.')
     expect(await db.decisaoSobreAchado.count()).toBe(1)
+    expect((await pedir(min(41)))?.finalidade).toBe('consolidar')
+    await expect(
+      decidirAchado(a.admin, r.id, { indice: 1, acao: 'aceitar_risco' }, min(41)),
+    ).resolves.toBeUndefined()
   })
 
   test('decidir achado de revisão substituída recusa (invariante 8)', async () => {

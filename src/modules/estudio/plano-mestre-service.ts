@@ -251,7 +251,7 @@ const juntarPedidos = (antes: string | null, novo: string) =>
 
 /**
  * O dono decide um achado do crítico (tela 7). A revisão tem de ser a última do plano e já criticada; a ação tem de
- * valer para a classe do achado; cada achado é decidido uma vez. `corrigir` grava o texto do achado (com a nota)
+ * valer para a classe do achado; cada achado é decidido uma vez (a mesma decisão de novo não muda nada). `corrigir` grava o texto do achado (com a nota)
  * em `pedidoDoDono`, zera as rodadas e o parceiro refaz (rodada nova); `discordar` (bloqueador) e `aceitar_risco`
  * (importante) só registram, e o plano é recalculado: sem bloqueador aberto a revisão vale como `criticada`.
  */
@@ -290,6 +290,16 @@ export async function decidirAchado(
     if (ultima?.id !== revisao.id || revisao.estado === 'substituida') {
       throw new ErroDeDominio(REVISAO_SUBSTITUIDA)
     }
+    const decisoes = revisao.decisoes.map((d) => ({
+      indice: d.indice,
+      acao: d.acao as AcaoNoAchado,
+      nota: d.nota,
+      por: d.decididoPorId ?? '',
+      em: d.decididoEm,
+    }))
+    // clique duplo: a mesma decisão já gravada não muda nada (nem espera o parceiro)
+    const jaDecidido = decisoes.find((d) => d.indice === e.indice)
+    if (jaDecidido?.acao === e.acao) return
     if (
       plano.estado === 'cancelado' ||
       plano.estado === 'uma_demanda' ||
@@ -301,13 +311,6 @@ export async function decidirAchado(
     if (lerCritica(revisao.critica) === null) {
       throw new ErroDeDominio('O crítico ainda não revisou esta versão.')
     }
-    const decisoes = revisao.decisoes.map((d) => ({
-      indice: d.indice,
-      acao: d.acao as AcaoNoAchado,
-      nota: d.nota,
-      por: d.decididoPorId ?? '',
-      em: d.decididoEm,
-    }))
     const achado = achadosDaRevisao(revisao.critica, decisoes)[e.indice]
     if (!achado) throw new ErroDeDominio('Achado não encontrado.')
     if (achado.decisao !== null) throw new ErroDeDominio(ACHADO_JA_DECIDIDO)
