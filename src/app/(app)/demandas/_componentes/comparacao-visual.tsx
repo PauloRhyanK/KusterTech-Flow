@@ -110,7 +110,7 @@ function TelaComparada({ demandaId, t }: { demandaId: string; t: ComparacoesDaTe
     <article className="space-y-3 rounded-padrao border border-border bg-surface p-3 md:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="text-sm font-[650] text-text-primary">{rotulo}</strong>
-        <span className="inline-flex items-center rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs text-text-secondary">
+        <span className="inline-flex items-center rounded-compacto border border-border bg-surface px-2.5 py-0.5 text-xs text-text-secondary">
           {linhaDoResumo(c)}
         </span>
         <span className="text-xs text-text-tertiary">

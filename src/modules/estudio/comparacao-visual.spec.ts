@@ -54,7 +54,11 @@ describe('resumoDaComparacao', () => {
 })
 
 describe('alturaCortada', () => {
-  test('só quando a comparação parou antes da maior altura', () => {
+  test('só quando o limite de 6000 px cortou a tela', () => {
+    // alturas um pouco diferentes não são corte (a diferença de altura já tem a sua frase)
+    expect(
+      alturaCortada({ alturaAprovada: 1500, alturaImplementada: 1490, alturaComparada: 1490 }),
+    ).toBeNull()
     expect(
       alturaCortada({ alturaAprovada: 7000, alturaImplementada: 6500, alturaComparada: 6000 }),
     ).toBe(6000)

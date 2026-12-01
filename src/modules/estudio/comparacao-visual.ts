@@ -65,13 +65,19 @@ export function resumoDaComparacao(c: {
   return base
 }
 
-/** A altura em que a comparação parou, quando parou antes da maior das duas telas (até 6000 px). */
+/** O limite de altura do teste no navegador (E20): acima disso a imagem é cortada. */
+export const ALTURA_MAXIMA_COMPARADA = 6000
+
+/**
+ * A altura em que a comparação parou, quando foi o limite de 6000 px que cortou uma das telas
+ * ("comparado até 6000 px"); a diferença comum de altura já tem a frase dela no resumo.
+ */
 export function alturaCortada(c: {
   alturaAprovada: number | null
   alturaImplementada: number | null
   alturaComparada: number | null
 }): number | null {
-  if (c.alturaComparada === null) return null
+  if (c.alturaComparada === null || c.alturaComparada < ALTURA_MAXIMA_COMPARADA) return null
   const maior = Math.max(c.alturaAprovada ?? 0, c.alturaImplementada ?? 0)
   return c.alturaComparada < maior ? c.alturaComparada : null
 }
