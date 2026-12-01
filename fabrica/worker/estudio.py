@@ -11,6 +11,10 @@ com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de
 o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
 do agente e é apagada no fim.
 
+Especialista (E12): o turno `especialista` roda igual à conversa (mesmo isolamento, web só liberada, mesmo laço de
+ferramentas), com o prompt `especialista.md` e o pacote do especialista (papel, pergunta, conversa); nunca escreve:
+nem `saida/`, nem desenhos.
+
 Desenhar (E8a): o turno `desenhar` muda uma tela só (`tela.html`, a versão base) a pedido do dono; ver
 `desenhar`.
 
@@ -51,6 +55,10 @@ PROMPT = pathlib.Path(__file__).resolve().parent / "prompts" / "parceiro.md"
 ARQUIVO_DA_TELA = "tela.html"
 PROMPT_DO_DESENHO = pathlib.Path(__file__).resolve().parent / "prompts" / "desenhar.md"
 FERRAMENTAS_DO_DESENHO = ("Read", "Glob", "Grep", f"Write(./{ARQUIVO_DA_TELA})", f"Edit(./{ARQUIVO_DA_TELA})")
+# turno `especialista` (E12): só fala e propõe
+PROMPT_DO_ESPECIALISTA = pathlib.Path(__file__).resolve().parent / "prompts" / "especialista.md"
+# o prompt de cada turno que roda pelo `turno` (o `consolidar` e o `criticar_plano` entram nas Tasks 9 e 14)
+PROMPTS = {"conversar": PROMPT, "especialista": PROMPT_DO_ESPECIALISTA}
 
 MAX_RODADAS = 3
 MAX_PEDIDOS_POR_RODADA = 3
@@ -468,10 +476,12 @@ def _pedidos(saida) -> list:
 
 def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, modelo: str,
           cancelar: threading.Event, flow, prazo_s: int, mcp_do_navegador: str | None = None,
-          config_git=None, archify: str | None = None) -> dict:
+          config_git=None, archify: str | None = None, prompt: pathlib.Path = PROMPT) -> dict:
     """`rodar_agente(comando, copia, cancelar, prazo_s=...)`; `config_git(repo) -> (url, base, cabecalho)`
-    para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta)."""
-    conversa = tarefa.get("conversa") or {}
+    para a ferramenta `ler_projeto` (sem ele, ler projeto vira falha da ferramenta). `prompt`: o de `PROMPTS`
+    pela finalidade; o especialista leva o pacote dele (`tarefa.especialista`) e nunca escreve."""
+    especialista = tarefa.get("finalidade") == "especialista"
+    conversa = (tarefa.get("especialista") if especialista else tarefa.get("conversa")) or {}
     turno_id = tarefa["execucaoId"]
     repo = conversa.get("repositorio")
     if repo:
@@ -479,7 +489,8 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     else:
         copia = ws.preparar_vazia(turno_id)
     try:
-        desenhos = desenhos_liberados(conversa)
+        # o especialista nunca grava arquivo, mesmo com "diagramas_e_telas" no pacote
+        desenhos = not especialista and desenhos_liberados(conversa)
         modo = "escrita" if desenhos else "leitura"
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas
         opcoes = opcoes_do_agente(conversa, mcp_do_navegador)
@@ -491,7 +502,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             preparar_saida(copia.limpa)
         pacote = json.dumps(pacote_do_agente, ensure_ascii=False, indent=2)
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
-        s = rodar_agente(ad.montar_comando(claude, montar_pedido(), modelo, modo, **opcoes),
+        s = rodar_agente(ad.montar_comando(claude, prompt.read_text(encoding="utf-8"), modelo, modo, **opcoes),
                          copia, cancelar, prazo_s=prazo_s)
         r = _resposta(s)
         rodadas = 0
