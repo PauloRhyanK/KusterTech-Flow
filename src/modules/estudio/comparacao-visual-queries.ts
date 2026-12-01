@@ -54,6 +54,8 @@ export async function comparacoesDaDemanda(
       alturaAprovada: l.alturaAprovada,
       alturaImplementada: l.alturaImplementada,
       alturaComparada: l.alturaComparada,
+      larguraComparada: l.larguraComparada,
+      larguraImplementada: l.larguraImplementada,
       motivo: l.motivo,
       versao: l.versaoId ? (numero.get(l.versaoId) ?? null) : null,
       rota: l.rota,

@@ -19,6 +19,8 @@ const pronta: ComparacaoMostrada = {
   alturaAprovada: 7000,
   alturaImplementada: 7100,
   alturaComparada: 6000,
+  larguraComparada: 1280,
+  larguraImplementada: 1280,
   motivo: null,
   versao: 3,
   rota: '/agenda/dados',
@@ -74,6 +76,42 @@ describe('ComparacaoVisual', () => {
     expect(screen.getByTestId('regioes').querySelectorAll('rect')).toHaveLength(2)
     // é informação: nada de selo de aprovado/reprovado
     expect(screen.queryByText(/reprovad|aprovada ✓|passou|falhou/i)).toBeNull()
+  })
+
+  test('captura de 1600 px: as regiões na escala do trecho comparado, a imagem recortada a ele', () => {
+    const larga: ComparacaoMostrada = {
+      ...pronta,
+      alturaAprovada: 900,
+      alturaImplementada: 1400,
+      alturaComparada: 900,
+      larguraComparada: 1280,
+      larguraImplementada: 1600,
+    }
+    render(<ComparacaoVisual demandaId={ID} telas={[tela({ atual: larga })]} />)
+    const svg = screen.getByTestId('regioes')
+    expect(svg.getAttribute('viewBox')).toBe('0 0 1280 900')
+    // a caixa tem a proporção do trecho comparado e esconde o resto da captura
+    const recorte = screen.getByTestId('recorte-comparado')
+    expect(recorte.style.paddingBottom).toBe(`${(900 / 1280) * 100}%`)
+    expect(recorte.className).toContain('overflow-hidden')
+    // a imagem inteira tem 1600 px: fica 125% da caixa, presa no canto de cima
+    expect(screen.getByRole('img', { name: 'Tela implementada' }).style.width).toBe('125%')
+    expect(
+      screen.getByText(
+        '3,2% diferente · 2 regiões · alturas diferentes (900 × 1400 px) · comparado até 900 px',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  test('comparação antiga sem a largura gravada não desenha regiões (não adivinha a escala)', () => {
+    render(
+      <ComparacaoVisual
+        demandaId={ID}
+        telas={[tela({ atual: { ...pronta, larguraComparada: null, larguraImplementada: null } })]}
+      />,
+    )
+    expect(screen.queryByTestId('regioes')).toBeNull()
+    expect(screen.getByRole('img', { name: 'Tela implementada' })).toBeInTheDocument()
   })
 
   test('falha mostra Sem comparação, nunca 0%', () => {

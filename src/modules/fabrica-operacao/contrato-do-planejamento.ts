@@ -243,6 +243,10 @@ export const comparacaoDoTesteSchema = z.discriminatedUnion('estado', [
     alturaImplementada: altura,
     /** Até onde a comparação foi (a menor das duas alturas, no máximo 6000 px): "comparado até 6000 px". */
     alturaComparada: z.number().int().min(1).max(6000),
+    /** Largura do trecho comparado (as regiões estão nesta escala); opcional: o worker antigo não manda. */
+    larguraComparada: z.number().int().min(1).max(1280).optional(),
+    /** Largura real da captura implementada (a página pode passar de 1280). */
+    larguraImplementada: z.number().int().min(1).max(100_000).optional(),
     implementadaId: z.uuid(),
     aprovadaId: z.uuid(),
     diferencaId: z.uuid(),

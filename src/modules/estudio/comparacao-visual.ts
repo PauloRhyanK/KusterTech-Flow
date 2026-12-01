@@ -19,6 +19,10 @@ export interface ComparacaoMostrada {
   alturaAprovada: number | null
   alturaImplementada: number | null
   alturaComparada: number | null
+  /** Largura do trecho comparado (escala das regiões); null nas comparações antigas. */
+  larguraComparada: number | null
+  /** Largura real da captura implementada. */
+  larguraImplementada: number | null
   motivo: string | null
   /** Número da versão aprovada comparada (vN); null quando a tela não tinha versão aprovada. */
   versao: number | null

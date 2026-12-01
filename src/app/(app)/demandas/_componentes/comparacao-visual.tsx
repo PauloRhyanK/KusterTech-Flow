@@ -20,9 +20,6 @@ const VISTAS: readonly { valor: Vista; rotulo: string }[] = [
   { valor: 'diferencas', rotulo: 'Diferenças' },
 ]
 
-/** A largura em que o teste compara (a do computador, E20): as regiões vêm nessa escala. */
-const LARGURA_COMPARADA = 1280
-
 const CLASSE_DO_TITULO = 'text-xs font-[600] uppercase tracking-[0.07em] text-text-secondary'
 
 /** "3,2% diferente · 2 regiões · comparado até 6000 px" (o corte só quando houve). */
@@ -41,12 +38,10 @@ function Imagem({
   demandaId,
   arquivoId,
   alt,
-  children,
 }: {
   demandaId: string
   arquivoId: string | null
   alt: string
-  children?: React.ReactNode
 }) {
   if (arquivoId === null) {
     return (
@@ -67,35 +62,69 @@ function Imagem({
       <span className="relative block">
         {/* eslint-disable-next-line @next/next/no-img-element -- arquivo privado servido pela rota com sessão */}
         <img src={src} alt={alt} className="block w-full" />
-        {children}
       </span>
     </a>
   )
 }
 
-function Regioes({ c }: { c: ComparacaoMostrada }) {
-  if (c.regioes.length === 0 || c.alturaImplementada === null) return null
+/**
+ * A implementada recortada ao trecho comparado (largura × altura comparadas), com as regiões por cima na mesma
+ * escala. A captura pode ser mais larga que o trecho (página com mais de 1280 px): ela fica presa no canto de
+ * cima e o que passa do trecho não aparece. Comparação antiga, sem a largura gravada: a captura inteira, sem
+ * regiões (não adivinha a escala). O link abre a captura inteira.
+ */
+function Implementada({ demandaId, c }: { demandaId: string; c: ComparacaoMostrada }) {
+  const lc = c.larguraComparada
+  const ac = c.alturaComparada
+  const li = c.larguraImplementada
+  if (c.implementadaId === null || lc === null || ac === null || li === null) {
+    return <Imagem demandaId={demandaId} arquivoId={c.implementadaId} alt="Tela implementada" />
+  }
+  const src = urlDoArquivo(demandaId, c.implementadaId)
   return (
-    <svg
-      data-testid="regioes"
-      aria-hidden="true"
-      viewBox={`0 0 ${LARGURA_COMPARADA} ${c.alturaImplementada}`}
-      preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-0 h-full w-full"
+    <a
+      href={src}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Abrir tela implementada em tamanho real"
+      className="block max-h-[480px] overflow-y-auto rounded-compacto border border-border bg-surface-subtle"
     >
-      {c.regioes.map((r, i) => (
-        <rect
-          key={i}
-          x={r.x}
-          y={r.y}
-          width={r.largura}
-          height={r.altura}
-          vectorEffect="non-scaling-stroke"
-          className="fill-none stroke-atencao"
-          strokeWidth={2}
+      <span
+        data-testid="recorte-comparado"
+        className="relative block overflow-hidden"
+        style={{ paddingBottom: `${(ac / lc) * 100}%` }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- arquivo privado servido pela rota com sessão */}
+        <img
+          src={src}
+          alt="Tela implementada"
+          className="absolute left-0 top-0 block h-auto max-w-none"
+          style={{ width: `${(li / lc) * 100}%` }}
         />
-      ))}
-    </svg>
+        {c.regioes.length > 0 && (
+          <svg
+            data-testid="regioes"
+            aria-hidden="true"
+            viewBox={`0 0 ${lc} ${ac}`}
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          >
+            {c.regioes.map((r, i) => (
+              <rect
+                key={i}
+                x={r.x}
+                y={r.y}
+                width={r.largura}
+                height={r.altura}
+                vectorEffect="non-scaling-stroke"
+                className="fill-none stroke-atencao"
+                strokeWidth={2}
+              />
+            ))}
+          </svg>
+        )}
+      </span>
+    </a>
   )
 }
 
@@ -135,9 +164,7 @@ function TelaComparada({ demandaId, t }: { demandaId: string; t: ComparacoesDaTe
             </div>
             <div data-testid="vista-implementada" className={classeDaVista('implementada')}>
               <span className="text-xs text-text-secondary">Implementada</span>
-              <Imagem demandaId={demandaId} arquivoId={c.implementadaId} alt="Tela implementada">
-                <Regioes c={c} />
-              </Imagem>
+              <Implementada demandaId={demandaId} c={c} />
             </div>
             <div data-testid="vista-diferencas" className={classeDaVista('diferencas')}>
               <span className="text-xs text-text-secondary">Diferenças</span>

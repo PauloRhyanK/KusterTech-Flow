@@ -181,6 +181,8 @@ async function comparacao(
         alturaAprovada: 1400,
         alturaImplementada: 1420,
         alturaComparada: 1400,
+        larguraComparada: 1280,
+        larguraImplementada: 1600,
         criadaEm,
         ...extra,
       },
@@ -214,6 +216,8 @@ describe('comparação na página da demanda (E20)', () => {
       implementadaId: imp,
       diferencaId: dif,
       aprovadaId: null,
+      larguraComparada: 1280,
+      larguraImplementada: 1600,
       regioes: [{ x: 10, y: 20, largura: 32, altura: 16 }],
     })
     expect(c.anteriores.map((a) => a.id)).toEqual([media, velha])
