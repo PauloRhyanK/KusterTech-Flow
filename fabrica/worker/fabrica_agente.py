@@ -35,6 +35,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 
 BASE = "/srv/fabrica-agente"
@@ -370,6 +371,18 @@ def _ler_a_chave(bruto: bytes) -> str | None:
     return valores[0] if len(valores) == 1 and _VALOR_DA_CHAVE.fullmatch(valores[0]) else None
 
 
+MARCA_DA_CHAVE = b"[chave]"
+
+
+def _repassar(origem, destino, chave: str) -> None:
+    """Copia `origem` para `destino` linha a linha, já com o valor da chave trocado (ele não tem quebra de linha)."""
+    valor = chave.encode()
+    with origem:
+        for linha in iter(origem.readline, b""):
+            destino.write(linha.replace(valor, MARCA_DA_CHAVE))
+            destino.flush()
+
+
 def _tem_chave_de_api(executor: str) -> bool:
     if executor != "claude":
         return False
@@ -439,7 +452,16 @@ def principal(args: list[str], base: str = BASE) -> int:
         desempacotar(pacote, pasta)
         return 0
     if comando == "entregar":
-        empacotar(pasta, saida=sys.stdout.buffer)
+        chave = chave_de_api()
+        if chave is None:
+            empacotar(pasta, saida=sys.stdout.buffer)
+            return 0
+        # usuário da chave de API: o pacote sai só se nenhum arquivo (nem nome) contém o valor. O tar não comprime,
+        # então o conteúdo de cada arquivo fica inteiro nele; a mensagem é fixa, sem o valor
+        pacote = empacotar(pasta)
+        if chave.encode() in pacote:
+            raise Recusado("pacote com a chave de API")
+        sys.stdout.buffer.write(pacote)
         return 0
     if comando == "limpar":
         shutil.rmtree(pasta, ignore_errors=True)
@@ -467,8 +489,19 @@ def principal(args: list[str], base: str = BASE) -> int:
         }
         if chave is not None:
             ambiente[VARIAVEL_DA_CHAVE] = chave
-        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites)
-        codigo = processo.wait()
+        if chave is None:
+            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites)
+            codigo = processo.wait()
+        else:
+            # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
+            # roda), com o valor trocado por `[chave]`
+            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            erro = threading.Thread(target=_repassar, args=(processo.stderr, sys.stderr.buffer, chave), daemon=True)
+            erro.start()
+            _repassar(processo.stdout, sys.stdout.buffer, chave)
+            codigo = processo.wait()
+            erro.join()
         _devolver_credencial(casa, real, executor)
         return codigo
     raise Recusado(f"comando desconhecido: {comando}")

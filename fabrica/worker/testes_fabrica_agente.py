@@ -6,6 +6,7 @@ import stat
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -436,7 +437,8 @@ class ChaveDeApiTest(unittest.TestCase):
             return os.stat_result((stat.S_IFMT(r.st_mode) | modo, r.st_ino, r.st_dev, nlink, uid, gid, r.st_size,
                                    int(r.st_atime), int(r.st_mtime), int(r.st_ctime)))
 
-        usuario = mock.Mock(pw_dir=str(self.real), pw_name=self.USUARIO, pw_gid=self.GID)
+        usuario = mock.MagicMock(pw_dir=str(self.real), pw_name=self.USUARIO, pw_gid=self.GID)
+        usuario.__getitem__.return_value = self.USUARIO  # o tarfile lê o nome do dono pelo índice
         return [
             mock.patch.object(fa, "CHAVES", str(self.chaves)),
             mock.patch.object(fa.os, "fstat", side_effect=falso),
@@ -541,6 +543,89 @@ class ChaveDeApiTest(unittest.TestCase):
         (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
         visto = self._rodar()
         self.assertIsNone(visto["chave"])
+
+    def _entregar(self, **kw) -> bytes:
+        saida = io.BytesIO()
+
+        def chamar():
+            with mock.patch.object(fa.sys, "stdout", mock.Mock(buffer=saida)):
+                return fa.principal(["entregar", ID], base=str(self.base))
+
+        self.assertEqual(self._com(self._ambiente(**kw), chamar), 0)
+        return saida.getvalue()
+
+    def test_entregar_com_a_chave_num_arquivo_e_recusado_sem_o_valor(self):
+        """Revisão final I6a: o agente não devolve a chave dentro do pacote (nem em arquivo escondido)."""
+        self._escrever_chave()
+        (self.base / ID / "ok.txt").write_text("nada aqui")
+        (self.base / ID / "sub").mkdir()
+        (self.base / ID / "sub" / ".vazou").write_text(f"export X={CHAVE_FALSA}\n")
+        saida = io.BytesIO()
+
+        def chamar():
+            with mock.patch.object(fa.sys, "stdout", mock.Mock(buffer=saida)):
+                fa.principal(["entregar", ID], base=str(self.base))
+
+        with self.assertRaises(fa.Recusado) as caso:
+            self._com(self._ambiente(), chamar)
+        self.assertEqual(str(caso.exception), "pacote com a chave de API")
+        self._sem_a_chave(caso.exception)
+        self.assertEqual(saida.getvalue(), b"")
+
+    def test_entregar_com_a_chave_e_pacote_limpo_sai_como_sempre(self):
+        self._escrever_chave()
+        (self.base / ID / "ok.txt").write_text("nada aqui")
+        nomes = tarfile.open(fileobj=io.BytesIO(self._entregar())).getnames()
+        self.assertEqual(nomes, ["ok.txt"])
+
+    def test_entregar_sem_chave_nao_confere_o_conteudo(self):
+        (self.base / ID / "ok.txt").write_text(CHAVE_FALSA)  # sem arquivo da chave: nada a proteger
+        self.assertEqual(tarfile.open(fileobj=io.BytesIO(self._entregar())).getnames(), ["ok.txt"])
+
+    def _rodar_saida(self, codigo: str) -> tuple[list, bytes]:
+        """Roda `codigo` com a chave e devolve (escritas na saída padrão com o instante, saída de erro)."""
+        programa = self.base / "falso.py"
+        programa.write_text(codigo)
+        escritas, erro = [], io.BytesIO()
+
+        class Saida:
+            def write(self, dados):
+                escritas.append((time.monotonic(), bytes(dados)))
+
+            def flush(self):
+                pass
+
+        def chamar():
+            with mock.patch.object(fa, "PREFIXOS", {"claude": "/"}), mock.patch.object(fa, "exigir_do_root"), \
+                    mock.patch.object(fa.sys, "stdout", mock.Mock(buffer=Saida())), \
+                    mock.patch.object(fa.sys, "stderr", mock.Mock(buffer=erro)):
+                return fa.principal(["rodar", ID, sys.executable, str(programa)], base=str(self.base))
+
+        self.assertEqual(self._com(self._ambiente(), chamar), 0)
+        return escritas, erro.getvalue()
+
+    def test_rodar_com_a_chave_troca_o_valor_na_saida_e_no_erro(self):
+        """Revisão final I6b: o valor nunca sai do auxiliar; o resto da saída passa igual."""
+        self._escrever_chave()
+        escritas, erro = self._rodar_saida(
+            "import os, sys\n"
+            "k = os.environ['ANTHROPIC_API_KEY']\n"
+            "print('{\"type\": \"x\", \"k\": \"' + k + '\"}', flush=True)\n"
+            "print('erro ' + k + ' fim', file=sys.stderr, flush=True)\n"
+        )
+        saida = b"".join(d for _, d in escritas)
+        self.assertEqual(saida, b'{"type": "x", "k": "[chave]"}\n')
+        self.assertEqual(erro, b"erro [chave] fim\n")
+        self.assertNotIn(CHAVE_FALSA.encode(), saida + erro)
+
+    def test_rodar_com_a_chave_repassa_a_saida_linha_a_linha(self):
+        """O worker lê o stream-json do Claude enquanto ele roda: cada linha sai assim que chega."""
+        self._escrever_chave()
+        escritas, _ = self._rodar_saida(
+            "import time\nprint('um', flush=True)\ntime.sleep(0.6)\nprint('dois', flush=True)\n"
+        )
+        self.assertEqual([d for _, d in escritas], [b"um\n", b"dois\n"])
+        self.assertGreater(escritas[1][0] - escritas[0][0], 0.4)
 
     def test_arquivo_inseguro_e_recusado(self):
         casos = {
