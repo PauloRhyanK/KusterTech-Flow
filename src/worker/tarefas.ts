@@ -14,6 +14,7 @@ import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/d
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
 import { INTERVALO_DA_SINCRONIA_MS, sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { clienteDoop, doopConfigurado, type ClienteDoop } from '@/modules/estudio/doop'
+import { INTERVALO_DA_LIBERACAO_MS, liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import {
@@ -49,6 +50,7 @@ export function criarTarefasDoCiclo(d: {
   const ativos = d.ativos ?? modulosAtivos()
   const env = d.env ?? process.env
   let ultimaSincroniaDoCanvas: number | null = null
+  let ultimaLiberacao: number | null = null
   let doop: ClienteDoop | null = null
   // Em memória do processo: depois de reiniciar, a limpeza roda no primeiro ciclo.
   let ultimaLimpezaDeArquivos: number | null = null
@@ -326,6 +328,28 @@ export function criarTarefasDoCiclo(d: {
         }
       },
     },
+    // as filhas do plano mestre são do motor v2: sem a Fábrica 2.0, a tarefa não existe (E14b)
+    ...(ativos.has('fabrica-operacao')
+      ? [
+          {
+            nome: 'liberar-demandas-do-plano',
+            modulo: 'estudio' as const,
+            async executar(agora: Date) {
+              if (
+                ultimaLiberacao !== null &&
+                agora.getTime() - ultimaLiberacao < INTERVALO_DA_LIBERACAO_MS
+              ) {
+                return
+              }
+              ultimaLiberacao = agora.getTime()
+              const r = await liberarDemandasDosPlanos(agora)
+              if (r.liberadas + r.umas > 0) {
+                log.info({ tarefa: 'liberar-demandas-do-plano', ...r }, 'filhas do plano liberadas')
+              }
+            },
+          },
+        ]
+      : []),
     ...(doopConfigurado(env)
       ? [
           {

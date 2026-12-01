@@ -11,6 +11,7 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
 import { triagemSchema } from '@/modules/demandas/contrato'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
+import { filhasSegurasEsperandoODono } from '@/modules/estudio/liberacao'
 import {
   reunioesParaODecidir,
   type ConflitoDeReunioes,
@@ -184,7 +185,9 @@ export async function planejamentosNaPilha(
   if (!moduloAtivo('fabrica-operacao')) return []
   void agora // a espera sai do estado atual da conversa, sem janela de tempo
   try {
-    return await planejamentosEsperandoODono()
+    // filha de plano mestre segura por uma anterior encerrada sem ir ao ar (E14b, Pergunta 7)
+    const seguras = moduloAtivo('estudio') ? await filhasSegurasEsperandoODono() : []
+    return [...(await planejamentosEsperandoODono()), ...seguras]
   } catch (erro) {
     log.error({ erro: resumirErroParaLog(erro) }, 'decidir: planejamentos não lidos')
     return null
