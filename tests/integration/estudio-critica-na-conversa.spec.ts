@@ -6,6 +6,7 @@ import { planoDoPrototipo } from '@/modules/estudio/__fixtures__/plano-mestre'
 import { pedirCritica, pedirEspecialista } from '@/modules/estudio/especialista-service'
 import { obterConversa } from '@/modules/estudio/queries'
 import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import { TRAVA_DA_IDEIA } from '@/modules/estudio/service'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
@@ -222,5 +223,43 @@ describe('crítico sob pedido na conversa (E15b)', () => {
       selo: { texto: 'Proposta' },
       detalhe: 'especialista em segurança',
     })
+  })
+
+  test('corrida: o plano mestre nasce enquanto o pedido de crítica espera a trava → tela do crítico, sem pedido', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    let critica: ReturnType<typeof pedirCritica> | undefined
+    await db.$transaction(async (tx) => {
+      // quem consolida segura a ideia e cria o plano; o pedido de crítica chega no meio
+      await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+      critica = pedirCritica(a.admin, ideiaId, AGORA)
+      await new Promise((r) => setTimeout(r, 400))
+      await tx.planoMestre.create({
+        data: { ideiaId, projetoId: a.portal, titulo: 'Agenda online', estado: 'consolidando' },
+      })
+    })
+    expect(await critica!).toEqual({ destino: 'critica' })
+    expect(await db.pedidoDeEspecialista.count({ where: { ideiaId } })).toBe(0)
+  })
+
+  test('consolidar e pedir crítica juntos: nunca pedido do crítico da conversa com plano na mesa', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    const telas = await canvasCom(ideiaId, [['aprovada']])
+    const [, r] = await Promise.all([
+      pedirConsolidacao(
+        a.admin,
+        ideiaId,
+        {
+          projetoId: null,
+          repositorioId: a.repositorioId,
+          temTela: true,
+          telas: [telas[0]!.telaId],
+        },
+        AGORA,
+      ),
+      pedirCritica(a.admin, ideiaId, AGORA),
+    ])
+    const pedidos = await db.pedidoDeEspecialista.count({ where: { ideiaId } })
+    // ou o pedido entrou antes do plano (conversa), ou viu o plano (tela do crítico)
+    expect(r.destino === 'critica' ? pedidos === 0 : pedidos === 1).toBe(true)
   })
 })

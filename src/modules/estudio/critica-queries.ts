@@ -75,9 +75,13 @@ export async function obterCritica(
   const doPlano = (plano?.revisoes ?? []).filter(
     (r) => (r.conteudo as { tipo?: unknown } | null)?.tipo === 'plano_mestre',
   )
-  if (!plano || doPlano.length === 0) return null
+  // o plano que acabou de nascer (o "Pedir crítica" leva para cá) ainda sem versão: a tela diz que espera
+  const naMesa = ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'].includes(
+    plano?.estado ?? '',
+  )
+  if (!plano || (doPlano.length === 0 && !naMesa)) return null
 
-  const ultima = plano.revisoes.at(-1)!
+  const ultima = plano.revisoes.at(-1) ?? null
   // a versão mostrada: a última criticada (enquanto o planejador refaz, a crítica anterior continua na tela)
   const criticadas = doPlano.filter((r) => lerCritica(r.critica) !== null)
   const mostrada = criticadas.at(-1) ?? null
@@ -132,7 +136,7 @@ export async function obterCritica(
     turnos.some((t) => t.finalidade === 'criticar_plano') ||
     (estado === 'em_critica' &&
       plano.pedidoDoDono === null &&
-      ultima.estado === 'validada' &&
+      ultima?.estado === 'validada' &&
       ultima.critica === null)
   const planejadorTrabalhando =
     turnos.some((t) => t.finalidade === 'consolidar') ||
@@ -144,7 +148,7 @@ export async function obterCritica(
       ? ESPERANDO_O_PLANEJADOR
       : null
 
-  const ehUltima = mostrada !== null && mostrada.id === ultima.id
+  const ehUltima = mostrada !== null && mostrada.id === ultima?.id
   const { base } = await painelDoPlano(db, ideiaId, plano)
   const podeAprovar = podeAprovarPlanoMestre({
     plano: { estado },

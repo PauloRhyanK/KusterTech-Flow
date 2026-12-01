@@ -162,4 +162,19 @@ describe('tela do crítico (E15b)', () => {
     expect(tela).toMatchObject({ esperando: ESPERANDO_O_PLANEJADOR, decidir: false })
     expect(tela!.achados[0]!.decisao?.acao).toBe('corrigir')
   })
+
+  test('plano que acabou de nascer, sem versão: a tela abre e diz que o planejador trabalha', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    await db.planoMestre.create({
+      data: { ideiaId, projetoId: a.portal, titulo: 'Agenda online', estado: 'consolidando' },
+    })
+    const tela = await obterCritica(a.admin, ideiaId, min(1))
+    expect(tela).toMatchObject({
+      esperando: ESPERANDO_O_PLANEJADOR,
+      achados: [],
+      revisaoId: null,
+      decidir: false,
+      podeAprovar: { ok: false },
+    })
+  })
 })

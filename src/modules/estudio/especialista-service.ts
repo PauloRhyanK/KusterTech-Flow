@@ -53,19 +53,34 @@ export async function pedirEspecialista(
   if (pergunta.length > MAX_PERGUNTA_AO_ESPECIALISTA) {
     throw new ErroDeDominio('A pergunta passou do limite.')
   }
-  return criarPedido(s, ideiaId, { papel: e.papel, modelo: () => e.modelo, pergunta }, agora)
+  const r = await criarPedido(
+    s,
+    ideiaId,
+    { papel: e.papel, modelo: () => e.modelo, pergunta },
+    agora,
+  )
+  // só o crítico olha o plano mestre; os papéis do chip sempre entram na fila
+  if (r.destino !== 'conversa') throw new ErroDeDominio('Escolha um especialista.')
+  return { pedidoId: r.pedidoId }
 }
+
+/** Estados em que o plano mestre ainda está na mesa (não aprovado, cancelado ou virado uma demanda só). */
+const PLANO_NA_MESA = ['consolidando', 'em_critica', 'espera_o_dono', 'pronto']
 
 /**
  * O pedido na fila da ideia, revalidado sob a trava da ideia (ideia vista, em conversa, modelo com conta ligada,
  * fila com vaga). `modelo` recebe o parceiro da ideia lido sob a trava (o crítico usa o outro modelo dele).
+ * Crítico: a linha do plano mestre é presa e relida depois da linha da ideia (ordem das travas); com plano na
+ * mesa, o crítico é o do plano (`destino: 'critica'`) e nada entra na fila.
  */
 async function criarPedido(
   s: Sujeito,
   ideiaId: string,
   e: { papel: Papel; modelo: (parceiro: string) => string; pergunta: string },
   agora: Date,
-): Promise<{ pedidoId: string }> {
+): Promise<
+  { destino: 'conversa'; pedidoId: string } | { destino: 'critica'; pedirRevisao: boolean }
+> {
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   return db.$transaction(async (tx) => {
     // ideia → linha da ideia (a ordem de quem escreve na conversa)
@@ -85,13 +100,36 @@ async function criarPedido(
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(NAO_ENCONTRADA)
     exigirConversa(ideia.estado)
     if (e.papel === 'auditoria') await exigirAuditoria(tx, ideia)
-    // clique duplo no "Pedir crítica": o pedido do crítico que já está na fila vale
     if (e.papel === 'critico') {
+      // ideia → linha da ideia → linha do plano mestre: o plano que nasceu enquanto o pedido esperava a trava vale
+      await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+      const plano = await tx.planoMestre.findUnique({
+        where: { ideiaId },
+        select: {
+          estado: true,
+          revisoes: {
+            orderBy: { numero: 'desc' },
+            take: 1,
+            select: { estado: true, critica: true },
+          },
+        },
+      })
+      if (plano && PLANO_NA_MESA.includes(plano.estado)) {
+        const ultima = plano.revisoes[0]
+        return {
+          destino: 'critica' as const,
+          pedirRevisao:
+            plano.estado === 'espera_o_dono' &&
+            ultima?.estado === 'validada' &&
+            ultima.critica === null,
+        }
+      }
+      // clique duplo no "Pedir crítica": o pedido do crítico que já está na fila vale
       const aberto = await tx.pedidoDeEspecialista.findFirst({
         where: { ideiaId, papel: 'critico', estado: { in: ['aberto', 'em_curso'] } },
         select: { id: true },
       })
-      if (aberto) return { pedidoId: aberto.id }
+      if (aberto) return { destino: 'conversa' as const, pedidoId: aberto.id }
     }
     const modelo = e.modelo(ideia.parceiro)
     if (lerModeloDoEspecialista(modelo, await contasLigadas(tx)) === null) {
@@ -116,15 +154,12 @@ async function criarPedido(
       select: { id: true },
     })
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
-    return { pedidoId: pedido.id }
+    return { destino: 'conversa' as const, pedidoId: pedido.id }
   })
 }
 
-/** Estados em que o plano mestre ainda está na mesa (não aprovado, cancelado ou virado uma demanda só). */
-const PLANO_NA_MESA = ['consolidando', 'em_critica', 'espera_o_dono', 'pronto']
-
 /**
- * "Pedir crítica" na conversa (decisão 8). Com uma versão do plano mestre na mesa, o crítico é o do plano: a tela 7
+ * "Pedir crítica" na conversa (decisão 8). Com o plano mestre na mesa, o crítico é o do plano: a tela 7
  * (e, se a última versão válida ainda não foi criticada e o plano esperava o dono, ela volta à vez do crítico).
  * Sem plano mestre, o crítico da conversa revisa o painel e as telas com o outro modelo do parceiro; cada
  * bloqueador dele vira pendência que bloqueia (`aplicarDoEspecialista`).
@@ -135,43 +170,23 @@ export async function pedirCritica(
   agora: Date = new Date(),
 ): Promise<{ destino: 'critica' } | { destino: 'conversa'; pedidoId: string }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
-  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
-  const ideia = await db.ideia.findUnique({
-    where: { id: ideiaId },
-    select: { clienteId: true, projetoId: true },
-  })
-  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(NAO_ENCONTRADA)
-  const plano = await db.planoMestre.findUnique({
-    where: { ideiaId },
-    select: {
-      estado: true,
-      revisoes: {
-        orderBy: { numero: 'desc' },
-        take: 1,
-        select: { estado: true, critica: true, conteudo: true },
-      },
-    },
-  })
-  const ultima = plano?.revisoes[0]
-  const ehPlanoMestre = (ultima?.conteudo as { tipo?: unknown } | null)?.tipo === 'plano_mestre'
-  if (plano && PLANO_NA_MESA.includes(plano.estado) && ultima && ehPlanoMestre) {
-    if (
-      plano.estado === 'espera_o_dono' &&
-      ultima.estado === 'validada' &&
-      ultima.critica === null
-    ) {
-      // revalida tudo sob as travas; idempotente
-      await pedirRevisaoDoCritico(s, ideiaId, agora)
-    }
-    return { destino: 'critica' }
-  }
-  const { pedidoId } = await criarPedido(
+  const r = await criarPedido(
     s,
     ideiaId,
     { papel: 'critico', modelo: modeloDoCritico, pergunta: '' },
     agora,
   )
-  return { destino: 'conversa', pedidoId }
+  if (r.destino === 'conversa') return r
+  if (r.pedirRevisao) {
+    try {
+      // revalida tudo sob as travas; idempotente
+      await pedirRevisaoDoCritico(s, ideiaId, agora)
+    } catch (erro) {
+      // o estado mudou no meio: a tela 7 mostra o que vale agora
+      if (!(erro instanceof ErroDeDominio)) throw erro
+    }
+  }
+  return { destino: 'critica' }
 }
 
 /**
