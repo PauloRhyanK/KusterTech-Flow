@@ -258,6 +258,7 @@ export function Conversa({
             ferramentasManuais={tela.ferramentasManuais}
             desenhos={tela.desenhos}
             webLiberada={ideia.webLiberada}
+            pesquisaSoComClaude={ideia.pesquisaSoComClaude}
             siteDoProjeto={ideia.siteDoProjeto}
             fechada={fechada}
             reunioes={reunioes}

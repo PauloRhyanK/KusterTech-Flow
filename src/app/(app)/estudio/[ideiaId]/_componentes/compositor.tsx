@@ -50,6 +50,8 @@ export interface PropsDoCompositor {
   /** Modo de "Diagramas e Canvas": chips Diagrama e Desenhar tela (E9). */
   desenhos: ModoDaFerramenta
   webLiberada: boolean
+  /** Web liberada com parceiro Codex ou Antigravity (E22): o texto "Pesquisa só com Claude" no lugar dos chips. */
+  pesquisaSoComClaude?: boolean
   /** Ideia consolidada ou arquivada: só leitura. */
   fechada: boolean
   /** Reuniões do projeto da ideia (E16); `null` sem projeto: o clipe só anexa arquivo ou áudio. */
@@ -199,6 +201,7 @@ export function Compositor({
   ferramentasManuais,
   desenhos,
   webLiberada,
+  pesquisaSoComClaude = false,
   fechada,
   reunioes = null,
   siteDoProjeto = null,
@@ -411,7 +414,12 @@ export function Compositor({
               </button>
             )
           })}
-        {webLiberada ? (
+        {webLiberada && pesquisaSoComClaude ? (
+          <span className={cn(CHIP, 'border-border text-text-secondary')}>
+            <Globe aria-hidden="true" className="size-3.5" />
+            Pesquisa só com Claude
+          </span>
+        ) : webLiberada ? (
           <>
             {/* no celular os chips somem (tela 3: só no computador); fica o aviso de que está liberada */}
             <span className={cn(CHIP, 'border-border text-text-secondary lg:hidden')}>

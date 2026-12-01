@@ -438,7 +438,7 @@ describe('revisão do #376', () => {
     expect((await pedir(agora))?.finalidade).toBe('desenhar')
   })
 
-  test('modelo ligado sem máquina que o declare: o pedido espera e o dono é avisado uma vez', async () => {
+  test('modelo ligado sem máquina que o declare: o pedido espera, o dono é avisado uma vez e o parceiro segue', async () => {
     const ideiaId = await ideiaEmConversa()
     // só a reserva (que nenhum worker declara) tem haiku
     await db.contaDeExecucao.update({
@@ -451,14 +451,15 @@ describe('revisão do #376', () => {
       { ...seguranca, modelo: 'claude:haiku' },
       AGORA,
     )
-    expect(await pedir()).toBeNull()
+    // E22: o especialista espera a máquina dele; a conversa com o parceiro não fica presa
+    expect((await pedir())?.finalidade).toBe('conversar')
     expect(await pedir(min(1))).toBeNull()
     const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
     expect(avisos.map((m) => m.texto)).toEqual([AVISO_DO_MODELO_FORA_DO_AR])
     expect(
       (await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } })).estado,
     ).toBe('aberto')
-    expect(await db.turnoDePlanejamento.count()).toBe(0)
+    expect(await db.turnoDePlanejamento.count({ where: { finalidade: 'especialista' } })).toBe(0)
   })
 })
 

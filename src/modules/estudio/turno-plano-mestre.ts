@@ -477,7 +477,12 @@ export async function turnoDoPlanoMestre(
   if (vez.tipo === 'criticar_plano') return turnoDoCritico(tx, ideia, plano, vez.revisaoId, e)
   const rotada = await e.escolherConta(ideia)
   if (rotada === null) return 'pular'
-  const pacote = await montarPacoteDaConsolidacao(tx, ideia, plano, vez.motivo)
+  const montado = await montarPacoteDaConsolidacao(tx, ideia, plano, vez.motivo)
+  // consolidar segue o parceiro (E22); web e navegador só com o Claude no P3
+  const pacote =
+    rotada.escolha.executor === 'claude'
+      ? montado
+      : { ...montado, ferramentas: { ...montado.ferramentas, web: false } }
   // a base do painel que o parceiro leu: a revisão nasce sobre ela (o que o dono aprovar depois a desatualiza)
   const { base } = await painelDoPlano(tx, ideia.id, plano)
   const turno = await tx.turnoDePlanejamento.create({
