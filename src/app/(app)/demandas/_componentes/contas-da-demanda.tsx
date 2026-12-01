@@ -6,7 +6,7 @@ import { MensagensDeEstado } from '@/app/(app)/projetos/_componentes/mensagens-d
 import { Button } from '@/components/ui/button'
 import type { AvisoDaChave, TipoDeAviso } from '@/modules/fabrica-operacao/avisos-da-chave'
 import type { FilaDaDemanda, SituacaoDaFila } from '@/modules/fabrica-operacao/queries-da-fila'
-import { CampoDaFila } from './campo-da-fila'
+import { CampoDaFila, CLASSE_DO_SELO } from './campo-da-fila'
 import { quandoVolta } from './modelo-escolhido'
 
 const HORA = new Intl.DateTimeFormat('pt-BR', {
@@ -47,10 +47,7 @@ const TEXTO_DO_AVISO: Record<TipoDeAviso, string> = {
   custo_nao_informado: 'Uma execução não informou o custo',
 }
 
-const SELO_BASE = 'whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs'
-const SELO_NEUTRO = `${SELO_BASE} border-border-strong text-text-secondary`
-const SELO_CHAVE = `${SELO_BASE} border-atencao/60 text-atencao`
-const SELO_AGORA = `${SELO_BASE} border-sucesso/60 text-sucesso`
+const { neutro: SELO_NEUTRO, chave: SELO_CHAVE, agora: SELO_AGORA } = CLASSE_DO_SELO
 
 function LinhaDaSituacao({ situacao, agora }: { situacao: SituacaoDaFila; agora: Date }) {
   let texto: string
@@ -120,6 +117,7 @@ function MudarAFila({
       <CampoDaFila
         id={`fila-${demandaId}`}
         opcoes={fila.opcoes}
+        conhecidas={fila.contas}
         contas={contas}
         aoMudarContas={setContas}
         teto={teto}

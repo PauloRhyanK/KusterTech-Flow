@@ -110,4 +110,39 @@ describe('ContasDaDemanda', () => {
     expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
     expect(form.get('tetoApiUsd')).toBe('80')
   })
+
+  test('conta da fila que não é mais opção aparece desligada e não some ao salvar', async () => {
+    const salvar = vi.mocked(alterarFilaDaDemandaAction)
+    salvar.mockClear()
+    // a chave foi desligada: continua na fila, mas não é mais opção
+    render(
+      <ContasDaDemanda demandaId="d1" fila={fila({ opcoes: [RESERVA] })} agora={AGORA} podeMudar />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Mudar' }))
+    const linhaDaChave = screen.getByRole('button', { name: 'Tirar Chave de API' }).closest('li')!
+    expect(linhaDaChave).toHaveTextContent('desligada')
+    expect(screen.getByLabelText(/Gastar até/)).toHaveValue(50)
+    await userEvent.click(screen.getByRole('button', { name: 'Descer Claude reserva' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(salvar).toHaveBeenCalled())
+    const form = salvar.mock.calls.at(-1)![1] as FormData
+    expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
+    expect(form.get('tetoApiUsd')).toBe('50')
+  })
+
+  test('conta desligada sai da fila pelo ✕', async () => {
+    const salvar = vi.mocked(alterarFilaDaDemandaAction)
+    salvar.mockClear()
+    render(
+      <ContasDaDemanda demandaId="d1" fila={fila({ opcoes: [RESERVA] })} agora={AGORA} podeMudar />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Mudar' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Tirar Chave de API' }))
+    expect(screen.queryByLabelText(/Gastar até/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(salvar).toHaveBeenCalled())
+    const form = salvar.mock.calls.at(-1)![1] as FormData
+    expect(form.getAll('contas')).toEqual(['fabrica-reserva'])
+    expect(form.get('tetoApiUsd')).toBeNull()
+  })
 })
