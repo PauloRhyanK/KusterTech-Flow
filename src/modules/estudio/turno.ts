@@ -636,7 +636,8 @@ async function falhasDoDesenho(
 
 /**
  * Pedidos `em_curso` cujo turno terminou sem versão (falha, saída inválida, reserva vencida): voltam a `aberto`
- * para o próximo turno; na terceira falha seguida o pedido é dado por falho e o dono é avisado na conversa.
+ * para o próximo turno; na terceira falha seguida o pedido é dado por falho e o dono é avisado na conversa. Se o
+ * dono editou a tela no Doop no meio, o pedido nasce de novo sobre a versão dele (decisão 14).
  */
 export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void> {
   const pedidos = await tx.pedidoNaTela.findMany({
@@ -645,6 +646,7 @@ export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void>
       id: true,
       telaId: true,
       turnoId: true,
+      versaoBaseId: true,
       criadoEm: true,
       tela: { select: { canvas: { select: { ideiaId: true } } } },
     },
@@ -664,6 +666,18 @@ export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void>
   for (const p of pedidos) {
     if (p.turnoId !== null && ativos.has(p.turnoId)) continue
     const ideiaId = p.tela.canvas.ideiaId
+    // decisão 14: o dono editou a tela no Doop durante o turno; o pedido volta sobre a versão dele
+    const vigente = versaoVigente(
+      await tx.versaoDaTela.findMany({
+        where: { telaId: p.telaId },
+        orderBy: { numero: 'desc' },
+        select: { id: true, numero: true, estado: true, autor: true },
+      }),
+    )
+    if (vigente && vigente.id !== p.versaoBaseId && vigente.autor === 'dono_no_doop') {
+      await reabrirPedidoSobre(tx, p.id, vigente.id, agora)
+      continue
+    }
     const { falhasSeguidas } = await falhasDoDesenho(tx, ideiaId, p.criadoEm)
     if (falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
       await tx.pedidoNaTela.update({ where: { id: p.id }, data: { estado: 'falhou' } })
