@@ -1643,10 +1643,17 @@ async function avisarGastoNaChave(
 /**
  * O custo que o worker informou vai para a execução. Na chave de API, custo ausente fica nulo (conta como zero
  * no gasto) e a demanda ganha o aviso `custo_nao_informado`; `incerto` ainda não encerrou, então não avisa.
+ * Reconciliar (execução de etapa na geração > 1) só lê o GitHub, sem rodar o agente: sem custo, sem aviso.
  */
 async function registrarCusto(
   tx: Tx,
-  execucao: { id: string; etapaId: string; conta: string | null },
+  execucao: {
+    id: string
+    etapaId: string
+    conta: string | null
+    finalidade: string
+    geracao: number
+  },
   envio: EnvioDeResultado,
   agora: Date,
 ): Promise<void> {
@@ -1658,7 +1665,13 @@ async function registrarCusto(
     await avisarGastoNaChave(tx, execucao, envio.custoUsd, agora)
     return
   }
-  if (envio.resultado.tipo === 'incerto' || !(await ehContaDaChave(tx, execucao.conta))) return
+  const reconciliou = execucao.finalidade === 'executar' && execucao.geracao > 1
+  if (
+    envio.resultado.tipo === 'incerto' ||
+    reconciliou ||
+    !(await ehContaDaChave(tx, execucao.conta))
+  )
+    return
   const { revisao } = await tx.etapaOperacional.findUniqueOrThrow({
     where: { id: execucao.etapaId },
     select: { revisao: { select: { plano: { select: { demandaId: true } } } } },

@@ -306,6 +306,31 @@ describe('custo no resultado do worker', () => {
     expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(0)
   })
 
+  test('reconciliar sem custoUsd numa execução da chave não avisa custo não informado', async () => {
+    await plano(demandaId, [etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ conta: 'fabrica-api' })
+    // a reserva venceu: a mesma execução volta como reconciliar, que não roda o agente (sem custo)
+    const reconciliar = await pegarTarefa(w1, depois(60 * 24))
+    expect(reconciliar).toMatchObject({
+      execucaoId: t!.execucaoId,
+      tipo: 'reconciliar',
+      geracao: 2,
+    })
+    await receberResultado(
+      w1,
+      {
+        idExterno: 'res-reconciliar',
+        execucaoId: t!.execucaoId,
+        geracao: 2,
+        resultado: { tipo: 'pr_aberto', prUrl: 'https://github.com/exemplo/flow/pull/5' },
+      },
+      depois(60 * 24 + 1),
+    )
+    const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
+    expect(demanda.avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
+  })
+
   test('resultado sem custoUsd numa assinatura não avisa nada', async () => {
     const naReserva = await criarDemanda(['fabrica-reserva'], null)
     await plano(naReserva, [etapa('a')])
