@@ -72,3 +72,5 @@ FABRICA_RESPOSTA_INICIO
 FABRICA_RESPOSTA_FIM
 
 `veredito` é `aprovado` ou `ajustar`; `gravidade` é `alta`, `media` ou `baixa`.
+
+Responda só com o JSON pedido entre os marcadores, sem cercas de código: vale para qualquer executor (Claude, Codex ou Antigravity).

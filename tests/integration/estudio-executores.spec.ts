@@ -10,6 +10,8 @@ import { pedirMudancaNaTela } from '@/modules/estudio/canvas-service'
 import { pedirEspecialista } from '@/modules/estudio/especialista-service'
 import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import { obterConversa } from '@/modules/estudio/queries'
+import { AVISO_DE_FALHAS } from '@/modules/estudio/model'
+import { usarFerramenta } from '@/modules/estudio/recepcao-do-worker'
 import { liberarWeb } from '@/modules/estudio/service'
 import {
   AVISO_DA_WEB_SO_CLAUDE,
@@ -283,5 +285,91 @@ describe('especialista e crítico de qualquer executor (E22)', () => {
       executor: 'claude',
       modelo: 'sonnet',
     })
+  })
+})
+
+describe('resposta estruturada no Codex e no Antigravity (E22)', () => {
+  const usar = (turnoId: string, corpo: unknown) =>
+    usarFerramenta(
+      `Bearer ${a.token}`,
+      turnoId,
+      {
+        authorization: `Bearer ${a.token}`,
+        contentType: 'application/json',
+        contentLength: null,
+        corpo: async () => JSON.stringify(corpo),
+      },
+      AGORA,
+    )
+
+  test('ideia com parceiro Codex conversa, pede a base de conhecimento e grava a mensagem com "Codex GPT-6.2 Sol"', async () => {
+    const ideiaId = await ideiaCom(CODEX)
+    const t = await pedir()
+    expect(t).toMatchObject({ finalidade: 'conversar', executor: 'codex' })
+    expect(t!.conversa!.ferramentas.liberadas).toContain('conhecimento')
+    const r = await usar(t!.execucaoId, { ferramenta: 'conhecimento', consulta: 'retorno' })
+    expect(r.status).toBe(200)
+    expect(
+      await responder(t!, {
+        mensagem: 'Pela base, o retorno é até 30 dias.',
+        ferramentasUsadas: [{ nome: 'conhecimento', resumo: 'Retorno', fontes: [] }],
+      }),
+    ).toBe('aplicado')
+    const tela = await obterConversa(a.admin, ideiaId, min(1))
+    const fala = tela!.mensagens.find((m) => m.autor === 'parceiro')
+    expect(fala).toMatchObject({
+      quem: 'Codex GPT-6.2 Sol',
+      texto: 'Pela base, o retorno é até 30 dias.',
+    })
+    expect(tela!.ideia.parceiroRotulo).toBe('Codex · GPT-6.2 Sol')
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno).toMatchObject({ conta: 'fabrica-codex', modelo: 'gpt-6.2-sol' })
+  })
+
+  test('especialista Antigravity fala com o rótulo do executor real', async () => {
+    const ideiaId = await ideiaCom('claude:opus')
+    await pedirEspecialista(
+      a.admin,
+      ideiaId,
+      { papel: 'dados', modelo: AGY, pergunta: 'Guardar por quanto tempo?' },
+      min(-1),
+    )
+    const t = await pedir()
+    expect(t?.finalidade).toBe('especialista')
+    expect(await responder(t!, { mensagem: 'Cinco anos, pela regra do conselho.' })).toBe(
+      'aplicado',
+    )
+    const tela = await obterConversa(a.admin, ideiaId, min(1))
+    expect(tela!.mensagens.find((m) => m.autor === 'especialista')?.rotulo).toBe(
+      'Especialista em dados · Antigravity Gemini 4 Neon · segunda opinião',
+    )
+  })
+
+  test('três falhas seguidas no Codex param a vez com o aviso de sempre, sem mudar o painel', async () => {
+    const ideiaId = await ideiaCom(CODEX)
+    const antes = await db.registroDaIdeia.count({ where: { ideiaId } })
+    let agora = AGORA
+    for (let i = 0; i < 3; i++) {
+      const t = await pedir(agora)
+      expect(t).toMatchObject({ finalidade: 'conversar', executor: 'codex' })
+      const r = await receberResultadoDoTurno(
+        a.workerId,
+        {
+          idExterno: randomUUID(),
+          turnoId: t!.execucaoId,
+          geracao: 1,
+          resultado: {
+            tipo: 'saida_invalida',
+            motivo: 'o agente não trouxe a resposta entre os marcadores',
+          },
+        },
+        agora,
+      )
+      expect(r).toBe('aplicado')
+      agora = new Date(agora.getTime() + 60 * 60_000)
+    }
+    expect(await pedir(agora)).toBeNull()
+    expect(await avisos(ideiaId)).toEqual([AVISO_DE_FALHAS])
+    expect(await db.registroDaIdeia.count({ where: { ideiaId } })).toBe(antes)
   })
 })

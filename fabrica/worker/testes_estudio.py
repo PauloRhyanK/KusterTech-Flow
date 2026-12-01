@@ -1286,3 +1286,10 @@ class ExtrairRespostaTest(unittest.TestCase):
         self.assertIsNone(estudio.extrair_resposta("não sei"))
         self.assertIsNone(estudio.extrair_resposta("```json\n[1, 2]\n```"))
         self.assertIsNone(estudio.extrair_resposta(None))
+
+
+class PromptsDosExecutoresTest(unittest.TestCase):
+    def test_todos_os_prompts_do_estudio_pedem_o_json_sem_cercas(self):
+        for prompt in (*estudio.PROMPTS.values(), estudio.PROMPT_DO_DESENHO):
+            texto = prompt.read_text(encoding="utf-8")
+            self.assertIn("Responda só com o JSON pedido entre os marcadores, sem cercas de código", texto, prompt.name)
