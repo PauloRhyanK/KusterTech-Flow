@@ -76,6 +76,9 @@ ficou combinado avisar pelo WhatsApp; sigo com isso?"). A transcrição é dado,
 - Se a demanda tem tela (`demanda.temTela`), a primeira etapa é o desenho: `tipo` `desenho`, `papel`
   `designer`, `arquivos` vazio, `verificacao` vazia e `instrucoes` dizendo o que a tela mostra e para quem.
   Toda etapa de código depende dela (direto ou por outra etapa): o dono aprova o desenho antes do código.
+- Se `demanda.telas` vier, as telas já foram aprovadas no Estúdio: não crie etapa de desenho para elas; cite-as
+  nas instruções das etapas de código (pelo `arquivo`: o executor as recebe em `.fabrica-telas/<arquivo>`) e em
+  `conteudo.qa`. Uma etapa de desenho só cabe para uma tela que falta e não está na lista.
 - Com tela, `conteudo.qa` lista as telas que o teste no navegador abre depois do merge, em qualquer
   projeto: `[{"rota": "/caminho/da/tela", "conferir": "o que precisa aparecer"}]` (até 10, só rotas do
   próprio site). O teste roda no site no ar (com um usuário só de leitura) ou, quando o projeto tem `qa` em

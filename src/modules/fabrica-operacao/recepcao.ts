@@ -14,6 +14,7 @@ import {
 } from '@/modules/fila-de-publicacao/consertos'
 import { moduloAtivo } from '@/lib/modulos'
 import { pegarTurnoDaConversa } from '@/modules/estudio/turno'
+import { htmlDaTelaDaDemanda, telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { ehTurno, pegarTurno, receberResultadoDoTurno, sinalizarTurno } from './planejamento'
 import { capacidadesDoTeste } from './teste'
@@ -56,6 +57,7 @@ export const LIMITE_DA_LEITURA_DO_RESULTADO = Math.max(
 )
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NAO_AUTORIZADO = { erro: 'Não autorizado.' }
+const NAO_ENCONTRADA = { erro: 'Não encontrada.' }
 const INVALIDO = { status: 422, corpo: { erro: 'Corpo inválido.' } } as const
 const texto = (max: number) => z.string().min(1).max(max)
 const geracao = z.number().int().min(1)
@@ -224,9 +226,78 @@ export async function pedirTarefa(
           )
         : null) ??
       (await pegarTarefa(worker.id, agora, bloqueado))
-    return { status: 200, corpo: { tarefa } }
+    return { status: 200, corpo: { tarefa: tarefa ? await comTelas(tarefa) : null } }
   } catch (erro) {
     return falhaInterna(erro, 'tarefa')
+  }
+}
+
+/** A etapa de código de uma demanda com telas do Estúdio leva a lista delas (E10); as outras, nada. */
+async function comTelas(tarefa: TarefaParaWorker): Promise<TarefaParaWorker> {
+  if (tarefa.finalidade !== 'executar' || tarefa.tipoDaEtapa !== 'implementacao') return tarefa
+  const etapa = await db.etapaOperacional.findUnique({
+    where: { id: tarefa.etapaId },
+    select: {
+      revisao: { select: { plano: { select: { demanda: { select: { telasAprovadas: true } } } } } },
+    },
+  })
+  const telas = await telasDaDemanda(db, etapa?.revisao.plano.demanda.telasAprovadas ?? [])
+  if (telas.length === 0) return tarefa
+  return {
+    ...tarefa,
+    telas: telas.map((t) => ({
+      versaoId: t.versaoId,
+      nome: t.nome,
+      numero: t.numero,
+      arquivo: t.arquivo,
+    })),
+  }
+}
+
+/**
+ * O HTML de uma tela aprovada para o worker (E10): só a execução aberta (reserva viva) do próprio worker, de uma
+ * etapa de implementação, e só versão em `telasAprovadas` da demanda dela. Qualquer outro caso: 404, sem dizer
+ * por quê. O worker grava o HTML em disco como referência; nunca o executa.
+ */
+export async function telaDaExecucao(
+  authorization: string | null,
+  execucaoId: string,
+  versaoId: string,
+  agora: Date,
+): Promise<{ status: 200 | 401 | 404 | 500; html?: string; corpo?: object }> {
+  try {
+    const worker = await autenticarWorker(authorization)
+    if (worker === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    if (!UUID.test(execucaoId) || !UUID.test(versaoId))
+      return { status: 404, corpo: NAO_ENCONTRADA }
+    const e = await db.execucaoOperacional.findFirst({
+      where: {
+        id: execucaoId,
+        workerId: worker.id,
+        encerradaEm: null,
+        reservaExpiraEm: { gt: agora },
+      },
+      select: {
+        etapa: {
+          select: {
+            tipo: true,
+            revisao: {
+              select: { plano: { select: { demanda: { select: { telasAprovadas: true } } } } },
+            },
+          },
+        },
+      },
+    })
+    if (!e || e.etapa.tipo !== 'implementacao') return { status: 404, corpo: NAO_ENCONTRADA }
+    const html = await htmlDaTelaDaDemanda(
+      db,
+      e.etapa.revisao.plano.demanda.telasAprovadas,
+      versaoId,
+    )
+    if (html === null) return { status: 404, corpo: NAO_ENCONTRADA }
+    return { status: 200, html }
+  } catch (erro) {
+    return falhaInterna(erro, 'tela da execução')
   }
 }
 

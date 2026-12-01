@@ -7,6 +7,7 @@ import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
+import { telasParaConsolidar } from './canvas-consolidacao'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
@@ -605,6 +606,12 @@ export interface DadosDaConsolidacao {
    * projetos ativos do motor novo com repositório, só os do cliente da ideia quando ela tem cliente.
    */
   projetos: { id: string; nome: string; repositorios: { id: string; nome: string }[] }[]
+  /**
+   * As telas do Canvas para "Telas desta demanda" (E10), na ordem do mapa; `null` sem canvas. `versao` é o
+   * número da aprovada que vai à demanda; sem ela, `motivo` diz por que a tela não pode ir.
+   */
+  telas:
+    { id: string; n: number; nome: string; versao: number | null; motivo: string | null }[] | null
 }
 
 /** O que a folha "Consolidar plano" precisa. `null` quando o leitor não vê a ideia. */
@@ -646,9 +653,18 @@ export async function obterConsolidacao(
       repositorios: { orderBy: { nomeCompleto: 'asc' }, select: { id: true, nomeCompleto: true } },
     },
   })
+  const doCanvas = await telasParaConsolidar(db, ideiaId)
   return {
     tituloPadrao: ideia.titulo,
     temTela: ideia.temTela,
+    telas:
+      doCanvas?.telas.map((t) => ({
+        id: t.id,
+        n: t.n,
+        nome: t.nome,
+        versao: t.resultado.ok ? t.resultado.numero : null,
+        motivo: t.resultado.ok ? null : t.resultado.motivo,
+      })) ?? null,
     projetoDaIdeia: ideia.projeto,
     projetos: projetos
       .filter((p) => podeLer({ clienteId: null, projetoId: p.id }, leitor))

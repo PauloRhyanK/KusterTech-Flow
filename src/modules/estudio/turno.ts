@@ -1108,12 +1108,17 @@ async function aplicarTelas(
     await criarTelaNoCanvas(tx, canvasId, { ...n, autor: 'conversa' })
   }
   for (const v of t.versoes) {
-    await novaVersaoDaTela(tx, v.telaId, {
-      html: v.html,
-      resumo: v.resumo,
-      autor: 'conversa',
-      sobre: v.sobre,
-    })
+    await novaVersaoDaTela(
+      tx,
+      v.telaId,
+      {
+        html: v.html,
+        resumo: v.resumo,
+        autor: 'conversa',
+        sobre: v.sobre,
+      },
+      agora,
+    )
   }
   return t.novas.length + t.versoes.length
 }

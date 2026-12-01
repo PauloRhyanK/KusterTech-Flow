@@ -85,7 +85,12 @@ function Folha({
   const [titulo, setTitulo] = useState(dados.tituloPadrao)
   const [projetoId, setProjetoId] = useState(pedeProjeto ? '' : (dados.projetos[0]?.id ?? ''))
   const [temTela, setTemTela] = useState(dados.temTela === false ? 'nao' : 'sim')
+  const [telas, setTelas] = useState<string[]>(() =>
+    (dados.telas ?? []).filter((t) => t.motivo === null).map((t) => t.id),
+  )
   const projeto = dados.projetos.find((p) => p.id === projetoId)
+  const marcar = (id: string, sim: boolean) =>
+    setTelas((atual) => (sim ? [...atual, id] : atual.filter((x) => x !== id)))
 
   return (
     <form action={acao} className="space-y-5">
@@ -160,27 +165,36 @@ function Folha({
         </div>
       ) : null}
 
-      <fieldset className="space-y-2">
-        <legend className={ROTULO}>Tem tela?</legend>
-        <div className="flex flex-wrap gap-2">
-          {[
-            { valor: 'sim', rotulo: 'Sim' },
-            { valor: 'nao', rotulo: 'Não' },
-          ].map((o) => (
-            <label key={o.valor} className={PILULA}>
-              <input
-                type="radio"
-                name="temTela"
-                value={o.valor}
-                checked={temTela === o.valor}
-                onChange={() => setTemTela(o.valor)}
-                className="sr-only"
-              />
-              {o.rotulo}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {dados.telas !== null ? (
+        <TelasDaDemanda telas={dados.telas} marcadas={telas} marcar={marcar} />
+      ) : null}
+
+      {telas.length > 0 ? (
+        // com telas aprovadas a demanda tem tela: a pergunta já está respondida
+        <input type="hidden" name="temTela" value="sim" />
+      ) : (
+        <fieldset className="space-y-2">
+          <legend className={ROTULO}>Tem tela?</legend>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { valor: 'sim', rotulo: 'Sim' },
+              { valor: 'nao', rotulo: 'Não' },
+            ].map((o) => (
+              <label key={o.valor} className={PILULA}>
+                <input
+                  type="radio"
+                  name="temTela"
+                  value={o.valor}
+                  checked={temTela === o.valor}
+                  onChange={() => setTemTela(o.valor)}
+                  className="sr-only"
+                />
+                {o.rotulo}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <div className="space-y-2">
         <Button type="submit" aria-busy={enviando} disabled={enviando}>
@@ -191,5 +205,67 @@ function Folha({
         </p>
       </div>
     </form>
+  )
+}
+
+/**
+ * "Telas desta demanda" (E10; tela 8 do protótipo): as aprovadas vêm marcadas; as outras ficam desabilitadas
+ * com o motivo (versão esperando o dono ou nunca aprovada).
+ */
+function TelasDaDemanda({
+  telas,
+  marcadas,
+  marcar,
+}: {
+  telas: NonNullable<DadosDaConsolidacao['telas']>
+  marcadas: string[]
+  marcar: (id: string, sim: boolean) => void
+}) {
+  const aprovadas = telas.filter((t) => t.motivo === null).length
+  return (
+    <fieldset className="space-y-2">
+      <legend className={ROTULO}>Telas desta demanda</legend>
+      <p className="text-xs text-text-secondary">
+        {aprovadas} de {telas.length} {telas.length === 1 ? 'aprovada' : 'aprovadas'}
+      </p>
+      {telas.length === 0 ? (
+        <p className="text-sm text-text-secondary">O Canvas ainda não tem telas.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {telas.map((t) => (
+            <li key={t.id}>
+              <label
+                className={`flex items-start gap-2.5 rounded-compacto border border-border px-3 py-2 text-sm ${
+                  t.motivo === null ? 'cursor-pointer text-text-primary' : 'text-text-tertiary'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  name="telas"
+                  value={t.id}
+                  disabled={t.motivo !== null}
+                  checked={marcadas.includes(t.id)}
+                  onChange={(e) => marcar(t.id, e.target.checked)}
+                  aria-describedby={t.motivo ? `tela-motivo-${t.id}` : undefined}
+                  className="mt-0.5 size-4 accent-action-primary"
+                />
+                <span className="min-w-0">
+                  <span className="block">
+                    Tela {t.n} · {t.nome}
+                    {t.versao !== null ? ` · v${t.versao}` : ''}
+                  </span>
+                  {t.motivo ? (
+                    <span id={`tela-motivo-${t.id}`} className="block text-xs text-text-secondary">
+                      {t.motivo}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-text-secondary">É protótipo, não código pronto.</p>
+    </fieldset>
   )
 }

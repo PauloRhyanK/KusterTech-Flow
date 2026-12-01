@@ -264,6 +264,23 @@ class Workspace:
         """O diff do head contra o ponto em que saiu da base (o que o PR muda)."""
         return self._git_limpa(copia, "diff", "--no-ext-diff", "--no-textconv", f"refs/heads/{base}...HEAD")
 
+    def arquivos_do_diff(self, copia: Copia, base: str) -> list[str]:
+        """Os caminhos que o PR muda (head contra o ponto em que saiu da base)."""
+        saida = self._git_limpa(copia, "diff", "--no-ext-diff", "--name-only", "--no-renames", f"refs/heads/{base}...HEAD")
+        return [linha for linha in saida.splitlines() if linha]
+
+    def excluir_do_git(self, copia: Copia, padrao: str) -> None:
+        """Põe `padrao` no `info/exclude` do repositório da cópia (o comum do espelho: vale para todas as
+        cópias dele); nada que case com ele entra no commit da Fábrica."""
+        caminho = pathlib.Path(self._git_limpa(copia, "rev-parse", "--git-path", "info/exclude"))
+        if not caminho.is_absolute():
+            caminho = copia.limpa / caminho
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        atual = caminho.read_text() if caminho.exists() else ""
+        if padrao not in atual.splitlines():
+            with open(caminho, "a") as f:
+                f.write(("" if atual == "" or atual.endswith("\n") else "\n") + padrao + "\n")
+
     def tem_mudancas(self, copia: Copia) -> bool:
         self._trazer_do_agente(copia)
         return self._git_limpa(copia, "status", "--porcelain", "--untracked-files=all") != ""

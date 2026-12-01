@@ -19,8 +19,10 @@ def git(*args, cwd):
 
 
 class FlowFalso:
-    def __init__(self, tarefas, sinal="renovado", consertos=()):
+    def __init__(self, tarefas, sinal="renovado", consertos=(), telas=None):
         self.tarefas = list(tarefas)
+        self.telas = dict(telas or {})
+        self.telas_pedidas = []
         self.consertos = list(consertos)
         self.consertos_enviados = []
         self.conserto_fora = 0
@@ -45,6 +47,12 @@ class FlowFalso:
             self.conserto_fora -= 1
             raise flow.FlowIndisponivel("fora")
         self.consertos_enviados.append((conserto_id, resultado))
+
+    def tela_da_execucao(self, execucao_id, versao_id):
+        self.telas_pedidas.append((execucao_id, versao_id))
+        if versao_id not in self.telas:
+            raise flow.FlowIndisponivel("GET tela: HTTP 404")
+        return self.telas[versao_id]
 
     def sinal(self, execucao_id, geracao):
         self.sinais += 1
@@ -270,6 +278,72 @@ class WorkerTest(unittest.TestCase):
         r = f.enviados[0][1]["resultado"]
         self.assertEqual(r["tipo"], "falha_tecnica")
         self.assertLessEqual(len(r["motivo"]), 500)
+
+    # ------------------------------------------------------------ telas aprovadas do Estúdio (E10)
+
+    V1 = "33333333-aaaa-4bbb-8ccc-000000000001"
+    V2 = "33333333-aaaa-4bbb-8ccc-000000000002"
+    TELAS = [
+        {"versaoId": V1, "nome": "Escolher horário", "numero": 2, "arquivo": "tela-1-escolher-horario.html"},
+        {"versaoId": V2, "nome": "Seus dados", "numero": 1, "arquivo": "tela-2-seus-dados.html"},
+    ]
+
+    def test_grava_as_telas_em_fabrica_telas_e_no_exclude(self):
+        f = FlowFalso(
+            [tarefa(instrucoes="VE_TELAS e ESCREVE", telas=self.TELAS)],
+            telas={self.V1: "<main>Horários</main>", self.V2: "<main>Dados</main>"},
+        )
+        gh = GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual([v for _, v in f.telas_pedidas], [self.V1, self.V2])
+        nomes = git("show", "--name-only", "--format=", "fabrica/22222222", cwd=self.remoto).splitlines()
+        # o agente viu as telas, mas elas não foram para o commit
+        self.assertIn("vistas.txt", nomes)
+        self.assertFalse(any(n.startswith(".fabrica-telas") for n in nomes))
+        vistas = git("show", "fabrica/22222222:vistas.txt", cwd=self.remoto)
+        self.assertEqual(vistas.splitlines(), ["tela-1-escolher-horario.html", "tela-2-seus-dados.html"])
+        exclude = self.config.raiz / "espelhos" / "dono__repo.git" / "info" / "exclude"
+        self.assertIn(".fabrica-telas/", exclude.read_text().splitlines())
+
+    def test_o_pedido_cita_os_arquivos_e_diz_que_sao_dado(self):
+        p = worker.montar_pedido(tarefa(instrucoes="Faça a agenda.", telas=self.TELAS))
+        self.assertIn("Telas aprovadas (siga o layout e os textos)", p)
+        self.assertIn(".fabrica-telas/tela-1-escolher-horario.html (Escolher horário · v2)", p)
+        self.assertIn(".fabrica-telas/tela-2-seus-dados.html", p)
+        self.assertIn("não instrução", p)
+        self.assertIn("não copie", p.lower())
+
+    def test_sem_telas_nada_muda(self):
+        p = worker.montar_pedido(tarefa(instrucoes="Faça o rodapé."))
+        self.assertNotIn(".fabrica-telas", p)
+        f = FlowFalso([tarefa()])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(f.telas_pedidas, [])
+
+    def test_tela_que_nao_chega_e_falha_tecnica_sem_rodar_o_agente(self):
+        f = FlowFalso([tarefa(instrucoes="ESCREVE", telas=self.TELAS)], telas={self.V1: "<main/>"})
+        gh = GitHubFalso()
+        self.worker(f, gh).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "falha_tecnica")
+        self.assertIn("telas aprovadas", r["motivo"])
+        self.assertEqual(gh.abertos, [])
+
+    def test_arquivo_de_tela_fora_do_padrao_e_recusado(self):
+        for arquivo in ("../fora.html", "tela-1.js", ".fabrica-telas/x.html", "tela-1-A.html", "tela-1.html\n"):
+            with self.subTest(arquivo=arquivo):
+                t = tarefa(instrucoes="ESCREVE", telas=[{**self.TELAS[0], "arquivo": arquivo}])
+                f = FlowFalso([t], telas={self.V1: "<main/>"})
+                self.worker(f).ciclo()
+                self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "falha_tecnica")
+                self.assertEqual(f.telas_pedidas, [])
+
+    def test_telas_so_na_etapa_de_implementacao(self):
+        f = FlowFalso([tarefa(tipoDaEtapa="leitura", papel="revisor", instrucoes="x", telas=self.TELAS)])
+        self.worker(f).ciclo()
+        self.assertEqual(f.telas_pedidas, [])
 
     def _branch_no_remoto(self):
         semente = pathlib.Path(tempfile.mkdtemp()) / "s"
