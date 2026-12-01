@@ -25,6 +25,7 @@ import {
   novaVersaoDaTela,
   reabrirPedidoSobre,
 } from './canvas-service'
+import { TRAVA_DA_IDEIA } from './service'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -943,6 +944,16 @@ export async function pegarTurnoDaConversa(
 const json = (v: unknown) => v as Prisma.InputJsonValue
 
 /**
+ * Trava da ideia e a linha dela (`FOR NO KEY UPDATE`), na ordem de quem escreve na conversa e no Canvas (pedir,
+ * aprovar, manter, consolidar): ideia → linha da ideia → telas. Quem aplica turno já segura a
+ * TRAVA_DO_PLANEJAMENTO, que vem antes de todas.
+ */
+async function travarIdeia(tx: Tx, ideiaId: string): Promise<void> {
+  await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+  await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+}
+
+/**
  * Aplica a resposta do parceiro: mensagem, propostas no painel e materiais. Decisão que vem de um item
  * de conhecimento já confirmado entra aprovada ("Do cliente", com a fonte); as outras esperam o dono.
  * Com "Diagramas e Canvas" liberada no turno e ainda ligada (E9), as telas viram telas do Canvas (ou versão
@@ -959,6 +970,7 @@ export async function aplicarDaConversa(
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
+  await travarIdeia(tx, ideiaId)
   // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
   const ideia = await tx.ideia.findUnique({
     where: { id: ideiaId },
@@ -1144,6 +1156,7 @@ export async function aplicarDoDesenho(
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
+  await travarIdeia(tx, ideiaId)
   const pedido = await tx.pedidoNaTela.findUnique({ where: { turnoId: turno.id } })
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
   if (pedido?.estado !== 'em_curso' || ideia?.estado !== 'explorando') {
