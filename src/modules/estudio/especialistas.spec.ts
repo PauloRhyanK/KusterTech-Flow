@@ -8,6 +8,7 @@ import {
   ROTULO_DO_PAPEL,
   lerModeloDoEspecialista,
   modeloDoCritico,
+  modeloDoCriticoDoPlano,
   rotuloDaFala,
   vezDoEspecialista,
 } from './especialistas'
@@ -51,6 +52,18 @@ describe('modeloDoCritico', () => {
   it('parceiro fora do Claude → Sonnet', () => {
     expect(modeloDoCritico('codex:gpt-6.2-sol')).toBe('claude:sonnet')
     expect(modeloDoCritico('')).toBe('claude:sonnet')
+  })
+})
+
+describe('modeloDoCriticoDoPlano', () => {
+  it('o outro modelo do planejador que fez a revisão, não o parceiro de agora', () => {
+    expect(modeloDoCriticoDoPlano('claude:sonnet', 'opus')).toBe('claude:sonnet')
+    expect(modeloDoCriticoDoPlano('claude:opus', 'sonnet')).toBe('claude:opus')
+    expect(modeloDoCriticoDoPlano('claude:opus', 'claude:sonnet')).toBe('claude:opus')
+  })
+  it('sem o modelo do planejador, pelo parceiro', () => {
+    expect(modeloDoCriticoDoPlano('claude:sonnet', null)).toBe('claude:opus')
+    expect(modeloDoCriticoDoPlano('claude:opus', '')).toBe('claude:sonnet')
   })
 })
 

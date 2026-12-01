@@ -53,6 +53,7 @@ model Usuario {
   revisoesAprovadas         RevisaoDoPlano[]        @relation("RevisaoAprovadaPor")
   workersCriados            WorkerDaFabrica[]       @relation("WorkerCriadoPor")
   ideiasCriadas             Ideia[]
+  decisoesSobreAchados      DecisaoSobreAchado[]
   versoesAprovadas          VersaoDaTela[]
 }
 
@@ -2074,7 +2075,7 @@ model PlanoMestre {
 
 /// Cada versão que o turno `consolidar` devolveu, com a conferência, a crítica e a base do painel.
 model RevisaoDoPlanoMestre {
-  id               String      @id @default(uuid())
+  id               String               @id @default(uuid())
   planoMestreId    String
   numero           Int
   /// O que o turno devolveu, validado (`plano_mestre` ou `uma`).
@@ -2086,17 +2087,39 @@ model RevisaoDoPlanoMestre {
   /// RespostaDoCritico + veredito pela política (#341) + vereditoDoCritico.
   critica          Json?
   /// Rodada do crítico desta versão (1, 2, 3…), contada desde o último pedido do dono.
-  rodada           Int         @default(1)
+  rodada           Int                  @default(1)
   baseDoPainel     Json
   /// inicio | ajuste_do_critico | pedido_do_dono | plano_invalido
   motivo           String
   modeloPlanejador String?
   modeloCritico    String?
-  turnoId          String?     @unique
-  criadaEm         DateTime    @default(now())
-  planoMestre      PlanoMestre @relation(fields: [planoMestreId], references: [id], onDelete: Cascade)
+  turnoId          String?              @unique
+  criadaEm         DateTime             @default(now())
+  planoMestre      PlanoMestre          @relation(fields: [planoMestreId], references: [id], onDelete: Cascade)
+  decisoes         DecisaoSobreAchado[]
 
   @@unique([planoMestreId, numero])
+}
+
+/// Decisão do dono sobre um achado do crítico do plano mestre (E15a): corrigir, aceitar como risco ou discordar.
+model DecisaoSobreAchado {
+  id            String               @id @default(uuid())
+  revisaoId     String
+  /// Posição do achado na crítica da revisão.
+  indice        Int
+  /// alta | media | baixa (copiada do achado na hora)
+  gravidade     String
+  /// O texto do achado na hora da decisão (histórico, invariante 4).
+  texto         String
+  /// aceitar_risco | corrigir | discordar
+  acao          String
+  nota          String?
+  decididoPorId String?
+  decididoEm    DateTime             @default(now())
+  revisao       RevisaoDoPlanoMestre @relation(fields: [revisaoId], references: [id], onDelete: Cascade)
+  decididoPor   Usuario?             @relation(fields: [decididoPorId], references: [id], onDelete: SetNull)
+
+  @@unique([revisaoId, indice])
 }
 
 /// Canvas da ideia (P1, D85): o Flow é a fonte de verdade das telas, versões e aprovações; o Doop é o editor.

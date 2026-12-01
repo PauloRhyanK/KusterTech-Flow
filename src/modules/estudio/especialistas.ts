@@ -44,6 +44,15 @@ export function modeloDoCritico(parceiro: string): string {
   return 'claude:sonnet'
 }
 
+/**
+ * O crítico do plano mestre (E15a): o outro modelo Claude de quem **planejou** a revisão (`modeloPlanejador`, curto
+ * como `opus` ou `claude:opus`); sem ele, o do parceiro. Nunca o mesmo modelo do planejador.
+ */
+export function modeloDoCriticoDoPlano(parceiro: string, planejador: string | null): string {
+  if (planejador === null || planejador.trim() === '') return modeloDoCritico(parceiro)
+  return modeloDoCritico(planejador.includes(':') ? planejador : `claude:${planejador}`)
+}
+
 /** Valor da folha → escolha; só executor 'claude' no P2 (os outros: null, "Chega no E22"). */
 export function lerModeloDoEspecialista(
   valor: string,
