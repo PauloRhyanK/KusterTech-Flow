@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  siteParaAbrir,
   configuracaoAberta,
   descricaoDaIdeia,
   ehOrigemExterna,
@@ -634,5 +635,48 @@ describe('ehOrigemExterna', () => {
     expect(ehOrigemExterna('ticket')).toBe(true)
     expect(ehOrigemExterna('email')).toBe(false)
     expect(ehOrigemExterna(null)).toBe(false)
+  })
+})
+
+describe('siteParaAbrir (chip Abrir site, E17)', () => {
+  it('prefere produção e só aceita host público em http(s)', () => {
+    expect(
+      siteParaAbrir([
+        { tipo: 'DEV', url: 'https://dev.agenda.exemplo.test' },
+        { tipo: 'PROD', url: 'https://agenda.exemplo.test' },
+        { tipo: 'QA', url: 'https://qa.agenda.exemplo.test' },
+      ]),
+    ).toBe('https://agenda.exemplo.test')
+    expect(
+      siteParaAbrir([
+        { tipo: 'DEV', url: 'https://dev.agenda.exemplo.test' },
+        { tipo: 'QA', url: 'https://qa.agenda.exemplo.test' },
+      ]),
+    ).toBe('https://qa.agenda.exemplo.test')
+  })
+
+  it('descarta endereço interno e esquema estranho', () => {
+    for (const url of [
+      'http://localhost:3000',
+      'http://127.0.0.1:8080',
+      'http://127.4.5.6',
+      'http://10.0.0.5',
+      'http://172.16.0.1',
+      'http://172.31.255.1',
+      'http://192.168.1.20',
+      'http://[::1]:3000',
+      'http://oficina.local',
+      'http://painel.internal',
+      'https://flow.tail1234.ts.net',
+      'https://FLOW.TAIL1234.TS.NET.',
+      'javascript:alert(1)',
+      'ftp://agenda.exemplo.test',
+      'https://user:senha@agenda.exemplo.test',
+      'não é url',
+    ]) {
+      expect(siteParaAbrir([{ tipo: 'PROD', url }]), url).toBeNull()
+    }
+    expect(siteParaAbrir([{ tipo: 'PROD', url: 'http://172.32.0.1' }])).toBe('http://172.32.0.1')
+    expect(siteParaAbrir([{ tipo: 'PROD', url: null }])).toBeNull()
   })
 })

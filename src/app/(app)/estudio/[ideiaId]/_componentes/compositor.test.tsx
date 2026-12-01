@@ -121,3 +121,45 @@ describe('chips Diagrama e Desenhar tela (E9)', () => {
     expect(screen.queryByRole('button', { name: 'Desenhar tela' })).toBeNull()
   })
 })
+
+describe('chips de pesquisa e navegador (E17)', () => {
+  const caixa = () => screen.getByRole('textbox', { name: 'Mensagem' }) as HTMLTextAreaElement
+
+  test('web liberada mostra os dois chips, só no computador', () => {
+    render(<Compositor {...PROPS} />)
+    for (const nome of ['Pesquisar na web', 'Abrir site']) {
+      const chip = screen.getByRole('button', { name: nome })
+      expect(chip).toHaveClass('hidden', 'lg:inline-flex')
+    }
+    expect(screen.queryByRole('button', { name: 'Liberar pesquisa e navegador' })).toBeNull()
+  })
+
+  test('sem web mostra só Liberar pesquisa e navegador', () => {
+    render(<Compositor {...PROPS} webLiberada={false} />)
+    expect(screen.queryByRole('button', { name: 'Pesquisar na web' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Abrir site' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Liberar pesquisa e navegador' })).toBeVisible()
+  })
+
+  test('Pesquisar na web começa a mensagem e troca o começo de outro chip', async () => {
+    render(<Compositor {...PROPS} />)
+    await userEvent.type(caixa(), 'preços de agenda online')
+    await userEvent.click(screen.getByRole('button', { name: 'Diagrama' }))
+    expect(caixa().value).toBe('Desenhe um diagrama de preços de agenda online')
+    await userEvent.click(screen.getByRole('button', { name: 'Pesquisar na web' }))
+    expect(caixa().value).toBe('Pesquise na web: preços de agenda online')
+    expect(caixa()).toHaveFocus()
+  })
+
+  test('Abrir site preenche a url do projeto', async () => {
+    const { unmount } = render(
+      <Compositor {...PROPS} siteDoProjeto="https://agenda.exemplo.test" />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir site' }))
+    expect(caixa().value).toBe('Abra o site https://agenda.exemplo.test e ')
+    unmount()
+    render(<Compositor {...PROPS} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Abrir site' }))
+    expect(caixa().value).toBe('Abra o site ')
+  })
+})

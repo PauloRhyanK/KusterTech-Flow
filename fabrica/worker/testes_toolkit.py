@@ -32,6 +32,21 @@ class ToolkitTest(unittest.TestCase):
         m = toolkit.carregar()
         self.assertIn("engenheiro", m["perfis"])
 
+    def test_perfil_especialista_no_manifesto_e_valido(self):
+        m = toolkit.carregar()
+        self.assertIn("especialista", m["perfis"])
+        por_nome = {f["nome"]: f for f in m["ferramentas"]}
+        for nome in ("claude", "git"):
+            self.assertIn("especialista", por_nome[nome]["perfis"])
+        for nome in ("pesquisa-web", "navegador", "auditoria-seguranca"):
+            self.assertTrue(por_nome[nome]["opcional"])
+            self.assertIsNone(por_nome[nome]["verificar"])
+            self.assertEqual(por_nome[nome]["modoPadrao"], "manual")
+        self.assertEqual(por_nome["auditoria-seguranca"]["perfis"], ["especialista"])
+        # só o claude e o git são conferidos para o especialista; o resto é opcional
+        faltando = toolkit.conferir(m, "claude", Rodar(faltam={"claude"}))
+        self.assertEqual(faltando["especialista"], ["claude"])
+
     def test_tudo_instalado_e_ok_e_opcional_nunca_falta(self):
         m = toolkit.carregar()
         r = Rodar()
@@ -46,7 +61,8 @@ class ToolkitTest(unittest.TestCase):
         self.assertEqual(faltando["engenheiro"], ["claude"])
         self.assertEqual(
             toolkit.cabecalho(faltando),
-            "critico:claude,engenheiro:claude,parceiro:claude,planejador:claude,revisor:claude,verificador:docker",
+            "critico:claude,engenheiro:claude,especialista:claude,parceiro:claude,planejador:claude,revisor:claude,"
+            "verificador:docker",
         )
 
     def test_comando_inexistente_conta_como_faltando(self):

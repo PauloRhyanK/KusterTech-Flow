@@ -102,3 +102,26 @@ export function vezDoEspecialista(
   if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
   return { tipo: 'especialista', pedidoId: f.pedidoAberto.id }
 }
+
+const SEGREDO_OMITIDO = '[segredo omitido]'
+/** Bloco PEM (até o fim, ou até o fim do texto quando cortado). */
+const PEM = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g
+/** Prefixos de chave conhecidos (OpenAI/Anthropic, GitHub, Doppler, Fireworks e afins). */
+const COM_PREFIXO = /\b(?:sk-|ghp_|gho_|ghs_|ghu_|github_pat_|dpk_|fw_|fd_)[A-Za-z0-9_-]{8,}/g
+/** Sequência longa sem espaço nem barra, com letra e número: tem cara de token. */
+const LONGO = /[A-Za-z0-9_+-]{32,}={0,2}/g
+/** Ids do Flow (uuid) aparecem em refs e pedidos: não são segredo. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * A auditoria (E17) cita arquivo e linha, nunca o valor de um segredo; se o agente copiar um mesmo assim, o Flow
+ * mascara antes de gravar (mensagem e propostas ficam na conversa, que outros leem).
+ */
+export function mascararSegredos(texto: string): string {
+  return texto
+    .replace(PEM, SEGREDO_OMITIDO)
+    .replace(COM_PREFIXO, SEGREDO_OMITIDO)
+    .replace(LONGO, (s) =>
+      /\d/.test(s) && /[A-Za-z]/.test(s) && !UUID.test(s) ? SEGREDO_OMITIDO : s,
+    )
+}

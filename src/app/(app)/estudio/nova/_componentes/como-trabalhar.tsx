@@ -300,7 +300,7 @@ export function ComoTrabalhar({ ideia, clientes, projetos, parceiros }: PropsDoC
                 <SeletorSegmentado
                   nome={`ferramenta.${f.nome}`}
                   rotulo={f.rotulo}
-                  opcoes={MODOS}
+                  opcoes={f.modos ? MODOS.filter((m) => f.modos!.includes(m.valor)) : MODOS}
                   valor={modos[f.nome]}
                   aoMudar={(v) => setModos((m) => ({ ...m, [f.nome]: v as ModoDaFerramenta }))}
                 />

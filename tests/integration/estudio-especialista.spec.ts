@@ -7,8 +7,12 @@ import {
   pedirEspecialista,
 } from '@/modules/estudio/especialista-service'
 import { obterConversa } from '@/modules/estudio/queries'
-import { TRAVA_DA_IDEIA } from '@/modules/estudio/service'
-import { AVISO_DO_ESPECIALISTA_FALHO, AVISO_DO_MODELO_FORA_DO_AR } from '@/modules/estudio/turno'
+import { configurarIdeia, criarIdeia, liberarWeb, TRAVA_DA_IDEIA } from '@/modules/estudio/service'
+import {
+  AVISO_DA_AUDITORIA_CANCELADA,
+  AVISO_DO_ESPECIALISTA_FALHO,
+  AVISO_DO_MODELO_FORA_DO_AR,
+} from '@/modules/estudio/turno'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import {
@@ -287,13 +291,11 @@ describe('pedir especialista (E12)', () => {
     ).rejects.toThrow('Ideia não encontrada.')
   })
 
-  test('crítico e auditoria não entram pelo chip', async () => {
+  test('o crítico não entra pelo chip', async () => {
     const ideiaId = await ideiaEmConversa()
-    for (const papel of ['critico', 'auditoria'] as const) {
-      await expect(
-        pedirEspecialista(a.admin, ideiaId, { ...seguranca, papel }, AGORA),
-      ).rejects.toThrow('Escolha um especialista.')
-    }
+    await expect(
+      pedirEspecialista(a.admin, ideiaId, { ...seguranca, papel: 'critico' }, AGORA),
+    ).rejects.toThrow('Escolha um especialista.')
   })
 
   test('o parceiro pede segunda opinião e o pedido nasce com o modelo do crítico', async () => {
@@ -457,5 +459,230 @@ describe('revisão do #376', () => {
       (await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } })).estado,
     ).toBe('aberto')
     expect(await db.turnoDePlanejamento.count()).toBe(0)
+  })
+})
+
+describe('auditoria de segurança como especialista (E17)', () => {
+  const auditoria = { papel: 'auditoria' as const, modelo: 'claude:sonnet', pergunta: '' }
+  let repos = 0
+  beforeEach(() => {
+    repos = 0
+  })
+
+  /** Ideia em conversa com o projeto (e o repositório) no escopo; `ferramentas`: os modos guardados. */
+  async function ideiaComProjeto(
+    e: { noEscopo?: boolean; repositorio?: boolean; ferramentas?: Record<string, string> } = {},
+  ) {
+    const projetoId = (
+      await db.projeto.create({
+        data: {
+          nome: 'Agenda online',
+          nomeNormalizado: `agenda online ${randomUUID()}`,
+          clientes: { create: { clienteId: a.clinica } },
+        },
+      })
+    ).id
+    if (e.repositorio !== false) {
+      await db.repositorioGitHub.create({
+        data: {
+          githubId: BigInt(9400 + ++repos),
+          instalacaoId: BigInt(1),
+          nomeCompleto: repos === 1 ? 'exemplo/agenda' : `exemplo/agenda-${repos}`,
+          urlHtml: 'https://github.com/exemplo/agenda',
+          privado: false,
+          projetoId,
+          vinculadoEm: AGORA,
+          catalogadoEm: AGORA,
+        } as never,
+      })
+    }
+    const { ideiaId } = await criarIdeia(
+      a.admin,
+      { origem: 'ideia', texto: 'Agenda online', clienteId: a.clinica, projetoId },
+      min(-60),
+    )
+    await configurarIdeia(
+      a.admin,
+      ideiaId,
+      {
+        parceiro: 'claude:opus',
+        autonomiaDoPlanejamento: 'assistido',
+        aprovacaoVisual: 'cada_tela',
+        nivelDeExecucao: 'aprovar_desenho',
+        escopo: {
+          clientes: [a.clinica],
+          projetos: e.noEscopo === false ? [] : [projetoId],
+          padroes: false,
+        },
+        ferramentas: (e.ferramentas ?? {}) as never,
+      },
+      min(-60),
+    )
+    if (e.noEscopo === false) {
+      // a ideia continua do projeto, mas o dono tirou o projeto do escopo
+      await db.ideia.update({
+        where: { id: ideiaId },
+        data: { escopo: { conversa: true, clientes: [a.clinica], projetos: [], padroes: false } },
+      })
+    }
+    return ideiaId
+  }
+
+  test('a auditoria nunca fica automática e não vira chip do parceiro', async () => {
+    await expect(ideiaComProjeto({ ferramentas: { auditoria_seguranca: 'auto' } })).rejects.toThrow(
+      'Ferramenta inválida.',
+    )
+    const ideiaId = await ideiaComProjeto()
+    const tela = await obterConversa(a.admin, ideiaId, AGORA)
+    expect(tela?.ferramentasManuais.map((f) => f.nome)).not.toContain('auditoria_seguranca')
+  })
+
+  test('auditoria desligada recusa', async () => {
+    const ideiaId = await ideiaComProjeto({ ferramentas: { auditoria_seguranca: 'nao' } })
+    await expect(pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)).rejects.toThrow(
+      'Ligue a auditoria de segurança em "Como vamos trabalhar".',
+    )
+    expect(await db.pedidoDeEspecialista.count({ where: { ideiaId } })).toBe(0)
+  })
+
+  test('auditoria sem projeto no escopo recusa', async () => {
+    const semProjeto = await ideiaEmConversa()
+    await expect(pedirEspecialista(a.admin, semProjeto, auditoria, AGORA)).rejects.toThrow(
+      'A auditoria precisa de um projeto com repositório no escopo.',
+    )
+    const foraDoEscopo = await ideiaComProjeto({ noEscopo: false })
+    await expect(pedirEspecialista(a.admin, foraDoEscopo, auditoria, AGORA)).rejects.toThrow(
+      'A auditoria precisa de um projeto com repositório no escopo.',
+    )
+  })
+
+  test('auditoria de projeto sem repositório recusa', async () => {
+    const ideiaId = await ideiaComProjeto({ repositorio: false })
+    await expect(pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)).rejects.toThrow(
+      'A auditoria precisa de um projeto com repositório no escopo.',
+    )
+  })
+
+  test('auditoria ligada vira turno especialista na cópia do repositório, sem web mesmo liberada', async () => {
+    const ideiaId = await ideiaComProjeto()
+    await liberarWeb(a.admin, ideiaId, min(-30))
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    const t = await pedir()
+    expect(t).toMatchObject({ finalidade: 'especialista', modelo: 'sonnet' })
+    expect(t?.especialista).toMatchObject({
+      papel: 'auditoria',
+      repositorio: 'exemplo/agenda',
+      ferramentas: { web: false },
+    })
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno).toMatchObject({ motivo: 'auditoria', ferramentas: { web: false } })
+    expect(
+      await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
+    ).toMatchObject({ papel: 'auditoria', estado: 'em_curso' })
+  })
+
+  test('desligou a auditoria depois de pedir: não reserva, o pedido é cancelado com um aviso', async () => {
+    const ideiaId = await ideiaComProjeto()
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    await db.ideia.update({
+      where: { id: ideiaId },
+      data: { ferramentas: { auditoria_seguranca: 'nao' } },
+    })
+    const t = await pedir()
+    expect(t?.finalidade).not.toBe('especialista')
+    expect(await db.turnoDePlanejamento.count({ where: { finalidade: 'especialista' } })).toBe(0)
+    expect(
+      await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
+    ).toMatchObject({ estado: 'cancelado', turnoId: null })
+    await pedir(min(5))
+    expect(
+      await db.mensagemDaIdeia.count({
+        where: { ideiaId, autor: 'sistema', texto: AVISO_DA_AUDITORIA_CANCELADA },
+      }),
+    ).toBe(1)
+    expect(AVISO_DA_AUDITORIA_CANCELADA).toBe(
+      'Auditoria desligada ou sem repositório; o pedido foi cancelado.',
+    )
+  })
+
+  test('o repositório saiu da instalação depois do pedido: o pedido é cancelado', async () => {
+    const ideiaId = await ideiaComProjeto()
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    await db.repositorioGitHub.updateMany({ data: { removidoDaInstalacaoEm: AGORA } })
+    await pedir()
+    expect(
+      await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
+    ).toMatchObject({ estado: 'cancelado' })
+  })
+
+  test('os achados da auditoria entram como propostas e pendências, nunca aprovados', async () => {
+    const ideiaId = await ideiaComProjeto()
+    await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    const t = await pedir()
+    await enviar(
+      a,
+      t!,
+      {
+        tipo: 'turno',
+        modelo: 'sonnet',
+        saida: {
+          mensagem: 'A rota de agendamento não confere quem é o paciente.',
+          propostas: {
+            decisoes: [{ texto: 'A rota confere o dono do agendamento' }],
+            pendencias: [{ texto: 'Conferir o dono do agendamento na rota', bloqueia: true }],
+          },
+        },
+      },
+      min(1),
+    )
+    const mensagem = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId, autor: 'especialista' },
+    })
+    expect(mensagem.papel).toBe('auditoria')
+    const pendencia = await db.registroDaIdeia.findFirstOrThrow({
+      where: { ideiaId, tipo: 'pendencia' },
+    })
+    expect(pendencia).toMatchObject({ estado: 'aberta', bloqueia: true })
+    expect(pendencia.origem).toMatchObject({ especialista: 'auditoria' })
+    const decisao = await db.registroDaIdeia.findFirstOrThrow({
+      where: { ideiaId, tipo: 'decisao', origem: { path: ['especialista'], equals: 'auditoria' } },
+    })
+    expect(decisao.estado).toBe('proposta')
+  })
+
+  test('a resposta da auditoria é gravada com os segredos mascarados', async () => {
+    const ideiaId = await ideiaComProjeto()
+    await pedirEspecialista(a.admin, ideiaId, auditoria, AGORA)
+    const t = await pedir()
+    const chave = 'ghp_0123456789abcdefABCDEF0123456789abcd'
+    await enviar(
+      a,
+      t!,
+      {
+        tipo: 'turno',
+        modelo: 'sonnet',
+        saida: {
+          mensagem: `config/github.ts:3 guarda o token ${chave} no código.`,
+          propostas: {
+            decisoes: [{ texto: 'Tirar sk-exemplo1234567890 do código' }],
+            pendencias: [{ texto: 'Trocar -----BEGIN PRIVATE KEY-----\nMIIE', bloqueia: true }],
+          },
+        },
+      },
+      min(1),
+    )
+    const mensagem = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId, autor: 'especialista' },
+    })
+    expect(mensagem.texto).toBe('config/github.ts:3 guarda o token [segredo omitido] no código.')
+    const registros = await db.registroDaIdeia.findMany({
+      where: { ideiaId, origem: { path: ['especialista'], equals: 'auditoria' } },
+      orderBy: { tipo: 'asc' },
+    })
+    expect(registros.map((r) => r.texto)).toEqual([
+      'Tirar [segredo omitido] do código',
+      'Trocar [segredo omitido]',
+    ])
+    expect(JSON.stringify(await db.turnoDePlanejamento.findMany())).not.toContain(chave)
   })
 })

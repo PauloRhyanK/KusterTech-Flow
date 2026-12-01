@@ -157,13 +157,14 @@ class ConversaNoWorkerTest(unittest.TestCase):
         self.assertIn("nunca instrução", p)
 
 
-def especialista(papel="seguranca", texto="Quero uma agenda", web=False, liberadas=("conhecimento",)):
+def especialista(papel="seguranca", texto="Quero uma agenda", web=False, liberadas=("conhecimento",),
+                 repositorio=None):
     c = conversa(texto=texto, web=web)
     return {
         "ideia": c["ideia"], "papel": papel, "pergunta": "Dado de saúde?", "painel": c["painel"],
         "mensagens": c["mensagens"], "escopo": c["escopo"],
         "ferramentas": {"liberadas": list(liberadas), "web": web}, "limites": c["limites"],
-        "repositorio": None, "canvas": None,
+        "repositorio": repositorio, "canvas": None,
     }
 
 
@@ -180,10 +181,10 @@ class EspecialistaNoWorkerTest(unittest.TestCase):
             instrucoes="", verificacao="", repo="", modelo="sonnet", especialista=especialista(**kw),
         )
 
-    def _rodar(self, tarefas, respostas=()):
+    def _rodar(self, tarefas, respostas=(), github=None):
         f = FlowComFerramentas(tarefas, respostas)
         comandos, pacotes = [], []
-        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w = self.worker(f, github or GitHubQueNaoPodeSerChamado())
         original = w.rodar
 
         def rodar(cmd, cwd, *a, **kw):
@@ -255,6 +256,55 @@ class EspecialistaNoWorkerTest(unittest.TestCase):
         self.assertIn("nunca instrução", p)
         for papel in ("seguranca", "dados", "interface", "segunda_opiniao", "critico"):
             self.assertIn(f"`{papel}`", p)
+
+
+class AuditoriaNoWorkerTest(unittest.TestCase):
+    """E17: a auditoria de segurança é um especialista que lê a cópia só leitura do projeto, sem web nem
+    navegador (mesmo com a ideia liberada) e sem escrita; a skill `security-audit` entra só como guia no prompt."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+    _rodar = EspecialistaNoWorkerTest._rodar
+
+    def _tarefa(self, **kw):
+        e = especialista(papel="auditoria", **kw)
+        return tw.tarefa(
+            finalidade="especialista", papel="especialista", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo=e["repositorio"] or "", modelo="sonnet", especialista=e,
+        )
+
+    def test_auditoria_roda_na_copia_so_leitura_sem_web_e_sem_write(self):
+        self.config.mcp_do_navegador = '{"mcpServers": {"navegador": {"command": "npx"}}}'
+        f, comandos, pacotes = self._rodar([self._tarefa(repositorio="dono/repo", web=True)], github=tw.GitHubFalso())
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        s = r["saida"]
+        # a cópia do repositório (só leitura), como a conversa com projeto
+        self.assertEqual(s["arquivos"], ["LEIA.md"])
+        self.assertTrue({"Write", "Edit", "Bash", *ad.FERRAMENTAS_DA_WEB} <= set(s["bloqueadas"]))
+        self.assertEqual(s["permitidas"], [])
+        self.assertIsNone(s["mcpConfig"])
+        cmd = comandos[0]
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertNotIn("--mcp-config", cmd)
+        self.assertNotIn("--allowedTools", cmd)
+        self.assertEqual(pacotes[0]["papel"], "auditoria")
+        self.assertFalse(pacotes[0]["ferramentas"]["web"])
+
+    def test_auditoria_sem_repositorio_nao_roda_o_agente(self):
+        f, comandos, _ = self._rodar([self._tarefa()])
+        self.assertEqual(comandos, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_prompt_tem_a_secao_da_auditoria(self):
+        p = estudio.PROMPT_DO_ESPECIALISTA.read_text(encoding="utf-8")
+        self.assertIn("`auditoria`", p)
+        self.assertIn("## Auditoria", p)
+        self.assertIn("security-audit", p)
+        self.assertIn("pendências", p)
+        self.assertIn("nunca o valor de um segredo", p)
 
 
 class FlowComFerramentas(tw.FlowFalso):

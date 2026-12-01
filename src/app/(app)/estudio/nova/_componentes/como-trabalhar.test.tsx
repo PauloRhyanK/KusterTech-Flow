@@ -25,6 +25,7 @@ const PROPS: PropsDoComoTrabalhar = {
       demandas_parecidas: 'auto',
       ler_projeto: 'auto',
       diagramas_e_telas: 'auto',
+      auditoria_seguranca: 'manual',
     },
   },
   clientes: [
@@ -166,5 +167,18 @@ describe('Como vamos trabalhar', () => {
     await userEvent.click(within(grupo).getByRole('radio', { name: 'Manual' }))
     await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
     expect(acao.mock.calls[0]![1].get('ferramenta.diagramas_e_telas')).toBe('manual')
+  })
+
+  test('Auditoria de segurança aparece só com Manual e Não', async () => {
+    const acao = vi.mocked(configurarIdeiaAction)
+    acao.mockClear()
+    render(<ComoTrabalhar {...PROPS} />)
+    expect(screen.getByText('Revisão do código do projeto')).toBeInTheDocument()
+    const grupo = screen.getByRole('radiogroup', { name: 'Auditoria de segurança' })
+    expect(within(grupo).queryByRole('radio', { name: 'Auto' })).toBeNull()
+    expect(within(grupo).getByRole('radio', { name: 'Manual' })).toBeChecked()
+    await userEvent.click(within(grupo).getByRole('radio', { name: 'Não' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
+    expect(acao.mock.calls[0]![1].get('ferramenta.auditoria_seguranca')).toBe('nao')
   })
 })
