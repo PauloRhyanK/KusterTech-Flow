@@ -249,6 +249,14 @@ Antigravity só fazem a etapa (D1)"); `estudio.turno`/`desenhar` chamam `adaptad
     o outro Claude, como hoje). Continuação do turno com pedido de ferramenta: Claude retoma a sessão (`--resume`),
     Antigravity usa `--conversation`, Codex não tem sessão e recebe de novo o pacote com os resultados anteriores
     (limite de 3 rodadas de ferramenta por turno, igual). Web e navegador ficam só para Claude no P3.
+11. **Risco aceito: segredo lido pelo agente (revisão do #384).** O parceiro, o especialista, o consolidar, o
+    crítico e o desenhar leem a cópia só leitura do projeto e as reuniões; um segredo versionado ou dito numa reunião
+    pode aparecer na resposta. O agente não tem credencial nem rede para usá-lo fora; o Flow aplica a mesma máscara
+    do E17 (`mascararTextos`: `[segredo omitido]`) em todo texto livre de toda resposta do Estúdio antes de gravar. O
+    HTML das telas e os arquivos de `saida/` ficam de fora (imagem `data:` em base64 tem cara de token): é um risco
+    aceito, mitigado pelos nomes de arquivo de segredo que o worker nunca lê (`NOMES_DE_SEGREDO`). A máscara é
+    heurística (prefixos conhecidos, PEM e sequências longas com letra e número); segredo curto ou sem esse formato
+    passa.
 
 ---
 

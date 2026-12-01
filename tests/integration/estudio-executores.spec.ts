@@ -373,3 +373,65 @@ describe('resposta estruturada no Codex e no Antigravity (E22)', () => {
     expect(await db.registroDaIdeia.count({ where: { ideiaId } })).toBe(antes)
   })
 })
+
+describe('segredo copiado pelo agente nunca é gravado (revisão do #384)', () => {
+  const TOKEN = 'ghp_' + 'ficticio0'.repeat(4)
+
+  test('a resposta da conversa é mascarada antes de gravar mensagem e propostas', async () => {
+    const ideiaId = await ideiaCom(CODEX)
+    const t = await pedir()
+    expect(
+      await responder(t!, {
+        mensagem: `Achei a chave ${TOKEN} no projeto.`,
+        propostas: { decisoes: [{ texto: `Trocar ${TOKEN} por variável` }] },
+      }),
+    ).toBe('aplicado')
+    const textos = [
+      ...(await db.mensagemDaIdeia.findMany({ where: { ideiaId } })).map((m) => m.texto),
+      ...(await db.registroDaIdeia.findMany({ where: { ideiaId } })).map((r) => r.texto),
+    ]
+    expect(textos.join('\n')).not.toContain(TOKEN)
+    expect(textos).toContain('Achei a chave [segredo omitido] no projeto.')
+    expect(textos).toContain('Trocar [segredo omitido] por variável')
+  })
+
+  test('o desenho mascara o texto e mantém o HTML da tela como veio', async () => {
+    const ideiaId = await ideiaCom(CODEX)
+    const [tela] = await canvasCom(ideiaId, [['aprovada']])
+    await db.versaoDaTela.update({
+      where: { id: tela!.versoes[0]! },
+      data: { html: '<main><button data-doop-id="confirmar">Confirmar</button></main>' },
+    })
+    await pedirMudancaNaTela(
+      a.admin,
+      tela!.telaId,
+      {
+        versaoBaseId: tela!.versoes[0]!,
+        elemento: { doopId: 'confirmar', seletor: 'body>main', nome: 'Confirmar', texto: '' },
+        texto: 'Deixar maior',
+      },
+      min(-1),
+    )
+    const t = await pedir()
+    expect(t?.finalidade).toBe('desenhar')
+    const imagem =
+      'data:image/png;base64,' + 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODk'.repeat(3)
+    const html = `<main><img src="${imagem}"><button data-doop-id="confirmar" class="maior">Confirmar</button></main>`
+    expect(
+      await responder(t!, {
+        mensagem: `Fiz maior; vi ${TOKEN} no pacote.`,
+        resumo: 'Botão maior',
+        mudancas: [{ sinal: '~', texto: `Botão maior ${TOKEN}` }],
+        html,
+      }),
+    ).toBe('aplicado')
+    const nova = await db.versaoDaTela.findFirstOrThrow({
+      where: { telaId: tela!.telaId },
+      orderBy: { numero: 'desc' },
+    })
+    expect(nova.html).toBe(html)
+    expect(JSON.stringify(nova)).not.toContain(TOKEN)
+    const mensagens = await db.mensagemDaIdeia.findMany({ where: { ideiaId } })
+    expect(mensagens.map((m) => m.texto).join('\n')).not.toContain(TOKEN)
+  })
+})

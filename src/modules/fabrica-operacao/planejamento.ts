@@ -43,12 +43,14 @@ import {
   aplicarDoDesenho,
   devolverPedidosDeEspecialistaParados,
   devolverPedidosParados,
+  DO_ESTUDIO,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
 import {
   aplicarDaConsolidacao,
   aplicarDaCriticaDoPlano,
 } from '@/modules/estudio/turno-plano-mestre'
+import { mascararTextos } from '@/modules/estudio/especialistas'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
@@ -1154,7 +1156,12 @@ export async function receberResultadoDoTurno(
                     : turno.finalidade === 'testar'
                       ? aplicarDoTeste
                       : aplicarDoCritico
-        const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
+        // revisão do #384: o agente do Estúdio pode ter lido um segredo (código do projeto, reunião) e copiado na
+        // resposta; todo texto livre sai mascarado antes de gravar (o HTML de tela e os arquivos ficam como vieram)
+        const saida = (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)
+          ? mascararTextos(r.saida)
+          : r.saida
+        const ok = await aplicar(tx, turno, r.modelo, saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
             where: { id: turno.id },

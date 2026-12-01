@@ -8,6 +8,7 @@ import {
   ROTULO_DO_PAPEL,
   lerModeloDoEspecialista,
   mascararSegredos,
+  mascararTextos,
   modeloDoCritico,
   modeloDoCriticoDoPlano,
   nomeDoModelo,
@@ -246,5 +247,34 @@ describe('mascararSegredos (auditoria, E17)', () => {
       'src/modules/estudio/especialista-service.ts:42 não confere o dono; ' +
       'responsabilidadesDoAgendamentoOnline segue igual.'
     expect(mascararSegredos(t)).toBe(t)
+  })
+})
+
+describe('mascararTextos (revisão do #384: toda resposta do Estúdio)', () => {
+  const TOKEN = 'ghp_' + 'ficticio0'.repeat(4)
+  it('mascara textos livres em qualquer nível e mantém a forma', () => {
+    expect(
+      mascararTextos({
+        mensagem: `use ${TOKEN}`,
+        propostas: { decisoes: [{ texto: `chave ${TOKEN}`, ref: 'item:x' }] },
+        continuar: true,
+      }),
+    ).toEqual({
+      mensagem: 'use [segredo omitido]',
+      propostas: { decisoes: [{ texto: 'chave [segredo omitido]', ref: 'item:x' }] },
+      continuar: true,
+    })
+  })
+  it('html, arquivo, refs, ids e caminhos ficam como vieram', () => {
+    const base64 =
+      'data:image/png;base64,' + 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODk'.repeat(3)
+    const v = {
+      html: `<img src="${base64}">`,
+      arquivo: 'saida/telas/agenda-1.html',
+      ref: TOKEN,
+      caminhos: [TOKEN],
+      id: '3f1c2a9e-0000-4000-8000-000000000001',
+    }
+    expect(mascararTextos(v)).toEqual(v)
   })
 })

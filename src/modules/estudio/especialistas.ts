@@ -138,3 +138,34 @@ export function mascararSegredos(texto: string): string {
       /\d/.test(s) && /[A-Za-z]/.test(s) && !UUID.test(s) ? SEGREDO_OMITIDO : s,
     )
 }
+
+/**
+ * Campos que são ids, refs, caminhos ou o HTML de uma tela (conferidos pelo Flow), nunca texto livre: não se mascaram.
+ * O HTML de tela fica de fora porque imagem `data:` em base64 tem cara de token.
+ */
+const SEM_MASCARA = new Set([
+  'ref',
+  'refs',
+  'projetoId',
+  'caminhos',
+  'ferramenta',
+  'nome',
+  'html',
+  'arquivo',
+])
+
+/**
+ * Cada texto livre de uma resposta do Estúdio, mascarado (`mascararSegredos`); a forma não muda. Vale para toda
+ * resposta (conversa, especialista, consolidar, crítico e desenhar; revisão do #384): o agente pode ler um segredo
+ * no código do projeto e copiá-lo; a conversa e o plano são lidos por outros.
+ */
+export function mascararTextos(v: unknown): unknown {
+  if (typeof v === 'string') return mascararSegredos(v)
+  if (Array.isArray(v)) return v.map(mascararTextos)
+  if (typeof v === 'object' && v !== null) {
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, SEM_MASCARA.has(k) ? x : mascararTextos(x)]),
+    )
+  }
+  return v
+}
