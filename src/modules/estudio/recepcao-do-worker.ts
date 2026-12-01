@@ -18,7 +18,7 @@ import { autenticarWorker } from '@/modules/fabrica-operacao/service'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { z } from 'zod'
 import { leituraDoProjetoSchema, pedidoDeFerramentaSchema, refSchema } from './contrato'
-import { modosDasFerramentas } from './ferramentas'
+import { modosDasFerramentas, msDaFerramenta } from './ferramentas'
 import { executarFerramenta, MAX_CHAMADAS_POR_TURNO } from './ferramentas-do-flow'
 import { escopoPermitido, lerEscopo } from './model'
 import { lerFerramentasDoTurno } from './turno'
@@ -106,7 +106,13 @@ export async function usarFerramenta(
           .map((c) => `projeto:${projetoId}:${c}`)
           .filter((r) => refSchema.safeParse(r).success)
         const refs = [...new Set([...refsAntes, ...novas])]
-        await gravar(anteriores.map((c, j) => (j === i ? { ...c, refs } : c)))
+        // E21: o tempo da leitura no worker (número de fora: limitado; inválido não muda o que havia)
+        const msNoWorker = msDaFerramenta(corpo.leitura.ms)
+        await gravar(
+          anteriores.map((c, j) =>
+            j === i ? { ...c, refs, ...(msNoWorker === null ? {} : { msNoWorker }) } : c,
+          ),
+        )
         return { status: 200 as const, corpo: { refs: [...new Set(novas)] } }
       }
 
@@ -122,6 +128,7 @@ export async function usarFerramenta(
       if (doTurno.chamadas.length >= MAX_CHAMADAS_POR_TURNO) {
         return { status: 429 as const, corpo: { erro: 'Limite de chamadas deste turno.' } }
       }
+      const inicio = performance.now()
       const r = await executarFerramenta(
         tx,
         { id: ideia.id, escopo: lerEscopo(ideia.escopo) },
@@ -129,10 +136,12 @@ export async function usarFerramenta(
         agora,
       )
       if (!r.ok) return FORA_DO_ESCOPO
+      // E21: tempo da ferramenta medido aqui, no servidor
+      const ms = msDaFerramenta(performance.now() - inicio)
 
       await gravar([
         ...anteriores,
-        { nome: pedido.ferramenta, em: agora.toISOString(), refs: r.refs, ...r.extras },
+        { nome: pedido.ferramenta, em: agora.toISOString(), refs: r.refs, ms, ...r.extras },
       ])
       await tx.consultaDeConhecimento.create({
         data: { finalidade: 'estudio', termos: r.termos, resultados: r.refs, criadaEm: agora },
