@@ -3,6 +3,7 @@
  * plano, a validação determinística e o crítico conferem, e o dono responde ou aprova. Regra pura sobre uma
  * foto da conversa; o service lê, decide aqui e grava.
  */
+import { normalizado } from '@/modules/conhecimento/extracao'
 
 export const MAX_PERGUNTAS = 12
 /** Revisões seguidas do planejador sem o dono falar (inválidas ou com ajuste do crítico) antes de avisar. */
@@ -170,5 +171,85 @@ export function aprovavelPelaPolitica(e: {
     !e.temTela &&
     e.critica === 'aprovado' &&
     triagem?.risco === 'baixo'
+  )
+}
+
+// ---------------------------------------------------------------- filhas do plano mestre (E14b)
+
+/** O escopo aprovado no plano mestre que a política das filhas confere (decisão 11). */
+export interface EscopoDoPlanoMestre {
+  pedidoDoCliente: boolean
+  criterios: string[]
+  repositorios: string[]
+  toca: {
+    dados: 'nenhum' | 'so_leitura' | 'escrita' | 'migracao'
+    autorizacao: boolean
+    dependencias: boolean
+    infra: boolean
+  }
+}
+
+/** Nunca, declare o plano mestre o que declarar (Pergunta 8: `.env` nunca). */
+const NUNCA = [/(^|\/)\.env/, /(^|\/)\.npmrc$/, /^\*\*?$/]
+const escreveDados = (t: EscopoDoPlanoMestre['toca']) =>
+  t.dados === 'escrita' || t.dados === 'migracao'
+const DECLARAVEIS: { r: RegExp; pode: (t: EscopoDoPlanoMestre['toca']) => boolean }[] = [
+  { r: /(^|\/)prisma\//, pode: escreveDados },
+  { r: /(^|\/)migrations?\//, pode: escreveDados },
+  { r: /\.sql$/, pode: escreveDados },
+  { r: /(^|\/)auth/, pode: (t) => t.autorizacao },
+  { r: /autoriz/, pode: (t) => t.autorizacao },
+  { r: /(^|\/)package\.json$/, pode: (t) => t.dependencias },
+  { r: /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/, pode: (t) => t.dependencias },
+  { r: /(^|\/)dockerfile/, pode: (t) => t.infra },
+  { r: /(^|\/)docker-compose/, pode: (t) => t.infra },
+  { r: /(^|\/)\.github\//, pode: (t) => t.infra },
+  { r: /(^|\/)scripts\//, pode: (t) => t.infra },
+  { r: /(^|\/)[^/]*\.config\.[a-z]+$/, pode: (t) => t.infra },
+]
+
+/**
+ * Arquivo permitido pelo que o plano mestre declarou (decisão 11): o que não é sensível passa; o sensível só
+ * quando cada regra que ele casa foi declarada no `toca` aprovado; `.env*`, `.npmrc` e `**` nunca.
+ */
+export function sensivelDeclarado(caminho: string, toca: EscopoDoPlanoMestre['toca']): boolean {
+  const c = caminho.toLowerCase()
+  if (NUNCA.some((r) => r.test(c))) return false
+  if (!ehArquivoSensivel(c)) return true
+  const casadas = DECLARAVEIS.filter((d) => d.r.test(c))
+  return casadas.length > 0 && casadas.every((d) => d.pode(toca))
+}
+
+const criteriosDoConteudo = (conteudo: unknown): string[] => {
+  const c =
+    typeof conteudo === 'object' && conteudo !== null
+      ? (conteudo as { criterios?: unknown }).criterios
+      : undefined
+  return Array.isArray(c) ? c.filter((x): x is string => typeof x === 'string') : []
+}
+
+/**
+ * Filha de plano mestre aprovado (decisão 3 de 30/11): a Fábrica aprova o plano dela sem o dono quando a ideia
+ * não é pedido de cliente, o crítico da filha aprovou (sem `alta`; `media` fica como risco visível e **não**
+ * impede), cada critério aprovado no plano mestre está nos critérios do plano (sem caixa nem acento), as etapas só
+ * usam os repositórios aprovados, os arquivos sensíveis foram declarados no plano mestre e a verificação é da
+ * lista conhecida. Fora disso, o dono decide como hoje. `aprovavelPelaPolitica` não muda.
+ */
+export function aprovavelPeloPlanoMestre(e: {
+  planoMestre: EscopoDoPlanoMestre | null
+  critica: 'aprovado' | 'ajustar' | null
+  conteudo: unknown
+  etapas: { arquivos: string[]; verificacao: string; tipo: string; repositorioId: string }[]
+}): boolean {
+  const pm = e.planoMestre
+  if (pm === null || pm.pedidoDoCliente || e.critica !== 'aprovado') return false
+  const doPlano = new Set(criteriosDoConteudo(e.conteudo).map(normalizado))
+  if (!pm.criterios.every((c) => doPlano.has(normalizado(c)))) return false
+  const repositorios = new Set(pm.repositorios)
+  return e.etapas.every(
+    (et) =>
+      repositorios.has(et.repositorioId) &&
+      et.arquivos.every((a) => sensivelDeclarado(a, pm.toca)) &&
+      (et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim())),
   )
 }
