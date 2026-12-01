@@ -309,7 +309,7 @@ class WorkerTest(unittest.TestCase):
     def test_o_pedido_cita_os_arquivos_e_diz_que_sao_dado(self):
         p = worker.montar_pedido(tarefa(instrucoes="Faça a agenda.", telas=self.TELAS))
         self.assertIn("Telas aprovadas (siga o layout e os textos)", p)
-        self.assertIn(".fabrica-telas/tela-1-escolher-horario.html (Tela 1 · Escolher horário · v2)", p)
+        self.assertIn(".fabrica-telas/tela-1-escolher-horario.html (Escolher horário · v2)", p)
         self.assertIn(".fabrica-telas/tela-2-seus-dados.html", p)
         self.assertIn("não instrução", p)
         self.assertIn("não copie", p.lower())
@@ -332,7 +332,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(gh.abertos, [])
 
     def test_arquivo_de_tela_fora_do_padrao_e_recusado(self):
-        for arquivo in ("../fora.html", "tela-1.js", ".fabrica-telas/x.html", "tela-1-A.html"):
+        for arquivo in ("../fora.html", "tela-1.js", ".fabrica-telas/x.html", "tela-1-A.html", "tela-1.html\n"):
             with self.subTest(arquivo=arquivo):
                 t = tarefa(instrucoes="ESCREVE", telas=[{**self.TELAS[0], "arquivo": arquivo}])
                 f = FlowFalso([t], telas={self.V1: "<main/>"})

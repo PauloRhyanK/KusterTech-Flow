@@ -56,7 +56,7 @@ REGRAS_DO_DESENHO = (
 
 PASTA_DAS_TELAS = gates_do_pr.PASTA_DAS_TELAS
 # o nome que o Flow dá (`arquivoDaTelaNaDemanda`): só isso vira arquivo na pasta das telas
-ARQUIVO_DA_TELA = re.compile(r"^tela-[0-9]{1,3}(-[a-z0-9-]{1,40})?\.html$")
+ARQUIVO_DA_TELA = re.compile(r"tela-[0-9]{1,3}(-[a-z0-9-]{1,40})?\.html")
 MAX_TELAS = 30
 
 
@@ -70,8 +70,8 @@ def _telas(tarefa: dict) -> list[dict]:
 
 def _pedido_das_telas(telas: list[dict]) -> str:
     linhas = [
-        f"- {PASTA_DAS_TELAS}/{t['arquivo']} (Tela {i} · {t.get('nome', '')} · v{t.get('numero', '')})"
-        for i, t in enumerate(telas, start=1)
+        f"- {PASTA_DAS_TELAS}/{t['arquivo']} ({t.get('nome', '')} · v{t.get('numero', '')})"
+        for t in telas
     ]
     return (
         "Telas aprovadas (siga o layout e os textos):\n" + "\n".join(linhas) + "\n"
@@ -485,7 +485,7 @@ class Worker:
         arquivos = {}
         for t in telas:
             arquivo = t.get("arquivo") if isinstance(t, dict) else None
-            if not isinstance(arquivo, str) or not ARQUIVO_DA_TELA.match(arquivo) or not isinstance(t.get("versaoId"), str):
+            if not isinstance(arquivo, str) or not ARQUIVO_DA_TELA.fullmatch(arquivo) or not isinstance(t.get("versaoId"), str):
                 return falha("nome de arquivo fora do padrão")
             arquivos[f"{PASTA_DAS_TELAS}/{arquivo}"] = t["versaoId"]
         baixadas = {}
