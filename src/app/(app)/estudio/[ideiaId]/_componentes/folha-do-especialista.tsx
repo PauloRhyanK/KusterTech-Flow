@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useState } from 'react'
+import { useActionState, useCallback, useEffect, useState } from 'react'
 import { Shield, Users } from 'lucide-react'
 import {
   cancelarEspecialistaAction,
@@ -26,6 +26,7 @@ export function ChamarEspecialista({
   especialistas: TelaDaConversa['especialistas']
 }) {
   const [aberta, setAberta] = useState(false)
+  const fechar = useCallback(() => setAberta(false), [])
   return (
     <>
       <button type="button" onClick={() => setAberta(true)} className={CHIP}>
@@ -33,11 +34,7 @@ export function ChamarEspecialista({
         Especialista
       </button>
       <FolhaCurta aberta={aberta} aoMudar={setAberta} titulo="Chamar especialista">
-        <FolhaDoEspecialista
-          ideiaId={ideiaId}
-          especialistas={especialistas}
-          aoTerminar={() => setAberta(false)}
-        />
+        <FolhaDoEspecialista ideiaId={ideiaId} especialistas={especialistas} aoTerminar={fechar} />
       </FolhaCurta>
     </>
   )
@@ -56,12 +53,10 @@ export function FolhaDoEspecialista({
     pedirEspecialistaAction,
     {},
   )
-  const [visto, setVisto] = useState(estado.enviadoEm)
   // pedido aceito: a folha fecha e a conversa mostra "… está na fila…"
-  if (estado.enviadoEm !== visto) {
-    setVisto(estado.enviadoEm)
+  useEffect(() => {
     if (estado.enviadoEm !== undefined) aoTerminar()
-  }
+  }, [estado.enviadoEm, aoTerminar])
   const semModelo = especialistas.padrao === null
   return (
     <form action={acao} className="grid gap-4">

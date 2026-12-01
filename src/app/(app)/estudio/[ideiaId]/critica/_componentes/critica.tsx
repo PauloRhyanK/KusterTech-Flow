@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useActionState, useEffect, useState } from 'react'
+import { useActionState, useCallback, useEffect, useState } from 'react'
 import { Check, Clock, List } from 'lucide-react'
 import {
   decidirAchadoAction,
@@ -56,11 +56,10 @@ function FolhaDaNota({
     decidirAchadoAction,
     {},
   )
-  const [visto, setVisto] = useState(estado.feitoEm)
-  if (estado.feitoEm !== visto) {
-    setVisto(estado.feitoEm)
+  // decisão gravada: a folha fecha
+  useEffect(() => {
     if (estado.feitoEm !== undefined) aoMudar(false)
-  }
+  }, [estado.feitoEm, aoMudar])
   const risco = acao === 'aceitar_risco'
   const idDaNota = `nota-${achado.indice}`
   return (
@@ -129,6 +128,9 @@ function Achado({
     {},
   )
   const [nota, setNota] = useState<'aceitar_risco' | 'discordar' | null>(null)
+  const fecharNota = useCallback((aberta: boolean) => {
+    if (!aberta) setNota(null)
+  }, [])
   const bloqueador = a.classe === 'bloqueador'
   const feito = a.decisao !== null
   return (
@@ -192,7 +194,7 @@ function Achado({
           achado={a}
           acao={nota}
           aberta
-          aoMudar={(aberta) => !aberta && setNota(null)}
+          aoMudar={fecharNota}
         />
       ) : null}
     </article>

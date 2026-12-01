@@ -25,7 +25,7 @@ export function FolhaCurta({
       <SheetContent
         side="bottom"
         showCloseButton={false}
-        className="max-h-[88dvh] gap-3 overflow-y-auto rounded-t-[18px] border-border-strong bg-surface-elevated px-4 pb-6 pt-3 sm:inset-x-auto sm:bottom-6 sm:left-1/2 sm:w-[460px] sm:-translate-x-1/2 sm:rounded-[18px] sm:border"
+        className="max-h-[88dvh] gap-3 overflow-y-auto rounded-t-[18px] border-border-strong bg-surface-elevated px-4 pb-6 pt-3 sm:bottom-6! sm:mx-auto sm:w-[460px] sm:rounded-[18px] sm:border"
       >
         <div
           aria-hidden="true"
