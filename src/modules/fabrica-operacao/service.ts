@@ -14,6 +14,7 @@ import { conferirReutilizacao } from '@/modules/conhecimento/model'
 import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa } from './agenda'
+import { avisoSaiUmaVez, novosAvisos, type AvisoDaChave, type TipoDeAviso } from './avisos-da-chave'
 import { proximaTarefaDeGate } from './gates-da-etapa'
 import { guardarArquivo } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
@@ -313,6 +314,69 @@ async function filaDaDemanda(
     gastoNaChaveUsd,
     chaveOcupada,
   }
+}
+
+/** O tipo de cada conta de execução, para a regra dos avisos da chave. */
+async function tiposDasContas(tx: Tx): Promise<(chave: string) => 'assinatura' | 'api'> {
+  const linhas = await tx.contaDeExecucao.findMany({ select: { chave: true, tipo: true } })
+  const mapa = new Map(linhas.map((l) => [l.chave, l.tipo]))
+  return (chave) => (mapa.get(chave) === 'api' ? 'api' : 'assinatura')
+}
+
+/**
+ * Grava avisos da chave na demanda. A linha da demanda fica travada: quem lê os avisos já gravados (os de uma
+ * vez só) vê os de quem gravou antes. O acréscimo é feito no próprio banco, porque `custo_nao_informado` também
+ * entra assim e o worker escreve em paralelo.
+ */
+async function gravarAvisosDaChave(
+  tx: Tx,
+  demandaId: string,
+  tipos: readonly TipoDeAviso[],
+  agora: Date,
+): Promise<void> {
+  if (tipos.length === 0) return
+  await tx.$queryRaw`SELECT "id" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+  const { avisosDaChave } = await tx.demanda.findUniqueOrThrow({
+    where: { id: demandaId },
+    select: { avisosDaChave: true },
+  })
+  const ja = (Array.isArray(avisosDaChave) ? avisosDaChave : []) as unknown as AvisoDaChave[]
+  const novos = tipos
+    .filter((t) => !(avisoSaiUmaVez(t) && ja.some((a) => a.tipo === t)))
+    .map((tipo) => ({ tipo, em: agora.toISOString() }))
+  if (novos.length === 0) return
+  await tx.$executeRaw`
+    UPDATE "Demanda" SET "avisosDaChave" = "avisosDaChave" || ${JSON.stringify(novos)}::jsonb
+    WHERE "id" = ${demandaId}`
+}
+
+/** Os avisos já gravados na demanda e o teto dela, para decidir o que ainda falta avisar. */
+async function avisosDaDemanda(tx: Tx, demandaId: string) {
+  const d = await tx.demanda.findUniqueOrThrow({
+    where: { id: demandaId },
+    select: { avisosDaChave: true, tetoApiUsd: true },
+  })
+  return {
+    ja: (Array.isArray(d.avisosDaChave) ? d.avisosDaChave : []) as unknown as AvisoDaChave[],
+    teto: d.tetoApiUsd === null ? null : d.tetoApiUsd.toNumber(),
+  }
+}
+
+/**
+ * A conta "atual" da demanda: a da última execução de executar que ela iniciou. Gates (verificar, revisar) não
+ * seguem a fila e rodam em assinatura; contá-los criaria avisos de ida e volta que não aconteceram.
+ */
+async function contaDaUltimaExecucaoDaDemanda(tx: Tx, demandaId: string): Promise<string | null> {
+  const ultima = await tx.execucaoOperacional.findFirst({
+    where: {
+      finalidade: 'executar',
+      conta: { not: null },
+      etapa: { revisao: { plano: { demandaId } } },
+    },
+    orderBy: { iniciadaEm: 'desc' },
+    select: { conta: true },
+  })
+  return ultima?.conta ?? null
 }
 
 const triagemDe = (conteudo: unknown) => (conteudo as { triagem?: unknown } | null)?.triagem
@@ -1305,14 +1369,18 @@ export async function pegarTarefa(
         filas.set(plano.demanda.id, await filaDaDemanda(tx, plano.demanda))
     }
     // `esperaDaFila.voltaEm`: até quando a fila da demanda manda esperar (os avisos da Tarefa 9 a usam)
+    const noTeto = new Set<string>()
     const roteamentoDa = (l: LinhaDaEtapa): Roteamento => {
       const r = conteudos.get(l.revisaoId)
-      return naFila(
+      const roteamento = naFila(
         l.tipo as TipoDaEtapa,
         triagemDe(r?.conteudo),
         r?.plano.demanda.modeloEscolhido ?? null,
         r ? (filas.get(r.plano.demanda.id) ?? null) : null,
       )
+      // só o teto conta: a chave ocupada por outra etapa da demanda não é teto
+      if (r && roteamento.esperaDaFila?.motivo === 'teto') noTeto.add(r.plano.demanda.id)
+      return roteamento
     }
     const escolhaDa = (l: LinhaDaEtapa) => roteamentoDa(l).rotada
     const porRevisao = new Map<string, LinhaDaEtapa[]>()
@@ -1334,6 +1402,8 @@ export async function pegarTarefa(
         }
       }
     }
+    // a fila esperando por teto: o aviso sai mesmo sem execução nova
+    for (const id of noTeto) await gravarAvisosDaChave(tx, id, ['teto'], agora)
     const ativas = (await etapasOcupando(tx)).map(paraEtapa)
     const [escolhida] = admitir(candidatas, ativas, 1)
     if (escolhida === undefined) return null
@@ -1346,6 +1416,10 @@ export async function pegarTarefa(
     })
     if (tomada.count === 0) return null
     const { escolha, contaPrevista, orcamentoUsd } = escolhaDa(linha)!
+    const demandaDaLinha = conteudos.get(linha.revisaoId)!.plano.demanda.id
+    const contaAnterior = filas.get(demandaDaLinha)
+      ? await contaDaUltimaExecucaoDaDemanda(tx, demandaDaLinha)
+      : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: linha.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -1362,6 +1436,19 @@ export async function pegarTarefa(
         iniciadaEm: agora,
       },
     })
+    if (escolha.conta !== null && contaAnterior !== null) {
+      // só a troca de conta: o gasto não mudou ao rotear, então não há aviso de 80% nem de teto aqui
+      const gasto = filas.get(demandaDaLinha)?.gastoNaChaveUsd ?? 0
+      const { ja, teto } = await avisosDaDemanda(tx, demandaDaLinha)
+      const troca = novosAvisos(
+        { contaAtual: contaAnterior, gasto },
+        { contaAtual: escolha.conta, gasto },
+        teto,
+        await tiposDasContas(tx),
+        ja,
+      ).filter((t) => t === 'passou_para_chave' || t === 'voltou_para_assinatura')
+      await gravarAvisosDaChave(tx, demandaDaLinha, troca, agora)
+    }
     return {
       execucaoId: execucao.id,
       etapaId: linha.id,
@@ -1527,6 +1614,32 @@ export async function devolverDesenho(revisaoId: string, motivo: string): Promis
 const ehUnicoRepetido = (erro: unknown) =>
   erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002'
 
+/** Custo gravado numa execução da chave: avisa se o gasto da demanda cruzou 80% do teto ou o teto. */
+async function avisarGastoNaChave(
+  tx: Tx,
+  execucao: { etapaId: string; conta: string | null },
+  custoUsd: number,
+  agora: Date,
+): Promise<void> {
+  if (execucao.conta === null || !(await ehContaDaChave(tx, execucao.conta))) return
+  const { revisao } = await tx.etapaOperacional.findUniqueOrThrow({
+    where: { id: execucao.etapaId },
+    select: { revisao: { select: { plano: { select: { demandaId: true } } } } },
+  })
+  const demandaId = revisao.plano.demandaId
+  const { ja, teto } = await avisosDaDemanda(tx, demandaId)
+  const depois = await gastoNaChaveDaDemanda(tx, demandaId) // já inclui este custo
+  const conta = execucao.conta
+  const avisos = novosAvisos(
+    { contaAtual: conta, gasto: depois - custoUsd },
+    { contaAtual: conta, gasto: depois },
+    teto,
+    await tiposDasContas(tx),
+    ja,
+  )
+  await gravarAvisosDaChave(tx, demandaId, avisos, agora)
+}
+
 /**
  * O custo que o worker informou vai para a execução. Na chave de API, custo ausente fica nulo (conta como zero
  * no gasto) e a demanda ganha o aviso `custo_nao_informado`; `incerto` ainda não encerrou, então não avisa.
@@ -1542,6 +1655,7 @@ async function registrarCusto(
       where: { id: execucao.id },
       data: { custoUsd: envio.custoUsd },
     })
+    await avisarGastoNaChave(tx, execucao, envio.custoUsd, agora)
     return
   }
   if (envio.resultado.tipo === 'incerto' || !(await ehContaDaChave(tx, execucao.conta))) return
