@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  avisosDoPlano,
   lerEtapasDoPlano,
   conteudoDoPlanoSchema,
   etapasDaAprovacao,
@@ -186,6 +187,59 @@ describe('validarPlano', () => {
     expect(validarPlano(plano({ etapas: [etapa('a', { arquivos: [] })] }), ctx).join()).toMatch(
       /arquivos/,
     )
+  })
+})
+
+describe('rota do teste ligada à tela aprovada (E20)', () => {
+  const TELA_A = '0b6f7a3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b'
+  const TELA_B = '1c7a8b4f-2d3e-4f60-9bac-1d2e3f4a5b6c'
+  const FORA = '2d8b9c50-3e4f-4071-8cbd-2e3f4a5b6c7d'
+  const comTelas = {
+    ...ctx,
+    temTela: true,
+    telasAprovadas: true,
+    telasDaDemanda: [
+      { telaId: TELA_A, nome: 'Escolher horário' },
+      { telaId: TELA_B, nome: 'Confirmar horário' },
+    ],
+  }
+  const comQa = (qa: unknown[]) => plano({ conteudo: { ...conteudo, qa } })
+
+  test('qa com tela aprovada passa', () => {
+    const p = comQa([
+      { rota: '/agenda', conferir: 'Os horários aparecem.', tela: TELA_A },
+      { rota: '/agenda/confirmar', conferir: 'O resumo aparece.', tela: TELA_B },
+    ])
+    expect(validarPlano(p, comTelas)).toEqual([])
+    expect(avisosDoPlano(p, comTelas)).toEqual([])
+  })
+
+  test('qa com tela de fora reprova com a mensagem', () => {
+    const p = comQa([{ rota: '/agenda', conferir: 'Os horários aparecem.', tela: FORA }])
+    expect(validarPlano(p, comTelas)).toContain(
+      'A rota /agenda aponta uma tela que não está entre as aprovadas da demanda.',
+    )
+  })
+
+  test('tela aprovada sem rota só avisa', () => {
+    const p = comQa([{ rota: '/agenda', conferir: 'Os horários aparecem.', tela: TELA_A }])
+    expect(validarPlano(p, comTelas)).toEqual([])
+    expect(avisosDoPlano(p, comTelas)).toEqual([
+      'A tela "Confirmar horário" não tem rota no teste no navegador.',
+    ])
+  })
+
+  test('plano sem telas aprovadas ignora tela', () => {
+    const p = comQa([{ rota: '/agenda', conferir: 'Os horários aparecem.', tela: FORA }])
+    const semTelas = { ...ctx, temTela: true, telasAprovadas: true }
+    expect(validarPlano(p, semTelas)).toEqual([])
+    expect(validarPlano(p, { ...semTelas, telasDaDemanda: [] })).toEqual([])
+    expect(avisosDoPlano(p, semTelas)).toEqual([])
+  })
+
+  test('tela que não é uuid é recusada pelo schema', () => {
+    const p = comQa([{ rota: '/agenda', conferir: 'Os horários aparecem.', tela: 'tela-1' }])
+    expect(validarPlano(p, comTelas).join()).toMatch(/qa\.0\.tela/)
   })
 })
 

@@ -102,7 +102,15 @@ export interface PacoteDoTurno {
      * As telas já aprovadas no Estúdio (E10), sem o HTML: não há etapa de desenho para elas, e o executor as
      * recebe em `.fabrica-telas/<arquivo>`. Ausente quando a demanda não tem.
      */
-    telas?: { nome: string; trilha: string; numero: number; resumo: string; arquivo: string }[]
+    telas?: {
+      /** O id para `conteudo.qa[].tela` (E20): a rota do teste no navegador que implementa esta tela. */
+      telaId: string
+      nome: string
+      trilha: string
+      numero: number
+      resumo: string
+      arquivo: string
+    }[]
   }
   mensagens: {
     autor: 'dono' | 'fabrica'
@@ -425,6 +433,7 @@ async function pacote(
         ...(telas.length > 0
           ? {
               telas: telas.map((t) => ({
+                telaId: t.telaId,
                 nome: t.nome,
                 trilha: t.trilha,
                 numero: t.numero,
@@ -898,6 +907,10 @@ async function aplicarDoPlanejador(
       criadaEm: agora,
     },
   })
+  // tela aprovada sem rota no teste no navegador (E20): não reprova, mas o dono fica sabendo
+  if (revisao.estado !== 'invalida' && revisao.avisos.length > 0) {
+    await avisar(tx, demandaId, revisao.avisos.join(' '), agora)
+  }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
     data: { revisaoId: revisao.revisaoId },
