@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { abrirDemanda } from '@/modules/demandas/service'
 import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { obterComparacao } from '@/modules/estudio/canvas-queries'
 import {
@@ -226,5 +227,65 @@ describe('comparar versões e aprovar tela por tela (E8b)', () => {
     expect(
       await obterComparacao(a.admin, '00000000-0000-4000-8000-000000000001', telaId, {}),
     ).toBeNull()
+  })
+
+  test('a demanda que usa a tela: o aviso a cita e aprovar a nova troca a versão nela (E10)', async () => {
+    const { ideiaId, telaId, v1, v2 } = await comProposta()
+    const projetoId = (
+      await db.projeto.create({
+        data: { nome: 'Portal Exemplo', nomeNormalizado: 'portal exemplo', motorPadrao: 'v2' },
+      })
+    ).id
+    const repositorioId = (
+      await db.repositorioGitHub.create({
+        data: {
+          githubId: BigInt(9601),
+          instalacaoId: BigInt(1),
+          nomeCompleto: 'exemplo/portal',
+          urlHtml: 'https://github.com/exemplo/portal',
+          privado: false,
+          projetoId,
+          vinculadoEm: AGORA,
+          catalogadoEm: AGORA,
+        } as never,
+      })
+    ).id
+    const { id: demandaId } = await db.$transaction((tx) =>
+      abrirDemanda(
+        tx,
+        {
+          projetoId,
+          repositorioId,
+          titulo: 'Marcação pelo paciente',
+          descricao: null,
+          tipo: 'ajuste',
+          nivel: 'aprovar_desenho',
+          temTela: true,
+          origem: 'flow',
+          usuarioId: a.admin.usuarioId,
+        },
+        AGORA,
+      ),
+    )
+    await db.demanda.update({ where: { id: demandaId }, data: { ideiaId, telasAprovadas: [v1] } })
+
+    const c = await obterComparacao(a.admin, ideiaId, telaId, {})
+    expect(c?.avisoDeAprovada).toBe(
+      'Esta tela já estava aprovada na v1. A v2 só vale depois do seu ok, e a demanda Marcação pelo paciente usa esta tela.',
+    )
+
+    await aprovarVersaoDaTela(a.admin, v2, AGORA)
+    const d = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
+    expect(d.telasAprovadas).toEqual([v2])
+    const textos = (
+      await db.mensagemDaIdeia.findMany({
+        where: { ideiaId, autor: 'sistema' },
+        orderBy: { seq: 'asc' },
+      })
+    ).map((m) => m.texto)
+    expect(textos).toEqual([
+      'Tela 2 aprovada na v2.',
+      'A demanda Marcação pelo paciente passa a usar a v2 da tela 2.',
+    ])
   })
 })

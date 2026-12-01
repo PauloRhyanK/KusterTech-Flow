@@ -19,6 +19,7 @@ import {
   type AutorDaVersao,
   type EstadoDaVersao,
 } from './canvas'
+import { demandasQueUsamAVersao } from './canvas-service'
 import { urlPublicaDoDoop } from './doop'
 import { APROVACOES_VISUAIS, esperaDaConversa, podeVerIdeia, type AprovacaoVisual } from './model'
 
@@ -334,7 +335,7 @@ export interface ComparacaoNaTela {
   }
   /** O número da versão aprovada da tela, se houver ("Manter a v2"). */
   aprovada: number | null
-  /** "Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok." (o E10 acrescenta as demandas). */
+  /** "Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok, e a demanda X usa esta tela." */
   avisoDeAprovada: string | null
   podeAprovar: { ok: boolean; motivo?: string }
   podeManter: boolean
@@ -445,7 +446,14 @@ export async function obterComparacao(
     aprovada: aprovada?.numero ?? null,
     avisoDeAprovada:
       aprovada && b.estado === 'proposta'
-        ? avisoDeTelaAprovada({ aprovada: aprovada.numero, proposta: b.numero })
+        ? avisoDeTelaAprovada({
+            aprovada: aprovada.numero,
+            proposta: b.numero,
+            // E10: as demandas abertas que levam a aprovada ("… e a demanda X usa esta tela.")
+            demandas: (await db.$transaction((tx) => demandasQueUsamAVersao(tx, aprovada.id))).map(
+              (d) => d.titulo,
+            ),
+          })
         : null,
     podeAprovar: pode.ok ? { ok: true } : { ok: false, motivo: pode.motivo },
     podeManter: aprovada !== null && b.estado === 'proposta',
