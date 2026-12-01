@@ -68,7 +68,13 @@ import {
 
 type Tx = Prisma.TransactionClient
 
-export const DO_ESTUDIO = ['conversar', 'desenhar', 'especialista', 'consolidar'] as const
+export const DO_ESTUDIO = [
+  'conversar',
+  'desenhar',
+  'especialista',
+  'consolidar',
+  'criticar_plano',
+] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
 export const SEM_TRANSCRICAO = '[áudio sem transcrição]'
@@ -1056,8 +1062,8 @@ async function montarPacoteDoEspecialista(
 
 /**
  * O próximo turno do Estúdio para este worker, se houver: a ideia em conversa há mais tempo sem atividade cuja
- * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto), depois o `consolidar` do plano
- * mestre (E13a) e por fim o `conversar`; um
+ * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto), depois o especialista (E12), o
+ * plano mestre (`consolidar` do E13a ou `criticar_plano` do E15a) e por fim o `conversar`; um
  * turno por ideia por vez. Nada em execução é tocado; só a ordem da fila muda (decisão 4).
  */
 export async function pegarTurnoDaConversa(
@@ -1081,8 +1087,13 @@ export async function pegarTurnoDaConversa(
     // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a conta
     // segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
     // `contaPrevista`; sem nenhuma que sirva, a ideia espera e avisa
-    // o especialista (E12) usa o modelo do pedido, validado contra as contas: nunca o do parceiro no lugar
-    const escolherConta = async (ideia: LinhaDaIdeia, modeloDoEspecialista?: string) => {
+    // o especialista (E12) e o crítico do plano mestre (E15a) usam o modelo deles, validado contra as contas:
+    // nunca o do parceiro no lugar; sem máquina com esse modelo, a ideia espera com o aviso
+    const escolherConta = async (
+      ideia: LinhaDaIdeia,
+      modeloDoEspecialista?: string,
+      avisoSemModelo: string = AVISO_DO_MODELO_FORA_DO_AR,
+    ) => {
       if (bloqueado('parceiro')) return null
       const parceiro = lerParceiro(ideia.parceiro)
       if (parceiro === null && modeloDoEspecialista === undefined) return null
@@ -1095,7 +1106,7 @@ export async function pegarTurnoDaConversa(
       // a conta do modelo está ligada, mas nenhuma máquina a declara agora: o pedido espera, com um aviso
       if (doDono === null) {
         if (modeloDoEspecialista !== undefined) {
-          await avisarUmaVez(tx, ideia.id, AVISO_DO_MODELO_FORA_DO_AR, agora)
+          await avisarUmaVez(tx, ideia.id, avisoSemModelo, agora)
         }
         return null
       }

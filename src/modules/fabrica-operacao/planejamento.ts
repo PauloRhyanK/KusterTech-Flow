@@ -45,7 +45,10 @@ import {
   devolverPedidosParados,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
-import { aplicarDaConsolidacao } from '@/modules/estudio/turno-plano-mestre'
+import {
+  aplicarDaConsolidacao,
+  aplicarDaCriticaDoPlano,
+} from '@/modules/estudio/turno-plano-mestre'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
@@ -694,7 +697,8 @@ async function falhar(
   let doMesmoAssunto: Prisma.TurnoDePlanejamentoWhereInput
   if (turno.ideiaId !== null) {
     desde = await ultimaFalaDoDonoNaIdeia(tx, turno.ideiaId)
-    // cada turno do Estúdio (`conversar`, `desenhar`, `especialista`, `consolidar`) conta as falhas dele
+    // cada turno do Estúdio (`conversar`, `desenhar`, `especialista`, `consolidar`, `criticar_plano`) conta as
+    // falhas dele
     doMesmoAssunto = { ideiaId: turno.ideiaId, finalidade: turno.finalidade }
   } else {
     const demandaId = demandaDoTurno(turno)
@@ -994,10 +998,13 @@ export async function receberResultadoDoTurno(
       if (r.tipo === 'turno') {
         // a conversa do Estúdio vai para o módulo dela antes do despacho da Fábrica (que exige demanda)
         const conversa = turno.finalidade === 'conversar'
-        // a conversa, o especialista e o consolidar gravam o resultado deles (o `continuar`, os achados do
-        // crítico, a revisão do plano mestre)
+        // a conversa, o especialista, o consolidar e o crítico do plano mestre gravam o resultado deles (o
+        // `continuar`, os achados do crítico, a revisão do plano mestre, a crítica dela)
         const gravaOResultado =
-          conversa || turno.finalidade === 'especialista' || turno.finalidade === 'consolidar'
+          conversa ||
+          turno.finalidade === 'especialista' ||
+          turno.finalidade === 'consolidar' ||
+          turno.finalidade === 'criticar_plano'
         const aplicar = conversa
           ? aplicarDaConversa
           : turno.finalidade === 'especialista'
@@ -1006,11 +1013,13 @@ export async function receberResultadoDoTurno(
               ? aplicarDoDesenho
               : turno.finalidade === 'consolidar'
                 ? aplicarDaConsolidacao
-                : turno.finalidade === 'planejar'
-                  ? aplicarDoPlanejador
-                  : turno.finalidade === 'testar'
-                    ? aplicarDoTeste
-                    : aplicarDoCritico
+                : turno.finalidade === 'criticar_plano'
+                  ? aplicarDaCriticaDoPlano
+                  : turno.finalidade === 'planejar'
+                    ? aplicarDoPlanejador
+                    : turno.finalidade === 'testar'
+                      ? aplicarDoTeste
+                      : aplicarDoCritico
         const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({

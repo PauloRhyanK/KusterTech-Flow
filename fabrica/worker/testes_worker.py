@@ -722,6 +722,15 @@ class ExecutoresTest(unittest.TestCase):
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
 
+    def test_criticar_plano_no_codex_e_recusado(self):
+        self._com_outros()
+        f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol",
+                              finalidade="criticar_plano", papel="critico", tipoDaEtapa="leitura",
+                              etapaChave="estudio", repo="", criticaDoPlano={"repositorio": None})])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
     def test_revisar_no_codex_e_recusado(self):
         self._com_outros()
         f = FlowFalso([tarefa(conta="fabrica-codex", executor="codex", modelo="gpt-6.2-sol", finalidade="revisar",
@@ -815,6 +824,26 @@ class DespachoDoEstudioTest(unittest.TestCase):
         finally:
             estudio.desenhar = original
         self.assertEqual(chamadas, [("11111111-aaaa-4bbb-8ccc-000000000001", "opus", 77)])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")
+
+    def test_worker_despacha_criticar_plano_para_estudio_turno_com_o_prompt_e_o_pacote_dele(self):
+        import estudio
+        chamadas = []
+        original = estudio.turno
+
+        def falso(t, *args, **kw):
+            chamadas.append((t["finalidade"], kw.get("prompt"), kw.get("campo")))
+            return {"tipo": "turno", "modelo": "sonnet", "saida": {"veredito": "aprovado"}}
+
+        estudio.turno = falso
+        try:
+            f = FlowFalso([tarefa(finalidade="criticar_plano", papel="critico", tipoDaEtapa="leitura",
+                                  etapaChave="estudio", repo="", modelo="sonnet",
+                                  criticaDoPlano={"repositorio": None})])
+            self.worker(f).ciclo()
+        finally:
+            estudio.turno = original
+        self.assertEqual(chamadas, [("criticar_plano", estudio.PROMPTS["criticar_plano"], "criticaDoPlano")])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")
 
     def test_worker_despacha_finalidade_consolidar_para_estudio_turno_com_o_prompt_dele(self):

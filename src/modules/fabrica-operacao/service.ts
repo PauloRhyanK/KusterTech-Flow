@@ -44,7 +44,7 @@ import type {
   PacoteDoDesenho,
   PacoteDoEspecialista,
 } from '@/modules/estudio/turno'
-import type { PacoteDaConsolidacao } from '@/modules/estudio/turno-plano-mestre'
+import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
 import { lerContasDeclaradas } from './contas'
 import { contasLigadas } from './contas-do-banco'
@@ -78,6 +78,7 @@ export interface TarefaParaWorker {
     | 'desenhar'
     | 'especialista'
     | 'consolidar'
+    | 'criticar_plano'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -99,6 +100,8 @@ export interface TarefaParaWorker {
   desenho?: { pacote: PacoteDoDesenho; html: string }
   /** Só no turno `consolidar` do plano mestre (E13a): o pacote da consolidação. */
   consolidacao?: PacoteDaConsolidacao
+  /** Só no turno `criticar_plano` do plano mestre (E15a): o pacote do crítico. */
+  criticaDoPlano?: PacoteDaCritica
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
   modelo?: string | null
   /** Conta e executor da execução (P3): o worker roda o agente dessa conta e recusa conta que não tem. */

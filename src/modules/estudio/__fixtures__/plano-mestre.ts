@@ -85,3 +85,33 @@ export function planoDoPrototipo(ids: {
     ],
   }
 }
+
+/**
+ * A crítica da tela 7 do protótipo: 1 bloqueador, 2 importantes e 3 sugestões, no contrato do crítico
+ * (`respostaDoCriticoSchema`). O veredito do agente fica de lado: vale a política (só `alta` bloqueia).
+ */
+export function criticaDoPrototipo() {
+  return {
+    veredito: 'ajustar' as const,
+    resumo: 'Um bloqueador na demanda 3; dois riscos para você decidir.',
+    achados: [
+      {
+        gravidade: 'alta' as const,
+        texto:
+          'Novo: Qualquer usuário do Flow vê os pacientes. A demanda 3 não diz quem pode abrir o painel. É dado de saúde.',
+      },
+      {
+        gravidade: 'media' as const,
+        texto: 'Sem limite de pedidos por celular. Alguém pode encher a agenda de pedidos falsos.',
+      },
+      {
+        gravidade: 'media' as const,
+        texto:
+          'Horário de verão e fuso não citados. Clínica e servidor podem estar em fusos diferentes.',
+      },
+      { gravidade: 'baixa' as const, texto: 'Mostrar o endereço da clínica na tela 3.' },
+      { gravidade: 'baixa' as const, texto: 'Ordenar o painel por horário.' },
+      { gravidade: 'baixa' as const, texto: 'Cor diferente para retorno.' },
+    ],
+  }
+}
