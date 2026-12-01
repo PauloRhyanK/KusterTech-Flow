@@ -201,7 +201,9 @@ describe('crítico sob pedido na conversa (E15b)', () => {
       selo: { texto: 'Espera você' },
       detalhe: 'bloqueia o plano',
     })
-    expect(tela!.consolidar.ok).toBe(false)
+    // desde o #388 a pendência que bloqueia vai para o `aguarda` das filhas no plano mestre (ou deixa a
+    // resposta "uma" inválida); por isso não trava mais o botão Consolidar
+    expect(tela!.consolidar.ok).toBe(true)
   })
 
   test('a proposta do especialista mostra a origem "especialista em segurança" no painel', async () => {
