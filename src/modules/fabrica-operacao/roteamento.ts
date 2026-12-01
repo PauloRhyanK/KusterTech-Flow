@@ -1,4 +1,5 @@
 import { lerModeloEscolhido } from './contas'
+import type { FilaDeContas } from './fila'
 
 /**
  * Quem executa cada tarefa (M5a): regra fixa sobre o tipo da tarefa, o perfil e o risco da triagem.
@@ -6,6 +7,8 @@ import { lerModeloEscolhido } from './contas'
  * e o modelo escolhidos. P3: quando a conta da regra está sem cota ou desligada, `decidir` usa outra
  * conta ligada do mesmo executor (mesmo modelo); se nenhuma serve, só implementação, leitura e desenho
  * vão para outro executor (D1). Toda troca volta registrada (`trocou`), nunca é silenciosa.
+ * Fila de contas: com fila na demanda, `decidirPelaFila` escolhe a primeira conta livre dela. Sem fila, a conta
+ * `api` (chave de API) nunca é escolhida, nem como reserva de D1.
  */
 
 export type TipoDeTarefa =
@@ -40,9 +43,14 @@ export const PODE_TROCAR_DE_EXECUTOR: readonly TipoDeTarefa[] = [
   'desenho',
 ]
 
+export type MotivoDaTroca = 'sem_cota' | 'desligada' | 'teto'
+
 export type Decisao =
   | { escolha: Escolha; trocou: null }
-  | { escolha: Escolha; trocou: { de: string; motivo: 'sem_cota' | 'desligada' } }
+  | { escolha: Escolha; trocou: { de: string; motivo: MotivoDaTroca } }
+
+/** Só contas de assinatura: o roteamento sem fila nunca usa a chave de API. */
+const deAssinatura = (contas: readonly ContaLigada[]) => contas.filter((c) => c.tipo !== 'api')
 
 interface Linha {
   tarefa: TipoDeTarefa
@@ -100,7 +108,7 @@ export function decidir(
     const ate = semCotaAte.get(c.chave)
     return ate === undefined || ate <= agora
   }
-  const ordenadas = [...contas].sort((a, b) => a.ordem - b.ordem)
+  const ordenadas = deAssinatura(contas).sort((a, b) => a.ordem - b.ordem)
   const servem = ordenadas.filter(
     (c) =>
       c.executor === base.executor && (base.modelo === null || c.modelos.includes(base.modelo)),
@@ -137,7 +145,7 @@ export function decidirNoEstudio(
 ):
   | { conta: string; trocou: { de: string; motivo: 'sem_cota' | 'desligada' } | null }
   | { espera: Date | null } {
-  const servem = [...contas]
+  const servem = deAssinatura(contas)
     .sort((a, b) => a.ordem - b.ordem)
     .filter(
       (c) =>
@@ -166,10 +174,79 @@ export function decidirNoEstudio(
   }
 }
 
+/** A fila da demanda (ou ideia) e quanto ela já gastou na chave de API. */
+export interface ContextoDaFila {
+  fila: FilaDeContas
+  gastoNaChaveUsd: number
+}
+
+/**
+ * Quem roda a tarefa pela fila de contas do dono: a primeira conta livre, na ordem da fila. Assinatura livre =
+ * ligada e declarada (está em `contas`) e sem `semCotaAte` futuro; a chave (`api`) também precisa de gasto
+ * abaixo do teto (estrito). Implementação, leitura e desenho usam o modelo escolhido; as outras tarefas, o da
+ * `MATRIZ` quando a conta o tem. Conta que não é a primeira da fila é troca registrada, com o motivo da primeira.
+ * Nenhuma livre: espera até a primeira volta de cota conhecida (ou null). Nunca sai da fila nem do executor.
+ * `verificar` ignora a fila (F4). Quem chama não passa fila vazia: ela segue o caminho sem fila.
+ */
+export function decidirPelaFila(
+  tarefa: TipoDeTarefa,
+  risco: Risco,
+  modeloEscolhido: Escolha,
+  ctx: ContextoDaFila,
+  contas: readonly ContaLigada[],
+  semCotaAte: ReadonlyMap<string, Date>,
+  agora: Date,
+): { decisao: Decisao; orcamentoUsd: number | null } | { espera: Date | null } {
+  if (tarefa === 'verificar') {
+    return { decisao: { escolha: escolher(tarefa, risco), trocou: null }, orcamentoUsd: null }
+  }
+  const { contas: fila, tetoApiUsd } = ctx.fila
+  const restante = tetoApiUsd === null ? 0 : tetoApiUsd - ctx.gastoNaChaveUsd
+  const voltas: Date[] = []
+  let primeira: MotivoDaTroca | null = null
+  for (const chave of fila) {
+    const conta = contas.find((c) => c.chave === chave && c.executor === modeloEscolhido.executor)
+    const volta = semCotaAte.get(chave)
+    const semCota = volta !== undefined && volta > agora
+    if (semCota) voltas.push(volta)
+    const motivo: MotivoDaTroca | null =
+      conta === undefined
+        ? 'desligada'
+        : semCota
+          ? 'sem_cota'
+          : conta.tipo === 'api' && !(restante > 0)
+            ? 'teto'
+            : null
+    if (motivo !== null) {
+      primeira ??= motivo
+      continue
+    }
+    const daMatriz = escolher(tarefa, risco).modelo
+    const modelo =
+      PODE_TROCAR_DE_EXECUTOR.includes(tarefa) ||
+      daMatriz === null ||
+      !conta!.modelos.includes(daMatriz)
+        ? modeloEscolhido.modelo
+        : daMatriz
+    return {
+      decisao: {
+        escolha: { executor: conta!.executor, conta: chave, modelo },
+        trocou: primeira === null ? null : { de: fila[0]!, motivo: primeira },
+      },
+      orcamentoUsd: conta!.tipo === 'api' ? restante : null,
+    }
+  }
+  return {
+    espera: voltas.length > 0 ? new Date(Math.min(...voltas.map((d) => d.getTime()))) : null,
+  }
+}
+
 export interface Rotada {
   escolha: Escolha
   /** A conta que a regra queria: igual a `escolha.conta`, salvo troca por cota ou conta desligada. */
   contaPrevista: string | null
+  /** O que resta do teto quando a conta é a chave de API (só pela fila); ausente ou null nas outras. */
+  orcamentoUsd?: number | null
 }
 
 /**
@@ -177,6 +254,8 @@ export interface Rotada {
  * uma conta de outro worker, outra deste, do mesmo executor, com o mesmo modelo e com cota, serve. Isso
  * não é troca: as contas do mesmo executor trabalham juntas. Também não é troca a conta da regra estar
  * só fora do ar (ligada no Flow, mas sem worker que a declare agora). Sem conta que sirva, null.
+ * Pela fila (`pelaFila`), só a conta decidida serve, e a troca é a que a fila registrou. Sem fila, a conta
+ * `api` nunca serve.
  */
 export function paraOWorker(
   decisao: Decisao | null,
@@ -185,14 +264,27 @@ export function paraOWorker(
   ligadas: ReadonlySet<string>,
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
+  pelaFila: { orcamentoUsd: number | null } | null = null,
 ): Rotada | null {
   if (decisao === null) return null
   const { escolha, trocou } = decisao
   if (escolha.conta === null) return { escolha, contaPrevista: null }
+  if (pelaFila !== null) {
+    if (!doWorker.has(escolha.conta)) return null
+    return {
+      escolha,
+      contaPrevista: trocou === null ? escolha.conta : trocou.de,
+      orcamentoUsd: pelaFila.orcamentoUsd,
+    }
+  }
   const troca = trocou !== null && !(trocou.motivo === 'desligada' && ligadas.has(trocou.de))
   const prevista = (conta: string) => (troca ? trocou!.de : conta)
-  if (doWorker.has(escolha.conta)) return { escolha, contaPrevista: prevista(escolha.conta) }
-  const aqui = [...contas]
+  const assinaturas = deAssinatura(contas)
+  const ehApi = contas.some((c) => c.chave === escolha.conta && c.tipo === 'api')
+  if (!ehApi && doWorker.has(escolha.conta)) {
+    return { escolha, contaPrevista: prevista(escolha.conta) }
+  }
+  const aqui = assinaturas
     .sort((a, b) => a.ordem - b.ordem)
     .find(
       (c) =>
@@ -235,7 +327,8 @@ export interface ContasDoWorker {
 /**
  * Quem roda a tarefa neste worker agora; null: espera. `modeloEscolhido`: o `executor:modelo` que o dono
  * escolheu na demanda (P3e); vale só para implementação, leitura e desenho (D2) e, sem conta ligada e
- * declarada que o tenha, a tarefa espera em vez de cair na regra (D3).
+ * declarada que o tenha, a tarefa espera em vez de cair na regra (D3). `fila`: a fila de contas da demanda; com
+ * contas nela (e tarefa que não é `verificar`), a decisão é a da fila. Sem fila, só contas de assinatura.
  */
 export function rotear(
   tarefa: TipoDeTarefa,
@@ -244,13 +337,37 @@ export function rotear(
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
   modeloEscolhido: string | null,
+  fila: ContextoDaFila | null = null,
 ): Rotada | null {
+  if (
+    fila !== null &&
+    fila.fila.contas.length > 0 &&
+    tarefa !== 'verificar' &&
+    modeloEscolhido !== null
+  ) {
+    const escolha = lerModeloEscolhido(modeloEscolhido, contas.todas)
+    if (escolha === null) return null
+    const d = decidirPelaFila(tarefa, risco, escolha, fila, contas.todas, semCotaAte, agora)
+    if ('espera' in d) return null
+    return paraOWorker(
+      d.decisao,
+      contas.todas,
+      contas.doWorker,
+      contas.ligadas,
+      semCotaAte,
+      agora,
+      {
+        orcamentoUsd: d.orcamentoUsd,
+      },
+    )
+  }
+  const assinaturas = deAssinatura(contas.todas)
   const vale = modeloEscolhido !== null && PODE_TROCAR_DE_EXECUTOR.includes(tarefa)
-  const escolhaDoDono = vale ? lerModeloEscolhido(modeloEscolhido, contas.todas) : null
+  const escolhaDoDono = vale ? lerModeloEscolhido(modeloEscolhido, assinaturas) : null
   if (vale && escolhaDoDono === null) return null
   return paraOWorker(
-    decidir(tarefa, risco, contas.todas, semCotaAte, agora, escolhaDoDono),
-    contas.todas,
+    decidir(tarefa, risco, assinaturas, semCotaAte, agora, escolhaDoDono),
+    assinaturas,
     contas.doWorker,
     contas.ligadas,
     semCotaAte,

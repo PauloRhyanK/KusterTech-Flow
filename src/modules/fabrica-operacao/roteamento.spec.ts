@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import {
   decidir,
   decidirNoEstudio,
+  decidirPelaFila,
   escolher,
   lerRisco,
   paraOWorker,
@@ -365,6 +366,309 @@ describe('decidirNoEstudio', () => {
     expect(decidirNoEstudio(opus, ligadas, todas, semCota('fabrica'), AGORA)).toEqual({
       conta: 'fabrica-reserva',
       trocou: { de: 'fabrica', motivo: 'sem_cota' },
+    })
+  })
+})
+
+describe('decidirPelaFila', () => {
+  const API: ContaLigada = {
+    chave: 'fabrica-api',
+    executor: 'claude',
+    tipo: 'api',
+    ordem: 5,
+    modeloPadrao: 'sonnet',
+    modelos: ['opus', 'sonnet', 'haiku'],
+  }
+  const MEIO_DIA = new Date('2026-12-01T12:00:00Z')
+  const QUINZE = new Date('2026-12-01T15:00:00Z')
+  const QUINZE_E_UM = new Date('2026-12-01T15:01:00Z')
+  const SONNET = { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' } as const
+  const FILA = { contas: ['fabrica-reserva', 'fabrica-api'], tetoApiUsd: 50 }
+  const ctx = (gasto: number, fila: { contas: string[]; tetoApiUsd: number | null } = FILA) => ({
+    fila,
+    gastoNaChaveUsd: gasto,
+  })
+  const reservaAte15 = new Map([['fabrica-reserva', QUINZE]])
+  const contas = [PRINCIPAL, RESERVA, API]
+
+  test('reserva livre → reserva, sem troca e sem orçamento', () => {
+    expect(
+      decidirPelaFila('implementacao', 'medio', SONNET, ctx(10), contas, SEM_NADA, MEIO_DIA),
+    ).toEqual({
+      decisao: {
+        escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+        trocou: null,
+      },
+      orcamentoUsd: null,
+    })
+  })
+
+  test('reserva sem cota até 15h, chave livre com gasto 10 de 50 → chave com US$ 40', () => {
+    expect(
+      decidirPelaFila('implementacao', 'medio', SONNET, ctx(10), contas, reservaAte15, MEIO_DIA),
+    ).toEqual({
+      decisao: {
+        escolha: { executor: 'claude', conta: 'fabrica-api', modelo: 'sonnet' },
+        trocou: { de: 'fabrica-reserva', motivo: 'sem_cota' },
+      },
+      orcamentoUsd: 40,
+    })
+  })
+
+  test('às 15h01 a reserva voltou: a próxima tarefa já sai nela', () => {
+    expect(
+      decidirPelaFila('implementacao', 'medio', SONNET, ctx(10), contas, reservaAte15, QUINZE_E_UM),
+    ).toMatchObject({ decisao: { escolha: { conta: 'fabrica-reserva' }, trocou: null } })
+  })
+
+  test('gasto igual ao teto: a chave não serve, espera a reserva (Review Focus 4)', () => {
+    expect(
+      decidirPelaFila('implementacao', 'medio', SONNET, ctx(50), contas, reservaAte15, MEIO_DIA),
+    ).toEqual({ espera: QUINZE })
+  })
+
+  test('a chave avisou falta de crédito (semCotaAte futuro) → pulada', () => {
+    const sem = new Map([
+      ['fabrica-reserva', QUINZE],
+      ['fabrica-api', new Date('2026-12-01T13:00:00Z')],
+    ])
+    expect(
+      decidirPelaFila('implementacao', 'medio', SONNET, ctx(0), contas, sem, MEIO_DIA),
+    ).toEqual({ espera: new Date('2026-12-01T13:00:00Z') })
+  })
+
+  test('chave desligada (fora das contas) e reserva sem cota → espera (Review Focus 3)', () => {
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(0),
+        [PRINCIPAL, RESERVA],
+        reservaAte15,
+        MEIO_DIA,
+      ),
+    ).toEqual({ espera: QUINZE })
+  })
+
+  test('fila só com a reserva, fora do ar → espera sem hora, nunca outra conta (Review Focus 1)', () => {
+    const soReserva = { contas: ['fabrica-reserva'], tetoApiUsd: null }
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(0, soReserva),
+        [PRINCIPAL, API],
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toEqual({ espera: null })
+  })
+
+  test('o dono tirou a chave da fila: reserva sem cota → espera, nunca a chave (Review Focus 2)', () => {
+    const semChave = { contas: ['fabrica-reserva'], tetoApiUsd: 50 }
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(0, semChave),
+        contas,
+        reservaAte15,
+        MEIO_DIA,
+      ),
+    ).toEqual({ espera: QUINZE })
+  })
+
+  test('primeira da fila é a chave sem teto restante → reserva com troca por teto', () => {
+    const chavePrimeiro = { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }
+    expect(
+      decidirPelaFila(
+        'leitura',
+        'medio',
+        SONNET,
+        ctx(60, chavePrimeiro),
+        contas,
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toEqual({
+      decisao: {
+        escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+        trocou: { de: 'fabrica-api', motivo: 'teto' },
+      },
+      orcamentoUsd: null,
+    })
+  })
+
+  test('revisar com fila → conta da fila com o modelo da MATRIZ (opus)', () => {
+    expect(decidirPelaFila('revisar', 'medio', SONNET, ctx(0), contas, SEM_NADA, MEIO_DIA)).toEqual(
+      {
+        decisao: {
+          escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'opus' },
+          trocou: null,
+        },
+        orcamentoUsd: null,
+      },
+    )
+  })
+
+  test('conta da fila sem o modelo da MATRIZ → usa o modelo escolhido', () => {
+    const soSonnet = { ...RESERVA, modelos: ['sonnet'] }
+    expect(
+      decidirPelaFila('planejar', 'medio', SONNET, ctx(0), [soSonnet, API], SEM_NADA, MEIO_DIA),
+    ).toMatchObject({ decisao: { escolha: { conta: 'fabrica-reserva', modelo: 'sonnet' } } })
+  })
+
+  test('verificar com fila → contêiner, como hoje (F4)', () => {
+    expect(
+      decidirPelaFila('verificar', 'alto', SONNET, ctx(0), contas, SEM_NADA, MEIO_DIA),
+    ).toEqual({
+      decisao: { escolha: { executor: 'conteiner', conta: null, modelo: null }, trocou: null },
+      orcamentoUsd: null,
+    })
+  })
+
+  describe('rotear com a fila', () => {
+    const todas = [...TODAS, API]
+    const doWorker = (...chaves: string[]) => ({
+      todas,
+      doWorker: new Set(chaves),
+      ligadas: new Set(todas.map((c) => c.chave)),
+    })
+
+    test('reserva sem cota → a chave deste worker, com o orçamento restante', () => {
+      expect(
+        rotear(
+          'implementacao',
+          'medio',
+          doWorker('fabrica', 'fabrica-api'),
+          reservaAte15,
+          MEIO_DIA,
+          'claude:sonnet',
+          ctx(10),
+        ),
+      ).toEqual({
+        escolha: { executor: 'claude', conta: 'fabrica-api', modelo: 'sonnet' },
+        contaPrevista: 'fabrica-reserva',
+        orcamentoUsd: 40,
+      })
+    })
+
+    test('paraOWorker com fila: worker sem a conta decidida → null (não troca pela dele)', () => {
+      expect(
+        rotear(
+          'implementacao',
+          'medio',
+          doWorker('fabrica'),
+          SEM_NADA,
+          MEIO_DIA,
+          'claude:sonnet',
+          ctx(0),
+        ),
+      ).toBeNull()
+      const decisao = {
+        escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+        trocou: null,
+      } as const
+      expect(
+        paraOWorker(
+          decisao,
+          todas,
+          new Set(['fabrica']),
+          new Set(todas.map((c) => c.chave)),
+          SEM_NADA,
+          MEIO_DIA,
+          { orcamentoUsd: null },
+        ),
+      ).toBeNull()
+    })
+
+    test('verificar com fila → contêiner, como hoje', () => {
+      expect(
+        rotear('verificar', 'alto', doWorker(), SEM_NADA, MEIO_DIA, 'claude:sonnet', ctx(0)),
+      ).toEqual({
+        escolha: { executor: 'conteiner', conta: null, modelo: null },
+        contaPrevista: null,
+      })
+    })
+
+    test('fila vazia → caminho de hoje', () => {
+      const vazia = ctx(0, { contas: [], tetoApiUsd: null })
+      expect(
+        rotear('revisar', 'medio', doWorker('fabrica'), SEM_NADA, MEIO_DIA, null, vazia),
+      ).toEqual(rotear('revisar', 'medio', doWorker('fabrica'), SEM_NADA, MEIO_DIA, null))
+    })
+
+    test('rotear sem fila nunca devolve fabrica-api, mesmo com todas as assinaturas sem cota', () => {
+      const tudoSemCota = semCota('fabrica', 'fabrica-reserva', 'fabrica-codex', 'fabrica-agy')
+      const tarefas = [
+        'implementacao',
+        'leitura',
+        'desenho',
+        'revisar',
+        'planejar',
+        'criticar',
+      ] as const
+      for (const tarefa of tarefas) {
+        for (const escolhido of [null, 'claude:sonnet', 'claude:opus']) {
+          for (const fila of [null, ctx(0, { contas: [], tetoApiUsd: null })]) {
+            const r = rotear(
+              tarefa,
+              'alto',
+              doWorker('fabrica', 'fabrica-reserva', 'fabrica-api'),
+              tudoSemCota,
+              AGORA,
+              escolhido,
+              fila,
+            )
+            expect(r?.escolha.conta).not.toBe('fabrica-api')
+          }
+        }
+      }
+      // só a chave declarada e livre: mesmo assim, sem fila, espera
+      const soChave = {
+        todas: [API],
+        doWorker: new Set(['fabrica-api']),
+        ligadas: new Set(['fabrica-api']),
+      }
+      expect(rotear('implementacao', 'medio', soChave, SEM_NADA, AGORA, null)).toBeNull()
+      expect(rotear('revisar', 'medio', soChave, SEM_NADA, AGORA, 'claude:sonnet')).toBeNull()
+    })
+
+    test('decidir e paraOWorker sem fila ignoram a conta api', () => {
+      const sem = semCota('fabrica', 'fabrica-reserva', 'fabrica-codex', 'fabrica-agy')
+      expect(decidir('implementacao', 'medio', todas, sem, AGORA, null)).toBeNull()
+      const dono = { executor: 'claude', conta: 'fabrica-api', modelo: 'sonnet' } as const
+      expect(decidir('leitura', 'medio', todas, SEM_NADA, AGORA, dono)).toEqual({
+        escolha: { executor: 'claude', conta: 'fabrica', modelo: 'sonnet' },
+        trocou: { de: 'fabrica-api', motivo: 'desligada' },
+      })
+      const regraNaReserva = {
+        escolha: { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' },
+        trocou: null,
+      } as const
+      const ligadas = new Set(todas.map((c) => c.chave))
+      expect(
+        paraOWorker(regraNaReserva, todas, new Set(['fabrica-api']), ligadas, SEM_NADA, AGORA),
+      ).toBeNull()
+      const naChave = {
+        escolha: { executor: 'claude', conta: 'fabrica-api', modelo: 'sonnet' },
+        trocou: null,
+      } as const
+      expect(
+        paraOWorker(naChave, todas, new Set(['fabrica-api', 'fabrica']), ligadas, SEM_NADA, AGORA)
+          ?.escolha.conta,
+      ).toBe('fabrica')
+    })
+
+    test('decidirNoEstudio ignora a conta api', () => {
+      const opus = { executor: 'claude' as const, conta: 'fabrica', modelo: 'opus' }
+      const sem = semCota('fabrica', 'fabrica-reserva')
+      expect(decidirNoEstudio(opus, todas, new Set(todas.map((c) => c.chave)), sem, AGORA)).toEqual(
+        { espera: DEPOIS },
+      )
     })
   })
 })
