@@ -15,7 +15,7 @@ import {
   type AcaoDaSincronia,
   type TelaParaSincronia,
 } from './canvas'
-import { reabrirPedidoSobre } from './canvas-service'
+import { avisarVersaoNovaDeTelaUsada, reabrirPedidoSobre } from './canvas-service'
 import { ErroDoDoop, type ClienteDoop, type FrameNoDoop, type TipoDeErroDoDoop } from './doop'
 
 export const INTERVALO_DA_SINCRONIA_MS = 20_000
@@ -348,6 +348,8 @@ async function trazerEdicao(
         data: { versaoBaseId: nova.id },
       })
       for (const d of desatualizadas) await reabrirPedidoSobre(tx, d.pedidoId!, nova.id, agora)
+      // E10: a aprovada continua valendo nas demandas até o dono aprovar a edição no Flow; a ideia avisa
+      await avisarVersaoNovaDeTelaUsada(tx, telaId, nova.numero, agora)
       await lembrar()
     })
   } catch (e) {

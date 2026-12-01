@@ -31,6 +31,13 @@ if "QUEBRA" in pedido:
     sys.exit(3)
 if "ESCREVE" in pedido:
     pathlib.Path("feito.txt").write_text("ok\n")
+if "VE_TELAS" in pedido:
+    # o que o executor achou em .fabrica-telas/; e mexe numa tela (nada disso pode ir ao commit)
+    pasta = pathlib.Path(".fabrica-telas")
+    nomes = sorted(p.name for p in pasta.iterdir()) if pasta.is_dir() else []
+    pathlib.Path("vistas.txt").write_text("\n".join(nomes) + "\n")
+    for p in nomes:
+        (pasta / p).write_text((pasta / p).read_text() + "<!-- mexido -->")
 if "DESENHA" in pedido:
     pathlib.Path("_FABRICA_DESENHO.html").write_text("<!doctype html><title>Custos</title><h1>Custos</h1>\n")
     fim("desenhei")

@@ -1146,6 +1146,8 @@ model Demanda {
   modeloId                String?
   /// Ideia do Estúdio que virou esta demanda.
   ideiaId                 String?
+  /// Ids de VersaoDaTela aprovadas no Estúdio (E10): cumprem o marco de desenho e vão ao executor.
+  telasAprovadas          String[]                 @default([])
   etapas                  Json
   etapaAtual              String
   concluidas              String[]

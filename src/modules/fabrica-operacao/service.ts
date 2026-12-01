@@ -90,6 +90,11 @@ export interface TarefaParaWorker {
   /** Só no teste no navegador (M5b): as telas que o worker abre. */
   /** `ambiente`: o worker sobe o commit num ambiente temporário (o projeto tem `qa` na config). */
   qa?: { rotas: { rota: string; conferir: string }[]; ambiente?: true }
+  /**
+   * Só na etapa de implementação de demanda com telas aprovadas no Estúdio (E10): o worker baixa cada uma
+   * (`/execucoes/<id>/telas/<versaoId>`) para `.fabrica-telas/<arquivo>`, fora do commit.
+   */
+  telas?: { versaoId: string; nome: string; numero: number; arquivo: string }[]
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */
@@ -389,6 +394,7 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
       encerrada: true,
       entregueEm: true,
       temTela: true,
+      telasAprovadas: true,
       projeto: { select: { repositorios: { select: { id: true } } } },
     },
   })
@@ -402,6 +408,7 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
   return {
     repositorioId: demanda.repositorioId,
     temTela: demanda.temTela,
+    telasAprovadas: demanda.telasAprovadas.length > 0,
     repositoriosDoProjeto: demanda.projeto.repositorios.map((r) => r.id),
   }
 }
@@ -587,6 +594,7 @@ export async function proporRevisaoNa(
         repositoriosDoProjeto: demanda.repositoriosDoProjeto,
         origem: e.origem,
         temTela: demanda.temTela,
+        telasAprovadas: demanda.telasAprovadas,
       })
     : lidas.problemas
   // reaproveitamento citado: o item existe, esta demanda pode usá-lo e a versão é a do catálogo (AC05/AC16)

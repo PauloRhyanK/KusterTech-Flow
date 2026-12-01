@@ -700,6 +700,7 @@ export async function registrarEventoNa(
       temTela: demanda.temTela,
       capturas: capturas.map((c) => ({ id: c.id, tela: c.tela as 'desktop' | 'celular' })),
       artefato: demanda.artefatoUrl,
+      telasDoEstudio: demanda.telasAprovadas.length > 0,
     },
     e.evento,
   )
