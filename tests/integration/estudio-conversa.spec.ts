@@ -150,7 +150,7 @@ describe('obterConversa', () => {
     expect(tela?.consolidar.ok).toBe(false)
   })
 
-  test('o site do projeto vem do ambiente de produção (chip Abrir site, E17)', async () => {
+  test('o site do projeto vem do ambiente de produção, só com host público (chip Abrir site, E17)', async () => {
     const projetoId = (
       await db.projeto.create({
         data: {
@@ -161,7 +161,7 @@ describe('obterConversa', () => {
             create: [
               { tipo: 'DEV', url: 'http://localhost:3000' },
               { tipo: 'PROD', url: 'https://agenda.exemplo.test' },
-              { tipo: 'QA', url: 'javascript:alert(1)' },
+              { tipo: 'QA', url: 'https://qa.agenda.exemplo.test' },
             ],
           },
         },
@@ -172,12 +172,18 @@ describe('obterConversa', () => {
       { origem: 'ideia', texto: 'Agenda online', clienteId: clinica, projetoId },
       min(-60),
     )
-    expect((await obterConversa(admin, ideiaId, AGORA))?.ideia.siteDoProjeto).toBe(
-      'https://agenda.exemplo.test',
-    )
-    await db.ambiente.updateMany({ where: { projetoId, tipo: 'PROD' }, data: { url: null } })
-    expect((await obterConversa(admin, ideiaId, AGORA))?.ideia.siteDoProjeto).toBe(
-      'http://localhost:3000',
-    )
+    const site = async () => (await obterConversa(admin, ideiaId, AGORA))?.ideia.siteDoProjeto
+    expect(await site()).toBe('https://agenda.exemplo.test')
+    // produção na rede da oficina: vale o de QA; QA também interno: só sobra o localhost, que não vale
+    await db.ambiente.updateMany({
+      where: { projetoId, tipo: 'PROD' },
+      data: { url: 'https://flow.tail1234.ts.net' },
+    })
+    expect(await site()).toBe('https://qa.agenda.exemplo.test')
+    await db.ambiente.updateMany({
+      where: { projetoId, tipo: 'QA' },
+      data: { url: 'http://192.168.1.20' },
+    })
+    expect(await site()).toBeNull()
   })
 })

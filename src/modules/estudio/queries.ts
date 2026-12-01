@@ -35,6 +35,7 @@ import {
   type NomeDaFerramenta,
   type Origem,
   ehAudioCurto,
+  siteParaAbrir,
 } from './model'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 
@@ -281,7 +282,7 @@ export interface TelaDaConversa {
     parceiroRotulo: string
     autonomiaRotulo: string
     webLiberada: boolean
-    /** O endereço do projeto (produção, depois QA e DEV) para o chip "Abrir site" (E17); só http(s). */
+    /** O endereço público do projeto (produção, depois QA e DEV) para o chip "Abrir site" (E17). */
     siteDoProjeto: string | null
     estado: EstadoDaIdeia
   }
@@ -407,22 +408,14 @@ export async function obterConversa(
         select: {
           nome: true,
           motorPadrao: true,
-          // DEV < QA < PROD no enum: produção primeiro
-          ambientes: {
-            where: { url: { startsWith: 'http' } },
-            orderBy: { tipo: 'desc' },
-            select: { url: true },
-          },
+          ambientes: { select: { tipo: true, url: true } },
         },
       },
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) return null
   const estado = estadoDe(ideia.estado)
-  const siteDoProjeto =
-    ideia.projeto?.ambientes
-      .map((a) => a.url)
-      .find((u): u is string => u !== null && /^https?:\/\/\S+$/.test(u)) ?? null
+  const siteDoProjeto = siteParaAbrir(ideia.projeto?.ambientes ?? [])
 
   const [recentes, registros, materiais, turnos, lida] = await Promise.all([
     db.mensagemDaIdeia.findMany({
