@@ -1,6 +1,6 @@
 import Link from 'next/link'
+import { formatarMomento } from '@/lib/data'
 import { BadgeDeEstado, type TomDeEstado } from '@/lib/ui/badge-de-estado'
-import { minutosDeAtraso } from '@/modules/fabrica/model'
 import type { Inicio, PlanoNoInicio } from '@/modules/inicio/queries'
 import { formatarBytes } from '@/modules/oficina/model'
 import { FaixaDeRaias } from './faixa-de-raias'
@@ -8,6 +8,7 @@ import { CLASSE_DO_CARTAO, CLASSE_DO_LINK, TituloDeSecao } from '@/lib/ui/titulo
 
 export interface FabricaAgoraProps {
   fabrica: Inicio['fabrica']
+  semNoticias: Inicio['semNoticias']
   // A leitura do retrato falhou: não dá para dizer que a Fábrica nunca enviou.
   falhou: boolean
   agora: Date
@@ -47,26 +48,59 @@ function detalheDoPlano(plano: PlanoNoInicio): string {
   return partes.join(' · ')
 }
 
-function idadeDoRetrato(recebidoEm: Date, agora: Date): string {
-  const minutos = minutosDeAtraso(recebidoEm, agora)
-  return minutos === 0 ? 'retrato de há menos de 1 min' : `retrato de há ${minutos} min`
+// Faixa no topo do cartão; no celular as frases são mais curtas.
+function FaixaSemNoticias({
+  aviso,
+  comNumeros,
+}: {
+  aviso: NonNullable<Inicio['semNoticias']>
+  comNumeros: boolean
+}) {
+  const idade = aviso.minutos === null ? '' : ` há ${aviso.minutos} min`
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2.5 rounded-t-padrao border-b border-atencao/30 bg-tonal-atencao px-4 py-3 last:rounded-b-padrao last:border-b-0 dark:bg-atencao/10"
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-[26px] shrink-0 place-items-center rounded-full bg-atencao text-sm font-bold text-surface"
+      >
+        !
+      </span>
+      <div className="min-w-40 flex-1">
+        <p className="text-sm font-semibold text-text-primary">
+          <span className="hidden sm:inline">Sem notícias da Fábrica{idade}</span>
+          <span className="sm:hidden">Sem notícias{idade}</span>
+        </p>
+        {comNumeros && (
+          <p className="text-[13px] text-text-secondary">
+            <span className="hidden sm:inline">Os números abaixo podem estar velhos.</span>
+            <span className="sm:hidden">Os números podem estar velhos.</span>
+          </p>
+        )}
+      </div>
+      <Link href={aviso.href} className={CLASSE_DO_LINK}>
+        Ver a oficina
+      </Link>
+    </div>
+  )
 }
 
-export function FabricaAgora({ fabrica, falhou, agora }: FabricaAgoraProps) {
+export function FabricaAgora({ fabrica, semNoticias, falhou, agora }: FabricaAgoraProps) {
+  // A hora é a do que se vê: calada a Fábrica, a da última notícia.
+  const momento = semNoticias ? semNoticias.desde : (fabrica?.recebidoEm ?? null)
+  // Com uma notícia antiga, não dá para dizer que a Fábrica nunca enviou.
+  const mostrarVazio = fabrica === null && (falhou || !semNoticias?.desde)
+
   return (
     <section aria-labelledby="titulo-fabrica-agora">
       <TituloDeSecao
         id="titulo-fabrica-agora"
         complemento={
-          fabrica && (
-            <span
-              className={
-                fabrica.desatualizado
-                  ? 'text-[13px] font-medium text-atencao'
-                  : 'text-[13px] text-text-tertiary'
-              }
-            >
-              {idadeDoRetrato(fabrica.recebidoEm, agora)}
+          momento && (
+            <span className="text-[13px] text-text-tertiary">
+              {formatarMomento(momento, agora)}
             </span>
           )
         }
@@ -75,7 +109,8 @@ export function FabricaAgora({ fabrica, falhou, agora }: FabricaAgoraProps) {
       </TituloDeSecao>
 
       <div className={CLASSE_DO_CARTAO}>
-        {fabrica === null ? (
+        {semNoticias && <FaixaSemNoticias aviso={semNoticias} comNumeros={fabrica !== null} />}
+        {mostrarVazio && (
           <div className="space-y-1 px-4 py-3 text-sm">
             {falhou ? (
               <p role="status" className="text-atencao">
@@ -90,7 +125,8 @@ export function FabricaAgora({ fabrica, falhou, agora }: FabricaAgoraProps) {
               </>
             )}
           </div>
-        ) : (
+        )}
+        {fabrica !== null && (
           <>
             {fabrica.planos.length === 0 ? (
               <p className="px-4 py-3 text-sm text-text-secondary">Nenhum plano em curso.</p>
