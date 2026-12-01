@@ -11,6 +11,7 @@ import {
   respostaDaConsolidacaoSchema,
   respostaDoParceiroSchema,
   telasDaConversa,
+  type FonteEntregue,
 } from './contrato'
 import { planoDoPrototipo } from './__fixtures__/plano-mestre'
 import type { NomeDaFerramenta } from './model'
@@ -329,6 +330,67 @@ describe('aplicarPropostas', () => {
     expect(JSON.stringify(s)).not.toContain('pedidosDeFerramenta')
     expect(JSON.stringify(s)).not.toContain('agenda')
     expect(s.mensagem).toEqual({ texto: 'Resposta.', ferramentas: [], pergunta: null })
+  })
+})
+
+describe('aplicarPropostas: reuniões entregues no turno (E16)', () => {
+  // reunião de 20 min, com trechos de 0 a 60 s e de 780 a 900 s
+  const fontes: FonteEntregue[] = [
+    {
+      fonteId: U2,
+      duracaoSeg: 1200,
+      trechos: [
+        [0, 60],
+        [780, 900],
+      ],
+    },
+  ]
+  const aplicar = (ref: string, entregues = fontes, refs: string[] = []) =>
+    aplicarPropostas({
+      resposta: ler({
+        mensagem: 'Resposta.',
+        ferramentasUsadas: [
+          { nome: 'conhecimento', resumo: 'Base', fontes: [{ rotulo: 'reunião 12/11', ref }] },
+        ],
+        propostas: { decisoes: [{ texto: 'Retorno só até 30 dias', ref }] },
+      }),
+      painel: { decisoes: [], pendencias: [], materiais: [] },
+      chamadas: new Set<NomeDaFerramenta>(['conhecimento']),
+      refsDevolvidas: new Set(refs),
+      fontesEntregues: entregues,
+    })
+
+  it('ref de fonte entregue no turno fica na decisão', () => {
+    const s = aplicar(`fonte:${U2}#840`)
+    expect(s.novasDecisoes[0]?.ref).toBe(`fonte:${U2}#840`)
+    expect(s.mensagem.ferramentas[0]?.fontes).toEqual([
+      { rotulo: 'reunião 12/11', ref: `fonte:${U2}#840` },
+    ])
+    expect(s.descartes).toEqual([])
+  })
+  it('ref de fonte que o turno não levou é descartada', () => {
+    const s = aplicar(`fonte:${U3}#840`)
+    expect(s.novasDecisoes[0]?.ref).toBeNull()
+    expect(s.mensagem.ferramentas[0]?.fontes).toEqual([])
+    expect(s.descartes.some((d) => d.includes(`fonte:${U3}#840`))).toBe(true)
+    // sem reuniões no turno, a mesma ref também cai
+    expect(aplicar(`fonte:${U2}#840`, []).novasDecisoes[0]?.ref).toBeNull()
+  })
+  it('minuto fora da duração da reunião é descartado', () => {
+    expect(aplicar(`fonte:${U2}#1201`).novasDecisoes[0]?.ref).toBeNull()
+    // dentro da duração, mas fora de qualquer trecho entregue: não é um minuto real da transcrição
+    expect(aplicar(`fonte:${U2}#300`).novasDecisoes[0]?.ref).toBeNull()
+    expect(aplicar(`fonte:${U2}#900`).novasDecisoes[0]?.ref).toBe(`fonte:${U2}#900`)
+  })
+  it('documento sem minuto aceita só a ref da fonte inteira (#0)', () => {
+    const doc: FonteEntregue[] = [{ fonteId: U2, duracaoSeg: null, trechos: [] }]
+    expect(aplicar(`fonte:${U2}#0`, doc).novasDecisoes[0]?.ref).toBe(`fonte:${U2}#0`)
+    expect(aplicar(`fonte:${U2}#12`, doc).novasDecisoes[0]?.ref).toBeNull()
+  })
+  it('ref devolvida pela ferramenta continua valendo sem reunião no turno', () => {
+    expect(aplicar(`fonte:${U3}#5`, [], [`fonte:${U3}#5`]).novasDecisoes[0]?.ref).toBe(
+      `fonte:${U3}#5`,
+    )
   })
 })
 
