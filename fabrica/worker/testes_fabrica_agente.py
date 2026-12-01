@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import pathlib
@@ -572,6 +573,27 @@ class ChaveDeApiTest(unittest.TestCase):
     def test_fifo_no_lugar_da_chave_e_recusado_sem_travar(self):
         os.mkfifo(self.arquivo)
         self.assertEqual(str(self._recusa()), "arquivo da chave inseguro")
+
+    def test_pasta_das_chaves_sem_acesso_ou_que_nao_e_pasta_e_sem_chave(self):
+        """EACCES/ENOTDIR na pasta das chaves não derruba as contas de assinatura: é como não ter arquivo."""
+        (self.real / ".claude").mkdir()
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        for numero in (errno.EACCES, errno.ENOTDIR):
+            with self.subTest(erro=errno.errorcode[numero]):
+                remendos = [*self._ambiente(), mock.patch.object(fa.os, "open", side_effect=OSError(numero, "x"))]
+                self.assertIsNone(self._com(remendos, fa.chave_de_api))
+        # ENOTDIR de verdade: a "pasta" das chaves é um arquivo
+        nao_pasta = self.base / "nao-pasta"
+        nao_pasta.write_text("x")
+        remendos = self._ambiente()
+        remendos[0] = mock.patch.object(fa, "CHAVES", str(nao_pasta))
+        self.assertIsNone(self._com(remendos, fa.chave_de_api))
+
+    def test_eloop_continua_inseguro(self):
+        remendos = [*self._ambiente(), mock.patch.object(fa.os, "open", side_effect=OSError(errno.ELOOP, "x"))]
+        with self.assertRaises(fa.Recusado) as caso:
+            self._com(remendos, fa.chave_de_api)
+        self.assertEqual(str(caso.exception), "arquivo da chave inseguro")
 
     def test_conteudo_invalido_e_recusado_sem_mostrar_o_valor(self):
         conteudos = (

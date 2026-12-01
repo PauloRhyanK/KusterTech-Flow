@@ -714,6 +714,43 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
 
+    def _com_conta_api(self, conferido_api, conferido_reserva=None):
+        self._com_contas({"fabrica-reserva": conferido_reserva} if conferido_reserva else None)
+        base = self.config.raiz.parent
+        self.config.contas["fabrica-api"] = cfg.Conta("fabrica-api", "claude", FALSO, ("opus", "sonnet"), "api")
+        self.agentes["fabrica-api"] = AgenteDeContaFalso(base / "agente-fabrica-api", "fabrica-api", conferido_api,
+                                                         self.rodadas)
+
+    def test_conta_api_com_a_chave_e_declarada_e_executa(self):
+        """Tarefa 8: a conta `api` vale pelo `api` do conferir; o login de assinatura não conta para ela."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-reserva,fabrica-api")
+        self.assertEqual(self.rodadas, [("fabrica-api", FALSO)])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_conta_api_sem_a_chave_nao_e_declarada_nem_roda(self):
+        for conferido in ({"login": False, "assinatura": False, "api": False},
+                          {"login": True, "assinatura": True, "api": False},
+                          {"login": True, "assinatura": True}):
+            with self.subTest(conferido=conferido):
+                self._com_conta_api(conferido)
+                f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet")])
+                self.worker(f).ciclo()
+                self.assertEqual(f.contas, "fabrica,fabrica-reserva")
+                self.assertEqual(self.rodadas, [])
+                self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_conta_de_assinatura_sem_assinatura_nao_vale_pela_chave(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True},
+                            {"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-api")
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
     def test_excecao_na_tarefa_devolve_o_agente_padrao(self):
         self._com_contas()
         f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])

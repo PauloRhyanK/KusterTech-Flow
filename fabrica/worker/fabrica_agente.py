@@ -22,6 +22,7 @@ ao Claude. Os outros usuários continuam recusando a chave paga (P3).
 Cada execução tem uma casa descartável (`casa-<id>`) com só a credencial do executor: o que o agente plantar
 na configuração (hooks, MCP, CLAUDE.md, .bashrc) some com ela.
 """
+import errno
 import io
 import json
 import os
@@ -327,10 +328,16 @@ def chave_de_api() -> str | None:
         return None
     try:
         fd = os.open(os.path.join(CHAVES, nome + ".env"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except FileNotFoundError:
+    except OSError as erro:
+        # sem arquivo, pasta das chaves fechada para ele (EACCES) ou que não é pasta (ENOTDIR): não tem chave, e as
+        # contas de assinatura seguem; atalho (ELOOP) e o resto são recusa
+        sem_chave = erro.errno in (errno.ENOENT, errno.EACCES, errno.ENOTDIR)
+    else:
+        sem_chave = None
+    if sem_chave is True:
         return None
-    except OSError:
-        raise Recusado("arquivo da chave inseguro") from None  # atalho (ELOOP) ou sem permissão
+    if sem_chave is False:
+        raise Recusado("arquivo da chave inseguro")
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0

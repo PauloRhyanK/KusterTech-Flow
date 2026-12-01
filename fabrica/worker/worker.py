@@ -254,10 +254,12 @@ class Worker:
                 except Exception as erro:  # noqa: BLE001 - conta sem conferência fica fora, com aviso curto
                     print(f"conta {chave} sem conferência: {type(erro).__name__}", file=sys.stderr)
                     continue
-                if r.get("login") and r.get("assinatura"):
+                # Tarefa 8: a conta `api` vale só pela chave (o login não conta); a de assinatura, como sempre
+                if (r.get("api") is True) if conta.tipo == "api" else bool(r.get("login") and r.get("assinatura")):
                     boas.append(chave)
                 else:
-                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')}", file=sys.stderr)
+                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')},"
+                          f" api {r.get('api')}", file=sys.stderr)
             self._contas_declaradas = ",".join(boas) if responderam else None
             self._contas_boas = frozenset(boas) if responderam else frozenset(self.contas)
             self._contas_conferidas_em = time.monotonic()
@@ -273,7 +275,8 @@ class Worker:
             if conta is None or agente is None:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
             if chave not in self._contas_boas:
-                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
+                falta = "a chave de API" if conta.tipo == "api" else "login de assinatura"
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem {falta}")}
             # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
             # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
             finalidade = tarefa.get("finalidade", "executar")

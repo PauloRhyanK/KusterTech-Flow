@@ -80,8 +80,17 @@ vazia:
 ### 4. A chave na oficina
 
 - Usuário Unix `fabrica-api` na oficina-1, no auxiliar (`sudoers`) e no `FABRICA_CONTAS` do worker dessa máquina.
-- A chave fica num arquivo legível só por `fabrica-api` (ex.: `/etc/fabrica/api.env`, modo 600), carregado ao rodar
-  `claude -p` como esse usuário. **O dono coloca a chave**; o agente não a lê nem a escreve.
+- A chave fica em `/etc/fabrica/chaves/<usuário>.env` (aqui `fabrica-api.env`), com dono `root`, grupo do usuário
+  (`root:fabrica-api`) e modo `0640`: o usuário lê, mas não reescreve. **O dono cria o arquivo e coloca a chave.** O
+  auxiliar só aceita o arquivo do próprio usuário (o caminho nunca vem de argumento), aberto sem seguir atalho e
+  conferido no descritor (arquivo comum, um nome só, dono, grupo e modo exatos); fora disso recusa a execução. Pasta
+  das chaves fechada ou ausente conta como "sem chave" e não afeta as contas de assinatura.
+- Do arquivo passa ao processo só `ANTHROPIC_API_KEY`, e só quando o executor é o `claude`. Os outros usuários
+  continuam recusando chave paga (P3). O `conferir` mostra só `"api": true/false`; o worker declara a conta `api` só
+  com `"api": true` (o login de assinatura não conta para ela).
+- O processo do Claude na conta `api` tem a chave no ambiente (inevitável para a CLI usá-la); o isolamento continua
+  sendo o usuário Unix sem token e a casa descartável. "O agente não lê nem escreve a chave" refere-se a quem
+  implementa e orquestra (os agentes que constroem o Flow), que nunca abre nem cria esse arquivo.
 - O Flow guarda só a linha `ContaDeExecucao` (`chave = 'fabrica-api'`, `tipo = 'api'`). A chave nunca entra no banco,
   em log, registro de execução, tela ou repositório.
 - Custo: o worker lê o custo devolvido pelo `claude -p` em JSON e o envia junto do resultado da execução.
