@@ -237,6 +237,17 @@ describe('rota do teste ligada à tela aprovada (E20)', () => {
     expect(avisosDoPlano(p, semTelas)).toEqual([])
   })
 
+  test('duas rotas para a mesma tela reprovam', () => {
+    const p = comQa([
+      { rota: '/agenda', conferir: 'Os horários aparecem.', tela: TELA_A },
+      { rota: '/agenda/hoje', conferir: 'Os de hoje aparecem.', tela: TELA_A },
+      { rota: '/agenda/confirmar', conferir: 'O resumo aparece.', tela: TELA_B },
+    ])
+    expect(validarPlano(p, comTelas)).toEqual([
+      'As rotas /agenda e /agenda/hoje apontam a mesma tela; cada tela aprovada tem uma rota só.',
+    ])
+  })
+
   test('tela que não é uuid é recusada pelo schema', () => {
     const p = comQa([{ rota: '/agenda', conferir: 'Os horários aparecem.', tela: 'tela-1' }])
     expect(validarPlano(p, comTelas).join()).toMatch(/qa\.0\.tela/)

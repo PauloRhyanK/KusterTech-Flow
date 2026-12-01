@@ -233,11 +233,20 @@ export function validarPlano(p: PlanoProposto, ctx: ContextoDaValidacao): string
   }
   const aprovadas = new Set((ctx.telasDaDemanda ?? []).map((t) => t.telaId))
   if (aprovadas.size > 0) {
+    // uma rota por tela: a comparação visual é uma por tela aprovada em cada teste (E20)
+    const primeira = new Map<string, string>()
     for (const r of rotasDoQa(p.conteudo)) {
-      if (r.tela !== undefined && !aprovadas.has(r.tela)) {
+      if (r.tela === undefined) continue
+      if (!aprovadas.has(r.tela)) {
         problemas.push(
           `A rota ${r.rota} aponta uma tela que não está entre as aprovadas da demanda.`,
         )
+      } else if (primeira.has(r.tela)) {
+        problemas.push(
+          `As rotas ${primeira.get(r.tela)} e ${r.rota} apontam a mesma tela; cada tela aprovada tem uma rota só.`,
+        )
+      } else {
+        primeira.set(r.tela, r.rota)
       }
     }
   }
