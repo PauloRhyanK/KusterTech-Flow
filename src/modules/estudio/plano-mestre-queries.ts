@@ -155,8 +155,13 @@ export interface PlanoMestreNaTela {
   leva: ResumoDoPlanoMestre | null
   /** O painel mudou depois desta versão (aprovar recusa). */
   desatualizado: boolean
-  /** A versão inválida: o parceiro está refazendo. */
+  /** A versão inválida e o parceiro está refazendo (`em_critica`). */
   problemas: string[]
+  /**
+   * A versão inválida e o plano parado esperando o dono (`espera_o_dono`: uma demanda com pendência que bloqueia,
+   * ou três inválidas seguidas): "Espera você: …", responder no painel e consolidar de novo.
+   */
+  esperaVoce: string[]
   esperando: string | null
   umaDemanda: { demandaId: string | null } | null
   /** O que a folha de consolidar escolheu, para "Consolidar de novo". */
@@ -251,6 +256,8 @@ export async function obterPlanoMestre(
   function montar(): PlanoMestreNaTela {
     const invalida = revisao?.estado === 'invalida'
     const valida = revisao !== null && ['validada', 'criticada'].includes(revisao.estado)
+    const problemasDaRevisao =
+      invalida && Array.isArray(revisao!.problemas) ? revisao!.problemas.filter(ehTexto) : []
     return {
       ideia: { id: ideia!.id, titulo: ideia!.titulo },
       estado,
@@ -264,8 +271,8 @@ export async function obterPlanoMestre(
         ['em_critica', 'espera_o_dono', 'pronto'].includes(estado) &&
         valida &&
         !mesmaBase(lerBaseDoPainel(revisao!.baseDoPainel), base),
-      problemas:
-        invalida && Array.isArray(revisao!.problemas) ? revisao!.problemas.filter(ehTexto) : [],
+      problemas: estado === 'espera_o_dono' ? [] : problemasDaRevisao,
+      esperaVoce: estado === 'espera_o_dono' ? problemasDaRevisao : [],
       esperando: null,
       umaDemanda: null,
       refazer: {
@@ -436,9 +443,20 @@ export async function obterAprovacao(
   }
 }
 
-/** A conversa troca "Consolidar plano" pelo link do plano mestre quando a ideia tem um (não cancelado). */
+/**
+ * A conversa troca "Consolidar plano" pelo link do plano mestre quando a ideia tem um (não cancelado). O plano
+ * parado numa versão inválida esperando o dono (uma demanda com pendência que bloqueia, três inválidas) devolve o
+ * botão: o dono responde e consolida de novo pela folha.
+ */
 export async function temPlanoMestre(s: Sujeito, ideiaId: string): Promise<boolean> {
   if ((await ideiaVisivel(s, ideiaId)) === null) return false
-  const plano = await db.planoMestre.findUnique({ where: { ideiaId }, select: { estado: true } })
-  return plano !== null && plano.estado !== 'cancelado'
+  const plano = await db.planoMestre.findUnique({
+    where: { ideiaId },
+    select: {
+      estado: true,
+      revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { estado: true } },
+    },
+  })
+  if (plano === null || plano.estado === 'cancelado') return false
+  return !(plano.estado === 'espera_o_dono' && plano.revisoes[0]?.estado === 'invalida')
 }

@@ -69,6 +69,7 @@ const PROTOTIPO: PlanoMestreNaTela = {
   leva: { decisoes: 6, desenhos: 4, criterios: 13, materiais: 5 },
   desatualizado: false,
   problemas: [],
+  esperaVoce: [],
   esperando: null,
   umaDemanda: null,
   refazer: {
@@ -160,6 +161,30 @@ describe('PlanoMestre (tela 6)', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('A demanda 3 não diz o repositório.')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Pedir revisão do crítico' })).toBeNull()
+  })
+
+  test('espera o dono: "Espera você", responder no painel e consolidar de novo, sem "refazendo"', async () => {
+    render(
+      <PlanoMestre
+        tela={{
+          ...PROTOTIPO,
+          estado: 'espera_o_dono',
+          demandas: [],
+          leva: null,
+          esperaVoce: ['Responda o que está esperando você antes de consolidar.'],
+        }}
+      />,
+    )
+    expect(
+      screen.getByText('Espera você: Responda o que está esperando você antes de consolidar.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/O parceiro está refazendo/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Responder no painel' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}`,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar de novo' }))
+    expect(consolidarDeNovoAction).toHaveBeenCalled()
   })
 
   test('montando avisa sem cartões', () => {

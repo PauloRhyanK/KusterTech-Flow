@@ -2,10 +2,14 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { obterAprovacao, obterPlanoMestre } from '@/modules/estudio/plano-mestre-queries'
+import {
+  obterAprovacao,
+  obterPlanoMestre,
+  temPlanoMestre,
+} from '@/modules/estudio/plano-mestre-queries'
 import { aprovarPlanoMestre, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import { obterConversa } from '@/modules/estudio/queries'
-import { planoPronto } from './estudio-aprovacao-cenario'
+import { pedir, planoPronto, responder } from './estudio-aprovacao-cenario'
 import {
   ideiaEmConversa,
   min,
@@ -167,6 +171,29 @@ describe('obterPlanoMestre (tela 6)', () => {
     })
     t = await obterPlanoMestre(a.admin, ideiaId, min(0))
     expect(t?.umaDemanda).toEqual({ demandaId: d.id })
+  })
+
+  test('uma com pendência que bloqueia: espera você, sem "refazendo", e a conversa volta a consolidar', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    await registro(ideiaId, 'WhatsApp ou e-mail?', 'pendencia', 'aberta', true)
+    await pedirConsolidacao(
+      a.admin,
+      ideiaId,
+      { projetoId: null, repositorioId: a.repositorioId, temTela: false },
+      min(-5),
+    )
+    expect(await temPlanoMestre(a.admin, ideiaId)).toBe(true)
+    const t = await pedir(a, min(-4))
+    expect(t?.finalidade).toBe('consolidar')
+    const uma = { tipo: 'uma', resumo: 'Pequeno.', criterios: ['Funciona no celular.'] }
+    expect(await responder(a, t!, uma, min(-4))).toBe('aplicado')
+    const tela = await obterPlanoMestre(a.admin, ideiaId, min(0))
+    expect(tela?.estado).toBe('espera_o_dono')
+    expect(tela?.esperaVoce).toEqual(['Responda o que está esperando você antes de consolidar.'])
+    expect(tela?.problemas).toEqual([])
+    expect(tela?.esperando).toBeNull()
+    // sem saída na tela 6, não: a conversa volta a "Consolidar plano"
+    expect(await temPlanoMestre(a.admin, ideiaId)).toBe(false)
   })
 
   test('leitor sem acesso recebe null', async () => {

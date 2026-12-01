@@ -192,6 +192,7 @@ export function PlanoMestre({ tela }: { tela: PlanoMestreNaTela }) {
     tela.estado !== 'uma_demanda' &&
     tela.esperando === null &&
     tela.problemas.length === 0 &&
+    tela.esperaVoce.length === 0 &&
     tela.demandas.length > 0
   const n = tela.problemas.length
 
@@ -236,6 +237,21 @@ export function PlanoMestre({ tela }: { tela: PlanoMestreNaTela }) {
           </details>
         </LinhaDeEstado>
       ) : null}
+      {tela.esperaVoce.map((p, i) => (
+        <LinhaDeEstado
+          key={i}
+          tom="aviso"
+          icone={<CircleAlert aria-hidden="true" className={ICONE} />}
+        >
+          <span>Espera você: {p}</span>
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            <Link href={`/estudio/${id}`} className={cn(BOTAO, BOTAO_PEQUENO)}>
+              Responder no painel
+            </Link>
+            {i === 0 ? <ConsolidarDeNovo tela={tela} /> : null}
+          </span>
+        </LinhaDeEstado>
+      ))}
       {tela.desatualizado ? (
         <LinhaDeEstado tom="aviso" icone={<CircleAlert aria-hidden="true" className={ICONE} />}>
           O painel mudou depois desta versão.
