@@ -11,6 +11,9 @@ com as mesmas opções de isolamento e web) com os resultados, até 3 rodadas de
 o Flow só autoriza e diz os repositórios; o worker lê os arquivos numa cópia própria, que nunca vai à pasta
 do agente e é apagada no fim.
 
+Crítico do plano mestre (E15a): o turno `criticar_plano` roda igual ao `consolidar`, com o prompt
+`criticar-plano-mestre.md` e o pacote do crítico (`criticaDoPlano`), sem web nem navegador e sem gravar nada.
+
 Especialista (E12): o turno `especialista` roda igual à conversa (mesmo isolamento, web só liberada, mesmo laço de
 ferramentas), com o prompt `especialista.md` e o pacote do especialista (papel, pergunta, conversa); nunca escreve:
 nem `saida/`, nem desenhos.
@@ -62,8 +65,15 @@ PROMPT_DO_DESENHO = pathlib.Path(__file__).resolve().parent / "prompts" / "desen
 FERRAMENTAS_DO_DESENHO = ("Read", "Glob", "Grep", f"Write(./{ARQUIVO_DA_TELA})", f"Edit(./{ARQUIVO_DA_TELA})")
 # turno `especialista` (E12): só fala e propõe
 PROMPT_DO_ESPECIALISTA = pathlib.Path(__file__).resolve().parent / "prompts" / "especialista.md"
-# o prompt de cada turno que roda pelo `turno` (o `criticar_plano` entra na Task 14)
-PROMPTS = {"conversar": PROMPT, "especialista": PROMPT_DO_ESPECIALISTA, "consolidar": PROMPT_DO_CONSOLIDAR}
+# turno `criticar_plano` (E15a): o crítico do plano mestre só lê (sem web, sem ferramentas do Flow, sem escrita)
+PROMPT_DO_CRITICO_DO_PLANO = pathlib.Path(__file__).resolve().parent / "prompts" / "criticar-plano-mestre.md"
+# o prompt de cada turno que roda pelo `turno`
+PROMPTS = {
+    "conversar": PROMPT,
+    "especialista": PROMPT_DO_ESPECIALISTA,
+    "consolidar": PROMPT_DO_CONSOLIDAR,
+    "criticar_plano": PROMPT_DO_CRITICO_DO_PLANO,
+}
 
 MAX_RODADAS = 3
 MAX_PEDIDOS_POR_RODADA = 3
@@ -502,8 +512,10 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         desenhos = prompt == PROMPT and not especialista and desenhos_liberados(conversa)
         limite = LIMITE_DA_SAIDA_DO_CONSOLIDAR if prompt == PROMPT_DO_CONSOLIDAR else planejamento.LIMITE_DA_SAIDA
         modo = "escrita" if desenhos else "leitura"
-        # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas
-        opcoes = opcoes_do_agente(conversa, mcp_do_navegador)
+        # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas; o crítico do plano mestre nunca
+        # tem web nem navegador, diga o pacote o que disser
+        critico = prompt == PROMPT_DO_CRITICO_DO_PLANO
+        opcoes = opcoes_do_agente({}, None) if critico else opcoes_do_agente(conversa, mcp_do_navegador)
         pacote_do_agente = dict(conversa)
         if desenhos:
             archify = archify_seguro(archify)
@@ -516,7 +528,8 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
                          copia, cancelar, prazo_s=prazo_s)
         r = _resposta(s, limite)
         rodadas = 0
-        while "saida" in r and _pedidos(r["saida"]) and rodadas < MAX_RODADAS and s.sessao:
+        # o crítico do plano não pede ferramenta ao Flow: só lê o pacote (e a cópia do projeto, quando há)
+        while "saida" in r and not critico and _pedidos(r["saida"]) and rodadas < MAX_RODADAS and s.sessao:
             if cancelar.is_set():
                 return {"tipo": "cancelada"}
             try:

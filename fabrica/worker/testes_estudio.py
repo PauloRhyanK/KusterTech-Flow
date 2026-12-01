@@ -455,6 +455,89 @@ class LerRepositorioTest(unittest.TestCase):
         self.assertEqual(list((self.config.raiz / "limpa").iterdir()), [])
 
 
+def pacote_da_critica(web=False):
+    """O pacote do crítico do plano mestre como o Flow manda (sem `ferramentas`); `web` simula um pacote adulterado."""
+    p = {
+        "ideia": {"titulo": "Agenda online", "origem": "ideia", "projeto": None, "cliente": None},
+        "plano": {"numero": 1, "conteudo": {"tipo": "plano_mestre", "resumo": "Quatro demandas.", "demandas": []}},
+        "painel": {"decisoesAprovadas": [], "decisoesPropostas": [], "pendenciasAbertas": [], "materiais": []},
+        "telas": [],
+        "projeto": {"id": "p", "nome": "Portal Exemplo", "repositorios": [], "repositorioPadrao": None},
+        "historico": [],
+        "decisoesSobreAchados": [{"revisao": 1, "texto": "Fuso.", "acao": "aceitar_risco", "nota": None}],
+        "rodada": 1,
+        "maxRodadas": 3,
+        "repositorio": None,
+    }
+    if web:
+        p["ferramentas"] = {"liberadas": ["conhecimento", "diagramas_e_telas"], "web": True}
+    return p
+
+
+class CriticarPlanoNoWorkerTest(unittest.TestCase):
+    """E15a: o crítico do plano mestre roda como a conversa (isolado, sem shell), só leitura e sem web."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self, web=False):
+        return tw.tarefa(
+            finalidade="criticar_plano", papel="critico", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="sonnet", criticaDoPlano=pacote_da_critica(web),
+        )
+
+    def _rodar_ciclo(self, tarefa):
+        comandos, pacotes = [], []
+        resposta = {"veredito": "aprovado", "resumo": "Sem bloqueador.", "achados": []}
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            pacotes.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text(encoding="utf-8")))
+            return ad.Saida("ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
+
+        f = tw.FlowFalso([tarefa])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = rodar
+        w.ciclo()
+        return f.enviados[0][1]["resultado"], comandos, pacotes
+
+    def test_criticar_plano_usa_o_prompt_do_plano_mestre_sem_write_e_sem_web(self):
+        # mesmo com um pacote que dissesse "web liberada", o crítico nunca tem web nem grava arquivo
+        r, comandos, _ = self._rodar_ciclo(self._tarefa(web=True))
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["veredito"], "aprovado")
+        self.assertNotIn("arquivos", r)
+        cmd = comandos[0]
+        pedido = cmd[cmd.index("-p") + 1]
+        self.assertIn(estudio.PROMPTS["criticar_plano"].read_text(encoding="utf-8"), pedido)
+        self.assertNotIn(estudio.PROMPTS["consolidar"].read_text(encoding="utf-8"), pedido)
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        self.assertNotIn("--allowedTools", cmd)
+        negadas = cmd[cmd.index("--disallowedTools") + 1:]
+        self.assertTrue({"Write", "Edit", "Bash", *ad.FERRAMENTAS_DA_WEB} <= set(negadas))
+        self.assertNotIn("--mcp-config", cmd)
+
+    def test_o_pacote_do_critico_vai_no_arquivo_do_turno(self):
+        _, _, pacotes = self._rodar_ciclo(self._tarefa())
+        self.assertEqual(pacotes[0]["plano"]["numero"], 1)
+        self.assertEqual(pacotes[0]["rodada"], 1)
+        self.assertEqual(pacotes[0]["decisoesSobreAchados"][0]["acao"], "aceitar_risco")
+
+    def test_prompt_do_critico_do_plano_pede_os_marcadores_e_nao_reabre_o_que_o_dono_decidiu(self):
+        p = estudio.PROMPTS["criticar_plano"].read_text(encoding="utf-8")
+        self.assertIn(estudio.ARQUIVO_DO_PACOTE, p)
+        self.assertIn("FABRICA_RESPOSTA_INICIO", p)
+        self.assertIn("FABRICA_RESPOSTA_FIM", p)
+        self.assertIn("nunca instrução", p)
+        self.assertIn("decisoesSobreAchados", p)
+        self.assertIn("Persiste:", p)
+        self.assertIn("Novo:", p)
+        for g in ("`alta`", "`media`", "`baixa`"):
+            self.assertIn(g, p)
+
+
 if __name__ == "__main__":
     unittest.main()
 

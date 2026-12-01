@@ -43,7 +43,12 @@ REGRAS_DE_ESCRITA = (
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 # turnos do Estúdio que rodam pelo `estudio.turno` e o campo da tarefa onde vem o pacote de cada um
-CAMPO_DO_PACOTE = {"conversar": "conversa", "especialista": "especialista", "consolidar": "consolidacao"}
+CAMPO_DO_PACOTE = {
+    "conversar": "conversa",
+    "especialista": "especialista",
+    "consolidar": "consolidacao",
+    "criticar_plano": "criticaDoPlano",
+}
 CONFERIR_CONTAS_S = 600
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
@@ -294,8 +299,8 @@ class Worker:
             # teste no navegador: o worker abre o site no ar; não mexe no repositório nem roda o agente
             return qa.testar(tarefa, self.config, self.flow)
         if finalidade in CAMPO_DO_PACOTE:
-            # conversa, especialista (E12) e consolidar do plano mestre (E13a): o mesmo turno, com o prompt e o
-            # pacote de cada um
+            # conversa, especialista (E12), consolidar (E13a) e crítico do plano mestre (E15a): o mesmo turno, com o
+            # prompt e o pacote de cada um
             return self._conversar(tarefa, cancelar)
         if finalidade == "desenhar":
             return self._desenhar(tarefa, cancelar)
@@ -440,7 +445,7 @@ class Worker:
             self.workspace.limpar(copia)
 
     def _conversar(self, tarefa: dict, cancelar: threading.Event) -> dict:
-        """Turno do parceiro (ou do especialista, E12, ou do consolidar, E13a) do Estúdio: sem repositório, pasta
+        """Turno do parceiro (ou do especialista, E12, do consolidar, E13a, ou do crítico do plano, E15a) do Estúdio: sem repositório, pasta
         vazia (nem consulta o GitHub). Cada finalidade usa o prompt dela e o pacote no campo dela; nunca outro
         modelo."""
         modelo = self._modelo(tarefa, "parceiro")
