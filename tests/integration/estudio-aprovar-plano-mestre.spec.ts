@@ -107,6 +107,21 @@ describe('aprovar o plano mestre (E14a)', () => {
     expect(await db.eventoDaDemanda.count({ where: { tipo: 'criada' } })).toBe(4)
   })
 
+  test('as filhas herdam a fila de contas e o teto da ideia', async () => {
+    const p = await planoPronto(a)
+    await db.ideia.update({
+      where: { id: p.ideiaId },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+    })
+    await aprovar(p)
+    const fs = await filhas(p.planoMestreId)
+    expect(fs).toHaveLength(4)
+    for (const f of fs) {
+      expect(f.filaDeContas).toEqual(['fabrica-reserva', 'fabrica'])
+      expect(f.tetoApiUsd?.toFixed(2)).toBe('12.50')
+    }
+  })
+
   test('só a 1 nasce liberada, com o registro da aprovação', async () => {
     const p = await planoPronto(a)
     await aprovar(p)

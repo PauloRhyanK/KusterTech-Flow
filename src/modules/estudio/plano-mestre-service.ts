@@ -597,6 +597,9 @@ export async function aprovarPlanoMestre(
           planejamentoPesado: ideia.planejamentoPesado,
           // o que o dono escolheu para a ideia vale para todas as filhas (Pergunta 10); vazio, a Fábrica escolhe
           modeloEscolhido: ideia.modeloEscolhido,
+          // a fila de contas e o teto também; o gasto é de cada filha, do zero
+          filaDeContas: ideia.filaDeContas,
+          tetoApiUsd: ideia.tetoApiUsd,
           temTela: f.temTela,
           origem: 'flow',
           usuarioId: s.usuarioId,

@@ -322,6 +322,7 @@ describe('decidirNoEstudio', () => {
     expect(decidirNoEstudio(codexSol, ligadas, todas, SEM_NADA, AGORA)).toEqual({
       conta: 'fabrica-codex',
       trocou: null,
+      orcamentoUsd: null,
     })
   })
 
@@ -329,12 +330,14 @@ describe('decidirNoEstudio', () => {
     expect(decidirNoEstudio(codexSol, ligadas, todas, semCota('fabrica-codex'), AGORA)).toEqual({
       conta: 'fabrica-codex-2',
       trocou: { de: 'fabrica-codex', motivo: 'sem_cota' },
+      orcamentoUsd: null,
     })
     // a conta da escolha fora do ar (ligada, sem worker que a declare): a outra do mesmo executor
     const semAPrimeira = new Set([...todas].filter((c) => c !== 'fabrica-codex'))
     expect(decidirNoEstudio(codexSol, ligadas, semAPrimeira, SEM_NADA, AGORA)).toEqual({
       conta: 'fabrica-codex-2',
       trocou: { de: 'fabrica-codex', motivo: 'desligada' },
+      orcamentoUsd: null,
     })
   })
 
@@ -359,6 +362,7 @@ describe('decidirNoEstudio', () => {
     expect(decidirNoEstudio(agy, ligadas, todas, SEM_NADA, AGORA)).toEqual({
       conta: 'fabrica-agy',
       trocou: null,
+      orcamentoUsd: null,
     })
   })
 
@@ -367,6 +371,89 @@ describe('decidirNoEstudio', () => {
     expect(decidirNoEstudio(opus, ligadas, todas, semCota('fabrica'), AGORA)).toEqual({
       conta: 'fabrica-reserva',
       trocou: { de: 'fabrica', motivo: 'sem_cota' },
+      orcamentoUsd: null,
+    })
+  })
+
+  describe('com a fila da ideia', () => {
+    // a chave com ordem menor que todas: sem fila ela nunca serve
+    const API: ContaLigada = {
+      chave: 'fabrica-api',
+      executor: 'claude',
+      tipo: 'api',
+      ordem: 0,
+      modeloPadrao: 'sonnet',
+      modelos: ['opus', 'sonnet', 'haiku'],
+    }
+    const comApi = [...ligadas, API]
+    const declaradas = new Set(comApi.map((c) => c.chave))
+    const opus = { executor: 'claude' as const, conta: 'fabrica', modelo: 'opus' }
+    const fila = (gasto = 10, contas = ['fabrica-reserva', 'fabrica-api']) => ({
+      fila: { contas, tetoApiUsd: 50 },
+      gastoNaChaveUsd: gasto,
+    })
+
+    test('reserva sem cota → fabrica-api com o orçamento, troca registrada', () => {
+      expect(
+        decidirNoEstudio(opus, comApi, declaradas, semCota('fabrica-reserva'), AGORA, fila()),
+      ).toEqual({
+        conta: 'fabrica-api',
+        trocou: { de: 'fabrica-reserva', motivo: 'sem_cota' },
+        orcamentoUsd: 40,
+      })
+    })
+
+    test('reserva livre → reserva, sem troca e sem orçamento', () => {
+      expect(decidirNoEstudio(opus, comApi, declaradas, SEM_NADA, AGORA, fila())).toEqual({
+        conta: 'fabrica-reserva',
+        trocou: null,
+        orcamentoUsd: null,
+      })
+    })
+
+    test('chave no teto e reserva sem cota → espera a volta da reserva, com o motivo dela', () => {
+      expect(
+        decidirNoEstudio(opus, comApi, declaradas, semCota('fabrica-reserva'), AGORA, fila(50)),
+      ).toEqual({ espera: DEPOIS, motivo: 'sem_cota' })
+    })
+
+    test('a conta da fila só serve declarada por alguma máquina e com o modelo do turno', () => {
+      const semReserva = new Set([...declaradas].filter((c) => c !== 'fabrica-reserva'))
+      expect(decidirNoEstudio(opus, comApi, semReserva, SEM_NADA, AGORA, fila())).toEqual({
+        conta: 'fabrica-api',
+        trocou: { de: 'fabrica-reserva', motivo: 'desligada' },
+        orcamentoUsd: 40,
+      })
+      const semOModelo = comApi.map((c) =>
+        c.chave === 'fabrica-reserva' ? { ...c, modelos: ['sonnet'] } : c,
+      )
+      expect(decidirNoEstudio(opus, semOModelo, declaradas, SEM_NADA, AGORA, fila())).toEqual({
+        conta: 'fabrica-api',
+        trocou: { de: 'fabrica-reserva', motivo: 'desligada' },
+        orcamentoUsd: 40,
+      })
+    })
+
+    test('executor da escolha diferente do da fila → ignora a fila (o resultado de hoje)', () => {
+      expect(
+        decidirNoEstudio(codexSol, comApi, declaradas, semCota('fabrica-reserva'), AGORA, fila()),
+      ).toEqual({ conta: 'fabrica-codex', trocou: null, orcamentoUsd: null })
+    })
+
+    test('sem fila nunca devolve a conta api, mesmo com ordem menor', () => {
+      expect(decidirNoEstudio(opus, comApi, declaradas, SEM_NADA, AGORA)).toEqual({
+        conta: 'fabrica',
+        trocou: null,
+        orcamentoUsd: null,
+      })
+      const claudeSemCota = semCota('fabrica', 'fabrica-reserva')
+      expect(decidirNoEstudio(opus, comApi, declaradas, claudeSemCota, AGORA)).toEqual({
+        espera: DEPOIS,
+      })
+      // fila vazia é o mesmo que sem fila
+      expect(decidirNoEstudio(opus, comApi, declaradas, claudeSemCota, AGORA, fila(0, []))).toEqual(
+        { espera: DEPOIS },
+      )
     })
   })
 })

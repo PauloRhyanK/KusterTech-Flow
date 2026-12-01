@@ -3,6 +3,7 @@ import type { ContaLigada } from '@/modules/fabrica-operacao/roteamento'
 import {
   siteParaAbrir,
   configuracaoAberta,
+  contasDoTurno,
   descricaoDaIdeia,
   ehOrigemExterna,
   ehPedidoDoCliente,
@@ -87,6 +88,45 @@ describe('lerParceiro', () => {
     expect(lerParceiro('antigravity:gemini', [AGY])).toBeNull()
     expect(lerParceiro('claude:opus', [])).toBeNull()
     expect(lerParceiro('', [CLAUDE])).toBeNull()
+  })
+})
+
+describe('contasDoTurno (fila de contas)', () => {
+  // a chave de API com ordem menor que a da assinatura: sem fila, nunca a conta prevista
+  const API: ContaLigada = { ...CLAUDE, chave: 'fabrica-api', tipo: 'api', ordem: 0 }
+  const ligadas = [API, CLAUDE, CODEX]
+  const ideia = (o: { filaDeContas?: string[]; modeloEscolhido?: string | null } = {}) => ({
+    filaDeContas: [],
+    modeloEscolhido: null,
+    parceiro: 'claude:opus',
+    ...o,
+  })
+
+  it('sem fila: só as contas de assinatura; a prevista do parceiro é a assinatura', () => {
+    const r = contasDoTurno('claude:opus', ideia(), ligadas)
+    expect(r).toEqual({ contas: [CLAUDE, CODEX], pelaFila: false })
+    expect(lerParceiro('claude:opus', r.contas)?.conta).toBe('fabrica')
+  })
+
+  it('fila do executor do turno: todas as ligadas e a fila vale', () => {
+    expect(
+      contasDoTurno('claude:opus', ideia({ filaDeContas: ['fabrica', 'fabrica-api'] }), ligadas),
+    ).toEqual({ contas: ligadas, pelaFila: true })
+  })
+
+  it('a fila é do executor de modeloEscolhido; sem ele, do parceiro', () => {
+    const fila = { filaDeContas: ['fabrica-codex'], modeloEscolhido: 'codex:gpt-6.2-sol' }
+    // o parceiro Claude conversa fora da fila do Codex
+    expect(contasDoTurno('claude:opus', ideia(fila), ligadas)).toEqual({
+      contas: [CLAUDE, CODEX],
+      pelaFila: false,
+    })
+    // o especialista do Codex usa a fila
+    expect(contasDoTurno('codex:gpt-6.2-astra', ideia(fila), ligadas).pelaFila).toBe(true)
+    // especialista de outro executor que o parceiro (sem modeloEscolhido): fora da fila
+    expect(
+      contasDoTurno('codex:gpt-6.2-sol', ideia({ filaDeContas: ['fabrica'] }), ligadas).pelaFila,
+    ).toBe(false)
   })
 })
 

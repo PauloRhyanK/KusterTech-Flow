@@ -208,6 +208,9 @@ export interface AberturaDeDemanda {
   usuarioId?: string
   /** Ideia do Estúdio que virou esta demanda. */
   ideiaId?: string
+  /** Fila de contas e teto da chave de API herdados da ideia do Estúdio (já validados quando o dono salvou). */
+  filaDeContas?: string[]
+  tetoApiUsd?: Prisma.Decimal | null
 }
 
 /**
@@ -261,6 +264,8 @@ export async function abrirDemanda(
       chaveDaFonte: e.fonteId ? (e.chaveDaFonte ?? null) : null,
       criadaPorId: e.usuarioId ?? null,
       ideiaId: e.ideiaId ?? null,
+      filaDeContas: e.filaDeContas ?? [],
+      tetoApiUsd: e.tetoApiUsd ?? null,
       modeloId: modelo.modeloId,
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],

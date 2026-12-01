@@ -1281,6 +1281,8 @@ export async function receberResultadoDoTurno(
     geracao: number
     resultado: ResultadoDoTurno
     tokens?: number
+    /** Custo em US$ que o executor informou; ausente, `custoUsd` do turno fica nulo (conta como zero no gasto). */
+    custoUsd?: number
   },
   agora: Date,
 ): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
@@ -1370,11 +1372,14 @@ export async function receberResultadoDoTurno(
       if (r.tipo === 'turno' && (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)) {
         await gravarFerramentasDoCli(tx, turno.id, envio.resultado)
       }
-      // tokens gastos contam mesmo quando o turno falhou
-      if (envio.tokens) {
+      // tokens e custo gastos contam mesmo quando o turno falhou
+      if (envio.tokens || envio.custoUsd !== undefined) {
         await tx.turnoDePlanejamento.update({
           where: { id: turno.id },
-          data: { tokens: envio.tokens },
+          data: {
+            ...(envio.tokens ? { tokens: envio.tokens } : {}),
+            ...(envio.custoUsd !== undefined ? { custoUsd: envio.custoUsd } : {}),
+          },
         })
       }
       await tx.eventoOperacional.create({

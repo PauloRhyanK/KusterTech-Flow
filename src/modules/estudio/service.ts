@@ -655,6 +655,8 @@ export async function consolidarIdeia(
       nivelDeExecucao: true,
       planejamentoPesado: true,
       modeloEscolhido: true,
+      filaDeContas: true,
+      tetoApiUsd: true,
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
@@ -694,15 +696,23 @@ export async function consolidarIdeia(
       anexos: [],
       ideiaId,
     },
-    (tx, demandaId) =>
-      consolidarNaTransacao(tx, demandaId, {
+    async (tx, demandaId) => {
+      // a fila de contas e o teto da ideia seguem para a demanda; o gasto da demanda começa do zero
+      if (ideia.filaDeContas.length > 0 || ideia.tetoApiUsd !== null) {
+        await tx.demanda.update({
+          where: { id: demandaId },
+          data: { filaDeContas: ideia.filaDeContas, tetoApiUsd: ideia.tetoApiUsd },
+        })
+      }
+      await consolidarNaTransacao(tx, demandaId, {
         ideiaId,
         projetoId,
         ideiaTinhaProjeto: ideia.projetoId !== null,
         descricaoLida: antes.descricao,
         escolhidas,
         agora,
-      }),
+      })
+    },
   )
   return { demandaId: id }
 }

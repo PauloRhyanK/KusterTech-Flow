@@ -136,6 +136,9 @@ export function decidir(
  * modelo, ligadas e declaradas por algum worker, servem; a primeira livre pela ordem vence e, se não for a da
  * escolha, a troca volta registrada. Nunca outro executor: sem conta livre, espera até a primeira que volta da cota
  * (`espera`) ou, se nenhuma máquina declara uma conta que sirva, `espera: null`.
+ * Fila de contas: com a fila da ideia (`fila`) do executor da escolha, quem decide é `decidirPelaFila`, só entre as
+ * contas declaradas e, nas de assinatura, com o modelo do turno; a chave (`api`) leva o orçamento. Fila de outro
+ * executor (especialista em outro executor) é ignorada. Sem fila, a chave nunca serve.
  */
 export function decidirNoEstudio(
   escolha: Escolha,
@@ -143,9 +146,34 @@ export function decidirNoEstudio(
   declaradas: ReadonlySet<string>,
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
+  fila: ContextoDaFila | null = null,
 ):
-  | { conta: string; trocou: { de: string; motivo: 'sem_cota' | 'desligada' } | null }
-  | { espera: Date | null } {
+  | {
+      conta: string
+      trocou: { de: string; motivo: MotivoDaTroca } | null
+      orcamentoUsd: number | null
+    }
+  | { espera: Date | null; motivo?: MotivoDaTroca } {
+  const daFila = fila === null ? [] : contas.filter((c) => fila.fila.contas.includes(c.chave))
+  if (
+    fila !== null &&
+    fila.fila.contas.length > 0 &&
+    daFila.every((c) => c.executor === escolha.executor)
+  ) {
+    const servem = contas.filter(
+      (c) =>
+        declaradas.has(c.chave) &&
+        (c.tipo === 'api' || escolha.modelo === null || c.modelos.includes(escolha.modelo)),
+    )
+    // `leitura`: o modelo do turno vale (D2), como o `modeloEscolhido` da demanda
+    const d = decidirPelaFila('leitura', 'medio', escolha, fila, servem, semCotaAte, agora)
+    if ('espera' in d) return { espera: d.espera, motivo: d.motivo }
+    return {
+      conta: d.decisao.escolha.conta!,
+      trocou: d.decisao.trocou,
+      orcamentoUsd: d.orcamentoUsd,
+    }
+  }
   const servem = deAssinatura(contas)
     .sort((a, b) => a.ordem - b.ordem)
     .filter(
@@ -167,11 +195,14 @@ export function decidirNoEstudio(
     }
   }
   const prevista = escolha.conta
-  if (prevista === null || conta.chave === prevista) return { conta: conta.chave, trocou: null }
+  if (prevista === null || conta.chave === prevista) {
+    return { conta: conta.chave, trocou: null, orcamentoUsd: null }
+  }
   const daEscolha = servem.find((c) => c.chave === prevista)
   return {
     conta: conta.chave,
     trocou: { de: prevista, motivo: daEscolha ? 'sem_cota' : 'desligada' },
+    orcamentoUsd: null,
   }
 }
 

@@ -6,8 +6,10 @@
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { chaveOcupadaNaIdeia, gastoNaChaveDaIdeia } from '@/modules/fabrica-operacao/gasto-na-chave'
 import {
   decidirNoEstudio,
+  type ContextoDaFila,
   paraOWorker,
   type ContaLigada,
   type Escolha,
@@ -68,6 +70,7 @@ import {
   executorDoParceiro,
   lerEscopo,
   lerParceiro,
+  contasDoTurno,
   limitesDoExecutor,
   MAX_SEGUIDOS_SEM_O_DONO,
   vezDoDesenho,
@@ -1003,6 +1006,9 @@ export const AVISO_DO_DESENHO_SEM_ANTIGRAVITY = (n: number) =>
   `O Antigravity ainda não desenha telas; o pedido na tela ${n} foi cancelado. Para desenhar, use o Claude ou o Codex.`
 export const AVISO_DO_PARCEIRO_DESLIGADO =
   'A conta do parceiro está desligada em Contas e cotas; o turno espera.'
+/** A fila da ideia só tem a chave de API que serve e ela chegou ao teto em US$ (gasto ≥ teto). */
+export const AVISO_DO_TETO_DA_CHAVE =
+  'A chave de API chegou ao teto desta ideia; o turno espera. Aumente o teto ou mude a fila.'
 export const avisoSemMaquina = (executor: ContaLigada['executor']) =>
   `Nenhuma máquina tem a conta do ${NOME_DO_EXECUTOR[executor]} agora; o turno espera.`
 
@@ -1170,6 +1176,25 @@ async function montarPacoteDoEspecialista(
 // ---------------------------------------------------------------- pegar o turno
 
 /**
+ * A fila de contas da ideia como o roteamento a vê: o gasto da ideia na chave de API e se a chave já roda outro
+ * turno dela. Só é chamada com a fila valendo para o turno (`contasDoTurno`).
+ */
+async function filaDaIdeia(tx: Tx, ideia: LinhaDaIdeia): Promise<ContextoDaFila> {
+  const [gastoNaChaveUsd, chaveOcupada] = await Promise.all([
+    gastoNaChaveDaIdeia(tx, ideia.id),
+    chaveOcupadaNaIdeia(tx, ideia.id),
+  ])
+  return {
+    fila: {
+      contas: ideia.filaDeContas,
+      tetoApiUsd: ideia.tetoApiUsd === null ? null : ideia.tetoApiUsd.toNumber(),
+    },
+    gastoNaChaveUsd,
+    chaveOcupada,
+  }
+}
+
+/**
  * O próximo turno do Estúdio para este worker, se houver: a ideia em conversa há mais tempo sem atividade cuja
  * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto), depois o especialista (E12), o
  * plano mestre (`consolidar` do E13a ou `criticar_plano` do E15a) e por fim o `conversar`; um
@@ -1209,10 +1234,13 @@ export async function pegarTurnoDaConversa(
       semCota ??= await semCotaAte(tx, agora)
       ligadas ??= await contasLigadas(tx)
       const especial = modeloDoEspecialista !== undefined
+      // fila de contas: só a do executor do turno vale; sem ela, a leitura vê só as contas de assinatura (a chave
+      // de API nunca é a conta prevista)
+      const vistas = contasDoTurno(modeloDoEspecialista ?? ideia.parceiro, ideia, ligadas)
       // E22: qualquer executor com conta ligada em Contas e cotas; o executor e o modelo nunca mudam
       const escolha = especial
-        ? lerModeloDoEspecialista(modeloDoEspecialista, ligadas)
-        : lerParceiro(ideia.parceiro, ligadas)
+        ? lerModeloDoEspecialista(modeloDoEspecialista, vistas.contas)
+        : lerParceiro(ideia.parceiro, vistas.contas)
       if (escolha === null) {
         await avisarUmaVez(
           tx,
@@ -1223,9 +1251,14 @@ export async function pegarTurnoDaConversa(
         return null
       }
       const declaradas = new Set(contas.todas.map((c) => c.chave))
-      const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora)
+      const fila = vistas.pelaFila ? await filaDaIdeia(tx, ideia) : null
+      const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora, fila)
       if ('espera' in d) {
-        if (d.espera !== null)
+        if (d.espera === null && d.motivo === 'teto') {
+          await avisarUmaVez(tx, ideia.id, AVISO_DO_TETO_DA_CHAVE, agora)
+        } else if (d.espera === null && d.motivo === 'ocupada') {
+          // outro turno da ideia roda na chave: este espera ele acabar, sem aviso
+        } else if (d.espera !== null)
           await avisarCota(
             tx,
             ideia.id,
@@ -1248,6 +1281,7 @@ export async function pegarTurnoDaConversa(
         contas.ligadas,
         semCota,
         agora,
+        fila === null ? null : { orcamentoUsd: d.orcamentoUsd },
       )
     }
 
@@ -1317,6 +1351,7 @@ export async function pegarTurnoDaConversa(
           modelo: escolha.modelo,
           conta: escolha.conta,
           executor: escolha.executor,
+          orcamentoUsd: rotada.orcamentoUsd ?? null,
         }
       }
       const pedido = await pedidoDeEspecialistaDaVez(tx, ideia, lida.foto, agora)
@@ -1408,6 +1443,7 @@ export async function pegarTurnoDaConversa(
               modelo: escolha.modelo,
               conta: escolha.conta,
               executor: escolha.executor,
+              orcamentoUsd: rotada.orcamentoUsd ?? null,
             }
           }
         }
@@ -1478,6 +1514,7 @@ export async function pegarTurnoDaConversa(
         modelo: escolha.modelo,
         conta: escolha.conta,
         executor: escolha.executor,
+        orcamentoUsd: rotada.orcamentoUsd ?? null,
       }
     }
     return null

@@ -178,6 +178,18 @@ describe('consolidar a ideia', () => {
     )
   })
 
+  test('a fila de contas e o teto da ideia vão para a demanda', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await db.ideia.update({
+      where: { id: ideiaId },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+    })
+    const { demandaId } = await consolidar(ideiaId)
+    const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
+    expect(demanda.filaDeContas).toEqual(['fabrica-reserva', 'fabrica'])
+    expect(demanda.tetoApiUsd?.toFixed(2)).toBe('12.50')
+  })
+
   test('a ideia vira consolidada', async () => {
     const ideiaId = await ideiaEmConversa()
     await consolidar(ideiaId)

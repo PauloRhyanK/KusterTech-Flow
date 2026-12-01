@@ -67,6 +67,16 @@ export async function chaveOcupadaNaDemanda(tx: Tx, demandaId: string): Promise<
   return execucoes + turnos > 0
 }
 
+/** A chave já está em uso pela ideia do Estúdio? Um turno aberto dela numa conta de chave de API a ocupa. */
+export async function chaveOcupadaNaIdeia(tx: Tx, ideiaId: string): Promise<boolean> {
+  const contas = await contasDaChave(tx)
+  if (contas.length === 0) return false
+  const turnos = await tx.turnoDePlanejamento.count({
+    where: { encerradoEm: null, conta: { in: contas }, ideiaId },
+  })
+  return turnos > 0
+}
+
 /** A conta é uma chave de API? */
 export async function ehContaDaChave(tx: Tx, conta: string | null): Promise<boolean> {
   if (conta === null) return false

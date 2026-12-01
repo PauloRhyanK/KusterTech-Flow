@@ -265,6 +265,18 @@ describe('a uma demanda do consolidar (E14b)', () => {
     )
   })
 
+  test('a demanda herda a fila de contas e o teto da ideia', async () => {
+    const { ideiaId } = await umaDemanda()
+    await db.ideia.update({
+      where: { id: ideiaId },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+    })
+    await liberarDemandasDosPlanos(min(1))
+    const demanda = await db.demanda.findFirstOrThrow({ where: { ideiaId } })
+    expect(demanda.filaDeContas).toEqual(['fabrica-reserva', 'fabrica'])
+    expect(demanda.tetoApiUsd?.toFixed(2)).toBe('12.50')
+  })
+
   test('falha vira mensagem e o plano espera o dono, sem tentar de novo', async () => {
     const { ideiaId, planoMestreId } = await umaDemanda()
     await db.projeto.update({ where: { id: a.portal }, data: { arquivadoEm: min(0) } })
