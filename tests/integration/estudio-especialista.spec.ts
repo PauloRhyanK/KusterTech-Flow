@@ -7,6 +7,7 @@ import {
   pedirEspecialista,
 } from '@/modules/estudio/especialista-service'
 import { obterConversa } from '@/modules/estudio/queries'
+import { TRAVA_DA_IDEIA } from '@/modules/estudio/service'
 import { AVISO_DO_ESPECIALISTA_FALHO } from '@/modules/estudio/turno'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
@@ -369,5 +370,33 @@ describe('pedir especialista (E12)', () => {
     expect(
       (await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } })).estado,
     ).toBe('falhou')
+  })
+})
+
+describe('revisão do #376', () => {
+  test('cancelar entre a leitura e a reserva: nada roda, nada é gravado', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const { pedidoId } = await pedirEspecialista(a.admin, ideiaId, seguranca, AGORA)
+    let reserva: Promise<TarefaParaWorker | null> | null = null
+    // como o cancelar: trava da ideia → linha da ideia; a reserva lê o pedido aberto e espera a trava
+    await db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+        await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+        reserva = pedir()
+        await new Promise((r) => setTimeout(r, 800))
+        await tx.pedidoDeEspecialista.update({
+          where: { id: pedidoId },
+          data: { estado: 'cancelado' },
+        })
+      },
+      { timeout: 20_000 },
+    )
+    const t = await reserva!
+    expect(t?.finalidade).not.toBe('especialista')
+    expect(
+      await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } }),
+    ).toMatchObject({ estado: 'cancelado', turnoId: null })
+    expect(await db.turnoDePlanejamento.count({ where: { finalidade: 'especialista' } })).toBe(0)
   })
 })

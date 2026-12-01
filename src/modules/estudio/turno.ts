@@ -925,10 +925,16 @@ async function pedidoDeEspecialistaDaVez(
   foto: FotoDaIdeia,
   agora: Date,
 ): Promise<PedidoDeEspecialistaLido | null> {
-  const pedido = await tx.pedidoDeEspecialista.findFirst({
-    where: { ideiaId: ideia.id, estado: 'aberto' },
-    orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
-  })
+  const doDaVez = () =>
+    tx.pedidoDeEspecialista.findFirst({
+      where: { ideiaId: ideia.id, estado: 'aberto' },
+      orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
+    })
+  if ((await doDaVez()) === null) return null
+  // com pedido na fila, a ideia fica presa até o fim da reserva (planejamento → ideia → linha): o cancelar do
+  // dono espera, e o pedido é relido sob a trava (cancelado no meio não roda)
+  await travarIdeia(tx, ideia.id)
+  const pedido = await doDaVez()
   if (!pedido || !ehPapel(pedido.papel)) return null
   const vez = vezDoEspecialista(
     {
@@ -1092,11 +1098,12 @@ export async function pegarTurnoDaConversa(
         const papel: Papel = pedido.papel
         // o modelo saiu das contas ligadas depois do pedido: o pedido falha com o aviso (nunca troca de modelo)
         if (lerModeloDoEspecialista(pedido.modelo, await contasLigadas(tx)) === null) {
-          await tx.pedidoDeEspecialista.update({
-            where: { id: pedido.id },
+          // só o que ainda está na fila (nunca sobrescreve um cancelado)
+          const { count } = await tx.pedidoDeEspecialista.updateMany({
+            where: { id: pedido.id, estado: 'aberto' },
             data: { estado: 'falhou' },
           })
-          await avisar(tx, ideia.id, AVISO_DO_MODELO_DO_ESPECIALISTA, agora)
+          if (count > 0) await avisar(tx, ideia.id, AVISO_DO_MODELO_DO_ESPECIALISTA, agora)
         } else {
           const rotada = await escolherConta(ideia, pedido.modelo)
           if (rotada === null) continue
@@ -1124,10 +1131,15 @@ export async function pegarTurnoDaConversa(
             },
             select: { id: true },
           })
-          await tx.pedidoDeEspecialista.update({
-            where: { id: pedido.id },
+          const { count } = await tx.pedidoDeEspecialista.updateMany({
+            where: { id: pedido.id, estado: 'aberto' },
             data: { estado: 'em_curso', turnoId: turno.id },
           })
+          if (count === 0) {
+            // o pedido saiu da fila: o turno não sai
+            await tx.turnoDePlanejamento.delete({ where: { id: turno.id } })
+            continue
+          }
           return {
             execucaoId: turno.id,
             etapaId: turno.id,
