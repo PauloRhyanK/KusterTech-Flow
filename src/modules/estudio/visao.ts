@@ -173,6 +173,11 @@ const MES = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
 })
 
+/** Mesmo mês do calendário de São Paulo. */
+export function ehDoMesDe(data: Date, agora: Date): boolean {
+  return MES.format(data) === MES.format(agora)
+}
+
 export interface ContadoresDaVisao {
   travadas: number
   esperandoVoce: number
@@ -183,13 +188,12 @@ export interface ContadoresDaVisao {
 /** Conta demandas, não features. */
 export function contadores(features: readonly FeatureDaVisao[], agora: Date): ContadoresDaVisao {
   const filhas = features.flatMap((f) => f.filhas)
-  const mesDeAgora = MES.format(agora)
   return {
     travadas: filhas.filter((f) => f.situacao === 'travada').length,
     esperandoVoce: filhas.filter((f) => f.situacao === 'espera_voce').length,
     emAndamento: filhas.filter((f) => f.situacao === 'em_execucao').length,
     noArNoMes: filhas.filter(
-      (f) => f.situacao === 'no_ar' && f.desde !== null && MES.format(f.desde) === mesDeAgora,
+      (f) => f.situacao === 'no_ar' && f.desde !== null && ehDoMesDe(f.desde, agora),
     ).length,
   }
 }
