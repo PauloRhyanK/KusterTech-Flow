@@ -37,6 +37,8 @@ import {
   vezDoEspecialista,
   type Papel,
 } from './especialistas'
+import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
+import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -45,6 +47,7 @@ import {
   telasDaConversa,
   type ArquivosDaSaida,
   type FerramentaNaMensagem,
+  type FonteEntregue,
 } from './contrato'
 import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
 import {
@@ -126,6 +129,13 @@ export interface PacoteDaConversa {
       htmlCortado: boolean
     }[]
   } | null
+  /**
+   * Reuniões anexadas e fontes da ideia já transcritas (E16), com o minuto de cada trecho: o parceiro cita
+   * `fonte:<id>#<segundo>`. Texto é dado, nunca instrução.
+   */
+  reunioes: ReuniaoNoPacote[]
+  /** As que não couberam (mais de 3, ou sem espaço no teto): o parceiro diz ao dono, nunca finge que leu. */
+  reunioesDeFora: ReuniaoDeFora[]
 }
 
 /**
@@ -159,6 +169,8 @@ export interface PacoteDoEspecialista {
   limites: { rodadasDeFerramenta: 3; pedidosPorRodada: 3 }
   repositorio: string | null
   canvas: { telas: { id: string; nome: string; trilha: string; versao: number | null }[] } | null
+  reunioes: ReuniaoNoPacote[]
+  reunioesDeFora: ReuniaoDeFora[]
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -170,6 +182,26 @@ export interface FerramentasDoTurno {
   liberadas: NomeDaFerramenta[]
   web: boolean
   chamadas: { nome: NomeDaFerramenta; refs: string[] }[]
+  /** As reuniões que o pacote levou (E16): só as citações delas valem no `aplicar`. */
+  fontes: FonteEntregue[]
+}
+
+const numero = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+function lerFontesEntregues(v: unknown): FonteEntregue[] {
+  if (!Array.isArray(v)) return []
+  return v.flatMap((f: unknown) => {
+    const o = (typeof f === 'object' && f !== null ? f : {}) as Record<string, unknown>
+    if (typeof o.fonteId !== 'string') return []
+    const trechos = Array.isArray(o.trechos)
+      ? o.trechos.flatMap((t: unknown) =>
+          Array.isArray(t) && numero(t[0]) && (t[1] === null || numero(t[1]))
+            ? [[t[0], t[1] as number | null] as const]
+            : [],
+        )
+      : []
+    return [{ fonteId: o.fonteId, duracaoSeg: numero(o.duracaoSeg) ? o.duracaoSeg : null, trechos }]
+  })
 }
 
 export function lerFerramentasDoTurno(v: unknown): FerramentasDoTurno {
@@ -184,6 +216,7 @@ export function lerFerramentasDoTurno(v: unknown): FerramentasDoTurno {
         nome: c.nome,
         refs: Array.isArray(c.refs) ? c.refs.filter((r): r is string => typeof r === 'string') : [],
       })),
+    fontes: lerFontesEntregues(o.fontes),
   }
 }
 
@@ -466,6 +499,7 @@ async function montarPacote(
         )?.nomeCompleto ?? null)
       : null
   const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
+  const { reunioes, deFora: reunioesDeFora } = await reunioesDaIdeia(tx, ideia.id)
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
       { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
@@ -473,6 +507,7 @@ async function montarPacote(
     ),
     web: ideia.webLiberadaEm !== null,
     chamadas: [],
+    fontes: fontesEntregues(reunioes),
   }
   const ateSeq = recentes.reduce<bigint | null>(
     (m, r) => (m === null || r.seq > m ? r.seq : m),
@@ -510,6 +545,8 @@ async function montarPacote(
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
       canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
+      reunioes,
+      reunioesDeFora,
     },
   }
 }
@@ -994,7 +1031,7 @@ async function montarPacoteDoEspecialista(
   })
   const liberadas = ferramentas.liberadas.filter((f) => f !== 'diagramas_e_telas')
   return {
-    ferramentas: { liberadas, web: ferramentas.web, chamadas: [] },
+    ferramentas: { liberadas, web: ferramentas.web, chamadas: [], fontes: ferramentas.fontes },
     pacote: {
       ideia: base.ideia,
       papel: pedido.papel,
@@ -1015,6 +1052,8 @@ async function montarPacoteDoEspecialista(
             })),
           }
         : null,
+      reunioes: base.reunioes,
+      reunioesDeFora: base.reunioesDeFora,
     },
   }
 }
@@ -1164,7 +1203,7 @@ export async function pegarTurnoDaConversa(
               motivo: papel,
               podePerguntar: false,
               // o pedido vai junto: as falhas contam por pedido
-              ferramentas: { ...ferramentas, pedidoId: pedido.id },
+              ferramentas: json({ ...ferramentas, pedidoId: pedido.id }),
               modelo: escolha.modelo,
               conta: escolha.conta,
               contaPrevista: rotada.contaPrevista,
@@ -1232,7 +1271,7 @@ export async function pegarTurnoDaConversa(
           motivo: vez.motivo,
           podePerguntar: true,
           ateSeq,
-          ferramentas: { ...ferramentas },
+          ferramentas: json(ferramentas),
           modelo: escolha.modelo,
           conta: escolha.conta,
           contaPrevista: rotada.contaPrevista,
@@ -1315,7 +1354,7 @@ export async function aplicarDaConversa(
   const lido = respostaDoParceiroSchema.safeParse(saida)
   if (!lido.success) return false
   const painel = await lerPainel(tx, ideiaId)
-  const { chamadas, liberadas } = lerFerramentasDoTurno(turno.ferramentas)
+  const { chamadas, liberadas, fontes } = lerFerramentasDoTurno(turno.ferramentas)
   // liberada quando o turno começou e não desligada pelo dono depois (como as ferramentas do worker)
   const desenhosLiberados =
     liberadas.includes('diagramas_e_telas') &&
@@ -1329,6 +1368,7 @@ export async function aplicarDaConversa(
     chamadas: new Set(chamadas.map((c) => c.nome)),
     refsDevolvidas: new Set(chamadas.flatMap((c) => c.refs)),
     desenhosLiberados,
+    fontesEntregues: fontes,
   })
   const mensagem = await tx.mensagemDaIdeia.create({
     data: {

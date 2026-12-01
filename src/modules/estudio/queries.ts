@@ -9,6 +9,7 @@ import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import { telasParaConsolidar } from './canvas-consolidacao'
 import { ehPapel, rotuloDaFala, type Papel } from './especialistas'
+import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
@@ -243,6 +244,8 @@ export interface RegistroNoPainel {
   decidir: boolean
   /** Pendência aberta: Resolver. */
   resolver: boolean
+  /** A reunião ou fonte que a decisão cita (E16): "reunião 12/11 · min 14", com o trecho para ouvir. */
+  fonte?: FonteCitada | null
 }
 
 export interface MensagemNaConversa {
@@ -264,6 +267,8 @@ export interface MensagemNaConversa {
   pergunta: { texto: string; opcoes: string[]; bloqueia: boolean } | null
   /** A pergunta ainda espera o dono (a última, sem resposta depois). */
   aberta: boolean
+  /** As fontes citadas no cartão de ferramentas (E16), pela `ref`: "reunião 12/11 · min 14" e o trecho. */
+  citacoes?: Record<string, FonteCitada>
 }
 
 export interface TelaDaConversa {
@@ -302,6 +307,7 @@ const ROTULO_DA_AUTONOMIA: Record<Autonomia, string> = {
 const SELO_DO_MATERIAL: Record<string, string> = {
   audio: 'Áudio',
   documento: 'Documento',
+  reuniao: 'Reunião',
   referencia: 'Referência',
   pesquisa: 'Pesquisa',
   diagrama: 'Archify',
@@ -432,7 +438,11 @@ export async function obterConversa(
       id: true,
       duracaoSeg: true,
       tipo: true,
-      revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { tamanho: true } },
+      revisoes: {
+        orderBy: { numero: 'desc' },
+        take: 1,
+        select: { tamanho: true, _count: { select: { fragmentos: true } } },
+      },
     },
   })
   const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
@@ -442,6 +452,18 @@ export async function obterConversa(
       .map((f) => f.id),
   )
   const tipoDaFonte = new Map(fontesLidas.map((f) => [f.id, f.tipo]))
+  const trechosDaFonte = new Map(
+    fontesLidas.map((f) => [f.id, f.revisoes[0]?._count.fragmentos ?? 0]),
+  )
+  // as fontes citadas (E16): no cartão de ferramentas e nas decisões do painel
+  const refsCitadas = [
+    ...mensagens.flatMap((m) =>
+      ferramentasDe(m.ferramentas).flatMap((f) => f.fontes.map((x) => x.ref)),
+    ),
+    ...registros.map((r) => objeto(r.origem).ref).filter((r): r is string => typeof r === 'string'),
+  ]
+  // quem lê a reunião é a leitura do conhecimento (a mesma da rota de áudio)
+  const citadas = await fontesCitadasNaIdeia(await escopoDoLeitor(s), ideiaId, refsCitadas)
   const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
   const turnoPorId = new Map(turnos.map((t) => [t.id, t]))
   const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
@@ -477,6 +499,14 @@ export async function obterConversa(
           })
     let audio: MensagemNaConversa['audio'] = null
     let texto = m.texto
+    const ferramentas = autor === 'parceiro' || papel !== null ? ferramentasDe(m.ferramentas) : []
+    const citacoes: Record<string, FonteCitada> = {}
+    for (const f of ferramentas) {
+      for (const x of f.fontes) {
+        const c = citadas.get(x.ref)
+        if (c) citacoes[x.ref] = c
+      }
+    }
     if (m.fonteId !== null) {
       const transcrito = texto !== '' ? texto : await textoDoAudio(db, m.fonteId)
       audio = {
@@ -510,7 +540,8 @@ export async function obterConversa(
                 : parceiroRotulo
             : (rotulo ?? 'Estúdio'),
       audio,
-      ferramentas: autor === 'parceiro' || papel !== null ? ferramentasDe(m.ferramentas) : [],
+      ferramentas,
+      ...(Object.keys(citacoes).length > 0 ? { citacoes } : {}),
       pergunta: autor === 'parceiro' ? perguntaDe(m.pergunta) : null,
       aberta: m.id === ultimaPergunta?.id && !respondida,
     })
@@ -520,6 +551,7 @@ export async function obterConversa(
     .filter((r) => r.tipo === 'decisao' && (r.estado === 'aprovada' || r.estado === 'proposta'))
     .map((r) => {
       const origem = objeto(r.origem)
+      const fonte = typeof origem.ref === 'string' ? (citadas.get(origem.ref) ?? null) : null
       if (r.estado === 'proposta') {
         return {
           id: r.id,
@@ -528,6 +560,7 @@ export async function obterConversa(
           detalhe: 'proposta do parceiro',
           decidir: true,
           resolver: false,
+          fonte,
         }
       }
       const doCliente = origem.doCliente === true
@@ -542,6 +575,7 @@ export async function obterConversa(
             : null,
         decidir: false,
         resolver: false,
+        fonte,
       }
     })
   const pendencias: RegistroNoPainel[] = registros
@@ -599,7 +633,9 @@ export async function obterConversa(
         selo:
           m.fonteId !== null && tipoDaFonte.get(m.fonteId) === 'pdf'
             ? 'PDF ainda não é lido'
-            : (SELO_DO_MATERIAL[m.tipo] ?? m.tipo),
+            : m.tipo === 'reuniao' && m.fonteId !== null
+              ? `${trechosDaFonte.get(m.fonteId) ?? 0} ${(trechosDaFonte.get(m.fonteId) ?? 0) === 1 ? 'trecho' : 'trechos'}`
+              : (SELO_DO_MATERIAL[m.tipo] ?? m.tipo),
       })),
     },
     espera,

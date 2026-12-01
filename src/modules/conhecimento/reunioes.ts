@@ -634,6 +634,17 @@ export async function reuniaoParaAnexar(
   return { titulo: r.titulo, data: r.data }
 }
 
+const DIA_E_MES = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'America/Sao_Paulo',
+})
+
+/** A mensagem do dono quando ele só anexou a reunião ("Planejar comigo" e conversa do Estúdio). */
+export function textoDoAnexo(a: { titulo: string; data: Date }): string {
+  return `Anexei a reunião “${a.titulo}” (${DIA_E_MES.format(a.data)}).`
+}
+
 export interface ReuniaoNoPacote {
   fonteId: string
   titulo: string

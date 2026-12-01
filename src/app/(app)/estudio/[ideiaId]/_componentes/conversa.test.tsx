@@ -188,6 +188,45 @@ describe('Conversa', () => {
     expect(screen.getByText('Retorno só até 30 dias · reunião 12/11')).toBeInTheDocument()
   })
 
+  test('fonte citada mostra "reunião 12/11 · min 14" (E16)', async () => {
+    const m2 = TELA.mensagens[1]!
+    render(
+      <Conversa
+        tela={{
+          ...TELA,
+          mensagens: [
+            {
+              ...m2,
+              ferramentas: [
+                {
+                  nome: 'conhecimento',
+                  resumo: 'Regras da clínica',
+                  fontes: [{ rotulo: 'Retorno só até 30 dias', ref: 'fonte:f1#840' }],
+                },
+              ],
+              citacoes: {
+                'fonte:f1#840': {
+                  rotulo: 'reunião 12/11 · min 14',
+                  trecho: {
+                    revisaoId: 'rev-1',
+                    inicioSeg: 840,
+                    fimSeg: 900,
+                    texto: 'Retorno só até 30 dias da consulta.',
+                    audio: true,
+                  },
+                },
+              },
+            },
+          ],
+        }}
+      />,
+    )
+    const fonte = screen.getByRole('button', { name: 'reunião 12/11 · min 14' })
+    await userEvent.click(fonte)
+    expect(screen.getByText('Retorno só até 30 dias da consulta.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ouvir reunião 12/11 · min 14' })).toBeInTheDocument()
+  })
+
   test('contador de pendências no chip do painel', () => {
     render(<Conversa tela={TELA} />)
     expect(screen.getByRole('button', { name: /Painel · 2 pendências/ })).toBeInTheDocument()

@@ -1,9 +1,10 @@
 'use client'
 
-// "Planejar comigo" › anexar uma reunião (K2; desenho aprovado, quadros 4 e 5). No celular, a lista abre como
-// uma folha de baixo para cima. Só as reuniões já transcritas podem ser anexadas.
-import { useEffect } from 'react'
-import { TocadorDoTrecho } from '../../../conhecimento/_componentes/trecho-da-reuniao'
+// Anexar uma reunião do K2 na conversa: "Planejar comigo" (desenho aprovado, quadros 4 e 5) e a conversa do
+// Estúdio (E16, tela 3). No celular, a lista abre como uma folha de baixo para cima. Só as reuniões já
+// transcritas podem ser anexadas. Também a fonte citada ("reunião 12/11 · min 14") com o trecho para ouvir.
+import { useEffect, useId, useState } from 'react'
+import { TocadorDoTrecho, tempoDoTrecho, type TrechoNaTela } from './tocador-do-trecho'
 import { minuto } from '@/modules/conhecimento/model'
 
 export interface ReuniaoNaLista {
@@ -87,6 +88,7 @@ export function SeletorDeReuniao({
                 <button
                   type="button"
                   disabled={!r.pronta}
+                  title={r.pronta ? undefined : 'Ainda não transcrita: transcreve à noite.'}
                   onClick={() => onEscolher(r)}
                   className="flex w-full items-center gap-3 rounded-[10px] border border-border bg-surface-subtle px-3 py-2.5 text-left hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-60"
                 >
@@ -135,5 +137,48 @@ export function FontesUsadas({ fontes }: { fontes: readonly FonteUsadaNoPlano[] 
         ))}
       </ul>
     </div>
+  )
+}
+
+/**
+ * A fonte citada pelo parceiro ("reunião 12/11 · min 14", tela 3 do Estúdio). Com o trecho, tocar abre o texto
+ * daquele minuto e o botão de ouvir (só a reunião com o original guardado).
+ */
+export function CitacaoDaFonte({
+  rotulo,
+  trecho,
+}: {
+  rotulo: string
+  trecho: TrechoNaTela | null
+}) {
+  const [aberto, setAberto] = useState(false)
+  const id = useId()
+  const estilo = 'font-mono text-[11px] text-text-tertiary'
+  if (!trecho) return <span className={estilo}>{rotulo}</span>
+  const tempo = tempoDoTrecho(trecho)
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={aberto}
+        aria-controls={id}
+        onClick={() => setAberto((a) => !a)}
+        className={`${estilo} underline decoration-dotted underline-offset-2 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring`}
+      >
+        {rotulo}
+      </button>
+      {aberto && (
+        <div
+          id={id}
+          className="mt-1.5 grid gap-1.5 rounded-padrao border border-border bg-surface px-2.5 py-2"
+        >
+          {trecho.audio && <TocadorDoTrecho trecho={trecho} rotulo={`Ouvir ${rotulo}`} />}
+          <p className="text-xs text-text-secondary">
+            {tempo && <b className="mr-1.5 font-mono text-text-tertiary">{tempo}</b>}
+            {trecho.texto}
+          </p>
+        </div>
+      )}
+    </>
   )
 }

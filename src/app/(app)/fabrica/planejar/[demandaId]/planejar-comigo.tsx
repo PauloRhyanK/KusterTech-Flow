@@ -19,7 +19,7 @@ import {
   SeletorDeReuniao,
   type FonteUsadaNoPlano,
   type ReuniaoNaLista,
-} from './anexar-reuniao'
+} from '@/lib/ui/anexar-reuniao'
 
 const ROTULO_DO_PASSO: Record<PassoDaTrilha, string> = {
   entender: 'Entender',

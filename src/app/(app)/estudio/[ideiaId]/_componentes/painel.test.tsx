@@ -143,6 +143,52 @@ describe('Painel', () => {
     }
   })
 
+  test('decisão que cita a reunião mostra "reunião 12/11 · min 14" e abre o trecho (E16)', async () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={{
+          ...PAINEL,
+          decisoes: [
+            {
+              ...PAINEL.decisoes[2]!,
+              fonte: {
+                rotulo: 'reunião 12/11 · min 14',
+                trecho: {
+                  revisaoId: 'rev-1',
+                  inicioSeg: 840,
+                  fimSeg: 900,
+                  texto: 'Retorno só até 30 dias.',
+                  audio: false,
+                },
+              },
+            },
+          ],
+        }}
+      />,
+    )
+    const proposta = linha('Não pedir o motivo da consulta.')
+    expect(within(proposta).getByText(/proposta do parceiro/)).toBeInTheDocument()
+    await userEvent.click(within(proposta).getByRole('button', { name: 'reunião 12/11 · min 14' }))
+    expect(within(proposta).getByText('Retorno só até 30 dias.')).toBeInTheDocument()
+  })
+
+  test('material de reunião mostra os trechos (E16)', async () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={{
+          ...PAINEL,
+          materiais: [{ id: 'mt2', titulo: 'Reunião com a clínica · 12/11', selo: '3 trechos' }],
+        }}
+      />,
+    )
+    await userEvent.click(screen.getByRole('tab', { name: /Materiais\s*1/ }))
+    expect(
+      within(linha('Reunião com a clínica · 12/11')).getByText('3 trechos'),
+    ).toBeInTheDocument()
+  })
+
   test('materiais com o selo do tipo', async () => {
     render(<Painel ideiaId="i-1" painel={PAINEL} />)
     await userEvent.click(screen.getByRole('tab', { name: /Materiais\s*1/ }))

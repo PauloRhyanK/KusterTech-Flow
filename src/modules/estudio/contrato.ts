@@ -199,6 +199,33 @@ export interface FerramentaNaMensagem {
   desenhos?: { telas: number; diagramas: { materialId: string; titulo: string }[] }
 }
 
+/**
+ * Reunião, áudio ou documento que o Flow levou no pacote deste turno (E16): `trechos` são os `[início, fim]` em
+ * segundos dos trechos entregues (os cortados pelo teto ficam fora). Sem minuto (documento), `trechos` é vazio.
+ */
+export interface FonteEntregue {
+  fonteId: string
+  duracaoSeg: number | null
+  trechos: readonly (readonly [number, number | null])[]
+}
+
+const REF_DE_FONTE = /^fonte:([0-9a-fA-F-]{36})#(\d{1,9})$/
+
+/**
+ * `fonte:<id>#<seg>` de uma fonte entregue no turno: o segundo cai num trecho entregue (um minuto real da
+ * transcrição) e dentro da duração; fonte sem minuto aceita só `#0` (a fonte inteira).
+ */
+export function refDeFonteEntregue(ref: string, fontes: readonly FonteEntregue[]): boolean {
+  const m = REF_DE_FONTE.exec(ref)
+  if (!m) return false
+  const seg = Number(m[2])
+  const f = fontes.find((x) => x.fonteId.toLowerCase() === m[1]!.toLowerCase())
+  if (!f) return false
+  if (f.duracaoSeg !== null && seg > f.duracaoSeg) return false
+  if (f.trechos.length === 0) return seg === 0
+  return f.trechos.some(([inicio, fim]) => inicio <= seg && seg <= (fim ?? inicio))
+}
+
 type MaterialNovo = {
   titulo: string
   tipo: 'referencia' | 'pesquisa' | 'diagrama'
@@ -226,6 +253,8 @@ export function aplicarPropostas(e: {
   refsDevolvidas: ReadonlySet<string>
   /** "Diagramas e Canvas" liberada neste turno e não desligada depois (E9). */
   desenhosLiberados?: boolean
+  /** Reuniões e fontes da ideia que o pacote deste turno levou (E16): o parceiro cita `fonte:<id>#<seg>`. */
+  fontesEntregues?: readonly FonteEntregue[]
 }): {
   mensagem: {
     texto: string
@@ -239,9 +268,11 @@ export function aplicarPropostas(e: {
 } {
   const { resposta: r, painel, chamadas, refsDevolvidas } = e
   const descartes: string[] = []
+  const entregues = e.fontesEntregues ?? []
+  const devolvida = (ref: string) => refsDevolvidas.has(ref) || refDeFonteEntregue(ref, entregues)
   const refValida = (ref: string | undefined, onde: string): string | null => {
     if (ref === undefined) return null
-    if (refsDevolvidas.has(ref)) return ref
+    if (devolvida(ref)) return ref
     descartes.push(`ref não devolvida (${onde}): ${ref}`)
     return null
   }
@@ -253,7 +284,7 @@ export function aplicarPropostas(e: {
       continue
     }
     const fontes = f.fontes.filter((fonte) => {
-      if (refsDevolvidas.has(fonte.ref)) return true
+      if (devolvida(fonte.ref)) return true
       descartes.push(`fonte não consultada: ${fonte.rotulo} (${fonte.ref})`)
       return false
     })

@@ -17,6 +17,8 @@ import {
   podeAprovarPlanoMestre,
   type AcaoNoAchado,
 } from '@/modules/estudio/plano-mestre'
+import { anexarReuniaoNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
+import { lerFerramentasDoTurno } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -125,6 +127,49 @@ const decidir = (revisaoId: string, indice: number, acao: AcaoNoAchado, nota?: s
   decidirAchado(a.admin, revisaoId, { indice, acao, ...(nota ? { nota } : {}) }, min(30))
 
 describe('crítico do plano mestre (E15a)', () => {
+  test('a reunião anexada vai ao consolidar e ao crítico do plano, como dado (E16)', async () => {
+    const { ideiaId, plano } = await ideiaConsolidando()
+    const fonte = await db.fonteDeConhecimento.create({
+      data: {
+        titulo: 'Reunião com a clínica',
+        tipo: 'audio',
+        projetoId: a.portal,
+        clienteId: a.clinica,
+        estado: 'disponivel',
+        dataDoDocumento: new Date('2026-11-12T13:00:00Z'),
+        duracaoSeg: 1200,
+        consentimento: 'teste',
+        criadaPorId: a.admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: `h-${randomUUID()}`,
+            tamanho: 10,
+            mime: 'audio/ogg',
+            caminho: null,
+            fragmentos: {
+              create: [{ ordem: 0, inicioSeg: 780, fimSeg: 900, texto: 'Retorno até 30 dias.' }],
+            },
+          },
+        },
+      },
+    })
+    await anexarReuniaoNaIdeia(a.admin, ideiaId, fonte.id, AGORA)
+    const p1 = await consolidar(plano, min(1))
+    expect(p1.reunioes.map((r) => r.fonteId)).toEqual([fonte.id])
+    const t = await pedir(min(2))
+    expect(t?.finalidade).toBe('criticar_plano')
+    expect(t!.criticaDoPlano!.reunioes.map((r) => r.trechos)).toEqual([
+      [{ inicioSeg: 780, fimSeg: 900, texto: 'Retorno até 30 dias.' }],
+    ])
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(lerFerramentasDoTurno(turno.ferramentas)).toMatchObject({
+      liberadas: [],
+      web: false,
+      fontes: [{ fonteId: fonte.id, duracaoSeg: 900, trechos: [[780, 900]] }],
+    })
+  })
+
   test('revisão validada chama o crítico com o outro modelo e o pacote da crítica', async () => {
     const { planoMestreId, plano } = await ideiaConsolidando()
     await consolidar(plano, AGORA)

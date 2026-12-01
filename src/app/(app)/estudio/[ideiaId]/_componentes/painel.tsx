@@ -6,6 +6,7 @@ import {
   resolverAction,
   type EstadoDaConversa,
 } from '@/app/(app)/estudio/[ideiaId]/actions'
+import { CitacaoDaFonte } from '@/lib/ui/anexar-reuniao'
 import { BadgeDeEstado } from '@/lib/ui/badge-de-estado'
 import { cn } from '@/lib/utils'
 import type { DesenhosDaConversa } from '@/modules/estudio/canvas-queries'
@@ -23,11 +24,14 @@ function Linha({
   texto,
   selo,
   detalhe,
+  fonte = null,
   children,
 }: {
   texto: string
   selo: { texto: string; tom: RegistroNoPainel['selo']['tom'] }
   detalhe: string | null
+  /** A reunião citada (E16): "reunião 12/11 · min 14", tocar abre o trecho. */
+  fonte?: RegistroNoPainel['fonte']
   children?: React.ReactNode
 }) {
   return (
@@ -38,7 +42,13 @@ function Linha({
           {selo.texto}
         </BadgeDeEstado>
       </div>
-      {detalhe ? <p className="mt-1 text-xs text-text-tertiary">{detalhe}</p> : null}
+      {detalhe || fonte ? (
+        <div className="mt-1 text-xs text-text-tertiary">
+          {detalhe}
+          {detalhe && fonte ? ' · ' : null}
+          {fonte ? <CitacaoDaFonte rotulo={fonte.rotulo} trecho={fonte.trecho} /> : null}
+        </div>
+      ) : null}
       {children}
     </li>
   )
@@ -145,7 +155,13 @@ export function Painel({
           ) : (
             <ul>
               {painel.decisoes.map((r) => (
-                <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
+                <Linha
+                  key={r.id}
+                  texto={r.texto}
+                  selo={r.selo}
+                  detalhe={r.detalhe}
+                  fonte={r.fonte ?? null}
+                >
                   {r.decidir ? <Decidir ideiaId={ideiaId} registro={r} /> : null}
                 </Linha>
               ))}

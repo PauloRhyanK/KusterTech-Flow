@@ -6,7 +6,7 @@ import { useState, useTransition } from 'react'
 import { Button } from '@/components/ui/button'
 import { minuto } from '@/modules/conhecimento/model'
 import { confirmarFatosAction, decidirFatoAction } from '../actions'
-import { TocadorDoTrecho, type TrechoNaTela } from './trecho-da-reuniao'
+import { TocadorDoTrecho, type TrechoNaTela } from '@/lib/ui/tocador-do-trecho'
 
 export interface FatoNaTela {
   itemId: string

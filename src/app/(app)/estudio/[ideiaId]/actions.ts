@@ -16,6 +16,7 @@ import {
   resolverPendencia,
   responderNaIdeia,
 } from '@/modules/estudio/service'
+import { anexarReuniaoNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDaConversa {
@@ -122,6 +123,31 @@ export async function resolverAction(
   }
   revalidatePath(`/estudio/${lido.data.ideiaId}`)
   return {}
+}
+
+const reuniaoSchema = z.object({
+  ideiaId: id,
+  fonteId: z.uuid({ error: 'Reunião inválida.' }),
+})
+
+/** Anexar uma reunião do projeto na conversa (E16): vira material e mensagem do dono. */
+export async function anexarReuniaoAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = reuniaoSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    fonteId: form.get('fonteId'),
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Reunião inválida.' }
+  try {
+    await anexarReuniaoNaIdeia(sessao.sujeito, lido.data.ideiaId, lido.data.fonteId)
+  } catch (erro) {
+    return traduzirErro(erro, 'anexar a reunião')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  return { enviadoEm: Date.now() }
 }
 
 /** "Liberar pesquisa e navegador" nesta ideia. */
