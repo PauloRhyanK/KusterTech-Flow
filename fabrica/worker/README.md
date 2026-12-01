@@ -68,8 +68,8 @@ systemctl --user daemon-reload
 
 Cada usuário de agente é uma **conta de execução** (`ContaDeExecucao` no Flow): `fabrica` (Claude principal),
 `fabrica-reserva` (Claude reserva), `fabrica-codex`, `fabrica-agy`. O worker confere o login de cada conta sua com
-`fabrica-agente conferir <executor>` (só "tem login" e "é de assinatura", nunca o conteúdo; chave de API paga fica de
-fora), refaz isso a cada 10 min e declara as boas no cabeçalho `X-Fabrica-Contas`. O Flow só entrega a ele tarefa de
+`fabrica-agente conferir <executor>` (só "tem login", "é de assinatura" e "tem a chave de API", nunca o conteúdo;
+chave de API paga fica de fora, menos na conta `fabrica-api`, abaixo), refaz isso a cada 10 min e declara as boas no cabeçalho `X-Fabrica-Contas`. O Flow só entrega a ele tarefa de
 conta declarada e diz na tarefa qual conta usar. Sem `FABRICA_CONTAS`, a conta do worker é o
 `FABRICA_USUARIO_DO_AGENTE` com o Claude de `FABRICA_CLAUDE`. Com ela (JSON), um worker pode ter várias:
 
@@ -85,6 +85,48 @@ atualizar o worker** (o worker novo com o auxiliar antigo não declara contas e 
 **Cada conta é de um worker só** (o auxiliar mata todos os processos do usuário antes e depois de cada execução).
 Se dois workers declararem a mesma, o Flow a dá ao mais antigo. Conta nova no worker precisa da linha no sudoers
 (abaixo) e do login feito pelo dono como aquele usuário.
+
+### Conta da chave de API (`fabrica-api`)
+
+A chave de API da Anthropic (paga) vale só para um usuário próprio, `fabrica-api`, e só no Claude. O auxiliar a lê de
+`/etc/fabrica/chaves/<usuário>.env` (nunca de outro caminho) e só se o arquivo for comum, sem atalho, do root, do
+grupo do usuário e com modo exatamente `640`; fora disso recusa a execução. Do arquivo passa ao Claude só a linha
+`ANTHROPIC_API_KEY`. O `conferir claude` desse usuário mostra `"api": true`, nunca o valor. Os outros usuários
+continuam recusando chave paga.
+
+**Quem cria o arquivo da chave é o dono**, à mão, no terminal da oficina. O agente nunca lê nem escreve a chave, e
+ela não entra no Flow, no repositório, em log nem em tela.
+
+```bash
+# 1. usuário e pasta-mãe dele (o auxiliar já instalado é o mesmo)
+sudo useradd --create-home --shell /usr/sbin/nologin fabrica-api
+sudo install -d -o fabrica-api -g fabrica-api -m 700 /srv/fabrica-agente-fabrica-api
+echo fabrica-api | sudo tee -a /etc/cron.deny /etc/at.deny >/dev/null
+sudo loginctl disable-linger fabrica-api
+
+# 2. sudoers: o devops só roda o auxiliar como fabrica-api
+echo 'devops ALL=(fabrica-api) NOPASSWD: /usr/local/sbin/fabrica-agente' | sudo tee /etc/sudoers.d/fabrica-worker-api >/dev/null
+sudo chmod 440 /etc/sudoers.d/fabrica-worker-api && sudo visudo -c
+
+# 3. o arquivo da chave (o DONO faz este passo; o editor abre um arquivo vazio, cole uma linha só:
+#    ANTHROPIC_API_KEY=<a chave, sem aspas>
+#    e nada mais). Nunca pela linha de comando: ela fica no histórico do shell.
+sudo install -d -o root -g root -m 755 /etc/fabrica/chaves
+sudo install -o root -g fabrica-api -m 640 /dev/null /etc/fabrica/chaves/fabrica-api.env
+sudo -e /etc/fabrica/chaves/fabrica-api.env
+sudo chown root:fabrica-api /etc/fabrica/chaves/fabrica-api.env && sudo chmod 640 /etc/fabrica/chaves/fabrica-api.env
+sudo -u fabrica-api /usr/local/sbin/fabrica-agente conferir claude   # {"login": false, "assinatura": false, "api": true}
+```
+
+4. No `FABRICA_CONTAS` do worker dessa máquina, a conta com `"tipo": "api"` (só executor `claude`) e, no Flow, a
+   linha `ContaDeExecucao` com `chave = 'fabrica-api'` e `tipo = 'api'`:
+
+```bash
+FABRICA_CONTAS='{"fabrica":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"]},"fabrica-api":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"],"tipo":"api"}}'
+```
+
+Para trocar a chave, o dono repete o `sudo -e` do passo 3. Para tirar a conta do ar, basta apagar o arquivo
+(`sudo rm /etc/fabrica/chaves/fabrica-api.env`): o `conferir` passa a dar `"api": false` e o `rodar` recusa.
 
 ### Mais de um worker
 

@@ -1,6 +1,8 @@
 import io
 import os
 import pathlib
+import stat
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -361,39 +363,252 @@ class ConferirTest(unittest.TestCase):
     def test_sem_login(self):
         for executor in ("claude", "codex", "agy"):
             with self.subTest(executor=executor):
-                self.assertEqual(self._conferir(executor), {"login": False, "assinatura": False})
+                self.assertEqual(self._conferir(executor), {"login": False, "assinatura": False, "api": False})
 
     def test_claude_de_assinatura(self):
         self._escrever(".claude/.credentials.json", '{"claudeAiOauth": {"accessToken": "segredo"}}')
-        self.assertEqual(self._conferir("claude"), {"login": True, "assinatura": True})
+        self.assertEqual(self._conferir("claude"), {"login": True, "assinatura": True, "api": False})
 
     def test_claude_com_chave_de_api_paga_nao_e_assinatura(self):
         self._escrever(".claude/.credentials.json", '{"claudeAiOauth": {"accessToken": "segredo"}}')
         self._escrever(".claude.json", '{"primaryApiKey": "sk-ant-pago"}')
-        self.assertEqual(self._conferir("claude"), {"login": True, "assinatura": False})
+        self.assertEqual(self._conferir("claude"), {"login": True, "assinatura": False, "api": False})
 
     def test_codex_do_chatgpt_e_assinatura(self):
         self._escrever(".codex/auth.json", '{"auth_mode": "chatgpt", "OPENAI_API_KEY": null, "tokens": {"access_token": "segredo"}}')
-        self.assertEqual(self._conferir("codex"), {"login": True, "assinatura": True})
+        self.assertEqual(self._conferir("codex"), {"login": True, "assinatura": True, "api": False})
 
     def test_codex_com_chave_de_api_paga_nao_e_assinatura(self):
         for auth in ('{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-pago"}',
                      '{"auth_mode": "chatgpt", "OPENAI_API_KEY": "sk-pago", "tokens": {}}'):
             with self.subTest(auth=auth):
                 self._escrever(".codex/auth.json", auth)
-                self.assertEqual(self._conferir("codex"), {"login": True, "assinatura": False})
+                self.assertEqual(self._conferir("codex"), {"login": True, "assinatura": False, "api": False})
 
     def test_agy_com_conta_google_e_assinatura_e_com_chave_ou_credito_extra_nao(self):
         self._escrever(".gemini/antigravity-cli/antigravity-oauth-token", "x")
-        self.assertEqual(self._conferir("agy"), {"login": True, "assinatura": True})
+        self.assertEqual(self._conferir("agy"), {"login": True, "assinatura": True, "api": False})
         for ajustes in ('{"modelProvider": "gemini"}', '{"useG1Credits": true}'):
             with self.subTest(ajustes=ajustes):
                 self._escrever(".gemini/antigravity-cli/settings.json", ajustes)
-                self.assertEqual(self._conferir("agy"), {"login": True, "assinatura": False})
+                self.assertEqual(self._conferir("agy"), {"login": True, "assinatura": False, "api": False})
 
     def test_executor_desconhecido_e_recusado(self):
         with self.assertRaises(fa.Recusado):
             fa.principal(["conferir", "outro"])
+
+
+CHAVE_FALSA = "sk-ant-teste-falso"
+
+
+class ChaveDeApiTest(unittest.TestCase):
+    """A conta `api` (Tarefa 8): só o usuário com `/etc/fabrica/chaves/<usuário>.env` (root:<usuário>, 0640) roda a
+    chave paga; o auxiliar injeta só `ANTHROPIC_API_KEY`, só no Claude, e nunca mostra o valor."""
+
+    USUARIO, GID = "fabrica-api", 4242
+
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.real = self.base / "real"
+        self.real.mkdir()
+        self.chaves = self.base / "chaves"
+        self.chaves.mkdir()
+        (self.base / ID).mkdir()
+        self.arquivo = self.chaves / f"{self.USUARIO}.env"
+
+    def _escrever_chave(self, texto: str = f"ANTHROPIC_API_KEY={CHAVE_FALSA}\n"):
+        self.arquivo.write_bytes(texto.encode() if isinstance(texto, str) else texto)
+
+    def _ambiente(self, uid=0, gid=None, modo=0o640, nlink=1):
+        """Simula o `fstat` do arquivo da chave (dono, grupo e modo que o teste não consegue criar de verdade)."""
+        gid = self.GID if gid is None else gid
+        original = os.fstat
+
+        def falso(fd):
+            r = original(fd)
+            try:
+                alvo = os.stat(self.arquivo, follow_symlinks=False)
+            except OSError:
+                return r
+            if (r.st_dev, r.st_ino) != (alvo.st_dev, alvo.st_ino):
+                return r
+            return os.stat_result((stat.S_IFMT(r.st_mode) | modo, r.st_ino, r.st_dev, nlink, uid, gid, r.st_size,
+                                   int(r.st_atime), int(r.st_mtime), int(r.st_ctime)))
+
+        usuario = mock.Mock(pw_dir=str(self.real), pw_name=self.USUARIO, pw_gid=self.GID)
+        return [
+            mock.patch.object(fa, "CHAVES", str(self.chaves)),
+            mock.patch.object(fa.os, "fstat", side_effect=falso),
+            mock.patch.object(fa.pwd, "getpwuid", return_value=usuario),
+        ]
+
+    def _com(self, remendos, funcao):
+        for r in remendos:
+            r.start()
+        try:
+            return funcao()
+        finally:
+            for r in reversed(remendos):
+                r.stop()
+
+    def _conferir(self, executor="claude", **kw) -> tuple[dict, str]:
+        saida = io.StringIO()
+
+        def chamar():
+            with mock.patch.object(fa.sys, "stdout", saida):
+                self.assertEqual(fa.principal(["conferir", executor]), 0)
+
+        self._com(self._ambiente(**kw), chamar)
+        return __import__("json").loads(saida.getvalue()), saida.getvalue()
+
+    def _rodar(self, executor="claude", **kw) -> dict:
+        programa = self.base / "falso.py"
+        programa.write_text(
+            "import json, os, pathlib\n"
+            "pathlib.Path('visto.json').write_text(json.dumps({'nomes': sorted(n for n in os.environ if not n.startswith('__CF_')),"
+            " 'chave': os.environ.get('ANTHROPIC_API_KEY')}))\n"
+        )
+
+        def chamar():
+            with mock.patch.object(fa, "PREFIXOS", {executor: "/"}), mock.patch.object(fa, "exigir_do_root"):
+                return fa.principal(["rodar", ID, sys.executable, str(programa)], base=str(self.base))
+
+        self.assertEqual(self._com(self._ambiente(**kw), chamar), 0)
+        return __import__("json").loads((self.base / ID / "visto.json").read_text())
+
+    def _recusa(self, executor="claude", **kw) -> fa.Recusado:
+        def chamar():
+            with mock.patch.object(fa, "PREFIXOS", {executor: "/"}), mock.patch.object(fa, "exigir_do_root"):
+                fa.principal(["rodar", ID, sys.executable, "-c", "pass"], base=str(self.base))
+
+        with self.assertRaises(fa.Recusado) as caso:
+            self._com(self._ambiente(**kw), chamar)
+        self._sem_a_chave(caso.exception)
+        return caso.exception
+
+    def _sem_a_chave(self, erro):
+        for texto in (str(erro), repr(erro), repr(erro.__cause__), repr(erro.__context__)):
+            self.assertNotIn(CHAVE_FALSA, texto)
+            self.assertNotIn("teste-falso", texto)
+
+    def test_arquivo_correto_conferir_mostra_api_sem_o_valor(self):
+        self._escrever_chave()
+        resultado, bruto = self._conferir()
+        self.assertEqual(resultado, {"login": False, "assinatura": False, "api": True})
+        self.assertNotIn(CHAVE_FALSA, bruto)
+
+    def test_arquivo_correto_rodar_poe_so_a_chave_no_ambiente(self):
+        self._escrever_chave()
+        visto = self._rodar()
+        self.assertEqual(visto["chave"], CHAVE_FALSA)
+        self.assertEqual(visto["nomes"], ["ANTHROPIC_API_KEY", "HOME", "LANG", "PATH", "TMPDIR"])
+
+    def test_chave_entre_aspas_e_aceita(self):
+        self._escrever_chave(f'# chave da oficina\n\nANTHROPIC_API_KEY="{CHAVE_FALSA}"\n')
+        self.assertEqual(self._rodar()["chave"], CHAVE_FALSA)
+
+    def test_outras_variaveis_do_arquivo_nao_passam(self):
+        self._escrever_chave(
+            "ANTHROPIC_BASE_URL=http://maligno.exemplo\nOUTRA=1\n"
+            f"ANTHROPIC_API_KEY={CHAVE_FALSA}\nLD_PRELOAD=/tmp/x.so\n"
+        )
+        visto = self._rodar()
+        self.assertEqual(visto["nomes"], ["ANTHROPIC_API_KEY", "HOME", "LANG", "PATH", "TMPDIR"])
+        self.assertEqual(visto["chave"], CHAVE_FALSA)
+
+    def test_codex_com_o_arquivo_nao_recebe_a_chave(self):
+        self._escrever_chave()
+        (self.real / ".codex").mkdir()
+        (self.real / ".codex" / "auth.json").write_text('{"auth_mode": "chatgpt", "tokens": {"a": "b"}}')
+        visto = self._rodar("codex")
+        self.assertIsNone(visto["chave"])
+        self.assertNotIn("ANTHROPIC_API_KEY", visto["nomes"])
+        resultado, _ = self._conferir("codex")
+        self.assertIs(resultado["api"], False)
+
+    def test_codex_sem_assinatura_continua_recusado_mesmo_com_o_arquivo(self):
+        self._escrever_chave()
+        self._recusa("codex")
+
+    def test_sem_arquivo_e_sem_assinatura_e_recusado_como_hoje(self):
+        erro = self._recusa()
+        self.assertIn("assinatura", str(erro))
+        self.assertIs(self._conferir()[0]["api"], False)
+
+    def test_assinatura_sem_arquivo_roda_sem_a_chave(self):
+        (self.real / ".claude").mkdir()
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        visto = self._rodar()
+        self.assertIsNone(visto["chave"])
+
+    def test_arquivo_inseguro_e_recusado(self):
+        casos = {
+            "modo 0644": dict(modo=0o644),
+            "modo 0600": dict(modo=0o600),
+            "modo 0660": dict(modo=0o660),
+            "dono não-root": dict(uid=1000),
+            "grupo de outro": dict(gid=4343),
+            "com outro nome (hard link)": dict(nlink=2),
+        }
+        self._escrever_chave()
+        for nome, kw in casos.items():
+            with self.subTest(nome):
+                self.assertEqual(str(self._recusa(**kw)), "arquivo da chave inseguro")
+                self.assertIs(self._conferir(**kw)[0]["api"], False)
+
+    def test_arquivo_inseguro_recusa_mesmo_com_assinatura(self):
+        (self.real / ".claude").mkdir()
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        self._escrever_chave()
+        self.assertEqual(str(self._recusa(modo=0o644)), "arquivo da chave inseguro")
+
+    def test_atalho_para_a_chave_e_recusado(self):
+        verdadeiro = self.base / "outro.env"
+        verdadeiro.write_text(f"ANTHROPIC_API_KEY={CHAVE_FALSA}\n")
+        self.arquivo.symlink_to(verdadeiro)
+        self.assertEqual(str(self._recusa()), "arquivo da chave inseguro")
+        self.assertIs(self._conferir()[0]["api"], False)
+
+    def test_fifo_no_lugar_da_chave_e_recusado_sem_travar(self):
+        os.mkfifo(self.arquivo)
+        self.assertEqual(str(self._recusa()), "arquivo da chave inseguro")
+
+    def test_conteudo_invalido_e_recusado_sem_mostrar_o_valor(self):
+        conteudos = (
+            "OUTRA=1\n",
+            f"ANTHROPIC_API_KEY={CHAVE_FALSA}\nANTHROPIC_API_KEY={CHAVE_FALSA}x\n",
+            f"ANTHROPIC_API_KEY={CHAVE_FALSA} $(id)\n",
+            "ANTHROPIC_API_KEY=\n",
+            f"ANTHROPIC_API_KEY={CHAVE_FALSA}\n".encode() + b"\xff\xfe" + CHAVE_FALSA.encode(),
+            f"ANTHROPIC_API_KEY={CHAVE_FALSA}" + "a" * 10_000,
+        )
+        for conteudo in conteudos:
+            with self.subTest(conteudo=str(conteudo)[:40]):
+                self._escrever_chave(conteudo)
+                self.assertEqual(str(self._recusa()), "arquivo da chave inválido")
+                self.assertIs(self._conferir()[0]["api"], False)
+
+    def test_o_caminho_nao_vem_de_argumento(self):
+        self._escrever_chave()
+        with self.assertRaises(fa.Recusado):
+            self._com(self._ambiente(), lambda: fa.principal(["conferir", "claude", str(self.arquivo)]))
+
+    def test_usuario_root_ou_estranho_nao_tem_chave(self):
+        self._escrever_chave()
+        for nome in ("root", "../fabrica-api", "Fabrica"):
+            with self.subTest(nome=nome):
+                remendos = self._ambiente()
+                remendos[2] = mock.patch.object(
+                    fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.real), pw_name=nome, pw_gid=self.GID)
+                )
+                saida = io.StringIO()
+
+                def chamar():
+                    with mock.patch.object(fa.sys, "stdout", saida):
+                        fa.principal(["conferir", "claude"])
+
+                self._com(remendos, chamar)
+                self.assertIs(__import__("json").loads(saida.getvalue())["api"], False)
 
 
 class BaseDoUsuarioTest(unittest.TestCase):
