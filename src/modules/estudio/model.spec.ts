@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   configuracaoAberta,
   descricaoDaIdeia,
+  ehPedidoDoCliente,
   escopoPadrao,
   escopoPermitido,
   esperaDaConversa,
@@ -605,5 +606,23 @@ describe('projetoServeAoEscopo', () => {
     expect(projetoServeAoEscopo({ clientes: ['a', 'b'] }, ['a'])).toBe(false)
     expect(projetoServeAoEscopo({ clientes: ['a'] }, ['b'])).toBe(false)
     expect(projetoServeAoEscopo({ clientes: [] }, ['b'])).toBe(true)
+  })
+})
+
+describe('ehPedidoDoCliente (decisão 12, pergunta 1 resolvida)', () => {
+  it('ideia sem cliente e sem a chave → false', () => {
+    expect(ehPedidoDoCliente({ marcadaPeloDono: false, origemExterna: null })).toBe(false)
+  })
+  it('ideia de um projeto de cliente sem a chave continua do dono → false', () => {
+    expect(ehPedidoDoCliente({ marcadaPeloDono: false })).toBe(false)
+  })
+  it('marcada pelo dono como pedido do cliente → true', () => {
+    expect(ehPedidoDoCliente({ marcadaPeloDono: true })).toBe(true)
+  })
+  it('de relato → true', () => {
+    expect(ehPedidoDoCliente({ marcadaPeloDono: false, origemExterna: 'relato' })).toBe(true)
+  })
+  it('de ticket → true', () => {
+    expect(ehPedidoDoCliente({ marcadaPeloDono: false, origemExterna: 'ticket' })).toBe(true)
   })
 })

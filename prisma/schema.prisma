@@ -137,6 +137,7 @@ model Projeto {
   sistemasConectados      SistemaConectado[]
   ideias                  Ideia[]
   canvases                Canvas[]
+  planosMestres           PlanoMestre[]
 }
 
 model ProjetoCliente {
@@ -2014,6 +2015,9 @@ model Ideia {
   /// Modo de cada ferramenta do parceiro: auto, manual ou nao.
   ferramentas             Json
   webLiberadaEm           DateTime?
+  /// Pedido de cliente (P2, decisão 12 resolvida): marcado pelo dono ("Pedido do cliente") ou vindo de relato ou
+  /// ticket. Define quando cada demanda filha do plano mestre volta ao dono.
+  pedidoDoCliente         Boolean               @default(false)
   criadaPorId             String?
   criadaEm                DateTime              @default(now())
   atualizadaEm            DateTime              @updatedAt
@@ -2027,8 +2031,67 @@ model Ideia {
   demandas                Demanda[]
   fontes                  FonteDeConhecimento[]
   canvas                  Canvas?
+  planoMestre             PlanoMestre?
 
   @@index([estado, atualizadaEm])
+}
+
+/// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.
+model PlanoMestre {
+  id                String                 @id @default(uuid())
+  ideiaId           String                 @unique
+  /// consolidando | em_critica | espera_o_dono | pronto | aprovado | uma_demanda | cancelado
+  estado            String                 @default("consolidando")
+  projetoId         String
+  /// Repositório padrão escolhido na folha (o turno escolhe por demanda entre os do projeto).
+  repositorioId     String?
+  /// Telas escolhidas na folha (ids de TelaDoCanvas).
+  telas             String[]               @default([])
+  /// Título escolhido na folha (padrão: o da ideia).
+  titulo            String
+  temTela           Boolean                @default(false)
+  /// Rodadas do crítico desde o último pedido do dono (limite de 3).
+  rodadasSemODono   Int                    @default(0)
+  /// "Corrigir" de um importante ou "Pedir correção": o texto que o próximo consolidar recebe.
+  pedidoDoDono      String?
+  /// Último "espera você", para avisar uma vez.
+  ultimoAvisoEm     DateTime?
+  pedidoPorId       String?
+  aprovadoPorId     String?
+  aprovadoEm        DateTime?
+  revisaoAprovadaId String?                @unique
+  criadoEm          DateTime               @default(now())
+  atualizadoEm      DateTime               @updatedAt
+  ideia             Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  projeto           Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  revisoes          RevisaoDoPlanoMestre[]
+}
+
+/// Cada versão que o turno `consolidar` devolveu, com a conferência, a crítica e a base do painel.
+model RevisaoDoPlanoMestre {
+  id               String      @id @default(uuid())
+  planoMestreId    String
+  numero           Int
+  /// O que o turno devolveu, validado (`plano_mestre` ou `uma`).
+  conteudo         Json
+  hash             String
+  /// invalida | validada | criticada | aprovada | substituida
+  estado           String
+  problemas        Json?
+  /// RespostaDoCritico + veredito pela política (#341) + vereditoDoCritico.
+  critica          Json?
+  /// Rodada do crítico desta versão (1, 2, 3…), contada desde o último pedido do dono.
+  rodada           Int         @default(1)
+  baseDoPainel     Json
+  /// inicio | ajuste_do_critico | pedido_do_dono | plano_invalido
+  motivo           String
+  modeloPlanejador String?
+  modeloCritico    String?
+  turnoId          String?     @unique
+  criadaEm         DateTime    @default(now())
+  planoMestre      PlanoMestre @relation(fields: [planoMestreId], references: [id], onDelete: Cascade)
+
+  @@unique([planoMestreId, numero])
 }
 
 /// Canvas da ideia (P1, D85): o Flow é a fonte de verdade das telas, versões e aprovações; o Doop é o editor.

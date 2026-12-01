@@ -22,6 +22,7 @@ import {
   AUTONOMIAS,
   descricaoDaIdeia,
   ehOrigem,
+  ehPedidoDoCliente,
   escopoPadrao,
   lerEscopo,
   lerParceiro,
@@ -40,6 +41,7 @@ import {
   type NivelDeExecucao,
   type NomeDaFerramenta,
   type Origem,
+  type OrigemExterna,
 } from './model'
 
 export const MAX_TITULO = 120
@@ -96,6 +98,8 @@ export async function criarIdeia(
     projetoId?: string | null
     /** Um áudio ou documento vem logo depois (`anexarNaIdeia`): a ideia pode começar sem texto. */
     comAnexo?: boolean
+    /** Ideia aberta a partir de um relato ou ticket: nasce pedido de cliente (decisão 12). */
+    origemExterna?: OrigemExterna | null
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -118,6 +122,10 @@ export async function criarIdeia(
         projetoId: escopo.projetoId,
         escopo: { ...escopoPadrao(escopo) },
         ferramentas: FERRAMENTAS_PADRAO,
+        pedidoDoCliente: ehPedidoDoCliente({
+          marcadaPeloDono: false,
+          origemExterna: e.origemExterna ?? null,
+        }),
         criadaPorId: s.usuarioId,
         criadaEm: agora,
         atualizadaEm: agora,
@@ -170,6 +178,8 @@ export interface ConfiguracaoDaIdeia {
   ferramentas: Partial<Record<NomeDaFerramenta, ModoDaFerramenta>>
   /** Evolução: o projeto que a ideia evolui (só quando a ideia ainda não tem projeto). */
   projetoId?: string | null
+  /** A chave "Pedido do cliente" (decisão 12); ausente, fica o que estava. */
+  pedidoDoCliente?: boolean
 }
 
 const umDe = <T extends string>(lista: readonly T[], v: string): v is T =>
@@ -258,6 +268,9 @@ export async function configurarIdeia(
         escopo: { ...escopo },
         ferramentas: { ...modosDasFerramentas(ideia.ferramentas), ...e.ferramentas },
         ...(projetoId !== null && ideia.projetoId === null ? { projetoId } : {}),
+        ...(e.pedidoDoCliente !== undefined
+          ? { pedidoDoCliente: ehPedidoDoCliente({ marcadaPeloDono: e.pedidoDoCliente }) }
+          : {}),
         ...(ideia.estado === 'rascunho' ? { estado: 'explorando' } : {}),
         atualizadaEm: agora,
       },
