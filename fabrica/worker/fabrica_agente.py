@@ -372,6 +372,8 @@ def _ler_a_chave(bruto: bytes) -> str | None:
 
 
 MARCA_DA_CHAVE = b"[chave]"
+# depois que o processo sai, quanto os leitores da saída ainda têm para esvaziar o que ficou no pipe
+PRAZO_DOS_LEITORES_S = 5
 
 
 def _repassar(origem, destino, chave: str) -> None:
@@ -497,11 +499,16 @@ def principal(args: list[str], base: str = BASE) -> int:
             # roda), com o valor trocado por `[chave]`
             processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            erro = threading.Thread(target=_repassar, args=(processo.stderr, sys.stderr.buffer, chave), daemon=True)
-            erro.start()
-            _repassar(processo.stdout, sys.stdout.buffer, chave)
+            leitores = [
+                threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
+                for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
+            ]
+            for leitor in leitores:
+                leitor.start()
+            # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
             codigo = processo.wait()
-            erro.join()
+            for leitor in leitores:
+                leitor.join(PRAZO_DOS_LEITORES_S)
         _devolver_credencial(casa, real, executor)
         return codigo
     raise Recusado(f"comando desconhecido: {comando}")

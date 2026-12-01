@@ -627,6 +627,20 @@ class ChaveDeApiTest(unittest.TestCase):
         self.assertEqual([d for _, d in escritas], [b"um\n", b"dois\n"])
         self.assertGreater(escritas[1][0] - escritas[0][0], 0.4)
 
+    def test_rodar_com_a_chave_nao_fica_preso_em_descendente_com_a_saida(self):
+        """Um descendente que herda a saída não segura o auxiliar: espera o processo e dá prazo aos leitores."""
+        self._escrever_chave()
+        inicio = time.monotonic()
+        # sem o limite de processos do auxiliar: no Mac ele conta todos os processos do usuário e o filho não nasce
+        with mock.patch.object(fa, "PRAZO_DOS_LEITORES_S", 0.5), mock.patch.object(fa, "_limites", lambda: None):
+            escritas, _ = self._rodar_saida(
+                "import subprocess, sys\n"
+                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'])\n"
+                "print('fim', flush=True)\n"
+            )
+        self.assertLess(time.monotonic() - inicio, 3)
+        self.assertEqual([d for _, d in escritas], [b"fim\n"])
+
     def test_arquivo_inseguro_e_recusado(self):
         casos = {
             "modo 0644": dict(modo=0o644),
