@@ -1130,6 +1130,12 @@ model EtapaDoModelo {
 
 model Demanda {
   id                      String                   @id @default(uuid())
+  /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
+  filaDeContas            String[]                 @default([])
+  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
+  tetoApiUsd              Decimal?                 @db.Decimal(10, 2)
+  /// Avisos sobre a chave de API (lista de `{ tipo, em }`).
+  avisosDaChave           Json                     @default("[]")
   projetoId               String
   repositorioId           String
   titulo                  String
@@ -1641,6 +1647,8 @@ model EtapaOperacional {
 /// na migration `20261127200000_fabrica_operacao`.
 model ExecucaoOperacional {
   id              String           @id @default(uuid())
+  /// Custo em US$ informado pelo executor (nulo quando não informado).
+  custoUsd        Decimal?         @db.Decimal(12, 4)
   etapaId         String
   tentativa       Int
   papel           String
@@ -1694,6 +1702,8 @@ model ContaDeExecucao {
   /// = usuário Unix na oficina (`fabrica`, `fabrica-reserva`, `fabrica-codex`, `fabrica-agy`).
   chave           String   @id
   /// `claude`, `codex` ou `agy`.
+  /// `assinatura` (padrão) ou `api` (chave de API, só entra pela fila da demanda/ideia).
+  tipo            String   @default("assinatura")
   executor        String
   rotulo          String
   ordem           Int
@@ -1923,6 +1933,8 @@ model MensagemDoPlanejamento {
 /// Uma vez do planejador ou do crítico, rodada pelo worker da oficina com reserva (como as execuções).
 model TurnoDePlanejamento {
   id              String           @id @default(uuid())
+  /// Custo em US$ informado pelo executor (nulo quando não informado).
+  custoUsd        Decimal?         @db.Decimal(12, 4)
   /// Nulo quando o turno é de uma ideia do Estúdio (`ideiaId`).
   demandaId       String?
   /// Ideia do Estúdio (turno `conversar`).
@@ -2020,6 +2032,10 @@ model TarefaDeConhecimento {
 
 model Ideia {
   id                      String                 @id @default(uuid())
+  /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
+  filaDeContas            String[]               @default([])
+  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
+  tetoApiUsd              Decimal?               @db.Decimal(10, 2)
   titulo                  String
   /// ideia, projeto_novo, evolucao, reuniao, documento.
   origem                  String
