@@ -16,6 +16,12 @@ import {
   resolverPendencia,
   responderNaIdeia,
 } from '@/modules/estudio/service'
+import {
+  cancelarPedidoDeEspecialista,
+  MAX_PERGUNTA_AO_ESPECIALISTA,
+  pedirEspecialista,
+} from '@/modules/estudio/especialista-service'
+import { PAPEIS_DO_CHIP } from '@/modules/estudio/especialistas'
 import { anexarReuniaoNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { resumirErroParaLog } from '@/modules/github/model'
 
@@ -148,6 +154,63 @@ export async function anexarReuniaoAction(
   }
   revalidatePath(`/estudio/${lido.data.ideiaId}`)
   return { enviadoEm: Date.now() }
+}
+
+const especialistaSchema = z.object({
+  ideiaId: id,
+  papel: z.enum([...PAPEIS_DO_CHIP, 'auditoria'], { error: 'Escolha um especialista.' }),
+  modelo: z
+    .string({ error: 'Escolha quem responde.' })
+    .regex(/^(claude|codex|agy):[A-Za-z0-9._-]{1,64}$/, { error: 'Escolha quem responde.' }),
+  pergunta: z.string().max(MAX_PERGUNTA_AO_ESPECIALISTA, { error: 'A pergunta passou do limite.' }),
+})
+
+/** "Chamar" na folha do especialista (E12): o pedido vai para a fila da ideia. */
+export async function pedirEspecialistaAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = especialistaSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    papel: form.get('papel'),
+    modelo: form.get('modelo'),
+    pergunta: form.get('pergunta') ?? '',
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Pedido inválido.' }
+  const { ideiaId, ...e } = lido.data
+  try {
+    await pedirEspecialista(sessao.sujeito, ideiaId, e)
+  } catch (erro) {
+    return traduzirErro(erro, 'chamar o especialista')
+  }
+  revalidatePath(`/estudio/${ideiaId}`)
+  return { enviadoEm: Date.now() }
+}
+
+const cancelarSchema = z.object({
+  ideiaId: id,
+  pedidoId: z.uuid({ error: 'Pedido inválido.' }),
+})
+
+/** "Cancelar" na linha "… está na fila…": só o pedido que ainda não começou. */
+export async function cancelarEspecialistaAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = cancelarSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    pedidoId: form.get('pedidoId'),
+  })
+  if (!lido.success) return { erro: 'Pedido inválido.' }
+  try {
+    await cancelarPedidoDeEspecialista(sessao.sujeito, lido.data.pedidoId)
+  } catch (erro) {
+    return traduzirErro(erro, 'cancelar o especialista')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  return {}
 }
 
 /** "Liberar pesquisa e navegador" nesta ideia. */

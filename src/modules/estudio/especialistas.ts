@@ -3,7 +3,11 @@
  * sem banco. O especialista só sugere (as propostas entram como propostas); responde com o modelo escolhido, nunca
  * trocado em silêncio: sem conta que sirva, o pedido espera.
  */
-import { lerModeloEscolhido, rotuloDoModeloEscolhido } from '@/modules/fabrica-operacao/contas'
+import {
+  lerModeloEscolhido,
+  opcoesDeModelo,
+  rotuloDoModeloEscolhido,
+} from '@/modules/fabrica-operacao/contas'
 import type { ContaLigada, Escolha } from '@/modules/fabrica-operacao/roteamento'
 import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
 import type { FotoDaIdeia } from './model'
@@ -98,6 +102,94 @@ export function rotuloDaFala(e: {
   if (e.papel !== 'segunda_opiniao' && e.papel !== 'critico') partes.push('segunda opinião')
   if (e.contaTrocada) partes.push('outra conta')
   return partes.join(' · ')
+}
+
+const AJUDA_DO_PAPEL: Record<PapelDoChip | 'auditoria', { rotulo: string; ajuda: string }> = {
+  seguranca: { rotulo: 'Segurança', ajuda: 'Dados, acesso, riscos' },
+  dados: { rotulo: 'Dados', ajuda: 'Banco, relatórios' },
+  interface: { rotulo: 'Interface', ajuda: 'Telas, uso no celular' },
+  segunda_opiniao: { rotulo: 'Segunda opinião', ajuda: 'Revê a proposta toda' },
+  auditoria: { rotulo: 'Auditoria de segurança', ajuda: 'Lê o código do projeto' },
+}
+
+export interface PapelNaFolha {
+  valor: PapelDoChip | 'auditoria'
+  rotulo: string
+  ajuda: string
+}
+
+/** "Quem" da folha "Chamar especialista" (desenho 9 A): os quatro do chip e, quando pode rodar, a auditoria (E17). */
+export function papeisDaFolha(auditoria: boolean): PapelNaFolha[] {
+  const papeis: PapelNaFolha['valor'][] = [
+    ...PAPEIS_DO_CHIP,
+    ...(auditoria ? ['auditoria' as const] : []),
+  ]
+  return papeis.map((valor) => ({ valor, ...AJUDA_DO_PAPEL[valor] }))
+}
+
+export interface ModeloNaFolha {
+  valor: string
+  rotulo: string
+  nota: string | null
+  ligado: boolean
+}
+
+const NOTA_DO_CLAUDE: Record<string, string> = { sonnet: 'Padrão', opus: 'Mais cuidadoso' }
+const DESLIGADOS: { executor: ContaLigada['executor']; rotulo: string }[] = [
+  { executor: 'codex', rotulo: 'Codex · GPT' },
+  { executor: 'agy', rotulo: 'Antigravity · Gemini' },
+]
+const maiuscula = (t: string | null) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : null)
+
+/**
+ * "Quem responde" (desenho 9 A): os modelos das contas ligadas (Claude primeiro, Sonnet marcado) e, para Codex e
+ * Antigravity sem conta, um cartão desligado ("Conta desligada"). Todo cartão ligado passa em
+ * `lerModeloDoEspecialista` com as mesmas contas.
+ */
+export function modelosDaFolha(contas: readonly ContaLigada[]): {
+  opcoes: ModeloNaFolha[]
+  padrao: string | null
+} {
+  const grupos = opcoesDeModelo(contas)
+  const claude = (grupos.find((g) => g.executor === 'claude')?.opcoes ?? [])
+    .map((o) => ({
+      valor: o.valor,
+      rotulo: `Claude · ${o.rotulo}`,
+      nota: NOTA_DO_CLAUDE[o.valor.slice('claude:'.length)] ?? maiuscula(o.nota),
+      ligado: true,
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.valor === MODELO_PADRAO_DO_ESPECIALISTA) -
+        Number(a.valor === MODELO_PADRAO_DO_ESPECIALISTA),
+    )
+  const outros = DESLIGADOS.flatMap(({ executor, rotulo }) => {
+    const g = grupos.find((x) => x.executor === executor)
+    if (!g || g.opcoes.length === 0) {
+      return [{ valor: executor, rotulo, nota: 'Conta desligada', ligado: false }]
+    }
+    return g.opcoes.map((o) => ({
+      valor: o.valor,
+      rotulo: `${g.rotulo} · ${o.rotulo}`,
+      nota: maiuscula(o.nota),
+      ligado: true,
+    }))
+  })
+  const opcoes = [...claude, ...outros]
+  const ligados = opcoes.filter((o) => o.ligado)
+  const padrao =
+    ligados.find((o) => o.valor === MODELO_PADRAO_DO_ESPECIALISTA)?.valor ??
+    ligados[0]?.valor ??
+    null
+  return { opcoes, padrao }
+}
+
+/** A linha de origem de um registro do painel que veio de especialista ou crítico ("especialista em segurança"). */
+export function origemNoPainel(origem: Record<string, unknown>): string | null {
+  const papel = origem.especialista
+  if (!ehPapel(papel)) return null
+  const r = ROTULO_DO_PAPEL[papel]
+  return r.charAt(0).toLowerCase() + r.slice(1)
 }
 
 /**

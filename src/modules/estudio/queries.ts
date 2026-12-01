@@ -9,7 +9,21 @@ import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import { telasParaConsolidar } from './canvas-consolidacao'
-import { ehPapel, nomeDoModelo, rotuloDaFala, valorDoModelo, type Papel } from './especialistas'
+import { auditoriaPossivel } from './especialista-service'
+import {
+  ehPapel,
+  modelosDaFolha,
+  nomeDoModelo,
+  origemNoPainel,
+  papeisDaFolha,
+  ROTULO_DO_PAPEL,
+  rotuloDaFala,
+  valorDoModelo,
+  type ModeloNaFolha,
+  type Papel,
+  type PapelNaFolha,
+} from './especialistas'
+import { achadosDaRevisao, type ClasseDoAchado } from './plano-mestre'
 import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
 import {
   APROVACOES_VISUAIS,
@@ -273,6 +287,18 @@ export interface MensagemNaConversa {
   aberta: boolean
   /** As fontes citadas no cartão de ferramentas (E16), pela `ref`: "reunião 12/11 · min 14" e o trecho. */
   citacoes?: Record<string, FonteCitada>
+  /** Crítico da conversa (E15b): os achados, que a tela agrupa em bloqueadores, importantes e sugestões. */
+  achados?: { classe: ClasseDoAchado; titulo: string; detalhe: string }[]
+}
+
+/** Um pedido de especialista ou do crítico ainda na fila ou respondendo (E12): "… está na fila…" e Cancelar. */
+export interface PedidoNaFila {
+  id: string
+  papel: Papel
+  /** "Especialista em segurança", "Crítico". */
+  rotulo: string
+  /** Só o que está na fila se cancela; o que já começou a responder segue. */
+  estado: 'aberto' | 'em_curso'
 }
 
 export interface TelaDaConversa {
@@ -304,6 +330,13 @@ export interface TelaDaConversa {
   desenhos: ModoDaFerramenta
   /** As telas do Canvas da ideia (botão Canvas e aba Desenhos); null sem canvas. */
   canvas: DesenhosDaConversa | null
+  /** A folha "Chamar especialista" (desenho 9 A) e os pedidos na fila. */
+  especialistas: {
+    papeis: PapelNaFolha[]
+    modelos: ModeloNaFolha[]
+    padrao: string | null
+    fila: PedidoNaFila[]
+  }
 }
 
 const MENSAGENS_NA_TELA = 200
@@ -422,7 +455,7 @@ export async function obterConversa(
   const estado = estadoDe(ideia.estado)
   const siteDoProjeto = siteParaAbrir(ideia.projeto?.ambientes ?? [])
 
-  const [recentes, registros, materiais, turnos, lida] = await Promise.all([
+  const [recentes, registros, materiais, turnos, lida, pedidos] = await Promise.all([
     db.mensagemDaIdeia.findMany({
       where: { ideiaId },
       orderBy: { seq: 'desc' },
@@ -432,9 +465,14 @@ export async function obterConversa(
     db.materialDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
     db.turnoDePlanejamento.findMany({
       where: { ideiaId, finalidade: { in: ['conversar', 'especialista'] } },
-      select: { id: true, modelo: true, conta: true, contaPrevista: true },
+      select: { id: true, modelo: true, conta: true, contaPrevista: true, resultado: true },
     }),
     fotografar(db, ideia),
+    db.pedidoDeEspecialista.findMany({
+      where: { ideiaId, estado: { in: ['aberto', 'em_curso'] } },
+      orderBy: { criadoEm: 'asc' },
+      select: { id: true, papel: true, estado: true },
+    }),
   ])
   const mensagens = recentes.reverse()
   const usuarios = new Map(
@@ -568,6 +606,9 @@ export async function obterConversa(
       ...(Object.keys(citacoes).length > 0 ? { citacoes } : {}),
       pergunta: autor === 'parceiro' ? perguntaDe(m.pergunta) : null,
       aberta: m.id === ultimaPergunta?.id && !respondida,
+      ...(papel === 'critico'
+        ? { achados: achadosDoCritico(doTurno ? objeto(doTurno.resultado).achados : undefined) }
+        : {}),
     })
   }
 
@@ -581,7 +622,7 @@ export async function obterConversa(
           id: r.id,
           texto: r.texto,
           selo: { texto: 'Proposta', tom: 'atencao' as const },
-          detalhe: 'proposta do parceiro',
+          detalhe: origemNoPainel(origem) ?? 'proposta do parceiro',
           decidir: true,
           resolver: false,
           fonte,
@@ -605,7 +646,9 @@ export async function obterConversa(
   const pendencias: RegistroNoPainel[] = registros
     .filter((r) => r.tipo === 'pendencia' && r.estado === 'aberta')
     .map((r) => {
-      const daPergunta = typeof objeto(r.origem).pergunta === 'string'
+      const origem = objeto(r.origem)
+      // a pergunta do parceiro e o bloqueador do crítico da conversa (E15b) esperam o dono
+      const daPergunta = typeof origem.pergunta === 'string' || typeof origem.critico === 'string'
       return {
         id: r.id,
         texto: r.texto,
@@ -680,7 +723,25 @@ export async function obterConversa(
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
     desenhos: modos.diagramas_e_telas,
     canvas: await desenhosDaIdeia(ideia.id),
+    especialistas: {
+      papeis: papeisDaFolha((await auditoriaPossivel(db, ideia)) === 'ok'),
+      ...(({ opcoes, padrao }) => ({ modelos: opcoes, padrao }))(
+        modelosDaFolha(await contasLigadas()),
+      ),
+      fila: pedidos.flatMap((p) =>
+        ehPapel(p.papel) && (p.estado === 'aberto' || p.estado === 'em_curso')
+          ? [{ id: p.id, papel: p.papel, rotulo: ROTULO_DO_PAPEL[p.papel], estado: p.estado }]
+          : [],
+      ),
+    },
   }
+}
+
+/** Os achados do crítico da conversa, guardados no resultado do turno (o mesmo contrato do crítico). */
+function achadosDoCritico(v: unknown): NonNullable<MensagemNaConversa['achados']> {
+  return achadosDaRevisao({ veredito: 'aprovado', achados: Array.isArray(v) ? v : [] }, []).map(
+    (a) => ({ classe: a.classe, titulo: a.titulo, detalhe: a.detalhe }),
+  )
 }
 
 // ---------------------------------------------------------------- consolidar

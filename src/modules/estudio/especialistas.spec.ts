@@ -12,6 +12,9 @@ import {
   modeloDoCritico,
   modeloDoCriticoDoPlano,
   nomeDoModelo,
+  modelosDaFolha,
+  origemNoPainel,
+  papeisDaFolha,
   rotuloDaFala,
   valorDoModelo,
   vezDoEspecialista,
@@ -281,5 +284,56 @@ describe('mascararTextos (revisão do #384: toda resposta do Estúdio)', () => {
       id: '3f1c2a9e-0000-4000-8000-000000000001',
     }
     expect(mascararTextos(v)).toEqual(v)
+  })
+})
+
+describe('folha do especialista (E12, desenho 9 A)', () => {
+  it('papéis do chip com a ajuda; auditoria só quando pode', () => {
+    expect(papeisDaFolha(false)).toEqual([
+      { valor: 'seguranca', rotulo: 'Segurança', ajuda: 'Dados, acesso, riscos' },
+      { valor: 'dados', rotulo: 'Dados', ajuda: 'Banco, relatórios' },
+      { valor: 'interface', rotulo: 'Interface', ajuda: 'Telas, uso no celular' },
+      { valor: 'segunda_opiniao', rotulo: 'Segunda opinião', ajuda: 'Revê a proposta toda' },
+    ])
+    expect(papeisDaFolha(true).map((p) => p.valor)).toContain('auditoria')
+  })
+
+  it('Sonnet vem marcado; Codex e Antigravity sem conta ficam desligados', () => {
+    const f = modelosDaFolha([conta()])
+    expect(f.padrao).toBe('claude:sonnet')
+    expect(f.opcoes).toEqual([
+      { valor: 'claude:sonnet', rotulo: 'Claude · Sonnet', nota: 'Padrão', ligado: true },
+      { valor: 'claude:opus', rotulo: 'Claude · Opus', nota: 'Mais cuidadoso', ligado: true },
+      { valor: 'codex', rotulo: 'Codex · GPT', nota: 'Conta desligada', ligado: false },
+      { valor: 'agy', rotulo: 'Antigravity · Gemini', nota: 'Conta desligada', ligado: false },
+    ])
+  })
+
+  it('conta do Codex ligada traz os modelos dela', () => {
+    const f = modelosDaFolha([
+      conta(),
+      conta({ chave: 'fabrica-codex', executor: 'codex', ordem: 1, modelos: ['gpt-6.2-sol'] }),
+    ])
+    expect(f.opcoes).toContainEqual({
+      valor: 'codex:gpt-6.2-sol',
+      rotulo: 'Codex · GPT-6.2 Sol',
+      nota: 'O de sempre',
+      ligado: true,
+    })
+    expect(f.opcoes.find((o) => o.valor === 'codex')).toBeUndefined()
+  })
+
+  it('sem Claude ligado, o padrão é o primeiro ligado; sem nenhum, nenhum', () => {
+    expect(
+      modelosDaFolha([conta({ executor: 'codex', chave: 'c', modelos: ['gpt-6-luna'] })]).padrao,
+    ).toBe('codex:gpt-6-luna')
+    expect(modelosDaFolha([]).padrao).toBeNull()
+  })
+
+  it('origem no painel: "especialista em segurança", "segunda opinião", "crítico"', () => {
+    expect(origemNoPainel({ especialista: 'seguranca' })).toBe('especialista em segurança')
+    expect(origemNoPainel({ especialista: 'segunda_opiniao' })).toBe('segunda opinião')
+    expect(origemNoPainel({ especialista: 'critico' })).toBe('crítico')
+    expect(origemNoPainel({ ref: 'x' })).toBeNull()
   })
 })

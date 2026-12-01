@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useActionState, useEffect, useState } from 'react'
-import { BookOpen, Mic, PanelRight } from 'lucide-react'
+import { BookOpen, Mic, PanelRight, Scale, Shield } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
@@ -16,6 +16,7 @@ import type {
 import { CartoesDeDesenho } from './cartoes-de-desenho'
 import { Compositor } from './compositor'
 import { Consolidar } from './consolidar'
+import { PedidoNaFilaLinha } from './folha-do-especialista'
 import { BotaoCanvas } from './desenhos'
 import { Painel } from './painel'
 
@@ -93,6 +94,10 @@ function Mensagem({
     )
   }
   const dono = m.autor === 'dono'
+  // especialista e crítico (E12, E15b): avatar próprio e o rótulo da fala ("Especialista em segurança · …")
+  const especialista = m.autor === 'especialista' || m.autor === 'critico'
+  const [quemFala, ...resto] = (m.rotulo ?? m.quem).split(' · ')
+  const detalheDaFala = m.autor === 'critico' ? [...resto, 'independente'] : resto
   // os desenhos viram cartões (E9); o "Consultei" fica com as ferramentas de leitura
   const consultas = m.ferramentas.filter((f) => f.nome !== 'diagramas_e_telas')
   const desenhos = m.ferramentas.find((f) => f.desenhos !== undefined)?.desenhos
@@ -103,17 +108,36 @@ function Mensagem({
         aria-hidden="true"
         className={cn(
           'mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-          dono ? 'bg-surface-subtle text-text-primary' : 'bg-action-primary text-action-foreground',
+          dono
+            ? 'bg-surface-subtle text-text-primary'
+            : especialista
+              ? 'bg-execucao/15 text-execucao'
+              : 'bg-action-primary text-action-foreground',
         )}
       >
-        {dono ? m.quem.slice(0, 1).toUpperCase() : 'C'}
+        {dono ? (
+          m.quem.slice(0, 1).toUpperCase()
+        ) : m.autor === 'critico' ? (
+          <Scale className="size-3.5" />
+        ) : especialista ? (
+          <Shield className="size-3.5" />
+        ) : (
+          'C'
+        )}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-xs text-text-secondary">
-          <b className="font-semibold text-text-primary">{dono ? m.quem : 'Parceiro'}</b>
-          {' · '}
-          {dono ? HORA.format(m.quando) : m.quem}
-        </p>
+        {especialista ? (
+          <p className="text-xs text-text-secondary">
+            <b className="font-semibold text-text-primary">{quemFala}</b>
+            {detalheDaFala.length > 0 ? ` · ${detalheDaFala.join(' · ')}` : null}
+          </p>
+        ) : (
+          <p className="text-xs text-text-secondary">
+            <b className="font-semibold text-text-primary">{dono ? m.quem : 'Parceiro'}</b>
+            {' · '}
+            {dono ? HORA.format(m.quando) : m.quem}
+          </p>
+        )}
         {m.audio ? (
           <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-1 text-xs text-text-secondary">
             <Mic aria-hidden="true" className="size-3.5" />
@@ -186,6 +210,7 @@ export function Conversa({
   // a resposta do parceiro ou a transcrição de um áudio ainda vão chegar
   const esperando =
     tela.espera !== null ||
+    tela.especialistas.fila.length > 0 ||
     tela.mensagens.some((m) => m.audio?.estado === 'transcrevendo' && !m.audio.aNoite)
 
   useEffect(() => {
@@ -241,6 +266,11 @@ export function Conversa({
           {tela.mensagens.map((m) => (
             <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}
+          {fechada
+            ? null
+            : tela.especialistas.fila.map((p) => (
+                <PedidoNaFilaLinha key={p.id} ideiaId={ideia.id} p={p} />
+              ))}
         </div>
 
         <div className="sticky bottom-0 z-10">
@@ -262,6 +292,7 @@ export function Conversa({
             siteDoProjeto={ideia.siteDoProjeto}
             fechada={fechada}
             reunioes={reunioes}
+            especialistas={tela.especialistas}
           />
         </div>
       </section>

@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { planoDoPrototipo } from '@/modules/estudio/__fixtures__/plano-mestre'
-import { pedirCritica } from '@/modules/estudio/especialista-service'
+import { pedirCritica, pedirEspecialista } from '@/modules/estudio/especialista-service'
+import { obterConversa } from '@/modules/estudio/queries'
 import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -159,5 +160,67 @@ describe('crítico sob pedido na conversa (E15b)', () => {
     await expect(
       pedirCritica(a.admin, '00000000-0000-4000-8000-000000000000', AGORA),
     ).rejects.toThrow('Ideia não encontrada.')
+  })
+
+  test('a conversa mostra a fila, os achados agrupáveis e a pendência do bloqueador esperando o dono', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    await pedirCritica(a.admin, ideiaId, AGORA)
+    const antes = await obterConversa(a.admin, ideiaId, AGORA)
+    expect(antes!.especialistas.fila).toEqual([
+      expect.objectContaining({ papel: 'critico', rotulo: 'Crítico', estado: 'aberto' }),
+    ])
+    expect(antes!.especialistas.padrao).toBe('claude:sonnet')
+    expect(antes!.especialistas.papeis.map((p) => p.valor)).toEqual([
+      'seguranca',
+      'dados',
+      'interface',
+      'segunda_opiniao',
+    ])
+    const t = await pedir()
+    await responder(t!, CRITICA, min(1))
+    const tela = await obterConversa(a.admin, ideiaId, min(2))
+    expect(tela!.especialistas.fila).toEqual([])
+    const fala = tela!.mensagens.find((m) => m.autor === 'critico')
+    expect(fala).toMatchObject({ rotulo: 'Crítico · Claude Sonnet' })
+    expect(fala!.achados).toEqual([
+      {
+        classe: 'bloqueador',
+        titulo: 'Qualquer usuário vê os pacientes.',
+        detalhe: 'É dado de saúde.',
+      },
+      {
+        classe: 'importante',
+        titulo: 'Sem limite de pedidos por celular.',
+        detalhe: 'Pode encher a agenda.',
+      },
+      { classe: 'sugestao', titulo: 'Ordenar o painel por horário.', detalhe: '' },
+    ])
+    const pendencia = tela!.painel.pendencias.find((p) => p.texto.startsWith('Qualquer'))
+    expect(pendencia).toMatchObject({
+      selo: { texto: 'Espera você' },
+      detalhe: 'bloqueia o plano',
+    })
+    expect(tela!.consolidar.ok).toBe(false)
+  })
+
+  test('a proposta do especialista mostra a origem "especialista em segurança" no painel', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    await pedirEspecialista(
+      a.admin,
+      ideiaId,
+      { papel: 'seguranca', modelo: 'claude:sonnet', pergunta: '' },
+      AGORA,
+    )
+    const t = await pedir()
+    await responder(
+      t!,
+      { mensagem: 'Dado de saúde.', propostas: { decisoes: [{ texto: 'Não pedir o motivo' }] } },
+      min(1),
+    )
+    const tela = await obterConversa(a.admin, ideiaId, min(2))
+    expect(tela!.painel.decisoes.find((d) => d.texto === 'Não pedir o motivo')).toMatchObject({
+      selo: { texto: 'Proposta' },
+      detalhe: 'especialista em segurança',
+    })
   })
 })

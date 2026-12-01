@@ -19,6 +19,8 @@ vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
   decidirAction: vi.fn(async () => ({})),
   resolverAction: vi.fn(async () => ({})),
   liberarWebAction: vi.fn(async () => ({})),
+  pedirEspecialistaAction: vi.fn(async () => ({})),
+  cancelarEspecialistaAction: vi.fn(async () => ({})),
 }))
 
 import { liberarWebAction, responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
@@ -119,6 +121,26 @@ const TELA: TelaDaConversa = {
   ferramentasManuais: [{ nome: 'conhecimento', rotulo: 'Base de conhecimento' }],
   desenhos: 'nao',
   canvas: null,
+  especialistas: {
+    papeis: [{ valor: 'seguranca', rotulo: 'Segurança', ajuda: 'Dados, acesso, riscos' }],
+    modelos: [{ valor: 'claude:sonnet', rotulo: 'Claude · Sonnet', nota: 'Padrão', ligado: true }],
+    padrao: 'claude:sonnet',
+    fila: [],
+  },
+}
+
+const FALA_DO_ESPECIALISTA = {
+  id: 'm3',
+  autor: 'especialista' as const,
+  papel: 'seguranca' as const,
+  rotulo: 'Especialista em segurança · Claude Sonnet · segunda opinião',
+  texto: 'É dado de saúde. Sugiro não pedir o motivo da consulta.',
+  quando: new Date('2026-11-30T12:20:00.000Z'),
+  quem: 'Especialista em segurança · Claude Sonnet · segunda opinião',
+  audio: null,
+  ferramentas: [],
+  pergunta: null,
+  aberta: false,
 }
 
 const com = (extra: Partial<TelaDaConversa>, ideia: Partial<TelaDaConversa['ideia']> = {}) => ({
@@ -271,17 +293,9 @@ describe('Conversa', () => {
     expect(b).toHaveAttribute('title', 'Escolha o projeto onde a demanda vai nascer.')
   })
 
-  test('sem Canvas nem chips de P1/P2', () => {
+  test('sem Canvas nem chips de desenho e de web (Especialista e Pedir crítica chegam no P2)', () => {
     render(<Conversa tela={TELA} />)
-    for (const nome of [
-      'Canvas',
-      'Diagrama',
-      'Desenhar tela',
-      'Especialista',
-      'Abrir site',
-      'Pedir crítica',
-      'Pesquisar na web',
-    ]) {
+    for (const nome of ['Canvas', 'Diagrama', 'Desenhar tela', 'Abrir site', 'Pesquisar na web']) {
       expect(screen.queryByRole('button', { name: nome })).toBeNull()
       expect(screen.queryByRole('link', { name: nome })).toBeNull()
     }
@@ -442,5 +456,45 @@ describe('desenhos da resposta na conversa (E9)', () => {
       '_blank',
     )
     expect(screen.queryByText(/Consultei/)).toBeNull()
+  })
+})
+
+describe('especialista na conversa (E12)', () => {
+  test('mostra o especialista com o modelo e "segunda opinião"', () => {
+    render(<Conversa tela={com({ mensagens: [FALA_DO_ESPECIALISTA] })} />)
+    const fala = screen.getByText(/É dado de saúde/).closest('article')!
+    expect(within(fala).getByText('Especialista em segurança').tagName).toBe('B')
+    expect(fala).toHaveTextContent('Especialista em segurança · Claude Sonnet · segunda opinião')
+    expect(within(fala).queryByText('Parceiro')).toBeNull()
+  })
+
+  test('pedido aberto mostra "está na fila" e Cancelar', () => {
+    render(
+      <Conversa
+        tela={com({
+          especialistas: {
+            ...TELA.especialistas,
+            fila: [
+              {
+                id: 'p1',
+                papel: 'seguranca',
+                rotulo: 'Especialista em segurança',
+                estado: 'aberto',
+              },
+            ],
+          },
+        })}
+      />,
+    )
+    expect(screen.getByText(/está na fila…/).closest('form')).toHaveTextContent(
+      'Especialista em segurança está na fila…',
+    )
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument()
+  })
+
+  test('o chip Especialista abre a folha', async () => {
+    render(<Conversa tela={TELA} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Especialista' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Chamar especialista')
   })
 })

@@ -31,6 +31,8 @@ import { SeletorDeReuniao, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import { cn } from '@/lib/utils'
 import type { ModoDaFerramenta, NomeDaFerramenta } from '@/modules/estudio/model'
+import type { TelaDaConversa } from '@/modules/estudio/queries'
+import { ChamarEspecialista } from './folha-do-especialista'
 
 const ICONE =
   'inline-flex size-9 shrink-0 items-center justify-center rounded-compacto border border-border text-text-secondary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50'
@@ -61,6 +63,8 @@ export interface PropsDoCompositor {
   reunioes?: readonly ReuniaoNaLista[] | null
   /** O endereço do projeto da ideia (produção, se houver), para o chip "Abrir site" (E17). */
   siteDoProjeto?: string | null
+  /** A folha "Chamar especialista" (E12); sem ela, o chip não aparece. */
+  especialistas?: TelaDaConversa['especialistas'] | null
 }
 
 const ITEM_DO_MENU =
@@ -218,6 +222,7 @@ export function Compositor({
   fechada,
   reunioes = null,
   siteDoProjeto = null,
+  especialistas = null,
 }: PropsDoCompositor) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
   const [pedidas, setPedidas] = useState<NomeDaFerramenta[]>([])
@@ -404,6 +409,9 @@ export function Compositor({
             {chipDeDesenho('diagrama', 'Diagrama', Workflow)}
             {chipDeDesenho('tela', 'Desenhar tela', LayoutTemplate)}
           </>
+        ) : null}
+        {especialistas ? (
+          <ChamarEspecialista ideiaId={ideiaId} especialistas={especialistas} />
         ) : null}
         {ferramentasManuais
           .filter((f) => f.nome !== DESENHOS)
