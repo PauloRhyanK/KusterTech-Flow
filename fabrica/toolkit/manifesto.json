@@ -6,14 +6,23 @@
     "engenheiro": "Implementa uma etapa numa cópia isolada; o worker entrega o PR.",
     "revisor": "Revisa o diff do PR às cegas, só leitura.",
     "verificador": "Roda o comando de verificação do repositório num contêiner limpo.",
-    "parceiro": "Conversa e planeja com o dono no Estúdio: só leitura, sem credencial."
+    "parceiro": "Conversa e planeja com o dono no Estúdio: só leitura, sem credencial.",
+    "especialista": "Segunda opinião no Estúdio: só leitura, sem credencial."
   },
   "ferramentas": [
     {
       "nome": "git",
       "versao": ">=2.30",
       "origem": "pacote do sistema",
-      "perfis": ["planejador", "critico", "engenheiro", "revisor", "verificador", "parceiro"],
+      "perfis": [
+        "planejador",
+        "critico",
+        "engenheiro",
+        "revisor",
+        "verificador",
+        "parceiro",
+        "especialista"
+      ],
       "permissoes": "só o worker usa (cópia limpa, commit e push); o agente nunca recebe credencial",
       "requisitos": "nenhum",
       "verificar": ["git", "--version"]
@@ -22,7 +31,7 @@
       "nome": "claude",
       "versao": "Claude Code CLI",
       "origem": "instalador oficial, na conta do agente",
-      "perfis": ["planejador", "critico", "engenheiro", "revisor", "parceiro"],
+      "perfis": ["planejador", "critico", "engenheiro", "revisor", "parceiro", "especialista"],
       "permissoes": "assinatura da conta do agente; sem API paga",
       "requisitos": "login feito pelo dono (o worker nunca digita credencial)",
       "verificar": ["{claude}", "--version"]
@@ -78,7 +87,7 @@
     {
       "nome": "conhecimento",
       "origem": "Flow, chamado pelo worker",
-      "perfis": ["parceiro"],
+      "perfis": ["parceiro", "especialista"],
       "modoPadrao": "auto",
       "custo": "segundos",
       "permissoes": "o worker consulta o Flow filtrado pelo escopo da ideia; o agente não tem credencial",
@@ -88,7 +97,7 @@
     {
       "nome": "demandas-parecidas",
       "origem": "Flow, chamado pelo worker",
-      "perfis": ["parceiro"],
+      "perfis": ["parceiro", "especialista"],
       "modoPadrao": "auto",
       "custo": "segundos",
       "permissoes": "o worker consulta o Flow filtrado pelo escopo da ideia; o agente não tem credencial",
@@ -98,7 +107,7 @@
     {
       "nome": "ler-projeto",
       "origem": "Flow, chamado pelo worker",
-      "perfis": ["parceiro"],
+      "perfis": ["parceiro", "especialista"],
       "modoPadrao": "auto",
       "custo": "segundos",
       "permissoes": "o worker consulta o Flow filtrado pelo escopo da ideia; o agente não tem credencial",
@@ -112,6 +121,36 @@
       "modoPadrao": "auto",
       "custo": "minutos",
       "permissoes": "o agente escreve só HTML em saida/; o worker lê com limite",
+      "opcional": true,
+      "verificar": null
+    },
+    {
+      "nome": "pesquisa-web",
+      "origem": "Claude Code (WebSearch e WebFetch), na conta do agente",
+      "perfis": ["parceiro", "especialista"],
+      "modoPadrao": "manual",
+      "custo": "segundos",
+      "permissoes": "só depois do botão Liberar pesquisa e navegador da ideia; o navegador só navega e lê",
+      "opcional": true,
+      "verificar": null
+    },
+    {
+      "nome": "navegador",
+      "origem": "MCP do Playwright da config do worker",
+      "perfis": ["parceiro", "especialista"],
+      "modoPadrao": "manual",
+      "custo": "minutos",
+      "permissoes": "só depois do botão Liberar pesquisa e navegador da ideia; o navegador só navega e lê",
+      "opcional": true,
+      "verificar": null
+    },
+    {
+      "nome": "auditoria-seguranca",
+      "origem": "skill security-audit na conta do agente",
+      "perfis": ["especialista"],
+      "modoPadrao": "manual",
+      "custo": "minutos",
+      "permissoes": "lê a cópia só leitura do projeto da ideia; nunca roda o app nem a rede",
       "opcional": true,
       "verificar": null
     }

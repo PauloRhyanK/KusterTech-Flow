@@ -18,6 +18,10 @@ Especialista (E12): o turno `especialista` roda igual à conversa (mesmo isolame
 ferramentas), com o prompt `especialista.md` e o pacote do especialista (papel, pergunta, conversa); nunca escreve:
 nem `saida/`, nem desenhos.
 
+Auditoria de segurança (E17): é o especialista de papel `auditoria`. Roda na cópia só leitura do repositório do
+projeto da ideia, sem web nem navegador (diga o pacote o que disser) e sem escrita; sem repositório, nem chama o
+agente. A skill `security-audit` entra só como guia no prompt (revisão focada; nada de rede nem API paga).
+
 Desenhar (E8a): o turno `desenhar` muda uma tela só (`tela.html`, a versão base) a pedido do dono; ver
 `desenhar`.
 
@@ -503,6 +507,10 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
     conversa = tarefa.get(campo) or {}
     turno_id = tarefa["execucaoId"]
     repo = conversa.get("repositorio")
+    # a auditoria (E17) só existe sobre o código do projeto: sem a cópia, nem chama o agente
+    auditoria = especialista and conversa.get("papel") == "auditoria"
+    if auditoria and not repo:
+        return {"tipo": "erro_de_configuracao", "motivo": "auditoria de segurança sem repositório no pacote"}
     if repo:
         copia = ws.preparar(url, repo, base, base, turno_id, cabecalho)
     else:
@@ -515,8 +523,13 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas; o crítico do plano mestre nunca
         # tem web nem navegador, diga o pacote o que disser
         critico = prompt == PROMPT_DO_CRITICO_DO_PLANO
-        opcoes = opcoes_do_agente({}, None) if critico else opcoes_do_agente(conversa, mcp_do_navegador)
+        # nem a auditoria (E17): ela só lê a cópia do projeto
+        sem_web = critico or auditoria
+        opcoes = opcoes_do_agente({}, None) if sem_web else opcoes_do_agente(conversa, mcp_do_navegador)
         pacote_do_agente = dict(conversa)
+        if auditoria:
+            # o agente vê o que de fato tem: sem web
+            pacote_do_agente["ferramentas"] = {**(conversa.get("ferramentas") or {}), "web": False}
         if desenhos:
             archify = archify_seguro(archify)
             opcoes = {**opcoes, "escrita_permitida": FERRAMENTAS_DOS_DESENHOS}

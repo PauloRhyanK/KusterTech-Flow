@@ -21,7 +21,12 @@ export type AprovacaoVisual = (typeof APROVACOES_VISUAIS)[number]
 export type NivelDeExecucao = (typeof NIVEIS_DE_EXECUCAO)[number]
 export type ParceiroDoP0 = (typeof PARCEIROS_DO_P0)[number]
 export type NomeDaFerramenta =
-  'conhecimento' | 'demandas_parecidas' | 'ler_projeto' | 'diagramas_e_telas'
+  | 'conhecimento'
+  | 'demandas_parecidas'
+  | 'ler_projeto'
+  | 'diagramas_e_telas'
+  /** E17: liga o especialista "Auditoria de segurança"; nunca é do parceiro nem automática. */
+  | 'auditoria_seguranca'
 export type ModoDaFerramenta = 'auto' | 'manual' | 'nao'
 
 export interface EscopoDaIdeia {

@@ -1030,8 +1030,10 @@ async function montarPacoteDoEspecialista(
     pedidasPeloDono: [],
   })
   const liberadas = ferramentas.liberadas.filter((f) => f !== 'diagramas_e_telas')
+  // a auditoria de segurança (E17) lê só a cópia do projeto: nunca web nem navegador, mesmo com a ideia liberada
+  const web = pedido.papel !== 'auditoria' && ferramentas.web
   return {
-    ferramentas: { liberadas, web: ferramentas.web, chamadas: [], fontes: ferramentas.fontes },
+    ferramentas: { liberadas, web, chamadas: [], fontes: ferramentas.fontes },
     pacote: {
       ideia: base.ideia,
       papel: pedido.papel,
@@ -1039,7 +1041,7 @@ async function montarPacoteDoEspecialista(
       painel: base.painel,
       mensagens: base.mensagens,
       escopo: base.escopo,
-      ferramentas: { liberadas, web: ferramentas.web },
+      ferramentas: { liberadas, web },
       limites: base.limites,
       repositorio: base.repositorio,
       canvas: base.canvas

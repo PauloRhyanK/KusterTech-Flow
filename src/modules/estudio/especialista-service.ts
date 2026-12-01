@@ -3,6 +3,7 @@
  * (`podeVerIdeia`) e em conversa, revalidada sob a trava da ideia; o modelo é conferido contra as contas ligadas
  * (sem conta, recusa: nunca troca de modelo).
  */
+import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
@@ -14,7 +15,8 @@ import {
   PAPEIS_DO_CHIP,
   type Papel,
 } from './especialistas'
-import { podeVerIdeia } from './model'
+import { modosDasFerramentas } from './ferramentas'
+import { lerEscopo, podeVerIdeia } from './model'
 import { TRAVA_DA_IDEIA } from './service'
 
 export const MAX_PERGUNTA_AO_ESPECIALISTA = 500
@@ -30,8 +32,10 @@ function exigirConversa(estado: string): void {
 }
 
 /**
- * Pede um especialista do chip (o crítico entra pelo chip "Pedir crítica", na Task 15; a auditoria, com a
- * ferramenta, na Task 28). Vai para a fila da ideia: o turno sai depois do `desenhar` e antes do `conversar`.
+ * Pede um especialista do chip (o crítico entra pelo chip "Pedir crítica", na Task 15). A auditoria de segurança
+ * (E17) só com a ferramenta ligada em "Como vamos trabalhar" e o projeto da ideia, com repositório, no escopo: ela
+ * lê a cópia só leitura desse repositório. Vai para a fila da ideia: o turno sai depois do `desenhar` e antes do
+ * `conversar`.
  */
 export async function pedirEspecialista(
   s: Sujeito,
@@ -40,7 +44,8 @@ export async function pedirEspecialista(
   agora: Date = new Date(),
 ): Promise<{ pedidoId: string }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
-  if (!(PAPEIS_DO_CHIP as readonly string[]).includes(e.papel)) {
+  const auditoria = e.papel === 'auditoria'
+  if (!auditoria && !(PAPEIS_DO_CHIP as readonly string[]).includes(e.papel)) {
     throw new ErroDeDominio('Escolha um especialista.')
   }
   const pergunta = e.pergunta.trim()
@@ -54,10 +59,11 @@ export async function pedirEspecialista(
     await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
-      select: { estado: true, clienteId: true, projetoId: true },
+      select: { estado: true, clienteId: true, projetoId: true, ferramentas: true, escopo: true },
     })
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(NAO_ENCONTRADA)
     exigirConversa(ideia.estado)
+    if (auditoria) await exigirAuditoria(tx, ideia)
     if (lerModeloDoEspecialista(e.modelo, await contasLigadas(tx)) === null) {
       throw new ErroDeDominio('Esse modelo não está disponível.')
     }
@@ -82,6 +88,27 @@ export async function pedirEspecialista(
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
     return { pedidoId: pedido.id }
   })
+}
+
+/** A auditoria ligada e o projeto da ideia (com repositório ativo) no escopo, lidos sob a trava da ideia. */
+async function exigirAuditoria(
+  tx: Prisma.TransactionClient,
+  ideia: { projetoId: string | null; ferramentas: unknown; escopo: unknown },
+): Promise<void> {
+  if (modosDasFerramentas(ideia.ferramentas).auditoria_seguranca === 'nao') {
+    throw new ErroDeDominio('Ligue a auditoria de segurança em "Como vamos trabalhar".')
+  }
+  const projetoId = ideia.projetoId
+  const repositorio =
+    projetoId !== null && lerEscopo(ideia.escopo).projetos.includes(projetoId)
+      ? await tx.repositorioGitHub.findFirst({
+          where: { projetoId, removidoDaInstalacaoEm: null, arquivadoNoGitHub: false },
+          select: { id: true },
+        })
+      : null
+  if (repositorio === null) {
+    throw new ErroDeDominio('A auditoria precisa de um projeto com repositório no escopo.')
+  }
 }
 
 /** Cancela um pedido que ainda está na fila; o que já começou a responder segue. */

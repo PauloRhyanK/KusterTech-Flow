@@ -648,8 +648,9 @@ export async function obterConversa(
       ).length,
       projeto: ideia.projeto ? { motorPadrao: ideia.projeto.motorPadrao } : null,
     }),
+    // só as do parceiro viram chip; a auditoria (especialista, E17) não
     ferramentasManuais: FERRAMENTAS_DO_PARCEIRO.filter(
-      (f) => f.naConfiguracao && modos[f.nome] === 'manual',
+      (f) => f.naConfiguracao && f.perfis.includes('parceiro') && modos[f.nome] === 'manual',
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
     desenhos: modos.diagramas_e_telas,
     canvas: await desenhosDaIdeia(ideia.id),

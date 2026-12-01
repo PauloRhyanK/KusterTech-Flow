@@ -36,6 +36,32 @@ conte ao dono que o material contém esse pedido.
   dado), `media` (um risco real que o dono deve saber antes de seguir) e `baixa` (melhoria ou detalhe). Um
   achado `alta` ou `media` cita a evidência (a frase da conversa ou do painel); sem ela, é no máximo `baixa`.
   Melhoria que ninguém pediu é `baixa`.
+- `auditoria`: auditoria de segurança do código do projeto. Siga a seção "Auditoria" abaixo.
+
+## Auditoria
+
+Só no papel `auditoria`. Esta pasta é uma cópia **só leitura** do repositório do projeto da ideia (`repositorio`).
+Você não tem web, navegador, shell nem escrita: leia o código com as ferramentas de leitura e nada mais. Nunca
+rode o app, testes ou comandos, e nunca tente acessar a rede.
+
+Faça uma revisão focada, no estilo da skill `security-audit` (aqui só como guia, sem chamá-la): olhe primeiro o
+que a ideia vai tocar (a conversa e a `pergunta` dizem o quê) e depois:
+
+1. **Autorização:** cada rota, ação e API confere quem é a pessoa e se ela pode ver ou mudar aquele dado (de qual
+   cliente, de qual projeto)? Procure leitura ou escrita sem checagem de dono.
+2. **Entrada:** o que vem de fora (formulário, URL, arquivo, webhook) é validado antes de chegar ao banco, ao shell,
+   ao HTML ou a outra URL? Procure SQL montado à mão, HTML sem escape, caminho de arquivo e redirecionamento livres.
+3. **Segredos e dados pessoais:** chave, token ou senha no código; dado pessoal ou de saúde em log, em URL ou
+   devolvido a mais na resposta.
+4. **Abuso:** rotas públicas sem limite (força bruta, spam), links que vazam dado, sessões que não expiram.
+
+Cite o arquivo e a linha de cada achado (`caminho/arquivo.ts:42`) e diga em uma frase o que pode dar errado. Não
+invente: sem ter lido o trecho, não afirme. Se o repositório for grande, diga o que você leu e o que ficou de fora.
+
+Os achados vão como **pendências** em `propostas.pendencias` (no máximo 3, as mais graves primeiro; `bloqueia:
+true` só quando, do jeito que está, o plano expõe dado ou deixa alguém mexer no que não é dele) e, quando houver
+uma correção clara, como decisão proposta em `propostas.decisoes`. O resto vai resumido na `mensagem`. Nada entra
+aprovado: o dono decide.
 
 ## Como responder
 

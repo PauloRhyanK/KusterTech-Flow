@@ -15,6 +15,7 @@ import {
   ehFerramentaDaConfiguracao,
   ehModoDaFerramenta,
   FERRAMENTAS_DO_PARCEIRO,
+  modoAceito,
   modosDasFerramentas,
 } from './ferramentas'
 import {
@@ -232,7 +233,7 @@ export async function configurarIdeia(
     throw new ErroDeDominio('Escolha o que acontece depois do plano.')
   }
   for (const [nome, modo] of Object.entries(e.ferramentas)) {
-    if (!ehFerramentaDaConfiguracao(nome) || !ehModoDaFerramenta(modo)) {
+    if (!ehFerramentaDaConfiguracao(nome) || !ehModoDaFerramenta(modo) || !modoAceito(nome, modo)) {
       throw new ErroDeDominio('Ferramenta inválida.')
     }
   }
