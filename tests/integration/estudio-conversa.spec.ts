@@ -84,6 +84,7 @@ describe('obterConversa', () => {
       parceiroRotulo: 'Claude · Opus',
       autonomiaRotulo: 'Assistido',
       webLiberada: false,
+      siteDoProjeto: null,
     })
     expect(tela?.ferramentasManuais).toEqual([
       { nome: 'conhecimento', rotulo: 'Base de conhecimento' },
@@ -147,5 +148,36 @@ describe('obterConversa', () => {
       expect.objectContaining({ titulo: 'Agendas', selo: 'Pesquisa' }),
     ])
     expect(tela?.consolidar.ok).toBe(false)
+  })
+
+  test('o site do projeto vem do ambiente de produção (chip Abrir site, E17)', async () => {
+    const projetoId = (
+      await db.projeto.create({
+        data: {
+          nome: 'Agenda online',
+          nomeNormalizado: 'agenda online',
+          clientes: { create: { clienteId: clinica } },
+          ambientes: {
+            create: [
+              { tipo: 'DEV', url: 'http://localhost:3000' },
+              { tipo: 'PROD', url: 'https://agenda.exemplo.test' },
+              { tipo: 'QA', url: 'javascript:alert(1)' },
+            ],
+          },
+        },
+      })
+    ).id
+    const { ideiaId } = await criarIdeia(
+      admin,
+      { origem: 'ideia', texto: 'Agenda online', clienteId: clinica, projetoId },
+      min(-60),
+    )
+    expect((await obterConversa(admin, ideiaId, AGORA))?.ideia.siteDoProjeto).toBe(
+      'https://agenda.exemplo.test',
+    )
+    await db.ambiente.updateMany({ where: { projetoId, tipo: 'PROD' }, data: { url: null } })
+    expect((await obterConversa(admin, ideiaId, AGORA))?.ideia.siteDoProjeto).toBe(
+      'http://localhost:3000',
+    )
   })
 })

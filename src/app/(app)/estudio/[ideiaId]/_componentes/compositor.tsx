@@ -2,7 +2,15 @@
 
 import { useRouter } from 'next/navigation'
 import { useActionState, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { BookOpen, Globe, LayoutTemplate, Paperclip, SendHorizontal, Workflow } from 'lucide-react'
+import {
+  AppWindow,
+  BookOpen,
+  Globe,
+  LayoutTemplate,
+  Paperclip,
+  SendHorizontal,
+  Workflow,
+} from 'lucide-react'
 import {
   anexarReuniaoAction,
   liberarWebAction,
@@ -28,6 +36,9 @@ const ICONE =
   'inline-flex size-9 shrink-0 items-center justify-center rounded-compacto border border-border text-text-secondary transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50'
 /** No automático, os chips de desenho só começam a mensagem. */
 const COMECOS = { diagrama: 'Desenhe um diagrama de ', tela: 'Desenhe a tela ' } as const
+/** Com a web liberada (E17), os chips de pesquisa e navegador também só começam a mensagem. */
+const PESQUISA = 'Pesquise na web: '
+const comecoDoSite = (site: string | null) => (site ? `Abra o site ${site} e ` : 'Abra o site ')
 const DESENHOS = 'diagramas_e_telas' satisfies NomeDaFerramenta
 
 const CHIP =
@@ -43,6 +54,8 @@ export interface PropsDoCompositor {
   fechada: boolean
   /** Reuniões do projeto da ideia (E16); `null` sem projeto: o clipe só anexa arquivo ou áudio. */
   reunioes?: readonly ReuniaoNaLista[] | null
+  /** O endereço do projeto da ideia (produção, se houver), para o chip "Abrir site" (E17). */
+  siteDoProjeto?: string | null
 }
 
 const ITEM_DO_MENU =
@@ -188,6 +201,7 @@ export function Compositor({
   webLiberada,
   fechada,
   reunioes = null,
+  siteDoProjeto = null,
 }: PropsDoCompositor) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
   const [pedidas, setPedidas] = useState<NomeDaFerramenta[]>([])
@@ -241,21 +255,24 @@ export function Compositor({
   const alternar = (nome: NomeDaFerramenta) =>
     setPedidas((p) => (p.includes(nome) ? p.filter((n) => n !== nome) : [...p, nome]))
 
+  /** Começa a mensagem com `comeco`, trocando o começo que outro chip tenha posto. */
+  const comecar = (comeco: string) => {
+    const t = caixa.current
+    if (!t) return
+    const comecos = [...Object.values(COMECOS), PESQUISA, comecoDoSite(siteDoProjeto)]
+    const resto = comecos.reduce((v, c) => (v.startsWith(c) ? v.slice(c.length) : v), t.value)
+    t.value = comeco + resto
+    t.focus()
+    t.setSelectionRange(t.value.length, t.value.length)
+  }
+
   /** Manual: pede a ferramenta neste envio. Automático: começa a mensagem com o pedido de desenho. */
   const desenhar = (tipo: keyof typeof COMECOS) => {
     if (desenhos === 'manual') {
       alternar(DESENHOS)
       return
     }
-    const t = caixa.current
-    if (!t) return
-    const resto = Object.values(COMECOS).reduce(
-      (v, c) => (v.startsWith(c) ? v.slice(c.length) : v),
-      t.value,
-    )
-    t.value = COMECOS[tipo] + resto
-    t.focus()
-    t.setSelectionRange(t.value.length, t.value.length)
+    comecar(COMECOS[tipo])
   }
   const desenhoPedido = pedidas.includes(DESENHOS)
   const chipDeDesenho = (tipo: keyof typeof COMECOS, rotulo: string, Icone: typeof Workflow) => (
@@ -395,10 +412,35 @@ export function Compositor({
             )
           })}
         {webLiberada ? (
-          <span className={cn(CHIP, 'border-border text-text-secondary')}>
-            <Globe aria-hidden="true" className="size-3.5" />
-            Pesquisa liberada
-          </span>
+          <>
+            {/* no celular os chips somem (tela 3: só no computador); fica o aviso de que está liberada */}
+            <span className={cn(CHIP, 'border-border text-text-secondary lg:hidden')}>
+              <Globe aria-hidden="true" className="size-3.5" />
+              Pesquisa liberada
+            </span>
+            <button
+              type="button"
+              onClick={() => comecar(PESQUISA)}
+              className={cn(
+                CHIP,
+                'hidden border-border text-text-secondary hover:bg-surface-subtle lg:inline-flex',
+              )}
+            >
+              <Globe aria-hidden="true" className="size-3.5" />
+              Pesquisar na web
+            </button>
+            <button
+              type="button"
+              onClick={() => comecar(comecoDoSite(siteDoProjeto))}
+              className={cn(
+                CHIP,
+                'hidden border-border text-text-secondary hover:bg-surface-subtle lg:inline-flex',
+              )}
+            >
+              <AppWindow aria-hidden="true" className="size-3.5" />
+              Abrir site
+            </button>
+          </>
         ) : (
           <LiberarWeb ideiaId={ideiaId} />
         )}

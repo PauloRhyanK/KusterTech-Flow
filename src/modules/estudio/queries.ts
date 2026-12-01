@@ -281,6 +281,8 @@ export interface TelaDaConversa {
     parceiroRotulo: string
     autonomiaRotulo: string
     webLiberada: boolean
+    /** O endereço do projeto (produção, depois QA e DEV) para o chip "Abrir site" (E17); só http(s). */
+    siteDoProjeto: string | null
     estado: EstadoDaIdeia
   }
   mensagens: MensagemNaConversa[]
@@ -400,10 +402,27 @@ export async function obterConversa(
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   const ideia = await db.ideia.findUnique({
     where: { id: ideiaId },
-    include: { projeto: { select: { nome: true, motorPadrao: true } } },
+    include: {
+      projeto: {
+        select: {
+          nome: true,
+          motorPadrao: true,
+          // DEV < QA < PROD no enum: produção primeiro
+          ambientes: {
+            where: { url: { startsWith: 'http' } },
+            orderBy: { tipo: 'desc' },
+            select: { url: true },
+          },
+        },
+      },
+    },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) return null
   const estado = estadoDe(ideia.estado)
+  const siteDoProjeto =
+    ideia.projeto?.ambientes
+      .map((a) => a.url)
+      .find((u): u is string => u !== null && /^https?:\/\/\S+$/.test(u)) ?? null
 
   const [recentes, registros, materiais, turnos, lida] = await Promise.all([
     db.mensagemDaIdeia.findMany({
@@ -621,6 +640,7 @@ export async function obterConversa(
             : 'assistido'
         ],
       webLiberada: ideia.webLiberadaEm !== null,
+      siteDoProjeto,
       estado,
     },
     mensagens: naTela,
