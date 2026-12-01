@@ -570,6 +570,19 @@ async function avisarCota(tx: Tx, ideiaId: string, volta: Date, agora: Date): Pr
   await avisar(tx, ideiaId, `${PREFIXO_DO_AVISO_DE_COTA}; volto às ${HORA.format(volta)}.`, agora)
 }
 
+/** Um aviso de sistema por espera: não repete se o mesmo já saiu depois da última fala do dono. */
+async function avisarUmaVez(tx: Tx, ideiaId: string, texto: string, agora: Date): Promise<void> {
+  const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
+    where: { ideiaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { seq: true },
+  })
+  const ja = await tx.mensagemDaIdeia.count({
+    where: { ideiaId, autor: 'sistema', texto, seq: { gt: ultimaDoDono?.seq ?? BigInt(0) } },
+  })
+  if (ja === 0) await avisar(tx, ideiaId, texto, agora)
+}
+
 /**
  * Ideias que podem ter a vez do parceiro, filtradas no banco (a escolha roda sob a trava global a cada
  * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
@@ -858,6 +871,7 @@ async function montarPacoteDoDesenho(
 
 export const AVISO_DO_ESPECIALISTA_FALHO =
   'O especialista não conseguiu responder. Peça de novo quando quiser.'
+export const AVISO_DO_MODELO_FORA_DO_AR = 'Nenhuma máquina tem esse modelo agora; o pedido espera.'
 export const AVISO_DO_MODELO_DO_ESPECIALISTA =
   'O modelo escolhido para o especialista não está mais ligado. Peça de novo com outro modelo.'
 
@@ -1032,8 +1046,13 @@ export async function pegarTurnoDaConversa(
         modeloDoEspecialista !== undefined
           ? lerModeloDoEspecialista(modeloDoEspecialista, contas.todas)
           : (lerModeloEscolhido(ideia.parceiro, contas.todas) ?? parceiro)
-      // a conta do modelo está ligada, mas nenhum worker a declara agora: espera
-      if (doDono === null) return null
+      // a conta do modelo está ligada, mas nenhuma máquina a declara agora: o pedido espera, com um aviso
+      if (doDono === null) {
+        if (modeloDoEspecialista !== undefined) {
+          await avisarUmaVez(tx, ideia.id, AVISO_DO_MODELO_FORA_DO_AR, agora)
+        }
+        return null
+      }
       const decisao = decidir('leitura', 'medio', contas.todas, semCota, agora, doDono)
       if (decisao === null) {
         const volta =

@@ -8,7 +8,7 @@ import {
 } from '@/modules/estudio/especialista-service'
 import { obterConversa } from '@/modules/estudio/queries'
 import { TRAVA_DA_IDEIA } from '@/modules/estudio/service'
-import { AVISO_DO_ESPECIALISTA_FALHO } from '@/modules/estudio/turno'
+import { AVISO_DO_ESPECIALISTA_FALHO, AVISO_DO_MODELO_FORA_DO_AR } from '@/modules/estudio/turno'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import {
@@ -434,5 +434,28 @@ describe('revisão do #376', () => {
       agora = new Date(agora.getTime() + 2 * 60 * 60_000)
     }
     expect((await pedir(agora))?.finalidade).toBe('desenhar')
+  })
+
+  test('modelo ligado sem máquina que o declare: o pedido espera e o dono é avisado uma vez', async () => {
+    const ideiaId = await ideiaEmConversa()
+    // só a reserva (que nenhum worker declara) tem haiku
+    await db.contaDeExecucao.update({
+      where: { chave: 'fabrica' },
+      data: { modelos: ['opus', 'sonnet'] },
+    })
+    const { pedidoId } = await pedirEspecialista(
+      a.admin,
+      ideiaId,
+      { ...seguranca, modelo: 'claude:haiku' },
+      AGORA,
+    )
+    expect(await pedir()).toBeNull()
+    expect(await pedir(min(1))).toBeNull()
+    const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
+    expect(avisos.map((m) => m.texto)).toEqual([AVISO_DO_MODELO_FORA_DO_AR])
+    expect(
+      (await db.pedidoDeEspecialista.findUniqueOrThrow({ where: { id: pedidoId } })).estado,
+    ).toBe('aberto')
+    expect(await db.turnoDePlanejamento.count()).toBe(0)
   })
 })
