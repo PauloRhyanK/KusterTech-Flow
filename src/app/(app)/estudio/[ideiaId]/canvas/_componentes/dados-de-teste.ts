@@ -22,6 +22,7 @@ const tela = (
   versoes,
   atualId: versoes.find((v) => v.estado !== 'recusada')?.id ?? null,
   removida: false,
+  pedido: null,
   ...extra,
 })
 

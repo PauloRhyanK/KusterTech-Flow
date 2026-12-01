@@ -1,7 +1,17 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, test, vi } from 'vitest'
-import { TELAS } from './dados-de-teste'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+
+const pedir = vi.fn()
+vi.mock('@/app/(app)/estudio/[ideiaId]/canvas/actions', () => ({
+  pedirMudancaAction: (...a: unknown[]) => pedir(...a),
+}))
+
+import { IDEIA, TELAS } from './dados-de-teste'
 import { Inspetor } from './inspetor'
+
+beforeEach(() => {
+  pedir.mockReset()
+})
 
 const DOOP = 'https://oficina.exemplo.invalid:8445/c/cnv_exemplo'
 
@@ -9,6 +19,7 @@ describe('Inspetor', () => {
   test('sem seleção pede o toque; com Doop oferece o link do elemento', () => {
     render(
       <Inspetor
+        ideiaId={IDEIA}
         tela={TELAS[1]!}
         telas={TELAS}
         selecao={null}
@@ -25,6 +36,7 @@ describe('Inspetor', () => {
   test('sem Doop não há campo de link', () => {
     render(
       <Inspetor
+        ideiaId={IDEIA}
         tela={TELAS[1]!}
         telas={TELAS}
         selecao={null}
@@ -39,6 +51,7 @@ describe('Inspetor', () => {
     const aoSelecionar = vi.fn()
     render(
       <Inspetor
+        ideiaId={IDEIA}
         tela={TELAS[1]!}
         telas={TELAS}
         selecao={null}
@@ -66,16 +79,17 @@ describe('Inspetor', () => {
     expect(aoSelecionar).toHaveBeenCalledExactlyOnceWith({
       telaId: 'tela-4',
       doopId: 'el_9',
-      seletor: '',
+      seletor: '[data-doop-id="el_9"]',
       nome: 'Elemento do Doop',
       texto: '',
     })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  test('selecionado mostra o nome, a tela, a caixa e o botão ainda desabilitado', () => {
+  test('selecionado mostra o nome, a tela, a caixa e o botão (desabilitado sem texto)', () => {
     render(
       <Inspetor
+        ideiaId={IDEIA}
         tela={TELAS[1]!}
         telas={TELAS}
         selecao={{
@@ -99,9 +113,110 @@ describe('Inspetor', () => {
     expect(screen.getByText('Gera uma nova versão só desta tela.')).toBeInTheDocument()
   })
 
+  const SELECAO = {
+    telaId: 'tela-2',
+    doopId: 'cta_1',
+    seletor: 'body>button:nth-child(1)',
+    nome: 'Botão Confirmar',
+    texto: 'Confirmar horário',
+  }
+
+  const pedirAoParceiro = async (texto = 'Deixar maior') => {
+    fireEvent.change(
+      screen.getByPlaceholderText("Ex.: deixar maior e escrever 'Quero este horário'"),
+      { target: { value: texto } },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Pedir ao parceiro' }))
+    await waitFor(() => expect(pedir).toHaveBeenCalled())
+  }
+
+  test('envia texto, elemento e versão base', async () => {
+    pedir.mockResolvedValue({ enviado: { versao: 4, tela: 2 } })
+    render(
+      <Inspetor
+        ideiaId={IDEIA}
+        tela={TELAS[1]!}
+        telas={TELAS}
+        selecao={SELECAO}
+        doopUrl={null}
+        aoSelecionar={vi.fn()}
+      />,
+    )
+    await pedirAoParceiro()
+    const form = pedir.mock.calls[0]![1] as FormData
+    expect(Object.fromEntries(form)).toEqual({
+      ideiaId: IDEIA,
+      telaId: 'tela-2',
+      versaoBaseId: 'v-2-3',
+      texto: 'Deixar maior',
+      elemento: JSON.stringify({
+        doopId: 'cta_1',
+        seletor: 'body>button:nth-child(1)',
+        nome: 'Botão Confirmar',
+        texto: 'Confirmar horário',
+      }),
+    })
+  })
+
+  test('mostra a confirmação com a próxima versão', async () => {
+    pedir.mockResolvedValue({ enviado: { versao: 4, tela: 2 } })
+    render(
+      <Inspetor
+        ideiaId={IDEIA}
+        tela={TELAS[1]!}
+        telas={TELAS}
+        selecao={SELECAO}
+        doopUrl={null}
+        aoSelecionar={vi.fn()}
+      />,
+    )
+    await pedirAoParceiro()
+    expect(
+      await screen.findByText('Pedido enviado. A v4 da tela 2 aparece aqui.'),
+    ).toBeInTheDocument()
+  })
+
+  test('o motivo do erro aparece no inspetor', async () => {
+    pedir.mockResolvedValue({ erro: 'Já há um pedido nesta tela; espere o parceiro.' })
+    render(
+      <Inspetor
+        ideiaId={IDEIA}
+        tela={TELAS[1]!}
+        telas={TELAS}
+        selecao={SELECAO}
+        doopUrl={null}
+        aoSelecionar={vi.fn()}
+      />,
+    )
+    await pedirAoParceiro()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Já há um pedido nesta tela; espere o parceiro.',
+    )
+  })
+
+  test('pedido pendente mostra a espera do parceiro', () => {
+    const comPedido = TELAS.map((t) =>
+      t.id === 'tela-2'
+        ? { ...t, pedido: { estado: 'em_curso' as const, espera: 'O parceiro está pensando…' } }
+        : t,
+    )
+    render(
+      <Inspetor
+        ideiaId={IDEIA}
+        tela={comPedido[1]!}
+        telas={comPedido}
+        selecao={null}
+        doopUrl={null}
+        aoSelecionar={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('O parceiro está pensando…')
+  })
+
   test('lista Esta tela com Revisar, Aprovada e Antiga', () => {
     render(
       <Inspetor
+        ideiaId={IDEIA}
         tela={TELAS[1]!}
         telas={TELAS}
         selecao={null}

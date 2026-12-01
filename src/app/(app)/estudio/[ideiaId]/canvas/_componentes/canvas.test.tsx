@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('@/app/(app)/estudio/[ideiaId]/canvas/actions', () => ({
   abrirCanvasAction: vi.fn(async () => ({})),
+  pedirMudancaAction: vi.fn(async () => ({})),
 }))
 
 import { Canvas } from './canvas'

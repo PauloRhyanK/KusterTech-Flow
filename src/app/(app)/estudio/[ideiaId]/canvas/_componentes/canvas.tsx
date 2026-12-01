@@ -127,6 +127,7 @@ export function Canvas({ dados }: { dados: CanvasNaTela }) {
 
   const inspetor = (
     <Inspetor
+      ideiaId={ideia.id}
       tela={tela}
       telas={telas}
       selecao={selecao}
