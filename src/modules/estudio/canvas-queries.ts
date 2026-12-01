@@ -11,6 +11,7 @@ import {
   ESTADOS_DA_VERSAO,
   mapaDoCanvas,
   situacaoDaTela,
+  versaoVigente,
   type AutorDaVersao,
   type EstadoDaVersao,
 } from './canvas'
@@ -36,7 +37,7 @@ export interface TelaNoCanvas {
   situacao: ReturnType<typeof situacaoDaTela>
   /** A mais nova primeiro. */
   versoes: VersaoNoCanvas[]
-  /** A versão mais nova que não foi recusada. */
+  /** A versão vigente (`versaoVigente`): a proposta ou a aprovada mais nova. */
   atualId: string | null
   removida: boolean
   /** O pedido de mudança pendente (aberto ou com o parceiro), com a linha de espera da conversa. */
@@ -123,7 +124,7 @@ function montarTelas(lidas: TelaLida[]): { mapa: CanvasNaTela['mapa']; telas: Te
         frameId: t.externoId,
         situacao: situacaoDaTela(versoes),
         versoes,
-        atualId: versoes.find((v) => v.estado !== 'recusada')?.id ?? null,
+        atualId: versaoVigente(versoes)?.id ?? null,
         removida: t.removidaNoDoopEm !== null,
         pedido: pedidoPendente(t.pedidos[0]?.estado),
       }
@@ -190,8 +191,8 @@ export async function obterCanvas(s: Sujeito, ideiaId: string): Promise<CanvasNa
     (editor === 'doop' &&
       c.telas.some((t) => {
         if (t.removidaNoDoopEm !== null) return false
-        const atual = t.versoes.find((v) => v.estado !== 'recusada')
-        return t.externoId === null || (atual !== undefined && atual.versaoExterna === null)
+        const atual = versaoVigente(t.versoes)
+        return t.externoId === null || (atual !== null && atual.versaoExterna === null)
       }))
   const url = urlPublicaDoDoop()
   return {
