@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import { db } from '@/lib/db'
 import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
+import { novaVersaoDaTela } from '@/modules/estudio/canvas-service'
 import { ClienteDoopFalso } from '@/modules/estudio/doop-falso'
 import { limparBanco } from './banco-de-teste'
 
@@ -172,6 +173,86 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
       [1, 'antiga'],
       [2, 'antiga'],
       [3, 'proposta'],
+    ])
+  })
+
+  test('dono edita no Doop antes do envio da versão do pedido → o pedido volta aberto sobre a do dono (E8a)', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    const v1 = (await versoes(tela.id))[0]!
+    const pedido = await db.pedidoNaTela.create({
+      data: {
+        telaId: tela.id,
+        versaoBaseId: v1.id,
+        elemento: { doopId: null, seletor: 'body>main', nome: 'Tela', texto: '' },
+        texto: 'Mais espaço',
+        estado: 'atendido',
+      },
+    })
+    const v2 = await db.versaoDaTela.create({
+      data: {
+        telaId: tela.id,
+        numero: 2,
+        html: '<main>do parceiro</main>',
+        autor: 'parceiro',
+        pedidoId: pedido.id,
+      },
+    })
+    await db.pedidoNaTela.update({ where: { id: pedido.id }, data: { versaoGeradaId: v2.id } })
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    for (const s of [60, 80]) await sincronizarCanvases(doop, seg(s))
+    const v3 = (await versoes(tela.id))[2]!
+    expect(v3).toMatchObject({ autor: 'dono_no_doop', estado: 'proposta' })
+    const aberto = await db.pedidoNaTela.findFirstOrThrow({
+      where: { telaId: tela.id, estado: 'aberto' },
+    })
+    expect(aberto).toMatchObject({ versaoBaseId: v3.id, texto: 'Mais espaço' })
+    expect((await db.pedidoNaTela.findUniqueOrThrow({ where: { id: pedido.id } })).estado).toBe(
+      'atendido',
+    )
+  })
+
+  test('pedido ainda aberto passa a valer sobre a edição do dono (E8a)', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    const v1 = (await versoes(tela.id))[0]!
+    const pedido = await db.pedidoNaTela.create({
+      data: {
+        telaId: tela.id,
+        versaoBaseId: v1.id,
+        elemento: { doopId: null, seletor: 'body>main', nome: 'Tela', texto: '' },
+        texto: 'Mais espaço',
+      },
+    })
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    await sincronizarCanvases(doop, seg(60))
+    const v2 = (await versoes(tela.id))[1]!
+    expect(v2.autor).toBe('dono_no_doop')
+    expect(await db.pedidoNaTela.findUniqueOrThrow({ where: { id: pedido.id } })).toMatchObject({
+      estado: 'aberto',
+      versaoBaseId: v2.id,
+    })
+  })
+
+  test('versão do parceiro que chega antiga depois da edição do dono nunca vai ao Doop (E8a)', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    // o dono edita no Doop enquanto o parceiro desenha sobre a v1
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    await sincronizarCanvases(doop, seg(60))
+    // o resultado do desenhar chega depois: feito sobre a v1, entra antiga (decisão 14)
+    const r = await db.$transaction((tx) =>
+      novaVersaoDaTela(tx, tela.id, {
+        html: '<main>do parceiro</main>',
+        autor: 'parceiro',
+        resumo: 'Maior',
+        sobre: 1,
+      }),
+    )
+    expect(r.desatualizada).toBe(true)
+    for (const s of [80, 100, 120]) await sincronizarCanvases(doop, seg(s))
+    expect(doop.frames.get(frameId)!.html).toBe('<main>do dono</main>')
+    expect((await versoes(tela.id)).map((v) => [v.numero, v.estado, v.autor])).toEqual([
+      [1, 'antiga', 'parceiro'],
+      [2, 'proposta', 'dono_no_doop'],
+      [3, 'antiga', 'parceiro'],
     ])
   })
 

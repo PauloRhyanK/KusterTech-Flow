@@ -324,15 +324,22 @@ export async function receberSinal(
   }
 }
 
-/** Conversa do Estúdio com "Diagramas e Canvas" liberada quando o turno começou: corpo maior (E9). */
-async function turnoComDesenhos(turnoId: string): Promise<boolean> {
+/**
+ * Limite do corpo do resultado de um turno: o `desenhar` do Estúdio traz uma tela inteira (o do desenho, E8a); a
+ * conversa com "Diagramas e Canvas" liberada quando o turno começou, os arquivos de `saida/` (E9); o resto, o de
+ * sempre.
+ */
+async function limiteDoTurno(turnoId: string): Promise<number> {
   const turno = await db.turnoDePlanejamento.findUnique({
     where: { id: turnoId },
     select: { finalidade: true, ferramentas: true },
   })
-  if (turno?.finalidade !== 'conversar') return false
+  if (turno?.finalidade === 'desenhar') return LIMITE_DO_CORPO_DO_DESENHO
+  if (turno?.finalidade !== 'conversar') return LIMITE_DO_CORPO_DO_TURNO
   const liberadas = (turno.ferramentas as { liberadas?: unknown } | null)?.liberadas
   return Array.isArray(liberadas) && liberadas.includes('diagramas_e_telas')
+    ? LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS
+    : LIMITE_DO_CORPO_DO_TURNO
 }
 
 export async function receberResultadoDoWorker(
@@ -346,10 +353,7 @@ export async function receberResultadoDoWorker(
     if (!UUID.test(execucaoId)) return { status: 404, corpo: { erro: 'Execução não encontrada.' } }
     let r: Awaited<ReturnType<typeof receberResultado>>
     if (await ehTurno(execucaoId)) {
-      const limite = (await turnoComDesenhos(execucaoId))
-        ? LIMITE_DO_CORPO_DO_TURNO_COM_DESENHOS
-        : LIMITE_DO_CORPO_DO_TURNO
-      const lido = await lerCorpo(e, envioDoTurnoSchema, limite)
+      const lido = await lerCorpo(e, envioDoTurnoSchema, await limiteDoTurno(execucaoId))
       if ('erro' in lido) return lido.erro
       r = await receberResultadoDoTurno(worker.id, { ...lido.dados, turnoId: execucaoId }, agora)
     } else {

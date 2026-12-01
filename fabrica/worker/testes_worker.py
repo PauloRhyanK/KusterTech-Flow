@@ -747,3 +747,29 @@ class ContasDoAmbienteTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DespachoDoEstudioTest(unittest.TestCase):
+    setUp = WorkerTest.setUp
+    worker = WorkerTest.worker
+
+    def test_worker_despacha_finalidade_desenhar_para_estudio_desenhar(self):
+        import estudio
+        chamadas = []
+        original = estudio.desenhar
+
+        def falso(t, ws, rodar_agente, claude, modelo, cancelar, prazo_s):
+            chamadas.append((t["execucaoId"], modelo, prazo_s))
+            return {"tipo": "turno", "modelo": modelo, "saida": {"html": "<main/>"}}
+
+        estudio.desenhar = falso
+        try:
+            self.config.prazo_da_conversa_s = 77
+            f = FlowFalso([tarefa(finalidade="desenhar", papel="designer", tipoDaEtapa="desenho",
+                                  etapaChave="estudio", repo="", modelo="opus",
+                                  desenho={"pacote": {}, "html": "<main/>"})])
+            self.worker(f).ciclo()
+        finally:
+            estudio.desenhar = original
+        self.assertEqual(chamadas, [("11111111-aaaa-4bbb-8ccc-000000000001", "opus", 77)])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")

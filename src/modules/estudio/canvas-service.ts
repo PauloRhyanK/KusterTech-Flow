@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import type { EtapaDefinida } from '@/modules/demandas/model'
 import {
   demandasAfetadas,
@@ -15,10 +16,15 @@ import {
   MAX_NOME_DA_TELA,
   MAX_TRILHA,
   TAMANHOS_DE_TELA,
+  elementoSchema,
+  podePedirMudanca,
   versaoVigente,
   type AutorDaVersao,
+  type ElementoDaTela,
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
+import { podeVerIdeia } from './model'
+import { TRAVA_DA_IDEIA } from './service'
 
 type Tx = Prisma.TransactionClient
 
@@ -197,6 +203,151 @@ function conferirNome(e: { nome: string; trilha: string }): { nome: string; tril
     throw new ErroDeDominio('O nome da tela ou da jornada ficou longo demais.')
   }
   return { nome, trilha }
+}
+
+/**
+ * Decisão 14 com o pedido de mudança (E8a): a edição do dono no Doop venceu a versão que o parceiro fez para o
+ * pedido. O pedido antigo fica como falho (com a versão desatualizada que gerou) e um pedido novo, igual, nasce
+ * aberto sobre a versão do dono, para o parceiro refazer sobre ela. Se a tela já tem outro pedido pendente, nada
+ * nasce (o dono já pediu de novo). Interno: quem chama já travou a tela.
+ */
+export async function reabrirPedidoSobre(
+  tx: Tx,
+  pedidoId: string,
+  novaBaseId: string,
+  agora: Date,
+): Promise<boolean> {
+  const pedido = await tx.pedidoNaTela.findUnique({ where: { id: pedidoId } })
+  if (!pedido) return false
+  if (pedido.estado === 'aberto' || pedido.estado === 'em_curso') {
+    await tx.pedidoNaTela.update({ where: { id: pedidoId }, data: { estado: 'falhou' } })
+  }
+  const pendente = await tx.pedidoNaTela.count({
+    where: { telaId: pedido.telaId, estado: { in: ['aberto', 'em_curso'] } },
+  })
+  if (pendente > 0) return false
+  await tx.pedidoNaTela.create({
+    data: {
+      telaId: pedido.telaId,
+      versaoBaseId: novaBaseId,
+      elemento: pedido.elemento as Prisma.InputJsonValue,
+      texto: pedido.texto,
+      criadoPorId: pedido.criadoPorId,
+      criadoEm: agora,
+    },
+  })
+  return true
+}
+
+export const MAX_TEXTO_DO_PEDIDO = 1000
+
+/** O número da tela no canvas (1..N, como no mapa). */
+async function numeroNoCanvas(tx: Tx, canvasId: string, telaId: string): Promise<number> {
+  const telas = await tx.telaDoCanvas.findMany({
+    where: { canvasId },
+    select: { id: true, nome: true, trilha: true, ordem: true },
+  })
+  return (
+    mapaDoCanvas(telas)
+      .flatMap((g) => g.telas)
+      .find((t) => t.id === telaId)?.n ?? 0
+  )
+}
+
+/** `[data-doop-id="<id>"]` existe numa tag do HTML (fora de script e comentário não importa: só lemos). */
+function temDoopId(html: string, doopId: string): boolean {
+  return new RegExp(`<[A-Za-z][^>]*\\sdata-doop-id\\s*=\\s*(?:"${doopId}"|'${doopId}')`).test(html)
+}
+
+/**
+ * "Pedir ao parceiro" (tela 4): o pedido de mudança num elemento de uma tela, sobre a versão vigente. O turno
+ * `desenhar` o pega na vez da ideia. A mensagem de sistema guarda o pedido na memória da conversa (não acorda o
+ * `conversar`: só fala do dono acorda).
+ */
+export async function pedirMudancaNaTela(
+  s: Sujeito,
+  telaId: string,
+  e: { versaoBaseId: string; elemento: ElementoDaTela; texto: string },
+  agora: Date = new Date(),
+): Promise<{ pedidoId: string; tela: number; proximaVersao: number }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const elemento = elementoSchema.safeParse(e.elemento)
+  if (!elemento.success) throw new ErroDeDominio('Escolha de novo o elemento da tela.')
+  const texto = e.texto.trim()
+  if (texto.length > MAX_TEXTO_DO_PEDIDO) throw new ErroDeDominio('O pedido ficou longo demais.')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  try {
+    return await db.$transaction(async (tx) => {
+      const tela = await tx.telaDoCanvas.findUnique({
+        where: { id: telaId },
+        select: {
+          canvasId: true,
+          canvas: {
+            select: { ideiaId: true, ideia: { select: { clienteId: true, projetoId: true } } },
+          },
+        },
+      })
+      if (!tela || !podeVerIdeia(tela.canvas.ideia, leitor)) {
+        throw new ErroDeDominio('Tela não encontrada.')
+      }
+      const ideiaId = tela.canvas.ideiaId
+      // a mesma ordem de travas da conversa: a ideia, depois a linha da tela (a da sincronia)
+      await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+      await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${telaId} FOR UPDATE`
+      const [ideia, versoes, pendentes] = await Promise.all([
+        tx.ideia.findUniqueOrThrow({ where: { id: ideiaId }, select: { estado: true } }),
+        tx.versaoDaTela.findMany({
+          where: { telaId },
+          orderBy: { numero: 'desc' },
+          select: { id: true, numero: true, estado: true },
+        }),
+        tx.pedidoNaTela.count({ where: { telaId, estado: { in: ['aberto', 'em_curso'] } } }),
+      ])
+      const pode = podePedirMudanca({
+        ideiaEstado: ideia.estado,
+        versaoBaseEhAtual: versaoVigente(versoes)?.id === e.versaoBaseId,
+        pedidoAbertoNaTela: pendentes > 0,
+        texto,
+      })
+      if (!pode.ok) throw new ErroDeDominio(pode.motivo)
+      if (elemento.data.doopId !== null) {
+        const base = await tx.versaoDaTela.findUniqueOrThrow({
+          where: { id: e.versaoBaseId },
+          select: { html: true },
+        })
+        if (!temDoopId(base.html, elemento.data.doopId)) {
+          throw new ErroDeDominio('Esse elemento não está na versão atual desta tela.')
+        }
+      }
+      const pedido = await tx.pedidoNaTela.create({
+        data: {
+          telaId,
+          versaoBaseId: e.versaoBaseId,
+          elemento: elemento.data,
+          texto,
+          criadoPorId: s.usuarioId,
+          criadoEm: agora,
+        },
+        select: { id: true },
+      })
+      const n = await numeroNoCanvas(tx, tela.canvasId, telaId)
+      await tx.mensagemDaIdeia.create({
+        data: {
+          ideiaId,
+          autor: 'sistema',
+          texto: `Você pediu na tela ${n} · ${elemento.data.nome}: ${texto}`,
+          criadaEm: agora,
+        },
+      })
+      return { pedidoId: pedido.id, tela: n, proximaVersao: (versoes[0]?.numero ?? 0) + 1 }
+    })
+  } catch (erro) {
+    // dois cliques ao mesmo tempo: o índice de um pendente por tela segura o segundo
+    if ((erro as { code?: string }).code === 'P2002') {
+      throw new ErroDeDominio('Já há um pedido nesta tela; espere o parceiro.')
+    }
+    throw erro
+  }
 }
 
 // ---------------------------------------------------------------- telas aprovadas nas demandas (E10)

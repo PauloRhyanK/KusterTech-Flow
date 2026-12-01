@@ -67,6 +67,48 @@ if "Resultados das ferramentas" in pedido:
     if "SEMPRE_PEDE" in ultima:
         resposta["pedidosDeFerramenta"] = [CONHECIMENTO] * 5
     fim("FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
+def lista(opcao):
+    if opcao not in args:
+        return []
+    valores = []
+    for a in args[args.index(opcao) + 1:]:
+        if a.startswith("--"):
+            break
+        valores.append(a)
+    return valores
+
+
+if "tela.html" in pedido and pathlib.Path("tela.html").exists() and pathlib.Path("_ESTUDIO_TURNO.json").exists():
+    # turno desenhar do Estúdio: o comportamento sai do pedido do dono no pacote
+    pacote = json.loads(pathlib.Path("_ESTUDIO_TURNO.json").read_text())
+    pedido_do_dono = pacote.get("pedido", "")
+    if "LIMITE" in pedido_do_dono:
+        fim("Claude AI usage limit reached. Resets in 2 hours.", erro=True, codigo=1)
+    if "SEM_MARCADOR" in pedido_do_dono:
+        fim("desenhei sem os marcadores")
+    arquivos = sorted(os.listdir("."))
+    tela = pathlib.Path("tela.html")
+    if "ATALHO" in pedido_do_dono:
+        tela.unlink()
+        tela.symlink_to("_ESTUDIO_TURNO.json")
+    elif "GRANDE" in pedido_do_dono:
+        tela.write_text("a" * 250_001)
+    elif "SEM_MUDANCA" not in pedido_do_dono:
+        tela.write_text(tela.read_text().replace("<button ", '<button class="maior" '))
+    resposta = {
+        "mensagem": "Fiz o botão maior.",
+        "resumo": "Botão maior",
+        "mudancas": [{"sinal": "~", "texto": "Botão maior"}],
+        "pedidoLido": pedido_do_dono,
+        "arquivos": arquivos,
+        "modoDePermissao": args[args.index("--permission-mode") + 1],
+        "fontesDeConfiguracao": args[args.index("--setting-sources") + 1] if "--setting-sources" in args else None,
+        "mcpEstrito": "--strict-mcp-config" in args,
+        "mcpConfig": args[args.index("--mcp-config") + 1] if "--mcp-config" in args else None,
+        "permitidas": lista("--allowedTools"),
+        "bloqueadas": lista("--disallowedTools"),
+    }
+    fim("FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
 if "_ESTUDIO_TURNO.json" in pedido:
     # turno do parceiro do Estúdio: o comportamento sai da última mensagem do dono no pacote
     pacote = json.loads(pathlib.Path("_ESTUDIO_TURNO.json").read_text())
@@ -75,16 +117,6 @@ if "_ESTUDIO_TURNO.json" in pedido:
         fim("Claude AI usage limit reached. Resets in 2 hours.", erro=True, codigo=1)
     if "SEM_MARCADOR" in ultima:
         fim("respondi sem os marcadores")
-    def lista(opcao):
-        if opcao not in args:
-            return []
-        valores = []
-        for a in args[args.index(opcao) + 1:]:
-            if a.startswith("--"):
-                break
-            valores.append(a)
-        return valores
-
     bloqueadas = lista("--disallowedTools")
     resposta = {
         "fontesDeConfiguracao": args[args.index("--setting-sources") + 1] if "--setting-sources" in args else None,

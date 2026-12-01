@@ -11,11 +11,12 @@ import {
   ESTADOS_DA_VERSAO,
   mapaDoCanvas,
   situacaoDaTela,
+  versaoVigente,
   type AutorDaVersao,
   type EstadoDaVersao,
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
-import { APROVACOES_VISUAIS, podeVerIdeia, type AprovacaoVisual } from './model'
+import { APROVACOES_VISUAIS, esperaDaConversa, podeVerIdeia, type AprovacaoVisual } from './model'
 
 export interface VersaoNoCanvas {
   id: string
@@ -36,9 +37,11 @@ export interface TelaNoCanvas {
   situacao: ReturnType<typeof situacaoDaTela>
   /** A mais nova primeiro. */
   versoes: VersaoNoCanvas[]
-  /** A versão mais nova que não foi recusada. */
+  /** A versão vigente (`versaoVigente`): a proposta ou a aprovada mais nova. */
   atualId: string | null
   removida: boolean
+  /** O pedido de mudança pendente (aberto ou com o parceiro), com a linha de espera da conversa. */
+  pedido: { estado: 'aberto' | 'em_curso'; espera: string } | null
 }
 
 export interface CanvasNaTela {
@@ -50,7 +53,10 @@ export interface CanvasNaTela {
     editor: 'doop' | 'flow'
     /** O erro da última sincronia (texto curto para o dono). */
     aviso: string | null
-    /** Com o Doop: alguma tela ainda sem frame ou versão atual ainda não enviada (a tela se atualiza). */
+    /**
+     * Com o Doop, alguma tela ainda sem frame ou versão atual ainda não enviada; ou um pedido de mudança com o
+     * parceiro (a tela se atualiza).
+     */
     sincronizando: boolean
   } | null
   /** DOOP_URL_PUBLICA + /c/<externoId>; null sem Doop ou sem o canvas no Doop ainda. */
@@ -86,6 +92,11 @@ const TELAS = {
         versaoExterna: true,
       },
     },
+    pedidos: {
+      where: { estado: { in: ['aberto', 'em_curso'] } },
+      take: 1,
+      select: { estado: true },
+    },
   },
 } satisfies Prisma.Canvas$telasArgs
 
@@ -113,12 +124,23 @@ function montarTelas(lidas: TelaLida[]): { mapa: CanvasNaTela['mapa']; telas: Te
         frameId: t.externoId,
         situacao: situacaoDaTela(versoes),
         versoes,
-        atualId: versoes.find((v) => v.estado !== 'recusada')?.id ?? null,
+        atualId: versaoVigente(versoes)?.id ?? null,
         removida: t.removidaNoDoopEm !== null,
+        pedido: pedidoPendente(t.pedidos[0]?.estado),
       }
     })
     .sort((a, b) => a.n - b.n)
   return { mapa, telas }
+}
+
+function pedidoPendente(estado: string | undefined): TelaNoCanvas['pedido'] {
+  if (estado !== 'aberto' && estado !== 'em_curso') return null
+  const espera =
+    esperaDaConversa(
+      { vezDoParceiro: estado === 'aberto', turnoEmCurso: estado === 'em_curso', ocupando: null },
+      new Date(),
+    ) ?? ''
+  return { estado, espera }
 }
 
 const identidadeDe = (v: unknown): string | null => {
@@ -163,13 +185,15 @@ export async function obterCanvas(s: Sujeito, ideiaId: string): Promise<CanvasNa
 
   const editor = c.editor === 'doop' ? 'doop' : 'flow'
   const { mapa, telas } = montarTelas(c.telas)
+  // um pedido de mudança com o parceiro também atualiza a tela até a versão nova chegar
   const sincronizando =
-    editor === 'doop' &&
-    c.telas.some((t) => {
-      if (t.removidaNoDoopEm !== null) return false
-      const atual = t.versoes.find((v) => v.estado !== 'recusada')
-      return t.externoId === null || (atual !== undefined && atual.versaoExterna === null)
-    })
+    c.telas.some((t) => t.pedidos.length > 0) ||
+    (editor === 'doop' &&
+      c.telas.some((t) => {
+        if (t.removidaNoDoopEm !== null) return false
+        const atual = versaoVigente(t.versoes)
+        return t.externoId === null || (atual !== null && atual.versaoExterna === null)
+      }))
   const url = urlPublicaDoDoop()
   return {
     ideia: base,

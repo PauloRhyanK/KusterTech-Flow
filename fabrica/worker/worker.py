@@ -293,6 +293,8 @@ class Worker:
             return qa.testar(tarefa, self.config, self.flow)
         if finalidade == "conversar":
             return self._conversar(tarefa, cancelar)
+        if finalidade == "desenhar":
+            return self._desenhar(tarefa, cancelar)
         base = self.github.branch_padrao(repo)
         url = self.config.url_do_repo.format(repo=repo)
         cabecalho = workspace_.cabecalho_do_token(self.config.token_do_github)
@@ -457,6 +459,16 @@ class Worker:
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
             config_git=config_git, archify=self.config.archify,
+        )
+
+    def _desenhar(self, tarefa: dict, cancelar: threading.Event) -> dict:
+        """Turno `desenhar` do Estúdio (E8a): uma tela numa pasta vazia; nem consulta o GitHub."""
+        modelo = self._modelo(tarefa, "parceiro")
+        if modelo is None:
+            return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
+        return estudio.desenhar(
+            tarefa, self.workspace, self._rodar_agente, self._conta.binario, modelo, cancelar,
+            self.config.prazo_da_conversa_s,
         )
 
     def _modelo(self, tarefa: dict, papel_padrao: str) -> str | None:

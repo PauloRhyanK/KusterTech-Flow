@@ -12,10 +12,11 @@ import {
   MAX_TRILHA,
   normalizarNavegacao,
   planoDaSincronia,
+  versaoVigente,
   type AcaoDaSincronia,
   type TelaParaSincronia,
 } from './canvas'
-import { avisarVersaoNovaDeTelaUsada } from './canvas-service'
+import { avisarVersaoNovaDeTelaUsada, reabrirPedidoSobre } from './canvas-service'
 import { ErroDoDoop, type ClienteDoop, type FrameNoDoop, type TipoDeErroDoDoop } from './doop'
 
 export const INTERVALO_DA_SINCRONIA_MS = 20_000
@@ -135,7 +136,9 @@ async function telasParaSincronia(canvasId: string): Promise<TelaParaSincronia[]
     },
   })
   return telas.map((t) => {
-    const atual = t.versoes[0] ?? null
+    // a vigente, nunca uma `antiga`/`substituida` mais nova: a versão desatualizada do parceiro não vai ao Doop
+    // por cima da edição do dono (decisão 14), e "Manter" leva a aprovada de volta
+    const atual = versaoVigente(t.versoes)
     const aprovada = t.versoes.find((v) => v.estado === 'aprovada') ?? null
     return {
       id: t.id,
@@ -324,7 +327,12 @@ async function trazerEdicao(
           versaoExterna: lido.versao,
         },
       })
-      // propostas do Flow que não chegaram ao Doop: feitas sobre versão desatualizada
+      // propostas do Flow que não chegaram ao Doop: feitas sobre versão desatualizada; o pedido de mudança que
+      // gerou alguma delas volta aberto sobre a versão do dono (E8a)
+      const desatualizadas = await tx.versaoDaTela.findMany({
+        where: { telaId, estado: 'proposta', versaoExterna: null, pedidoId: { not: null } },
+        select: { pedidoId: true },
+      })
       await tx.versaoDaTela.updateMany({
         where: { telaId, estado: 'proposta', versaoExterna: null },
         data: {
@@ -337,6 +345,12 @@ async function trazerEdicao(
         where: { telaId, estado: 'proposta', id: { not: nova.id } },
         data: { estado: 'antiga' },
       })
+      // pedido ainda aberto passa a valer sobre a versão do dono; o em curso é resolvido quando o turno volta
+      await tx.pedidoNaTela.updateMany({
+        where: { telaId, estado: 'aberto' },
+        data: { versaoBaseId: nova.id },
+      })
+      for (const d of desatualizadas) await reabrirPedidoSobre(tx, d.pedidoId!, nova.id, agora)
       // E10: a aprovada continua valendo nas demandas até o dono aprovar a edição no Flow; a ideia avisa
       await avisarVersaoNovaDeTelaUsada(tx, telaId, nova.numero, agora)
       await lembrar()

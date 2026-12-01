@@ -2079,6 +2079,7 @@ model TelaDoCanvas {
   criadaEm         DateTime       @default(now())
   canvas           Canvas         @relation(fields: [canvasId], references: [id], onDelete: Cascade)
   versoes          VersaoDaTela[]
+  pedidos          PedidoNaTela[]
 
   @@index([canvasId, ordem])
 }
@@ -2102,6 +2103,8 @@ model VersaoDaTela {
   observacao    String?
   /// ETag do Doop desta versão (trazida de lá ou depois de enviada); null = ainda não está no Doop.
   versaoExterna String?
+  /// O pedido de mudança que gerou esta versão (turno `desenhar`).
+  pedidoId      String?      @unique
   aprovadaPorId String?
   aprovadaEm    DateTime?
   criadaEm      DateTime     @default(now())
@@ -2110,6 +2113,26 @@ model VersaoDaTela {
 
   @@unique([telaId, numero])
   @@unique([telaId, versaoExterna])
+}
+
+/// Pedido de mudança num elemento de uma tela (E8a): o turno `desenhar` gera a versão nova só desta tela.
+model PedidoNaTela {
+  id             String       @id @default(uuid())
+  telaId         String
+  /// A versão sobre a qual o dono pediu; o seletor do elemento só vale para ela.
+  versaoBaseId   String
+  /// { doopId: string | null, seletor, nome, texto }
+  elemento       Json
+  texto          String
+  /// aberto | em_curso | atendido | falhou (um aberto ou em curso por tela: índice parcial na migração)
+  estado         String       @default("aberto")
+  turnoId        String?      @unique
+  versaoGeradaId String?      @unique
+  criadoPorId    String?
+  criadoEm       DateTime     @default(now())
+  tela           TelaDoCanvas @relation(fields: [telaId], references: [id], onDelete: Cascade)
+
+  @@index([estado, criadoEm])
 }
 
 model MensagemDaIdeia {

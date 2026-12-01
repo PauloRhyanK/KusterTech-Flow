@@ -1,9 +1,14 @@
 'use client'
 
-import { useId, useState, type FormEvent } from 'react'
+import { useActionState, useId, useState, type FormEvent } from 'react'
+import { Check } from 'lucide-react'
+import {
+  pedirMudancaAction,
+  type EstadoDoInspetor,
+} from '@/app/(app)/estudio/[ideiaId]/canvas/actions'
 import { BadgeDeEstado } from '@/lib/ui/badge-de-estado'
 import { cn } from '@/lib/utils'
-import { lerLinkDoElemento, rotuloDaVersao } from '@/modules/estudio/canvas'
+import { lerLinkDoElemento, rotuloDaVersao, versaoVigente } from '@/modules/estudio/canvas'
 import type { TelaNoCanvas } from '@/modules/estudio/canvas-queries'
 
 export interface ElementoSelecionado {
@@ -58,7 +63,7 @@ function LinkDoElemento({
     aoSelecionar({
       telaId: tela.id,
       doopId: lido.elemento,
-      seletor: '',
+      seletor: `[data-doop-id="${lido.elemento}"]`,
       nome: 'Elemento do Doop',
       texto: '',
     })
@@ -90,56 +95,124 @@ function LinkDoElemento({
   )
 }
 
+/**
+ * "Pedir ao parceiro" (tela 4): o texto do pedido sobre a versão vigente da tela do elemento escolhido. Depois do
+ * envio, a confirmação com a próxima versão; o motivo de recusa aparece aqui mesmo.
+ */
+function PedirMudanca({
+  ideiaId,
+  selecao,
+  tela,
+}: {
+  ideiaId: string
+  selecao: ElementoSelecionado
+  tela: TelaNoCanvas | undefined
+}) {
+  const idPedido = useId()
+  const [texto, setTexto] = useState('')
+  const [estado, acao, enviando] = useActionState<EstadoDoInspetor, FormData>(
+    async (anterior, form) => {
+      const r = await pedirMudancaAction(anterior, form)
+      if (r.enviado) setTexto('')
+      return r
+    },
+    {},
+  )
+  const base = tela ? versaoVigente(tela.versoes) : null
+  const pendente = tela?.pedido ?? null
+  const elemento = {
+    doopId: selecao.doopId,
+    seletor: selecao.seletor,
+    nome: selecao.nome,
+    texto: selecao.texto,
+  }
+  return (
+    <form action={acao} className="mt-2">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      <input type="hidden" name="telaId" value={selecao.telaId} />
+      <input type="hidden" name="versaoBaseId" value={base?.id ?? ''} />
+      <input type="hidden" name="elemento" value={JSON.stringify(elemento)} />
+      <p className="text-xs text-text-secondary">Selecionado</p>
+      <p className="text-sm text-text-primary">
+        <strong className="font-semibold">{selecao.nome}</strong> ·{' '}
+        <span className="text-text-secondary">Tela {tela?.n ?? '?'}</span>
+      </p>
+      <label htmlFor={idPedido} className="sr-only">
+        O que mudar
+      </label>
+      <textarea
+        id={idPedido}
+        name="texto"
+        value={texto}
+        onChange={(e) => setTexto(e.target.value)}
+        maxLength={1000}
+        placeholder="Ex.: deixar maior e escrever 'Quero este horário'"
+        className="mt-2 min-h-[76px] w-full resize-y rounded-padrao border border-border-strong bg-background px-2.5 py-2 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="submit"
+          disabled={enviando || texto.trim() === '' || !base || pendente !== null}
+          className={BOTAO_PRIMARIO}
+        >
+          Pedir ao parceiro
+        </button>
+        <span className="text-xs text-text-tertiary">Gera uma nova versão só desta tela.</span>
+      </div>
+      {estado.erro ? (
+        <p role="alert" className="mt-2 text-xs text-erro">
+          {estado.erro}
+        </p>
+      ) : null}
+      {estado.enviado ? (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-sucesso">
+          <Check aria-hidden="true" className="size-3.5" />
+          {`Pedido enviado. A v${estado.enviado.versao} da tela ${estado.enviado.tela} aparece aqui.`}
+        </p>
+      ) : null}
+    </form>
+  )
+}
+
 /** Coluna direita do Canvas (folha de baixo no celular): pedir mudança e as versões da tela escolhida. */
 export function Inspetor({
+  ideiaId,
   tela,
   telas,
   selecao,
   doopUrl,
   aoSelecionar,
 }: {
+  ideiaId: string
   tela: TelaNoCanvas | null
   telas: TelaNoCanvas[]
   selecao: ElementoSelecionado | null
   doopUrl: string | null
   aoSelecionar: (s: ElementoSelecionado) => void
 }) {
-  const idPedido = useId()
   const daSelecao = selecao ? telas.find((t) => t.id === selecao.telaId) : undefined
+  const pendente = (daSelecao ?? tela)?.pedido ?? null
   return (
     <div className="flex flex-col gap-4">
       <section>
         <h2 className={ROTULO}>Pedir mudança</h2>
         {selecao ? (
-          <div className="mt-2">
-            <p className="text-xs text-text-secondary">Selecionado</p>
-            <p className="text-sm text-text-primary">
-              <strong className="font-semibold">{selecao.nome}</strong> ·{' '}
-              <span className="text-text-secondary">Tela {daSelecao?.n ?? '?'}</span>
-            </p>
-            <label htmlFor={idPedido} className="sr-only">
-              O que mudar
-            </label>
-            <textarea
-              id={idPedido}
-              placeholder="Ex.: deixar maior e escrever 'Quero este horário'"
-              className="mt-2 min-h-[76px] w-full resize-y rounded-padrao border border-border-strong bg-background px-2.5 py-2 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-            />
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              {/* o envio chega no E8a (pedido na tela e o turno desenhar) */}
-              <button type="button" disabled className={BOTAO_PRIMARIO}>
-                Pedir ao parceiro
-              </button>
-              <span className="text-xs text-text-tertiary">
-                Gera uma nova versão só desta tela.
-              </span>
-            </div>
-          </div>
+          <PedirMudanca
+            key={`${selecao.telaId}:${selecao.seletor}`}
+            ideiaId={ideiaId}
+            selecao={selecao}
+            tela={daSelecao}
+          />
         ) : (
           <p className="mt-2 rounded-padrao border border-dashed border-border-strong p-3.5 text-center text-[13px] text-text-secondary">
             Toque num elemento da tela para pedir uma mudança só nele.
           </p>
         )}
+        {pendente ? (
+          <p role="status" className="mt-2 text-xs text-text-secondary">
+            {pendente.espera}
+          </p>
+        ) : null}
         {doopUrl ? (
           <LinkDoElemento doopUrl={doopUrl} telas={telas} aoSelecionar={aoSelecionar} />
         ) : null}

@@ -15,6 +15,7 @@ import {
   podeConsolidar,
   projetoServeAoEscopo,
   resumoDaIdeia,
+  vezDoDesenho,
   vezDoTurnoDoEstudio,
   type EscopoDaIdeia,
   type FotoDaIdeia,
@@ -286,6 +287,41 @@ describe('vezDoTurnoDoEstudio', () => {
   })
   it('sem nada para fazer → null', () => {
     expect(vezDoTurnoDoEstudio(foto(), AGORA)).toBeNull()
+  })
+})
+
+describe('vezDoDesenho', () => {
+  const pedido = { id: 'p1', criadoEm: antes(5) }
+  const f = (o: Partial<Parameters<typeof vezDoDesenho>[0]> = {}) => ({
+    ideiaExplorando: true,
+    turnoEmCurso: false,
+    pedidoAberto: pedido,
+    ultimoTurno: null,
+    falhasSeguidas: 0,
+    ...o,
+  })
+  it('pedido aberto e nada em curso → desenhar', () => {
+    expect(vezDoDesenho(f(), AGORA)).toEqual({ tipo: 'desenhar', pedidoId: 'p1' })
+  })
+  it('sem pedido aberto → null', () => {
+    expect(vezDoDesenho(f({ pedidoAberto: null }), AGORA)).toBeNull()
+  })
+  it('turno em curso → null', () => {
+    expect(vezDoDesenho(f({ turnoEmCurso: true }), AGORA)).toBeNull()
+  })
+  it('ideia fora de explorando → null', () => {
+    expect(vezDoDesenho(f({ ideiaExplorando: false }), AGORA)).toBeNull()
+  })
+  it('3 falhas seguidas → null (o aviso é o do conversar)', () => {
+    expect(vezDoDesenho(f({ falhasSeguidas: 3 }), AGORA)).toBeNull()
+  })
+  it('falha recente espera o recuo; depois do recuo tenta de novo', () => {
+    const ultimoTurno = { falhou: true, em: antes(1), tentarDepoisDe: depois(2) }
+    expect(vezDoDesenho(f({ ultimoTurno, falhasSeguidas: 1 }), AGORA)).toBeNull()
+    expect(vezDoDesenho(f({ ultimoTurno, falhasSeguidas: 1 }), depois(3))).toEqual({
+      tipo: 'desenhar',
+      pedidoId: 'p1',
+    })
   })
 })
 

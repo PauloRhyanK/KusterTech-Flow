@@ -2,6 +2,7 @@
  * Regras puras do Canvas (P1): estados das versões, mapa das telas, navegação do protótipo, link do elemento do
  * Doop e o plano da sincronia. Sem DOM e sem banco: o HTML é lido por expressões sobre atributos.
  */
+import { z } from 'zod'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 import type { FrameNoDoop } from './doop'
 
@@ -33,10 +34,10 @@ export function situacaoDaTela(versoes: readonly { numero: number; estado: Estad
   atual: number | null
   aprovada: number | null
 } {
-  const validas = versoes.filter((v) => v.estado !== 'recusada')
-  if (validas.length === 0)
-    return { bola: 'neutra', rotulo: 'Rascunho', atual: null, aprovada: null }
-  const atual = Math.max(...validas.map((v) => v.numero))
+  // a vigente (decisão 14): uma `antiga` mais nova (feita sobre versão desatualizada) não é a atual
+  const vigente = versaoVigente([...versoes].sort((a, b) => b.numero - a.numero))
+  if (vigente === null) return { bola: 'neutra', rotulo: 'Rascunho', atual: null, aprovada: null }
+  const atual = vigente.numero
   const aprovada = versoes.find((v) => v.estado === 'aprovada')?.numero ?? null
   if (aprovada !== null && aprovada === atual) {
     return { bola: 'ok', rotulo: `Aprovada v${aprovada}`, atual, aprovada }
@@ -177,7 +178,7 @@ export interface TelaParaSincronia {
   externoId: string | null
   versaoExterna: string | null
   removidaNoDoop: boolean
-  /** A versão mais nova que não foi recusada, e a aprovada. */
+  /** A versão vigente (`versaoVigente`: a proposta ou a aprovada mais nova), e a aprovada. */
   atual: { id: string; numero: number; versaoExterna: string | null } | null
   aprovada: { id: string; versaoExterna: string | null } | null
 }
@@ -298,6 +299,75 @@ export function versaoVigente<V extends { numero: number; estado: string }>(
     versoes.find((v) => v.estado !== 'recusada') ??
     null
   )
+}
+
+// ---------------------------------------------------------------- pedido de mudança e aprovação (E8)
+
+/** O elemento escolhido numa tela: do visualizador próprio (seleção) ou do link do elemento do Doop. */
+export const elementoSchema = z.strictObject({
+  doopId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,80}$/)
+    .nullable(),
+  seletor: z.string().min(1).max(400),
+  nome: z.string().min(1).max(60),
+  texto: z.string().max(120),
+})
+export type ElementoDaTela = z.infer<typeof elementoSchema>
+
+/** O pedido de mudança "Pedir ao parceiro" (tela 4). */
+export function podePedirMudanca(e: {
+  ideiaEstado: string
+  versaoBaseEhAtual: boolean
+  pedidoAbertoNaTela: boolean
+  texto: string
+}): { ok: true } | { ok: false; motivo: string } {
+  if (e.ideiaEstado !== 'explorando')
+    return { ok: false, motivo: 'Comece a conversa antes de pedir.' }
+  if (!e.versaoBaseEhAtual) return { ok: false, motivo: 'Há uma versão mais nova desta tela.' }
+  if (e.pedidoAbertoNaTela) {
+    return { ok: false, motivo: 'Já há um pedido nesta tela; espere o parceiro.' }
+  }
+  if (e.texto.trim() === '') return { ok: false, motivo: 'Diga o que mudar.' }
+  return { ok: true }
+}
+
+/** Só o dono aprova, no Flow, e só a proposta mais nova da tela (decisão 11). */
+export function podeAprovar(e: {
+  estado: EstadoDaVersao
+  ehAMaisNova: boolean
+}): { ok: true } | { ok: false; motivo: string } {
+  if (e.estado !== 'proposta') {
+    return { ok: false, motivo: 'Só uma versão proposta pode ser aprovada.' }
+  }
+  if (!e.ehAMaisNova) return { ok: false, motivo: 'Há uma versão mais nova desta tela.' }
+  return { ok: true }
+}
+
+/**
+ * Os estados que mudam ao aprovar: a nova aprovada, a aprovada anterior `substituida` e as propostas anteriores
+ * `antiga`. Uma aprovada por tela (o índice parcial do banco garante o mesmo).
+ */
+export function efeitoDaAprovacao(
+  versoes: readonly { id: string; estado: EstadoDaVersao }[],
+  aprovarId: string,
+): { id: string; estado: EstadoDaVersao }[] {
+  const mudancas: { id: string; estado: EstadoDaVersao }[] = [{ id: aprovarId, estado: 'aprovada' }]
+  for (const v of versoes) {
+    if (v.id === aprovarId) continue
+    if (v.estado === 'aprovada') mudancas.push({ id: v.id, estado: 'substituida' })
+    else if (v.estado === 'proposta') mudancas.push({ id: v.id, estado: 'antiga' })
+  }
+  return mudancas
+}
+
+/** "Manter a v2": a proposta é recusada e a aprovada volta a ser a atual (a sincronia a leva ao Doop). */
+export function efeitoDeManter(
+  versoes: readonly { id: string; numero: number; estado: EstadoDaVersao }[],
+  recusarId: string,
+): { id: string; estado: EstadoDaVersao }[] {
+  const v = versoes.find((x) => x.id === recusarId)
+  return v?.estado === 'proposta' ? [{ id: v.id, estado: 'recusada' }] : []
 }
 
 // ---------------------------------------------------------------- telas na demanda (E10)
