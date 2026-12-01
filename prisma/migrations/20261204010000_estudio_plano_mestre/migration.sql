@@ -67,3 +67,14 @@ ALTER TABLE "PlanoMestre" ADD CONSTRAINT "PlanoMestre_projetoId_fkey" FOREIGN KE
 
 -- AddForeignKey
 ALTER TABLE "RevisaoDoPlanoMestre" ADD CONSTRAINT "RevisaoDoPlanoMestre_planoMestreId_fkey" FOREIGN KEY ("planoMestreId") REFERENCES "PlanoMestre"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Os turnos do plano mestre são de uma ideia (nunca de uma demanda). A lista leva todas as finalidades do
+-- Estúdio na P2 (`especialista` do E12, `consolidar` deste incremento, `criticar_plano` do E15a), para a ordem
+-- de chegada das migrações não tirar nenhuma.
+ALTER TABLE "TurnoDePlanejamento" DROP CONSTRAINT "TurnoDePlanejamento_finalidade_valida";
+ALTER TABLE "TurnoDePlanejamento" ADD CONSTRAINT "TurnoDePlanejamento_finalidade_valida" CHECK ("finalidade" IN ('planejar', 'criticar', 'testar', 'conversar', 'desenhar', 'especialista', 'consolidar', 'criticar_plano'));
+ALTER TABLE "TurnoDePlanejamento" DROP CONSTRAINT "TurnoDePlanejamento_dono_unico";
+ALTER TABLE "TurnoDePlanejamento" ADD CONSTRAINT "TurnoDePlanejamento_dono_unico" CHECK (
+  ("demandaId" IS NOT NULL AND "ideiaId" IS NULL AND "finalidade" NOT IN ('conversar', 'desenhar', 'especialista', 'consolidar', 'criticar_plano'))
+  OR ("ideiaId" IS NOT NULL AND "demandaId" IS NULL AND "finalidade" IN ('conversar', 'desenhar', 'especialista', 'consolidar', 'criticar_plano'))
+);
