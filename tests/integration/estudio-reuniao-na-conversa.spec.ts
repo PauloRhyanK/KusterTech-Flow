@@ -233,6 +233,26 @@ describe('reuniões para anexar na ideia', () => {
     expect((await reunioesParaAnexarNaIdeia(admin, comPortal)).map((r) => r.id)).toContain(doPortal)
   })
 
+  test('ideia sem cliente num projeto compartilhado não recebe a reunião de um cliente que não marcou', async () => {
+    const doPortal = await reuniao({ clienteId: portal, titulo: 'Reunião com o portal' })
+    const semCliente = await reuniao({ clienteId: null, titulo: 'Reunião interna' })
+    const ideiaId = await ideia({ clienteId: null })
+    const lista = (await reunioesParaAnexarNaIdeia(admin, ideiaId)).map((r) => r.id)
+    expect(lista).toContain(semCliente)
+    expect(lista).not.toContain(doPortal)
+    await expect(anexarReuniaoNaIdeia(admin, ideiaId, doPortal, AGORA)).rejects.toEqual(
+      new ErroDeDominio('Reunião não encontrada neste projeto.'),
+    )
+    // mesmo gravada na conversa por outro caminho, não vai ao pacote
+    await db.mensagemDaIdeia.create({
+      data: { ideiaId, autor: 'dono', texto: 'Anexei.', reuniaoId: doPortal, criadaEm: AGORA },
+    })
+    expect(conversa(await pedir(min(1))).reunioes).toEqual([])
+    // com o cliente marcado no escopo, serve
+    const marcada = await ideia({ clienteId: null, clientesNoEscopo: [portal] })
+    expect((await reunioesParaAnexarNaIdeia(admin, marcada)).map((r) => r.id)).toContain(doPortal)
+  })
+
   test('leitor sem podeVerIdeia recebe Ideia não encontrada.', async () => {
     const pronta = await reuniao()
     const ideiaId = await ideia()

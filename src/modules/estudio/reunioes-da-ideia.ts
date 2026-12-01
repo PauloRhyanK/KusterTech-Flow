@@ -47,7 +47,8 @@ interface FonteDoEscopo {
 
 /**
  * A fonte serve à ideia: a da própria ideia sempre; a do projeto pelo `escopoPermitido` da ideia e, se é de um
- * cliente, só para a ideia desse cliente ou para a que marcou esse cliente (nada vaza de um cliente a outro).
+ * cliente, só para a ideia desse cliente ou para a que marcou esse cliente no escopo (nada vaza de um cliente a
+ * outro; ideia sem cliente num projeto compartilhado só vê o cliente que marcou).
  */
 export function fonteServeAIdeia(
   ideia: IdeiaDoEscopo,
@@ -65,7 +66,6 @@ export function fonteServeAIdeia(
   if (!permitido) return false
   return (
     f.clienteId === null ||
-    ideia.clienteId === null ||
     f.clienteId === ideia.clienteId ||
     ideia.escopo.clientes.includes(f.clienteId)
   )
