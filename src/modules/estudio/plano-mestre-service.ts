@@ -12,13 +12,21 @@ import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { texto as textoDoContrato } from '@/modules/fabrica-operacao/contrato-do-planejamento'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
+import { moduloAtivo } from '@/lib/modulos'
+import { abrirDemanda, TRAVA_DOS_EVENTOS_SQL } from '@/modules/demandas/service'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
-import { podeConsolidar, podeVerIdeia, type EstadoDaIdeia } from './model'
+import { respostaDaConsolidacaoSchema } from './contrato'
+import { nivelDaTela, podeConsolidar, podeVerIdeia, type EstadoDaIdeia } from './model'
 import {
   achadosDaRevisao,
   ehAcaoNoAchado,
+  ehEstadoDoPlanoMestre,
   estadoDepoisDaCritica,
+  filhasDaAprovacao,
+  lerBaseDoPainel,
   lerCritica,
+  podeAprovarPlanoMestre,
+  PODE_APROVAR,
   type AcaoNoAchado,
 } from './plano-mestre'
 import {
@@ -28,6 +36,7 @@ import {
   TRAVA_DA_IDEIA,
   type Consolidacao,
 } from './service'
+import { painelDoPlano } from './turno-plano-mestre'
 
 type Tx = Prisma.TransactionClient
 
@@ -434,5 +443,227 @@ export async function pedirRevisaoDoCritico(
     }
     await tx.planoMestre.update({ where: { id: plano.id }, data: { estado: 'em_critica' } })
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+  })
+}
+
+// ---------------------------------------------------------------- aprovação (E14a)
+
+export const PLANO_MUDOU = (numero: number) =>
+  `O plano mudou: veja a versão ${numero} antes de aprovar.`
+export const TELA_MUDOU = 'Uma tela mudou depois do plano; consolide de novo.'
+export const REPOSITORIO_SAIU = (ordem: number) =>
+  `O repositório da demanda ${ordem} não está mais disponível; consolide de novo.`
+export const PROJETO_ARQUIVADO = 'Projeto arquivado não recebe demandas.'
+export const MENSAGEM_DA_APROVACAO =
+  'Plano aprovado. A Fábrica recebeu a demanda 1; as outras começam sozinhas quando as anteriores estiverem no ar.'
+
+/**
+ * O dono aprova o plano mestre (tela 8, decisão 9): confere de novo, dentro da transação e sob as travas, tudo o
+ * que `podeAprovarPlanoMestre` confere (a revisão é a última, criticada, sem bloqueador aberto, importantes
+ * decididos, mesmo painel, plano `pronto`, sem turno correndo, Fábrica 2.0 no projeto) e o **hash** do que a tela
+ * mostrou; abre todas as filhas pelo `abrirDemanda` (motor v2), em ordem topológica, com as dependências por id, o
+ * escopo aprovado, os critérios e as telas aprovadas lidas agora; libera quem não depende de nada. Qualquer falha
+ * desfaz todas as filhas. Ordem das travas: eventos (compartilhada) → ideia → linha da ideia → plano mestre →
+ * telas; sem a TRAVA_DO_PLANEJAMENTO (quem abre demanda nunca a pega). Clique duplo: o segundo espera a trava da
+ * ideia e recebe "Este plano já foi aprovado.".
+ */
+export async function aprovarPlanoMestre(
+  s: Sujeito,
+  ideiaId: string,
+  e: { revisaoId: string; hash: string },
+  agora: Date = new Date(),
+): Promise<{ demandas: { id: string; ordem: number; liberada: boolean }[] }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  // as filhas nascem deste clique, como no `criarDemanda`
+  exigirPermissao(s, 'projetos.gerenciar')
+  if (!moduloAtivo('estudio')) throw new ErroDeDominio('Ideia não encontrada.')
+  await ideiaDoLeitor(s, ideiaId)
+  return db.$transaction(async (tx) => {
+    // a trava compartilhada dos eventos antes de tudo, como o `abrirDemanda` pega (ordem das travas, P2)
+    await tx.$executeRaw(TRAVA_DOS_EVENTOS_SQL)
+    await travarIdeia(tx, ideiaId)
+    const preso = await planoPreso(tx, ideiaId)
+    if (!preso) throw new ErroDeDominio('Esta ideia não tem plano mestre.')
+    const plano = await tx.planoMestre.findUniqueOrThrow({ where: { id: preso.id } })
+    if (plano.estado === 'aprovado') throw new ErroDeDominio(PLANO_JA_APROVADO)
+    const ideia = await tx.ideia.findUniqueOrThrow({ where: { id: ideiaId } })
+    if (ideia.estado !== 'explorando') throw new ErroDeDominio(PODE_APROVAR.naoPronto)
+    // o escopo pode ter mudado em "Como vamos trabalhar" desde o pedido
+    if (ideia.projetoId === null) await conferirClientesDoEscopo(tx, ideiaId, plano.projetoId)
+    const revisao = await tx.revisaoDoPlanoMestre.findUnique({
+      where: { id: e.revisaoId },
+      include: { decisoes: true },
+    })
+    if (!revisao || revisao.planoMestreId !== plano.id) {
+      throw new ErroDeDominio('Esta versão do plano não é desta ideia.')
+    }
+    const ultima = await tx.revisaoDoPlanoMestre.findFirstOrThrow({
+      where: { planoMestreId: plano.id },
+      orderBy: { numero: 'desc' },
+      select: { id: true, numero: true },
+    })
+    if (ultima.id !== revisao.id || revisao.hash !== e.hash) {
+      throw new ErroDeDominio(PLANO_MUDOU(ultima.numero))
+    }
+    const conteudo = respostaDaConsolidacaoSchema.safeParse(revisao.conteudo)
+    if (!conteudo.success || conteudo.data.tipo !== 'plano_mestre') {
+      throw new ErroDeDominio(PODE_APROVAR.naoPronto)
+    }
+    // as telas do plano presas depois do plano mestre (ordem das travas)
+    const telasDoPlano = [...new Set(conteudo.data.demandas.flatMap((d) => d.telas))].sort()
+    if (telasDoPlano.length > 0) {
+      await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join(telasDoPlano)}) ORDER BY id FOR UPDATE`
+    }
+    const { ctx, base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
+    const turnos = await tx.turnoDePlanejamento.count({
+      where: { ideiaId, encerradoEm: null, reservaExpiraEm: { gt: agora } },
+    })
+    const projeto = await tx.projeto.findUniqueOrThrow({
+      where: { id: plano.projetoId },
+      select: { motorPadrao: true, arquivadoEm: true },
+    })
+    const decisoes = revisao.decisoes.map((d) => ({
+      indice: d.indice,
+      acao: d.acao as AcaoNoAchado,
+      nota: d.nota,
+      por: d.decididoPorId ?? '',
+      em: d.decididoEm,
+    }))
+    const achados = achadosDaRevisao(revisao.critica, decisoes)
+    const pode = podeAprovarPlanoMestre({
+      plano: { estado: ehEstadoDoPlanoMestre(plano.estado) ? plano.estado : 'cancelado' },
+      revisao: {
+        estado: revisao.estado,
+        hash: revisao.hash,
+        base: lerBaseDoPainel(revisao.baseDoPainel),
+      },
+      ultima: true,
+      baseAgora,
+      achados,
+      turnoEmCurso: turnos > 0,
+      moduloFabrica: moduloAtivo('fabrica-operacao'),
+      motorV2: projeto.motorPadrao === 'v2',
+    })
+    if (!pode.ok) throw new ErroDeDominio(pode.motivo)
+    if (projeto.arquivadoEm !== null) throw new ErroDeDominio(PROJETO_ARQUIVADO)
+
+    // as telas aprovadas lidas agora: cada uma tem de estar na base que o dono viu, sem versão nova esperando
+    const lidas = await telasParaConsolidar(tx, ideiaId)
+    const versaoDaTela = new Map<string, string>()
+    const naBase = new Set(lerBaseDoPainel(revisao.baseDoPainel).telas)
+    for (const t of lidas?.telas ?? []) {
+      if (t.resultado.ok && naBase.has(t.resultado.versaoId)) {
+        versaoDaTela.set(t.id, t.resultado.versaoId)
+      }
+    }
+    if (telasDoPlano.some((t) => !versaoDaTela.has(t))) throw new ErroDeDominio(TELA_MUDOU)
+
+    const painel = await tx.registroDaIdeia.findMany({
+      where: { ideiaId, tipo: 'decisao', estado: 'aprovada' },
+      orderBy: { criadoEm: 'asc' },
+      select: { texto: true },
+    })
+    const materiais = await tx.materialDaIdeia.findMany({
+      where: { ideiaId },
+      orderBy: { criadoEm: 'asc' },
+      select: { titulo: true },
+    })
+    const filhas = filhasDaAprovacao({
+      plano: conteudo.data,
+      tituloDaIdeia: plano.titulo,
+      pedidoDoCliente: ideia.pedidoDoCliente,
+      nivelDaIdeia: nivelDaTela(ideia.nivelDeExecucao),
+      decisoesAprovadas: painel.map((r) => r.texto),
+      materiais: materiais.map((m) => m.titulo),
+      riscosAceitos: achados
+        .filter((a) => a.classe === 'importante' && a.decisao?.acao === 'aceitar_risco')
+        .map((a) => a.texto),
+      pendenciasAbertas: ctx.pendenciasAbertas.map((p) => ({ id: p.id, texto: p.texto ?? '' })),
+    })
+    const ativos = new Set(ctx.repositorios)
+    const ids = new Map<string, string>()
+    const criadas: { id: string; ordem: number; liberada: boolean }[] = []
+    for (const f of filhas) {
+      if (!ativos.has(f.repositorioId)) throw new ErroDeDominio(REPOSITORIO_SAIU(f.ordem))
+      const { id } = await abrirDemanda(
+        tx,
+        {
+          projetoId: plano.projetoId,
+          repositorioId: f.repositorioId,
+          titulo: f.titulo,
+          descricao: f.descricao,
+          tipo: null,
+          nivel: f.nivel,
+          planejamentoPesado: ideia.planejamentoPesado,
+          // o que o dono escolheu para a ideia vale para todas as filhas (Pergunta 10); vazio, a Fábrica escolhe
+          modeloEscolhido: ideia.modeloEscolhido,
+          temTela: f.temTela,
+          origem: 'flow',
+          usuarioId: s.usuarioId,
+          ideiaId,
+        },
+        agora,
+      )
+      ids.set(f.chave, id)
+      await tx.demanda.update({
+        where: { id },
+        data: {
+          planoMestreId: plano.id,
+          ordemNoPlano: f.ordem,
+          dependeDe: f.dependeDe.map((c) => ids.get(c)!),
+          aguardaDecisao: f.aguarda,
+          criteriosDoPlano: f.criterios,
+          escopoDoPlano: f.escopo,
+          telasAprovadas: f.telas.map((t) => versaoDaTela.get(t)!),
+          ...(f.liberadaNaAprovacao
+            ? {
+                liberadaEm: agora,
+                liberacao: {
+                  em: agora.toISOString(),
+                  motivo: 'aprovacao',
+                  dependencias: [],
+                  pendencias: [],
+                },
+              }
+            : {}),
+        },
+      })
+      criadas.push({ id, ordem: f.ordem, liberada: f.liberadaNaAprovacao })
+    }
+    await tx.revisaoDoPlanoMestre.update({
+      where: { id: revisao.id },
+      data: { estado: 'aprovada' },
+    })
+    await tx.planoMestre.update({
+      where: { id: plano.id },
+      data: {
+        estado: 'aprovado',
+        aprovadoPorId: s.usuarioId,
+        aprovadoEm: agora,
+        revisaoAprovadaId: revisao.id,
+      },
+    })
+    // o Canvas fica com o projeto (E10) e continua aberto para as próximas evoluções
+    await tx.canvas.updateMany({ where: { ideiaId }, data: { projetoId: plano.projetoId } })
+    await tx.turnoDePlanejamento.updateMany({
+      where: { ideiaId, encerradoEm: null },
+      data: {
+        encerradoEm: agora,
+        reservaExpiraEm: null,
+        resultado: { tipo: 'obsoleto', motivo: 'o plano mestre foi aprovado' },
+      },
+    })
+    await tx.ideia.update({
+      where: { id: ideiaId },
+      data: {
+        estado: 'consolidada',
+        ...(ideia.projetoId === null ? { projetoId: plano.projetoId } : {}),
+        atualizadaEm: agora,
+      },
+    })
+    await tx.mensagemDaIdeia.create({
+      data: { ideiaId, autor: 'sistema', texto: MENSAGEM_DA_APROVACAO, criadaEm: agora },
+    })
+    return { demandas: criadas }
   })
 }
