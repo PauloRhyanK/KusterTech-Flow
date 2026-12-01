@@ -725,8 +725,11 @@ export async function obterArquivoParaExibir(
     select: { nome: true, conteudo: true, tipo: true, demanda: { select: { ideiaId: true } } },
   })
   if (!a) return null
-  // a imagem da tela aprovada (E20) só para quem vê a ideia da demanda
-  if (a.tipo === 'COMPARACAO' && !(await podeVerAIdeiaDaDemanda(sujeito, a.demanda.ideiaId))) {
+  // a imagem da tela aprovada (E20) só com o módulo do Estúdio e para quem vê a ideia da demanda
+  if (
+    a.tipo === 'COMPARACAO' &&
+    (!moduloAtivo('estudio') || !(await podeVerAIdeiaDaDemanda(sujeito, a.demanda.ideiaId)))
+  ) {
     return null
   }
   const corpo = await lerArquivo(demandaId, arquivoId)

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { caminhoDoArquivo } from '@/modules/demandas/arquivos'
 import { abrirDemanda } from '@/modules/demandas/service'
 import { obterArquivoParaExibir, obterPaginaDaDemanda } from '@/modules/demandas/queries'
 import { criarUsuario } from '@/modules/usuarios/service'
@@ -26,8 +30,13 @@ let clinica: string
 let ideiaId: string
 let telas: { telaId: string; versaoId: string; nome: string }[]
 
+const anterior = process.env.FLOW_ARQUIVOS_DIR
+let dir: string
+
 beforeEach(async () => {
   modulos.ligados = true
+  dir = await mkdtemp(join(tmpdir(), 'flow-comparacao-pagina-'))
+  process.env.FLOW_ARQUIVOS_DIR = dir
   await limparBanco()
   const u = await criarUsuario({
     email: 'admin-comparacao-pagina@local.test',
@@ -91,9 +100,22 @@ beforeEach(async () => {
   }
 })
 
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
 afterAll(async () => {
+  if (anterior === undefined) delete process.env.FLOW_ARQUIVOS_DIR
+  else process.env.FLOW_ARQUIVOS_DIR = anterior
   await db.$disconnect()
 })
+
+/** Um PNG de mentira no lugar do arquivo (a rota só lê os bytes). */
+async function gravarNoDisco(demandaId: string, arquivoId: string) {
+  const caminho = caminhoDoArquivo(demandaId, arquivoId)
+  await mkdir(dirname(caminho), { recursive: true })
+  await writeFile(caminho, Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+}
 
 async function demanda() {
   const { id } = await db.$transaction((tx) =>
@@ -245,5 +267,18 @@ describe('imagens da comparação (E20)', () => {
       papeis: [{ papel: 'LEITOR', clienteId: outro }],
     }
     expect(await obterArquivoParaExibir(deFora, id, aprovada)).toBeNull()
+  })
+
+  test('sem o módulo estudio a imagem da comparação não sai; a captura continua', async () => {
+    const id = await demanda()
+    const aprovada = await arquivo(id, 'COMPARACAO')
+    const captura = await arquivo(id, 'CAPTURA')
+    await gravarNoDisco(id, aprovada)
+    await gravarNoDisco(id, captura)
+    // ligado: o admin abre a imagem
+    expect(await obterArquivoParaExibir(admin, id, aprovada)).not.toBeNull()
+    modulos.ligados = false
+    expect(await obterArquivoParaExibir(admin, id, aprovada)).toBeNull()
+    expect(await obterArquivoParaExibir(admin, id, captura)).not.toBeNull()
   })
 })
