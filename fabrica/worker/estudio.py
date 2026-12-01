@@ -50,6 +50,10 @@ PROMPT = pathlib.Path(__file__).resolve().parent / "prompts" / "parceiro.md"
 PROMPT_DO_CONSOLIDAR = pathlib.Path(__file__).resolve().parent / "prompts" / "consolidar.md"
 # o prompt de cada turno do Estúdio que roda pelo `turno` (mesmo isolamento, mesmo laço de ferramentas)
 PROMPTS = {"conversar": PROMPT, "consolidar": PROMPT_DO_CONSOLIDAR}
+# o plano mestre no pior caso válido passa de 300 KB com os acentos escapados: limite próprio, o mesmo do Flow
+# (`LIMITE_DO_CORPO_DO_CONSOLIDAR`, recepcao.ts), com folga para o envelope do resultado
+LIMITE_DO_CORPO_DO_CONSOLIDAR = 384 * 1024
+LIMITE_DA_SAIDA_DO_CONSOLIDAR = LIMITE_DO_CORPO_DO_CONSOLIDAR - 8 * 1024
 # turno `desenhar` (E8a): uma tela, um arquivo
 ARQUIVO_DA_TELA = "tela.html"
 PROMPT_DO_DESENHO = pathlib.Path(__file__).resolve().parent / "prompts" / "desenhar.md"
@@ -451,7 +455,7 @@ def _sem_git(repo):
 
 # ------------------------------------------------------------------ turno
 
-def _resposta(s) -> dict:
+def _resposta(s, limite: int = planejamento.LIMITE_DA_SAIDA) -> dict:
     """A resposta do agente, ou a falha classificada."""
     falha = gates_do_pr.resultado_de_falha(s)
     if falha is not None:
@@ -459,7 +463,7 @@ def _resposta(s) -> dict:
     saida = planejamento.extrair_resposta(s.texto)
     if saida is None:
         return {"falha": {"tipo": "saida_invalida", "motivo": "o agente não trouxe a resposta entre os marcadores"}}
-    if len(json.dumps(saida).encode("utf-8")) > planejamento.LIMITE_DA_SAIDA:
+    if len(json.dumps(saida).encode("utf-8")) > limite:
         return {"falha": {"tipo": "saida_invalida", "motivo": "a resposta do agente passou do tamanho aceito"}}
     return {"saida": saida}
 
@@ -485,6 +489,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         copia = ws.preparar_vazia(turno_id)
     try:
         desenhos = prompt == PROMPT and desenhos_liberados(conversa)
+        limite = LIMITE_DA_SAIDA_DO_CONSOLIDAR if prompt == PROMPT_DO_CONSOLIDAR else planejamento.LIMITE_DA_SAIDA
         modo = "escrita" if desenhos else "leitura"
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas
         opcoes = opcoes_do_agente(conversa, mcp_do_navegador)
@@ -498,7 +503,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
         s = rodar_agente(ad.montar_comando(claude, montar_pedido(prompt), modelo, modo, **opcoes),
                          copia, cancelar, prazo_s=prazo_s)
-        r = _resposta(s)
+        r = _resposta(s, limite)
         rodadas = 0
         while "saida" in r and _pedidos(r["saida"]) and rodadas < MAX_RODADAS and s.sessao:
             if cancelar.is_set():
@@ -510,7 +515,7 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
             rodadas += 1
             comando = ad.montar_comando(claude, _continuacao(resultados), modelo, modo, sessao=s.sessao, **opcoes)
             s = rodar_agente(comando, copia, cancelar, prazo_s=prazo_s)
-            r = _resposta(s)
+            r = _resposta(s, limite)
         if "falha" in r:
             return r["falha"]
         saida = r["saida"]

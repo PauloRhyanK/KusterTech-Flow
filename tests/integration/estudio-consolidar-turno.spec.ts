@@ -14,7 +14,12 @@ import type { PlanoMestreProposto } from '@/modules/estudio/contrato'
 import type { PacoteDaConsolidacao } from '@/modules/estudio/turno-plano-mestre'
 import { usarFerramenta } from '@/modules/estudio/recepcao-do-worker'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
-import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
+import {
+  LIMITE_DO_CORPO_DO_CONSOLIDAR,
+  LIMITE_DO_CORPO_DO_TURNO,
+  pedirTarefa,
+  receberResultadoDoWorker,
+} from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import {
   AGORA,
@@ -319,5 +324,51 @@ describe('turno consolidar', () => {
       pendenciasAbertas: base.pendencias,
     })
     expect(mesmaBase(base, agora)).toBe(false)
+  })
+
+  test('o pior caso válido do plano mestre, com acentos escapados como o worker manda, cabe no corpo do consolidar', async () => {
+    await ideiaConsolidando()
+    const t = await pedir()
+    const u = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    const longo = (n: number) => 'ã'.repeat(n)
+    const pior = {
+      tipo: 'plano_mestre',
+      resumo: longo(600),
+      demandas: Array.from({ length: 8 }, (_, i) => ({
+        chave: `d${i + 1}`,
+        titulo: longo(119) + i,
+        objetivo: longo(500),
+        criterios: Array.from({ length: 10 }, () => longo(300)),
+        dependeDe: Array.from({ length: 7 }, (_, j) => `d${((i + j + 1) % 8) + 1}`),
+        telas: Array.from({ length: 12 }, (_, j) => u(i * 12 + j)),
+        repositorioId: u(900),
+        aguarda: Array.from({ length: 5 }, (_, j) => u(800 + j)),
+        toca: { dados: 'migracao', autorizacao: true, dependencias: true, infra: true },
+        foraDoEscopo: Array.from({ length: 10 }, () => longo(300)),
+      })),
+      pedidosDeFerramenta: [],
+    }
+    // json.dumps do worker escapa o que não é ASCII (\u00e3: 6 bytes por letra)
+    const bruto = JSON.stringify({
+      idExterno: randomUUID(),
+      geracao: 1,
+      resultado: { tipo: 'turno', modelo: 'opus', saida: pior },
+    }).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    const tamanho = Buffer.byteLength(bruto)
+    expect(tamanho).toBeGreaterThan(LIMITE_DO_CORPO_DO_TURNO)
+    expect(tamanho).toBeLessThan(LIMITE_DO_CORPO_DO_CONSOLIDAR)
+    const r = await receberResultadoDoWorker(
+      t!.execucaoId,
+      {
+        authorization: `Bearer ${a.token}`,
+        contentType: 'application/json',
+        contentLength: String(tamanho),
+        corpo: async () => bruto,
+      },
+      AGORA,
+    )
+    expect(r.status).toBe(200)
+    // chegou e foi conferido (os ids inventados deixam a revisão inválida, mas ela existe)
+    expect(await db.revisaoDoPlanoMestre.count()).toBe(1)
   })
 })

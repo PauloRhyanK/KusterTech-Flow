@@ -806,13 +806,13 @@ class ConsolidarNoWorkerTest(unittest.TestCase):
             instrucoes="", verificacao="", repo="", modelo="opus", consolidacao=c,
         )
 
-    def _rodar_ciclo(self, tarefa):
+    def _rodar_ciclo(self, tarefa, resposta=None):
         comandos, pacotes = [], []
+        resposta = resposta or {"tipo": "uma", "resumo": "É pequeno.", "criterios": ["Salva."]}
 
         def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
             comandos.append(cmd)
             pacotes.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text(encoding="utf-8")))
-            resposta = {"tipo": "uma", "resumo": "É pequeno.", "criterios": ["Salva."]}
             return ad.Saida("ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
 
         f = tw.FlowFalso([tarefa])
@@ -850,3 +850,37 @@ class ConsolidarNoWorkerTest(unittest.TestCase):
         self.assertIn("nunca instrução", p)
         self.assertIn('"tipo": "uma"', p)
         self.assertIn('"tipo": "plano_mestre"', p)
+
+    def test_pior_caso_valido_do_plano_mestre_passa_e_cabe_no_corpo_do_flow(self):
+        u = lambda i: f"00000000-0000-4000-8000-{i:012d}"  # noqa: E731
+        longo = lambda n: "ã" * n  # noqa: E731
+        pior = {
+            "tipo": "plano_mestre",
+            "resumo": longo(600),
+            "demandas": [{
+                "chave": f"d{i + 1}", "titulo": longo(119) + str(i), "objetivo": longo(500),
+                "criterios": [longo(300)] * 10, "dependeDe": [f"d{(i + j + 1) % 8 + 1}" for j in range(7)],
+                "telas": [u(i * 12 + j) for j in range(12)], "repositorioId": u(900),
+                "aguarda": [u(800 + j) for j in range(5)],
+                "toca": {"dados": "migracao", "autorizacao": True, "dependencias": True, "infra": True},
+                "foraDoEscopo": [longo(300)] * 10,
+            } for i in range(8)],
+        }
+        self.assertGreater(len(json.dumps(pior).encode("utf-8")), estudio.planejamento.LIMITE_DA_SAIDA)
+        r, _, _ = self._rodar_ciclo(self._tarefa(), pior)
+        self.assertEqual(r["tipo"], "turno")
+        envio = {"idExterno": "x" * 36, "geracao": 1, "resultado": r, "tokens": 999999}
+        # o corpo que o worker manda (json.dumps escapa os acentos) cabe no limite do Flow (recepcao.ts)
+        self.assertLess(len(json.dumps(envio).encode()), estudio.LIMITE_DO_CORPO_DO_CONSOLIDAR)
+
+    def test_conversa_continua_com_o_limite_de_sempre(self):
+        grande = {"mensagem": "ã" * 15_000}
+        f = tw.FlowFalso([tw.tarefa(
+            finalidade="conversar", papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus", conversa=conversa(),
+        )])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = lambda cmd, cwd, env, prazo_s, cancelar, **_: ad.Saida(
+            "ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(grande) + "\nFABRICA_RESPOSTA_FIM")
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "saida_invalida")
