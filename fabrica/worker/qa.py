@@ -12,7 +12,14 @@ import shutil
 import subprocess
 import uuid
 
+from flow import ArquivoRecusado, FlowIndisponivel, ResultadoRecusado
+
 SCRIPT = pathlib.Path(__file__).resolve().parent / "qa_navegador.mjs"
+# a diferença de pixels (E20), injetada pelo qa_navegador.mjs na página de comparação
+DIFERENCA = pathlib.Path(__file__).resolve().parent / "diferenca_visual.mjs"
+# recorte e prazo das comparações (até 1280 × 6000, 120 s no teste todo)
+COMPARACAO = pathlib.Path(__file__).resolve().parent / "qa_comparacao.mjs"
+MAX_REGIOES = 20
 PRAZO_S = 600
 LIMITE_DA_CAPTURA = 4 * 1024 * 1024
 VERSAO_DO_PLAYWRIGHT = "1.64.1"  # a mesma da imagem; outra versão não acha o navegador
@@ -96,9 +103,12 @@ def navegar(
     saida = qa_dir / "saida"
     shutil.rmtree(saida, ignore_errors=True)
     saida.mkdir(parents=True, exist_ok=True)
-    entrada = json.dumps(
-        {"base": base, "email": email, "senha": senha, "login": login, "rotas": tarefa["qa"]["rotas"]}
-    )
+    dados_da_entrada = {"base": base, "email": email, "senha": senha, "login": login, "rotas": tarefa["qa"]["rotas"]}
+    # comparação visual (E20): o HTML aprovado é conteúdo de fora; o navegador o abre sem JavaScript e sem rede
+    aprovadas = [a for a in tarefa["qa"].get("aprovadas") or [] if isinstance(a, dict)]
+    if aprovadas:
+        dados_da_entrada["aprovadas"] = aprovadas
+    entrada = json.dumps(dados_da_entrada)
     # o site testado é código novo: navegador sem root (com o sandbox do Chromium ligado), só a pasta de
     # saída gravável
     comando = (
@@ -110,6 +120,8 @@ def navegar(
         + ["--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
         + ["-v", f"{qa_dir / 'node_modules'}:/qa/node_modules:ro"]
         + ["-v", f"{SCRIPT}:/qa/qa_navegador.mjs:ro"]
+        + ["-v", f"{DIFERENCA}:/qa/diferenca_visual.mjs:ro"]
+        + ["-v", f"{COMPARACAO}:/qa/qa_comparacao.mjs:ro"]
         + ["-v", f"{saida}:/qa/saida"]
         + ["-w", "/qa", config.qa_imagem, "node", "/qa/qa_navegador.mjs"]
     )
@@ -136,14 +148,29 @@ def navegar(
         return {"tipo": "erro_de_configuracao", "motivo": ("; ".join(configuracao))[:500]}
 
     capturas, problemas = [], []
+    # a captura de computador de cada rota (pelo índice): é a "implementada" da comparação visual
+    implementadas = {}
     for item in dados.get("rotas", []):
-        arquivo = saida / pathlib.Path(item.get("arquivo", "")).name
-        if arquivo.is_file() and not arquivo.is_symlink() and 0 < arquivo.stat().st_size <= LIMITE_DA_CAPTURA:
+        arquivo = _arquivo_da_saida(saida, item.get("arquivo"))
+        if arquivo is not None:
             captura = str(uuid.uuid4())
-            flow.enviar_captura(tarefa["execucaoId"], captura, item["tela"], arquivo.read_bytes())
+            try:
+                flow.enviar_captura(tarefa["execucaoId"], captura, item["tela"], arquivo.read_bytes())
+            except ArquivoRecusado:
+                # a demanda está sem espaço (100 MB): não é falha do produto; o dono libera espaço
+                shutil.rmtree(saida, ignore_errors=True)
+                return {
+                    "tipo": "erro_de_configuracao",
+                    "motivo": "a demanda está sem espaço para as capturas do teste (limite de 100 MB)",
+                }
             capturas.append(captura)
+            if item.get("tela") == "desktop" and isinstance(item.get("indice"), int):
+                implementadas[item["indice"]] = captura
         for erro in item.get("erros", []):
             problemas.append(f"{item['rota']} ({item['tela']}): {erro}")
+    comparacoes = (
+        _comparacoes(tarefa, flow, saida, aprovadas, dados.get("comparacoes"), implementadas) if aprovadas else None
+    )
     shutil.rmtree(saida, ignore_errors=True)
     passou = not problemas and len(capturas) >= 2
     resumo = (
@@ -151,8 +178,78 @@ def navegar(
         if passou
         else "Problemas no teste no navegador:\n" + "\n".join(problemas[:20] or ["faltaram capturas"])
     )
-    return {
-        "tipo": "turno",
-        "modelo": "playwright",
-        "saida": {"resultado": "passou" if passou else "falhou", "resumo": resumo[:2000], "capturas": capturas[:20]},
-    }
+    resultado = {"resultado": "passou" if passou else "falhou", "resumo": resumo[:2000], "capturas": capturas[:20]}
+    # a comparação é informação para o dono, nunca portão: não muda o `passou` (E20)
+    if comparacoes is not None:
+        resultado["comparacoes"] = comparacoes
+    return {"tipo": "turno", "modelo": "playwright", "saida": resultado}
+
+
+def _arquivo_da_saida(saida: pathlib.Path, caminho) -> pathlib.Path | None:
+    """O PNG que o navegador gravou em `saida` (só o nome conta), se existe e cabe no limite."""
+    if not isinstance(caminho, str) or not caminho:
+        return None
+    arquivo = saida / pathlib.Path(caminho).name
+    if arquivo.is_file() and not arquivo.is_symlink() and 0 < arquivo.stat().st_size <= LIMITE_DA_CAPTURA:
+        return arquivo
+    return None
+
+
+def _comparacoes(tarefa, flow, saida, aprovadas, vindas, implementadas) -> list:
+    """Uma comparação por tela aprovada que a tarefa pediu: `pronta` (com as três imagens no Flow) ou `falhou`
+    com o motivo. Item que o navegador devolveu fora do pedido é ignorado; falha ao enviar a imagem não reprova."""
+    pedidas = {a.get("indice"): a for a in aprovadas}
+    saida_final = []
+    for c in vindas if isinstance(vindas, list) else []:
+        if not isinstance(c, dict):
+            continue
+        pedida = pedidas.pop(c.get("indice"), None)
+        if pedida is None or c.get("telaId") != pedida.get("telaId") or c.get("versaoId") != pedida.get("versaoId"):
+            continue
+        base = {"indice": pedida["indice"], "telaId": pedida["telaId"], "versaoId": pedida["versaoId"]}
+
+        def falhou(motivo, base=base):
+            return {**base, "estado": "falhou", "motivo": str(motivo)[:300]}
+
+        if c.get("erro"):
+            saida_final.append(falhou(c["erro"]))
+            continue
+        implementada = implementadas.get(pedida["indice"])
+        if implementada is None:
+            saida_final.append(falhou("a rota não foi capturada no computador"))
+            continue
+        imagens = {}
+        for papel, chave in (("aprovada", "arquivoAprovada"), ("diferenca", "arquivoDiferenca")):
+            arquivo = _arquivo_da_saida(saida, c.get(chave))
+            if arquivo is None:
+                break
+            imagem = str(uuid.uuid4())
+            try:
+                flow.enviar_captura(
+                    tarefa["execucaoId"], imagem, "desktop", arquivo.read_bytes(), papel=papel, indice=pedida["indice"]
+                )
+            except (FlowIndisponivel, ResultadoRecusado):
+                break
+            imagens[papel] = imagem
+        if len(imagens) < 2:
+            saida_final.append(falhou("a imagem da comparação passou do limite ou não foi enviada"))
+            continue
+        saida_final.append({
+            **base,
+            "estado": "pronta",
+            "percentual": c.get("percentual"),
+            "regioes": (c.get("regioes") or [])[:MAX_REGIOES],
+            "alturaAprovada": c.get("alturaAprovada"),
+            "alturaImplementada": c.get("alturaImplementada"),
+            "alturaComparada": c.get("alturaComparada"),
+            "implementadaId": implementada,
+            "aprovadaId": imagens["aprovada"],
+            "diferencaId": imagens["diferenca"],
+        })
+    # o navegador não devolveu nada para estas (caiu no meio): sem comparação, com o motivo
+    for pedida in pedidas.values():
+        saida_final.append({
+            "indice": pedida.get("indice"), "telaId": pedida.get("telaId"), "versaoId": pedida.get("versaoId"),
+            "estado": "falhou", "motivo": "o navegador não comparou esta tela",
+        })
+    return saida_final

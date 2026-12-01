@@ -16,6 +16,8 @@ import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa } from './agenda'
 import { proximaTarefaDeGate } from './gates-da-etapa'
 import { guardarArquivo } from '@/modules/demandas/service'
+import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
+import type { AprovadaNoTeste } from './contrato-do-planejamento'
 import {
   admitir,
   LIMITES_PADRAO,
@@ -29,6 +31,7 @@ import {
 } from './etapas'
 import {
   REVISOES_PENDENTES,
+  avisosDoPlano,
   etapasDaAprovacao,
   lerEtapasDoPlano,
   hashDoPlano,
@@ -109,7 +112,12 @@ export interface TarefaParaWorker {
   executor?: Executor | null
   /** Só no teste no navegador (M5b): as telas que o worker abre. */
   /** `ambiente`: o worker sobe o commit num ambiente temporário (o projeto tem `qa` na config). */
-  qa?: { rotas: { rota: string; conferir: string }[]; ambiente?: true }
+  qa?: {
+    rotas: { rota: string; conferir: string; tela?: string }[]
+    ambiente?: true
+    /** Telas aprovadas para a comparação visual (E20): a rota `indice` contra esta versão (HTML de fora). */
+    aprovadas?: AprovadaNoTeste[]
+  }
   /**
    * Só na etapa de implementação de demanda com telas aprovadas no Estúdio (E10): o worker baixa cada uma
    * (`/execucoes/<id>/telas/<versaoId>`) para `.fabrica-telas/<arquivo>`, fora do commit.
@@ -380,6 +388,8 @@ export interface RevisaoProposta {
   problemas: string[]
   /** O que mudou de forma material em relação à revisão aprovada (vazio se não havia ou se herdou). */
   mudancas: string[]
+  /** O que não reprova mas o dono precisa saber (E20: tela aprovada sem rota no teste no navegador). */
+  avisos: string[]
 }
 
 /** Entradas de `conteudo.reutilizacao` sem `itemId`/`versao` em texto (o script do dono não passa pelo schema). */
@@ -425,10 +435,12 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
     )
   }
   if (demanda.repositorioId === null) throw new ErroDeDominio('A demanda não tem repositório.')
+  const telas = await telasDaDemanda(tx, demanda.telasAprovadas)
   return {
     repositorioId: demanda.repositorioId,
     temTela: demanda.temTela,
     telasAprovadas: demanda.telasAprovadas.length > 0,
+    telasDaDemanda: telas.map((t) => ({ telaId: t.telaId, nome: t.nome })),
     repositoriosDoProjeto: demanda.projeto.repositorios.map((r) => r.id),
   }
 }
@@ -621,15 +633,16 @@ export async function proporRevisaoNa(
   const proposto = { conteudo: e.conteudo, etapas }
   const hash = hashDoPlano(proposto)
   const demanda = await demandaQueAceitaPlano(tx, e.demandaId)
-  const problemas = lidas.ok
-    ? validarPlano(proposto, {
-        repositorioDaDemanda: demanda.repositorioId,
-        repositoriosDoProjeto: demanda.repositoriosDoProjeto,
-        origem: e.origem,
-        temTela: demanda.temTela,
-        telasAprovadas: demanda.telasAprovadas,
-      })
-    : lidas.problemas
+  const contexto = {
+    repositorioDaDemanda: demanda.repositorioId,
+    repositoriosDoProjeto: demanda.repositoriosDoProjeto,
+    origem: e.origem,
+    temTela: demanda.temTela,
+    telasAprovadas: demanda.telasAprovadas,
+    telasDaDemanda: demanda.telasDaDemanda,
+  }
+  const problemas = lidas.ok ? validarPlano(proposto, contexto) : lidas.problemas
+  const avisos = lidas.ok && e.origem === 'planejador' ? avisosDoPlano(proposto, contexto) : []
   // reaproveitamento citado: o item existe, esta demanda pode usá-lo e a versão é a do catálogo (AC05/AC16)
   const citados = reutilizacaoCitada(e.conteudo)
   if (citados.length > 0) {
@@ -699,7 +712,7 @@ export async function proporRevisaoNa(
     },
     select: { id: true },
   })
-  const base = { revisaoId: revisao.id, numero, hash, problemas }
+  const base = { revisaoId: revisao.id, numero, hash, problemas, avisos }
   if (problemas.length > 0) return { ...base, estado: 'invalida', mudancas: [] }
 
   const anterior = await aprovadaVigente(tx, plano.id)
