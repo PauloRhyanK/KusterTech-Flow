@@ -4,9 +4,15 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { abrirDemanda } from '@/modules/demandas/service'
+import { abrirDemanda, guardarArquivo } from '@/modules/demandas/service'
+import { limparArquivosDeDemandas } from '@/modules/demandas/worker'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
-import { proporRevisao } from '@/modules/fabrica-operacao/service'
+import { pegarTurno } from '@/modules/fabrica-operacao/planejamento'
+import {
+  criarWorker,
+  proporRevisao,
+  registrarPlanoAprovado,
+} from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -19,6 +25,7 @@ let repositorioId: string
 let ideiaId: string
 let telas: { telaId: string; versaoId: string; nome: string }[]
 let dir: string
+let w1: string
 
 beforeEach(async () => {
   await limparBanco()
@@ -79,6 +86,7 @@ beforeEach(async () => {
     })
     telas.push({ telaId: tela.id, versaoId: v.id, nome })
   }
+  w1 = (await criarWorker(admin, 'oficina-1')).id
 })
 
 afterEach(async () => {
@@ -188,3 +196,133 @@ describe('rota do teste ligada à tela aprovada (E20)', () => {
     ])
   })
 })
+
+const SHA = 'f'.repeat(40)
+
+/** Demanda com telas aprovadas em "testada": plano aprovado com `qa`, parte no ar no commit. */
+async function demandaEmTeste(qa: unknown[]) {
+  const id = await demandaComTelas()
+  await registrarPlanoAprovado(admin, {
+    demandaId: id,
+    conteudo: { objetivo: 'x', qa },
+    etapas: [etapaDeCodigo()],
+  })
+  await db.demanda.update({
+    where: { id },
+    data: { etapaAtual: 'testada', espera: null, entregueEm: AGORA },
+  })
+  await db.parteDaDemanda.updateMany({
+    where: { demandaId: id },
+    data: { estado: 'NO_AR', chegaAoAr: 'VERSAO', commitAlvo: SHA },
+  })
+  await db.configuracaoDePublicacao.upsert({
+    where: { repositorioId },
+    create: { repositorioId, workflow: '', deployAutomatico: true, versaoNoAr: SHA },
+    update: { deployAutomatico: true, versaoNoAr: SHA },
+  })
+  return id
+}
+
+describe('telas aprovadas na tarefa de teste (E20)', () => {
+  test('tarefa testar leva a versão aprovada vigente de cada rota com tela', async () => {
+    await demandaEmTeste([
+      { rota: '/agenda', conferir: 'Os horários aparecem.', tela: telas[0]!.telaId },
+      { rota: '/ajuda', conferir: 'A ajuda abre.' },
+      { rota: '/agenda/confirmar', conferir: 'O resumo aparece.', tela: telas[1]!.telaId },
+    ])
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    expect(t?.qa?.aprovadas).toEqual([
+      {
+        indice: 0,
+        telaId: telas[0]!.telaId,
+        versaoId: telas[0]!.versaoId,
+        largura: 1280,
+        html: '<main><h1>Escolher horário</h1></main>',
+      },
+      {
+        indice: 2,
+        telaId: telas[1]!.telaId,
+        versaoId: telas[1]!.versaoId,
+        largura: 1280,
+        html: '<main><h1>Confirmar horário</h1></main>',
+      },
+    ])
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno.comparacoes).toEqual([
+      { indice: 0, telaId: telas[0]!.telaId, versaoId: telas[0]!.versaoId },
+      { indice: 2, telaId: telas[1]!.telaId, versaoId: telas[1]!.versaoId },
+    ])
+  })
+
+  test('versão aprovada depois do plano é a que vai', async () => {
+    await demandaEmTeste([
+      { rota: '/agenda', conferir: 'Os horários aparecem.', tela: telas[0]!.telaId },
+    ])
+    await db.versaoDaTela.update({
+      where: { id: telas[0]!.versaoId },
+      data: { estado: 'substituida' },
+    })
+    const v2 = await db.versaoDaTela.create({
+      data: {
+        telaId: telas[0]!.telaId,
+        numero: 2,
+        html: '<main><h1>Escolher horário v2</h1></main>',
+        autor: 'parceiro',
+        estado: 'aprovada',
+      },
+    })
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    expect(t?.qa?.aprovadas?.map((a) => a.versaoId)).toEqual([v2.id])
+  })
+
+  test('rota sem tela não leva nada', async () => {
+    await demandaEmTeste([{ rota: '/agenda', conferir: 'Os horários aparecem.' }])
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    expect(t?.qa).toBeDefined()
+    expect(t?.qa?.aprovadas).toBeUndefined()
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno.comparacoes).toBeNull()
+  })
+
+  test('limpeza de 90 dias apaga os arquivos COMPARACAO e mantém a linha da comparação', async () => {
+    const id = await demandaEmTeste([
+      { rota: '/agenda', conferir: 'Os horários aparecem.', tela: telas[0]!.telaId },
+    ])
+    const arquivoId = crypto.randomUUID()
+    const r = await guardarArquivo({
+      demandaId: id,
+      arquivoId,
+      tipo: 'comparacao',
+      nome: 'desktop-0-aprovada.png',
+      conteudo: 'image/png',
+      tamanhoDeclarado: PNG.byteLength,
+      corpo: new Blob([PNG]).stream(),
+      tela: 'desktop',
+      enviadoPor: 'fabrica',
+    })
+    expect(r.status).toBe(201)
+    await db.comparacaoVisual.create({
+      data: {
+        demandaId: id,
+        turnoId: crypto.randomUUID(),
+        telaId: telas[0]!.telaId,
+        versaoId: telas[0]!.versaoId,
+        rota: '/agenda',
+        estado: 'pronta',
+        percentual: 1.5,
+        aprovadaId: arquivoId,
+      },
+    })
+    const depois = new Date(AGORA.getTime() + 91 * 24 * 60 * 60_000)
+    const resumo = await limparArquivosDeDemandas(depois)
+    expect(resumo.capturas).toBe(1)
+    const a = await db.arquivoDaDemanda.findUniqueOrThrow({ where: { id: arquivoId } })
+    expect(a.apagadoEm).toEqual(depois)
+    expect(await db.comparacaoVisual.count({ where: { demandaId: id } })).toBe(1)
+  })
+})
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)

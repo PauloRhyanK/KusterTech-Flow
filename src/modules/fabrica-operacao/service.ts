@@ -17,6 +17,7 @@ import { proximaTentativa } from './agenda'
 import { proximaTarefaDeGate } from './gates-da-etapa'
 import { guardarArquivo } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
+import type { AprovadaNoTeste } from './contrato-do-planejamento'
 import {
   admitir,
   LIMITES_PADRAO,
@@ -111,7 +112,12 @@ export interface TarefaParaWorker {
   executor?: Executor | null
   /** Só no teste no navegador (M5b): as telas que o worker abre. */
   /** `ambiente`: o worker sobe o commit num ambiente temporário (o projeto tem `qa` na config). */
-  qa?: { rotas: { rota: string; conferir: string }[]; ambiente?: true }
+  qa?: {
+    rotas: { rota: string; conferir: string; tela?: string }[]
+    ambiente?: true
+    /** Telas aprovadas para a comparação visual (E20): a rota `indice` contra esta versão (HTML de fora). */
+    aprovadas?: AprovadaNoTeste[]
+  }
   /**
    * Só na etapa de implementação de demanda com telas aprovadas no Estúdio (E10): o worker baixa cada uma
    * (`/execucoes/<id>/telas/<versaoId>`) para `.fabrica-telas/<arquivo>`, fora do commit.

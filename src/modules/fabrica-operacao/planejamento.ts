@@ -28,6 +28,7 @@ import { proximaTentativa } from './agenda'
 import { registrarEventoNa } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
+  aprovadasParaOTeste,
   resultadoDoTesteSchema,
   VERSOES_NO_HISTORICO,
   type VersaoAnterior,
@@ -644,6 +645,7 @@ async function oferecerTeste(
     orderBy: { atualizadaEm: 'asc' },
     select: {
       id: true,
+      telasAprovadas: true,
       partes: {
         where: { estado: { not: 'DESCARTADA' } },
         orderBy: { ordem: 'asc' },
@@ -703,11 +705,16 @@ async function oferecerTeste(
     if (anteriores.length >= MAX_FALHAS_DO_TESTE) continue // a sincronização trava para o dono
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
+    // comparação visual (E20): a versão aprovada vigente de cada rota com tela, lida agora
+    const comparacao = await aprovadasDoTeste(tx, rotas, d.telasAprovadas)
     const turno = await tx.turnoDePlanejamento.create({
       data: {
         demandaId: d.id,
         finalidade: 'testar',
         motivo,
+        ...(comparacao.pedidas.length > 0
+          ? { comparacoes: comparacao.pedidas as unknown as Prisma.InputJsonValue }
+          : {}),
         modelo: 'playwright',
         workerId,
         reservaExpiraEm: expiracao(agora),
@@ -734,11 +741,34 @@ async function oferecerTeste(
       qa: {
         rotas: rotas as { rota: string; conferir: string }[],
         ...(modo === 'ambiente' ? { ambiente: true } : {}),
+        ...(comparacao.enviadas.length > 0 ? { aprovadas: comparacao.enviadas } : {}),
       },
       modelo: null,
     }
   }
   return null
+}
+
+/** As telas aprovadas que o teste compara (E20): só as da demanda, na versão aprovada vigente. */
+async function aprovadasDoTeste(tx: Tx, rotas: unknown[], telasAprovadas: readonly string[]) {
+  const lidas = rotas.map((r) => {
+    const tela = (r as { tela?: unknown } | null)?.tela
+    return typeof tela === 'string' ? { tela } : {}
+  })
+  const pedidas = [...new Set(lidas.flatMap((r) => (r.tela ? [r.tela] : [])))]
+  if (pedidas.length === 0) return { enviadas: [], pedidas: [] }
+  const daDemanda = new Set((await telasDaDemanda(tx, telasAprovadas)).map((t) => t.telaId))
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { telaId: { in: pedidas.filter((t) => daDemanda.has(t)) }, estado: 'aprovada' },
+    select: { id: true, telaId: true, html: true, tela: { select: { largura: true } } },
+  })
+  const vigentes = new Map(
+    versoes.map((v) => [
+      v.telaId,
+      { telaId: v.telaId, versaoId: v.id, largura: v.tela.largura, html: v.html },
+    ]),
+  )
+  return aprovadasParaOTeste(lidas, vigentes, daDemanda)
 }
 
 export async function ehTurno(id: string): Promise<boolean> {

@@ -146,3 +146,67 @@ export function historicoDasVersoes(
     .filter((v) => v.critica !== null || v.problemas.length > 0)
     .slice(-VERSOES_NO_HISTORICO)
 }
+
+// ---------------------------------------------------------------- comparação visual (E20)
+
+/** HTML aprovado acima disto não vai ao teste: a comparação fica "Sem comparação" com o motivo. */
+export const LIMITE_DO_HTML_COMPARADO = 200 * 1024
+/** Telas comparadas por teste (uma captura a mais por tela, no Chromium que o teste já abre). */
+export const MAX_TELAS_COMPARADAS = 6
+
+/** A versão aprovada vigente de uma tela, lida na hora do teste. */
+export interface AprovadaVigente {
+  telaId: string
+  versaoId: string
+  largura: number
+  html: string
+}
+
+/** O que vai ao worker: a rota `indice` do `qa` comparada com esta versão aprovada. */
+export interface AprovadaNoTeste extends AprovadaVigente {
+  indice: number
+}
+
+/** O que a tarefa pediu (sem o HTML), guardado no turno; com `motivo`, ficou de fora e vira "falhou". */
+export interface ComparacaoPedida {
+  indice: number
+  telaId: string
+  versaoId: string | null
+  motivo?: string
+}
+
+/**
+ * Para cada rota do `qa` com `tela`: a versão aprovada vigente (se a tela ainda é da demanda), até 6 telas e
+ * até 200 KB de HTML cada. Pura: quem chama lê as versões na hora e conhece as telas da demanda.
+ */
+export function aprovadasParaOTeste(
+  rotas: readonly { rota?: string; conferir?: string; tela?: string }[],
+  vigentes: ReadonlyMap<string, AprovadaVigente>,
+  telasDaDemanda: ReadonlySet<string>,
+): { enviadas: AprovadaNoTeste[]; pedidas: ComparacaoPedida[] } {
+  const enviadas: AprovadaNoTeste[] = []
+  const pedidas: ComparacaoPedida[] = []
+  rotas.forEach((r, indice) => {
+    if (r.tela === undefined) return
+    const telaId = r.tela
+    if (!telasDaDemanda.has(telaId)) {
+      pedidas.push({ indice, telaId, versaoId: null, motivo: 'a tela não é mais da demanda' })
+      return
+    }
+    const v = vigentes.get(telaId)
+    if (v === undefined) {
+      pedidas.push({ indice, telaId, versaoId: null, motivo: 'a tela não tem versão aprovada' })
+      return
+    }
+    const pedida = { indice, telaId, versaoId: v.versaoId }
+    if (new TextEncoder().encode(v.html).length > LIMITE_DO_HTML_COMPARADO) {
+      pedidas.push({ ...pedida, motivo: 'tela grande demais para comparar' })
+    } else if (enviadas.length >= MAX_TELAS_COMPARADAS) {
+      pedidas.push({ ...pedida, motivo: `mais de ${MAX_TELAS_COMPARADAS} telas no teste` })
+    } else {
+      enviadas.push({ indice, ...v })
+      pedidas.push(pedida)
+    }
+  })
+  return { enviadas, pedidas }
+}

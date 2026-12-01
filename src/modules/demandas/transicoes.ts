@@ -447,7 +447,10 @@ export const LIMITE_POR_ARQUIVO = 10 * 1024 * 1024
 export const LIMITE_POR_DEMANDA = 100 * 1024 * 1024
 export const RETENCAO_DAS_CAPTURAS_MS = 90 * 24 * 60 * 60_000
 
-export const CONTEUDOS_ACEITOS: Record<'anexo' | 'desenho' | 'captura', readonly string[]> = {
+export const CONTEUDOS_ACEITOS: Record<
+  'anexo' | 'desenho' | 'captura' | 'comparacao',
+  readonly string[]
+> = {
   anexo: [
     'image/png',
     'image/jpeg',
@@ -462,10 +465,12 @@ export const CONTEUDOS_ACEITOS: Record<'anexo' | 'desenho' | 'captura', readonly
   ],
   desenho: ['text/html', 'image/png', 'image/jpeg', 'image/webp'],
   captura: ['image/png', 'image/jpeg', 'image/webp'],
+  /** Comparação visual (E20): a tela aprovada capturada e a imagem das diferenças, sempre PNG. */
+  comparacao: ['image/png'],
 }
 
 export function avaliarArquivo(e: {
-  tipo: 'anexo' | 'desenho' | 'captura'
+  tipo: 'anexo' | 'desenho' | 'captura' | 'comparacao'
   conteudo: string
   tamanho: number
   usadoNaDemanda: number
@@ -487,7 +492,9 @@ export function capturaVencida(
   entregueEm: Date | null,
   agora: Date,
 ): boolean {
-  if (arquivo.tipo !== 'captura' || arquivo.apagadoEm || !entregueEm) return false
+  // as imagens da comparação visual (E20) têm a mesma retenção das capturas
+  if (arquivo.tipo !== 'captura' && arquivo.tipo !== 'comparacao') return false
+  if (arquivo.apagadoEm || !entregueEm) return false
   return agora.getTime() - entregueEm.getTime() > RETENCAO_DAS_CAPTURAS_MS
 }
 

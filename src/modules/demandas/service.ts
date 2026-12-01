@@ -58,7 +58,7 @@ import {
 } from './transicoes'
 
 type Cliente = Prisma.TransactionClient | typeof db
-type TipoDeArquivo = 'anexo' | 'desenho' | 'captura'
+type TipoDeArquivo = 'anexo' | 'desenho' | 'captura' | 'comparacao'
 
 /**
  * Chave do fluxo de eventos: quem insere um `EventoDaDemanda` segura a trava compartilhada até o

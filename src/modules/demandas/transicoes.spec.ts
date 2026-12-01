@@ -766,6 +766,11 @@ describe('arquivos', () => {
       ),
     ).toBe(false)
     expect(capturaVencida(cap, null, new Date(entrega.getTime() + 2 * dias90))).toBe(false)
+    // a comparação visual (E20) segue a mesma retenção
+    const comparacao = { tipo: 'comparacao', apagadoEm: null }
+    expect(capturaVencida(comparacao, entrega, new Date(entrega.getTime() + dias90 + 1000))).toBe(
+      true,
+    )
   })
 })
 

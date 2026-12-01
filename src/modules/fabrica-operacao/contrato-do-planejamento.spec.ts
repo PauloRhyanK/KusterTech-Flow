@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
+  LIMITE_DO_HTML_COMPARADO,
+  MAX_TELAS_COMPARADAS,
+  aprovadasParaOTeste,
   historicoDasVersoes,
   VERSOES_NO_HISTORICO,
   respostaDoCriticoSchema,
@@ -150,5 +153,97 @@ describe('historicoDasVersoes', () => {
 
   test('sem versão atual, não há histórico', () => {
     expect(historicoDasVersoes([versao(1, { critica: critica('c') })], null)).toEqual([])
+  })
+})
+
+describe('aprovadasParaOTeste (E20)', () => {
+  const T = (n: number) => `0b6f7a3e-1c2d-4e5f-8a9b-0c1d2e3f4a${String(n).padStart(2, '0')}`
+  const V = (n: number) => `1c7a8b4f-2d3e-4f60-9bac-1d2e3f4a5b${String(n).padStart(2, '0')}`
+  const vigente = (n: number, html = '<main>ok</main>') => ({
+    telaId: T(n),
+    versaoId: V(n),
+    largura: 1280,
+    html,
+  })
+
+  test('rota sem tela não leva nada', () => {
+    const r = aprovadasParaOTeste([{ rota: '/a', conferir: 'x' }], new Map(), new Set())
+    expect(r).toEqual({ enviadas: [], pedidas: [] })
+  })
+
+  test('leva a versão aprovada vigente de cada rota com tela', () => {
+    const r = aprovadasParaOTeste(
+      [
+        { rota: '/a', conferir: 'x', tela: T(1) },
+        { rota: '/b', conferir: 'y' },
+        { rota: '/c', conferir: 'z', tela: T(2) },
+      ],
+      new Map([
+        [T(1), vigente(1)],
+        [T(2), vigente(2)],
+      ]),
+      new Set([T(1), T(2)]),
+    )
+    expect(r.enviadas).toEqual([
+      { indice: 0, ...vigente(1) },
+      { indice: 2, ...vigente(2) },
+    ])
+    expect(r.pedidas).toEqual([
+      { indice: 0, telaId: T(1), versaoId: V(1) },
+      { indice: 2, telaId: T(2), versaoId: V(2) },
+    ])
+  })
+
+  test('HTML acima de 200 KB fica de fora com motivo', () => {
+    const grande = 'é'.repeat(LIMITE_DO_HTML_COMPARADO / 2 + 1) // 2 bytes cada em UTF-8
+    const r = aprovadasParaOTeste(
+      [{ rota: '/a', conferir: 'x', tela: T(1) }],
+      new Map([[T(1), vigente(1, grande)]]),
+      new Set([T(1)]),
+    )
+    expect(r.enviadas).toEqual([])
+    expect(r.pedidas).toEqual([
+      {
+        indice: 0,
+        telaId: T(1),
+        versaoId: V(1),
+        motivo: 'tela grande demais para comparar',
+      },
+    ])
+  })
+
+  test('no máximo 6 telas', () => {
+    const n = MAX_TELAS_COMPARADAS + 2
+    const rotas = Array.from({ length: n }, (_, i) => ({
+      rota: `/r${i}`,
+      conferir: 'x',
+      tela: T(i),
+    }))
+    const r = aprovadasParaOTeste(
+      rotas,
+      new Map(rotas.map((_, i) => [T(i), vigente(i)])),
+      new Set(rotas.map((_, i) => T(i))),
+    )
+    expect(r.enviadas).toHaveLength(MAX_TELAS_COMPARADAS)
+    expect(r.pedidas.filter((p) => p.motivo !== undefined)).toEqual([
+      { indice: 6, telaId: T(6), versaoId: V(6), motivo: 'mais de 6 telas no teste' },
+      { indice: 7, telaId: T(7), versaoId: V(7), motivo: 'mais de 6 telas no teste' },
+    ])
+  })
+
+  test('tela sem versão aprovada ou fora da demanda fica de fora com motivo', () => {
+    const r = aprovadasParaOTeste(
+      [
+        { rota: '/a', conferir: 'x', tela: T(1) },
+        { rota: '/b', conferir: 'y', tela: T(2) },
+      ],
+      new Map([[T(2), vigente(2)]]),
+      new Set([T(1)]),
+    )
+    expect(r.enviadas).toEqual([])
+    expect(r.pedidas).toEqual([
+      { indice: 0, telaId: T(1), versaoId: null, motivo: 'a tela não tem versão aprovada' },
+      { indice: 1, telaId: T(2), versaoId: null, motivo: 'a tela não é mais da demanda' },
+    ])
   })
 })
