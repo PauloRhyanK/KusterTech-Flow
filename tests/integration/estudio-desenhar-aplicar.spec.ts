@@ -1,5 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { db } from '@/lib/db'
+import { ErroDeDominio } from '@/lib/erros'
+import { pedirMudancaNaTela } from '@/modules/estudio/canvas-service'
+import { TRAVA_DA_IDEIA } from '@/modules/estudio/service'
 import {
   LIMITE_DO_CORPO_DO_DESENHO,
   LIMITE_DO_CORPO_DO_TURNO,
@@ -9,6 +12,7 @@ import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import {
   AGORA,
   cenario,
+  ELEMENTO,
   enviar,
   min,
   pedir,
@@ -200,5 +204,43 @@ describe('o Flow grava a versão do turno desenhar (E8a)', () => {
       AGORA,
     )
     expect(r.status).toBe(200)
+  })
+
+  test('resultado do desenhar e pedido na mesma tela ao mesmo tempo terminam sem deadlock', async () => {
+    for (let i = 0; i < 3; i++) {
+      a = await prepararAmbiente('admin-aplicar@local.test')
+      const { telaId } = await cenario(a)
+      const t = (await pedir(a))!
+      const base = await db.versaoDaTela.findFirstOrThrow({ where: { telaId, numero: 1 } })
+      const [r1, r2] = await Promise.allSettled([
+        turno(t),
+        pedirMudancaNaTela(a.admin, telaId, {
+          versaoBaseId: base.id,
+          elemento: ELEMENTO,
+          texto: 'Outra coisa',
+        }),
+      ])
+      expect(r1).toEqual({ status: 'fulfilled', value: 'aplicado' })
+      // o pedido é recusado pela regra (já há pedido ou versão mais nova), nunca por deadlock
+      if (r2.status === 'rejected') expect(r2.reason).toBeInstanceOf(ErroDeDominio)
+    }
+  })
+
+  test('ordem das travas: quem segura a ideia e depois pega a tela não trava com o resultado do desenhar', async () => {
+    const { ideiaId, telaId } = await cenario(a)
+    const t = (await pedir(a))!
+    let aplicar: Promise<string> | null = null
+    // como pedir/aprovar: trava da ideia → linha da ideia → linha da tela
+    await db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+        await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+        aplicar = turno(t)
+        await new Promise((r) => setTimeout(r, 800))
+        await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${telaId} FOR UPDATE`
+      },
+      { timeout: 20_000 },
+    )
+    expect(await aplicar).toBe('aplicado')
   })
 })

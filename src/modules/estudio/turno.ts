@@ -25,6 +25,7 @@ import {
   novaVersaoDaTela,
   reabrirPedidoSobre,
 } from './canvas-service'
+import { TRAVA_DA_IDEIA } from './service'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -635,7 +636,8 @@ async function falhasDoDesenho(
 
 /**
  * Pedidos `em_curso` cujo turno terminou sem versão (falha, saída inválida, reserva vencida): voltam a `aberto`
- * para o próximo turno; na terceira falha seguida o pedido é dado por falho e o dono é avisado na conversa.
+ * para o próximo turno; na terceira falha seguida o pedido é dado por falho e o dono é avisado na conversa. Se o
+ * dono editou a tela no Doop no meio, o pedido nasce de novo sobre a versão dele (decisão 14).
  */
 export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void> {
   const pedidos = await tx.pedidoNaTela.findMany({
@@ -644,6 +646,7 @@ export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void>
       id: true,
       telaId: true,
       turnoId: true,
+      versaoBaseId: true,
       criadoEm: true,
       tela: { select: { canvas: { select: { ideiaId: true } } } },
     },
@@ -663,6 +666,18 @@ export async function devolverPedidosParados(tx: Tx, agora: Date): Promise<void>
   for (const p of pedidos) {
     if (p.turnoId !== null && ativos.has(p.turnoId)) continue
     const ideiaId = p.tela.canvas.ideiaId
+    // decisão 14: o dono editou a tela no Doop durante o turno; o pedido volta sobre a versão dele
+    const vigente = versaoVigente(
+      await tx.versaoDaTela.findMany({
+        where: { telaId: p.telaId },
+        orderBy: { numero: 'desc' },
+        select: { id: true, numero: true, estado: true, autor: true },
+      }),
+    )
+    if (vigente && vigente.id !== p.versaoBaseId && vigente.autor === 'dono_no_doop') {
+      await reabrirPedidoSobre(tx, p.id, vigente.id, agora)
+      continue
+    }
     const { falhasSeguidas } = await falhasDoDesenho(tx, ideiaId, p.criadoEm)
     if (falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
       await tx.pedidoNaTela.update({ where: { id: p.id }, data: { estado: 'falhou' } })
@@ -943,6 +958,16 @@ export async function pegarTurnoDaConversa(
 const json = (v: unknown) => v as Prisma.InputJsonValue
 
 /**
+ * Trava da ideia e a linha dela (`FOR NO KEY UPDATE`), na ordem de quem escreve na conversa e no Canvas (pedir,
+ * aprovar, manter, consolidar): ideia → linha da ideia → telas. Quem aplica turno já segura a
+ * TRAVA_DO_PLANEJAMENTO, que vem antes de todas.
+ */
+async function travarIdeia(tx: Tx, ideiaId: string): Promise<void> {
+  await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+  await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+}
+
+/**
  * Aplica a resposta do parceiro: mensagem, propostas no painel e materiais. Decisão que vem de um item
  * de conhecimento já confirmado entra aprovada ("Do cliente", com a fonte); as outras esperam o dono.
  * Com "Diagramas e Canvas" liberada no turno e ainda ligada (E9), as telas viram telas do Canvas (ou versão
@@ -959,6 +984,7 @@ export async function aplicarDaConversa(
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
+  await travarIdeia(tx, ideiaId)
   // resultado tardio: a ideia foi consolidada ou arquivada enquanto o parceiro pensava; nada é gravado
   const ideia = await tx.ideia.findUnique({
     where: { id: ideiaId },
@@ -1144,6 +1170,7 @@ export async function aplicarDoDesenho(
 ): Promise<boolean> {
   if (turno.ideiaId === null) return false
   const ideiaId = turno.ideiaId
+  await travarIdeia(tx, ideiaId)
   const pedido = await tx.pedidoNaTela.findUnique({ where: { turnoId: turno.id } })
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
   if (pedido?.estado !== 'em_curso' || ideia?.estado !== 'explorando') {

@@ -12,6 +12,7 @@ import {
   MAX_TRILHA,
   normalizarNavegacao,
   planoDaSincronia,
+  versaoVigente,
   type AcaoDaSincronia,
   type TelaParaSincronia,
 } from './canvas'
@@ -135,7 +136,9 @@ async function telasParaSincronia(canvasId: string): Promise<TelaParaSincronia[]
     },
   })
   return telas.map((t) => {
-    const atual = t.versoes[0] ?? null
+    // a vigente, nunca uma `antiga`/`substituida` mais nova: a versão desatualizada do parceiro não vai ao Doop
+    // por cima da edição do dono (decisão 14), e "Manter" leva a aprovada de volta
+    const atual = versaoVigente(t.versoes)
     const aprovada = t.versoes.find((v) => v.estado === 'aprovada') ?? null
     return {
       id: t.id,

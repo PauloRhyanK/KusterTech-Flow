@@ -160,4 +160,30 @@ describe('a vez do turno desenhar (E8a)', () => {
     const aviso = await db.mensagemDaIdeia.findFirst({ where: { ideiaId, autor: 'sistema' } })
     expect(aviso?.texto).toBe('A tela 2 mudou antes de o parceiro começar; peça de novo.')
   })
+
+  test('dono edita no Doop durante o turno e o turno falha: o pedido volta sobre a versão do dono', async () => {
+    const { telaId, pedidoId } = await cenario()
+    const t = await pedir()
+    await db.versaoDaTela.updateMany({ where: { telaId }, data: { estado: 'antiga' } })
+    const doDono = await db.versaoDaTela.create({
+      data: {
+        telaId,
+        numero: 2,
+        html: '<main>do dono</main>',
+        autor: 'dono_no_doop',
+        resumo: 'Editada no Doop',
+        versaoExterna: 'etag-2',
+      },
+    })
+    expect(await falhar(t!, AGORA)).toBe('aplicado')
+    expect((await db.pedidoNaTela.findUniqueOrThrow({ where: { id: pedidoId } })).estado).toBe(
+      'falhou',
+    )
+    const novo = await db.pedidoNaTela.findFirstOrThrow({ where: { telaId, estado: 'aberto' } })
+    expect(novo).toMatchObject({ versaoBaseId: doDono.id, texto: 'Deixar o botão maior' })
+    // e o próximo turno (depois do recuo) desenha sobre a versão do dono
+    const t2 = await pedir(min(60))
+    expect(t2?.finalidade).toBe('desenhar')
+    expect(t2?.desenho?.html).toBe('<main>do dono</main>')
+  })
 })

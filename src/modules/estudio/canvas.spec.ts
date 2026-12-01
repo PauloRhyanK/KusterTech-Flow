@@ -24,6 +24,21 @@ import {
 import type { FrameNoDoop } from './doop'
 
 describe('situacaoDaTela', () => {
+  test('antiga mais nova que a aprovada não põe a tela em revisão (decisão 14)', () => {
+    expect(
+      situacaoDaTela([
+        { numero: 3, estado: 'antiga' },
+        { numero: 2, estado: 'aprovada' },
+      ]),
+    ).toEqual({ bola: 'ok', rotulo: 'Aprovada v2', atual: 2, aprovada: 2 })
+    expect(
+      situacaoDaTela([
+        { numero: 3, estado: 'antiga' },
+        { numero: 2, estado: 'proposta' },
+      ]),
+    ).toEqual({ bola: 'warn', rotulo: 'v2 em revisão', atual: 2, aprovada: null })
+  })
+
   test('sem versões → neutra "Rascunho"', () => {
     expect(situacaoDaTela([])).toEqual({
       bola: 'neutra',

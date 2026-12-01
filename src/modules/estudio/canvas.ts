@@ -34,10 +34,10 @@ export function situacaoDaTela(versoes: readonly { numero: number; estado: Estad
   atual: number | null
   aprovada: number | null
 } {
-  const validas = versoes.filter((v) => v.estado !== 'recusada')
-  if (validas.length === 0)
-    return { bola: 'neutra', rotulo: 'Rascunho', atual: null, aprovada: null }
-  const atual = Math.max(...validas.map((v) => v.numero))
+  // a vigente (decisão 14): uma `antiga` mais nova (feita sobre versão desatualizada) não é a atual
+  const vigente = versaoVigente([...versoes].sort((a, b) => b.numero - a.numero))
+  if (vigente === null) return { bola: 'neutra', rotulo: 'Rascunho', atual: null, aprovada: null }
+  const atual = vigente.numero
   const aprovada = versoes.find((v) => v.estado === 'aprovada')?.numero ?? null
   if (aprovada !== null && aprovada === atual) {
     return { bola: 'ok', rotulo: `Aprovada v${aprovada}`, atual, aprovada }
@@ -178,7 +178,7 @@ export interface TelaParaSincronia {
   externoId: string | null
   versaoExterna: string | null
   removidaNoDoop: boolean
-  /** A versão mais nova que não foi recusada, e a aprovada. */
+  /** A versão vigente (`versaoVigente`: a proposta ou a aprovada mais nova), e a aprovada. */
   atual: { id: string; numero: number; versaoExterna: string | null } | null
   aprovada: { id: string; versaoExterna: string | null } | null
 }

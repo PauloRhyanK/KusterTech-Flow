@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import { db } from '@/lib/db'
 import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
+import { novaVersaoDaTela } from '@/modules/estudio/canvas-service'
 import { ClienteDoopFalso } from '@/modules/estudio/doop-falso'
 import { limparBanco } from './banco-de-teste'
 
@@ -229,6 +230,30 @@ describe('sincronia do Canvas com o Doop (E7a)', () => {
       estado: 'aberto',
       versaoBaseId: v2.id,
     })
+  })
+
+  test('versão do parceiro que chega antiga depois da edição do dono nunca vai ao Doop (E8a)', async () => {
+    const { tela, frameId } = await telaSincronizada()
+    // o dono edita no Doop enquanto o parceiro desenha sobre a v1
+    doop.editarNoDoop(frameId, '<main>do dono</main>')
+    await sincronizarCanvases(doop, seg(60))
+    // o resultado do desenhar chega depois: feito sobre a v1, entra antiga (decisão 14)
+    const r = await db.$transaction((tx) =>
+      novaVersaoDaTela(tx, tela.id, {
+        html: '<main>do parceiro</main>',
+        autor: 'parceiro',
+        resumo: 'Maior',
+        sobre: 1,
+      }),
+    )
+    expect(r.desatualizada).toBe(true)
+    for (const s of [80, 100, 120]) await sincronizarCanvases(doop, seg(s))
+    expect(doop.frames.get(frameId)!.html).toBe('<main>do dono</main>')
+    expect((await versoes(tela.id)).map((v) => [v.numero, v.estado, v.autor])).toEqual([
+      [1, 'antiga', 'parceiro'],
+      [2, 'proposta', 'dono_no_doop'],
+      [3, 'antiga', 'parceiro'],
+    ])
   })
 
   test('editando duas vezes cada, o dono nunca é sobrescrito', async () => {
