@@ -455,6 +455,33 @@ describe('reuniões no pacote do parceiro', () => {
     ])
   })
 
+  test('reunião sem nenhum trecho dentro do teto não vai ao pacote nem pode ser citada', async () => {
+    const pronta = await reuniao()
+    // o primeiro trecho já passa do teto de 60 mil caracteres: nada dela seria entregue
+    const enorme = await reuniao({ titulo: 'Reunião enorme' })
+    await db.fragmento.updateMany({
+      where: { revisao: { fonteId: enorme }, ordem: 0 },
+      data: { texto: 'x'.repeat(60_001) },
+    })
+    const ideiaId = await ideia()
+    await anexarReuniaoNaIdeia(admin, ideiaId, pronta, AGORA)
+    await anexarReuniaoNaIdeia(admin, ideiaId, enorme, min(1))
+    const t = await pedir(min(2))
+    expect(conversa(t).reunioes.map((r) => r.fonteId)).toEqual([pronta])
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(lerFerramentasDoTurno(turno.ferramentas).fontes.map((f) => f.fonteId)).toEqual([pronta])
+    await responder(
+      t!,
+      {
+        mensagem: 'Olhei.',
+        propostas: { decisoes: [{ texto: 'Da enorme.', ref: `fonte:${enorme}#0` }] },
+      },
+      min(3),
+    )
+    const d = await db.registroDaIdeia.findFirstOrThrow({ where: { ideiaId, texto: 'Da enorme.' } })
+    expect((d.origem as { ref?: string }).ref).toBeUndefined()
+  })
+
   test('reunião removida depois de anexada sai do pacote', async () => {
     const pronta = await reuniao()
     const ideiaId = await ideia()

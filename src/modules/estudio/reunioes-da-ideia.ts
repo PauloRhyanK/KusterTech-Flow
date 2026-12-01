@@ -275,7 +275,8 @@ export async function reunioesDaIdeia(tx: Tx, ideiaId: string): Promise<ReuniaoN
     tx,
     naOrdem.map((r) => r.id),
   )
-  return reunioes.filter((r) => r.trechos.length > 0 || r.cortada)
+  // sem nenhum trecho entregue (o primeiro já passava do teto), a reunião não vai: nada dela seria citável
+  return reunioes.filter((r) => r.trechos.length > 0)
 }
 
 /** O que o turno guarda para o `aplicar` aceitar só as citações das reuniões que o pacote levou. */
