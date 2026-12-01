@@ -54,6 +54,7 @@ import { lerContasDeclaradas } from './contas'
 import { contasLigadas } from './contas-do-banco'
 import {
   lerRisco,
+  emQuatroCasas,
   rotearNaFila,
   type ContaLigada,
   type ContextoDaFila,
@@ -297,7 +298,7 @@ export async function rotaDoWorker(tx: Tx, workerId: string, agora: Date): Promi
  * A fila de contas da demanda como o roteamento a vê: o gasto na chave e se a chave já está em uso por outra
  * execução da demanda. Fila vazia: null (o caminho de antes).
  */
-async function filaDaDemanda(
+export async function filaDaDemanda(
   tx: Tx,
   demanda: { id: string; filaDeContas: string[]; tetoApiUsd: Prisma.Decimal | null },
 ): Promise<ContextoDaFila | null> {
@@ -328,7 +329,7 @@ async function tiposDasContas(tx: Tx): Promise<(chave: string) => 'assinatura' |
  * vez só) vê os de quem gravou antes. O acréscimo é feito no próprio banco, porque `custo_nao_informado` também
  * entra assim e o worker escreve em paralelo.
  */
-async function gravarAvisosDaChave(
+export async function gravarAvisosDaChave(
   tx: Tx,
   demandaId: string,
   tipos: readonly TipoDeAviso[],
@@ -363,20 +364,53 @@ async function avisosDaDemanda(tx: Tx, demandaId: string) {
 }
 
 /**
- * A conta "atual" da demanda: a da última execução de executar que ela iniciou. Gates (verificar, revisar) não
- * seguem a fila e rodam em assinatura; contá-los criaria avisos de ida e volta que não aconteceram.
+ * A conta "atual" da demanda: a da última tarefa que seguiu a fila (F4): execução de etapa, gate `revisar` ou
+ * turno de planejamento. `verificar` não segue a fila e roda em assinatura; contá-lo criaria avisos de ida e
+ * volta que não aconteceram.
  */
-async function contaDaUltimaExecucaoDaDemanda(tx: Tx, demandaId: string): Promise<string | null> {
-  const ultima = await tx.execucaoOperacional.findFirst({
-    where: {
-      finalidade: 'executar',
-      conta: { not: null },
-      etapa: { revisao: { plano: { demandaId } } },
-    },
-    orderBy: { iniciadaEm: 'desc' },
-    select: { conta: true },
-  })
-  return ultima?.conta ?? null
+export async function contaAtualDaDemanda(tx: Tx, demandaId: string): Promise<string | null> {
+  const [execucao, turno] = await Promise.all([
+    tx.execucaoOperacional.findFirst({
+      where: {
+        finalidade: { in: ['executar', 'revisar'] },
+        conta: { not: null },
+        etapa: { revisao: { plano: { demandaId } } },
+      },
+      orderBy: { iniciadaEm: 'desc' },
+      select: { conta: true, iniciadaEm: true },
+    }),
+    tx.turnoDePlanejamento.findFirst({
+      where: { demandaId, conta: { not: null } },
+      orderBy: { iniciadoEm: 'desc' },
+      select: { conta: true, iniciadoEm: true },
+    }),
+  ])
+  if (execucao === null) return turno?.conta ?? null
+  if (turno === null) return execucao.conta
+  return turno.iniciadoEm > execucao.iniciadaEm ? turno.conta : execucao.conta
+}
+
+/**
+ * Uma tarefa da demanda saiu pela fila na `conta`: avisa a troca entre assinatura e chave. O gasto não muda ao
+ * rotear, então não há aviso de 80% nem de teto aqui. `contaAnterior` é lida antes de criar a tarefa nova.
+ */
+export async function avisarTrocaNaFila(
+  tx: Tx,
+  demandaId: string,
+  contaAnterior: string | null,
+  conta: string,
+  gasto: number,
+  agora: Date,
+): Promise<void> {
+  const { ja, teto } = await avisosDaDemanda(tx, demandaId)
+  const troca = novosAvisos(
+    { contaAtual: contaAnterior, gasto },
+    { contaAtual: conta, gasto },
+    teto,
+    await tiposDasContas(tx),
+    ja,
+  ).filter((t) => t === 'passou_para_chave' || t === 'voltou_para_assinatura')
+  await gravarAvisosDaChave(tx, demandaId, troca, agora)
 }
 
 const triagemDe = (conteudo: unknown) => (conteudo as { triagem?: unknown } | null)?.triagem
@@ -1064,7 +1098,14 @@ async function reatribuirVencida(
       etapa: {
         include: {
           repositorio: { select: { nomeCompleto: true } },
-          revisao: { select: { conteudo: true } },
+          revisao: {
+            select: {
+              conteudo: true,
+              plano: {
+                select: { demanda: { select: { id: true, filaDeContas: true, tetoApiUsd: true } } },
+              },
+            },
+          },
         },
       },
     },
@@ -1091,11 +1132,27 @@ async function reatribuirVencida(
   }
   // revisão repetida segue a regra da revisão de novo, não a conta da vez anterior (reconciliar uma
   // execução não roda o agente; verificar roda no contêiner)
+  // com fila na demanda, a revisão repetida continua na conta da execução (a fila já a escolheu): só a pega o
+  // worker que a declara, e a chave leva o que resta do teto
+  const demanda = vencida.etapa.revisao.plano.demanda
+  const naConta =
+    vencida.finalidade === 'revisar' && demanda.filaDeContas.length > 0 && vencida.conta !== null
+  let orcamentoUsd: number | null = null
+  if (naConta) {
+    const { doWorker } = await contextoDeContas(tx, workerId, agora)
+    if (!doWorker.has(vencida.conta!)) return null
+    if (await ehContaDaChave(tx, vencida.conta)) {
+      const fila = await filaDaDemanda(tx, demanda)
+      const restante = (fila?.fila.tetoApiUsd ?? 0) - (fila?.gastoNaChaveUsd ?? 0)
+      if (!(restante > 0)) return null // a chave no teto: a revisão espera o dono
+      orcamentoUsd = emQuatroCasas(restante)
+    }
+  }
   const deNovo =
-    vencida.finalidade === 'revisar'
+    vencida.finalidade === 'revisar' && !naConta
       ? rota('revisar', triagemDe(vencida.etapa.revisao.conteudo))
       : null
-  if (vencida.finalidade === 'revisar' && deNovo === null) return null
+  if (vencida.finalidade === 'revisar' && !naConta && deNovo === null) return null
   // condicional: um resultado gravado entre a leitura e aqui encerra a execução e ela não reabre
   const { count } = await tx.execucaoOperacional.updateMany({
     where: {
@@ -1144,6 +1201,7 @@ async function reatribuirVencida(
     // reconciliar só lê o GitHub, não roda o agente: nenhuma conta (pode ser de outro worker)
     conta: vencida.finalidade === 'executar' ? null : atualizada.conta,
     executor: vencida.finalidade === 'executar' ? null : (atualizada.executor as Executor | null),
+    orcamentoUsd,
   }
 }
 
@@ -1152,7 +1210,7 @@ async function oferecerGate(
   workerId: string,
   agora: Date,
   bloqueado: (perfil: string) => boolean,
-  rota: Rota,
+  naFila: RotaNaFila,
 ): Promise<TarefaParaWorker | null> {
   const etapas = await tx.etapaOperacional.findMany({
     where: {
@@ -1165,7 +1223,18 @@ async function oferecerGate(
     include: {
       repositorio: { select: { nomeCompleto: true } },
       evidencias: { select: { tipo: true, sha: true, dados: true } },
-      revisao: { select: { conteudo: true } },
+      revisao: {
+        select: {
+          conteudo: true,
+          plano: {
+            select: {
+              demanda: {
+                select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+              },
+            },
+          },
+        },
+      },
     },
   })
   for (const etapa of etapas) {
@@ -1178,9 +1247,20 @@ async function oferecerGate(
       revisao: doHead('revisao') ? {} : null,
     })
     if (finalidade === null || bloqueado(PERFIL_DO_GATE[finalidade])) continue
-    const rotada = rota(finalidade, triagemDe(etapa.revisao.conteudo))
+    // `revisar` segue a fila da demanda (F4), com o orçamento e a chave ocupada; `verificar` e a demanda sem
+    // fila, como antes
+    const demanda = etapa.revisao.plano.demanda
+    const fila = finalidade === 'revisar' ? await filaDaDemanda(tx, demanda) : null
+    const roteamento = fila
+      ? naFila(finalidade, triagemDe(etapa.revisao.conteudo), demanda.modeloEscolhido, fila)
+      : naFila(finalidade, triagemDe(etapa.revisao.conteudo))
+    if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
+      await gravarAvisosDaChave(tx, demanda.id, ['teto'], agora)
+    }
+    const rotada = roteamento.rotada
     if (rotada === null) continue // sem conta com cota neste worker: espera
     const { escolha } = rotada
+    const contaAnterior = fila ? await contaAtualDaDemanda(tx, demanda.id) : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
     const execucao = await tx.execucaoOperacional.create({
       data: {
@@ -1199,6 +1279,16 @@ async function oferecerGate(
         iniciadaEm: agora,
       },
     })
+    if (fila && escolha.conta !== null) {
+      await avisarTrocaNaFila(
+        tx,
+        demanda.id,
+        contaAnterior,
+        escolha.conta,
+        fila.gastoNaChaveUsd,
+        agora,
+      )
+    }
     return {
       execucaoId: execucao.id,
       etapaId: etapa.id,
@@ -1218,6 +1308,7 @@ async function oferecerGate(
       modelo: escolha.modelo,
       conta: escolha.conta,
       executor: escolha.executor,
+      orcamentoUsd: rotada.orcamentoUsd ?? null,
     }
   }
   return null
@@ -1341,7 +1432,7 @@ export async function pegarTarefa(
     if (reconciliar) return reconciliar
 
     // gates primeiro: destravam merges e liberam a vaga das etapas
-    const deGate = await oferecerGate(tx, workerId, agora, bloqueado, rota)
+    const deGate = await oferecerGate(tx, workerId, agora, bloqueado, naFila)
     if (deGate) return deGate
 
     const linhas = await etapasVigentes(tx)
@@ -1418,7 +1509,7 @@ export async function pegarTarefa(
     const { escolha, contaPrevista, orcamentoUsd } = escolhaDa(linha)!
     const demandaDaLinha = conteudos.get(linha.revisaoId)!.plano.demanda.id
     const contaAnterior = filas.get(demandaDaLinha)
-      ? await contaDaUltimaExecucaoDaDemanda(tx, demandaDaLinha)
+      ? await contaAtualDaDemanda(tx, demandaDaLinha)
       : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: linha.id } })
     const execucao = await tx.execucaoOperacional.create({
@@ -1436,18 +1527,16 @@ export async function pegarTarefa(
         iniciadaEm: agora,
       },
     })
-    if (escolha.conta !== null && filas.get(demandaDaLinha)) {
-      // só a troca de conta: o gasto não mudou ao rotear, então não há aviso de 80% nem de teto aqui
-      const gasto = filas.get(demandaDaLinha)?.gastoNaChaveUsd ?? 0
-      const { ja, teto } = await avisosDaDemanda(tx, demandaDaLinha)
-      const troca = novosAvisos(
-        { contaAtual: contaAnterior, gasto },
-        { contaAtual: escolha.conta, gasto },
-        teto,
-        await tiposDasContas(tx),
-        ja,
-      ).filter((t) => t === 'passou_para_chave' || t === 'voltou_para_assinatura')
-      await gravarAvisosDaChave(tx, demandaDaLinha, troca, agora)
+    const filaDaLinha = filas.get(demandaDaLinha)
+    if (escolha.conta !== null && filaDaLinha) {
+      await avisarTrocaNaFila(
+        tx,
+        demandaDaLinha,
+        contaAnterior,
+        escolha.conta,
+        filaDaLinha.gastoNaChaveUsd,
+        agora,
+      )
     }
     return {
       execucaoId: execucao.id,

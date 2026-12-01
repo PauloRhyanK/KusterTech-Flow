@@ -6,6 +6,7 @@ import {
   gastoNaChaveDaDemanda,
   gastoNaChaveDaIdeia,
 } from '@/modules/fabrica-operacao/gasto-na-chave'
+import { pegarTurno } from '@/modules/fabrica-operacao/planejamento'
 import { receberResultadoDoWorker } from '@/modules/fabrica-operacao/recepcao'
 import {
   criarWorker,
@@ -17,6 +18,7 @@ import {
 } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+import { criarDemandaV2 } from './cenario-de-planejamento'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
 const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
@@ -376,5 +378,101 @@ describe('custo no resultado do worker', () => {
       corpo: { resultado: 'aplicado' },
     })
     expect((await execucao(t!.execucaoId)).custoUsd?.toFixed(4)).toBe('0.2500')
+  })
+})
+
+describe('fila nos gates e no planejamento (F4)', () => {
+  const SHA = 'a'.repeat(40)
+
+  /** A etapa da demanda com o PR aberto e a verificação verde no head: a próxima tarefa é o gate `revisar`. */
+  async function prontaParaRevisar(demanda: string) {
+    await plano(demanda, [etapa('a')])
+    const { id } = await db.etapaOperacional.findFirstOrThrow({
+      where: { revisao: { plano: { demandaId: demanda } } },
+    })
+    await db.etapaOperacional.update({
+      where: { id },
+      data: {
+        estado: 'aguardando_gates',
+        headSha: SHA,
+        prUrl: 'https://github.com/exemplo/flow/pull/9',
+      },
+    })
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: id, tipo: 'verificacao', sha: SHA, dados: { codigo: 0 } },
+    })
+  }
+
+  test('revisar segue a fila: reserva fora do ar → sai na chave, com orçamento e aviso', async () => {
+    const demanda = await criarDemanda(['fabrica-reserva', 'fabrica-api'], 10)
+    // a reserva está ligada, mas nenhum worker a declara agora
+    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+    await prontaParaRevisar(demanda)
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ finalidade: 'revisar', conta: 'fabrica-api', orcamentoUsd: 10 })
+    expect(await execucao(t!.execucaoId)).toMatchObject({ contaPrevista: 'fabrica-reserva' })
+    const { avisosDaChave } = await db.demanda.findUniqueOrThrow({ where: { id: demanda } })
+    expect(avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
+  })
+
+  test('revisão vencida de demanda com fila continua na conta da execução, com orçamento', async () => {
+    const demanda = await criarDemanda(['fabrica-reserva', 'fabrica-api'], 10)
+    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+    await prontaParaRevisar(demanda)
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ finalidade: 'revisar', conta: 'fabrica-api' })
+    // o worker caiu: a reserva vence e a revisão volta na mesma conta, não na regra sem fila
+    const repetida = await pegarTarefa(w1, depois(60 * 24))
+    expect(repetida).toMatchObject({
+      execucaoId: t!.execucaoId,
+      finalidade: 'revisar',
+      geracao: 2,
+      conta: 'fabrica-api',
+      orcamentoUsd: 10,
+    })
+  })
+
+  test('revisar com a chave no teto espera e avisa o teto', async () => {
+    const demanda = await criarDemanda(['fabrica-api'], 1)
+    await turnoNaConta('fabrica-api', 1, { demandaId: demanda })
+    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+    await prontaParaRevisar(demanda)
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    const { avisosDaChave } = await db.demanda.findUniqueOrThrow({ where: { id: demanda } })
+    expect(avisosDaChave).toEqual([{ tipo: 'teto', em: AGORA.toISOString() }])
+  })
+
+  test('sem fila, o gate revisar fica como antes: assinatura, sem orçamento', async () => {
+    const demanda = await criarDemanda([], null)
+    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+    await prontaParaRevisar(demanda)
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ finalidade: 'revisar', conta: 'fabrica' })
+    expect(t!.orcamentoUsd ?? null).toBeNull()
+  })
+
+  test('planejar segue a fila da demanda: reserva fora do ar → sai na chave, com orçamento', async () => {
+    const demanda = await criarDemandaV2(projetoId, repositorioId)
+    await db.demanda.update({
+      where: { id: demanda },
+      data: {
+        modeloEscolhido: 'claude:sonnet',
+        filaDeContas: ['fabrica-reserva', 'fabrica-api'],
+        tetoApiUsd: 10,
+      },
+    })
+    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+    const t = await pegarTurno(w1, AGORA)
+    expect(t).toMatchObject({ finalidade: 'planejar', conta: 'fabrica-api', orcamentoUsd: 10 })
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno).toMatchObject({ conta: 'fabrica-api', contaPrevista: 'fabrica-reserva' })
+  })
+
+  test('sem fila, planejar fica como antes: assinatura, sem orçamento', async () => {
+    await criarDemandaV2(projetoId, repositorioId)
+    await registrarContas(w1, 'fabrica, fabrica-api', AGORA)
+    const t = await pegarTurno(w1, AGORA)
+    expect(t).toMatchObject({ finalidade: 'planejar', conta: 'fabrica' })
+    expect(t!.orcamentoUsd ?? null).toBeNull()
   })
 })

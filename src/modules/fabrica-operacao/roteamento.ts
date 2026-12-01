@@ -207,7 +207,7 @@ export function decidirNoEstudio(
 }
 
 /** O orçamento vai ao worker com 4 casas (a precisão do custo no banco), sem resto de ponto flutuante. */
-const emQuatroCasas = (usd: number) => Math.round(usd * 10_000) / 10_000
+export const emQuatroCasas = (usd: number) => Math.round(usd * 10_000) / 10_000
 
 /** A fila da demanda (ou ideia) e quanto ela já gastou na chave de API. */
 export interface ContextoDaFila {
