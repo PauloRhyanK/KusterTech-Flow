@@ -3,8 +3,11 @@
  * retrato que o Warren mandava. O visual não muda; muda a fonte. O do Warren entra junto enquanto houver
  * demanda legada.
  */
+import type { PrismaClient } from '@prisma/client'
 import type { Sujeito } from '@/lib/auth/autorizar'
+import { moduloAtivo } from '@/lib/modulos'
 import type { RetratoV2 } from '../contrato'
+import type { SinaisDaFabrica } from '../model'
 import type { RetratoRecebido } from '../queries'
 
 type Raia = RetratoV2['planos'][number]['fases'][number]['raias'][number]
@@ -215,17 +218,46 @@ export function retratoAtual(
     : null
 }
 
-/** `retratoAtual` lido do banco; confere a permissão de leitura. */
+/** `retratoAtual` lido do banco, com os sinais de vida da Fábrica; confere a permissão de leitura. */
 export async function lerRetratoAtual(
   sujeito: Sujeito,
   agora: Date,
-): Promise<{ recebido: RetratoRecebido | null; motorNovo: EntradaDoMotorNovo }> {
+): Promise<{
+  recebido: RetratoRecebido | null
+  motorNovo: EntradaDoMotorNovo
+  sinais: SinaisDaFabrica
+}> {
   const { obterRetratoMaisRecente } = await import('../queries')
-  const [legado, motorNovo] = await Promise.all([
+  const { db } = await import('@/lib/db')
+  const [legado, motorNovo, sinaisDoBanco] = await Promise.all([
     obterRetratoMaisRecente(sujeito),
     lerMotorNovo(agora),
+    lerSinaisDoBanco(db),
   ])
-  return { recebido: retratoAtual(legado, motorNovo, agora), motorNovo }
+  return {
+    recebido: retratoAtual(legado, motorNovo, agora),
+    motorNovo,
+    // o recebidoEm do Warren vai cru: o corte de 30 min é só do que as telas mostram
+    sinais: { ...sinaisDoBanco, recebidoEmDoLegado: legado?.recebidoEm ?? null },
+  }
+}
+
+async function lerSinaisDoBanco(
+  db: PrismaClient,
+): Promise<Omit<SinaisDaFabrica, 'recebidoEmDoLegado'>> {
+  const [workers, consertos] = await Promise.all([
+    db.workerDaFabrica.aggregate({
+      where: { revogadoEm: null, pausado: false },
+      _max: { ultimoSinalEm: true },
+    }),
+    moduloAtivo('fila-de-publicacao')
+      ? db.pedidoDeConserto.aggregate({ where: { estado: 'EM_CURSO' }, _max: { pegoEm: true } })
+      : null,
+  ])
+  return {
+    sinalDosWorkers: workers._max.ultimoSinalEm,
+    consertoEmCursoDesde: consertos?._max.pegoEm ?? null,
+  }
 }
 
 /** Lê do banco o que o escritório mostra do motor novo (demandas abertas, etapas e o que roda agora). */

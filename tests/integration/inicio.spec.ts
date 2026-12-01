@@ -88,8 +88,8 @@ test('com um retrato com uma decisão e um repositório indisponível, obterInic
     ['decidir', '1 item espera sua resposta', '/decidir'],
     ['integracao', 'GitHub — Projeto Portal', `/projetos/${projetoId}/configuracao#repositorios`],
   ])
+  expect(inicio.semNoticias).toBeNull()
   expect(inicio.fabrica).toMatchObject({
-    desatualizado: false,
     planos: [
       { id: 'painel-fabrica', estado: 'ativo' },
       { id: 'outro-plano', estado: 'aguardando' },

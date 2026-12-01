@@ -8,6 +8,23 @@ export function formatarDataHora(data: Date): string {
   return FORMATADOR.format(data).replace(', ', ' ')
 }
 
+const FORMATADOR_DE_DIA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  dateStyle: 'short',
+})
+
+const FORMATADOR_DE_HORA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  timeStyle: 'short',
+})
+
+// "às 14:02" no mesmo dia de São Paulo; "em 29/11/2026 às 14:02" em outro dia.
+export function formatarMomento(data: Date, agora: Date): string {
+  const hora = `às ${FORMATADOR_DE_HORA.format(data)}`
+  const dia = FORMATADOR_DE_DIA.format(data)
+  return dia === FORMATADOR_DE_DIA.format(agora) ? hora : `em ${dia} ${hora}`
+}
+
 const FORMATADOR_DE_DATA = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'UTC',
   dateStyle: 'short',

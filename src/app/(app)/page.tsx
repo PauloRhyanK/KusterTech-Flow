@@ -52,6 +52,7 @@ export default async function PaginaInicio() {
             {verFabrica && (
               <FabricaAgora
                 fabrica={inicio.fabrica}
+                semNoticias={inicio.semNoticias}
                 falhou={inicio.espera.fontesComFalha.includes('decisao')}
                 agora={agora}
               />
