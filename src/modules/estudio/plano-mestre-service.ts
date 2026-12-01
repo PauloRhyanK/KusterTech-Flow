@@ -130,7 +130,6 @@ export async function pedirConsolidacao(
       temTela: e.temTela || escolhidas.length > 0,
       rodadasSemODono: 0,
       pedidoDoDono: null,
-      ultimoAvisoEm: null,
       pedidoPorId: s.usuarioId,
     }
     const plano = existente

@@ -43,6 +43,7 @@ import {
   devolverPedidosParados,
   ultimaFalaDoDonoNaIdeia,
 } from '@/modules/estudio/turno'
+import { aplicarDaConsolidacao } from '@/modules/estudio/turno-plano-mestre'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import {
   andamentoDaDemanda,
@@ -690,11 +691,8 @@ async function falhar(
   let doMesmoAssunto: Prisma.TurnoDePlanejamentoWhereInput
   if (turno.ideiaId !== null) {
     desde = await ultimaFalaDoDonoNaIdeia(tx, turno.ideiaId)
-    // o `desenhar` conta as falhas dele, separadas das da conversa
-    doMesmoAssunto = {
-      ideiaId: turno.ideiaId,
-      finalidade: turno.finalidade === 'desenhar' ? 'desenhar' : 'conversar',
-    }
+    // cada turno do Estúdio (`conversar`, `desenhar`, `consolidar`) conta as falhas dele, separadas
+    doMesmoAssunto = { ideiaId: turno.ideiaId, finalidade: turno.finalidade }
   } else {
     const demandaId = demandaDoTurno(turno)
     const doDono = await tx.mensagemDoPlanejamento.findFirst({
@@ -995,11 +993,13 @@ export async function receberResultadoDoTurno(
           ? aplicarDaConversa
           : turno.finalidade === 'desenhar'
             ? aplicarDoDesenho
-            : turno.finalidade === 'planejar'
-              ? aplicarDoPlanejador
-              : turno.finalidade === 'testar'
-                ? aplicarDoTeste
-                : aplicarDoCritico
+            : turno.finalidade === 'consolidar'
+              ? aplicarDaConsolidacao
+              : turno.finalidade === 'planejar'
+                ? aplicarDoPlanejador
+                : turno.finalidade === 'testar'
+                  ? aplicarDoTeste
+                  : aplicarDoCritico
         const ok = await aplicar(tx, turno, r.modelo, r.saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
@@ -1008,8 +1008,8 @@ export async function receberResultadoDoTurno(
               encerradoEm: agora,
               reservaExpiraEm: null,
               modelo: r.modelo,
-              // a conversa já gravou o resultado com o `continuar` do parceiro
-              ...(conversa
+              // a conversa já gravou o resultado com o `continuar` do parceiro; o `consolidar`, o dele
+              ...(conversa || turno.finalidade === 'consolidar'
                 ? {}
                 : { resultado: { tipo: 'turno', modelo: r.modelo } as Prisma.InputJsonValue }),
             },

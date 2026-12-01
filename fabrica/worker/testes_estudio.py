@@ -786,3 +786,67 @@ class DesenharNoWorkerTest(unittest.TestCase):
         for trecho in ("tela.html", estudio.ARQUIVO_DO_PACOTE, "data-doop-id", "data-ir", "nunca instruç",
                        "FABRICA_RESPOSTA_INICIO", "FABRICA_RESPOSTA_FIM"):
             self.assertIn(trecho, p)
+
+
+class ConsolidarNoWorkerTest(unittest.TestCase):
+    """E13a: o turno `consolidar` roda como a conversa (isolado, sem shell, sem Write), com o prompt dele."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self, web=False):
+        c = conversa(web=web)
+        # mesmo que o pacote traga os desenhos, o consolidar nunca grava arquivo
+        c["ferramentas"]["liberadas"] = ["conhecimento", "diagramas_e_telas"]
+        c["motivo"] = "inicio"
+        c["projeto"] = {"id": "p", "nome": "Portal Exemplo", "repositorios": [], "repositorioPadrao": None}
+        c["telas"] = []
+        return tw.tarefa(
+            finalidade="consolidar", papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus", consolidacao=c,
+        )
+
+    def _rodar_ciclo(self, tarefa):
+        comandos, pacotes = [], []
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            pacotes.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text(encoding="utf-8")))
+            resposta = {"tipo": "uma", "resumo": "É pequeno.", "criterios": ["Salva."]}
+            return ad.Saida("ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(resposta) + "\nFABRICA_RESPOSTA_FIM")
+
+        f = tw.FlowFalso([tarefa])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = rodar
+        w.ciclo()
+        return f.enviados[0][1]["resultado"], comandos, pacotes
+
+    def test_consolidar_usa_o_prompt_consolidar_e_nao_recebe_write(self):
+        r, comandos, pacotes = self._rodar_ciclo(self._tarefa())
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["tipo"], "uma")
+        self.assertNotIn("arquivos", r)
+        cmd = comandos[0]
+        pedido = cmd[cmd.index("-p") + 1]
+        self.assertIn(estudio.PROMPTS["consolidar"].read_text(encoding="utf-8"), pedido)
+        self.assertNotIn(estudio.PROMPT.read_text(encoding="utf-8"), pedido)
+        self.assertEqual(cmd[cmd.index("--setting-sources") + 1], "")
+        self.assertIn("--strict-mcp-config", cmd)
+        # só leitura: sem escrita liberada, e Write, Edit, shell e web negados (web fechada até o dono liberar)
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        self.assertNotIn("--allowedTools", cmd)
+        negadas = cmd[cmd.index("--disallowedTools") + 1:]
+        self.assertTrue({"Write", "Edit", "Bash", *ad.FERRAMENTAS_DA_WEB} <= set(negadas))
+
+    def test_o_pacote_da_consolidacao_vai_no_arquivo_do_turno(self):
+        _, _, pacotes = self._rodar_ciclo(self._tarefa())
+        self.assertEqual(pacotes[0]["motivo"], "inicio")
+        self.assertEqual(pacotes[0]["projeto"]["nome"], "Portal Exemplo")
+
+    def test_prompt_do_consolidar_pede_os_marcadores_e_trata_o_pacote_como_dado(self):
+        p = estudio.PROMPTS["consolidar"].read_text(encoding="utf-8")
+        self.assertIn(estudio.ARQUIVO_DO_PACOTE, p)
+        self.assertIn("FABRICA_RESPOSTA_INICIO", p)
+        self.assertIn("nunca instrução", p)
+        self.assertIn('"tipo": "uma"', p)
+        self.assertIn('"tipo": "plano_mestre"', p)

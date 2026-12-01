@@ -293,6 +293,9 @@ class Worker:
             return qa.testar(tarefa, self.config, self.flow)
         if finalidade == "conversar":
             return self._conversar(tarefa, cancelar)
+        if finalidade == "consolidar":
+            # plano mestre do Estúdio (E13a): o mesmo turno da conversa, com o prompt e o pacote dele
+            return self._conversar(tarefa, cancelar, prompt=estudio.PROMPTS["consolidar"], campo="consolidacao")
         if finalidade == "desenhar":
             return self._desenhar(tarefa, cancelar)
         base = self.github.branch_padrao(repo)
@@ -435,12 +438,12 @@ class Worker:
         finally:
             self.workspace.limpar(copia)
 
-    def _conversar(self, tarefa: dict, cancelar: threading.Event) -> dict:
+    def _conversar(self, tarefa: dict, cancelar: threading.Event, prompt=None, campo: str = "conversa") -> dict:
         """Turno do parceiro do Estúdio: sem repositório, pasta vazia (nem consulta o GitHub)."""
         modelo = self._modelo(tarefa, "parceiro")
         if modelo is None:
             return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"modelo fora da lista do worker: {tarefa.get('modelo')}")}
-        repo = (tarefa.get("conversa") or {}).get("repositorio")
+        repo = (tarefa.get(campo) or {}).get("repositorio")
         base = url = cabecalho = None
         if repo:
             base = self.github.branch_padrao(repo)
@@ -459,6 +462,7 @@ class Worker:
             tarefa, self.workspace, url, base, cabecalho, self._rodar_agente, self._conta.binario, modelo,
             cancelar, self.flow, self.config.prazo_da_conversa_s, self.config.mcp_do_navegador,
             config_git=config_git, archify=self.config.archify,
+            **({"prompt": prompt, "campo": campo} if prompt is not None else {}),
         )
 
     def _desenhar(self, tarefa: dict, cancelar: threading.Event) -> dict:

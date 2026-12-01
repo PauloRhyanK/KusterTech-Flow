@@ -6,7 +6,9 @@
 import { createHash } from 'node:crypto'
 import { normalizado } from '@/modules/conhecimento/extracao'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
-import type { PlanoMestreProposto } from './contrato'
+import { MAX_FALHAS_SEGUIDAS } from '@/modules/fabrica-operacao/turnos'
+import type { PlanoMestreProposto, RespostaDaConsolidacao } from './contrato'
+import type { FotoDaIdeia } from './model'
 
 export const ESTADOS_DO_PLANO_MESTRE = [
   'consolidando',
@@ -190,8 +192,8 @@ export function problemaDaUma(ctx: ContextoDoPlanoMestre): string | null {
   return ctx.pendenciasAbertas.some((p) => p.bloqueia) ? MOTIVO_DA_UMA_COM_PENDENCIA : null
 }
 
-/** sha256 do JSON canônico do plano com a base do painel (como `hashDoPlano`): o dono aprova isto. */
-export function hashDoPlanoMestre(p: PlanoMestreProposto, base: BaseDoPainel): string {
+/** sha256 do JSON canônico da resposta (plano mestre ou `uma`) com a base do painel (como `hashDoPlano`): o dono aprova isto. */
+export function hashDoPlanoMestre(p: RespostaDaConsolidacao, base: BaseDoPainel): string {
   return createHash('sha256')
     .update(
       jsonCanonico({
@@ -260,4 +262,60 @@ export function rotuloDaLiberacao(d: { dependeDe: readonly number[] }): string {
   if (ns.length === 0) return 'Começa quando você aprovar'
   const lista = ns.length === 1 ? ns[0] : `${ns.slice(0, -1).join(', ')} e ${ns.at(-1)}`
   return `Depois ${lista} no ar`
+}
+
+// ---------------------------------------------------------------- vez do plano mestre
+
+/** Plano inválido seguido: na terceira, o parceiro para e o dono decide. */
+export const MAX_INVALIDAS_SEGUIDAS = 3
+export const AVISO_DAS_INVALIDAS =
+  'Não consegui fechar um plano válido em três tentativas. Veja os problemas e me diga como seguir.'
+export const AVISO_DAS_FALHAS_DO_PLANO =
+  'Não consegui montar o plano: o parceiro falhou três vezes seguidas. Peça de novo quando quiser.'
+
+export type VezDoPlanoMestre =
+  | { tipo: 'consolidar'; motivo: MotivoDaConsolidacao }
+  | { tipo: 'criticar_plano'; revisaoId: string }
+  | { tipo: 'avisar_dono'; texto: string }
+
+/**
+ * A vez do plano mestre da ideia (um turno do Estúdio por ideia por vez). `consolidando` = o dono pediu (ou pediu
+ * de novo) e o turno ainda não respondeu; `em_critica` = há uma revisão desta rodada: inválida, o parceiro refaz
+ * até 3 seguidas; válida, a vez é do crítico (E15a). Falha recente espera o recuo; 3 falhas seguidas (ou 3
+ * inválidas) avisam o dono uma vez, e quem chama deixa o plano esperando o dono.
+ */
+export function vezDoPlanoMestre(
+  f: {
+    estado: EstadoDoPlanoMestre
+    turnoEmCurso: boolean
+    revisao: { id: string; estado: string; critica: 'aprovado' | 'ajustar' | null } | null
+    pedidoDoDono: boolean
+    /** Revisões inválidas seguidas desde o pedido do dono (ou desde o último aviso). */
+    invalidasSeguidas: number
+    rodadasSemODono: number
+    ultimoTurno: FotoDaIdeia['ultimoTurno']
+    /** Turnos `consolidar` que falharam seguidos desde o último aviso ou fala do dono. */
+    falhasSeguidas: number
+    ultimoAvisoEm: Date | null
+  },
+  agora: Date,
+): VezDoPlanoMestre | null {
+  if (f.estado !== 'consolidando' && f.estado !== 'em_critica') return null
+  if (f.turnoEmCurso) return null
+  // avisa uma vez: já houve aviso depois do último turno
+  const avisar = (texto: string): VezDoPlanoMestre | null =>
+    f.ultimoAvisoEm !== null && f.ultimoAvisoEm.getTime() >= (f.ultimoTurno?.em.getTime() ?? 0)
+      ? null
+      : { tipo: 'avisar_dono', texto }
+  const t = f.ultimoTurno
+  if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) return avisar(AVISO_DAS_FALHAS_DO_PLANO)
+  if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
+  if (f.pedidoDoDono) return { tipo: 'consolidar', motivo: 'pedido_do_dono' }
+  if (f.estado === 'consolidando') return { tipo: 'consolidar', motivo: 'inicio' }
+  if (f.revisao?.estado === 'invalida') {
+    if (f.invalidasSeguidas >= MAX_INVALIDAS_SEGUIDAS) return avisar(AVISO_DAS_INVALIDAS)
+    return { tipo: 'consolidar', motivo: 'plano_invalido' }
+  }
+  // revisão válida: a crítica (E15a) decide o que vem depois
+  return null
 }

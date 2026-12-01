@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { planoDoPrototipo } from './__fixtures__/plano-mestre'
 import type { PlanoMestreProposto } from './contrato'
 import {
+  AVISO_DAS_FALHAS_DO_PLANO,
+  AVISO_DAS_INVALIDAS,
   baseDoPainel,
   hashDoPlanoMestre,
   mesmaBase,
@@ -10,6 +12,7 @@ import {
   resumoDoPlanoMestre,
   rotuloDaLiberacao,
   validarPlanoMestre,
+  vezDoPlanoMestre,
   type ContextoDoPlanoMestre,
 } from './plano-mestre'
 
@@ -209,5 +212,111 @@ describe('ordem, resumo e liberação', () => {
     expect(rotuloDaLiberacao({ dependeDe: [1] })).toBe('Depois da 1 no ar')
     expect(rotuloDaLiberacao({ dependeDe: [3, 2] })).toBe('Depois da 2 e da 3 no ar')
     expect(rotuloDaLiberacao({ dependeDe: [1, 2, 3] })).toBe('Depois da 1, da 2 e da 3 no ar')
+  })
+})
+
+describe('vezDoPlanoMestre', () => {
+  const foto = (o: Partial<Parameters<typeof vezDoPlanoMestre>[0]> = {}) => ({
+    estado: 'consolidando' as const,
+    turnoEmCurso: false,
+    revisao: null,
+    pedidoDoDono: false,
+    invalidasSeguidas: 0,
+    rodadasSemODono: 0,
+    ultimoTurno: null,
+    falhasSeguidas: 0,
+    ultimoAvisoEm: null,
+    ...o,
+  })
+  const AGORA = new Date('2026-12-01T15:00:00.000Z')
+  const antes = (min: number) => new Date(AGORA.getTime() - min * 60_000)
+  const invalida = { id: 'r1', estado: 'invalida', critica: null }
+
+  it('consolidando sem revisão → consolidar inicio', () => {
+    expect(vezDoPlanoMestre(foto(), AGORA)).toEqual({ tipo: 'consolidar', motivo: 'inicio' })
+  })
+
+  it('consolidando de novo depois de uma revisão antiga → consolidar inicio', () => {
+    const r = { id: 'r1', estado: 'substituida', critica: null }
+    expect(vezDoPlanoMestre(foto({ revisao: r }), AGORA)).toEqual({
+      tipo: 'consolidar',
+      motivo: 'inicio',
+    })
+  })
+
+  it('inválida → plano_invalido', () => {
+    expect(
+      vezDoPlanoMestre(
+        foto({ estado: 'em_critica', revisao: invalida, invalidasSeguidas: 1 }),
+        AGORA,
+      ),
+    ).toEqual({ tipo: 'consolidar', motivo: 'plano_invalido' })
+  })
+
+  it('três inválidas seguidas → aviso uma vez', () => {
+    const f = foto({
+      estado: 'em_critica',
+      revisao: invalida,
+      invalidasSeguidas: 3,
+      ultimoTurno: { falhou: false, em: antes(5), tentarDepoisDe: null },
+    })
+    expect(vezDoPlanoMestre(f, AGORA)).toEqual({ tipo: 'avisar_dono', texto: AVISO_DAS_INVALIDAS })
+    expect(vezDoPlanoMestre({ ...f, ultimoAvisoEm: antes(1) }, AGORA)).toBeNull()
+  })
+
+  it('válida espera o crítico (E15a): nada sozinho por enquanto', () => {
+    const r = { id: 'r1', estado: 'validada', critica: null }
+    expect(vezDoPlanoMestre(foto({ estado: 'em_critica', revisao: r }), AGORA)).toBeNull()
+  })
+
+  it('pedido do dono → consolidar pedido_do_dono', () => {
+    const r = { id: 'r1', estado: 'criticada', critica: 'aprovado' as const }
+    expect(
+      vezDoPlanoMestre(foto({ estado: 'em_critica', revisao: r, pedidoDoDono: true }), AGORA),
+    ).toEqual({ tipo: 'consolidar', motivo: 'pedido_do_dono' })
+  })
+
+  it('turno em curso → null', () => {
+    expect(vezDoPlanoMestre(foto({ turnoEmCurso: true }), AGORA)).toBeNull()
+  })
+
+  it('aprovado, uma demanda, esperando o dono ou cancelado → null', () => {
+    for (const estado of [
+      'aprovado',
+      'uma_demanda',
+      'espera_o_dono',
+      'cancelado',
+      'pronto',
+    ] as const) {
+      expect(vezDoPlanoMestre(foto({ estado }), AGORA)).toBeNull()
+    }
+  })
+
+  it('falha recente espera o recuo', () => {
+    const f = foto({
+      ultimoTurno: {
+        falhou: true,
+        em: antes(1),
+        tentarDepoisDe: new Date(AGORA.getTime() + 60_000),
+      },
+      falhasSeguidas: 1,
+    })
+    expect(vezDoPlanoMestre(f, AGORA)).toBeNull()
+    expect(vezDoPlanoMestre(f, new Date(AGORA.getTime() + 120_000))).toEqual({
+      tipo: 'consolidar',
+      motivo: 'inicio',
+    })
+  })
+
+  it('três falhas seguidas → aviso uma vez', () => {
+    const f = foto({
+      ultimoTurno: { falhou: true, em: antes(5), tentarDepoisDe: null },
+      falhasSeguidas: 3,
+    })
+    expect(vezDoPlanoMestre(f, AGORA)).toEqual({
+      tipo: 'avisar_dono',
+      texto: AVISO_DAS_FALHAS_DO_PLANO,
+    })
+    expect(vezDoPlanoMestre({ ...f, ultimoAvisoEm: antes(1) }, AGORA)).toBeNull()
   })
 })
