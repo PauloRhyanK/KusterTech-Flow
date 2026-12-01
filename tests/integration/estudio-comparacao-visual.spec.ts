@@ -533,6 +533,25 @@ describe('o Flow guarda a comparação visual (E20)', () => {
     expect(await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'teste' } })).toBe(1)
   })
 
+  test('erro ao gravar a comparação não desfaz o resultado do teste', async () => {
+    const { demandaId, turnoId } = await turnoComCapturas()
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION e20_falha() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'falha simulada'; END $$ LANGUAGE plpgsql`)
+    await db.$executeRawUnsafe(
+      'CREATE TRIGGER e20_falha BEFORE INSERT ON "ComparacaoVisual" FOR EACH ROW EXECUTE FUNCTION e20_falha()',
+    )
+    try {
+      expect(await resultado(turnoId, [])).toBe('aplicado')
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS e20_falha ON "ComparacaoVisual"')
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS e20_falha()')
+    }
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: turnoId } })
+    expect(turno.falhou).toBe(false)
+    expect(await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'teste' } })).toBe(1)
+    expect(await db.comparacaoVisual.count({ where: { demandaId } })).toBe(0)
+  })
+
   test('o HTML aprovado vai sem <meta http-equiv>', async () => {
     await db.versaoDaTela.update({
       where: { id: telas[0]!.versaoId },

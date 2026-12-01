@@ -58,6 +58,7 @@ import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import { semMetaHttpEquiv } from '@/modules/estudio/visualizador'
 import { log } from '@/lib/log'
+import { resumirErroParaLog } from '@/modules/github/model'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
@@ -1206,7 +1207,18 @@ async function aplicarDoTeste(
   const aceito = r.resultado === 'aplicado' || r.resultado === 'repetido'
   // a comparação visual (E20) só acompanha o teste aceito, e nunca muda o resultado dele
   if (r.resultado === 'aplicado') {
-    await gravarComparacoes(tx, turno, demandaId, saida, lida.data.capturas, agora)
+    // num savepoint: um erro aqui volta só a comparação, nunca o evento do teste
+    await tx.$executeRaw`SAVEPOINT comparacao_visual`
+    try {
+      await gravarComparacoes(tx, turno, demandaId, saida, lida.data.capturas, agora)
+      await tx.$executeRaw`RELEASE SAVEPOINT comparacao_visual`
+    } catch (erro) {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT comparacao_visual`
+      log.error(
+        { turnoId: turno.id, erro: resumirErroParaLog(erro) },
+        'teste no navegador: a comparação visual não foi gravada',
+      )
+    }
   }
   return aceito
 }
