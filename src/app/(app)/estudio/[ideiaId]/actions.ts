@@ -9,8 +9,8 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { MAX_TEXTO_DA_MENSAGEM, MAX_TITULO } from '@/modules/estudio/service'
+import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import {
-  consolidarIdeia,
   decidirRegistro,
   liberarWeb,
   resolverPendencia,
@@ -269,7 +269,10 @@ const consolidarSchema = z.object({
 
 const opcional = (v: FormDataEntryValue | null) => (typeof v === 'string' && v !== '' ? v : null)
 
-/** "Criar a demanda" da folha de consolidar: a ideia vira demanda e o dono vai para a página dela. */
+/**
+ * "Consolidar" da folha (E13b): pede o plano ao parceiro (o turno `consolidar` decide entre uma demanda só e um
+ * plano mestre) e leva o dono à tela do plano mestre.
+ */
 export async function consolidarAction(
   _e: EstadoDaConversa,
   form: FormData,
@@ -285,17 +288,12 @@ export async function consolidarAction(
   })
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
   const { ideiaId, temTela, ...e } = lido.data
-  let demandaId: string
   try {
-    ;({ demandaId } = await consolidarIdeia(sessao.sujeito, ideiaId, {
-      ...e,
-      temTela: temTela === 'sim',
-    }))
+    await pedirConsolidacao(sessao.sujeito, ideiaId, { ...e, temTela: temTela === 'sim' })
   } catch (erro) {
     return traduzirErro(erro, 'consolidar a ideia')
   }
   revalidatePath(`/estudio/${ideiaId}`)
   revalidatePath('/estudio')
-  revalidatePath('/demandas')
-  redirect(`/demandas/${demandaId}`)
+  redirect(`/estudio/${ideiaId}/plano`)
 }

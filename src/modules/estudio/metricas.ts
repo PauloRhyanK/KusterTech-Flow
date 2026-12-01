@@ -46,6 +46,8 @@ export interface MetricasDoEstudio {
   porIdeia: {
     ideiaId: string
     titulo: string
+    /** Turnos e execuções que contaram para a ideia. */
+    turnos: number
     tempoMs: number
     tokens: number | null
     semMedida: number
@@ -182,6 +184,7 @@ export function montarMetricasDoEstudio(
     .map(([ideiaId, s]) => ({
       ideiaId,
       titulo: e.titulos.get(ideiaId)!,
+      turnos: s.turnos,
       tempoMs: s.tempoMs,
       tokens: s.tokens,
       semMedida: s.semMedida,

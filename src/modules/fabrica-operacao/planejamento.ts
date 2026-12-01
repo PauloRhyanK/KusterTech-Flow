@@ -871,6 +871,8 @@ async function gravarComparacoes(
         alturaAprovada: l.alturaAprovada,
         alturaImplementada: l.alturaImplementada,
         alturaComparada: l.alturaComparada,
+        larguraComparada: l.larguraComparada ?? null,
+        larguraImplementada: l.larguraImplementada ?? null,
         implementadaId: l.implementadaId,
         aprovadaId: l.aprovadaId,
         diferencaId: l.diferencaId,

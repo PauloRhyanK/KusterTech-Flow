@@ -49,6 +49,8 @@ describe('Como vamos trabalhar lê o catálogo', () => {
           nivelDeExecucao: 'aprovar_desenho',
           escopo: { conversa: true, clientes: [], projetos: [], padroes: false },
           ferramentas: { ferramenta_nova: 'manual' } as never,
+          pedidoDoCliente: false,
+          pedidoDoClienteFixo: false,
         }}
         clientes={[]}
         projetos={[]}

@@ -30,6 +30,10 @@ export interface PropsDoComoTrabalhar {
     nivelDeExecucao: NivelDeExecucao
     escopo: EscopoDaIdeia
     ferramentas: Record<NomeDaFerramenta, ModoDaFerramenta>
+    /** Chave "Pedido do cliente" (decisão 12, desenho 9 D). */
+    pedidoDoCliente: boolean
+    /** Veio de relato ou ticket: a chave fica ligada e não desliga. */
+    pedidoDoClienteFixo: boolean
   }
   clientes: { id: string; nome: string }[]
   projetos: { id: string; nome: string }[]
@@ -106,12 +110,65 @@ function Bloco({
 const opcoes = (tres = false) =>
   cn('grid grid-cols-1 gap-2 sm:grid-cols-2', tres && 'sm:grid-cols-3')
 
+/**
+ * "Pedido do cliente" (desenho 9 D): ligada, cada demanda do plano mestre passa pelo dono antes de começar;
+ * desligada, a Fábrica faz tudo sozinha depois do plano aprovado. Vinda de relato ou ticket, fica ligada.
+ */
+function ChaveDoPedidoDoCliente({
+  ligada,
+  fixa,
+  aoMudar,
+}: {
+  ligada: boolean
+  fixa: boolean
+  aoMudar: (v: boolean) => void
+}) {
+  return (
+    <div className="mt-2 flex max-w-[520px] items-start gap-3 rounded-padrao border border-border bg-surface p-3">
+      <input type="hidden" name="pedidoDoCliente" value={ligada ? 'sim' : 'nao'} />
+      <button
+        type="button"
+        role="switch"
+        aria-checked={ligada}
+        aria-labelledby="pedido-do-cliente"
+        aria-describedby="pedido-do-cliente-ajuda"
+        disabled={fixa}
+        onClick={() => aoMudar(!ligada)}
+        className="relative mt-0.5 h-[22px] w-[38px] flex-none rounded-full bg-border-strong transition-colors after:absolute after:top-[3px] after:left-[3px] after:size-4 after:rounded-full after:bg-surface after:transition-[left] after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-checked:bg-action-primary aria-checked:after:left-[19px] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none motion-reduce:after:transition-none"
+      />
+      <span>
+        <strong
+          id="pedido-do-cliente"
+          className="block text-[13px] font-semibold text-text-primary"
+        >
+          Pedido do cliente
+        </strong>
+        <span
+          id="pedido-do-cliente-ajuda"
+          className="mt-0.5 block text-xs leading-snug text-text-secondary"
+        >
+          Cada demanda passa por você antes de começar. Desligado: depois do plano aprovado, a
+          Fábrica faz tudo sozinha.
+        </span>
+        {fixa ? (
+          <span className="mt-1 block text-xs text-text-secondary">
+            Veio de relato ou ticket: fica ligado.
+          </span>
+        ) : null}
+      </span>
+    </div>
+  )
+}
+
 export function ComoTrabalhar({ ideia, clientes, projetos, parceiros }: PropsDoComoTrabalhar) {
   const [estado, acao, enviando] = useActionState<EstadoDaConfiguracao, FormData>(
     configurarIdeiaAction,
     {},
   )
   const [modos, setModos] = useState(ideia.ferramentas)
+  const [pedidoDoCliente, setPedidoDoCliente] = useState(
+    ideia.pedidoDoCliente || ideia.pedidoDoClienteFixo,
+  )
   const pedeProjeto = ideia.origem === 'evolucao' && ideia.projetoId === null
   const rascunho = ideia.estado === 'rascunho'
 
@@ -230,6 +287,11 @@ export function ComoTrabalhar({ ideia, clientes, projetos, parceiros }: PropsDoC
               />
             ))}
           </div>
+          <ChaveDoPedidoDoCliente
+            ligada={pedidoDoCliente}
+            fixa={ideia.pedidoDoClienteFixo}
+            aoMudar={setPedidoDoCliente}
+          />
         </Bloco>
 
         <Bloco

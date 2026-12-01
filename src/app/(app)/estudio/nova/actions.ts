@@ -32,6 +32,7 @@ const configuracaoSchema = z.object({
   padroes: z.boolean(),
   ferramentas: z.record(z.string(), z.enum(MODOS_DA_FERRAMENTA)),
   projetoId: id.nullable(),
+  pedidoDoCliente: z.enum(['sim', 'nao']).optional(),
 })
 
 /** "Começar a conversa" / "Salvar": guarda a configuração e abre a conversa. */
@@ -59,12 +60,14 @@ export async function configurarIdeiaAction(
     padroes: form.get('padroes') === 'sim',
     ferramentas,
     projetoId: typeof projetoId === 'string' && projetoId !== '' ? projetoId : null,
+    pedidoDoCliente: form.get('pedidoDoCliente') ?? undefined,
   })
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
-  const { ideiaId, clientes, projetos, padroes, ...resto } = lido.data
+  const { ideiaId, clientes, projetos, padroes, pedidoDoCliente, ...resto } = lido.data
   try {
     await configurarIdeia(sessao.sujeito, ideiaId, {
       ...resto,
+      ...(pedidoDoCliente ? { pedidoDoCliente: pedidoDoCliente === 'sim' } : {}),
       escopo: { clientes, projetos, padroes },
     })
   } catch (erro) {

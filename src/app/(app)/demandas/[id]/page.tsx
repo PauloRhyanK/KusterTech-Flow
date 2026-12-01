@@ -12,6 +12,7 @@ import { moduloAtivo } from '@/lib/modulos'
 import { AcrescentarOuMudar } from '@/app/(app)/fabrica/_componentes/acrescentar-ou-mudar'
 import { OndeEntraAMudanca } from '@/app/(app)/fabrica/_componentes/onde-entra-a-mudanca'
 import { CanvasDoDesenho } from '../_componentes/canvas-do-desenho'
+import { ComparacaoVisual } from '../_componentes/comparacao-visual'
 import { DesfazerConferencia } from '../_componentes/desfazer-conferencia'
 import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
@@ -174,6 +175,9 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
           </a>
         )
       )}
+
+      {/* E20: a tela aprovada no Estúdio ao lado da implementada, do teste no navegador */}
+      <ComparacaoVisual demandaId={p.id} telas={p.comparacoes} />
 
       <HistoricoDaDemanda eventos={p.historico} />
 

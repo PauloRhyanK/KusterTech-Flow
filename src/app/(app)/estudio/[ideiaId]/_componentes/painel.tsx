@@ -10,6 +10,7 @@ import { CitacaoDaFonte } from '@/lib/ui/anexar-reuniao'
 import { BadgeDeEstado } from '@/lib/ui/badge-de-estado'
 import { cn } from '@/lib/utils'
 import type { DesenhosDaConversa } from '@/modules/estudio/canvas-queries'
+import { GastoDaIdeia } from './gasto-da-ideia'
 import type { RegistroNoPainel, TelaDaConversa } from '@/modules/estudio/queries'
 import { Desenhos } from './desenhos'
 
@@ -122,6 +123,7 @@ export function Painel({
   ]
   return (
     <div>
+      <GastoDaIdeia gasto={painel.custo} />
       <div
         role="tablist"
         aria-label="Painel do planejamento"
