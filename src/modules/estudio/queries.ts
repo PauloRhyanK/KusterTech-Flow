@@ -8,6 +8,7 @@ import type { FerramentaNaMensagem } from './contrato'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import { telasParaConsolidar } from './canvas-consolidacao'
+import { ehPapel, rotuloDaFala, type Papel } from './especialistas'
 import {
   APROVACOES_VISUAIS,
   AUTONOMIAS,
@@ -246,7 +247,10 @@ export interface RegistroNoPainel {
 
 export interface MensagemNaConversa {
   id: string
-  autor: 'dono' | 'parceiro' | 'sistema'
+  autor: 'dono' | 'parceiro' | 'sistema' | 'especialista' | 'critico'
+  /** Especialista e crítico (E12): o papel e o rótulo da fala ("Especialista em segurança · Claude Sonnet · …"). */
+  papel?: Papel | null
+  rotulo?: string | null
   texto: string
   quando: Date
   quem: string
@@ -404,8 +408,8 @@ export async function obterConversa(
     db.registroDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
     db.materialDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
     db.turnoDePlanejamento.findMany({
-      where: { ideiaId, finalidade: 'conversar' },
-      select: { id: true, modelo: true },
+      where: { ideiaId, finalidade: { in: ['conversar', 'especialista'] } },
+      select: { id: true, modelo: true, conta: true, contaPrevista: true },
     }),
     fotografar(db, ideia),
   ])
@@ -439,6 +443,7 @@ export async function obterConversa(
   )
   const tipoDaFonte = new Map(fontesLidas.map((f) => [f.id, f.tipo]))
   const modeloDoTurno = new Map(turnos.map((t) => [t.id, t.modelo]))
+  const turnoPorId = new Map(turnos.map((t) => [t.id, t]))
   const parceiroRotulo = rotuloDoParceiro(ideia.parceiro)
   const ultimaPergunta = [...mensagens]
     .reverse()
@@ -449,7 +454,27 @@ export async function obterConversa(
 
   const naTela: MensagemNaConversa[] = []
   for (const m of mensagens) {
-    const autor = m.autor === 'dono' || m.autor === 'parceiro' ? m.autor : 'sistema'
+    const autor =
+      m.autor === 'dono' ||
+      m.autor === 'parceiro' ||
+      m.autor === 'especialista' ||
+      m.autor === 'critico'
+        ? m.autor
+        : 'sistema'
+    const papel =
+      (autor === 'especialista' || autor === 'critico') && ehPapel(m.papel) ? m.papel : null
+    const doTurno = m.turnoId ? turnoPorId.get(m.turnoId) : undefined
+    const rotulo =
+      papel === null
+        ? null
+        : rotuloDaFala({
+            papel,
+            modelo: doTurno?.modelo ?? null,
+            contaTrocada:
+              doTurno !== undefined &&
+              doTurno.contaPrevista !== null &&
+              doTurno.contaPrevista !== doTurno.conta,
+          })
     let audio: MensagemNaConversa['audio'] = null
     let texto = m.texto
     if (m.fonteId !== null) {
@@ -470,6 +495,8 @@ export async function obterConversa(
     naTela.push({
       id: m.id,
       autor,
+      papel,
+      rotulo,
       texto,
       quando: m.criadaEm,
       quem:
@@ -481,9 +508,9 @@ export async function obterConversa(
               : modelo === 'opus'
                 ? 'Claude Opus'
                 : parceiroRotulo
-            : 'Estúdio',
+            : (rotulo ?? 'Estúdio'),
       audio,
-      ferramentas: autor === 'parceiro' ? ferramentasDe(m.ferramentas) : [],
+      ferramentas: autor === 'parceiro' || papel !== null ? ferramentasDe(m.ferramentas) : [],
       pergunta: autor === 'parceiro' ? perguntaDe(m.pergunta) : null,
       aberta: m.id === ultimaPergunta?.id && !respondida,
     })
