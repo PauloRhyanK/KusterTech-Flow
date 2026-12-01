@@ -285,9 +285,13 @@ export function aprovavelPeloPlanoMestre(e: {
 const DADOS = ['nenhum', 'so_leitura', 'escrita', 'migracao'] as const
 
 /** O `Demanda.escopoDoPlano` guardado na aprovação, lido de novo; fora do formato, nenhum (a política não aprova). */
-export function lerEscopoDoPlano(
-  v: unknown,
-): { repositorios: string[]; toca: EscopoDoPlanoMestre['toca']; foraDoEscopo: string[] } | null {
+export function lerEscopoDoPlano(v: unknown): {
+  repositorios: string[]
+  toca: EscopoDoPlanoMestre['toca']
+  foraDoEscopo: string[]
+  /** Gravado na aprovação; ausente, conta como pedido de cliente (vai ao dono). */
+  pedidoDoCliente: boolean
+} | null {
   if (typeof v !== 'object' || v === null) return null
   const o = v as Record<string, unknown>
   const t = (typeof o.toca === 'object' && o.toca !== null ? o.toca : {}) as Record<string, unknown>
@@ -303,5 +307,6 @@ export function lerEscopoDoPlano(
     repositorios,
     toca: { dados, autorizacao: autorizacao!, dependencias: dependencias!, infra: infra! },
     foraDoEscopo: textos(o.foraDoEscopo) ?? [],
+    pedidoDoCliente: typeof o.pedidoDoCliente === 'boolean' ? o.pedidoDoCliente : true,
   }
 }

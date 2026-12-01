@@ -613,7 +613,12 @@ export async function aprovarPlanoMestre(
           dependeDe: f.dependeDe.map((c) => ids.get(c)!),
           aguardaDecisao: f.aguarda,
           criteriosDoPlano: f.criterios,
-          escopoDoPlano: { ...f.escopo, foraDoEscopo: f.foraDoEscopo },
+          escopoDoPlano: {
+            ...f.escopo,
+            foraDoEscopo: f.foraDoEscopo,
+            // a política das filhas lê daqui (revisão do #381), não da ideia de agora
+            pedidoDoCliente: ideia.pedidoDoCliente,
+          },
           telasAprovadas: f.telas.map((t) => versaoDaTela.get(t)!),
           ...(f.liberadaNaAprovacao
             ? {

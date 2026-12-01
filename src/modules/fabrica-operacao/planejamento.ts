@@ -905,6 +905,14 @@ async function aplicarDoPlanejador(
   return true
 }
 
+/** " Aprovado pelo plano mestre com 2 riscos médios: a; b." (decisão 3: o médio não para, mas fica visível). */
+function riscosMedios(achados: readonly { gravidade: string; texto: string }[]): string {
+  const medios = achados.filter((a) => a.gravidade === 'media').map((a) => a.texto.trim())
+  if (medios.length === 0) return ''
+  const n = medios.length === 1 ? '1 risco médio' : `${medios.length} riscos médios`
+  return ` Aprovado pelo plano mestre com ${n}: ${medios.join('; ')}`
+}
+
 async function aplicarDoCritico(
   tx: Tx,
   turno: LinhaDoTurno,
@@ -940,7 +948,6 @@ async function aplicarDoCritico(
               planoMestreId: true,
               criteriosDoPlano: true,
               escopoDoPlano: true,
-              ideia: { select: { pedidoDoCliente: true } },
             },
           },
         },
@@ -959,7 +966,13 @@ async function aplicarDoCritico(
   })
   // pedido do dono que esta versão não leu: a política não aprova; o planejador volta com a resposta dele
   const pedidoPendente = await pedidoNaoLidoPelaVersao(tx, revisao.plano.demandaId, revisao.id)
+  const demanda = revisao.plano.demanda
+  // o pedido de cliente fica gravado no escopo na aprovação do plano mestre (sem escopo legível, conta como dele)
+  const escopo = lerEscopoDoPlano(demanda.escopoDoPlano)
+  const filhaDeCliente = demanda.planoMestreId !== null && (escopo?.pedidoDoCliente ?? true)
+  // filha de pedido de cliente nunca é aprovada sozinha, nem pela política de baixo risco
   const politica =
+    !filhaDeCliente &&
     critica.veredito === 'aprovado' &&
     !pedidoPendente &&
     aprovavelPelaPolitica({
@@ -976,8 +989,6 @@ async function aplicarDoCritico(
     })
   // filha de plano mestre aprovado (decisão 3): dentro do escopo, sem bloqueador, a Fábrica segue sozinha;
   // achado médio não impede (fica como risco na crítica, visível na demanda)
-  const demanda = revisao.plano.demanda
-  const escopo = lerEscopoDoPlano(demanda.escopoDoPlano)
   const doPlanoMestre =
     !politica &&
     critica.veredito === 'aprovado' &&
@@ -986,7 +997,7 @@ async function aplicarDoCritico(
     escopo !== null &&
     aprovavelPeloPlanoMestre({
       planoMestre: {
-        pedidoDoCliente: demanda.ideia?.pedidoDoCliente ?? true,
+        pedidoDoCliente: escopo.pedidoDoCliente,
         criterios: demanda.criteriosDoPlano,
         repositorios: escopo.repositorios,
         toca: escopo.toca,
@@ -1011,7 +1022,7 @@ async function aplicarDoCritico(
   const texto = politica
     ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, risco baixo, crítica aprovada) e comecei.`
     : doPlanoMestre
-      ? `Aprovei a versão ${revisao.numero} pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei.`
+      ? `Aprovei a versão ${revisao.numero} pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei.${riscosMedios(critica.achados)}`
       : pedidoPendente
         ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
         : critica.veredito === 'aprovado'

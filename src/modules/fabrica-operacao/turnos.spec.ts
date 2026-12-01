@@ -380,11 +380,11 @@ describe('sensivelDeclarado', () => {
 describe('lerEscopoDoPlano', () => {
   test('lê o escopo gravado na aprovação; fora do formato, null', () => {
     const toca = { dados: 'escrita', autorizacao: false, dependencias: true, infra: false }
-    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca, foraDoEscopo: ['x'] })).toEqual({
-      repositorios: ['r1'],
-      toca,
-      foraDoEscopo: ['x'],
-    })
+    expect(
+      lerEscopoDoPlano({ repositorios: ['r1'], toca, foraDoEscopo: ['x'], pedidoDoCliente: false }),
+    ).toEqual({ repositorios: ['r1'], toca, foraDoEscopo: ['x'], pedidoDoCliente: false })
+    // sem a marca gravada, conta como pedido de cliente (vai ao dono)
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca })?.pedidoDoCliente).toBe(true)
     expect(lerEscopoDoPlano({ repositorios: ['r1'], toca })?.foraDoEscopo).toEqual([])
     expect(lerEscopoDoPlano({ repositorios: ['r1'], toca: { ...toca, dados: 'tudo' } })).toBeNull()
     expect(lerEscopoDoPlano({ repositorios: 'r1', toca })).toBeNull()

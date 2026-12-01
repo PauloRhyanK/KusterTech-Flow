@@ -55,7 +55,10 @@ const responder = (turnoId: string, modelo: string, saida: unknown, agora: Date)
   )
 
 /** O plano da d1 do protótipo: os critérios aprovados (e um a mais) e uma etapa de migração (toca: migracao). */
-const planoDaD1 = (p: PlanoPronto, o: { criterios?: string[]; arquivos?: string[] } = {}) => ({
+const planoDaD1 = (
+  p: PlanoPronto,
+  o: { criterios?: string[]; arquivos?: string[]; risco?: string } = {},
+) => ({
   tipo: 'plano',
   resumo: 'Plano da agenda.',
   conteudo: {
@@ -66,7 +69,7 @@ const planoDaD1 = (p: PlanoPronto, o: { criterios?: string[]; arquivos?: string[
     criterios: o.criterios ?? [...p.plano.demandas[0]!.criterios, 'Lint e tipos passam.'],
     suposicoes: [],
     estimativa: { etapas: 1, horas: 2, cota: 'baixa' },
-    triagem: { risco: 'medio' },
+    triagem: { risco: o.risco ?? 'medio' },
     reutilizacao: [],
     decisoes: [],
   },
@@ -196,7 +199,7 @@ describe('a Fábrica e as filhas do plano mestre (E14b)', () => {
     // o achado médio fica como risco na crítica, visível na demanda
     expect(JSON.stringify(r.critica)).toContain('Sem índice por data')
     expect(await ultimaMensagem(ids[0]!)).toBe(
-      'Aprovei a versão 1 pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei.',
+      'Aprovei a versão 1 pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei. Aprovado pelo plano mestre com 1 risco médio: Sem índice por data; pode ficar lento.',
     )
     expect(await db.etapaOperacional.count({ where: { revisaoId: r.id } })).toBe(1)
   })
@@ -266,5 +269,33 @@ describe('a Fábrica e as filhas do plano mestre (E14b)', () => {
     expect(estudio?.respostas).toEqual([
       { pendencia: 'WhatsApp ou e-mail?', resposta: 'Pelo WhatsApp.' },
     ])
+  })
+
+  test('o pedido de cliente fica no escopo da aprovação: mudar a ideia depois não muda a filha (revisão #381)', async () => {
+    const { p, ids } = await aprovado()
+    const d1 = await db.demanda.findUniqueOrThrow({ where: { id: ids[0] } })
+    expect(d1.escopoDoPlano).toMatchObject({ pedidoDoCliente: false })
+    await db.ideia.update({ where: { id: p.ideiaId }, data: { pedidoDoCliente: true } })
+    const r = await planejarECriticar(p, ids[0]!, planoDaD1(p), MEDIO, 1)
+    expect(r.politica).toBe('plano_mestre')
+  })
+
+  test('filha de pedido de cliente nunca é aprovada sozinha, nem pela política de baixo risco (revisão #381)', async () => {
+    const { p, ids } = await aprovado({ cliente: true })
+    expect(
+      (await db.demanda.findUniqueOrThrow({ where: { id: ids[0] } })).escopoDoPlano,
+    ).toMatchObject({
+      pedidoDoCliente: true,
+    })
+    // mesmo com o nível trocado para "vai sozinho" e um plano de risco baixo sem arquivo sensível
+    await db.demanda.update({ where: { id: ids[0] }, data: { nivel: 'VAI_SOZINHO' } })
+    const r = await planejarECriticar(
+      p,
+      ids[0]!,
+      planoDaD1(p, { arquivos: ['src/agenda/horarios.ts'], risco: 'baixo' }),
+      { veredito: 'aprovado', resumo: '', achados: [] },
+      1,
+    )
+    expect(r).toMatchObject({ estado: 'criticada', aprovadaPelaPolitica: false })
   })
 })
