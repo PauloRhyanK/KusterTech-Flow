@@ -4,7 +4,7 @@
  * a revisão (LLM) num código que nem passa nos testes.
  */
 import { avaliarMerge, type EstadoDoCi, type ResultadoDoGate } from './gates'
-import { ehArquivoSensivel } from './turnos'
+import { ehArquivoSensivel, sensivelDeclarado, type EscopoDoPlanoMestre } from './turnos'
 
 /** Sempre protegidos nas etapas (config por repositório fica para depois). */
 export const PROTEGIDOS_DA_ETAPA: readonly string[] = [
@@ -24,6 +24,11 @@ export interface EntradaDosGates {
   arquivos: string[]
   /** Plano aprovado pela política: arquivo sensível no PR real exige o dono, diga o plano o que disser. */
   aprovadaPelaPolitica?: boolean
+  /**
+   * Aprovado pela política do plano mestre (E14b): o `toca` aprovado nele; o sensível declarado segue sem o dono
+   * (`sensivelDeclarado`; `.env*` nunca).
+   */
+  tocaDoPlanoMestre?: EscopoDoPlanoMestre['toca'] | null
 }
 
 /** O motivo de uma verificação vermelha: o código e, se veio, o fim da saída, para quem corrige ver o erro. */
@@ -34,7 +39,12 @@ export function motivoDaVerificacao(v: { codigo: number; saida?: unknown }): str
 }
 
 export function decidirGates(e: EntradaDosGates): ResultadoDoGate {
-  const sensiveis = e.aprovadaPelaPolitica ? e.arquivos.filter(ehArquivoSensivel) : []
+  const toca = e.tocaDoPlanoMestre ?? null
+  const sensiveis = e.aprovadaPelaPolitica
+    ? e.arquivos.filter(
+        (a) => ehArquivoSensivel(a) && (toca === null || !sensivelDeclarado(a, toca)),
+      )
+    : []
   if (sensiveis.length > 0) {
     return {
       decisao: 'humano',

@@ -24,6 +24,42 @@ describe('decidirGates', () => {
     ).toBe('mergear')
   })
 
+  test('política do plano mestre: sensível declarado no toca segue; .env e o não declarado vão ao dono (E14b)', () => {
+    const e = {
+      head: H,
+      ci: 'ausente' as const,
+      verificacao: { codigo: 0 },
+      revisao: { resultado: 'aprovado', achados: [] },
+      aprovadaPelaPolitica: true,
+    }
+    const toca = {
+      dados: 'migracao',
+      autorizacao: false,
+      dependencias: false,
+      infra: false,
+    } as const
+    const migracao = ['src/agenda.ts', 'prisma/schema.prisma', 'prisma/migrations/1/migration.sql']
+    expect(decidirGates({ ...e, arquivos: migracao, tocaDoPlanoMestre: toca }).decisao).toBe(
+      'mergear',
+    )
+    expect(decidirGates({ ...e, arquivos: migracao }).decisao).toBe('humano')
+    expect(
+      decidirGates({ ...e, arquivos: ['src/lib/auth.ts'], tocaDoPlanoMestre: toca }).decisao,
+    ).toBe('humano')
+    expect(
+      decidirGates({
+        ...e,
+        arquivos: ['.env.example'],
+        tocaDoPlanoMestre: {
+          dados: 'migracao',
+          autorizacao: true,
+          dependencias: true,
+          infra: true,
+        },
+      }).decisao,
+    ).toBe('humano')
+  })
+
   const base = {
     head: H,
     ci: 'ausente' as const,

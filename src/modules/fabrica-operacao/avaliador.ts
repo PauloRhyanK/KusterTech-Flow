@@ -18,6 +18,7 @@ import {
 } from './etapas'
 import { decidirGates } from './gates-da-etapa'
 import { afetadasPelaPendente } from './mudanca'
+import { lerEscopoDoPlano } from './turnos'
 import type { DefinicaoDaEtapa } from './plano'
 
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -26,7 +27,13 @@ type Linha = Prisma.EtapaOperacionalGetPayload<{
   include: {
     repositorio: { select: { githubId: true; instalacaoId: true; nomeCompleto: true } }
     evidencias: { select: { tipo: true; sha: true; dados: true } }
-    revisao: { select: { aprovadaPelaPolitica: true } }
+    revisao: {
+      select: {
+        aprovadaPelaPolitica: true
+        politica: true
+        plano: { select: { demanda: { select: { escopoDoPlano: true } } } }
+      }
+    }
   }
 }>
 
@@ -65,7 +72,13 @@ async function aplicar(
       include: {
         repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
         evidencias: { select: { tipo: true, sha: true, dados: true } },
-        revisao: { select: { aprovadaPelaPolitica: true } },
+        revisao: {
+          select: {
+            aprovadaPelaPolitica: true,
+            politica: true,
+            plano: { select: { demanda: { select: { escopoDoPlano: true } } } },
+          },
+        },
       },
     })
     if (l.estado !== 'aguardando_gates' || l.headSha !== head) return false
@@ -145,6 +158,11 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     revisao: doHead('revisao') as { resultado: string } | null,
     arquivos: pr.arquivos,
     aprovadaPelaPolitica: l.revisao.aprovadaPelaPolitica,
+    // a política do plano mestre aprova o sensível que ele declarou (E14b)
+    tocaDoPlanoMestre:
+      l.revisao.politica === 'plano_mestre'
+        ? (lerEscopoDoPlano(l.revisao.plano.demanda.escopoDoPlano)?.toca ?? null)
+        : null,
   })
   if (r.decisao === 'aguardar') return false
   if (r.decisao === 'corrigir' || r.decisao === 'humano') {
@@ -251,7 +269,13 @@ export async function avaliarEtapasEmGates(
     include: {
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
       evidencias: { select: { tipo: true, sha: true, dados: true } },
-      revisao: { select: { aprovadaPelaPolitica: true } },
+      revisao: {
+        select: {
+          aprovadaPelaPolitica: true,
+          politica: true,
+          plano: { select: { demanda: { select: { escopoDoPlano: true } } } },
+        },
+      },
     },
   })
   let mergeadas = 0

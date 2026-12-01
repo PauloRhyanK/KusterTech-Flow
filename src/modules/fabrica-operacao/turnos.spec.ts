@@ -3,6 +3,7 @@ import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
   aprovavelPeloPlanoMestre,
+  lerEscopoDoPlano,
   proximoTurno,
   sensivelDeclarado,
   type EscopoDoPlanoMestre,
@@ -368,5 +369,20 @@ describe('sensivelDeclarado', () => {
     for (const c of ['.env', '.env.local', 'apps/web/.env.example', '.npmrc', '**', '*']) {
       expect(sensivelDeclarado(c, tudo)).toBe(false)
     }
+  })
+})
+
+describe('lerEscopoDoPlano', () => {
+  test('lê o escopo gravado na aprovação; fora do formato, null', () => {
+    const toca = { dados: 'escrita', autorizacao: false, dependencias: true, infra: false }
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca, foraDoEscopo: ['x'] })).toEqual({
+      repositorios: ['r1'],
+      toca,
+      foraDoEscopo: ['x'],
+    })
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca })?.foraDoEscopo).toEqual([])
+    expect(lerEscopoDoPlano({ repositorios: ['r1'], toca: { ...toca, dados: 'tudo' } })).toBeNull()
+    expect(lerEscopoDoPlano({ repositorios: 'r1', toca })).toBeNull()
+    expect(lerEscopoDoPlano(null)).toBeNull()
   })
 })

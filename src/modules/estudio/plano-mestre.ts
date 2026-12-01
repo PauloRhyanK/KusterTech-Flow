@@ -662,6 +662,7 @@ export interface FilhaParaAbrir {
   /** Ids das pendências da ideia que a seguram. */
   aguarda: string[]
   criterios: string[]
+  foraDoEscopo: string[]
   /** O escopo aprovado que a política das filhas confere (`aprovavelPeloPlanoMestre`). */
   escopo: { repositorios: string[]; toca: TocaDoPlano }
   liberadaNaAprovacao: boolean
@@ -728,6 +729,7 @@ export function filhasDaAprovacao(e: {
       dependeDe: [...d.dependeDe],
       aguarda: [...d.aguarda],
       criterios: [...d.criterios],
+      foraDoEscopo: [...d.foraDoEscopo],
       escopo: { repositorios: [d.repositorioId], toca: { ...d.toca } },
       liberadaNaAprovacao: d.dependeDe.length === 0 && !d.aguarda.some((a) => abertas.has(a)),
     }

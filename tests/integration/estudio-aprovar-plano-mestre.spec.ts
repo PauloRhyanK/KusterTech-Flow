@@ -74,6 +74,7 @@ describe('aprovar o plano mestre (E14a)', () => {
     expect(d1!.escopoDoPlano).toEqual({
       repositorios: [a.repositorioId],
       toca: p.plano.demandas[0]!.toca,
+      foraDoEscopo: ['Pagamento da consulta.'],
     })
     expect(d1!.descricao).toMatch(
       /^Parte 1 de 4 do plano mestre "Agenda online da Clínica Exemplo"/,

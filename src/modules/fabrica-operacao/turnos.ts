@@ -253,3 +253,27 @@ export function aprovavelPeloPlanoMestre(e: {
       (et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim())),
   )
 }
+
+const DADOS = ['nenhum', 'so_leitura', 'escrita', 'migracao'] as const
+
+/** O `Demanda.escopoDoPlano` guardado na aprovação, lido de novo; fora do formato, nenhum (a política não aprova). */
+export function lerEscopoDoPlano(
+  v: unknown,
+): { repositorios: string[]; toca: EscopoDoPlanoMestre['toca']; foraDoEscopo: string[] } | null {
+  if (typeof v !== 'object' || v === null) return null
+  const o = v as Record<string, unknown>
+  const t = (typeof o.toca === 'object' && o.toca !== null ? o.toca : {}) as Record<string, unknown>
+  const textos = (x: unknown) =>
+    Array.isArray(x) && x.every((i) => typeof i === 'string') ? (x as string[]) : null
+  const repositorios = textos(o.repositorios)
+  const dados = DADOS.find((d) => d === t.dados)
+  const booleano = (x: unknown) => (typeof x === 'boolean' ? x : null)
+  const [autorizacao, dependencias, infra] = [t.autorizacao, t.dependencias, t.infra].map(booleano)
+  if (repositorios === null || dados === undefined) return null
+  if (autorizacao === null || dependencias === null || infra === null) return null
+  return {
+    repositorios,
+    toca: { dados, autorizacao: autorizacao!, dependencias: dependencias!, infra: infra! },
+    foraDoEscopo: textos(o.foraDoEscopo) ?? [],
+  }
+}
