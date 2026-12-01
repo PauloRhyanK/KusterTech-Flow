@@ -1150,6 +1150,21 @@ model Demanda {
   ideiaId                 String?
   /// Ids de VersaoDaTela aprovadas no Estúdio (E10): cumprem o marco de desenho e vão ao executor.
   telasAprovadas          String[]                 @default([])
+  /// Filha de um plano mestre aprovado (E14a).
+  planoMestreId           String?
+  ordemNoPlano            Int?
+  /// Ids de Demanda do mesmo plano mestre que precisam estar no ar antes desta.
+  dependeDe               String[]                 @default([])
+  /// Ids de RegistroDaIdeia (pendências) que seguram esta filha.
+  aguardaDecisao          String[]                 @default([])
+  /// Critérios aprovados no plano mestre (a política das filhas confere).
+  criteriosDoPlano        String[]                 @default([])
+  /// { repositorios, toca } aprovado no plano mestre.
+  escopoDoPlano           Json?
+  /// Nula numa filha: espera dependência ou decisão (não planeja nem executa).
+  liberadaEm              DateTime?
+  /// { em, motivo: 'aprovacao' | 'dependencias_no_ar', dependencias, pendencias } (de mão única).
+  liberacao               Json?
   etapas                  Json
   etapaAtual              String
   concluidas              String[]
@@ -1188,8 +1203,10 @@ model Demanda {
   mensagensDoPlanejamento MensagemDoPlanejamento[]
   turnosDePlanejamento    TurnoDePlanejamento[]
   ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: SetNull)
+  planoMestre             PlanoMestre?             @relation(fields: [planoMestreId], references: [id], onDelete: SetNull)
 
   @@unique([fonteId, chaveDaFonte])
+  @@index([planoMestreId, ordemNoPlano])
   @@index([encerrada, espera])
   @@index([projetoId, criadaEm])
   @@index([ideiaId])
@@ -1561,6 +1578,8 @@ model RevisaoDoPlano {
   aprovacaoHerdadaDe     String?
   /// "Vai sozinho" de baixo risco aprovado pela política, sem o dono.
   aprovadaPelaPolitica   Boolean            @default(false)
+  /// Qual política aprovou: vai_sozinho | plano_mestre (quando aprovadaPelaPolitica).
+  politica               String?
   modeloPlanejador       String?
   modeloCritico          String?
   aprovadaPorId          String?
@@ -2072,6 +2091,7 @@ model PlanoMestre {
   ideia             Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
   projeto           Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
   revisoes          RevisaoDoPlanoMestre[]
+  demandas          Demanda[]
 }
 
 /// Cada versão que o turno `consolidar` devolveu, com a conferência, a crítica e a base do painel.
