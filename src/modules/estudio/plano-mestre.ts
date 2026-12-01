@@ -527,12 +527,14 @@ export const PODE_APROVAR = {
   turno: 'Espere o parceiro terminar.',
   aprovado: 'Este plano já foi aprovado.',
   fabrica: 'Ligue a Fábrica 2.0 neste projeto para aprovar.',
+  refazendo: 'O parceiro ainda vai refazer o plano.',
+  naoPronto: 'Este plano não está pronto para aprovar.',
 } as const
 
 /**
  * O dono pode aprovar a revisão? Ela tem de ser a última, criticada (sem crítica, ou só com o bloqueador do
  * crítico, ainda não), sem bloqueador aberto (discordar conta como decidido), com cada importante aceito como
- * risco e sobre o mesmo painel de agora. Quem aprova confere tudo de novo dentro da transação.
+ * risco, sobre o mesmo painel de agora e com o plano `pronto`. Quem aprova confere tudo de novo dentro da transação.
  */
 export function podeAprovarPlanoMestre(e: {
   plano: { estado: EstadoDoPlanoMestre }
@@ -558,6 +560,11 @@ export function podeAprovarPlanoMestre(e: {
   if (e.achados.some(bloqueadorAberto)) return nao(PODE_APROVAR.bloqueador)
   if (e.achados.some(importanteAberto)) return nao(PODE_APROVAR.importantes)
   if (!mesmaBase(r.base, e.baseAgora)) return nao(PODE_APROVAR.painel)
+  // só o plano `pronto`: em crítica há rodada (ou pedido de correção) pendente; os outros não vão à Fábrica
+  if (e.plano.estado === 'em_critica' || e.plano.estado === 'consolidando') {
+    return nao(PODE_APROVAR.refazendo)
+  }
+  if (e.plano.estado !== 'pronto') return nao(PODE_APROVAR.naoPronto)
   return { ok: true }
 }
 

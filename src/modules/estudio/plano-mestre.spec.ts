@@ -655,6 +655,15 @@ describe('podeAprovarPlanoMestre', () => {
     expect(motivo({ plano: { estado: 'aprovado' } })).toBe('Este plano já foi aprovado.')
   })
 
+  it('só aprova o plano pronto: cada outro estado recusa', () => {
+    for (const estado of ['em_critica', 'consolidando'] as const) {
+      expect(motivo({ plano: { estado } })).toBe('O parceiro ainda vai refazer o plano.')
+    }
+    for (const estado of ['cancelado', 'uma_demanda', 'espera_o_dono'] as const) {
+      expect(motivo({ plano: { estado } })).toBe('Este plano não está pronto para aprovar.')
+    }
+  })
+
   it('sem a Fábrica 2.0', () => {
     expect(motivo({ moduloFabrica: false })).toBe('Ligue a Fábrica 2.0 neste projeto para aprovar.')
     expect(motivo({ motorV2: false })).toBe('Ligue a Fábrica 2.0 neste projeto para aprovar.')

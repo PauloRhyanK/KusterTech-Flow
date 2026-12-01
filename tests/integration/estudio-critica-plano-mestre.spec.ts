@@ -382,7 +382,7 @@ describe('crítico do plano mestre (E15a)', () => {
     const base = lerBaseDoPainel(lida.baseDoPainel)
     expect(
       podeAprovarPlanoMestre({
-        plano: { estado: 'pronto' },
+        plano: { estado: (await planoMestre(planoMestreId)).estado as 'pronto' },
         revisao: { estado: lida.estado, hash: lida.hash, base },
         ultima: true,
         baseAgora: base,
