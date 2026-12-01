@@ -17,6 +17,12 @@ import verificacao as verificacao_do_kit  # noqa: E402
 import adaptador_claude as ad  # noqa: E402
 
 ARQUIVO_DO_DIFF = "_FABRICA_DIFF_DO_PR.patch"
+# as telas aprovadas do Estúdio que o executor recebe (E10): referência, nunca parte do PR
+PASTA_DAS_TELAS = ".fabrica-telas"
+TELAS_NO_PR = (
+    f"o PR inclui as telas de referência ({PASTA_DAS_TELAS}/); tire essa pasta do PR: "
+    "as telas aprovadas são só referência de desenho"
+)
 LIMITE_DO_DIFF = 400_000
 MAX_ACHADOS = 50
 # o fim da saída de uma verificação vermelha vai a quem corrige: é ali que o erro aparece
@@ -85,6 +91,8 @@ def verificar(
     try:
         if ws.head(copia) != tarefa["sha"]:
             return HEAD_MUDOU
+        if any(a == PASTA_DAS_TELAS or a.startswith(PASTA_DAS_TELAS + "/") for a in ws.arquivos_do_diff(copia, base)):
+            return {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": 1, "saida": TELAS_NO_PR}
         conteiner = config_do_repo(copia.limpa).get("verificacao")
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}

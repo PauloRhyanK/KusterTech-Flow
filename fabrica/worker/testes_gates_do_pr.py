@@ -111,6 +111,31 @@ class VerificarTest(Base):
         self.assertEqual(r["tipo"], "erro_de_configuracao")
 
 
+class TelasDeReferenciaNoPrTest(Base):
+    def test_gate_recusa_diff_em_fabrica_telas(self):
+        semente = pathlib.Path(tempfile.mkdtemp()) / "s"
+        git("clone", "-q", "-b", "fabrica/22222222", str(self.remoto), str(semente), cwd=semente.parent)
+        (semente / ".fabrica-telas").mkdir()
+        (semente / ".fabrica-telas" / "tela-1-agenda.html").write_text("<main>Agenda</main>\n")
+        git("add", "-f", ".fabrica-telas/tela-1-agenda.html", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "telas", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        sha = git("rev-parse", "HEAD", cwd=semente)
+        chamado = []
+        r = gates.verificar(
+            self.tarefa(sha=sha), self.ws, self.url, "main", None,
+            lambda *a, **k: chamado.append(1) or {"sha": sha, "codigo": 0},
+        )
+        self.assertEqual(r["tipo"], "verificacao")
+        self.assertEqual(r["codigo"], 1)
+        self.assertIn("o PR inclui as telas de referência", r["saida"])
+        self.assertEqual(chamado, [])
+
+    def test_sem_telas_no_diff_o_gate_segue(self):
+        r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"sha": self.sha, "codigo": 0})
+        self.assertEqual(r["codigo"], 0)
+
+
 class TrechoDaSaidaTest(unittest.TestCase):
     def test_tira_caracteres_de_controle_e_mantem_quebras(self):
         self.assertEqual(gates.trecho_da_saida("\x1b[31merro\x1b[0m\r\n\tlinha\x00"), "[31merro[0m\n\tlinha")

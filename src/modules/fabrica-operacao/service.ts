@@ -88,6 +88,11 @@ export interface TarefaParaWorker {
   /** Só no teste no navegador (M5b): as telas que o worker abre. */
   /** `ambiente`: o worker sobe o commit num ambiente temporário (o projeto tem `qa` na config). */
   qa?: { rotas: { rota: string; conferir: string }[]; ambiente?: true }
+  /**
+   * Só na etapa de implementação de demanda com telas aprovadas no Estúdio (E10): o worker baixa cada uma
+   * (`/execucoes/<id>/telas/<versaoId>`) para `.fabrica-telas/<arquivo>`, fora do commit.
+   */
+  telas?: { versaoId: string; nome: string; numero: number; arquivo: string }[]
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */

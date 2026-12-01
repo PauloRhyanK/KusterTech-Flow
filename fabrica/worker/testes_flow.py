@@ -96,6 +96,51 @@ class ClienteFlowTest(unittest.TestCase):
 
 
 
+class TelasDaExecucaoTest(unittest.TestCase):
+    V = "33333333-aaaa-4bbb-8ccc-000000000003"
+
+    def transporte(self, status, bruto):
+        chamadas = []
+
+        def t(metodo, url, headers, corpo):
+            chamadas.append((metodo, url, headers, corpo))
+            if isinstance(bruto, Exception):
+                raise bruto
+            return status, {}, bruto
+        return t, chamadas
+
+    def test_baixa_o_html_da_tela_com_o_token(self):
+        t, chamadas = self.transporte(200, "<main>Horários</main>".encode())
+        c = flow.ClienteFlow("http://flow.local/", "fw_abc", transporte=t)
+        self.assertEqual(c.tela_da_execucao("e1", self.V), "<main>Horários</main>")
+        metodo, url, headers, corpo = chamadas[0]
+        self.assertEqual((metodo, url), ("GET", f"http://flow.local/api/fabrica/operacao/execucoes/e1/telas/{self.V}"))
+        self.assertEqual(headers["Authorization"], "Bearer fw_abc")
+        self.assertIsNone(corpo)
+
+    def test_fora_do_limite_status_ruim_ou_nao_utf8_vira_indisponivel(self):
+        for status, bruto in (
+            (404, b"{}"),
+            (500, b"{}"),
+            (200, b"x" * (flow.LIMITE_DA_TELA + 1)),
+            (200, b"\xff\xfe"),
+            (200, OSError("Bearer fw_abc caiu")),
+        ):
+            with self.subTest(status=status):
+                t, _ = self.transporte(status, bruto)
+                c = flow.ClienteFlow("http://flow.local/", "fw_abc", transporte=t)
+                with self.assertRaises(flow.FlowIndisponivel) as ctx:
+                    c.tela_da_execucao("e1", self.V)
+                self.assertNotIn("fw_abc", str(ctx.exception))
+
+    def test_id_de_versao_fora_do_formato_nao_vira_caminho(self):
+        t, chamadas = self.transporte(200, b"x")
+        c = flow.ClienteFlow("http://flow.local/", "fw_abc", transporte=t)
+        with self.assertRaises(flow.FlowIndisponivel):
+            c.tela_da_execucao("e1", "../../tarefas")
+        self.assertEqual(chamadas, [])
+
+
 class BuscasTest(unittest.TestCase):
     def test_buscar_faz_get_e_devolve_a_busca_ou_none(self):
         c, t = cliente((200, {"busca": {"id": "b1", "pergunta": "p", "fichas": [], "candidatas": 10}}), (200, {"busca": None}))
