@@ -35,6 +35,7 @@ import {
   type NomeDaFerramenta,
   type Origem,
   ehAudioCurto,
+  siteParaAbrir,
 } from './model'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 
@@ -281,6 +282,8 @@ export interface TelaDaConversa {
     parceiroRotulo: string
     autonomiaRotulo: string
     webLiberada: boolean
+    /** O endereço público do projeto (produção, depois QA e DEV) para o chip "Abrir site" (E17). */
+    siteDoProjeto: string | null
     estado: EstadoDaIdeia
   }
   mensagens: MensagemNaConversa[]
@@ -400,10 +403,19 @@ export async function obterConversa(
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   const ideia = await db.ideia.findUnique({
     where: { id: ideiaId },
-    include: { projeto: { select: { nome: true, motorPadrao: true } } },
+    include: {
+      projeto: {
+        select: {
+          nome: true,
+          motorPadrao: true,
+          ambientes: { select: { tipo: true, url: true } },
+        },
+      },
+    },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) return null
   const estado = estadoDe(ideia.estado)
+  const siteDoProjeto = siteParaAbrir(ideia.projeto?.ambientes ?? [])
 
   const [recentes, registros, materiais, turnos, lida] = await Promise.all([
     db.mensagemDaIdeia.findMany({
@@ -621,6 +633,7 @@ export async function obterConversa(
             : 'assistido'
         ],
       webLiberada: ideia.webLiberadaEm !== null,
+      siteDoProjeto,
       estado,
     },
     mensagens: naTela,
@@ -648,8 +661,9 @@ export async function obterConversa(
       ).length,
       projeto: ideia.projeto ? { motorPadrao: ideia.projeto.motorPadrao } : null,
     }),
+    // só as do parceiro viram chip; a auditoria (especialista, E17) não
     ferramentasManuais: FERRAMENTAS_DO_PARCEIRO.filter(
-      (f) => f.naConfiguracao && modos[f.nome] === 'manual',
+      (f) => f.naConfiguracao && f.perfis.includes('parceiro') && modos[f.nome] === 'manual',
     ).map((f) => ({ nome: f.nome, rotulo: f.rotulo })),
     desenhos: modos.diagramas_e_telas,
     canvas: await desenhosDaIdeia(ideia.id),

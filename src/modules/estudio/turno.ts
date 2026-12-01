@@ -26,6 +26,7 @@ import {
   novaVersaoDaTela,
   reabrirPedidoSobre,
 } from './canvas-service'
+import { auditoriaPossivel } from './especialista-service'
 import { TRAVA_DA_IDEIA } from './service'
 import { turnoDoPlanoMestre } from './turno-plano-mestre'
 import {
@@ -921,6 +922,10 @@ async function montarPacoteDoDesenho(
 export const AVISO_DO_ESPECIALISTA_FALHO =
   'O especialista não conseguiu responder. Peça de novo quando quiser.'
 export const AVISO_DO_MODELO_FORA_DO_AR = 'Nenhuma máquina tem esse modelo agora; o pedido espera.'
+/** A auditoria (E17) foi desligada, ou o repositório sumiu, entre o pedido e a vez dele. */
+export const AVISO_DA_AUDITORIA_CANCELADA =
+  'Auditoria desligada ou sem repositório; o pedido foi cancelado.'
+
 export const AVISO_DO_MODELO_DO_ESPECIALISTA =
   'O modelo escolhido para o especialista não está mais ligado. Peça de novo com outro modelo.'
 
@@ -1030,8 +1035,10 @@ async function montarPacoteDoEspecialista(
     pedidasPeloDono: [],
   })
   const liberadas = ferramentas.liberadas.filter((f) => f !== 'diagramas_e_telas')
+  // a auditoria de segurança (E17) lê só a cópia do projeto: nunca web nem navegador, mesmo com a ideia liberada
+  const web = pedido.papel !== 'auditoria' && ferramentas.web
   return {
-    ferramentas: { liberadas, web: ferramentas.web, chamadas: [], fontes: ferramentas.fontes },
+    ferramentas: { liberadas, web, chamadas: [], fontes: ferramentas.fontes },
     pacote: {
       ideia: base.ideia,
       papel: pedido.papel,
@@ -1039,7 +1046,7 @@ async function montarPacoteDoEspecialista(
       painel: base.painel,
       mensagens: base.mensagens,
       escopo: base.escopo,
-      ferramentas: { liberadas, web: ferramentas.web },
+      ferramentas: { liberadas, web },
       limites: base.limites,
       repositorio: base.repositorio,
       canvas: base.canvas
@@ -1178,6 +1185,23 @@ export async function pegarTurnoDaConversa(
       const pedido = await pedidoDeEspecialistaDaVez(tx, ideia, lida.foto, agora)
       if (pedido !== null && ehPapel(pedido.papel)) {
         const papel: Papel = pedido.papel
+        // a auditoria (E17) confere de novo, sob a trava da ideia (já presa por `pedidoDeEspecialistaDaVez`), a
+        // regra do pedido: a ideia relida, a ferramenta ligada e o repositório do projeto no escopo
+        const atual =
+          papel === 'auditoria'
+            ? await tx.ideia.findUnique({
+                where: { id: ideia.id },
+                select: { projetoId: true, ferramentas: true, escopo: true },
+              })
+            : null
+        if (papel === 'auditoria' && (!atual || (await auditoriaPossivel(tx, atual)) !== 'ok')) {
+          const { count } = await tx.pedidoDeEspecialista.updateMany({
+            where: { id: pedido.id, estado: 'aberto' },
+            data: { estado: 'cancelado' },
+          })
+          if (count > 0) await avisar(tx, ideia.id, AVISO_DA_AUDITORIA_CANCELADA, agora)
+          continue
+        }
         // o modelo saiu das contas ligadas depois do pedido: o pedido falha com o aviso (nunca troca de modelo)
         if (lerModeloDoEspecialista(pedido.modelo, await contasLigadas(tx)) === null) {
           // só o que ainda está na fila (nunca sobrescreve um cancelado)

@@ -84,6 +84,7 @@ describe('obterConversa', () => {
       parceiroRotulo: 'Claude · Opus',
       autonomiaRotulo: 'Assistido',
       webLiberada: false,
+      siteDoProjeto: null,
     })
     expect(tela?.ferramentasManuais).toEqual([
       { nome: 'conhecimento', rotulo: 'Base de conhecimento' },
@@ -147,5 +148,42 @@ describe('obterConversa', () => {
       expect.objectContaining({ titulo: 'Agendas', selo: 'Pesquisa' }),
     ])
     expect(tela?.consolidar.ok).toBe(false)
+  })
+
+  test('o site do projeto vem do ambiente de produção, só com host público (chip Abrir site, E17)', async () => {
+    const projetoId = (
+      await db.projeto.create({
+        data: {
+          nome: 'Agenda online',
+          nomeNormalizado: 'agenda online',
+          clientes: { create: { clienteId: clinica } },
+          ambientes: {
+            create: [
+              { tipo: 'DEV', url: 'http://localhost:3000' },
+              { tipo: 'PROD', url: 'https://agenda.exemplo.test' },
+              { tipo: 'QA', url: 'https://qa.agenda.exemplo.test' },
+            ],
+          },
+        },
+      })
+    ).id
+    const { ideiaId } = await criarIdeia(
+      admin,
+      { origem: 'ideia', texto: 'Agenda online', clienteId: clinica, projetoId },
+      min(-60),
+    )
+    const site = async () => (await obterConversa(admin, ideiaId, AGORA))?.ideia.siteDoProjeto
+    expect(await site()).toBe('https://agenda.exemplo.test')
+    // produção na rede da oficina: vale o de QA; QA também interno: só sobra o localhost, que não vale
+    await db.ambiente.updateMany({
+      where: { projetoId, tipo: 'PROD' },
+      data: { url: 'https://flow.tail1234.ts.net' },
+    })
+    expect(await site()).toBe('https://qa.agenda.exemplo.test')
+    await db.ambiente.updateMany({
+      where: { projetoId, tipo: 'QA' },
+      data: { url: 'http://192.168.1.20' },
+    })
+    expect(await site()).toBeNull()
   })
 })

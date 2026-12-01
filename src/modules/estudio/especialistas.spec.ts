@@ -7,6 +7,7 @@ import {
   PAPEIS_DO_CHIP,
   ROTULO_DO_PAPEL,
   lerModeloDoEspecialista,
+  mascararSegredos,
   modeloDoCritico,
   modeloDoCriticoDoPlano,
   rotuloDaFala,
@@ -160,5 +161,45 @@ describe('vezDoEspecialista', () => {
   })
   it('3 falhas seguidas → null', () => {
     expect(vezDoEspecialista(f({ falhasSeguidas: 3 }), AGORA)).toBeNull()
+  })
+})
+
+describe('mascararSegredos (auditoria, E17)', () => {
+  const M = '[segredo omitido]'
+
+  it('mascara chaves com prefixo conhecido', () => {
+    for (const s of [
+      'sk-abcdEFGH12345678',
+      'ghp_0123456789abcdefABCDEF0123456789abcd',
+      'dpk_exemplo12345678',
+      'fw_exemplo12345678',
+      'fd_exemplo12345678',
+    ]) {
+      expect(mascararSegredos(`a chave ${s} está no código`)).toBe(`a chave ${M} está no código`)
+    }
+  })
+
+  it('mascara bloco PEM inteiro, mesmo sem o fim', () => {
+    const pem = '-----BEGIN PRIVATE KEY-----\nMIIEexemplo\n-----END PRIVATE KEY-----'
+    expect(mascararSegredos(`veja: ${pem} ok`)).toBe(`veja: ${M} ok`)
+    expect(mascararSegredos('-----BEGIN RSA PRIVATE KEY-----\nMIIE')).toBe(M)
+  })
+
+  it('mascara token longo com letras e números', () => {
+    const token = 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7'
+    expect(mascararSegredos(`TOKEN=${token}`)).toBe(`TOKEN=${M}`)
+  })
+
+  it('não mexe em ids (uuid) nem em refs de projeto', () => {
+    const t =
+      'projeto:6f1c2a3b-1111-4222-8333-944455556666:README.md e fonte:6f1c2a3b-2222-4222-8333-944455556666#780'
+    expect(mascararSegredos(t)).toBe(t)
+  })
+
+  it('não mexe em arquivo:linha, palavras longas nem texto comum', () => {
+    const t =
+      'src/modules/estudio/especialista-service.ts:42 não confere o dono; ' +
+      'responsabilidadesDoAgendamentoOnline segue igual.'
+    expect(mascararSegredos(t)).toBe(t)
   })
 })

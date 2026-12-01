@@ -21,7 +21,12 @@ export type AprovacaoVisual = (typeof APROVACOES_VISUAIS)[number]
 export type NivelDeExecucao = (typeof NIVEIS_DE_EXECUCAO)[number]
 export type ParceiroDoP0 = (typeof PARCEIROS_DO_P0)[number]
 export type NomeDaFerramenta =
-  'conhecimento' | 'demandas_parecidas' | 'ler_projeto' | 'diagramas_e_telas'
+  | 'conhecimento'
+  | 'demandas_parecidas'
+  | 'ler_projeto'
+  | 'diagramas_e_telas'
+  /** E17: liga o especialista "Auditoria de segurança"; nunca é do parceiro nem automática. */
+  | 'auditoria_seguranca'
 export type ModoDaFerramenta = 'auto' | 'manual' | 'nao'
 
 export interface EscopoDaIdeia {
@@ -412,4 +417,61 @@ export function descricaoDaIdeia(p: {
   if (p.materiais.length > 0) partes.push(`Materiais:\n${lista(p.materiais)}`)
   const texto = partes.join('\n\n')
   return texto.length <= MAX_DESCRICAO ? texto : `${texto.slice(0, MAX_DESCRICAO - 1)}…`
+}
+
+const ORDEM_DO_AMBIENTE: Record<string, number> = { PROD: 0, QA: 1, DEV: 2 }
+
+/** Host que só existe na rede da oficina ou da máquina: o chip "Abrir site" nunca manda o agente para lá. */
+function hostInterno(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '')
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  if (h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.ts.net')) return true
+  if (h.startsWith('[')) {
+    const v6 = h.slice(1, -1)
+    return (
+      v6 === '::1' ||
+      v6 === '::' ||
+      /^f[cd]/.test(v6) ||
+      /^fe[89ab]/.test(v6) ||
+      v6.startsWith('::ffff:')
+    )
+  }
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+  if (!ip) return !h.includes('.')
+  const [a, b] = [Number(ip[1]), Number(ip[2])]
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  )
+}
+
+/**
+ * O endereço para o chip "Abrir site" (E17): o do ambiente de produção, depois QA e DEV, só http(s), sem usuário
+ * e senha, e só com host público (nada de localhost, rede privada, `.local`, `.internal` ou Tailscale `*.ts.net`).
+ */
+export function siteParaAbrir(
+  ambientes: readonly { tipo: string; url: string | null }[],
+): string | null {
+  const ordenados = [...ambientes].sort(
+    (x, y) => (ORDEM_DO_AMBIENTE[x.tipo] ?? 9) - (ORDEM_DO_AMBIENTE[y.tipo] ?? 9),
+  )
+  for (const { url } of ordenados) {
+    const texto = url?.trim()
+    if (!texto || /\s/.test(texto)) continue
+    let u: URL
+    try {
+      u = new URL(texto)
+    } catch {
+      continue
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') continue
+    if (u.username !== '' || u.password !== '' || hostInterno(u.hostname)) continue
+    return texto
+  }
+  return null
 }

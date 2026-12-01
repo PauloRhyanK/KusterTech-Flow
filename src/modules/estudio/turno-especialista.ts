@@ -5,7 +5,7 @@
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { aplicarPropostas, comoRespostaDoParceiro, respostaDoEspecialistaSchema } from './contrato'
-import { ehPapel } from './especialistas'
+import { ehPapel, mascararSegredos } from './especialistas'
 import { lerFerramentasDoTurno, lerPainel, travarIdeia } from './turno'
 
 type Tx = Prisma.TransactionClient
@@ -45,7 +45,10 @@ export async function aplicarDoEspecialista(
     })
     return true
   }
-  const lido = respostaDoEspecialistaSchema.safeParse(saida)
+  // a auditoria (E17) lê código: qualquer texto com cara de segredo é mascarado antes de gravar
+  const lido = respostaDoEspecialistaSchema.safeParse(
+    pedido.papel === 'auditoria' ? mascararTextos(saida) : saida,
+  )
   if (!lido.success) return false
   const papel = pedido.papel
   const painel = await lerPainel(tx, ideiaId)
@@ -113,4 +116,19 @@ export async function aplicarDoEspecialista(
   })
   await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   return true
+}
+
+/** Campos que são ids, refs ou caminhos (conferidos pelo Flow), nunca texto livre: não se mascaram. */
+const SEM_MASCARA = new Set(['ref', 'refs', 'projetoId', 'caminhos', 'ferramenta', 'nome'])
+
+/** Cada texto livre da resposta, mascarado (`mascararSegredos`); a forma não muda. */
+function mascararTextos(v: unknown): unknown {
+  if (typeof v === 'string') return mascararSegredos(v)
+  if (Array.isArray(v)) return v.map(mascararTextos)
+  if (typeof v === 'object' && v !== null) {
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, SEM_MASCARA.has(k) ? x : mascararTextos(x)]),
+    )
+  }
+  return v
 }

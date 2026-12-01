@@ -674,12 +674,15 @@ describe('respostaDoParceiroSchema: especialista', () => {
       pergunta: 'O agendamento expõe dado de saúde?',
     })
   })
-  it("parceiro com especialista papel 'critico' é inválido", () => {
-    expect(
-      respostaDoParceiroSchema.safeParse({
-        mensagem: 'x',
-        especialista: { papel: 'critico', pergunta: 'Revise.' },
-      }).success,
-    ).toBe(false)
+  it("parceiro com especialista papel 'critico' ou 'auditoria' é inválido", () => {
+    // o crítico tem chip próprio e a auditoria (E17) só o dono pede, com a ferramenta ligada
+    for (const papel of ['critico', 'auditoria']) {
+      expect(
+        respostaDoParceiroSchema.safeParse({
+          mensagem: 'x',
+          especialista: { papel, pergunta: 'Revise.' },
+        }).success,
+      ).toBe(false)
+    }
   })
 })
