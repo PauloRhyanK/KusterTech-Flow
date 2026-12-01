@@ -6,6 +6,7 @@
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { aplicarPropostas, comoRespostaDoParceiro, respostaDoEspecialistaSchema } from './contrato'
 import { ehPapel, mascararTextos } from './especialistas'
+import { chaveDoAchado } from './plano-mestre'
 import { lerFerramentasDoTurno, lerPainel, travarIdeia } from './turno'
 
 type Tx = Prisma.TransactionClient
@@ -103,7 +104,16 @@ export async function aplicarDoEspecialista(
   // o crítico da conversa (E15b, decisão 8): cada bloqueador vira pendência aberta que bloqueia o consolidar;
   // importante e sugestão ficam só na mensagem (a tela lê os achados do resultado do turno)
   if (papel === 'critico') {
+    // o mesmo bloqueador (pela chave do achado) que já espera o dono não vira outra pendência
+    const abertas = await tx.registroDaIdeia.findMany({
+      where: { ideiaId, tipo: 'pendencia', estado: 'aberta' },
+      select: { texto: true },
+    })
+    const vistas = new Set(abertas.map((p) => chaveDoAchado(p.texto)))
     for (const achado of lido.data.achados.filter((x) => x.gravidade === 'alta')) {
+      const chave = chaveDoAchado(achado.texto)
+      if (vistas.has(chave)) continue
+      vistas.add(chave)
       await tx.registroDaIdeia.create({
         data: {
           ideiaId,

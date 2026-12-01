@@ -262,4 +262,38 @@ describe('crítico sob pedido na conversa (E15b)', () => {
     // ou o pedido entrou antes do plano (conversa), ou viu o plano (tela do crítico)
     expect(r.destino === 'critica' ? pedidos === 0 : pedidos === 1).toBe(true)
   })
+
+  test('dois críticos com o mesmo bloqueador não repetem a pendência', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    for (const n of [1, 2]) {
+      await pedirCritica(a.admin, ideiaId, min(n * 10))
+      const t = await pedir(min(n * 10 + 1))
+      expect(t?.especialista).toMatchObject({ papel: 'critico' })
+      await responder(
+        t!,
+        {
+          mensagem: `Rodada ${n}.`,
+          achados: [
+            {
+              gravidade: 'alta',
+              texto:
+                n === 1
+                  ? 'Qualquer usuário vê os pacientes. É dado de saúde.'
+                  : 'Persiste: qualquer usuário vê os pacientes! Ninguém limitou.',
+            },
+            { gravidade: 'alta', texto: 'Sem login no painel.' },
+          ],
+        },
+        min(n * 10 + 2),
+      )
+    }
+    const pendencias = await db.registroDaIdeia.findMany({
+      where: { ideiaId, tipo: 'pendencia', estado: 'aberta' },
+      orderBy: { criadoEm: 'asc' },
+    })
+    expect(pendencias.map((p) => p.texto)).toEqual([
+      'Qualquer usuário vê os pacientes. É dado de saúde.',
+      'Sem login no painel.',
+    ])
+  })
 })
