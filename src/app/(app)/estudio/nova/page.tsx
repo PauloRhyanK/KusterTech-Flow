@@ -30,6 +30,8 @@ export default async function ComoVamosTrabalhar({
         nivelDeExecucao: i.nivelDeExecucao,
         escopo: i.escopo,
         ferramentas: i.ferramentas,
+        pedidoDoCliente: i.pedidoDoCliente,
+        pedidoDoClienteFixo: i.origemExterna !== null,
       }}
       clientes={clientes}
       projetos={projetos}

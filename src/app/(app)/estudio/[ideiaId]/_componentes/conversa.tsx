@@ -174,11 +174,14 @@ export function Conversa({
   tela,
   consolidacao = null,
   reunioes = null,
+  planoMestre = false,
 }: {
   tela: TelaDaConversa
   consolidacao?: DadosDaConsolidacao | null
   /** Reuniões do projeto para o clipe (E16); `null` sem projeto. */
   reunioes?: readonly ReuniaoNaLista[] | null
+  /** A ideia tem plano mestre (E13b): "Consolidar plano" vira o link do plano. */
+  planoMestre?: boolean
 }) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
@@ -234,6 +237,7 @@ export function Conversa({
             ideiaId={ideia.id}
             motivo={tela.consolidar.ok ? null : tela.consolidar.motivo}
             dados={consolidacao}
+            planoMestre={planoMestre}
           />
         </header>
 

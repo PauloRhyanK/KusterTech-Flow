@@ -1,6 +1,7 @@
 import { notFound, redirect } from 'next/navigation'
 import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
+import { temPlanoMestre } from '@/modules/estudio/plano-mestre-queries'
 import { obterConsolidacao, obterConversa } from '@/modules/estudio/queries'
 import { metricasDaIdeia } from '@/modules/estudio/metricas-queries'
 import { reunioesParaAnexarNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
@@ -20,6 +21,7 @@ export default async function ConversaDaIdeia({
   if (tela === null) notFound()
   if (tela.ideia.estado === 'rascunho') redirect(`/estudio/nova?ideia=${ideiaId}`)
   const consolidacao = await obterConsolidacao(sessao.sujeito, ideiaId)
+  const planoMestre = await temPlanoMestre(sessao.sujeito, ideiaId)
   // reuniões do projeto para o clipe (E16): só com projeto e para quem lê o conhecimento
   const reunioes =
     tela.ideia.projeto !== null && autorizar(sessao.sujeito, 'conhecimento.ler')
@@ -32,6 +34,7 @@ export default async function ConversaDaIdeia({
       tela={{ ...tela, painel: { ...tela.painel, custo } }}
       consolidacao={consolidacao}
       reunioes={reunioes}
+      planoMestre={planoMestre}
     />
   )
 }
