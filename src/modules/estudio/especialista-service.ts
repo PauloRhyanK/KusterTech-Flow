@@ -12,11 +12,13 @@ import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import {
   lerModeloDoEspecialista,
   MAX_PEDIDOS_ABERTOS_POR_IDEIA,
+  modeloDoCritico,
   PAPEIS_DO_CHIP,
   type Papel,
 } from './especialistas'
 import { modosDasFerramentas } from './ferramentas'
 import { lerEscopo, podeVerIdeia } from './model'
+import { pedirRevisaoDoCritico } from './plano-mestre-service'
 import { TRAVA_DA_IDEIA } from './service'
 
 export const MAX_PERGUNTA_AO_ESPECIALISTA = 500
@@ -44,14 +46,26 @@ export async function pedirEspecialista(
   agora: Date = new Date(),
 ): Promise<{ pedidoId: string }> {
   exigirPermissao(s, 'configuracoes.gerenciar')
-  const auditoria = e.papel === 'auditoria'
-  if (!auditoria && !(PAPEIS_DO_CHIP as readonly string[]).includes(e.papel)) {
+  if (e.papel !== 'auditoria' && !(PAPEIS_DO_CHIP as readonly string[]).includes(e.papel)) {
     throw new ErroDeDominio('Escolha um especialista.')
   }
   const pergunta = e.pergunta.trim()
   if (pergunta.length > MAX_PERGUNTA_AO_ESPECIALISTA) {
     throw new ErroDeDominio('A pergunta passou do limite.')
   }
+  return criarPedido(s, ideiaId, { papel: e.papel, modelo: () => e.modelo, pergunta }, agora)
+}
+
+/**
+ * O pedido na fila da ideia, revalidado sob a trava da ideia (ideia vista, em conversa, modelo com conta ligada,
+ * fila com vaga). `modelo` recebe o parceiro da ideia lido sob a trava (o crítico usa o outro modelo dele).
+ */
+async function criarPedido(
+  s: Sujeito,
+  ideiaId: string,
+  e: { papel: Papel; modelo: (parceiro: string) => string; pergunta: string },
+  agora: Date,
+): Promise<{ pedidoId: string }> {
   const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
   return db.$transaction(async (tx) => {
     // ideia → linha da ideia (a ordem de quem escreve na conversa)
@@ -59,12 +73,28 @@ export async function pedirEspecialista(
     await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
     const ideia = await tx.ideia.findUnique({
       where: { id: ideiaId },
-      select: { estado: true, clienteId: true, projetoId: true, ferramentas: true, escopo: true },
+      select: {
+        estado: true,
+        clienteId: true,
+        projetoId: true,
+        ferramentas: true,
+        escopo: true,
+        parceiro: true,
+      },
     })
     if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(NAO_ENCONTRADA)
     exigirConversa(ideia.estado)
-    if (auditoria) await exigirAuditoria(tx, ideia)
-    if (lerModeloDoEspecialista(e.modelo, await contasLigadas(tx)) === null) {
+    if (e.papel === 'auditoria') await exigirAuditoria(tx, ideia)
+    // clique duplo no "Pedir crítica": o pedido do crítico que já está na fila vale
+    if (e.papel === 'critico') {
+      const aberto = await tx.pedidoDeEspecialista.findFirst({
+        where: { ideiaId, papel: 'critico', estado: { in: ['aberto', 'em_curso'] } },
+        select: { id: true },
+      })
+      if (aberto) return { pedidoId: aberto.id }
+    }
+    const modelo = e.modelo(ideia.parceiro)
+    if (lerModeloDoEspecialista(modelo, await contasLigadas(tx)) === null) {
       throw new ErroDeDominio('Esse modelo não está disponível.')
     }
     const abertos = await tx.pedidoDeEspecialista.count({
@@ -77,8 +107,8 @@ export async function pedirEspecialista(
       data: {
         ideiaId,
         papel: e.papel,
-        pergunta,
-        modelo: e.modelo,
+        pergunta: e.pergunta,
+        modelo,
         pedidoPor: 'dono',
         criadoPorId: s.usuarioId,
         criadoEm: agora,
@@ -88,6 +118,60 @@ export async function pedirEspecialista(
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
     return { pedidoId: pedido.id }
   })
+}
+
+/** Estados em que o plano mestre ainda está na mesa (não aprovado, cancelado ou virado uma demanda só). */
+const PLANO_NA_MESA = ['consolidando', 'em_critica', 'espera_o_dono', 'pronto']
+
+/**
+ * "Pedir crítica" na conversa (decisão 8). Com uma versão do plano mestre na mesa, o crítico é o do plano: a tela 7
+ * (e, se a última versão válida ainda não foi criticada e o plano esperava o dono, ela volta à vez do crítico).
+ * Sem plano mestre, o crítico da conversa revisa o painel e as telas com o outro modelo do parceiro; cada
+ * bloqueador dele vira pendência que bloqueia (`aplicarDoEspecialista`).
+ */
+export async function pedirCritica(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<{ destino: 'critica' } | { destino: 'conversa'; pedidoId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { clienteId: true, projetoId: true },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio(NAO_ENCONTRADA)
+  const plano = await db.planoMestre.findUnique({
+    where: { ideiaId },
+    select: {
+      estado: true,
+      revisoes: {
+        orderBy: { numero: 'desc' },
+        take: 1,
+        select: { estado: true, critica: true, conteudo: true },
+      },
+    },
+  })
+  const ultima = plano?.revisoes[0]
+  const ehPlanoMestre = (ultima?.conteudo as { tipo?: unknown } | null)?.tipo === 'plano_mestre'
+  if (plano && PLANO_NA_MESA.includes(plano.estado) && ultima && ehPlanoMestre) {
+    if (
+      plano.estado === 'espera_o_dono' &&
+      ultima.estado === 'validada' &&
+      ultima.critica === null
+    ) {
+      // revalida tudo sob as travas; idempotente
+      await pedirRevisaoDoCritico(s, ideiaId, agora)
+    }
+    return { destino: 'critica' }
+  }
+  const { pedidoId } = await criarPedido(
+    s,
+    ideiaId,
+    { papel: 'critico', modelo: modeloDoCritico, pergunta: '' },
+    agora,
+  )
+  return { destino: 'conversa', pedidoId }
 }
 
 /**

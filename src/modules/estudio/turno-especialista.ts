@@ -15,7 +15,7 @@ const json = (v: unknown) => v as Prisma.InputJsonValue
 /**
  * Aplica a resposta do especialista. Pedido que não está mais `em_curso` com este turno (cancelado, falho) ou
  * ideia fora da conversa: resultado obsoleto, nada é gravado. Resposta fora do contrato: `false` (saída inválida).
- * Os achados do crítico da conversa entram na Task 15 (E15b); aqui ficam só no resultado do turno.
+ * Crítico da conversa (E15b): os achados ficam no resultado do turno; cada `alta` vira pendência que bloqueia.
  */
 export async function aplicarDoEspecialista(
   tx: Tx,
@@ -99,6 +99,23 @@ export async function aplicarDoEspecialista(
         criadoEm: agora,
       },
     })
+  }
+  // o crítico da conversa (E15b, decisão 8): cada bloqueador vira pendência aberta que bloqueia o consolidar;
+  // importante e sugestão ficam só na mensagem (a tela lê os achados do resultado do turno)
+  if (papel === 'critico') {
+    for (const achado of lido.data.achados.filter((x) => x.gravidade === 'alta')) {
+      await tx.registroDaIdeia.create({
+        data: {
+          ideiaId,
+          tipo: 'pendencia',
+          texto: achado.texto,
+          estado: 'aberta',
+          bloqueia: true,
+          origem: json({ critico: mensagem.id }),
+          criadoEm: agora,
+        },
+      })
+    }
   }
   await tx.pedidoDeEspecialista.update({
     where: { id: pedido.id },
