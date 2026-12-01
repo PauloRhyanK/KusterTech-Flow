@@ -297,7 +297,7 @@ describe('telas na página da demanda', () => {
     expect(p!.telasDoEstudio).toEqual([
       {
         versaoId: telas[0]!.versoes[0],
-        posicao: 1,
+        n: 1,
         nome: 'Escolher horário',
         numero: 1,
         largura: 1440,
@@ -305,13 +305,20 @@ describe('telas na página da demanda', () => {
       },
       {
         versaoId: telas[1]!.versoes[0],
-        posicao: 2,
+        n: 2,
         nome: 'Seus dados',
         numero: 1,
         largura: 1440,
         altura: 900,
       },
     ])
+  })
+
+  test('o número da tela é o do Canvas, mesmo levando só uma', async () => {
+    const id = await demanda('Só os dados', false)
+    await db.demanda.update({ where: { id }, data: { telasAprovadas: [telas[1]!.versoes[0]!] } })
+    const p = await obterPaginaDaDemanda(admin, id, AGORA)
+    expect(p!.telasDoEstudio.map((t) => [t.n, t.nome])).toEqual([[2, 'Seus dados']])
   })
 
   test('rota de tela da demanda recusa versão fora de telasAprovadas', async () => {

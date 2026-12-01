@@ -675,7 +675,7 @@ export async function obterPaginaDaDemanda(
       : null,
     telasDoEstudio: (await telasDaDemanda(db, d.telasAprovadas)).map((t) => ({
       versaoId: t.versaoId,
-      posicao: t.posicao,
+      n: t.n,
       nome: t.nome,
       numero: t.numero,
       largura: t.largura,

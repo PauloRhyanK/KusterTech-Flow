@@ -14,13 +14,13 @@ describe('TelasDoEstudio', () => {
         telas={[
           {
             versaoId: V1,
-            posicao: 1,
+            n: 1,
             nome: 'Escolher horário',
             numero: 2,
             largura: 1440,
             altura: 900,
           },
-          { versaoId: V2, posicao: 2, nome: 'Seus dados', numero: 1, largura: 390, altura: 844 },
+          { versaoId: V2, n: 2, nome: 'Seus dados', numero: 1, largura: 390, altura: 844 },
         ]}
       />,
     )

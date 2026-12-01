@@ -24,7 +24,7 @@ export function TelasDoEstudio({
       </div>
       <ul className="grid gap-4 md:grid-cols-2">
         {telas.map((t) => {
-          const rotulo = `Tela ${t.posicao} · ${t.nome} · v${t.numero}`
+          const rotulo = `Tela ${t.n} · ${t.nome} · v${t.numero}`
           return (
             <li
               key={t.versaoId}

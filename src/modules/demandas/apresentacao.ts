@@ -1204,7 +1204,8 @@ export interface PaginaDaDemanda {
   /** As telas aprovadas no Estúdio que a demanda leva (E10); vazio sem Estúdio. */
   telasDoEstudio: {
     versaoId: string
-    posicao: number
+    /** O número da tela no Canvas ("Tela N"). */
+    n: number
     nome: string
     numero: number
     largura: number

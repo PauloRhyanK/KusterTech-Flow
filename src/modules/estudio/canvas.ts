@@ -347,8 +347,8 @@ export function demandasAfetadas(
 }
 
 /**
- * O nome do arquivo da tela na pasta `.fabrica-telas/` do executor e no pacote do planejador: a posição dela
- * em `Demanda.telasAprovadas` (1..N) e o nome sem acento. Só `[a-z0-9-]`: nunca sai da pasta.
+ * O nome do arquivo da tela na pasta `.fabrica-telas/` do executor e no pacote do planejador: o número dela no
+ * mapa do Canvas e o nome sem acento. Só `[a-z0-9-]`: nunca sai da pasta.
  */
 export function arquivoDaTelaNaDemanda(posicao: number, nome: string): string {
   const slug = nome

@@ -6,14 +6,14 @@
  */
 import type { Prisma } from '@prisma/client'
 import type { db } from '@/lib/db'
-import { arquivoDaTelaNaDemanda } from './canvas'
+import { arquivoDaTelaNaDemanda, mapaDoCanvas } from './canvas'
 
 type Leitor = Prisma.TransactionClient | typeof db
 
 export interface TelaDaDemanda {
   versaoId: string
-  /** Posição em `telasAprovadas` (1..N): "Tela N" na demanda e no nome do arquivo. */
-  posicao: number
+  /** O número da tela no mapa do Canvas ("Tela N", como o dono a vê lá), também no nome do arquivo. */
+  n: number
   nome: string
   trilha: string
   /** Número da versão aprovada (vM). */
@@ -37,22 +37,37 @@ export async function telasDaDemanda(
       id: true,
       numero: true,
       resumo: true,
-      tela: { select: { nome: true, trilha: true, largura: true, altura: true } },
+      tela: {
+        select: { id: true, canvasId: true, nome: true, trilha: true, largura: true, altura: true },
+      },
     },
   })
+  // o número de cada tela no mapa do canvas dela (as telas da demanda vêm de um canvas só, o da ideia)
+  const canvases = [...new Set(versoes.map((v) => v.tela.canvasId))]
+  const todas = await tx.telaDoCanvas.findMany({
+    where: { canvasId: { in: canvases } },
+    select: { id: true, canvasId: true, nome: true, trilha: true, ordem: true },
+  })
+  const numero = new Map<string, number>()
+  for (const c of canvases) {
+    for (const g of mapaDoCanvas(todas.filter((t) => t.canvasId === c))) {
+      for (const t of g.telas) numero.set(t.id, t.n)
+    }
+  }
   const porId = new Map(versoes.map((v) => [v.id, v]))
   return telasAprovadas.flatMap((id, i) => {
     const v = porId.get(id)
     if (!v) return []
+    const n = numero.get(v.tela.id) ?? i + 1
     return [
       {
         versaoId: v.id,
-        posicao: i + 1,
+        n,
         nome: v.tela.nome,
         trilha: v.tela.trilha,
         numero: v.numero,
         resumo: v.resumo,
-        arquivo: arquivoDaTelaNaDemanda(i + 1, v.tela.nome),
+        arquivo: arquivoDaTelaNaDemanda(n, v.tela.nome),
         largura: v.tela.largura,
         altura: v.tela.altura,
       },
