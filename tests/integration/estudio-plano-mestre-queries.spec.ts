@@ -236,6 +236,15 @@ describe('obterAprovacao (tela 8)', () => {
     expect(t?.quemFaz.implementacao).toMatch(/^Claude · Sonnet/)
   })
 
+  test('ideia vinda de relato é pedido de cliente (mesma regra do service)', async () => {
+    const p = await planoPronto(a)
+    await db.ideia.update({
+      where: { id: p.ideiaId },
+      data: { pedidoDoCliente: false, origemExterna: 'relato' },
+    })
+    expect((await obterAprovacao(a.admin, p.ideiaId, min(0)))?.pedidoDoCliente).toBe(true)
+  })
+
   test('painel mudou: não pode, com o motivo', async () => {
     const p = await planoPronto(a)
     await registro(p.ideiaId, 'Confirmação por WhatsApp.', 'decisao', 'aprovada')

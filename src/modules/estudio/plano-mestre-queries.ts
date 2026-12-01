@@ -10,7 +10,7 @@ import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { rotuloDoModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import { telasParaConsolidar } from './canvas-consolidacao'
 import { respostaDaConsolidacaoSchema } from './contrato'
-import { podeVerIdeia } from './model'
+import { ehOrigemExterna, ehPedidoDoCliente, podeVerIdeia } from './model'
 import {
   achadosDaRevisao,
   andamentoDaFilha,
@@ -187,6 +187,7 @@ async function ideiaVisivel(s: Sujeito, ideiaId: string) {
       clienteId: true,
       projetoId: true,
       pedidoDoCliente: true,
+      origemExterna: true,
       modeloEscolhido: true,
     },
   })
@@ -434,7 +435,11 @@ export async function obterAprovacao(
       revisao: 'Independente, pela regra de sempre',
       cota: 'Espera e avisa. Nada troca sozinho.',
     },
-    pedidoDoCliente: ideia.pedidoDoCliente,
+    // a mesma regra do service (`ehPedidoDoCliente`): marcada pelo dono, ou vinda de relato ou ticket
+    pedidoDoCliente: ehPedidoDoCliente({
+      marcadaPeloDono: ideia.pedidoDoCliente,
+      origemExterna: ehOrigemExterna(ideia.origemExterna) ? ideia.origemExterna : null,
+    }),
     botao: botaoDaAprovacao(liberadas),
     depois: fraseDoDepois(liberadas, proximas),
     revisao: { id: revisao.id, hash: revisao.hash },
