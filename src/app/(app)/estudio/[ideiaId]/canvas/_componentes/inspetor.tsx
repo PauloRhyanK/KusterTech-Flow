@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useActionState, useId, useState, type FormEvent } from 'react'
 import { Check } from 'lucide-react'
 import {
@@ -252,7 +253,35 @@ export function Inspetor({
               })}
             </ul>
           )}
+          <LinksDaComparacao ideiaId={ideiaId} tela={tela} />
         </section>
+      ) : null}
+    </div>
+  )
+}
+
+/** "Revisar vN" (a proposta contra a aprovada) e "Comparar com vM" (tela 5). */
+function LinksDaComparacao({ ideiaId, tela }: { ideiaId: string; tela: TelaNoCanvas }) {
+  const vigente = versaoVigente(tela.versoes)
+  if (!vigente) return null
+  const aprovada = tela.versoes.find((v) => v.estado === 'aprovada')
+  const outra =
+    aprovada && aprovada.id !== vigente.id
+      ? aprovada
+      : tela.versoes.find((v) => v.numero < vigente.numero)
+  const pagina = `/estudio/${ideiaId}/canvas/${encodeURIComponent(tela.id)}`
+  if (vigente.estado !== 'proposta' && !outra) return null
+  return (
+    <div className="mt-2.5 flex flex-wrap gap-2">
+      {vigente.estado === 'proposta' ? (
+        <Link href={pagina} className={BOTAO_PRIMARIO}>
+          Revisar v{vigente.numero}
+        </Link>
+      ) : null}
+      {outra ? (
+        <Link href={`${pagina}?a=${outra.numero}&b=${vigente.numero}`} className={BOTAO}>
+          Comparar com v{outra.numero}
+        </Link>
       ) : null}
     </div>
   )

@@ -3,11 +3,23 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useActionState, useCallback, useEffect, useState } from 'react'
-import { ExternalLink, Layers, MessageSquare, MousePointerClick, PanelRight } from 'lucide-react'
+import {
+  CheckCheck,
+  Columns2,
+  ExternalLink,
+  Layers,
+  MessageSquare,
+  MousePointerClick,
+  PanelRight,
+} from 'lucide-react'
 import {
   abrirCanvasAction,
   type EstadoDoCanvas,
 } from '@/app/(app)/estudio/[ideiaId]/canvas/actions'
+import {
+  aprovarTodasAction,
+  type EstadoDaComparacao,
+} from '@/app/(app)/estudio/[ideiaId]/canvas/[telaId]/actions'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { SeletorSegmentado } from '@/lib/ui/seletor-segmentado'
 import { cn } from '@/lib/utils'
@@ -66,12 +78,51 @@ function SemCanvas({ ideiaId }: { ideiaId: string }) {
 }
 
 /** Tela 4 do protótipo: o Canvas da ideia, com o Doop embutido no computador e o visualizador próprio. */
-export function Canvas({ dados }: { dados: CanvasNaTela }) {
+/** "Aprovar todas" (Pergunta 9): só com "Desenhos: aprovar o conjunto". */
+function AprovarTodas({ ideiaId, canvasId }: { ideiaId: string; canvasId: string }) {
+  const [estado, acao, aprovando] = useActionState<EstadoDaComparacao, FormData>(
+    aprovarTodasAction,
+    {},
+  )
+  return (
+    <form action={acao} className="flex items-center gap-2">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      <input type="hidden" name="canvasId" value={canvasId} />
+      <button type="submit" disabled={aprovando} className={BOTAO}>
+        <CheckCheck aria-hidden="true" className="size-3.5" />
+        Aprovar todas
+      </button>
+      {estado.feito ? (
+        <span role="status" className="text-xs text-sucesso">
+          {estado.feito}
+        </span>
+      ) : null}
+      {estado.erro ? (
+        <span role="alert" className="text-xs text-erro">
+          {estado.erro}
+        </span>
+      ) : null}
+    </form>
+  )
+}
+
+export function Canvas({
+  dados,
+  telaInicial = null,
+}: {
+  dados: CanvasNaTela
+  /** `?tela=<id>` ("Pedir outra mudança" e "Voltar ao Canvas" da comparação). */
+  telaInicial?: string | null
+}) {
   const router = useRouter()
   const computador = useComputador()
   const { ideia, canvas, doop, mapa, telas } = dados
   const [modo, setModo] = useState<Modo>('editar')
-  const [escolhida, setEscolhida] = useState<string | null>(telas[0]?.id ?? null)
+  const [escolhida, setEscolhida] = useState<string | null>(
+    (telaInicial && telas.some((t) => t.id === telaInicial) ? telaInicial : null) ??
+      telas[0]?.id ??
+      null,
+  )
   const [selecao, setSelecao] = useState<ElementoSelecionado | null>(null)
   const [selecionarNoFlow, setSelecionarNoFlow] = useState(false)
   const [editorFalhou, setEditorFalhou] = useState(false)
@@ -167,6 +218,18 @@ export function Canvas({ dados }: { dados: CanvasNaTela }) {
               <MousePointerClick aria-hidden="true" className="size-3.5" />
               Selecionar
             </button>
+          ) : null}
+          {tela && tela.versoes.length > 0 ? (
+            <Link
+              href={`/estudio/${ideia.id}/canvas/${encodeURIComponent(tela.id)}`}
+              className={BOTAO}
+            >
+              <Columns2 aria-hidden="true" className="size-3.5" />
+              Comparar versões
+            </Link>
+          ) : null}
+          {ideia.aprovacaoVisual === 'conjunto' ? (
+            <AprovarTodas ideiaId={ideia.id} canvasId={canvas.id} />
           ) : null}
           <button
             type="button"

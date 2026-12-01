@@ -8,9 +8,14 @@ import { db } from '@/lib/db'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import {
   AUTORES_DA_VERSAO,
+  avisoDeTelaAprovada,
+  diferencasEntreVersoes,
   ESTADOS_DA_VERSAO,
   mapaDoCanvas,
+  podeAprovar,
+  rotuloDaVersao,
   situacaoDaTela,
+  versaoVigente,
   type AutorDaVersao,
   type EstadoDaVersao,
 } from './canvas'
@@ -302,4 +307,147 @@ export async function obterDiagrama(
   return podeVerIdeia(material.ideia, leitor)
     ? { titulo: material.titulo, html: material.html }
     : null
+}
+
+// ---------------------------------------------------------------- comparar (E8b)
+
+export interface LadoDaComparacao {
+  id: string
+  numero: number
+  estado: EstadoDaVersao
+  rotulo: string
+  /** `data-doop-id` com diferença para o outro lado (realçados no quadro). */
+  marcar: string[]
+}
+
+export interface ComparacaoNaTela {
+  ideiaId: string
+  canvasTitulo: string
+  tela: { id: string; n: number; nome: string; largura: number; altura: number }
+  /** Padrão: a aprovada; sem aprovada, a anterior a `b`. */
+  a: LadoDaComparacao | null
+  /** Padrão: a vigente (a proposta mais nova ou a aprovada). */
+  b: LadoDaComparacao & {
+    autor: AutorDaVersao
+    mudancas: { sinal: string; texto: string; doPedido: boolean }[]
+    observacao: string | null
+  }
+  /** O número da versão aprovada da tela, se houver ("Manter a v2"). */
+  aprovada: number | null
+  /** "Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok." (o E10 acrescenta as demandas). */
+  avisoDeAprovada: string | null
+  podeAprovar: { ok: boolean; motivo?: string }
+  podeManter: boolean
+}
+
+const DIA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+})
+
+function rotuloNaComparacao(estado: EstadoDaVersao, aprovadaEm: Date | null): string {
+  if (estado === 'aprovada')
+    return aprovadaEm ? `Aprovada em ${DIA.format(aprovadaEm)}` : 'Aprovada'
+  if (estado === 'proposta') return 'Proposta'
+  return rotuloDaVersao(estado).texto
+}
+
+const mudancasDe = (v: unknown): ComparacaoNaTela['b']['mudancas'] =>
+  (Array.isArray(v) ? v : [])
+    .filter((m): m is Record<string, unknown> => typeof m === 'object' && m !== null)
+    .filter((m) => typeof m.sinal === 'string' && typeof m.texto === 'string')
+    .map((m) => ({
+      sinal: m.sinal as string,
+      texto: m.texto as string,
+      doPedido: m.doPedido === true,
+    }))
+
+/**
+ * A tela 5: duas versões de uma tela lado a lado. `null` quando a ideia não existe, o leitor não pode vê-la
+ * (`podeVerIdeia`) ou a tela não é do canvas dela: a página responde 404 sem dizer qual.
+ */
+export async function obterComparacao(
+  s: Sujeito,
+  ideiaId: string,
+  telaId: string,
+  q: { a?: number; b?: number },
+): Promise<ComparacaoNaTela | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const tela = await db.telaDoCanvas.findUnique({
+    where: { id: telaId },
+    select: {
+      id: true,
+      nome: true,
+      largura: true,
+      altura: true,
+      canvas: {
+        select: {
+          titulo: true,
+          ideia: { select: { id: true, clienteId: true, projetoId: true } },
+          telas: { select: { id: true, nome: true, trilha: true, ordem: true } },
+        },
+      },
+      versoes: {
+        orderBy: { numero: 'desc' },
+        select: {
+          id: true,
+          numero: true,
+          estado: true,
+          autor: true,
+          html: true,
+          mudancas: true,
+          observacao: true,
+          aprovadaEm: true,
+        },
+      },
+    },
+  })
+  const ideia = tela?.canvas.ideia
+  if (!tela || !ideia || ideia.id !== ideiaId || !podeVerIdeia(ideia, leitor)) return null
+  const versoes = tela.versoes.map((v) => ({ ...v, estado: estadoDe(v.estado) }))
+  const vigente = versaoVigente(versoes)
+  const b = (q.b !== undefined ? versoes.find((v) => v.numero === q.b) : undefined) ?? vigente
+  if (!b) return null
+  const aprovada = versoes.find((v) => v.estado === 'aprovada') ?? null
+  const a =
+    (q.a !== undefined ? versoes.find((v) => v.numero === q.a && v.id !== b.id) : undefined) ??
+    (aprovada && aprovada.id !== b.id
+      ? aprovada
+      : // a aprovada é o lado b (acabou de ser aprovada): contra a que ela substituiu
+        (versoes.find((v) => v.estado === 'substituida' && v.numero < b.numero) ??
+        versoes.find((v) => v.numero < b.numero))) ??
+    null
+  const n =
+    mapaDoCanvas(tela.canvas.telas)
+      .flatMap((g) => g.telas)
+      .find((t) => t.id === telaId)?.n ?? 0
+  const lado = (v: (typeof versoes)[number], marcar: string[]): LadoDaComparacao => ({
+    id: v.id,
+    numero: v.numero,
+    estado: v.estado,
+    rotulo: rotuloNaComparacao(v.estado, v.aprovadaEm),
+    marcar,
+  })
+  const pode = podeAprovar({ estado: b.estado, ehAMaisNova: vigente?.id === b.id })
+  return {
+    ideiaId,
+    canvasTitulo: tela.canvas.titulo,
+    tela: { id: tela.id, n, nome: tela.nome, largura: tela.largura, altura: tela.altura },
+    a: a ? lado(a, []) : null,
+    b: {
+      ...lado(b, a ? diferencasEntreVersoes(a.html, b.html) : []),
+      autor: autorDe(b.autor),
+      mudancas: mudancasDe(b.mudancas),
+      observacao: b.observacao,
+    },
+    aprovada: aprovada?.numero ?? null,
+    avisoDeAprovada:
+      aprovada && b.estado === 'proposta'
+        ? avisoDeTelaAprovada({ aprovada: aprovada.numero, proposta: b.numero })
+        : null,
+    podeAprovar: pode.ok ? { ok: true } : { ok: false, motivo: pode.motivo },
+    podeManter: aprovada !== null && b.estado === 'proposta',
+  }
 }

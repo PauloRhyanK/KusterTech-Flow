@@ -6,6 +6,9 @@ vi.mock('@/app/(app)/estudio/[ideiaId]/canvas/actions', () => ({
   abrirCanvasAction: vi.fn(async () => ({})),
   pedirMudancaAction: vi.fn(async () => ({})),
 }))
+vi.mock('@/app/(app)/estudio/[ideiaId]/canvas/[telaId]/actions', () => ({
+  aprovarTodasAction: vi.fn(async () => ({})),
+}))
 
 import { Canvas } from './canvas'
 import { dadosDoCanvas, IDEIA, simularTela } from './dados-de-teste'
@@ -147,5 +150,22 @@ describe('Canvas (tela 4)', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'O Doop não respondeu; mostrando as telas guardadas no Flow.',
     )
+  })
+
+  test('Comparar versões leva à tela escolhida; tela pela URL já vem escolhida', () => {
+    render(<Canvas dados={dadosDoCanvas()} telaInicial="tela-2" />)
+    expect(screen.getByRole('link', { name: 'Comparar versões' })).toHaveAttribute(
+      'href',
+      `/estudio/${IDEIA}/canvas/tela-2`,
+    )
+  })
+
+  test('Aprovar todas só com "aprovar o conjunto"', () => {
+    const { unmount } = render(<Canvas dados={dadosDoCanvas()} />)
+    expect(screen.queryByRole('button', { name: 'Aprovar todas' })).not.toBeInTheDocument()
+    unmount()
+    const d = dadosDoCanvas()
+    render(<Canvas dados={{ ...d, ideia: { ...d.ideia, aprovacaoVisual: 'conjunto' } }} />)
+    expect(screen.getByRole('button', { name: 'Aprovar todas' })).toBeInTheDocument()
   })
 })

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
+  avisoDeTelaAprovada,
+  diferencasEntreVersoes,
   efeitoDaAprovacao,
   efeitoDeManter,
   elementoSchema,
@@ -539,5 +541,41 @@ describe('elementoSchema (E8a)', () => {
   test('recusa doopId com espaço e campo a mais', () => {
     expect(elementoSchema.safeParse({ ...ok, doopId: 'a b' }).success).toBe(false)
     expect(elementoSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false)
+  })
+})
+
+describe('diferencasEntreVersoes (E8b)', () => {
+  const v2 =
+    '<main><h1 data-doop-id="t">Seus dados</h1><div data-doop-id="cel">Celular</div>' +
+    '<button data-doop-id="ok">Confirmar</button></main>'
+  test('marca o que entrou e o que mudou, nunca o que ficou igual', () => {
+    const v3 =
+      '<main><h1 data-doop-id="t">Seus dados</h1><div data-doop-id="cel">Celular</div>' +
+      '<div data-doop-id="conv">Convênio</div>' +
+      '<button data-doop-id="ok" class="maior">Confirmar horário</button></main>'
+    expect(diferencasEntreVersoes(v2, v3)).toEqual(['conv', 'ok'])
+  })
+  test('sem data-doop-id não marca nada', () => {
+    expect(diferencasEntreVersoes('<main>a</main>', '<main>b</main>')).toEqual([])
+  })
+  test('ignora o que está em script e comentário, e id fora do formato', () => {
+    const b = v2 + '<!-- <p data-doop-id="x">y</p> --><p data-doop-id="a b">z</p>'
+    expect(diferencasEntreVersoes(v2, b)).toEqual([])
+  })
+})
+
+describe('avisoDeTelaAprovada (E8b; E10 passa as demandas)', () => {
+  test('sem demandas', () => {
+    expect(avisoDeTelaAprovada({ aprovada: 2, proposta: 3 })).toBe(
+      'Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok.',
+    )
+  })
+  test('com uma e com duas demandas', () => {
+    expect(avisoDeTelaAprovada({ aprovada: 2, proposta: 3, demandas: ['Agenda'] })).toBe(
+      'Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok, e a demanda Agenda usa esta tela.',
+    )
+    expect(avisoDeTelaAprovada({ aprovada: 2, proposta: 3, demandas: ['A', 'B'] })).toBe(
+      'Esta tela já estava aprovada na v2. A v3 só vale depois do seu ok, e as demandas A, B usam esta tela.',
+    )
   })
 })

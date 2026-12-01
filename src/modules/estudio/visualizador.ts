@@ -210,3 +210,26 @@ export function cabecalhosDoDiagrama(): Record<string, string> {
     'Referrer-Policy': 'no-referrer',
   }
 }
+
+const ID_A_MARCAR = /^[A-Za-z0-9_-]{1,80}$/
+
+/** Os `data-doop-id` a realçar vindos da URL (`?marcar=a,b`): só os do formato, até 40. */
+export function idsParaMarcar(v: string | null | undefined): string[] {
+  return (v ?? '')
+    .split(',')
+    .filter((id) => ID_A_MARCAR.test(id))
+    .slice(0, 40)
+}
+
+/**
+ * Comparar versões (tela 5): contorna os elementos que mudaram. Só CSS (o modo `ver` não roda script), com a
+ * cor de destaque do sistema; os ids já passaram por `idsParaMarcar`.
+ */
+export function marcarElementos(html: string, ids: readonly string[]): string {
+  const validos = ids.filter((id) => ID_A_MARCAR.test(id))
+  if (validos.length === 0) return html
+  const seletor = validos.map((id) => `[data-doop-id="${id}"]`).join(',')
+  const estilo = `<style>${seletor}{outline:2px dashed Highlight !important;outline-offset:2px !important}</style>`
+  const doctype = DOCTYPE.exec(html)?.[0] ?? ''
+  return doctype + estilo + html.slice(doctype.length)
+}

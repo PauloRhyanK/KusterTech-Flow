@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { CSP_DO_DESENHO } from '@/modules/demandas/arquivos'
 import {
+  idsParaMarcar,
+  marcarElementos,
   cabecalhosDaTela,
   cabecalhosDoDiagrama,
   htmlParaOVisualizador,
@@ -215,5 +217,23 @@ describe('cabecalhosDoDiagrama (E9)', () => {
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',
     })
+  })
+})
+
+describe('marcarElementos (E8b: diferenças na comparação)', () => {
+  test('acrescenta um estilo que contorna os ids, logo depois do doctype', () => {
+    const html = '<!doctype html><main><p data-doop-id="a">x</p></main>'
+    const r = marcarElementos(html, ['a', 'b-2'])
+    expect(r.startsWith('<!doctype html><style>')).toBe(true)
+    expect(r).toContain('[data-doop-id="a"],[data-doop-id="b-2"]{outline:')
+    expect(r.endsWith('<main><p data-doop-id="a">x</p></main>')).toBe(true)
+  })
+  test('sem ids, o HTML fica como está', () => {
+    expect(marcarElementos('<main/>', [])).toBe('<main/>')
+  })
+  test('idsParaMarcar aceita só ids no formato, até 40', () => {
+    expect(idsParaMarcar('a,b_2,c d,"x",e')).toEqual(['a', 'b_2', 'e'])
+    expect(idsParaMarcar(null)).toEqual([])
+    expect(idsParaMarcar(Array.from({ length: 50 }, (_, i) => `i${i}`).join(','))).toHaveLength(40)
   })
 })

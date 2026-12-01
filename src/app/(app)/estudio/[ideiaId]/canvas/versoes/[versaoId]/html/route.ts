@@ -8,6 +8,8 @@ import { obterHtmlDaVersao } from '@/modules/estudio/canvas-queries'
 import {
   cabecalhosDaTela,
   htmlParaOVisualizador,
+  idsParaMarcar,
+  marcarElementos,
   modoDoVisualizador,
 } from '@/modules/estudio/visualizador'
 
@@ -42,7 +44,9 @@ export async function GET(
   const modo = modoDoVisualizador(busca.get('modo'))
   const nonce = randomBytes(16).toString('base64')
   // o token do quadro (gerado pela página-mãe) volta em toda mensagem do script do Flow
-  return new Response(htmlParaOVisualizador(html, modo, nonce, busca.get('t')), {
+  // comparar versões: as diferenças contornadas só com CSS (o modo `ver` não roda script)
+  const marcado = modo === 'ver' ? marcarElementos(html, idsParaMarcar(busca.get('marcar'))) : html
+  return new Response(htmlParaOVisualizador(marcado, modo, nonce, busca.get('t')), {
     status: 200,
     headers: cabecalhosDaTela(modo, nonce),
   })

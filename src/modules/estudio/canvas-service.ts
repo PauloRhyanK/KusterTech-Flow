@@ -12,12 +12,17 @@ import {
   MAX_NOME_DA_TELA,
   MAX_TRILHA,
   TAMANHOS_DE_TELA,
+  efeitoDaAprovacao,
+  efeitoDeManter,
   elementoSchema,
+  ESTADOS_DA_VERSAO,
   mapaDoCanvas,
+  podeAprovar,
   podePedirMudanca,
   versaoVigente,
   type AutorDaVersao,
   type ElementoDaTela,
+  type EstadoDaVersao,
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
 import { TRAVA_DA_IDEIA } from './service'
@@ -278,6 +283,7 @@ export async function pedirMudancaNaTela(
       const ideiaId = tela.canvas.ideiaId
       // a mesma ordem de travas da conversa: a ideia, depois a linha da tela (a da sincronia)
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+      await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
       await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${telaId} FOR UPDATE`
       const [ideia, versoes, pendentes] = await Promise.all([
         tx.ideia.findUniqueOrThrow({ where: { id: ideiaId }, select: { estado: true } }),
@@ -333,4 +339,249 @@ export async function pedirMudancaNaTela(
     }
     throw erro
   }
+}
+
+// ---------------------------------------------------------------- aprovar (E8b)
+
+/** A troca da aprovada de uma tela (a anterior agora `substituida`), para quem usa a tela fora do Canvas. */
+export interface TrocaDaAprovada {
+  ideiaId: string
+  telaId: string
+  n: number
+  anteriorId: string
+  nova: { id: string; numero: number }
+}
+
+/**
+ * Ponto de ligação do E10 (Task 21): quando a versão aprovada de uma tela muda, as demandas que usavam a anterior
+ * (`Demanda.telasAprovadas`) são trocadas ou avisadas pela regra pura do `canvas.ts`. Roda dentro da transação da
+ * aprovação, com a ideia e a linha da tela já travadas (trava da ideia → linha da ideia → telas por id). Até o
+ * E10, nada a fazer.
+ */
+/* eslint-disable @typescript-eslint/no-unused-vars -- assinatura que o E10 preenche */
+export async function aoTrocarAprovadaDaTela(
+  tx: Tx,
+  troca: TrocaDaAprovada,
+  agora: Date,
+): Promise<void> {}
+/* eslint-enable @typescript-eslint/no-unused-vars */
+
+/** Trava a ideia (a mesma trava da conversa) e a linha da tela (a da sincronia), nessa ordem. */
+async function travarTelaDaIdeia(
+  tx: Tx,
+  telaId: string,
+): Promise<{ ideiaId: string; canvasId: string; ideiaEstado: string }> {
+  const tela = await tx.telaDoCanvas.findUnique({
+    where: { id: telaId },
+    select: { canvasId: true, canvas: { select: { ideiaId: true } } },
+  })
+  if (!tela) throw new ErroDeDominio('Tela não encontrada.')
+  // a ordem da consolidação: trava da ideia → linha da ideia → telas por id
+  await tx.$executeRaw(TRAVA_DA_IDEIA(tela.canvas.ideiaId))
+  await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${tela.canvas.ideiaId} FOR NO KEY UPDATE`
+  await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id = ${telaId} FOR UPDATE`
+  const ideia = await tx.ideia.findUniqueOrThrow({
+    where: { id: tela.canvas.ideiaId },
+    select: { estado: true },
+  })
+  return { ideiaId: tela.canvas.ideiaId, canvasId: tela.canvasId, ideiaEstado: ideia.estado }
+}
+
+/** Aplica a aprovação numa tela já travada; devolve a aprovada anterior (ou null). */
+async function aprovarNaTela(
+  tx: Tx,
+  s: Sujeito,
+  telaId: string,
+  versaoId: string,
+  agora: Date,
+): Promise<{ numero: number; anteriorId: string | null }> {
+  const versoes = await tx.versaoDaTela.findMany({
+    where: { telaId },
+    orderBy: { numero: 'desc' },
+    select: { id: true, numero: true, estado: true },
+  })
+  const v = versoes.find((x) => x.id === versaoId)
+  if (!v) throw new ErroDeDominio('Versão não encontrada.')
+  const estado = estadoDaVersao(v.estado)
+  const pode = podeAprovar({ estado, ehAMaisNova: versaoVigente(versoes)?.id === v.id })
+  if (!pode.ok) throw new ErroDeDominio(pode.motivo)
+  const anterior = versoes.find((x) => x.estado === 'aprovada') ?? null
+  const efeito = efeitoDaAprovacao(
+    versoes.map((x) => ({ id: x.id, estado: estadoDaVersao(x.estado) })),
+    versaoId,
+  )
+  // a anterior sai antes de a nova entrar (índice de uma aprovada por tela)
+  for (const m of [...efeito].sort(
+    (x, y) => Number(x.estado === 'aprovada') - Number(y.estado === 'aprovada'),
+  )) {
+    await tx.versaoDaTela.update({
+      where: { id: m.id },
+      data:
+        m.estado === 'aprovada'
+          ? { estado: m.estado, aprovadaPorId: s.usuarioId, aprovadaEm: agora }
+          : { estado: m.estado },
+    })
+  }
+  return { numero: v.numero, anteriorId: anterior?.id ?? null }
+}
+
+const estadoDaVersao = (v: string): EstadoDaVersao =>
+  (ESTADOS_DA_VERSAO as readonly string[]).includes(v) ? (v as EstadoDaVersao) : 'antiga'
+
+/**
+ * "Aprovar a vN" (tela 5): só o dono, no Flow, e só a proposta mais nova; a aprovada anterior vira
+ * `substituida`. O Doop espelha pela sincronia (`ready_for_dev` quando a versão do Doop é esta).
+ */
+export async function aprovarVersaoDaTela(
+  s: Sujeito,
+  versaoId: string,
+  agora: Date = new Date(),
+): Promise<{ numero: number }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  return db.$transaction(async (tx) => {
+    const versao = await tx.versaoDaTela.findUnique({
+      where: { id: versaoId },
+      select: { telaId: true },
+    })
+    if (!versao) throw new ErroDeDominio('Versão não encontrada.')
+    const { ideiaId, canvasId, ideiaEstado } = await travarTelaDaIdeia(tx, versao.telaId)
+    if (ideiaEstado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+    // ponto de ligação do E10: quando a #371 entrar, o helper dele (que trava as telas na ordem da
+    // consolidação) é chamado aqui dentro, e `aoTrocarAprovadaDaTela` usa `telaAprovadaMudou`
+    const r = await aprovarNaTela(tx, s, versao.telaId, versaoId, agora)
+    const n = await numeroNoCanvas(tx, canvasId, versao.telaId)
+    await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'sistema',
+        texto: `Tela ${n} aprovada na v${r.numero}.`,
+        criadaEm: agora,
+      },
+    })
+    if (r.anteriorId !== null) {
+      await aoTrocarAprovadaDaTela(
+        tx,
+        {
+          ideiaId,
+          telaId: versao.telaId,
+          n,
+          anteriorId: r.anteriorId,
+          nova: { id: versaoId, numero: r.numero },
+        },
+        agora,
+      )
+    }
+    return { numero: r.numero }
+  })
+}
+
+/**
+ * "Manter a vN" (tela 5): a proposta é recusada e a aprovada volta a ser a atual; a sincronia leva a aprovada de
+ * volta ao Doop (`enviar_versao`).
+ */
+export async function manterVersaoAprovada(
+  s: Sujeito,
+  versaoPropostaId: string,
+  agora: Date = new Date(),
+): Promise<{ numero: number }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  return db.$transaction(async (tx) => {
+    const versao = await tx.versaoDaTela.findUnique({
+      where: { id: versaoPropostaId },
+      select: { telaId: true },
+    })
+    if (!versao) throw new ErroDeDominio('Versão não encontrada.')
+    const { ideiaId, canvasId } = await travarTelaDaIdeia(tx, versao.telaId)
+    const versoes = await tx.versaoDaTela.findMany({
+      where: { telaId: versao.telaId },
+      orderBy: { numero: 'desc' },
+      select: { id: true, numero: true, estado: true },
+    })
+    const aprovada = versoes.find((v) => v.estado === 'aprovada')
+    if (!aprovada) throw new ErroDeDominio('Esta tela ainda não tem versão aprovada.')
+    const efeito = efeitoDeManter(
+      versoes.map((v) => ({ id: v.id, numero: v.numero, estado: estadoDaVersao(v.estado) })),
+      versaoPropostaId,
+    )
+    if (efeito.length === 0) throw new ErroDeDominio('Só uma versão proposta pode ser recusada.')
+    for (const m of efeito) {
+      await tx.versaoDaTela.update({ where: { id: m.id }, data: { estado: m.estado } })
+    }
+    const n = await numeroNoCanvas(tx, canvasId, versao.telaId)
+    await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'sistema',
+        texto: `Tela ${n}: mantida a v${aprovada.numero}.`,
+        criadaEm: agora,
+      },
+    })
+    return { numero: aprovada.numero }
+  })
+}
+
+/**
+ * "Aprovar todas" (Pergunta 9): só com "Desenhos: aprovar o conjunto"; aprova a proposta mais nova de cada tela
+ * (as que estão no Doop ou não), uma tela por vez com a mesma regra de `aprovarVersaoDaTela`.
+ */
+export async function aprovarTodas(
+  s: Sujeito,
+  canvasId: string,
+  agora: Date = new Date(),
+): Promise<{ aprovadas: number }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  return db.$transaction(async (tx) => {
+    const canvas = await tx.canvas.findUnique({
+      where: { id: canvasId },
+      select: {
+        ideiaId: true,
+        ideia: { select: { aprovacaoVisual: true } },
+        // telas por id: a ordem das travas da consolidação
+        telas: { where: { removidaNoDoopEm: null }, orderBy: { id: 'asc' }, select: { id: true } },
+      },
+    })
+    if (!canvas) throw new ErroDeDominio('Canvas não encontrado.')
+    if (canvas.ideia.aprovacaoVisual !== 'conjunto') {
+      throw new ErroDeDominio('Aprovar todas só vale com "Desenhos: aprovar o conjunto".')
+    }
+    let aprovadas = 0
+    for (const t of canvas.telas) {
+      const { ideiaEstado } = await travarTelaDaIdeia(tx, t.id)
+      if (ideiaEstado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
+      const versoes = await tx.versaoDaTela.findMany({
+        where: { telaId: t.id },
+        orderBy: { numero: 'desc' },
+        select: { id: true, numero: true, estado: true },
+      })
+      const vigente = versaoVigente(versoes)
+      if (vigente?.estado !== 'proposta') continue
+      const r = await aprovarNaTela(tx, s, t.id, vigente.id, agora)
+      aprovadas++
+      if (r.anteriorId !== null) {
+        const n = await numeroNoCanvas(tx, canvasId, t.id)
+        await aoTrocarAprovadaDaTela(
+          tx,
+          {
+            ideiaId: canvas.ideiaId,
+            telaId: t.id,
+            n,
+            anteriorId: r.anteriorId,
+            nova: { id: vigente.id, numero: r.numero },
+          },
+          agora,
+        )
+      }
+    }
+    if (aprovadas > 0) {
+      await tx.mensagemDaIdeia.create({
+        data: {
+          ideiaId: canvas.ideiaId,
+          autor: 'sistema',
+          texto: aprovadas === 1 ? '1 tela aprovada.' : `${aprovadas} telas aprovadas.`,
+          criadaEm: agora,
+        },
+      })
+    }
+    return { aprovadas }
+  })
 }

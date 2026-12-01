@@ -369,3 +369,49 @@ export function efeitoDeManter(
   const v = versoes.find((x) => x.id === recusarId)
   return v?.estado === 'proposta' ? [{ id: v.id, estado: 'recusada' }] : []
 }
+
+// ---------------------------------------------------------------- comparar versões (E8b)
+
+/** Cada elemento com `data-doop-id`: a tag de abertura (sem o id) e o texto logo depois dela. */
+function elementosComId(html: string): Map<string, string> {
+  const mapa = new Map<string, string>()
+  foraDeScriptEComentario(html, (trecho) => {
+    const re = /<([A-Za-z][\w-]*)([^>]*)>([^<]*)/g
+    for (const m of trecho.matchAll(re)) {
+      const id = /\sdata-doop-id\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(m[2] ?? '')
+      const valor = id ? (id[1] ?? id[2] ?? '') : ''
+      if (!ID_DO_DOOP.test(valor) || mapa.has(valor)) continue
+      const attrs = (m[2] ?? '').replace(id![0], '').replace(/\s+/g, ' ').trim()
+      mapa.set(valor, `${m[1]!.toLowerCase()} ${attrs}|${(m[3] ?? '').replace(/\s+/g, ' ').trim()}`)
+    }
+    return trecho
+  })
+  return mapa
+}
+
+/**
+ * As diferenças entre duas versões de uma tela, pelos `data-doop-id` (tela 5: "diferenças marcadas"): os ids de
+ * `b` que não existem em `a` ou cuja tag ou texto mudou. Sem ids (HTML que nunca passou pelo Doop) não há o que
+ * marcar e a lista de mudanças fala sozinha. No máximo 40 ids.
+ */
+export function diferencasEntreVersoes(htmlA: string, htmlB: string): string[] {
+  const a = elementosComId(htmlA)
+  const b = elementosComId(htmlB)
+  return [...b.entries()]
+    .filter(([id, conteudo]) => a.get(id) !== conteudo)
+    .map(([id]) => id)
+    .slice(0, 40)
+}
+
+/** O alerta da tela 5 quando a tela já tinha versão aprovada; o E10 passa as demandas que usam a tela. */
+export function avisoDeTelaAprovada(e: {
+  aprovada: number
+  proposta: number
+  demandas?: readonly string[]
+}): string {
+  const base = `Esta tela já estava aprovada na v${e.aprovada}. A v${e.proposta} só vale depois do seu ok`
+  const d = e.demandas ?? []
+  if (d.length === 0) return `${base}.`
+  const lista = d.length === 1 ? `a demanda ${d[0]}` : `as demandas ${d.join(', ')}`
+  return `${base}, e ${lista} ${d.length === 1 ? 'usa' : 'usam'} esta tela.`
+}
