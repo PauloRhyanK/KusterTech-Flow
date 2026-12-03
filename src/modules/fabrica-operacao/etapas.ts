@@ -123,8 +123,9 @@ export function aplicarResultado(
     case 'sem_pr': {
       if (etapa.tipo === 'leitura') return { ...etapa, estado: 'concluida', motivo: null }
       if (etapa.prUrl !== null) {
-        // a correção não mudou nada: o PR volta aos gates (o avaliador segue o head atual do GitHub;
-        // se for o mesmo SHA reprovado, o gate pede outra correção). Conta como falha técnica: tem teto.
+        // a correção não mudou nada: o PR volta aos gates (o avaliador segue o head atual do GitHub). Se a
+        // reprovação foi da verificação, o serviço apaga a vermelha e ela roda de novo; se foi da revisão, o
+        // veredito fica e o gate pede outra correção. Conta como falha técnica: tem teto.
         const depois = falhaTecnica(etapa, 'a correção não mudou nada no PR', limites)
         return depois.estado === 'bloqueada' ? depois : { ...depois, estado: 'aguardando_gates' }
       }
