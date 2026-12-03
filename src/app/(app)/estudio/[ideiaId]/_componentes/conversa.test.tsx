@@ -185,6 +185,22 @@ const corpoEnviado = (enviar: ReturnType<typeof vi.fn>) => {
 }
 
 describe('Conversa', () => {
+  test('a raiz tem altura fixa; a lista de mensagens e o painel rolam por dentro', () => {
+    const { container } = render(<Conversa tela={TELA} />)
+    const raiz = container.firstElementChild!
+    expect(raiz).toHaveClass('h-[calc(100dvh-3.5rem)]', 'md:h-dvh', 'overflow-hidden')
+    expect(raiz).not.toHaveClass('min-h-[calc(100dvh-3.5rem)]', 'md:min-h-dvh')
+    const lista = screen.getByText('Vejo dois caminhos.').closest('article')!.parentElement!
+    expect(lista).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto')
+    expect(lista.parentElement).toHaveClass('min-h-0')
+    const caixa = screen.getByLabelText('Mensagem').closest('section > div')!
+    expect(caixa).toHaveClass('shrink-0')
+    expect(caixa).not.toHaveClass('sticky')
+    expect(screen.getByRole('complementary', { name: 'Painel do planejamento' })).toHaveClass(
+      'overflow-y-auto',
+    )
+  })
+
   test('mostra o chip do parceiro e a autonomia, que levam à configuração', () => {
     render(<Conversa tela={TELA} />)
     const parceiro = screen.getByRole('link', { name: /Claude · Opus planejando/ })

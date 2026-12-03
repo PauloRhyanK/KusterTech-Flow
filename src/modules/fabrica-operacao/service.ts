@@ -16,7 +16,7 @@ import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa } from './agenda'
 import { avisoSaiUmaVez, novosAvisos, type AvisoDaChave, type TipoDeAviso } from './avisos-da-chave'
-import { proximaTarefaDeGate } from './gates-da-etapa'
+import { proximaTarefaDeGate, verificacaoSemVeredito } from './gates-da-etapa'
 import { guardarArquivo } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import type { AprovadaNoTeste } from './contrato-do-planejamento'
@@ -1500,12 +1500,18 @@ async function aplicarResultadoDeGate(
   const finalidade = execucao.finalidade as Exclude<Finalidade, 'executar'>
   const esperado = EVIDENCIA_DA_FINALIDADE[finalidade]
   const doTipo = resultado.tipo === 'verificacao' || resultado.tipo === 'revisao'
-  const evidencia = doTipo && resultado.tipo === esperado && resultado.sha === execucao.sha
+  const doSha = doTipo && resultado.tipo === esperado && resultado.sha === execucao.sha
+  // tempo esgotado não julga o código: repete a verificação (com teto) em vez de pedir correção ao agente
+  const semVeredito =
+    resultado.tipo === 'verificacao' && doSha ? verificacaoSemVeredito(resultado) : null
+  const evidencia = doSha && semVeredito === null
   // evidência de outro SHA ou de outro tipo é saída inválida e conta como falha
   const registrado: ResultadoDoWorker =
-    doTipo && !evidencia
-      ? { tipo: 'saida_invalida', motivo: `evidência que não é de ${finalidade} no SHA pedido` }
-      : resultado
+    semVeredito !== null
+      ? { tipo: 'falha_tecnica', motivo: semVeredito }
+      : doTipo && !evidencia
+        ? { tipo: 'saida_invalida', motivo: `evidência que não é de ${finalidade} no SHA pedido` }
+        : resultado
   await tx.execucaoOperacional.update({
     where: { id: execucao.id },
     data: {
@@ -2035,6 +2041,18 @@ export async function receberResultado(
           ? { tipo: 'saida_invalida', motivo: 'evidência de gate numa execução da etapa' }
           : envio.resultado
       const nova = aplicarResultado(paraEtapa(linha), resultado)
+      if (resultado.tipo === 'sem_pr' && nova.estado === 'aguardando_gates' && linha.headSha) {
+        // a correção não mudou nada: a verificação vermelha deste SHA sai, para rodar de novo (teste instável,
+        // máquina carregada) em vez de pedir outra vez a mesma correção sobre o mesmo código
+        const vermelhas = await tx.evidenciaDaEtapa.findMany({
+          where: { etapaId: linha.id, tipo: 'verificacao', sha: linha.headSha },
+          select: { id: true, dados: true },
+        })
+        const ids = vermelhas
+          .filter((v) => (v.dados as { codigo?: unknown } | null)?.codigo !== 0)
+          .map((v) => v.id)
+        if (ids.length > 0) await tx.evidenciaDaEtapa.deleteMany({ where: { id: { in: ids } } })
+      }
       const espera =
         nova.estado === 'pendente' ? proximaTentativa(resultado, nova.falhasTecnicas, agora) : null
       await tx.etapaOperacional.update({

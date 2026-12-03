@@ -693,6 +693,62 @@ describe('gates do PR', () => {
     expect(await pegarTarefa(w1, AGORA)).toMatchObject({ correcao: 'CI vermelho' })
   })
 
+  test('verificação que estoura o tempo não pede correção: verifica de novo e trava só na 3ª', async () => {
+    await emGates()
+    let quando = AGORA
+    for (let i = 1; i <= 3; i++) {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar', sha: SHA })
+      const tempo = {
+        tipo: 'verificacao',
+        sha: SHA,
+        codigo: 124,
+        saida: 'tempo esgotado após 1800 s',
+      }
+      await enviar(v!, tempo as never, `t${i}`, quando)
+      expect(await db.evidenciaDaEtapa.count()).toBe(0)
+      quando = depois(i * 60 * MIN)
+    }
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'bloqueada', correcoes: 0 })
+    expect(e.motivo).toMatch(/verificação falhou 3 vezes: a verificação estourou o tempo/)
+  })
+
+  test('correção que não muda nada depois de verificação vermelha verifica de novo o mesmo SHA', async () => {
+    const id = await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 1, saida: 'FAIL' } as never)
+    // o avaliador pediu a correção (o head fica gravado)
+    await db.etapaOperacional.update({
+      where: { id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'verificação falhou (código 1)' },
+    })
+    const c = await pegarTarefa(w1, AGORA)
+    expect(c).toMatchObject({ finalidade: 'executar' })
+    expect(await enviar(c!, { tipo: 'sem_pr' } as never, 'c1')).toBe('aplicado')
+    expect(await estadoDa('a')).toBe('aguardando_gates')
+    expect(await db.evidenciaDaEtapa.count({ where: { tipo: 'verificacao' } })).toBe(0)
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ finalidade: 'verificar', sha: SHA })
+  })
+
+  test('correção que não muda nada depois da revisão mantém a verificação verde', async () => {
+    const id = await emGates()
+    await db.evidenciaDaEtapa.createMany({
+      data: [
+        { etapaId: id, tipo: 'verificacao', sha: SHA, dados: { codigo: 0 } },
+        { etapaId: id, tipo: 'revisao', sha: SHA, dados: { resultado: 'correcoes', achados: [] } },
+      ],
+    })
+    await db.etapaOperacional.update({
+      where: { id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'revisão pediu correções' },
+    })
+    const c = await pegarTarefa(w1, AGORA)
+    await enviar(c!, { tipo: 'sem_pr' } as never, 'c1')
+    expect(await estadoDa('a')).toBe('aguardando_gates')
+    expect(await db.evidenciaDaEtapa.count()).toBe(2)
+  })
+
   test('implementação sem verificação é recusada no plano', async () => {
     await expect(plano([etapa('z', { verificacao: '' })])).rejects.toThrow(/verificação/)
   })

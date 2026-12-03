@@ -43,6 +43,19 @@ export function motivoDaVerificacao(v: { codigo: number; saida?: unknown }): str
   return saida ? `${motivo}. Fim da saída do comando:\n${saida}` : motivo
 }
 
+/** Código que o roteiro de verificação usa quando o comando passa do prazo (`fabrica/scripts/verificacao.py`). */
+export const CODIGO_DE_TEMPO_ESGOTADO = 124
+
+/**
+ * Verificação sem veredito sobre o código: estourar o tempo é do ambiente (máquina carregada, suíte lenta),
+ * não erro a corrigir. Devolve o motivo para repetir a verificação como falha do gate; `null` quando há veredito.
+ */
+export function verificacaoSemVeredito(v: { codigo: number; saida?: unknown }): string | null {
+  return v.codigo === CODIGO_DE_TEMPO_ESGOTADO
+    ? `a verificação estourou o tempo (código ${CODIGO_DE_TEMPO_ESGOTADO})`
+    : null
+}
+
 /** O gate da etapa; `sensiveisDeclarados`: o sensível que passou pela declaração do plano mestre (auditoria). */
 export function decidirGates(
   e: EntradaDosGates,
