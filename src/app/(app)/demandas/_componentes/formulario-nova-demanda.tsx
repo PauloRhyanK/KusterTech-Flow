@@ -16,7 +16,12 @@ import { ROTULO_DO_NIVEL } from '@/modules/demandas/apresentacao'
 import { CONTEUDOS_ACEITOS } from '@/modules/demandas/transicoes'
 import { NIVEIS } from '@/modules/demandas/contrato'
 import type { FormularioDeDemanda } from '@/modules/demandas/queries'
-import type { GrupoDeModelos } from '@/modules/fabrica-operacao/contas'
+import {
+  type ContaParaAFila,
+  type GrupoDeModelos,
+  opcoesDaFila,
+} from '@/modules/fabrica-operacao/contas'
+import { CampoDaFila } from './campo-da-fila'
 
 export interface FormularioNovaDemandaProps {
   projetos: FormularioDeDemanda['projetos']
@@ -26,6 +31,8 @@ export interface FormularioNovaDemandaProps {
   estudioAtivo?: boolean
   /** "Quem faz o trabalho" (P3e): só os modelos das contas ligadas; vazio, o campo não aparece. */
   modelos?: GrupoDeModelos[]
+  /** As contas ligadas, com rótulo: a fila lista as do executor do modelo escolhido. */
+  contasDaFila?: ContaParaAFila[]
 }
 
 const CLASSE_CAMPO =
@@ -174,6 +181,7 @@ export function FormularioNovaDemanda({
   inicial,
   estudioAtivo = false,
   modelos = [],
+  contasDaFila = [],
 }: FormularioNovaDemandaProps) {
   const [estado, criar, criando] = useActionState(criarDemandaAction, {})
   // Projeto sem repositório não está na lista: aí o Paulo escolhe.
@@ -192,6 +200,24 @@ export function FormularioNovaDemanda({
   useEffect(() => {
     if (campoDoModelo.current) campoDoModelo.current.value = modeloEscolhido
   }, [estado, modeloEscolhido])
+  // A fila só existe com um modelo escolhido: lista as contas do executor dele que têm o modelo.
+  const [fila, setFila] = useState<string[]>([])
+  const [teto, setTeto] = useState('')
+  const [executor, modelo] = modeloEscolhido.split(':') as [string, string | undefined]
+  const opcoesDeFila =
+    modelo === undefined
+      ? []
+      : opcoesDaFila(contasDaFila, executor as ContaParaAFila['executor'], modelo)
+  const escolherModelo = (valor: string) => {
+    setModeloEscolhido(valor)
+    // ao trocar de modelo, fica só o que ainda serve
+    const [ex, mo] = valor.split(':')
+    const servem =
+      mo === undefined
+        ? []
+        : opcoesDaFila(contasDaFila, ex as ContaParaAFila['executor'], mo).map((o) => o.chave)
+    setFila((atual) => atual.filter((c) => servem.includes(c)))
+  }
   // Controlados: o React 19 limpa campos não controlados ao fim da ação, mesmo quando ela volta com erro.
   const [titulo, setTitulo] = useState(inicial?.titulo ?? '')
   const [descricao, setDescricao] = useState(inicial?.descricao ?? '')
@@ -362,7 +388,7 @@ export function FormularioNovaDemanda({
             name="modeloEscolhido"
             ref={campoDoModelo}
             value={modeloEscolhido}
-            onChange={(e) => setModeloEscolhido(e.target.value)}
+            onChange={(e) => escolherModelo(e.target.value)}
             aria-describedby="nova-demanda-modelo-ajuda"
             className={CLASSE_CAMPO}
           >
@@ -381,6 +407,17 @@ export function FormularioNovaDemanda({
             Escolha um modelo só se quiser um específico. Se a cota dele acabar, a demanda espera.
           </p>
         </div>
+      )}
+
+      {opcoesDeFila.length > 0 && (
+        <CampoDaFila
+          id="nova-demanda-fila"
+          opcoes={opcoesDeFila}
+          contas={fila}
+          aoMudarContas={setFila}
+          teto={teto}
+          aoMudarTeto={setTeto}
+        />
       )}
 
       <div className="space-y-1">

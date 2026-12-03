@@ -51,6 +51,7 @@ CAMPO_DO_PACOTE = {
     "criticar_plano": "criticaDoPlano",
 }
 CONFERIR_CONTAS_S = 600
+MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 LIMITE_DO_DESENHO = 250_000
@@ -148,6 +149,8 @@ class Worker:
         self.toolkit = toolkit  # toolkit_.Conferencia; None: não confere (testes)
         self.parar = threading.Event()
         self._tokens: int | None = None
+        self._custo: float | None = None  # US$ da execução (`total_cost_usd` das chamadas do Claude)
+        self._orcamento: float | None = None  # o que resta da chave de API para a tarefa; None fora dela
         self._cancelar_atual: threading.Event | None = None
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
         # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
@@ -195,6 +198,9 @@ class Worker:
         batimento = threading.Thread(target=self._sinalizar, args=(tarefa, cancelar, fim_do_sinal), daemon=True)
         batimento.start()
         self._tokens = None
+        self._custo = None
+        orcamento = tarefa.get("orcamentoUsd")
+        self._orcamento = float(orcamento) if isinstance(orcamento, (int, float)) and not isinstance(orcamento, bool) else None
         try:
             with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
                 resultado = self.executar(tarefa, cancelar)
@@ -204,10 +210,13 @@ class Worker:
             fim_do_sinal.set()
             batimento.join(timeout=5)
             self._cancelar_atual = None
+            custo, self._custo, self._orcamento = self._custo, None, None  # nada vaza para a tarefa nem o conserto seguintes
 
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
         if self._tokens:
             envio["tokens"] = self._tokens
+        if custo is not None:
+            envio["custoUsd"] = round(custo, 4)
         try:
             self.caixa.guardar(tarefa["execucaoId"], envio)
         except OSError as erro:  # disco cheio: segue para o envio direto; a reconciliação cobre a perda
@@ -246,10 +255,12 @@ class Worker:
                 except Exception as erro:  # noqa: BLE001 - conta sem conferência fica fora, com aviso curto
                     print(f"conta {chave} sem conferência: {type(erro).__name__}", file=sys.stderr)
                     continue
-                if r.get("login") and r.get("assinatura"):
+                # Tarefa 8: a conta `api` vale só pela chave (o login não conta); a de assinatura, como sempre
+                if (r.get("api") is True) if conta.tipo == "api" else bool(r.get("login") and r.get("assinatura")):
                     boas.append(chave)
                 else:
-                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')}", file=sys.stderr)
+                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')},"
+                          f" api {r.get('api')}", file=sys.stderr)
             self._contas_declaradas = ",".join(boas) if responderam else None
             self._contas_boas = frozenset(boas) if responderam else frozenset(self.contas)
             self._contas_conferidas_em = time.monotonic()
@@ -265,7 +276,11 @@ class Worker:
             if conta is None or agente is None:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
             if chave not in self._contas_boas:
-                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
+                falta = "a chave de API" if conta.tipo == "api" else "login de assinatura"
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem {falta}")}
+            if conta.tipo == "api" and self._orcamento is None:
+                # a chave de API só roda com limite de gasto: sem orçamento, nada roda (revisão final I1)
+                return {"tipo": "erro_de_configuracao", "motivo": MOTIVO_SEM_ORCAMENTO}
             # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
             # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
             finalidade = tarefa.get("finalidade", "executar")
@@ -405,6 +420,7 @@ class Worker:
             c = self.flow.pegar_conserto()
             if c is None:
                 return "sem_tarefa"
+            self._orcamento = self._custo = None  # o conserto nunca herda o orçamento de uma tarefa
             cancelar = threading.Event()
             self._cancelar_atual = cancelar
             try:
@@ -559,6 +575,17 @@ class Worker:
 
     def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
+        if self._conta.tipo == "api" and self._orcamento is None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_ORCAMENTO)
+        if self._orcamento is not None and adaptador is not adaptador_claude:
+            return adaptador_claude.Saida("falha_tecnica", motivo="orçamento só vale para a chave do Claude")
+        if self._orcamento is not None:
+            # chave de API: o que já foi gasto nesta tarefa sai do orçamento de cada chamada. Esgotado não é
+            # `limite_de_uso` (marcaria a conta inteira sem cota); o Flow barra a demanda pelo gasto >= teto
+            restante = round(self._orcamento - (self._custo or 0.0), 4)
+            if restante <= 0:
+                return adaptador_claude.Saida("falha_tecnica", motivo=adaptador_claude.MOTIVO_DO_ORCAMENTO)
+            comando = adaptador_claude.com_orcamento(comando, restante)
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
         if entrada is not None:
             extra["entrada"] = entrada  # o pedido pela entrada padrão (Codex no Estúdio)
@@ -577,6 +604,9 @@ class Worker:
         tokens = adaptador.tokens(saida) if hasattr(saida, "uso") else 0
         if tokens > 0:
             self._tokens = (self._tokens or 0) + tokens
+        custo = getattr(saida, "custo_usd", None)
+        if isinstance(custo, (int, float)) and not isinstance(custo, bool) and custo >= 0:
+            self._custo = (self._custo or 0.0) + custo
         return saida
 
     def _abrir_pr(self, tarefa: dict, branch: str, base: str) -> str:

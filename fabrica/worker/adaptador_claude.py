@@ -31,7 +31,14 @@ PREFIXO_DO_PEDIDO = "Pedido da Fábrica:\n"
 AMBIENTE_PERMITIDO = ("PATH", "HOME", "LANG", "TERM", "CLAUDE_CONFIG_DIR")
 ESPERA_DO_SIGKILL_S = 20
 
-_LIMITE = re.compile(r"usage limit|rate limit|limit reached|hit your limit|\b429\b", re.IGNORECASE)
+_LIMITE = re.compile(
+    r"usage limit|rate limit|limit reached|hit your limit|\b429\b|credit balance is too low|insufficient_quota",
+    re.IGNORECASE,
+)
+# o teto de `--max-budget-usd` estourou (suposição: subtype `error_max_budget_usd` ou texto com "maximum budget"):
+# é o fim do orçamento da demanda, não da conta; nunca `limite_de_uso`, que marcaria a chave inteira sem cota
+_ORCAMENTO = re.compile(r"max[_ -]?budget|maximum budget|budget (?:exceeded|limit)", re.IGNORECASE)
+MOTIVO_DO_ORCAMENTO = "orçamento da chave esgotado"
 _MODELO = re.compile(r"selected model|model .*(not exist|not found|invalid)", re.IGNORECASE)
 _EPOCA = re.compile(r"\|(\d{10})\b")
 
@@ -51,11 +58,12 @@ class Saida:
 def montar_comando(
     claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
     isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,
-    escrita_permitida: tuple[str, ...] | None = None,
+    escrita_permitida: tuple[str, ...] | None = None, max_custo_usd: float | None = None,
 ) -> list[str]:
     """`isolar`: ignora configuração (hooks, permissões, MCP) do repositório e da conta e qualquer MCP fora de
     `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas além das do modo;
-    `escrita_permitida`: troca as ferramentas do modo escrita e nega o shell (o Estúdio escreve só arquivos)."""
+    `escrita_permitida`: troca as ferramentas do modo escrita e nega o shell (o Estúdio escreve só arquivos);
+    `max_custo_usd`: o orçamento da chave de API para esta chamada (`--max-budget-usd`), sem ele não há limite."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -63,6 +71,8 @@ def montar_comando(
     comando = [claude, "-p", PREFIXO_DO_PEDIDO + pedido, "--model", modelo, "--output-format", "stream-json", "--verbose"]
     if sessao:
         comando += ["--resume", sessao]
+    if max_custo_usd is not None:
+        comando += ["--max-budget-usd", str(max_custo_usd)]
     if isolar:
         comando += ["--setting-sources", "", "--strict-mcp-config"]
     if mcp_config:
@@ -81,6 +91,11 @@ def montar_comando(
         modo_de_permissao = "acceptEdits" if escrita_permitida is None else "dontAsk"
         comando += ["--permission-mode", modo_de_permissao, "--allowedTools", *permitidas, *permitir]
     return comando
+
+
+def com_orcamento(comando: list[str], max_custo_usd: float) -> list[str]:
+    """O mesmo comando com `--max-budget-usd` logo depois do pedido (quem monta o comando não sabe o orçamento)."""
+    return [*comando[:3], "--max-budget-usd", str(max_custo_usd), *comando[3:]]
 
 
 def ambiente_do_agente(base: dict) -> dict:
@@ -165,6 +180,8 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
     if not falhou:
         # o texto de uma execução boa pode falar de "rate limit" ou de "model": não classifica por ele
         return Saida("ok", texto=texto, **base)
+    if _ORCAMENTO.search(f"{mensagem}\n{(fim or {}).get('subtype') or ''}"):
+        return Saida("falha_tecnica", texto=texto, motivo=MOTIVO_DO_ORCAMENTO, **base)
     if _LIMITE.search(mensagem):
         return Saida("limite_de_uso", texto=texto, retorno_em=_retorno(mensagem, agora), **base)
     if _MODELO.search(mensagem):

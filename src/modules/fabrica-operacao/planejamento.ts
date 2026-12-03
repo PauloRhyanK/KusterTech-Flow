@@ -67,10 +67,14 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
+  avisarTrocaNaFila,
+  contaAtualDaDemanda,
+  filaDaDemanda,
+  gravarAvisosDaChave,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
-  rotaDoWorker,
-  type Rota,
+  rotaNaFilaDoWorker,
+  type RotaNaFila,
   type TarefaParaWorker,
 } from './service'
 import { parteDoTeste } from './teste'
@@ -565,8 +569,8 @@ export async function pegarTurno(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
-    let rotaLida: Rota | null = null
-    const rota = async () => (rotaLida ??= await rotaDoWorker(tx, workerId, agora))
+    let rotaLida: RotaNaFila | null = null
+    const rota = async () => (rotaLida ??= await rotaNaFilaDoWorker(tx, workerId, agora))
     for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
       if (foto === null) continue
@@ -579,10 +583,23 @@ export async function pegarTurno(
       // este worker não tem as ferramentas do perfil: deixa para outro
       if (bloqueado(decisao.tipo === 'planejar' ? 'planejador' : 'critico')) continue
       // quem pensa é escolhido pela regra; sem conta Claude com cota neste worker, a vez espera (planejar
-      // e criticar nunca saem do Claude, D1); o risco só sai do plano que vai nascer
-      const rotada = (await rota())(decisao.tipo, { risco: 'medio' })
+      // e criticar nunca saem do Claude, D1); o risco só sai do plano que vai nascer. Com fila na demanda, a
+      // conta sai dela (F4), com o orçamento da chave
+      const demanda = await tx.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+      })
+      const fila = await filaDaDemanda(tx, demanda)
+      const roteamento = fila
+        ? (await rota())(decisao.tipo, { risco: 'medio' }, demanda.modeloEscolhido, fila)
+        : (await rota())(decisao.tipo, { risco: 'medio' })
+      if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
+        await gravarAvisosDaChave(tx, id, ['teto'], agora)
+      }
+      const rotada = roteamento.rotada
       if (rotada === null) continue
       const { escolha } = rotada
+      const contaAnterior = fila ? await contaAtualDaDemanda(tx, id) : null
       const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
@@ -603,6 +620,9 @@ export async function pegarTurno(
         },
         select: { id: true },
       })
+      if (fila && escolha.conta !== null) {
+        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, fila.gastoNaChaveUsd, agora)
+      }
       return {
         execucaoId: turno.id,
         etapaId: turno.id,
@@ -623,6 +643,7 @@ export async function pegarTurno(
         modelo: escolha.modelo,
         conta: escolha.conta,
         executor: escolha.executor,
+        orcamentoUsd: rotada.orcamentoUsd ?? null,
       }
     }
     return testa || testaTemporario
@@ -1281,6 +1302,8 @@ export async function receberResultadoDoTurno(
     geracao: number
     resultado: ResultadoDoTurno
     tokens?: number
+    /** Custo em US$ que o executor informou; ausente, `custoUsd` do turno fica nulo (conta como zero no gasto). */
+    custoUsd?: number
   },
   agora: Date,
 ): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
@@ -1370,11 +1393,14 @@ export async function receberResultadoDoTurno(
       if (r.tipo === 'turno' && (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)) {
         await gravarFerramentasDoCli(tx, turno.id, envio.resultado)
       }
-      // tokens gastos contam mesmo quando o turno falhou
-      if (envio.tokens) {
+      // tokens e custo gastos contam mesmo quando o turno falhou
+      if (envio.tokens || envio.custoUsd !== undefined) {
         await tx.turnoDePlanejamento.update({
           where: { id: turno.id },
-          data: { tokens: envio.tokens },
+          data: {
+            ...(envio.tokens ? { tokens: envio.tokens } : {}),
+            ...(envio.custoUsd !== undefined ? { custoUsd: envio.custoUsd } : {}),
+          },
         })
       }
       await tx.eventoOperacional.create({

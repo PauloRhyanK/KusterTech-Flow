@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import {
   lerContasDeclaradas,
   lerModeloEscolhido,
+  opcoesDaFila,
   opcoesDeModelo,
   rotuloDoModeloEscolhido,
   situacaoDoModeloEscolhido,
@@ -12,6 +13,7 @@ const CONTAS: ContaLigada[] = [
   {
     chave: 'fabrica-reserva',
     executor: 'claude',
+    tipo: 'assinatura',
     ordem: 2,
     modeloPadrao: 'sonnet',
     modelos: ['opus', 'sonnet'],
@@ -19,6 +21,7 @@ const CONTAS: ContaLigada[] = [
   {
     chave: 'fabrica',
     executor: 'claude',
+    tipo: 'assinatura',
     ordem: 1,
     modeloPadrao: 'sonnet',
     modelos: ['opus', 'sonnet', 'haiku'],
@@ -26,6 +29,7 @@ const CONTAS: ContaLigada[] = [
   {
     chave: 'fabrica-codex',
     executor: 'codex',
+    tipo: 'assinatura',
     ordem: 3,
     modeloPadrao: 'gpt-6.2-sol',
     modelos: ['gpt-6.2-sol', 'gpt-6.2-astra'],
@@ -121,6 +125,31 @@ describe('situacaoDoModeloEscolhido', () => {
     expect(ver(null)).toBeNull()
   })
 
+  test('sem fila, a chave de API não conta: o modelo só dela fica fora; com a chave na fila, conta', () => {
+    const api: ContaLigada = {
+      chave: 'fabrica-api',
+      executor: 'claude',
+      tipo: 'api',
+      ordem: 0,
+      modeloPadrao: 'sonnet',
+      modelos: ['opus', 'sonnet', 'haiku', 'claude-futuro'],
+    }
+    const contas = [...CONTAS, api]
+    const declaradas = new Set(contas.map((c) => c.chave))
+    const situacao = (fila: string[]) =>
+      situacaoDoModeloEscolhido('claude:claude-futuro', contas, declaradas, new Map(), AGORA, fila)
+    expect(situacao([])).toMatchObject({ estado: 'modelo_fora' })
+    expect(situacao(['fabrica-api'])).toMatchObject({ estado: 'livre' })
+    // sem fila, todas as assinaturas sem cota: sem cota, mesmo com a chave livre
+    const sem = new Map([
+      ['fabrica', VOLTA],
+      ['fabrica-reserva', VOLTA],
+    ])
+    expect(
+      situacaoDoModeloEscolhido('claude:opus', contas, declaradas, sem, AGORA, []),
+    ).toMatchObject({ estado: 'sem_cota', voltaEm: VOLTA })
+  })
+
   test('com cota → livre', () => {
     expect(ver('codex:gpt-6.2-astra')).toEqual({
       rotulo: 'Codex · GPT-6.2 Astra',
@@ -150,5 +179,45 @@ describe('situacaoDoModeloEscolhido', () => {
 
   test('ligado, mas nenhum worker o declara → fora_do_ar', () => {
     expect(ver('codex:gpt-6.2-astra', new Map(), new Set(['fabrica']))?.estado).toBe('fora_do_ar')
+  })
+})
+
+describe('opcoesDaFila', () => {
+  const COM_CHAVE = [
+    ...CONTAS.map((c) => ({
+      ...c,
+      rotulo: c.chave === 'fabrica-reserva' ? 'Claude reserva' : 'Claude',
+    })),
+    {
+      chave: 'fabrica-api',
+      executor: 'claude' as const,
+      tipo: 'api' as const,
+      ordem: 9,
+      modeloPadrao: 'sonnet',
+      modelos: [],
+      rotulo: 'Chave de API',
+    },
+  ]
+
+  test('só as contas do executor, na ordem, com rótulo e tipo', () => {
+    expect(opcoesDaFila(COM_CHAVE, 'claude')).toEqual([
+      { chave: 'fabrica', rotulo: 'Claude', tipo: 'assinatura' },
+      { chave: 'fabrica-reserva', rotulo: 'Claude reserva', tipo: 'assinatura' },
+      { chave: 'fabrica-api', rotulo: 'Chave de API', tipo: 'api' },
+    ])
+    expect(opcoesDaFila(COM_CHAVE, 'codex').map((o) => o.chave)).toEqual(['fabrica-codex'])
+  })
+
+  test('com o modelo, tira a assinatura que não o tem; a chave fica', () => {
+    expect(opcoesDaFila(COM_CHAVE, 'claude', 'haiku').map((o) => o.chave)).toEqual([
+      'fabrica',
+      'fabrica-api',
+    ])
+  })
+
+  test('sem rótulo, a chave aparece pelo nome', () => {
+    expect(opcoesDaFila(CONTAS, 'codex')).toEqual([
+      { chave: 'fabrica-codex', rotulo: 'fabrica-codex', tipo: 'assinatura' },
+    ])
   })
 })

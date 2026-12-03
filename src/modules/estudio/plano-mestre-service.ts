@@ -7,6 +7,7 @@
  */
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { Prisma } from '@prisma/client'
+import { herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
@@ -583,6 +584,7 @@ export async function aprovarPlanoMestre(
     const ativos = new Set(ctx.repositorios)
     const ids = new Map<string, string>()
     const criadas: { id: string; ordem: number; liberada: boolean }[] = []
+    const herdada = await herdarFilaDaIdeia(tx, ideia)
     for (const f of filhas) {
       if (!ativos.has(f.repositorioId)) throw new ErroDeDominio(REPOSITORIO_SAIU(f.ordem))
       const { id } = await abrirDemanda(
@@ -597,6 +599,9 @@ export async function aprovarPlanoMestre(
           planejamentoPesado: ideia.planejamentoPesado,
           // o que o dono escolheu para a ideia vale para todas as filhas (Pergunta 10); vazio, a Fábrica escolhe
           modeloEscolhido: ideia.modeloEscolhido,
+          // a fila de contas (sem as desligadas) e o teto também; o gasto é de cada filha, do zero
+          filaDeContas: herdada.filaDeContas,
+          tetoApiUsd: herdada.tetoApiUsd === null ? null : new Prisma.Decimal(herdada.tetoApiUsd),
           temTela: f.temTela,
           origem: 'flow',
           usuarioId: s.usuarioId,

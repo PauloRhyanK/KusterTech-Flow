@@ -11,6 +11,7 @@ import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -248,7 +249,9 @@ export async function configurarIdeia(
 
   await db.$transaction(async (tx) => {
     // o parceiro é o `executor:modelo` de uma conta ligada agora em Contas e cotas (E22), conferido na transação
-    if (lerParceiro(e.parceiro, await contasLigadas(tx)) === null) {
+    // a chave de API nunca é parceiro (só entra pela fila da ideia)
+    const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+    if (lerParceiro(e.parceiro, assinaturas) === null) {
       throw new ErroDeDominio('Escolha um parceiro ligado.')
     }
     const ideia = await tx.ideia.findUnique({
@@ -655,6 +658,8 @@ export async function consolidarIdeia(
       nivelDeExecucao: true,
       planejamentoPesado: true,
       modeloEscolhido: true,
+      filaDeContas: true,
+      tetoApiUsd: true,
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
@@ -678,6 +683,8 @@ export async function consolidarIdeia(
   const telasAntes = versoesEscolhidas(await telasParaConsolidar(db, ideiaId), escolhidas)
   if (!telasAntes.ok) throw new ErroDeDominio(telasAntes.motivo)
   const titulo = (e.titulo ?? ideia.titulo).trim().slice(0, MAX_TITULO)
+  // a demanda confere a fila de novo na transação; aqui só saem as contas que não estão mais ligadas
+  const herdada = await herdarFilaDaIdeia(db, ideia)
 
   const { id } = await criarDemanda(
     s,
@@ -690,19 +697,24 @@ export async function consolidarIdeia(
       planejamentoPesado: ideia.planejamentoPesado,
       // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
       modeloEscolhido: ideia.modeloEscolhido,
+      // a fila de contas e o teto da ideia seguem para a demanda (sem as contas desligadas); o gasto da
+      // demanda começa do zero
+      filaDeContas: herdada.filaDeContas,
+      tetoApiUsd: herdada.tetoApiUsd,
       temTela: e.temTela || escolhidas.length > 0,
       anexos: [],
       ideiaId,
     },
-    (tx, demandaId) =>
-      consolidarNaTransacao(tx, demandaId, {
+    async (tx, demandaId) => {
+      await consolidarNaTransacao(tx, demandaId, {
         ideiaId,
         projetoId,
         ideiaTinhaProjeto: ideia.projetoId !== null,
         descricaoLida: antes.descricao,
         escolhidas,
         agora,
-      }),
+      })
+    },
   )
   return { demandaId: id }
 }
@@ -840,6 +852,9 @@ export async function criarIdeiaDaDemanda(
     planejamentoPesado: boolean
     /** "Quem faz o trabalho" (P3e): vai para a demanda consolidada; vazio, a Fábrica escolhe. */
     modeloEscolhido?: string | null
+    /** Fila de contas e teto da chave de API (só com `modeloEscolhido`); vão para a demanda consolidada. */
+    filaDeContas?: string[]
+    tetoApiUsd?: number | null
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -864,6 +879,11 @@ export async function criarIdeiaDaDemanda(
   await conferirEscopoDaIdeia(s, escopo)
 
   const ideia = await db.$transaction(async (tx) => {
+    const tetoApiUsd = await conferirFilaParaSalvar(tx, {
+      contas: e.filaDeContas ?? [],
+      tetoApiUsd: e.tetoApiUsd ?? null,
+      modeloEscolhido: e.modeloEscolhido || null,
+    })
     const criada = await tx.ideia.create({
       data: {
         titulo: titulo.length > MAX_TITULO ? `${titulo.slice(0, MAX_TITULO - 1)}…` : titulo,
@@ -871,6 +891,8 @@ export async function criarIdeiaDaDemanda(
         temTela: e.temTela,
         planejamentoPesado: e.planejamentoPesado,
         modeloEscolhido: e.modeloEscolhido || null,
+        filaDeContas: e.filaDeContas ?? [],
+        tetoApiUsd: tetoApiUsd === null ? null : new Prisma.Decimal(tetoApiUsd),
         clienteId: clientes.length === 1 ? clientes[0]! : null,
         projetoId: e.projetoId,
         escopo: { ...escopo },

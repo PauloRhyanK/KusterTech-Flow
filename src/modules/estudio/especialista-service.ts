@@ -132,7 +132,9 @@ async function criarPedido(
       if (aberto) return { destino: 'conversa' as const, pedidoId: aberto.id }
     }
     const modelo = e.modelo(ideia.parceiro)
-    if (lerModeloDoEspecialista(modelo, await contasLigadas(tx)) === null) {
+    // o modelo do especialista precisa de uma conta de assinatura (a chave só entra pela fila)
+    const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+    if (lerModeloDoEspecialista(modelo, assinaturas) === null) {
       throw new ErroDeDominio('Esse modelo não está disponível.')
     }
     const abertos = await tx.pedidoDeEspecialista.count({

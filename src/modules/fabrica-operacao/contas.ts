@@ -110,13 +110,17 @@ export function situacaoDoModeloEscolhido(
   declaradas: ReadonlySet<string>,
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
+  /** A fila de contas da demanda; vazia, a chave de API não conta (o roteamento sem fila nunca a usa). */
+  fila: readonly string[] = [],
 ): SituacaoDoModelo | null {
   if (!valor) return null
   const rotulo = rotuloDoModeloEscolhido(valor)
   if (rotulo === null) return null
   const executor = valor.slice(0, valor.indexOf(':'))
   const modelo = valor.slice(valor.indexOf(':') + 1)
-  const doExecutor = ligadas.filter((c) => c.executor === executor)
+  const doExecutor = ligadas.filter(
+    (c) => c.executor === executor && (fila.length > 0 || c.tipo !== 'api'),
+  )
   if (doExecutor.length === 0) return { rotulo, estado: 'desligado', voltaEm: null }
   const comModelo = doExecutor.filter((c) => c.modelos.includes(modelo))
   if (comModelo.length === 0) return { rotulo, estado: 'modelo_fora', voltaEm: null }
@@ -131,4 +135,30 @@ export function situacaoDoModeloEscolhido(
     estado: 'sem_cota',
     voltaEm: new Date(Math.min(...voltas.map((d) => d!.getTime()))),
   }
+}
+
+/** Conta ligada com o rótulo que o dono vê (vem de `ContaDeExecucao.rotulo`). */
+export type ContaParaAFila = ContaLigada & { rotulo?: string }
+
+export interface OpcaoDaFila {
+  chave: string
+  rotulo: string
+  tipo: 'assinatura' | 'api'
+}
+
+/**
+ * O que pode entrar na fila de contas (campo "Contas, em ordem"): as contas do executor do modelo escolhido,
+ * na ordem das contas. Com o `modelo`, a assinatura que não o tem fica de fora (a fila a recusaria); a chave
+ * de API não depende da lista de modelos.
+ */
+export function opcoesDaFila(
+  contas: readonly ContaParaAFila[],
+  executor: ContaLigada['executor'],
+  modelo?: string,
+): OpcaoDaFila[] {
+  return [...contas]
+    .filter((c) => c.executor === executor)
+    .filter((c) => modelo === undefined || c.tipo === 'api' || c.modelos.includes(modelo))
+    .sort((a, b) => a.ordem - b.ordem)
+    .map((c) => ({ chave: c.chave, rotulo: c.rotulo ?? c.chave, tipo: c.tipo }))
 }

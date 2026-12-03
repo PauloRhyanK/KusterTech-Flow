@@ -526,6 +526,7 @@ export async function turnoDoPlanoMestre(
     modelo: rotada.escolha.modelo,
     conta: rotada.escolha.conta,
     executor: rotada.escolha.executor,
+    orcamentoUsd: rotada.orcamentoUsd ?? null,
   }
 }
 
@@ -609,6 +610,7 @@ async function turnoDoCritico(
     modelo: rotada.escolha.modelo,
     conta: rotada.escolha.conta,
     executor: rotada.escolha.executor,
+    orcamentoUsd: rotada.orcamentoUsd ?? null,
   }
 }
 

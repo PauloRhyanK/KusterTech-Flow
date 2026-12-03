@@ -6,6 +6,8 @@ import threading
 import unittest
 from unittest import mock
 
+import adaptador_claude
+import adaptador_codex
 import caixa
 import config as cfg
 import flow
@@ -169,6 +171,73 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("feito.txt", git("show", "--name-only", "--format=", "fabrica/22222222", cwd=self.remoto))
         self.assertEqual(self.caixa.pendentes(), [])
         self.assertFalse((self.config.raiz / "trabalho" / execucao).exists())
+
+    def test_orcamento_da_chave_vai_ao_comando_e_o_custo_volta_no_resultado(self):
+        f = FlowFalso([tarefa(orcamentoUsd=40.0)])
+        w = self.worker(f)
+        comandos = []
+        original = w.rodar
+
+        def rodar(cmd, *a, **kw):
+            comandos.append(cmd)
+            return original(cmd, *a, **kw)
+
+        w.rodar = rodar
+        w.ciclo()
+        cmd = comandos[0]
+        self.assertEqual(cmd[cmd.index("--max-budget-usd") + 1], "40.0")
+        self.assertEqual(f.enviados[0][1]["custoUsd"], 0.0123)
+
+    def test_sem_orcamento_o_comando_nao_limita_e_o_custo_ainda_volta(self):
+        f = FlowFalso([tarefa(orcamentoUsd=None)])
+        w = self.worker(f)
+        comandos = []
+        original = w.rodar
+        w.rodar = lambda cmd, *a, **kw: (comandos.append(cmd), original(cmd, *a, **kw))[1]
+        w.ciclo()
+        self.assertNotIn("--max-budget-usd", comandos[0])
+        self.assertEqual(f.enviados[0][1]["custoUsd"], 0.0123)
+
+    def test_orcamento_esgotado_antes_da_chamada_e_falha_tecnica_sem_limite_de_uso(self):
+        f = FlowFalso([tarefa(orcamentoUsd=0)])
+        w = self.worker(f)
+        chamadas = []
+        w.rodar = lambda *a, **kw: chamadas.append(a)
+        w.ciclo()
+        self.assertEqual(chamadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "orçamento da chave esgotado"})
+
+    def test_orcamento_gasto_no_meio_da_tarefa_e_falha_tecnica_com_o_custo_acumulado(self):
+        w = self.worker(FlowFalso([]))
+        w._orcamento, w._custo = 5.0, 5.0
+        s = w._rodar_agente(["claude", "-p", "x"], None, threading.Event())
+        self.assertEqual((s.tipo, s.motivo), ("falha_tecnica", "orçamento da chave esgotado"))
+        f = FlowFalso([tarefa(orcamentoUsd=5.0)])
+        w = self.worker(f)
+        w.rodar = lambda *a, **kw: adaptador_claude.Saida("falha_tecnica", motivo="orçamento da chave esgotado", custo_usd=5.0)
+        w.ciclo()
+        envio = f.enviados[0][1]
+        self.assertEqual(envio["resultado"]["tipo"], "falha_tecnica")
+        self.assertEqual(envio["custoUsd"], 5.0)
+
+    def test_orcamento_nao_vaza_para_o_conserto(self):
+        f = FlowFalso([tarefa(orcamentoUsd=40.0)], consertos=[conserto("ESCREVE")])
+        w = self.worker(f, GitHubFalso())
+        comandos = []
+        original = w.rodar
+        w.rodar = lambda cmd, *a, **kw: (comandos.append(cmd), original(cmd, *a, **kw))[1]
+        w.ciclo()
+        self.assertEqual(w._orcamento, None)
+        self.assertEqual(w._custo, None)
+        w.ciclo()
+        self.assertEqual(len(comandos), 2)
+        self.assertNotIn("--max-budget-usd", comandos[1])
+
+    def test_orcamento_em_adaptador_que_nao_e_o_do_claude_e_recusado(self):
+        w = self.worker(FlowFalso([]))
+        w._orcamento = 10.0
+        s = w._rodar_agente(["codex"], None, threading.Event(), adaptador_codex)
+        self.assertEqual((s.tipo, s.motivo), ("falha_tecnica", "orçamento só vale para a chave do Claude"))
 
     def test_implementacao_sem_mudanca_e_sem_pr(self):
         f, gh = FlowFalso([tarefa(instrucoes="nada a fazer")]), GitHubFalso()
@@ -645,6 +714,63 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
 
+    def _com_conta_api(self, conferido_api, conferido_reserva=None):
+        self._com_contas({"fabrica-reserva": conferido_reserva} if conferido_reserva else None)
+        base = self.config.raiz.parent
+        self.config.contas["fabrica-api"] = cfg.Conta("fabrica-api", "claude", FALSO, ("opus", "sonnet"), "api")
+        self.agentes["fabrica-api"] = AgenteDeContaFalso(base / "agente-fabrica-api", "fabrica-api", conferido_api,
+                                                         self.rodadas)
+
+    def test_conta_api_com_a_chave_e_declarada_e_executa(self):
+        """Tarefa 8: a conta `api` vale pelo `api` do conferir; o login de assinatura não conta para ela."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0)])
+        self.worker(f).ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-reserva,fabrica-api")
+        self.assertEqual(self.rodadas, [("fabrica-api", FALSO)])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_conta_api_sem_a_chave_nao_e_declarada_nem_roda(self):
+        for conferido in ({"login": False, "assinatura": False, "api": False},
+                          {"login": True, "assinatura": True, "api": False},
+                          {"login": True, "assinatura": True}):
+            with self.subTest(conferido=conferido):
+                self._com_conta_api(conferido)
+                f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet")])
+                self.worker(f).ciclo()
+                self.assertEqual(f.contas, "fabrica,fabrica-reserva")
+                self.assertEqual(self.rodadas, [])
+                self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_conta_api_sem_orcamento_e_erro_de_configuracao_e_nada_roda(self):
+        """Revisão final I1: na chave de API, tarefa sem `orcamentoUsd` não roda (sem limite de gasto)."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        resultado = f.enviados[0][1]["resultado"]
+        self.assertEqual(resultado["tipo"], "erro_de_configuracao")
+        self.assertIn("conta da chave de API sem orçamento", resultado["motivo"])
+
+    def test_rodar_agente_na_conta_api_sem_orcamento_e_recusado(self):
+        """Revisão final I1: a mesma barreira no ponto que roda o agente (defesa em profundidade)."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        w = self.worker(FlowFalso([]))
+        w._conta, w._orcamento = self.config.contas["fabrica-api"], None
+        saida = w._rodar_agente(["claude"], None, threading.Event())
+        self.assertEqual(saida.tipo, "falha_tecnica")
+        self.assertIn("conta da chave de API sem orçamento", saida.motivo)
+        self.assertEqual(self.rodadas, [])
+
+    def test_conta_de_assinatura_sem_assinatura_nao_vale_pela_chave(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True},
+                            {"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-api")
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "erro_de_configuracao")
+
     def test_excecao_na_tarefa_devolve_o_agente_padrao(self):
         self._com_contas()
         f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
@@ -787,6 +913,29 @@ class ContasDoAmbienteTest(unittest.TestCase):
         contas = cfg.contas_do_ambiente(env, "claude")
         self.assertEqual(contas["fabrica-codex"].executor, "codex")
         self.assertEqual(contas["fabrica-codex"].modelos, ("gpt-6.2-sol",))
+
+    def test_tipo_da_conta_vale_assinatura_sem_o_campo_e_api_so_com_claude(self):
+        contas = cfg.contas_do_ambiente({"FABRICA_CONTAS": '{"fabrica": {"executor": "claude", "binario": "c", "modelos": ["opus"]},'
+                                         ' "fabrica-api": {"executor": "claude", "binario": "c", "modelos": ["opus"], "tipo": "api"}}'},
+                                        "claude")
+        self.assertEqual(contas["fabrica"].tipo, "assinatura")
+        self.assertEqual(contas["fabrica-api"].tipo, "api")
+        for ruim in ('{"fabrica": {"executor": "claude", "binario": "c", "modelos": ["m"]},'
+                     ' "fabrica-codex": {"executor": "codex", "binario": "x", "modelos": ["m"], "tipo": "api"}}',
+                     '{"fabrica": {"executor": "claude", "binario": "c", "modelos": ["m"], "tipo": "outro"}}'):
+            with self.subTest(ruim=ruim), self.assertRaises(ValueError):
+                cfg.contas_do_ambiente({"FABRICA_CONTAS": ruim}, "claude")
+
+    def test_conta_padrao_nunca_e_a_conta_api(self):
+        """Revisão final I2: busca, extração e conserto não rodam na chave paga."""
+        api = cfg.Conta("fabrica-api", "claude", "c", ("opus",), "api")
+        assinatura = cfg.Conta("fabrica", "claude", "c", ("opus",))
+        self.assertEqual(cfg.conta_padrao({"fabrica-api": api, "fabrica": assinatura}), "fabrica")
+        with self.assertRaises(ValueError):
+            cfg.conta_padrao({"fabrica-api": api})
+        with self.assertRaises(ValueError):
+            cfg.contas_do_ambiente({"FABRICA_CONTAS": '{"fabrica-api": {"executor": "claude", "binario": "c",'
+                                                     ' "modelos": ["opus"], "tipo": "api"}}'}, "claude")
 
     def test_conta_com_nome_ou_executor_invalido_e_recusada(self):
         for ruim in ('nao-e-json', '{"fabrica-codex": {"executor": "codex", "binario": "x", "modelos": ["m"]}}',

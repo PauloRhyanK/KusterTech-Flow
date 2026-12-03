@@ -9,14 +9,20 @@ saída padrão, lido e escrito aqui com os privilégios do próprio agente (que 
     fabrica-agente entregar <id>            > pacote.tar   empacota a pasta, sem `.git` nem arquivos especiais
     fabrica-agente rodar <id> <binário> ...                roda o Claude, o Codex ou o agy de /opt na pasta,
                                                            com uma casa (HOME) nova
-    fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool}, sem conteúdo
+    fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool, "api": bool},
+                                                           sem conteúdo
     fabrica-agente limpar <id>                             apaga a pasta e a casa da execução
     fabrica-agente limpar-tudo                             apaga tudo o que houver na pasta-mãe
     fabrica-agente matar                                   mata todos os outros processos do agente e limpa /tmp
 
+A conta `api` (chave de API da Anthropic, só Claude) é a do usuário que tem `/etc/fabrica/chaves/<usuário>.env`,
+posto pelo dono com dono root, grupo do usuário e modo 0640: o auxiliar lê só `ANTHROPIC_API_KEY` dele e a passa só
+ao Claude. Os outros usuários continuam recusando a chave paga (P3).
+
 Cada execução tem uma casa descartável (`casa-<id>`) com só a credencial do executor: o que o agente plantar
 na configuração (hooks, MCP, CLAUDE.md, .bashrc) some com ela.
 """
+import errno
 import io
 import json
 import os
@@ -29,6 +35,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 
 BASE = "/srv/fabrica-agente"
@@ -66,6 +73,13 @@ NEGADOS_DA_WEB_AO_AGY = (
 
 class Recusado(Exception):
     pass
+
+
+# a chave de API da conta `api`: um arquivo por usuário, posto pelo dono; o caminho nunca vem de argumento
+CHAVES = "/etc/fabrica/chaves"
+VARIAVEL_DA_CHAVE = "ANTHROPIC_API_KEY"
+_VALOR_DA_CHAVE = re.compile(r"^[A-Za-z0-9_-]{1,512}$")
+MAX_ARQUIVO_DA_CHAVE = 4096
 
 
 _USUARIO = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -304,8 +318,85 @@ def _json(caminho: str) -> dict:
         return {}
 
 
+def chave_de_api() -> str | None:
+    """A chave da conta `api` do usuário atual, ou None se ele não tem arquivo. O arquivo é
+    `CHAVES/<usuário>.env`, aberto sem seguir atalho e conferido no próprio descritor (sem troca entre a conferência e
+    a leitura): arquivo comum, um nome só, dono root, grupo do usuário e modo 0640. Fora disso, `Recusado`, com
+    mensagem fixa: nenhuma exceção carrega o conteúdo."""
+    usuario = pwd.getpwuid(os.getuid())
+    nome = usuario.pw_name
+    if not isinstance(nome, str) or not _USUARIO.fullmatch(nome) or nome == "root":
+        return None
+    try:
+        fd = os.open(os.path.join(CHAVES, nome + ".env"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as erro:
+        # sem arquivo, pasta das chaves fechada para ele (EACCES) ou que não é pasta (ENOTDIR): não tem chave, e as
+        # contas de assinatura seguem; atalho (ELOOP) e o resto são recusa
+        sem_chave = erro.errno in (errno.ENOENT, errno.EACCES, errno.ENOTDIR)
+    else:
+        sem_chave = None
+    if sem_chave is True:
+        return None
+    if sem_chave is False:
+        raise Recusado("arquivo da chave inseguro")
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0
+                or info.st_gid != usuario.pw_gid or stat.S_IMODE(info.st_mode) != 0o640):
+            raise Recusado("arquivo da chave inseguro")
+        bruto = os.read(fd, MAX_ARQUIVO_DA_CHAVE + 1)
+    finally:
+        os.close(fd)
+    chave = _ler_a_chave(bruto)
+    if chave is None:  # fora do `except`: a exceção não carrega, nem como contexto, os bytes do arquivo
+        raise Recusado("arquivo da chave inválido")
+    return chave
+
+
+def _ler_a_chave(bruto: bytes) -> str | None:
+    """O valor da única linha `ANTHROPIC_API_KEY=...` (aspas em volta aceitas), ou None. Ignora as outras linhas."""
+    if len(bruto) > MAX_ARQUIVO_DA_CHAVE:
+        return None
+    try:
+        texto = bruto.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    valores = []
+    for linha in texto.splitlines():
+        nome, igual, valor = linha.strip().partition("=")
+        if igual and nome == VARIAVEL_DA_CHAVE:
+            if len(valor) >= 2 and valor[0] == valor[-1] and valor[0] in "\"'":
+                valor = valor[1:-1]
+            valores.append(valor)
+    return valores[0] if len(valores) == 1 and _VALOR_DA_CHAVE.fullmatch(valores[0]) else None
+
+
+MARCA_DA_CHAVE = b"[chave]"
+# depois que o processo sai, quanto os leitores da saída ainda têm para esvaziar o que ficou no pipe
+PRAZO_DOS_LEITORES_S = 5
+
+
+def _repassar(origem, destino, chave: str) -> None:
+    """Copia `origem` para `destino` linha a linha, já com o valor da chave trocado (ele não tem quebra de linha)."""
+    valor = chave.encode()
+    with origem:
+        for linha in iter(origem.readline, b""):
+            destino.write(linha.replace(valor, MARCA_DA_CHAVE))
+            destino.flush()
+
+
+def _tem_chave_de_api(executor: str) -> bool:
+    if executor != "claude":
+        return False
+    try:
+        return chave_de_api() is not None
+    except Recusado:
+        return False
+
+
 def conferir(executor: str) -> dict:
-    """Há login, e ele é de assinatura? Nunca chave de API paga (P3). Lê só a presença das chaves."""
+    """Há login, e ele é de assinatura? Nunca chave de API paga na casa (P3). Lê só a presença das chaves. `api` diz
+    se este usuário tem o arquivo da chave de API em ordem (só o Claude), sem o valor."""
     if executor not in CREDENCIAIS:
         raise Recusado("executor desconhecido")
     real = pwd.getpwuid(os.getuid()).pw_dir
@@ -313,14 +404,14 @@ def conferir(executor: str) -> dict:
     assinatura = credencial_de_assinatura(executor, credencial)
     if executor == "claude":
         paga = bool(_json(os.path.join(real, ".claude.json")).get("primaryApiKey"))
-        return {"login": assinatura or paga, "assinatura": assinatura and not paga}
+        return {"login": assinatura or paga, "assinatura": assinatura and not paga, "api": _tem_chave_de_api(executor)}
     if executor == "codex":
         auth = _json(credencial)
-        return {"login": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "assinatura": assinatura}
+        return {"login": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "assinatura": assinatura, "api": False}
     login = assinatura
     ajustes = _json(os.path.join(real, ".gemini", "antigravity-cli", "settings.json"))
     paga = ajustes.get("modelProvider") == "gemini" or ajustes.get("useG1Credits") is True
-    return {"login": login, "assinatura": login and not paga}
+    return {"login": login, "assinatura": login and not paga, "api": False}
 
 
 def _limites() -> None:
@@ -363,7 +454,16 @@ def principal(args: list[str], base: str = BASE) -> int:
         desempacotar(pacote, pasta)
         return 0
     if comando == "entregar":
-        empacotar(pasta, saida=sys.stdout.buffer)
+        chave = chave_de_api()
+        if chave is None:
+            empacotar(pasta, saida=sys.stdout.buffer)
+            return 0
+        # usuário da chave de API: o pacote sai só se nenhum arquivo (nem nome) contém o valor. O tar não comprime,
+        # então o conteúdo de cada arquivo fica inteiro nele; a mensagem é fixa, sem o valor
+        pacote = empacotar(pasta)
+        if chave.encode() in pacote:
+            raise Recusado("pacote com a chave de API")
+        sys.stdout.buffer.write(pacote)
         return 0
     if comando == "limpar":
         shutil.rmtree(pasta, ignore_errors=True)
@@ -375,7 +475,9 @@ def principal(args: list[str], base: str = BASE) -> int:
         executor = executor_do_binario(resto[1])
         binario = os.path.realpath(resto[1])
         exigir_do_root(binario)
-        if not conferir(executor)["assinatura"]:
+        # a chave de API só vale para o Claude e só para o usuário dela; arquivo inseguro recusa a execução
+        chave = chave_de_api() if executor == "claude" else None
+        if chave is None and not conferir(executor)["assinatura"]:
             raise Recusado("a conta não tem login de assinatura deste executor")
         casa = _casa(base, resto[0])
         # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
@@ -387,8 +489,26 @@ def principal(args: list[str], base: str = BASE) -> int:
             "TMPDIR": os.path.join(casa, "tmp"),
             "LANG": "C.UTF-8",
         }
-        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites)
-        codigo = processo.wait()
+        if chave is not None:
+            ambiente[VARIAVEL_DA_CHAVE] = chave
+        if chave is None:
+            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites)
+            codigo = processo.wait()
+        else:
+            # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
+            # roda), com o valor trocado por `[chave]`
+            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            leitores = [
+                threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
+                for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
+            ]
+            for leitor in leitores:
+                leitor.start()
+            # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
+            codigo = processo.wait()
+            for leitor in leitores:
+                leitor.join(PRAZO_DOS_LEITORES_S)
         _devolver_credencial(casa, real, executor)
         return codigo
     raise Recusado(f"comando desconhecido: {comando}")

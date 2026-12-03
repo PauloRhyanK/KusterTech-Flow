@@ -109,6 +109,28 @@ export function executorDoParceiro(valor: string): ContaLigada['executor'] | nul
 }
 
 /**
+ * As contas em que se lê o `executor:modelo` de um turno do Estúdio (parceiro, especialista, crítico) e se a fila de
+ * contas da ideia vale para ele. A fila é do executor de `modeloEscolhido` (sem ele, do parceiro); o turno de outro
+ * executor ignora a fila. Sem fila, só as contas de assinatura: a chave de API nunca vira a conta prevista (nem uma
+ * troca falsa a cada turno quando a ordem dela é menor).
+ */
+export function contasDoTurno(
+  valor: string,
+  ideia: { filaDeContas: readonly string[]; modeloEscolhido: string | null; parceiro: string },
+  ligadas: readonly ContaLigada[],
+): { contas: ContaLigada[]; pelaFila: boolean } {
+  const doTurno = executorDoParceiro(valor)
+  const pelaFila =
+    ideia.filaDeContas.length > 0 &&
+    doTurno !== null &&
+    doTurno === executorDoParceiro(ideia.modeloEscolhido || ideia.parceiro)
+  return {
+    contas: pelaFila ? [...ligadas] : ligadas.filter((c) => c.tipo !== 'api'),
+    pelaFila,
+  }
+}
+
+/**
  * O que cada executor faz no Estúdio no P3 (decisão 10 e Pergunta 8): pesquisa na web e navegador só com o Claude
  * (o isolamento da web foi provado só nele); desenhar (escrever `tela.html` ou `saida/`) com o Claude e com o
  * Codex (`workspace-write` sem rede). O Antigravity não desenha: a escrita dele libera shell, mais do que o Claude
@@ -152,12 +174,14 @@ const frase = (nota: string | null) =>
  * modelo das contas ligadas (`opcoesDeModelo`); executor sem conta ligada fica num cartão desligado com o aviso de
  * Contas e cotas. Todo cartão ligado passa em `lerParceiro` com as mesmas contas.
  */
-export function parceirosDaTela(contas: readonly ContaLigada[]): {
+export function parceirosDaTela(ligadas: readonly ContaLigada[]): {
   valor: string
   rotulo: string
   ajuda: string
   ligado: boolean
 }[] {
+  // o parceiro roda em assinatura: a chave de API só entra pela fila da ideia, nunca como parceiro
+  const contas = ligadas.filter((c) => c.tipo !== 'api')
   const claude = PARCEIROS_CLAUDE.map((p) => {
     const ligado = lerParceiro(p.valor, contas) !== null
     return { ...p, ajuda: ligado ? p.ajuda : AJUDA_DO_PARCEIRO_DESLIGADO, ligado }

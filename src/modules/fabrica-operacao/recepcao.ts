@@ -145,11 +145,15 @@ export const resultadoDoTurnoSchema = z.discriminatedUnion('tipo', [
 /** Tokens que o agente usou na execução (opcional; painel de Desempenho). */
 const tokens = z.number().int().min(0).max(1e9).optional()
 
+/** Custo em US$ que a CLI informou (opcional: sem ele, o custo da execução ou do turno fica nulo). */
+const custoUsd = z.number().min(0).max(1e6).optional()
+
 const envioDoTurnoSchema = z.strictObject({
   idExterno: texto(100),
   geracao,
   resultado: resultadoDoTurnoSchema,
   tokens,
+  custoUsd,
 })
 
 const envioSchema = z.strictObject({
@@ -157,6 +161,7 @@ const envioSchema = z.strictObject({
   geracao,
   resultado: resultadoSchema,
   tokens,
+  custoUsd,
 })
 const sinalSchema = z.strictObject({ geracao })
 
