@@ -96,7 +96,7 @@ def _pedido_das_telas(telas: list[dict]) -> str:
     )
 
 
-def montar_pedido(tarefa: dict) -> str:
+def montar_pedido(tarefa: dict, conflitos: list[str] | None = None) -> str:
     tipo = tarefa["tipoDaEtapa"]
     regras = {"implementacao": REGRAS_DE_ESCRITA, "desenho": REGRAS_DO_DESENHO}.get(tipo, REGRAS_DE_LEITURA)
     partes = [tarefa["instrucoes"].strip()]
@@ -106,6 +106,12 @@ def montar_pedido(tarefa: dict) -> str:
         partes.append(
             "Correção pedida pela revisão e pelos testes da Fábrica (o PR desta etapa já existe; corrija nele):\n"
             + tarefa["correcao"].strip()
+        )
+    if conflitos:
+        partes.append(
+            "O branch desta etapa foi atualizado com a base e estes arquivos ficaram em conflito (marcadores "
+            "<<<<<<<, ======= e >>>>>>>). Resolva cada um mantendo o que a base trouxe e o que esta etapa precisa, "
+            "sem deixar nenhum marcador:\n" + "\n".join(f"- {a}" for a in conflitos)
         )
     telas = _telas(tarefa)
     if telas:
@@ -424,16 +430,18 @@ class Worker:
             return telas
         copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho)
         try:
+            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
+            # correção num PR que já existe: o branch alcança a base antes (resolve o conflito que travou o merge)
+            conflitos = self.workspace.juntar_base(copia, base) if implementacao and tarefa.get("prUrl") else []
             if telas:
                 # as telas vão no pacote do agente; o exclude as deixa fora do commit (o gate do PR confere)
                 self.workspace.excluir_do_git(copia, PASTA_DAS_TELAS + "/")
             self.workspace.levar_ao_agente(copia, telas or None)
-            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
             desenho = tarefa["tipoDaEtapa"] == "desenho"
             adaptador = executores.ADAPTADORES[self._conta.executor]
             comando = adaptador.montar_comando(
                 self._conta.binario,
-                montar_pedido(tarefa),
+                montar_pedido(tarefa, conflitos),
                 modelo,
                 "escrita" if implementacao or desenho else "leitura",
             )
@@ -447,6 +455,9 @@ class Worker:
                 return self._ler_desenho(copia)
             if not implementacao or not self.workspace.tem_mudancas(copia):
                 return {"tipo": "sem_pr"}
+            restantes = self.workspace.conflitos_restantes(copia, conflitos)
+            if restantes:
+                return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
             if cancelar.is_set():  # a reserva deixou de ser nossa: outro worker reconcilia
                 return {"tipo": "cancelada"}
             self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)

@@ -26,6 +26,7 @@ import {
   aplicarDecisaoDoDesenho,
   aplicarResultado,
   etapasElegiveis,
+  levaPedido,
   type Etapa,
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
@@ -1356,7 +1357,8 @@ async function reatribuirVencida(
     sha: vencida.sha,
     verificacao: vencida.etapa.verificacao,
     correcao:
-      vencida.finalidade === 'executar' && vencida.etapa.correcoes > 0
+      vencida.finalidade === 'executar' &&
+      levaPedido({ ...vencida.etapa, tipo: vencida.etapa.tipo as TipoDaEtapa })
         ? vencida.etapa.pedidoDeCorrecao
         : null,
     etapaChave: vencida.etapa.chave,
@@ -1737,7 +1739,9 @@ export async function pegarTarefa(
       finalidade: 'executar',
       sha: null,
       verificacao: linha.verificacao,
-      correcao: linha.correcoes > 0 ? linha.pedidoDeCorrecao : null,
+      correcao: levaPedido({ ...linha, tipo: linha.tipo as TipoDaEtapa })
+        ? linha.pedidoDeCorrecao
+        : null,
       etapaChave: linha.chave,
       tipoDaEtapa: linha.tipo as TipoDaEtapa,
       instrucoes: linha.instrucoes,

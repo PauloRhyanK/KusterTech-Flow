@@ -489,6 +489,49 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(r["tipo"], "erro_de_configuracao")
         self.assertIn("gpt-qualquer", r["motivo"])
 
+    def _pr_atras_da_base(self, conflito: bool):
+        """Branch da etapa no remoto e a base andando depois dela (com ou sem conflito no LEIA.md)."""
+        trabalho = pathlib.Path(tempfile.mkdtemp()) / "t"
+        git("clone", "-q", str(self.remoto), str(trabalho), cwd=trabalho.parent)
+        cfg_git = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("checkout", "-qb", "fabrica/22222222", cwd=trabalho)
+        (trabalho / "LEIA.md").write_text("do branch\n")
+        git(*cfg_git, "commit", "-qam", "branch", cwd=trabalho)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=trabalho)
+        git("checkout", "-q", "main", cwd=trabalho)
+        (trabalho / ("LEIA.md" if conflito else "base.txt")).write_text("da base\n")
+        git("add", "-A", cwd=trabalho)
+        git(*cfg_git, "commit", "-qm", "base", cwd=trabalho)
+        git("push", "-q", "origin", "main", cwd=trabalho)
+
+    def test_correcao_no_pr_existente_atualiza_o_branch_com_a_base(self):
+        self._pr_atras_da_base(conflito=False)
+        pr = "https://github.com/dono/repo/pull/9"
+        f = FlowFalso([tarefa(instrucoes="nada", prUrl=pr, correcao="o GitHub recusou o merge")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        juntou = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "main", "fabrica/22222222"], cwd=self.remoto
+        ).returncode
+        self.assertEqual(juntou, 0)
+
+    def test_conflito_que_o_agente_nao_resolve_nao_e_entregue(self):
+        self._pr_atras_da_base(conflito=True)
+        antes = git("rev-parse", "fabrica/22222222", cwd=self.remoto)
+        pr = "https://github.com/dono/repo/pull/9"
+        f = FlowFalso([tarefa(instrucoes="ESCREVE", prUrl=pr, correcao="o GitHub recusou o merge")])
+        self.worker(f).ciclo()
+        resultado = f.enviados[0][1]["resultado"]
+        self.assertEqual(resultado["tipo"], "saida_invalida")
+        self.assertIn("LEIA.md", resultado["motivo"])
+        self.assertEqual(git("rev-parse", "fabrica/22222222", cwd=self.remoto), antes)
+
+    def test_conflitos_vao_no_pedido(self):
+        p = worker.montar_pedido(tarefa(correcao="o GitHub recusou o merge"), conflitos=["src/a.ts", "b.md"])
+        self.assertIn("src/a.ts", p)
+        self.assertIn("<<<<<<<", p)
+        self.assertNotIn("<<<<<<<", worker.montar_pedido(tarefa(correcao="x")))
+
     def test_correcao_vai_no_pedido(self):
         p = worker.montar_pedido(tarefa(instrucoes="Faça o rodapé.", correcao="CI vermelho; revisão: falta teste"))
         self.assertIn("CI vermelho; revisão: falta teste", p)

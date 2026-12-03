@@ -150,6 +150,14 @@ async function evidencias(
 
 const etapa = () => db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })
 
+/** Uma execução do agente na etapa (cada volta aos gates vem de uma). */
+async function rodouOAgente() {
+  const tentativa = (await db.execucaoOperacional.count({ where: { etapaId } })) + 1
+  await db.execucaoOperacional.create({
+    data: { etapaId, tentativa, papel: 'engenheiro', finalidade: 'executar', encerradaEm: AGORA },
+  })
+}
+
 describe('avaliarEtapasEmGates', () => {
   test('sem fonte do GitHub não faz nada', async () => {
     expect(await avaliarEtapasEmGates(null, AGORA)).toEqual({ avaliadas: 0, mergeadas: 0 })
@@ -249,10 +257,23 @@ describe('avaliarEtapasEmGates', () => {
     expect((await etapa()).estado).toBe('aguardando_gates')
   })
 
-  test('conflito com a base bloqueia com motivo claro', async () => {
+  test('conflito com a base volta ao agente sem gastar correção e trava na 3ª', async () => {
     const f = fonte()
     f.merge = { resultado: 'recusado', motivo: 'nao_mergeavel' }
     await evidencias(0, 'aprovado')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await etapa()).toMatchObject({
+      estado: 'pendente',
+      correcoes: 0,
+      falhasTecnicas: 1,
+      motivo: expect.stringMatching(/conflito com a base/),
+      pedidoDeCorrecao: expect.stringMatching(/conflito com a base/),
+    })
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'aguardando_gates', falhasTecnicas: 2 },
+    })
+    await rodouOAgente()
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(await etapa()).toMatchObject({
       estado: 'bloqueada',
@@ -318,6 +339,7 @@ describe('avaliarEtapasEmGates', () => {
       where: { id: etapaId },
       data: { estado: 'aguardando_gates', correcoes: 2 },
     })
+    await rodouOAgente()
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(await etapa()).toMatchObject({ estado: 'bloqueada', motivo: `escalar: ${esperado}` })
   })
@@ -368,13 +390,33 @@ describe('avaliarEtapasEmGates', () => {
       await avaliarEtapasEmGates(como(f), AGORA)
       if (rodada < 3) {
         expect(await etapa()).toMatchObject({ estado: 'pendente', correcoes: rodada })
-        // a correção reconciliou sem push: o PR continua no mesmo head
+        // a correção rodou sem push: o PR continua no mesmo head
+        await rodouOAgente()
         await db.etapaOperacional.update({
           where: { id: etapaId },
           data: { estado: 'aguardando_gates' },
         })
       }
     }
+    expect(await etapa()).toMatchObject({
+      estado: 'bloqueada',
+      motivo: expect.stringMatching(/^escalar/),
+    })
+  })
+
+  test('depois de escalar, a etapa retomada que volta ao mesmo head é decidida de novo (não fica presa)', async () => {
+    const f = fonte()
+    await evidencias(1, null)
+    await db.etapaOperacional.update({ where: { id: etapaId }, data: { correcoes: 2 } })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await etapa()).estado).toBe('bloqueada')
+    // o dono retomou com as correções ainda em 2; o agente rodou e não mudou nada
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'aguardando_gates', motivo: null },
+    })
+    await rodouOAgente()
+    await avaliarEtapasEmGates(como(f), AGORA)
     expect(await etapa()).toMatchObject({
       estado: 'bloqueada',
       motivo: expect.stringMatching(/^escalar/),

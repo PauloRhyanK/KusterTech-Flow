@@ -424,7 +424,7 @@ export async function conferirVersoesAutomaticas(
 
 /**
  * "Tentar de novo" do dono vale para as etapas: as que bloquearam antes da última retomada voltam a
- * pendente, com as falhas técnicas zeradas (as correções continuam contando). Bloqueio depois dela trava.
+ * pendente com as falhas técnicas e as correções zeradas (uma nova chance inteira). Bloqueio depois dela trava.
  */
 async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   const retomada = await db.eventoDaDemanda.findFirst({
@@ -439,7 +439,13 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
       atualizadaEm: { lt: retomada.em },
       revisao: { estado: 'aprovada', plano: { demandaId } },
     },
-    data: { estado: 'pendente', falhasTecnicas: 0, motivo: null, proximaTentativaEm: null },
+    data: {
+      estado: 'pendente',
+      falhasTecnicas: 0,
+      correcoes: 0,
+      motivo: null,
+      proximaTentativaEm: null,
+    },
   })
 }
 

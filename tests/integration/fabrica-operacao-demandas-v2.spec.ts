@@ -314,7 +314,7 @@ describe('sincronizarDemandasV2', () => {
     expect((await demanda(id)).espera).toBeNull()
   })
 
-  test('"tentar de novo" do dono destrava a etapa bloqueada antes dele e zera as falhas técnicas', async () => {
+  test('"tentar de novo" do dono destrava a etapa bloqueada antes dele e zera falhas e correções', async () => {
     const id = await demandaComPlano()
     await sincronizarDemandasV2(AGORA)
     await db.etapaOperacional.updateMany({
@@ -322,6 +322,7 @@ describe('sincronizarDemandasV2', () => {
         estado: 'bloqueada',
         motivo: 'a correção não mudou nada no PR',
         falhasTecnicas: 3,
+        correcoes: 2,
         atualizadaEm: new Date(Date.now() - 60_000),
       },
     })
@@ -332,6 +333,7 @@ describe('sincronizarDemandasV2', () => {
     expect(await db.etapaOperacional.findFirstOrThrow()).toMatchObject({
       estado: 'pendente',
       falhasTecnicas: 0,
+      correcoes: 0,
       motivo: null,
     })
     expect((await demanda(id)).espera).toBeNull()
