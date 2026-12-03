@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest'
-import { PROTEGIDOS_DA_ETAPA, decidirGates, proximaTarefaDeGate } from './gates-da-etapa'
+import {
+  PROTEGIDOS_DA_ETAPA,
+  decidirGates,
+  proximaTarefaDeGate,
+  verificacaoSemVeredito,
+} from './gates-da-etapa'
 
 const H = 'a'.repeat(40)
 const ok = { codigo: 0 }
@@ -192,5 +197,17 @@ describe('gate da política do plano mestre: scripts e auditoria (revisão do #3
         'humano',
       )
     }
+  })
+})
+
+describe('verificacaoSemVeredito', () => {
+  test('tempo esgotado (124) não julga o código: vira motivo de repetir a verificação', () => {
+    expect(verificacaoSemVeredito({ codigo: 124, saida: 'tempo esgotado após 1800 s' })).toBe(
+      'a verificação estourou o tempo (código 124)',
+    )
+  })
+  test('verde ou vermelha de verdade têm veredito', () => {
+    expect(verificacaoSemVeredito({ codigo: 0 })).toBeNull()
+    expect(verificacaoSemVeredito({ codigo: 1, saida: 'FAIL' })).toBeNull()
   })
 })
