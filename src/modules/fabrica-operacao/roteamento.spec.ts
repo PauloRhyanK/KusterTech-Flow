@@ -389,6 +389,7 @@ describe('decidirNoEstudio', () => {
       chave: 'fabrica-api',
       executor: 'claude',
       tipo: 'api',
+      temChave: true,
       ordem: 0,
       modeloPadrao: 'sonnet',
       modelos: ['opus', 'sonnet', 'haiku'],
@@ -471,6 +472,7 @@ describe('decidirPelaFila', () => {
     chave: 'fabrica-api',
     executor: 'claude',
     tipo: 'api',
+    temChave: true,
     ordem: 5,
     modeloPadrao: 'sonnet',
     modelos: ['opus', 'sonnet', 'haiku'],
@@ -686,6 +688,93 @@ describe('decidirPelaFila', () => {
     expect(
       decidirPelaFila('planejar', 'medio', SONNET, ctx(0), [soSonnet, API], SEM_NADA, MEIO_DIA),
     ).toMatchObject({ decisao: { escolha: { conta: 'fabrica-reserva', modelo: 'sonnet' } } })
+  })
+
+  test('chave de API sem chave salva é pulada: reserva sem cota → espera, motivo da primeira', () => {
+    const semChave = { ...API, temChave: false }
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(0),
+        [PRINCIPAL, RESERVA, semChave],
+        reservaAte15,
+        MEIO_DIA,
+      ),
+    ).toEqual({ espera: QUINZE, motivo: 'sem_cota' })
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(0),
+        [PRINCIPAL, RESERVA, { ...API, temChave: true }],
+        reservaAte15,
+        MEIO_DIA,
+      ),
+    ).toMatchObject({
+      decisao: {
+        escolha: { conta: 'fabrica-api' },
+        trocou: { de: 'fabrica-reserva', motivo: 'sem_cota' },
+      },
+    })
+  })
+
+  test('chave sem chave como primeira da fila → motivo desligada', () => {
+    const f = { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        ctx(0, f),
+        [RESERVA, { ...API, temChave: false }],
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toMatchObject({
+      decisao: { escolha: { conta: 'fabrica-reserva' }, trocou: { motivo: 'desligada' } },
+    })
+  })
+
+  test('assinatura sem o modelo escolhido é pulada (desligada) e a próxima serve', () => {
+    const opus = { executor: 'claude', conta: 'fabrica-reserva', modelo: 'opus' } as const
+    const f = { contas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: null }
+    const reservaSoSonnet = { ...RESERVA, modelos: ['sonnet'] }
+    expect(
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        opus,
+        ctx(0, f),
+        [PRINCIPAL, reservaSoSonnet],
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toMatchObject({
+      decisao: {
+        escolha: { conta: 'fabrica', modelo: 'opus' },
+        trocou: { de: 'fabrica-reserva', motivo: 'desligada' },
+      },
+    })
+  })
+
+  test('verificar ignora conta sem chave e sem o modelo', () => {
+    expect(
+      decidirPelaFila(
+        'verificar',
+        'alto',
+        SONNET,
+        ctx(0),
+        [
+          { ...RESERVA, modelos: [] },
+          { ...API, temChave: false },
+        ],
+        SEM_NADA,
+        MEIO_DIA,
+      ),
+    ).toMatchObject({ decisao: { escolha: { executor: 'conteiner' }, trocou: null } })
   })
 
   test('verificar com fila → contêiner, como hoje (F4)', () => {

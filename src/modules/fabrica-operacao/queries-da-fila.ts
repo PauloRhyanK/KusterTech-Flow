@@ -9,7 +9,7 @@ import { contextoDeContas, semCotaAte } from './service'
 
 export type SituacaoDaFila =
   | { tipo: 'rodando'; conta: OpcaoDaFila }
-  | { tipo: 'esperando'; motivo: MotivoDaTroca; voltaEm: Date | null }
+  | { tipo: 'esperando'; motivo: MotivoDaTroca; voltaEm: Date | null; semChave?: boolean }
 
 export interface FilaDaDemanda {
   contas: OpcaoDaFila[]
@@ -120,7 +120,17 @@ export async function obterFilaDaDemanda(
         semCota,
         agora,
       )
-      if ('espera' in r) situacao = { tipo: 'esperando', motivo: r.motivo, voltaEm: r.espera }
+      if ('espera' in r) {
+        const primeira = declaradas.find((c) => c.chave === d.filaDeContas[0])
+        const semChave =
+          r.motivo === 'desligada' && primeira?.tipo === 'api' && primeira.temChave !== true
+        situacao = {
+          tipo: 'esperando',
+          motivo: r.motivo,
+          voltaEm: r.espera,
+          ...(semChave ? { semChave } : {}),
+        }
+      }
     }
   }
 

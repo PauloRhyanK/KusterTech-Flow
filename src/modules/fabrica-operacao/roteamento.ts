@@ -30,6 +30,8 @@ export interface ContaLigada {
   executor: Exclude<Executor, 'conteiner'>
   /** `assinatura` (cota do plano) ou `api` (chave de API, só entra pela fila da demanda/ideia). */
   tipo: 'assinatura' | 'api'
+  /** Só vale em `tipo='api'`: a conta tem chave de API salva. Sem chave, a fila a pula. */
+  temChave?: boolean
   ordem: number
   modeloPadrao: string
   modelos: readonly string[]
@@ -258,11 +260,16 @@ export function decidirPelaFila(
         ? 'desligada'
         : semCota
           ? 'sem_cota'
-          : conta.tipo === 'api' && !(restante > 0)
-            ? 'teto'
-            : conta.tipo === 'api' && ctx.chaveOcupada === true
-              ? 'ocupada'
-              : null
+          : (conta.tipo === 'api' && conta.temChave !== true) ||
+              (conta.tipo === 'assinatura' &&
+                modeloEscolhido.modelo !== null &&
+                !conta.modelos.includes(modeloEscolhido.modelo))
+            ? 'desligada'
+            : conta.tipo === 'api' && !(restante > 0)
+              ? 'teto'
+              : conta.tipo === 'api' && ctx.chaveOcupada === true
+                ? 'ocupada'
+                : null
     if (motivo !== null) {
       primeira ??= motivo
       continue

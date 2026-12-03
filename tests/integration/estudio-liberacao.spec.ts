@@ -270,6 +270,7 @@ describe('a uma demanda do consolidar (E14b)', () => {
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
+        chaveApiCifrada: 'cifra-de-teste',
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 9,

@@ -71,6 +71,7 @@ beforeEach(async () => {
     data: {
       chave: 'fabrica-api',
       tipo: 'api',
+      chaveApiCifrada: 'cifra-de-teste',
       executor: 'claude',
       rotulo: 'Chave de API',
       ordem: 5,

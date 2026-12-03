@@ -112,6 +112,7 @@ describe('aprovar o plano mestre (E14a)', () => {
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
+        chaveApiCifrada: 'cifra-de-teste',
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 9,

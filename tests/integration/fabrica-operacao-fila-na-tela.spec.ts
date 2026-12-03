@@ -77,6 +77,7 @@ beforeEach(async () => {
       ligada: true,
       modeloPadrao: 'sonnet',
       modelos: ['opus', 'sonnet', 'haiku'],
+      chaveApiCifrada: 'cifra-de-teste',
     },
   })
   demandaId = await criarDemanda(['fabrica-api'], 10)
@@ -155,6 +156,18 @@ describe('fila de contas na tela', () => {
     expect(fila).toMatchObject({
       gastoUsd: 10,
       situacao: { tipo: 'esperando', motivo: 'teto', voltaEm: null },
+    })
+  })
+
+  test('primeira conta é a chave sem chave salva: esperando, com o texto da situação', async () => {
+    await plano(demandaId, [etapa('a')])
+    await db.contaDeExecucao.update({
+      where: { chave: 'fabrica-api' },
+      data: { chaveApiCifrada: null },
+    })
+    const fila = await obterFilaDaDemanda(demandaId, AGORA)
+    expect(fila).toMatchObject({
+      situacao: { tipo: 'esperando', motivo: 'desligada', semChave: true },
     })
   })
 

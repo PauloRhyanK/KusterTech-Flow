@@ -55,6 +55,9 @@ function LinhaDaSituacao({ situacao, agora }: { situacao: SituacaoDaFila; agora:
   if (situacao.tipo === 'rodando') {
     texto = `Rodando agora: ${situacao.conta.rotulo}`
     selo = { rotulo: 'ativa', classe: SELO_AGORA }
+  } else if (situacao.semChave) {
+    texto = 'Chave de API sem chave configurada'
+    selo = { rotulo: 'sem chave', classe: SELO_CHAVE }
   } else if (situacao.motivo === 'teto') {
     texto = 'Esperando: chave chegou ao teto'
     selo = { rotulo: 'teto', classe: SELO_CHAVE }
