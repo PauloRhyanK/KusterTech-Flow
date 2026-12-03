@@ -113,7 +113,7 @@ export async function apagarChaveAction(
 
 const editarSchema = z.object({
   conta: CONTA,
-  rotulo: z.string({ error: 'Informe o nome.' }).max(200, { error: 'Nome muito longo.' }),
+  rotulo: z.string({ error: 'Informe o nome.' }).max(40, { error: 'Nome muito longo.' }),
   modelos: z.array(z.string().max(64)).max(20),
   modeloPadrao: z.string({ error: 'Escolha o modelo padrão.' }).max(64),
 })

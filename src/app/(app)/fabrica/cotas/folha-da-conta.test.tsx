@@ -1,15 +1,24 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, test, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { catalogoDeModelos, type CartaoDeCota } from '@/modules/fabrica-operacao/cotas'
+import { editarContaAction, moverContaAction } from './actions'
 import { EditarConta } from './folha-da-conta'
 
 vi.mock('./actions', () => ({
   alternarContaAction: vi.fn(),
   salvarChaveAction: vi.fn(),
   apagarChaveAction: vi.fn(),
-  editarContaAction: vi.fn(),
-  moverContaAction: vi.fn(),
+  editarContaAction: vi.fn(async () => ({})),
+  moverContaAction: vi.fn(async () => ({})),
 }))
+
+const moverMock = vi.mocked(moverContaAction)
+const editarMock = vi.mocked(editarContaAction)
+
+beforeEach(() => {
+  moverMock.mockReset().mockResolvedValue({})
+  editarMock.mockReset().mockResolvedValue({})
+})
 
 const CHAVE_INTEIRA = 'sk-ant-teste-' + 'a'.repeat(24)
 const CATALOGO = catalogoDeModelos()
@@ -152,5 +161,63 @@ describe('FolhaDaConta (API)', () => {
     expect(document.body.innerHTML).not.toContain(CHAVE_INTEIRA)
     expect(document.body.innerHTML).not.toMatch(/sk-ant-[A-Za-z0-9_-]{20,}/)
     expect(screen.getByText('termina em …aaaa · trocada em 03/12')).toBeInTheDocument()
+  })
+})
+
+describe('FolhaDaConta (envios)', () => {
+  test('"Subir na fila" chama mover com a conta e a direção', async () => {
+    renderizar(cartao({}))
+    fireEvent.click(screen.getByRole('button', { name: 'Subir na fila' }))
+    await waitFor(() => expect(moverMock).toHaveBeenCalledTimes(1))
+    const form = moverMock.mock.calls[0]![1]
+    expect(form.get('conta')).toBe('fabrica-reserva')
+    expect(form.get('direcao')).toBe('acima')
+    fireEvent.click(screen.getByRole('button', { name: 'Descer na fila' }))
+    await waitFor(() => expect(moverMock).toHaveBeenCalledTimes(2))
+    expect(moverMock.mock.calls[1]![1].get('direcao')).toBe('abaixo')
+  })
+
+  test('depois de mover, o que foi editado continua na tela e vai no Salvar', async () => {
+    renderizar(cartao({}))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nome' }), {
+      target: { value: 'Reserva nova' },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Haiku' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Modelo padrão' }), {
+      target: { value: 'haiku' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Subir na fila' }))
+    await waitFor(() => expect(moverMock).toHaveBeenCalled())
+    expect(screen.getByRole('textbox', { name: 'Nome' })).toHaveValue('Reserva nova')
+    expect(screen.getByRole('checkbox', { name: 'Haiku' })).toBeChecked()
+    expect(screen.getByRole('combobox', { name: 'Modelo padrão' })).toHaveValue('haiku')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(editarMock).toHaveBeenCalledTimes(1))
+    const form = editarMock.mock.calls[0]![1]
+    expect(form.get('conta')).toBe('fabrica-reserva')
+    expect(form.get('rotulo')).toBe('Reserva nova')
+    expect(form.getAll('modelos')).toEqual(['opus', 'sonnet', 'haiku'])
+    expect(form.get('modeloPadrao')).toBe('haiku')
+  })
+
+  test('depois de um Salvar com erro, os campos ficam como estavam e o erro aparece', async () => {
+    editarMock.mockResolvedValue({ erro: 'O modelo padrão precisa estar liberado.' })
+    renderizar(cartao({}))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Opus' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    expect(await screen.findByText('O modelo padrão precisa estar liberado.')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Opus' })).not.toBeChecked()
+  })
+
+  test('erro ao mover aparece na folha; o envio seguinte troca a mensagem', async () => {
+    moverMock.mockResolvedValue({ erro: 'Sem permissão para esta ação.' })
+    editarMock.mockResolvedValue({ erro: 'Nome muito longo.' })
+    renderizar(cartao({}))
+    fireEvent.click(screen.getByRole('button', { name: 'Subir na fila' }))
+    expect(await screen.findByText('Sem permissão para esta ação.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    expect(await screen.findByText('Nome muito longo.')).toBeInTheDocument()
+    expect(screen.queryByText('Sem permissão para esta ação.')).not.toBeInTheDocument()
   })
 })

@@ -131,7 +131,7 @@ export function BlocoDaChave({
             autoComplete="off"
             spellCheck={false}
             required
-            placeholder="sk-ant-…"
+            placeholder="sk-ant-••••••••••••••••"
             className="w-full rounded-compacto border border-border-strong bg-surface-subtle px-3 py-2 font-mono text-sm text-text-primary placeholder:text-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
           />
           <p className="text-xs text-text-secondary">

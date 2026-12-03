@@ -1,6 +1,13 @@
 'use client'
 
-import { useActionState, useCallback, useEffect, useState } from 'react'
+import {
+  type FormEvent,
+  startTransition,
+  useActionState,
+  useCallback,
+  useEffect,
+  useState,
+} from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { MensagensDeEstado } from '@/app/(app)/projetos/_componentes/mensagens-de-estado'
 import { Button } from '@/components/ui/button'
@@ -85,8 +92,35 @@ export function FolhaDaConta({
   aoTerminar: () => void
 }) {
   const api = cartao.tipo === 'api'
-  const [estado, editar, salvando] = useActionState<EstadoDaConta, FormData>(editarContaAction, {})
-  const [movido, mover, movendo] = useActionState<EstadoDaConta, FormData>(moverContaAction, {})
+  // uma só área de mensagens: vale a do último envio
+  const [ultimo, setUltimo] = useState<'editar' | 'mover'>('editar')
+  const [estado, editar, salvando] = useActionState<EstadoDaConta, FormData>(
+    async (anterior, form) => {
+      setUltimo('editar')
+      return editarContaAction(anterior, form)
+    },
+    {},
+  )
+  const [movido, mover, movendo] = useActionState<EstadoDaConta, FormData>(
+    async (anterior, form) => {
+      setUltimo('mover')
+      return moverContaAction(anterior, form)
+    },
+    {},
+  )
+  // Sem `action` no <form>: o React 19 reinicia o formulário depois de uma action e os campos
+  // voltariam ao valor inicial no DOM, diferentes do estado. Os envios vão por transição.
+  const enviarEdicao = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    startTransition(() => editar(form))
+  }
+  const moverPara = (direcao: 'acima' | 'abaixo') => {
+    const form = new FormData()
+    form.set('conta', cartao.chave)
+    form.set('direcao', direcao)
+    startTransition(() => mover(form))
+  }
   // campos controlados: o envio de "mover" não apaga o que já foi mudado
   const [rotulo, setRotulo] = useState(cartao.rotulo)
   const [modelos, setModelos] = useState<string[]>(cartao.modelos)
@@ -129,7 +163,7 @@ export function FolhaDaConta({
 
       {api ? <BlocoDaChave conta={cartao.chave} chaveApi={cartao.chaveApi} /> : null}
 
-      <form action={editar} className="space-y-4">
+      <form onSubmit={enviarEdicao} className="space-y-4">
         <input type="hidden" name="conta" value={cartao.chave} />
         <div>
           <label htmlFor={id('rotulo')} className={CAMPO}>
@@ -196,10 +230,8 @@ export function FolhaDaConta({
           <p className={CAMPO}>Posição</p>
           <div className="flex items-center gap-2">
             <button
-              type="submit"
-              formAction={mover}
-              name="direcao"
-              value="acima"
+              type="button"
+              onClick={() => moverPara('acima')}
               aria-label="Subir na fila"
               disabled={movendo || posicao <= 1}
               className={SETA}
@@ -207,10 +239,8 @@ export function FolhaDaConta({
               <ArrowUp aria-hidden="true" className="size-4" />
             </button>
             <button
-              type="submit"
-              formAction={mover}
-              name="direcao"
-              value="abaixo"
+              type="button"
+              onClick={() => moverPara('abaixo')}
               aria-label="Descer na fila"
               disabled={movendo || posicao >= total}
               className={SETA}
@@ -221,7 +251,7 @@ export function FolhaDaConta({
           </div>
         </div>
 
-        <MensagensDeEstado estado={{ erro: estado.erro ?? movido.erro }} />
+        <MensagensDeEstado estado={{ erro: (ultimo === 'mover' ? movido : estado).erro }} />
 
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" variant="outline" onClick={aoTerminar}>
