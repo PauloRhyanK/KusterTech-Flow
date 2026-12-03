@@ -1,8 +1,14 @@
 /** Leitura da aba "Cotas" (P3f) e da faixa de aviso da Operação. Só leitura; exige `desenvolvimento.ler`. */
 import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { MODELOS } from './contas'
-import { faixaDeAviso, resumoDasCotas, type CartaoDeCota, type FaixaDeAviso } from './cotas'
+import {
+  type CatalogoDeModelos,
+  catalogoDeModelos,
+  faixaDeAviso,
+  resumoDasCotas,
+  type CartaoDeCota,
+  type FaixaDeAviso,
+} from './cotas'
 import { contextoDeContas, semCotaAte } from './service'
 
 export interface Cotas {
@@ -11,17 +17,9 @@ export interface Cotas {
   /** Só quem gerencia as configurações vê a chave liga/desliga ativa. */
   podeAlterar: boolean
   /** Os modelos por executor, para a folha de edição. */
-  catalogo: Record<string, { valor: string; rotulo: string }[]>
+  catalogo: CatalogoDeModelos
   /** Para "2ª de 6". */
   totalDeContas: number
-}
-
-function catalogoDeModelos(): Cotas['catalogo'] {
-  const catalogo: Cotas['catalogo'] = {}
-  for (const [valor, m] of Object.entries(MODELOS)) {
-    ;(catalogo[m.executor] ??= []).push({ valor, rotulo: m.rotulo })
-  }
-  return catalogo
 }
 
 const SETE_DIAS_MS = 7 * 24 * 60 * 60_000
@@ -72,12 +70,16 @@ export async function cartoesDasCotas(agora: Date): Promise<CartaoDeCota[]> {
       },
     }),
   ])
-  const usuarios = await db.usuario.findMany({
-    where: {
-      id: { in: contas.flatMap((c) => (c.chaveApiTrocadaPorId ? [c.chaveApiTrocadaPorId] : [])) },
-    },
-    select: { id: true, nome: true },
-  })
+  const idsDeQuemTrocou = contas.flatMap((c) =>
+    c.chaveApiTrocadaPorId ? [c.chaveApiTrocadaPorId] : [],
+  )
+  const usuarios =
+    idsDeQuemTrocou.length === 0
+      ? []
+      : await db.usuario.findMany({
+          where: { id: { in: idsDeQuemTrocou } },
+          select: { id: true, nome: true },
+        })
   const nomes = new Map(usuarios.map((u) => [u.id, u.nome]))
   const cadastradas = contas.map((c) => ({
     chave: c.chave,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  catalogoDeModelos,
   etiquetaDaTroca,
   faixaDeAviso,
   formatarTokens,
@@ -396,13 +397,18 @@ describe('resumoDasCotas — conta de API', () => {
     expect(r[0]!.chaveApi).toBeNull()
   })
 
-  test('api com chave e ligada → livre, com a chave e sem exigir login na oficina', () => {
-    const [c] = resumoDasCotas([COM_CHAVE], [], new Map(), new Set(), AGORA)
+  test('api com chave, ligada e declarada pelo worker → livre, com a chave', () => {
+    const [c] = resumoDasCotas([COM_CHAVE], [], new Map(), new Set(['api-1']), AGORA)
     expect(c).toMatchObject({
       tipo: 'api',
       estado: 'livre',
       chaveApi: { final: 'abcd', trocadaEm: antes(H), trocadaPor: 'Paulo' },
     })
+  })
+
+  test('api com chave, ligada, mas que nenhum worker declara → sem_login', () => {
+    const [c] = resumoDasCotas([COM_CHAVE], [], new Map(), new Set(), AGORA)
+    expect(c!.estado).toBe('sem_login')
   })
 
   test('api com chave e desligada → desligada', () => {
@@ -427,5 +433,36 @@ describe('resumoDasCotas — conta de API', () => {
     expect(api!.gasto7dUsd).toBeCloseTo(1.75)
     expect(ass!.gasto7dUsd).toBeNull()
     expect(ass!.chaveApi).toBeNull()
+  })
+})
+
+describe('faixaDeAviso com conta sem chave', () => {
+  test('sem_chave não conta como sem cota nem como livre', () => {
+    const f = faixaDeAviso(
+      [
+        cartao({ estado: 'sem_cota', voltaEm: new Date('2026-11-30T22:00:00Z') }),
+        cartao({ chave: 'api-1', rotulo: 'API', tipo: 'api', estado: 'sem_chave' }),
+      ],
+      AGORA,
+    )
+    expect(f!.texto).toContain('Todas as contas estão sem cota')
+  })
+
+  test('só sem_chave e livre: nenhuma faixa', () => {
+    expect(
+      faixaDeAviso(
+        [cartao({}), cartao({ chave: 'api-1', rotulo: 'API', tipo: 'api', estado: 'sem_chave' })],
+        AGORA,
+      ),
+    ).toBeNull()
+  })
+})
+
+describe('catalogoDeModelos', () => {
+  test('agrupa os modelos por executor, na ordem do catálogo', () => {
+    const c = catalogoDeModelos()
+    expect(Object.keys(c).sort()).toEqual(['agy', 'claude', 'codex'])
+    expect(c.claude!.map((m) => m.valor)).toEqual(['opus', 'sonnet', 'haiku'])
+    expect(c.claude![0]).toEqual({ valor: 'opus', rotulo: 'Opus' })
   })
 })

@@ -4,6 +4,19 @@
  * 2026-12-01-fabrica-p3-contas-e-cotas-desenho.html). A porcentagem oficial (D5) fica para depois.
  */
 
+import { MODELOS } from './contas'
+
+export type CatalogoDeModelos = Record<string, { valor: string; rotulo: string }[]>
+
+/** Os modelos de `MODELOS` agrupados por executor, na ordem do catálogo. */
+export function catalogoDeModelos(): CatalogoDeModelos {
+  const catalogo: CatalogoDeModelos = {}
+  for (const [valor, m] of Object.entries(MODELOS)) {
+    ;(catalogo[m.executor] ??= []).push({ valor, rotulo: m.rotulo })
+  }
+  return catalogo
+}
+
 export interface ContaCadastrada {
   chave: string
   rotulo: string
@@ -90,13 +103,13 @@ export function resumoDasCotas(
         api && c.chaveFinal !== null && c.chaveTrocadaEm !== null
           ? { final: c.chaveFinal, trocadaEm: c.chaveTrocadaEm, trocadaPor: c.chaveTrocadaPor }
           : null
-      // conta de API não tem login na oficina: o que vale é ter chave
+      // sem chave vale antes de tudo; depois, conta de API vale como assinatura (o worker precisa declará-la)
       const estado: CartaoDeCota['estado'] =
         api && chaveApi === null
           ? 'sem_chave'
           : !c.ligada
             ? 'desligada'
-            : !api && !declaradas.has(c.chave)
+            : !declaradas.has(c.chave)
               ? 'sem_login'
               : semCota
                 ? 'sem_cota'
@@ -159,7 +172,8 @@ export function quandoVolta(d: Date, agora: Date): string {
 
 /** Faixa no topo da Operação e da aba Cotas; null enquanto nenhuma conta ligada está sem cota. */
 export function faixaDeAviso(cartoes: readonly CartaoDeCota[], agora: Date): FaixaDeAviso | null {
-  const ligadas = cartoes.filter((c) => c.ligada)
+  // conta sem chave não trabalha nem está "sem cota": fica fora da conta
+  const ligadas = cartoes.filter((c) => c.ligada && c.estado !== 'sem_chave')
   const semCota = ligadas.filter((c) => c.estado === 'sem_cota')
   const livres = ligadas.filter((c) => c.estado === 'livre')
   if (semCota.length === 0) {
