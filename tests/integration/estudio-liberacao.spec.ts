@@ -17,6 +17,7 @@ import {
   prepararAmbiente,
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
+import { cifraDeTeste } from './chave-de-teste'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -270,6 +271,7 @@ describe('a uma demanda do consolidar (E14b)', () => {
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
+        chaveApiCifrada: cifraDeTeste(),
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 9,

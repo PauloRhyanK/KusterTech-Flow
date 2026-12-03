@@ -40,16 +40,19 @@ const NOME_DO_EXECUTOR: Record<ContaLigada['executor'], string> = {
 }
 
 /** Nome e nota de cada modelo liberado (D4); modelo novo sem nome aparece como veio. */
-const MODELOS: Record<string, { rotulo: string; nota: string }> = {
-  opus: { rotulo: 'Opus', nota: 'mais forte' },
-  sonnet: { rotulo: 'Sonnet', nota: 'o de sempre' },
-  haiku: { rotulo: 'Haiku', nota: 'leve' },
-  'gpt-6.2-sol': { rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
-  'gpt-6.2-astra': { rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
-  'gpt-6-luna': { rotulo: 'GPT-6 Luna', nota: 'leve' },
-  'gemini-4-neon-high': { rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
-  'gemini-4-carbon-high': { rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
-  'gemini-3.8-flash-medium': { rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
+export const MODELOS: Record<
+  string,
+  { executor: ContaLigada['executor']; rotulo: string; nota: string }
+> = {
+  opus: { executor: 'claude', rotulo: 'Opus', nota: 'mais forte' },
+  sonnet: { executor: 'claude', rotulo: 'Sonnet', nota: 'o de sempre' },
+  haiku: { executor: 'claude', rotulo: 'Haiku', nota: 'leve' },
+  'gpt-6.2-sol': { executor: 'codex', rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
+  'gpt-6.2-astra': { executor: 'codex', rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
+  'gpt-6-luna': { executor: 'codex', rotulo: 'GPT-6 Luna', nota: 'leve' },
+  'gemini-4-neon-high': { executor: 'agy', rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
+  'gemini-4-carbon-high': { executor: 'agy', rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
+  'gemini-3.8-flash-medium': { executor: 'agy', rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
 }
 
 export interface GrupoDeModelos {

@@ -1621,6 +1621,9 @@ body,
 .cota-cartao[data-estado='desligada'] .cota-estado {
   color: var(--text-tertiary);
 }
+.cota-cartao[data-estado='sem_chave'] .cota-estado {
+  color: var(--cor-atencao);
+}
 .cota-estado i {
   background: currentColor;
 }

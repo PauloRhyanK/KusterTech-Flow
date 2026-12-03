@@ -12,6 +12,7 @@ import {
 } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+import { cifraDeTeste } from './chave-de-teste'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
 const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
@@ -71,6 +72,7 @@ beforeEach(async () => {
     data: {
       chave: 'fabrica-api',
       tipo: 'api',
+      chaveApiCifrada: cifraDeTeste(),
       executor: 'claude',
       rotulo: 'Chave de API',
       ordem: 5,

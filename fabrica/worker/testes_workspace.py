@@ -178,10 +178,19 @@ class AgenteIsoladoTest(unittest.TestCase):
 
         reserva = workspace.AgenteIsolado("fabrica-reserva", auxiliar="/usr/local/sbin/fabrica-agente")
         with mock.patch.object(workspace.subprocess, "run", responder):
-            self.assertEqual(reserva.conferir("claude"), {"login": True, "assinatura": False})
+            self.assertEqual(reserva.conferir("claude"), {"login": True, "assinatura": False, "api": False})
         self.assertEqual(
             self.chamadas, [["sudo", "-n", "-u", "fabrica-reserva", "/usr/local/sbin/fabrica-agente", "conferir", "claude"]]
         )
+
+    def test_conferir_repassa_o_api_do_auxiliar(self):
+        """Revisão final C1: sem o `api`, a conta da chave nunca seria declarada no agente isolado."""
+        def responder(args, *a, **k):
+            return subprocess.CompletedProcess(args, 0, b'{"login": false, "assinatura": false, "api": true}', b"")
+
+        conta_api = workspace.AgenteIsolado("fabrica-api", auxiliar="/usr/local/sbin/fabrica-agente")
+        with mock.patch.object(workspace.subprocess, "run", responder):
+            self.assertEqual(conta_api.conferir("claude"), {"login": False, "assinatura": False, "api": True})
 
     def test_tudo_passa_pelo_auxiliar_via_sudo(self):
         with mock.patch.object(workspace.subprocess, "run", self.espiar):

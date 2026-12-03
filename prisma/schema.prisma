@@ -1700,19 +1700,25 @@ model WorkerDaFabrica {
 /// liga e desliga; o roteamento usa as ligadas que algum worker declarou.
 model ContaDeExecucao {
   /// = usuário Unix na oficina (`fabrica`, `fabrica-reserva`, `fabrica-codex`, `fabrica-agy`).
-  chave           String   @id
+  chave                String    @id
   /// `assinatura` (padrão) ou `api` (chave de API, só entra pela fila da demanda/ideia).
-  tipo            String   @default("assinatura")
+  tipo                 String    @default("assinatura")
   /// `claude`, `codex` ou `agy`.
-  executor        String
-  rotulo          String
-  ordem           Int
-  ligada          Boolean  @default(false)
-  modeloPadrao    String
+  executor             String
+  rotulo               String
+  ordem                Int
+  ligada               Boolean   @default(false)
+  modeloPadrao         String
   /// string[]: modelos que a assinatura aceita e o dono liberou (D4).
-  modelos         Json
-  atualizadaEm    DateTime @updatedAt
-  atualizadaPorId String?
+  modelos              Json
+  atualizadaEm         DateTime  @updatedAt
+  atualizadaPorId      String?
+  /// Chave de API cifrada (AES-GCM, contexto `conta-de-execucao:<chave>`); nunca volta para a tela.
+  chaveApiCifrada      String?
+  /// Os 4 últimos caracteres da chave, para o dono reconhecê-la.
+  chaveApiFinal        String?
+  chaveApiTrocadaEm    DateTime?
+  chaveApiTrocadaPorId String?
 }
 
 /// Catálogo de conhecimento da Fábrica (M4d): empresa, biblioteca reutilizável e projeto, com origem,
