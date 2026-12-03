@@ -88,14 +88,15 @@ Se dois workers declararem a mesma, o Flow a dá ao mais antigo. Conta nova no w
 
 ### Conta da chave de API (`fabrica-api`)
 
-A chave de API da Anthropic (paga) vale só para um usuário próprio, `fabrica-api`, e só no Claude. O auxiliar a lê de
-`/etc/fabrica/chaves/<usuário>.env` (nunca de outro caminho) e só se o arquivo for comum, sem atalho, do root, do
-grupo do usuário e com modo exatamente `640`; fora disso recusa a execução. Do arquivo passa ao Claude só a linha
-`ANTHROPIC_API_KEY`. O `conferir claude` desse usuário mostra `"api": true`, nunca o valor. Os outros usuários
-continuam recusando chave paga.
+A chave de API da Anthropic (paga) vale só para um usuário próprio, `fabrica-api`, e só no Claude. **A chave não fica
+em arquivo na oficina**: o dono a cola na aba Cotas do Flow, o Flow a guarda cifrada e o worker a manda ao auxiliar
+como primeira linha da entrada padrão do `rodar`, só nas execuções da conta `api`. O auxiliar reconhece o usuário
+de chave por `/etc/fabrica/contas-api` (um usuário por linha; só vale se for arquivo comum, sem atalho, root:root
+e modo exatamente `644`; inseguro recusa a execução), confere o formato, passa a chave só em `ANTHROPIC_API_KEY` do
+Claude, troca o valor por `[chave]` na saída e recusa entregar pacote com algo que pareça chave. O
+`conferir claude` desse usuário mostra `"api": true`. Os outros usuários continuam recusando chave paga.
 
-**Quem cria o arquivo da chave é o dono**, à mão, no terminal da oficina. O agente nunca lê nem escreve a chave, e
-ela não entra no Flow, no repositório, em log nem em tela.
+Preparação única, feita pelo dono no terminal da oficina (não há passo com a chave):
 
 ```bash
 # 1. usuário e pasta-mãe dele (o auxiliar já instalado é o mesmo)
@@ -108,28 +109,23 @@ sudo loginctl disable-linger fabrica-api
 echo 'devops ALL=(fabrica-api) NOPASSWD: /usr/local/sbin/fabrica-agente' | sudo tee /etc/sudoers.d/fabrica-worker-api >/dev/null
 sudo chmod 440 /etc/sudoers.d/fabrica-worker-api && sudo visudo -c
 
-# 3. o arquivo da chave (o DONO faz este passo; o editor abre um arquivo vazio, cole uma linha só:
-#    ANTHROPIC_API_KEY=<a chave, sem aspas>
-#    e nada mais). Nunca pela linha de comando: ela fica no histórico do shell.
-sudo install -d -o root -g root -m 755 /etc/fabrica/chaves
-sudo install -o root -g fabrica-api -m 640 /dev/null /etc/fabrica/chaves/fabrica-api.env
-sudo -e /etc/fabrica/chaves/fabrica-api.env
-sudo chown root:fabrica-api /etc/fabrica/chaves/fabrica-api.env && sudo chmod 640 /etc/fabrica/chaves/fabrica-api.env
+# 3. a lista de usuários de chave de API (root:root, 0644)
+sudo install -d -o root -g root -m 755 /etc/fabrica
+echo fabrica-api | sudo install -o root -g root -m 644 /dev/stdin /etc/fabrica/contas-api
 sudo -u fabrica-api /usr/local/sbin/fabrica-agente conferir claude   # {"login": false, "assinatura": false, "api": true}
 ```
 
-4. No `FABRICA_CONTAS` do worker dessa máquina, a conta com `"tipo": "api"` (só executor `claude`) e, no Flow, a
-   linha `ContaDeExecucao` com `chave = 'fabrica-api'` e `tipo = 'api'`:
+4. No `FABRICA_CONTAS` do worker dessa máquina, a conta `fabrica-api` (a chave do objeto) com `"tipo": "api"` (só executor
+   `claude`):
 
 ```bash
 FABRICA_CONTAS='{"fabrica":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"]},"fabrica-api":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"],"tipo":"api"}}'
 ```
 
-Não crie arquivo de chave para uma conta de assinatura (ex.: `fabrica.env`): com ele, essa conta passa a rodar o
-Claude na chave paga.
+5. A chave é colada na aba Cotas do Flow (conta `fabrica-api`); para trocar, cole outra lá. Para tirar a conta do ar,
+   apague a linha de `/etc/fabrica/contas-api`: o `conferir` passa a dar `"api": false`.
 
-Para trocar a chave, o dono repete o `sudo -e` do passo 3. Para tirar a conta do ar, basta apagar o arquivo
-(`sudo rm /etc/fabrica/chaves/fabrica-api.env`): o `conferir` passa a dar `"api": false` e o `rodar` recusa.
+Não ponha na lista um usuário de conta de assinatura (ex.: `fabrica`): ele passaria a exigir a chave na entrada.
 
 ### Mais de um worker
 
