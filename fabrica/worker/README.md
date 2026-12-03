@@ -93,7 +93,7 @@ em arquivo na oficina**: o dono a cola na aba Cotas do Flow, o Flow a guarda cif
 como primeira linha da entrada padrão do `rodar`, só nas execuções da conta `api`. O auxiliar reconhece o usuário
 de chave por `/etc/fabrica/contas-api` (um usuário por linha; só vale se for arquivo comum, sem atalho, root:root
 e modo exatamente `644`; inseguro recusa a execução), confere o formato, passa a chave só em `ANTHROPIC_API_KEY` do
-Claude, troca o valor por `[chave]` na saída e recusa entregar pacote com algo que pareça chave. O
+Claude, troca o valor por `[chave]` na saída e deixa a barreira do pacote para o worker. O
 `conferir claude` desse usuário mostra `"api": true`. Os outros usuários continuam recusando chave paga.
 
 Preparação única, feita pelo dono no terminal da oficina (não há passo com a chave):
@@ -110,8 +110,14 @@ echo 'devops ALL=(fabrica-api) NOPASSWD: /usr/local/sbin/fabrica-agente' | sudo 
 sudo chmod 440 /etc/sudoers.d/fabrica-worker-api && sudo visudo -c
 
 # 3. a lista de usuários de chave de API (root:root, 0644)
+#    3a. só se o arquivo ainda NÃO existe (este comando o sobrescreve):
 sudo install -d -o root -g root -m 755 /etc/fabrica
 echo fabrica-api | sudo install -o root -g root -m 644 /dev/stdin /etc/fabrica/contas-api
+#    3b. se já existe, acrescente a linha `fabrica-api` sem apagar as outras (o sudoedit mantém dono e modo):
+sudo -e /etc/fabrica/contas-api
+sudo chown root:root /etc/fabrica/contas-api && sudo chmod 644 /etc/fabrica/contas-api
+#    3c. a pasta antiga das chaves não é mais usada; se existir, apague:
+sudo rm -rf /etc/fabrica/chaves
 sudo -u fabrica-api /usr/local/sbin/fabrica-agente conferir claude   # {"login": false, "assinatura": false, "api": true}
 ```
 

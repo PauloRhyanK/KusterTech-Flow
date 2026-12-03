@@ -81,7 +81,6 @@ CONTAS_API = "/etc/fabrica/contas-api"
 MAX_LISTA_DE_CONTAS = 64 * 1024
 VARIAVEL_DA_CHAVE = "ANTHROPIC_API_KEY"
 FORMATO_DA_CHAVE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{20,}$")
-CHAVE_NO_PACOTE = re.compile(rb"sk-ant-[A-Za-z0-9_-]{20,}")
 MAX_LINHA_DA_CHAVE = 300
 FD_ENTRADA = 0
 
@@ -331,7 +330,8 @@ def conta_de_api() -> bool:
     try:
         fd = os.open(CONTAS_API, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError as erro:
-        if erro.errno in (errno.ENOENT, errno.ENOTDIR):
+        # sem arquivo ou ilegível para ele: não há chave, e a assinatura segue; atalho (ELOOP) e o resto são recusa
+        if erro.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):
             return False
         raise Recusado("lista de contas de API insegura") from None
     try:
@@ -453,16 +453,9 @@ def principal(args: list[str], base: str = BASE) -> int:
         desempacotar(pacote, pasta)
         return 0
     if comando == "entregar":
-        if not conta_de_api():
-            empacotar(pasta, saida=sys.stdout.buffer)
-            return 0
-        # usuário de chave de API: o pacote sai só se nenhum arquivo (nem nome) tem cara de chave. O tar não comprime,
-        # então o conteúdo de cada arquivo fica inteiro nele; a mensagem é fixa, sem o valor (o worker confere os
-        # bytes exatos da chave)
-        pacote = empacotar(pasta)
-        if CHAVE_NO_PACOTE.search(pacote):
-            raise Recusado("pacote com a chave de API")
-        sys.stdout.buffer.write(pacote)
+        # a barreira contra a chave dentro do pacote é do worker, que compara os bytes exatos da chave que ele mandou;
+        # aqui o pacote sai igual para todos (um arquivo de teste com cara de chave não pode barrar a execução)
+        empacotar(pasta, saida=sys.stdout.buffer)
         return 0
     if comando == "limpar":
         shutil.rmtree(pasta, ignore_errors=True)

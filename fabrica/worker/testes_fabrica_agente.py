@@ -14,6 +14,29 @@ import fabrica_agente as fa
 
 ID = "11111111-aaaa-4bbb-8ccc-000000000001"
 
+_isolamento = []
+
+
+def setUpModule():
+    """Nenhum teste lê a lista real `/etc/fabrica/contas-api` nem o stdin do terminal, a não ser que defina o seu."""
+    pasta = tempfile.mkdtemp()
+    nulo = os.open(os.devnull, os.O_RDONLY)
+    _isolamento.extend([
+        mock.patch.object(fa, "CONTAS_API", os.path.join(pasta, "nao-existe")),
+        mock.patch.object(fa, "FD_ENTRADA", nulo),
+    ])
+    for remendo in _isolamento:
+        remendo.start()
+    _isolamento.append(nulo)
+
+
+def tearDownModule():
+    nulo = _isolamento.pop()
+    for remendo in reversed(_isolamento):
+        remendo.stop()
+    _isolamento.clear()
+    os.close(nulo)
+
 
 class PacoteTest(unittest.TestCase):
     def setUp(self):
@@ -522,6 +545,17 @@ class ContaDeApiTest(unittest.TestCase):
             self._com(self._ambiente(), fa.conta_de_api)
         self.assertEqual(str(caso.exception), "lista de contas de API insegura")
 
+    def test_lista_ilegivel_ou_sem_pasta_nao_e_conta_de_api(self):
+        for numero in (errno.EACCES, errno.ENOTDIR, errno.ENOENT):
+            with self.subTest(erro=errno.errorcode[numero]):
+                remendos = [*self._ambiente(), mock.patch.object(fa.os, "open", side_effect=OSError(numero, "x"))]
+                self.assertIs(self._com(remendos, fa.conta_de_api), False)
+
+    def test_eloop_continua_inseguro(self):
+        remendos = [*self._ambiente(), mock.patch.object(fa.os, "open", side_effect=OSError(errno.ELOOP, "x"))]
+        with self.assertRaises(fa.Recusado):
+            self._com(remendos, fa.conta_de_api)
+
     def test_fifo_no_lugar_da_lista_e_recusado_sem_travar(self):
         self.lista.unlink()
         os.mkfifo(self.lista)
@@ -667,21 +701,11 @@ class ContaDeApiTest(unittest.TestCase):
         self.assertEqual(self._com(self._ambiente(**kw), chamar), 0)
         return saida.getvalue()
 
-    def test_entregar_com_algo_que_parece_chave_e_recusado_sem_o_valor(self):
-        (self.base / ID / "ok.txt").write_text("nada aqui")
-        (self.base / ID / "sub").mkdir()
-        (self.base / ID / "sub" / ".vazou").write_text(f"export X={CHAVE_FALSA}\n")
-        saida = io.BytesIO()
-
-        def chamar():
-            with mock.patch.object(fa.sys, "stdout", mock.Mock(buffer=saida)):
-                fa.principal(["entregar", ID], base=str(self.base))
-
-        with self.assertRaises(fa.Recusado) as caso:
-            self._com(self._ambiente(), chamar)
-        self.assertEqual(str(caso.exception), "pacote com a chave de API")
-        self._sem_a_chave(caso.exception)
-        self.assertEqual(saida.getvalue(), b"")
+    def test_entregar_de_usuario_da_lista_entrega_arquivo_com_cara_de_chave(self):
+        """A barreira da chave é do worker (bytes exatos); um arquivo de teste com `sk-ant-...` não barra a entrega."""
+        (self.base / ID / "fixture.sh").write_text(f"export X={CHAVE_FALSA}\n")
+        nomes = tarfile.open(fileobj=io.BytesIO(self._entregar())).getnames()
+        self.assertEqual(nomes, ["fixture.sh"])
 
     def test_entregar_pacote_limpo_sai_como_sempre(self):
         (self.base / ID / "ok.txt").write_text("nada aqui")
