@@ -182,9 +182,13 @@ class AgenteIsolado:
         return [*self._prefixo(), "rodar", execucao_id, *comando], "/"
 
     def conferir(self, executor: str) -> dict:
-        """Login e assinatura da conta (P3), sem ver o conteúdo do login."""
+        """Login e assinatura da conta (P3) e se ela está na lista das contas de API, sem ver o conteúdo do login."""
         dados = json.loads(self._chamar("conferir", executor))
-        return {"login": dados.get("login") is True, "assinatura": dados.get("assinatura") is True}
+        return {
+            "login": dados.get("login") is True,
+            "assinatura": dados.get("assinatura") is True,
+            "api": dados.get("api") is True,
+        }
 
     def matar(self) -> None:
         try:

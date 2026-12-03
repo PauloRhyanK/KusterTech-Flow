@@ -321,24 +321,34 @@ def _json(caminho: str) -> dict:
         return {}
 
 
+AVISO_DA_LISTA_INSEGURA = "fabrica-agente: lista de contas de API insegura; ignorada"
+
+
+def _lista_insegura() -> bool:
+    """A lista não concede nada (a chave só vem do worker): insegura vale como "fora da lista", com um aviso fixo.
+    Assim a conta de assinatura não depende dela, e a `fabrica-api` (sem login de assinatura) segue recusada."""
+    print(AVISO_DA_LISTA_INSEGURA, file=sys.stderr)
+    return False
+
+
 def conta_de_api() -> bool:
     """O usuário atual está em `CONTAS_API`? O arquivo é aberto sem seguir atalho e conferido no próprio descritor:
-    arquivo comum, um nome só, dono e grupo root e modo 0644. Sem arquivo, não está; inseguro, `Recusado`."""
+    arquivo comum, um nome só, dono e grupo root e modo 0644. Sem arquivo, não está; inseguro, também não (com aviso)."""
     nome = pwd.getpwuid(os.getuid()).pw_name
     if not isinstance(nome, str) or not _USUARIO.fullmatch(nome) or nome == "root":
         return False
     try:
         fd = os.open(CONTAS_API, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError as erro:
-        # sem arquivo ou ilegível para ele: não há chave, e a assinatura segue; atalho (ELOOP) e o resto são recusa
+        # sem arquivo ou ilegível para ele: não há chave, e a assinatura segue; atalho (ELOOP) e o resto, inseguro
         if erro.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):
             return False
-        raise Recusado("lista de contas de API insegura") from None
+        return _lista_insegura()
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_gid != 0
                 or stat.S_IMODE(info.st_mode) != 0o644):
-            raise Recusado("lista de contas de API insegura")
+            return _lista_insegura()
         bruto = os.read(fd, MAX_LISTA_DE_CONTAS + 1)
     finally:
         os.close(fd)
@@ -385,12 +395,7 @@ def _repassar(origem, destino, chave: str) -> None:
 
 
 def _tem_chave_de_api(executor: str) -> bool:
-    if executor != "claude":
-        return False
-    try:
-        return conta_de_api()
-    except Recusado:
-        return False
+    return executor == "claude" and conta_de_api()
 
 
 def conferir(executor: str) -> dict:

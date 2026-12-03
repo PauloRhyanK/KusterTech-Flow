@@ -722,6 +722,7 @@ class ContasExtrasTest(unittest.TestCase):
         self.config.contas["fabrica-api"] = cfg.Conta("fabrica-api", "claude", FALSO, ("opus", "sonnet"), "api")
         self.agentes["fabrica-api"] = AgenteDeContaFalso(base / "agente-fabrica-api", "fabrica-api", conferido_api,
                                                          self.rodadas)
+        self.agentes["fabrica-api"].isolado = True  # a chave só roda em agente isolado (como na produção)
 
     def test_conta_api_com_a_chave_e_declarada_e_executa(self):
         """Tarefa 8: a conta `api` vale pelo `api` do conferir; o login de assinatura não conta para ela."""
@@ -732,6 +733,18 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(f.contas, "fabrica,fabrica-reserva,fabrica-api")
         self.assertEqual(self.rodadas, [("fabrica-api", FALSO)])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_conta_api_no_agente_isolado_de_verdade_e_declarada(self):
+        """Revisão final C1: passa pelo `AgenteIsolado.conferir` real (o JSON do auxiliar), não pelo falso."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        self.agentes["fabrica-api"] = workspace.AgenteIsolado("fabrica-api", auxiliar="/usr/local/sbin/fabrica-agente")
+
+        def auxiliar(args, *a, **k):
+            return subprocess.CompletedProcess(args, 0, b'{"login": false, "assinatura": false, "api": true}', b"")
+
+        w = self.worker(FlowFalso([]))
+        with mock.patch.object(workspace.subprocess, "run", auxiliar):
+            self.assertEqual(w.contas_declaradas(), "fabrica,fabrica-reserva,fabrica-api")
 
     def test_conta_api_sem_a_chave_nao_e_declarada_nem_roda(self):
         for conferido in ({"login": False, "assinatura": False, "api": False},
@@ -784,6 +797,19 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(self.rodadas, [])
         self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "tarefa da chave de API sem a chave")
 
+    def test_chave_em_agente_sem_isolamento_e_recusada_sem_rodar(self):
+        """Revisão final: sem o auxiliar isolado ninguém tira a chave da entrada; não roda."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        self.agentes["fabrica-api"].isolado = False
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+        chamadas = []
+        w.rodar = lambda *a, **kw: chamadas.append(kw)
+        w.ciclo()
+        self.assertEqual(chamadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "chave de API exige agente isolado"})
+
     def test_chave_vai_como_segredo_ao_rodar_e_nao_ao_comando(self):
         self._com_conta_api({"login": False, "assinatura": False, "api": True})
         f = FlowFalso([self._tarefa_da_chave()])
@@ -827,6 +853,8 @@ class ContasExtrasTest(unittest.TestCase):
         self._com_conta_api({"login": False, "assinatura": False, "api": True})
 
         class Vazador(AgenteDeContaFalso):
+            isolado = True
+
             def entregar(self, execucao_id):
                 (self.pasta(execucao_id) / "vazou.txt").write_text(f"token={CHAVE}\n")
                 return super().entregar(execucao_id)

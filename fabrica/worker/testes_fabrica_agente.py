@@ -521,7 +521,15 @@ class ContaDeApiTest(unittest.TestCase):
         self.assertIs(self._com(self._ambiente(), fa.conta_de_api), False)
         self.assertIs(self._conferir()[0]["api"], False)
 
-    def test_lista_insegura_e_recusada(self):
+    def _api_com_aviso(self, remendos) -> bool:
+        """Revisão final (decisão 4): lista insegura vale como "fora da lista", com um aviso fixo no stderr."""
+        erro = io.StringIO()
+        with mock.patch.object(fa.sys, "stderr", erro):
+            resultado = self._com(remendos, fa.conta_de_api)
+        self.assertEqual(erro.getvalue(), "fabrica-agente: lista de contas de API insegura; ignorada\n")
+        return resultado
+
+    def test_lista_insegura_vale_como_fora_da_lista_com_aviso(self):
         casos = {
             "modo 0664": dict(modo=0o664),
             "modo 0600": dict(modo=0o600),
@@ -531,19 +539,16 @@ class ContaDeApiTest(unittest.TestCase):
         }
         for nome, kw in casos.items():
             with self.subTest(nome):
-                with self.assertRaises(fa.Recusado) as caso:
-                    self._com(self._ambiente(**kw), fa.conta_de_api)
-                self.assertEqual(str(caso.exception), "lista de contas de API insegura")
-                self.assertIs(self._conferir(**kw)[0]["api"], False)
+                self.assertIs(self._api_com_aviso(self._ambiente(**kw)), False)
+                with mock.patch.object(fa.sys, "stderr", io.StringIO()):
+                    self.assertIs(self._conferir(**kw)[0]["api"], False)
 
-    def test_atalho_para_a_lista_e_recusado(self):
+    def test_atalho_para_a_lista_vale_como_fora_da_lista(self):
         verdadeiro = self.base / "outro"
         verdadeiro.write_text(f"{self.USUARIO}\n")
         self.lista.unlink()
         self.lista.symlink_to(verdadeiro)
-        with self.assertRaises(fa.Recusado) as caso:
-            self._com(self._ambiente(), fa.conta_de_api)
-        self.assertEqual(str(caso.exception), "lista de contas de API insegura")
+        self.assertIs(self._api_com_aviso(self._ambiente()), False)
 
     def test_lista_ilegivel_ou_sem_pasta_nao_e_conta_de_api(self):
         for numero in (errno.EACCES, errno.ENOTDIR, errno.ENOENT):
@@ -553,14 +558,12 @@ class ContaDeApiTest(unittest.TestCase):
 
     def test_eloop_continua_inseguro(self):
         remendos = [*self._ambiente(), mock.patch.object(fa.os, "open", side_effect=OSError(errno.ELOOP, "x"))]
-        with self.assertRaises(fa.Recusado):
-            self._com(remendos, fa.conta_de_api)
+        self.assertIs(self._api_com_aviso(remendos), False)
 
-    def test_fifo_no_lugar_da_lista_e_recusado_sem_travar(self):
+    def test_fifo_no_lugar_da_lista_vale_como_fora_sem_travar(self):
         self.lista.unlink()
         os.mkfifo(self.lista)
-        with self.assertRaises(fa.Recusado):
-            self._com(self._ambiente(), fa.conta_de_api)
+        self.assertIs(self._api_com_aviso(self._ambiente()), False)
 
     def test_usuario_root_ou_estranho_nao_e_conta_de_api(self):
         for nome in ("root", "../fabrica-api", "Fabrica"):
@@ -667,8 +670,20 @@ class ContaDeApiTest(unittest.TestCase):
         self.assertEqual(str(self._recusa(b"lixo\n")), "chave de API inválida")
         self.assertEqual(str(self._recusa(b"")), "chave de API inválida")
 
-    def test_lista_insegura_recusa_a_execucao(self):
-        self.assertEqual(str(self._recusa((CHAVE_FALSA + "\n").encode(), modo=0o664)), "lista de contas de API insegura")
+    def test_lista_insegura_deixa_a_conta_de_api_sem_assinatura_recusada(self):
+        with mock.patch.object(fa.sys, "stderr", io.StringIO()):
+            erro = self._recusa((CHAVE_FALSA + "\n").encode(), modo=0o664)
+        self.assertIn("assinatura", str(erro))
+
+    def test_lista_insegura_nao_atrapalha_a_conta_de_assinatura(self):
+        (self.real / ".claude").mkdir()
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        aviso = io.StringIO()
+        with mock.patch.object(fa.sys, "stderr", aviso):
+            visto = self._rodar(b"prompt do turno", usuario="fabrica", modo=0o664)
+        self.assertIsNone(visto["chave"])
+        self.assertEqual(visto["entrada"], "prompt do turno")
+        self.assertIn("lista de contas de API insegura; ignorada", aviso.getvalue())
 
     def test_usuario_da_lista_com_outro_executor_e_recusado(self):
         (self.real / ".codex").mkdir()

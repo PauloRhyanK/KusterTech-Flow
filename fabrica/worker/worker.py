@@ -53,6 +53,7 @@ CAMPO_DO_PACOTE = {
 }
 CONFERIR_CONTAS_S = 600
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
+MOTIVO_CHAVE_SEM_ISOLAMENTO = "chave de API exige agente isolado"
 MOTIVO_SEM_CHAVE = "tarefa da chave de API sem a chave"
 MOTIVO_CHAVE_NO_PACOTE = "pacote com a chave de API"
 MOTIVO_CHAVE_EM_CONTA_COMUM = "chave de API em conta que não é de API"
@@ -639,6 +640,9 @@ class Worker:
             return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_EM_CONTA_COMUM)
         if self._chave is not None and adaptador is not adaptador_claude:
             return adaptador_claude.Saida("falha_tecnica", motivo="a chave de API só vale para o Claude")
+        if self._chave is not None and not agente.isolado:
+            # a primeira linha da entrada só é consumida (e tirada do alcance do agente) pelo auxiliar isolado
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_SEM_ISOLAMENTO)
         if self._orcamento is not None and adaptador is not adaptador_claude:
             return adaptador_claude.Saida("falha_tecnica", motivo="orçamento só vale para a chave do Claude")
         if self._orcamento is not None:
