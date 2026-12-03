@@ -3,12 +3,13 @@
  * eventos idempotentes. As decisões são as funções puras de `etapas.ts`, `reserva.ts` e `agenda.ts`; aqui só
  * se lê, trava e grava.
  */
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { conferirMudanca, mudancaSchema, situacaoDaEtapa, type Andamento } from './mudanca'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import { chaveDosSegredos, cifrarSegredo, MENSAGEM_SEM_CHAVE } from '@/lib/segredos'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { conferirReutilizacao } from '@/modules/conhecimento/model'
 import { itensVisiveis } from '@/modules/conhecimento/service'
@@ -51,6 +52,12 @@ import type {
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
 import { lerContasDeclaradas } from './contas'
+import {
+  contextoDaChave,
+  finalDaChave,
+  normalizarChaveDaApi,
+  validarEdicao,
+} from './edicao-da-conta'
 import { contasLigadas } from './contas-do-banco'
 import {
   lerRisco,
@@ -491,15 +498,198 @@ export async function alternarConta(
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const atual = await db.contaDeExecucao.findUnique({
     where: { chave },
-    select: { rotulo: true, ligada: true },
+    select: { rotulo: true, ligada: true, tipo: true, chaveApiCifrada: true },
   })
   if (!atual) throw new ErroDeDominio('Conta não encontrada.')
   if (atual.ligada === ligada) return { rotulo: atual.rotulo, ligada }
+  if (ligada && atual.tipo === 'api' && atual.chaveApiCifrada === null) {
+    throw new ErroDeDominio('Salve a chave antes de ligar.')
+  }
   await db.contaDeExecucao.update({
     where: { chave },
     data: { ligada, atualizadaPorId: sujeito.usuarioId },
   })
   return { rotulo: atual.rotulo, ligada }
+}
+
+function eventoDaConta(
+  chave: string,
+  tipo: string,
+  dados: Prisma.InputJsonValue,
+): Prisma.EventoOperacionalUncheckedCreateInput {
+  return {
+    idExterno: randomUUID(),
+    entidade: 'conta',
+    entidadeId: chave,
+    tipo,
+    origem: 'painel',
+    dados,
+  }
+}
+
+/**
+ * Guarda a chave de API da Anthropic, cifrada, na conta de API. A chave aberta não volta nem entra em
+ * evento ou em mensagem de erro: só os 4 últimos caracteres.
+ */
+export async function salvarChaveDaApi(
+  sujeito: Sujeito,
+  conta: string,
+  bruta: string,
+): Promise<{ rotulo: string; final: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave: conta },
+    select: { rotulo: true, tipo: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  if (atual.tipo !== 'api') throw new ErroDeDominio('Só a conta de API guarda chave.')
+  const chave = normalizarChaveDaApi(bruta)
+  if (chave === null) throw new ErroDeDominio('Chave da Anthropic inválida.')
+  let segredos: Buffer | null
+  try {
+    segredos = chaveDosSegredos(process.env)
+  } catch {
+    segredos = null
+  }
+  if (segredos === null) throw new ErroDeDominio(MENSAGEM_SEM_CHAVE)
+  const final = finalDaChave(chave)
+  const agora = new Date()
+  await db.$transaction([
+    db.contaDeExecucao.update({
+      where: { chave: conta },
+      data: {
+        chaveApiCifrada: cifrarSegredo(chave, contextoDaChave(conta), segredos),
+        chaveApiFinal: final,
+        chaveApiTrocadaEm: agora,
+        chaveApiTrocadaPorId: sujeito.usuarioId,
+        atualizadaPorId: sujeito.usuarioId,
+      },
+    }),
+    db.eventoOperacional.create({
+      data: {
+        ...eventoDaConta(conta, 'chave_api_salva', { por: sujeito.usuarioId, final }),
+        em: agora,
+      },
+    }),
+  ])
+  return { rotulo: atual.rotulo, final }
+}
+
+/** Apaga a chave de API e desliga a conta (conta de API sem chave não pode ficar ligada). */
+export async function apagarChaveDaApi(
+  sujeito: Sujeito,
+  conta: string,
+): Promise<{ rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave: conta },
+    select: { rotulo: true, tipo: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  if (atual.tipo !== 'api') throw new ErroDeDominio('Só a conta de API guarda chave.')
+  await db.$transaction([
+    db.contaDeExecucao.update({
+      where: { chave: conta },
+      data: {
+        chaveApiCifrada: null,
+        chaveApiFinal: null,
+        chaveApiTrocadaEm: null,
+        chaveApiTrocadaPorId: null,
+        ligada: false,
+        atualizadaPorId: sujeito.usuarioId,
+      },
+    }),
+    db.eventoOperacional.create({
+      data: eventoDaConta(conta, 'chave_api_apagada', { por: sujeito.usuarioId }),
+    }),
+  ])
+  return { rotulo: atual.rotulo }
+}
+
+/** Muda nome, modelos liberados e modelo padrão de uma conta, pelas regras de `validarEdicao`. */
+export async function editarConta(
+  sujeito: Sujeito,
+  conta: string,
+  entrada: { rotulo: string; modelos: string[]; modeloPadrao: string },
+): Promise<{ rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave: conta },
+    select: { executor: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  const r = validarEdicao(atual.executor, entrada)
+  if (!r.ok) throw new ErroDeDominio(r.erro)
+  const { rotulo, modelos, modeloPadrao } = r.valor
+  await db.$transaction([
+    db.contaDeExecucao.update({
+      where: { chave: conta },
+      data: { rotulo, modelos, modeloPadrao, atualizadaPorId: sujeito.usuarioId },
+    }),
+    db.eventoOperacional.create({
+      data: eventoDaConta(conta, 'conta_editada', {
+        por: sujeito.usuarioId,
+        rotulo,
+        modelos,
+        modeloPadrao,
+      }),
+    }),
+  ])
+  return { rotulo }
+}
+
+/**
+ * Troca a `ordem` da conta com a vizinha (acima = mais cedo na fila). Transação Serializable com nova
+ * tentativa em conflito de concorrência, para nunca deixar ordem repetida. Na ponta não muda nada.
+ */
+export async function moverConta(
+  sujeito: Sujeito,
+  conta: string,
+  direcao: 'acima' | 'abaixo',
+): Promise<void> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const TENTATIVAS = 5
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      await db.$transaction(
+        async (tx) => {
+          const todas = await tx.contaDeExecucao.findMany({
+            orderBy: [{ ordem: 'asc' }, { chave: 'asc' }],
+            select: { chave: true, ordem: true },
+          })
+          const i = todas.findIndex((c) => c.chave === conta)
+          if (i < 0) throw new ErroDeDominio('Conta não encontrada.')
+          const j = direcao === 'acima' ? i - 1 : i + 1
+          const vizinha = todas[j]
+          if (!vizinha) return
+          const propria = todas[i]!
+          // se as duas já têm a mesma ordem (dado antigo), a troca desempata pela posição na lista
+          const [ordemPropria, ordemVizinha] =
+            propria.ordem === vizinha.ordem
+              ? direcao === 'acima'
+                ? [propria.ordem, propria.ordem + 1]
+                : [propria.ordem + 1, propria.ordem]
+              : [vizinha.ordem, propria.ordem]
+          await tx.contaDeExecucao.update({
+            where: { chave: propria.chave },
+            data: { ordem: ordemPropria, atualizadaPorId: sujeito.usuarioId },
+          })
+          await tx.contaDeExecucao.update({
+            where: { chave: vizinha.chave },
+            data: { ordem: ordemVizinha, atualizadaPorId: sujeito.usuarioId },
+          })
+          await tx.eventoOperacional.create({
+            data: eventoDaConta(conta, 'conta_movida', { por: sujeito.usuarioId, direcao }),
+          })
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      )
+      return
+    } catch (e) {
+      const conflito = e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034'
+      if (!conflito || tentativa >= TENTATIVAS) throw e
+    }
+  }
 }
 
 /** O que o worker conferiu do toolkit no último pedido (para a Operação). */
