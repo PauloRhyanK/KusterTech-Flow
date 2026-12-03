@@ -116,6 +116,79 @@ class WorkspaceTest(unittest.TestCase):
         c2 = self.preparar(EX2)
         self.assertTrue((self.agente(c2) / "a.txt").exists())
 
+    def _divergir(self, no_branch: dict, na_base: dict):
+        """Branch `fabrica/abc` com `no_branch` e a base `main` andando com `na_base`, as duas no remoto."""
+        trabalho = pathlib.Path(tempfile.mkdtemp()) / "t"
+        git("clone", "-q", str(self.remoto), str(trabalho), cwd=trabalho.parent)
+        cfg = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("checkout", "-qb", "fabrica/abc", cwd=trabalho)
+        for nome, texto in no_branch.items():
+            (trabalho / nome).write_text(texto)
+        git("add", "-A", cwd=trabalho)
+        git(*cfg, "commit", "-qm", "branch", cwd=trabalho)
+        git("push", "-q", "origin", "fabrica/abc", cwd=trabalho)
+        git("checkout", "-q", "main", cwd=trabalho)
+        if not na_base:
+            return
+        for nome, texto in na_base.items():
+            (trabalho / nome).write_text(texto)
+        git("add", "-A", cwd=trabalho)
+        git(*cfg, "commit", "-qm", "base", cwd=trabalho)
+        git("push", "-q", "origin", "main", cwd=trabalho)
+
+    def _base_no_branch(self) -> bool:
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "main", "fabrica/abc"], cwd=self.remoto
+        ).returncode == 0
+
+    def test_juntar_base_sem_conflito_entra_na_entrega(self):
+        self._divergir({"etapa.txt": "e\n"}, {"base.txt": "b\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+        self.ws.levar_ao_agente(c)
+        self.assertTrue((self.agente(c) / "base.txt").exists())
+        self.assertTrue(self.ws.tem_mudancas(c))  # a base juntada, mesmo sem o agente mudar nada
+        self.ws.entregar(c, "fabrica/abc", "fabrica: atualiza com a base", self.url)
+        self.assertTrue(self._base_no_branch())
+        self.assertEqual(self.ws.arquivos_do_diff(c, "main"), ["etapa.txt"])
+
+    def test_juntar_base_com_conflito_entrega_os_marcadores_e_aceita_a_resolucao(self):
+        self._divergir({"LEIA.md": "do branch\n"}, {"LEIA.md": "da base\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), ["LEIA.md"])
+        self.ws.levar_ao_agente(c)
+        self.assertIn("<<<<<<<", (self.agente(c) / "LEIA.md").read_text())
+        (self.agente(c) / "LEIA.md").write_text("da base e do branch\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.conflitos_restantes(c, ["LEIA.md"]), [])
+        self.ws.entregar(c, "fabrica/abc", "fabrica: resolve o conflito", self.url)
+        self.assertTrue(self._base_no_branch())
+        self.assertEqual(git("show", "fabrica/abc:LEIA.md", cwd=self.remoto), "da base e do branch")
+
+    def test_conflito_em_arquivo_com_acento_e_apontado_pelo_nome_real(self):
+        self._divergir({"ação.md": "do branch\n"}, {"ação.md": "da base\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        conflitos = self.ws.juntar_base(c, "main")
+        self.assertEqual(conflitos, ["ação.md"])
+        self.ws.levar_ao_agente(c)
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.conflitos_restantes(c, conflitos), ["ação.md"])
+
+    def test_conflito_sem_resolver_e_apontado(self):
+        self._divergir({"LEIA.md": "do branch\n"}, {"LEIA.md": "da base\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        conflitos = self.ws.juntar_base(c, "main")
+        self.ws.levar_ao_agente(c)
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.conflitos_restantes(c, conflitos), ["LEIA.md"])
+
+    def test_juntar_base_ja_em_dia_nao_muda_nada(self):
+        self._divergir({"etapa.txt": "e\n"}, {})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+        self.ws.levar_ao_agente(c)
+        self.assertFalse(self.ws.tem_mudancas(c))
+
     def test_limpar_e_limpar_tudo(self):
         c = self.preparar()
         self.ws.limpar(c)

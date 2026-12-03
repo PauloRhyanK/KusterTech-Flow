@@ -250,6 +250,37 @@ class Workspace:
     def _git_limpa(self, copia: Copia, *args, cabecalho: str | None = None) -> str:
         return _git("--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa), *args, cwd=copia.limpa, cabecalho=cabecalho)
 
+    def juntar_base(self, copia: Copia, base: str) -> list[str]:
+        """Junta a base no head da cópia sem commitar (o commit da entrega fecha o merge). Devolve os arquivos em
+        conflito, que ficam com os marcadores para o agente resolver; base já contida não muda nada."""
+        try:
+            p = subprocess.run(
+                ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+                 "merge", "--no-commit", "--no-ff", "-q", f"refs/heads/{base}"],
+                cwd=copia.limpa, capture_output=True, text=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+            )
+        except subprocess.TimeoutExpired:
+            raise ErroDeGit(f"git merge passou de {PRAZO_DO_GIT_S} s") from None
+        # -z: nome com acento ou espaço vem cru (sem aspas nem escape), para achar o arquivo depois
+        saida = self._git_limpa(copia, "diff", "--name-only", "-z", "--diff-filter=U")
+        conflitos = [a for a in saida.split("\0") if a]
+        if p.returncode != 0 and not conflitos:
+            raise ErroDeGit(f"git merge da base falhou (código {p.returncode})")
+        return conflitos
+
+    def conflitos_restantes(self, copia: Copia, arquivos: list[str]) -> list[str]:
+        """Dos arquivos que tiveram conflito, os que ainda têm marcador (depois de `tem_mudancas` trazer o agente)."""
+        restantes = []
+        for nome in arquivos:
+            caminho = copia.limpa / nome
+            if caminho.is_symlink() or not caminho.is_file():
+                continue  # apagado pelo agente: resolveu removendo
+            linhas = caminho.read_text(errors="replace").splitlines()
+            # só as pontas: "=======" sozinho é sublinhado de título em Markdown
+            if any(linha.startswith(("<<<<<<< ", ">>>>>>> ")) for linha in linhas):
+                restantes.append(nome)
+        return restantes
+
     def levar_ao_agente(self, copia: Copia, extras: dict[str, str] | None = None) -> None:
         self.agente.receber(copia.execucao_id, fabrica_agente.empacotar(str(copia.limpa), extras or {}))
 

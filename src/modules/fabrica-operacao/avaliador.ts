@@ -10,6 +10,7 @@ import { estadoDoCi } from '@/modules/decidir/cartao'
 import type { FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
 import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
+  aplicarConflitoComABase,
   aplicarDecisaoDeGate,
   confirmarMerge,
   type EstadoDaEtapa,
@@ -57,7 +58,9 @@ function paraEtapa(l: Linha): Etapa {
 
 /**
  * Aplica a decisão uma vez só por rodada, com a etapa travada e ainda no mesmo head. A rodada é o número de
- * correções: uma etapa que volta aos gates no mesmo head (correção sem push) é decidida de novo.
+ * execuções do agente na etapa: cada volta aos gates vem de uma, então a etapa que volta no mesmo head
+ * (correção sem push, ou retomada pelo dono depois de escalar) é decidida de novo; repetir o ciclo sem
+ * execução nova não aplica a mesma decisão duas vezes.
  */
 async function aplicar(
   etapaId: string,
@@ -85,7 +88,9 @@ async function aplicar(
       },
     })
     if (l.estado !== 'aguardando_gates' || l.headSha !== head) return false
-    const rodada = l.correcoes
+    const rodada = await tx.execucaoOperacional.count({
+      where: { etapaId, finalidade: 'executar' },
+    })
     const { count } = await tx.eventoOperacional.createMany({
       data: [
         {
@@ -109,7 +114,8 @@ async function aplicar(
         correcoes: nova.correcoes,
         motivo: nova.motivo,
         // o que o gate pediu fica guardado à parte: falhas técnicas depois não apagam
-        ...(decisao === 'corrigir' && nova.estado === 'pendente'
+        falhasTecnicas: nova.falhasTecnicas,
+        ...((decisao === 'corrigir' || decisao === 'nao_mergeavel') && nova.estado === 'pendente'
           ? { pedidoDeCorrecao: nova.motivo }
           : {}),
       },
@@ -241,13 +247,8 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
   }
   if (merge.motivo === 'nao_mergeavel') {
-    await aplicar(
-      l.id,
-      pr.head,
-      'nao_mergeavel',
-      bloquear('o GitHub recusou o merge (conflito com a base ou regra do repositório)'),
-      agora,
-    )
+    // a base andou: o agente atualiza o branch e resolve (o worker junta a base antes de rodá-lo)
+    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
 }
