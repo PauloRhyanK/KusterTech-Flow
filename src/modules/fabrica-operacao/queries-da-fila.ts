@@ -121,9 +121,15 @@ export async function obterFilaDaDemanda(
         agora,
       )
       if ('espera' in r) {
-        const primeira = declaradas.find((c) => c.chave === d.filaDeContas[0])
-        const semChave =
-          r.motivo === 'desligada' && primeira?.tipo === 'api' && primeira.temChave !== true
+        // direto da conta, ligada ou não: a conta de API sem chave fica desligada, fora das declaradas
+        const primeira =
+          r.motivo === 'desligada'
+            ? await db.contaDeExecucao.findUnique({
+                where: { chave: d.filaDeContas[0] },
+                select: { tipo: true, chaveApiCifrada: true },
+              })
+            : null
+        const semChave = primeira?.tipo === 'api' && primeira.chaveApiCifrada === null
         situacao = {
           tipo: 'esperando',
           motivo: r.motivo,

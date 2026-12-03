@@ -63,7 +63,7 @@ export function EditarConta({
       <Sheet open={aberta} onOpenChange={setAberta}>
         <SheetContent
           side="right"
-          className="w-full overflow-y-auto bg-surface-elevated px-5 pb-6 sm:max-w-[420px]"
+          className="overflow-y-auto bg-surface-elevated px-5 pb-6 data-[side=right]:w-full data-[side=right]:sm:max-w-[420px]"
         >
           <FolhaDaConta
             cartao={cartao}

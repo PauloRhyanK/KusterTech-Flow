@@ -81,6 +81,15 @@ describe('FolhaDaConta (assinatura)', () => {
     expect(padrao).toHaveValue('opus')
   })
 
+  test('no celular a folha ocupa a tela; do sm para cima, até 420px', () => {
+    renderizar(cartao({}))
+    const classes = screen.getByRole('dialog', { name: 'Editar conta' }).className.split(/\s+/)
+    expect(classes).toContain('data-[side=right]:w-full')
+    expect(classes).toContain('data-[side=right]:sm:max-w-[420px]')
+    expect(classes).not.toContain('data-[side=right]:w-3/4')
+    expect(classes).not.toContain('data-[side=right]:sm:max-w-sm')
+  })
+
   test('mostra nome, identificação da conta e a posição na fila', () => {
     renderizar(cartao({}))
     expect(screen.getByRole('dialog', { name: 'Editar conta' })).toBeInTheDocument()
@@ -172,6 +181,10 @@ describe('FolhaDaConta (envios)', () => {
     const form = moverMock.mock.calls[0]![1]
     expect(form.get('conta')).toBe('fabrica-reserva')
     expect(form.get('direcao')).toBe('acima')
+    // o envio anterior termina antes do segundo clique (o botão fica desabilitado enquanto envia)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Descer na fila' })).toBeEnabled(),
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Descer na fila' }))
     await waitFor(() => expect(moverMock).toHaveBeenCalledTimes(2))
     expect(moverMock.mock.calls[1]![1].get('direcao')).toBe('abaixo')

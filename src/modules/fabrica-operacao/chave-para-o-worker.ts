@@ -24,7 +24,7 @@ async function registrarIlegivel(conta: string): Promise<void> {
       entidade: 'conta',
       entidadeId: conta,
       tipo: 'chave_api_ilegivel',
-      origem: 'painel',
+      origem: 'worker',
       dados: {},
     },
   })

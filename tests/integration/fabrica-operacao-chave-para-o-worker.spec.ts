@@ -162,7 +162,12 @@ describe('tarefa da demanda', () => {
     expect(etapaA.estado).toBe('pendente')
     const eventos = await ilegiveis()
     expect(eventos).toHaveLength(1)
-    expect(eventos[0]).toMatchObject({ entidade: 'conta', entidadeId: 'fabrica-api', dados: {} })
+    expect(eventos[0]).toMatchObject({
+      entidade: 'conta',
+      entidadeId: 'fabrica-api',
+      origem: 'worker',
+      dados: {},
+    })
     expect(JSON.stringify(eventos.map((e) => e.dados))).not.toContain(CHAVE_API_DE_TESTE)
     // o worker pergunta de novo: o aviso não se repete
     expect(await pegarTarefa(w1, AGORA)).toBeNull()

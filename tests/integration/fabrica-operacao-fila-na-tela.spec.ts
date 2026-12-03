@@ -162,14 +162,16 @@ describe('fila de contas na tela', () => {
 
   test('primeira conta é a chave sem chave salva: esperando, com o texto da situação', async () => {
     await plano(demandaId, [etapa('a')])
+    // como fica de verdade: sem chave, a conta de API está desligada (apagar a chave desliga; ligar sem chave é recusado)
     await db.contaDeExecucao.update({
       where: { chave: 'fabrica-api' },
-      data: { chaveApiCifrada: null },
+      data: { chaveApiCifrada: null, ligada: false },
     })
     const fila = await obterFilaDaDemanda(demandaId, AGORA)
     expect(fila).toMatchObject({
       situacao: { tipo: 'esperando', motivo: 'desligada', semChave: true },
     })
+    // o texto "Chave de API sem chave configurada" sai de `semChave` (contas-da-demanda.test.tsx)
   })
 
   test('as contas da criação trazem o rótulo do dono', async () => {
