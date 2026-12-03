@@ -177,36 +177,77 @@ const BUSCA_DE_TEXTO = String.raw`grep -q[FE]? '(?!-)[^'\n]*' (?![/-])(?![^ ]*\.
 const PARTE = `(?:${PNPM_CONHECIDO}|${BUSCA_DE_TEXTO})`
 const VERIFICACAO_DA_POLITICA = new RegExp(`^${PARTE}(?: && ${PARTE})*$`)
 
-/**
- * "Vai sozinho" de baixo risco: a política aprova sem o dono quando o crítico aprovou, sem tela, com a
- * triagem do plano em risco baixo e nenhum arquivo sensível nem comando de verificação fora da lista. A
- * validação determinística (repositório da demanda, caminhos protegidos) já passou antes do crítico.
- * Qualquer outro caso vai ao dono.
- */
-export function aprovavelPelaPolitica(e: {
+/** Os mesmos rótulos da tela; aqui para esta regra pura não depender da apresentação. */
+const NOME_DO_NIVEL: Record<NivelDaDemanda, string> = {
+  planejar_comigo: 'Planejar comigo',
+  aprovar_desenho: 'Aprovar desenho',
+  vai_sozinho: 'Vai sozinho',
+}
+const NOME_DO_RISCO: Record<string, string> = { medio: 'médio' }
+
+interface PlanoParaAPolitica {
   nivel: NivelDaDemanda
   temTela: boolean
   conteudo: unknown
   critica: 'aprovado' | 'ajustar' | null
-  /** Achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
-  achadosMedios: number
+  /** Textos dos achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
+  achadosMedios: string[]
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
-}): boolean {
-  const sensivel = e.etapas.some((et) => et.arquivos.some(ehArquivoSensivel))
-  const verificacaoConhecida = e.etapas.every(
-    (et) => et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim()),
+}
+
+/**
+ * Por que o plano precisa do dono, em português simples, um item por motivo. Lista vazia: "vai sozinho" de baixo
+ * risco, que a política aprova sem ele (crítico aprovou, sem tela, triagem em risco baixo, sem achado médio e
+ * nenhum arquivo sensível nem comando de verificação fora da lista). A validação determinística (repositório da
+ * demanda, caminhos protegidos) já passou antes do crítico.
+ */
+export function motivosParaODono(e: PlanoParaAPolitica): string[] {
+  const sensiveis = new Set(e.etapas.flatMap((et) => et.arquivos.filter(ehArquivoSensivel)))
+  const foraDaLista = new Set(
+    e.etapas
+      .filter((et) => et.tipo === 'implementacao')
+      .map((et) => et.verificacao.trim())
+      .filter((comando) => !VERIFICACAO_DA_POLITICA.test(comando)),
   )
-  if (sensivel || !verificacaoConhecida || e.achadosMedios > 0) return false
   const triagem =
     typeof e.conteudo === 'object' && e.conteudo !== null
-      ? (e.conteudo as { triagem?: { risco?: unknown } }).triagem
+      ? (e.conteudo as { triagem?: { risco?: unknown } | null }).triagem
       : undefined
-  return (
-    e.nivel === 'vai_sozinho' &&
-    !e.temTela &&
-    e.critica === 'aprovado' &&
-    triagem?.risco === 'baixo'
-  )
+  const risco = triagem?.risco
+
+  const motivos = [
+    ...[...sensiveis].map((arquivo) => `O plano mexe em um arquivo sensível: ${arquivo}`),
+    ...[...foraDaLista].map((comando) =>
+      comando === ''
+        ? 'Há uma etapa de implementação sem comando de verificação.'
+        : `O comando de verificação não está na lista conhecida: “${comando}”`,
+    ),
+    ...e.achadosMedios.map((texto) => `O crítico apontou um risco médio: ${texto}`),
+  ]
+  if (risco !== 'baixo') {
+    motivos.push(
+      typeof risco === 'string'
+        ? `A triagem classificou o risco como ${NOME_DO_RISCO[risco] ?? risco}.`
+        : 'A triagem do plano não informa o risco.',
+    )
+  }
+  if (e.temTela) motivos.push('A demanda tem tela.')
+  if (e.nivel !== 'vai_sozinho') {
+    motivos.push(`O nível da demanda é “${NOME_DO_NIVEL[e.nivel]}”, não “Vai sozinho”.`)
+  }
+  if (e.critica !== 'aprovado') {
+    motivos.push(
+      e.critica === 'ajustar'
+        ? 'O crítico não aprovou o plano: pediu ajustes.'
+        : 'O plano não foi aprovado pelo crítico: não há crítica.',
+    )
+  }
+  return motivos
+}
+
+/** A política aprova sem o dono só quando não há motivo para chamá-lo. */
+export function aprovavelPelaPolitica(e: PlanoParaAPolitica): boolean {
+  return motivosParaODono(e).length === 0
 }
 
 // ---------------------------------------------------------------- filhas do plano mestre (E14b)

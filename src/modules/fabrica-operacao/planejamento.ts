@@ -1154,7 +1154,7 @@ async function aplicarDoCritico(
       temTela: revisao.plano.demanda.temTela,
       conteudo: revisao.conteudo,
       critica: critica.veredito,
-      achadosMedios: critica.achados.filter((a) => a.gravidade === 'media').length,
+      achadosMedios: critica.achados.filter((a) => a.gravidade === 'media').map((a) => a.texto),
       etapas: (revisao.etapasPropostas ?? []) as {
         arquivos: string[]
         verificacao: string
