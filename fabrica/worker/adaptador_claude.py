@@ -202,12 +202,18 @@ def rodar(
     Codex no Estúdio, que não cabe com folga como argumento).
     `segredo` (a chave de API): vai como a primeira linha da entrada padrão, por um pipe, antes da `entrada`;
     nunca por argumento, ambiente ou arquivo (o auxiliar lê a linha e deixa o resto para o processo filho)."""
+    feito = []
+
+    def encerrar() -> None:  # uma vez só: o `_rodar` chama antes de esperar a escritora, este cobre o resto
+        if ao_encerrar is not None and not feito:
+            feito.append(True)
+            ao_encerrar()
+
     try:
         return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"],
-                      entrada, segredo)
+                      entrada, segredo, encerrar)
     finally:
-        if ao_encerrar is not None:
-            ao_encerrar()
+        encerrar()
 
 
 def _alimentar(fd: int, dados: bytes) -> None:
@@ -221,7 +227,7 @@ def _alimentar(fd: int, dados: bytes) -> None:
 
 
 def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar, entrada=None,
-           segredo=None) -> Saida:
+           segredo=None, encerrar=None) -> Saida:
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out, tempfile.TemporaryFile(
         "w+", encoding="utf-8", errors="replace"
     ) as err, tempfile.TemporaryFile("w+", encoding="utf-8") as pedido:
@@ -275,9 +281,14 @@ def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, cl
                 pass
             out.seek(0)
             err.seek(0)
-            return classificar(proc.returncode, out.read(), err.read()[-2000:], agora())
+            saida, erro = out.read(), err.read()
+            if segredo:  # antes de qualquer corte: um pedaço da chave não casaria mais
+                saida, erro = saida.replace(segredo, "[chave]"), erro.replace(segredo, "[chave]")
+            return classificar(proc.returncode, saida, erro[-2000:], agora())
         finally:
             if escritor is not None and escritor.is_alive():
+                if encerrar is not None:
+                    encerrar()  # o auxiliar mata o que sobrou e solta a escritora, em vez de esperar o prazo
                 escritor.join(timeout=5)
 
 

@@ -860,6 +860,35 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(worker.mascarar(f"a {CHAVE} b {CHAVE}", CHAVE), "a [chave] b [chave]")
         self.assertEqual(worker.mascarar("texto", None), "texto")
 
+    def test_chave_cortada_pelo_limite_do_motivo_nao_deixa_pedaco(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        chave = "sk-ant-" + "Zq9_" * 8
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0,
+                              chaveApi=chave)])
+        w = self.worker(f)
+
+        def explode(*a, **kw):
+            sobra = worker.LIMITE_DO_MOTIVO - len("erro no worker: RuntimeError: ") - 25
+            raise RuntimeError("p" * sobra + chave)  # o corte cairia 25 caracteres dentro da chave
+
+        w.rodar = explode
+        w.ciclo()
+        enviado = json.dumps(f.enviados[0][1])
+        for n in range(20, len(chave)):
+            self.assertNotIn(chave[:n], enviado)
+
+    def test_chave_em_conta_que_nao_e_de_api_e_recusada_sem_rodar_o_agente(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet", chaveApi=CHAVE)])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "chave de API em conta que não é de API"})
+        w = self.worker(FlowFalso([]))
+        w._chave = CHAVE
+        s = w._rodar_agente(["claude"], None, threading.Event())
+        self.assertEqual(s.motivo, "chave de API em conta que não é de API")
+
     def test_conta_de_assinatura_sem_assinatura_nao_vale_pela_chave(self):
         self._com_conta_api({"login": False, "assinatura": False, "api": True},
                             {"login": False, "assinatura": False, "api": True})

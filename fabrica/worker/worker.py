@@ -55,6 +55,7 @@ CONFERIR_CONTAS_S = 600
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
 MOTIVO_SEM_CHAVE = "tarefa da chave de API sem a chave"
 MOTIVO_CHAVE_NO_PACOTE = "pacote com a chave de API"
+MOTIVO_CHAVE_EM_CONTA_COMUM = "chave de API em conta que não é de API"
 FORMATO_DA_CHAVE = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
@@ -234,11 +235,14 @@ class Worker:
         orcamento = tarefa.get("orcamentoUsd")
         self._orcamento = float(orcamento) if isinstance(orcamento, (int, float)) and not isinstance(orcamento, bool) else None
         self._definir_chave(_chave_da_tarefa(tarefa.get("chaveApi")))
+        resultado: dict = {"tipo": "falha_tecnica", "motivo": "erro no worker: interrompido"}
         try:
             with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
                 resultado = self.executar(tarefa, cancelar)
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira falha técnica, sem detalhe sensível
-            resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {erro}")}
+            # mascara antes de truncar: um corte no meio da chave deixaria um pedaço que não casa mais
+            detalhe = mascarar(str(erro), self._chave)
+            resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {detalhe}")}
         finally:
             fim_do_sinal.set()
             batimento.join(timeout=5)
@@ -325,6 +329,8 @@ class Worker:
                 return {"tipo": "erro_de_configuracao", "motivo": MOTIVO_SEM_ORCAMENTO}
             if conta.tipo == "api" and self._chave is None:
                 return {"tipo": "falha_tecnica", "motivo": MOTIVO_SEM_CHAVE}
+            if conta.tipo != "api" and self._chave is not None:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_EM_CONTA_COMUM}
             # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
             # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
             finalidade = tarefa.get("finalidade", "executar")
@@ -629,6 +635,8 @@ class Worker:
             return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_ORCAMENTO)
         if self._conta.tipo == "api" and self._chave is None:
             return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_CHAVE)
+        if self._conta.tipo != "api" and self._chave is not None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_EM_CONTA_COMUM)
         if self._chave is not None and adaptador is not adaptador_claude:
             return adaptador_claude.Saida("falha_tecnica", motivo="a chave de API só vale para o Claude")
         if self._orcamento is not None and adaptador is not adaptador_claude:

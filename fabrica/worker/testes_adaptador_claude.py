@@ -232,6 +232,24 @@ class RodarTest(unittest.TestCase):
         self.assertEqual(s.tipo, "falha_tecnica")
         self.assertLessEqual(threading.active_count(), antes)
 
+    def test_chave_cortada_pelo_fim_do_erro_nao_deixa_pedaco(self):
+        chave = "sk-ant-" + "Zq9_" * 8
+        # o erro tem mais de 2000 caracteres e o corte dos últimos 2000 cairia 10 caracteres dentro da chave (sobram 29 dela)
+        codigo = f"import sys,json;print(json.dumps({{'type':'result','is_error':True,'result':''}}));sys.stderr.write('e'*5+{chave!r}+'f'*(2000-29));sys.exit(1)"
+        s = ad.rodar([sys.executable, "-c", codigo], self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo=chave)
+        visto = json.dumps(s.__dict__)
+        for i in range(len(chave) - 19):  # nenhum trecho de 20+ caracteres da chave, de onde começar
+            self.assertNotIn(chave[i:i + 20], visto)
+
+    def test_ao_encerrar_roda_uma_vez_e_antes_de_esperar_a_escritora(self):
+        ordem = []
+        s = ad.rodar([sys.executable, "-c", "pass"], self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000,
+                     ao_encerrar=lambda: ordem.append("encerrou"))
+        self.assertEqual(ordem, ["encerrou"])
+        self.assertEqual(s.tipo, "falha_tecnica")
+
     def test_escreve_no_workspace(self):
         self.assertEqual(self.rodar("ESCREVE").tipo, "ok")
         self.assertTrue((pathlib.Path(self.cwd) / "feito.txt").exists())
