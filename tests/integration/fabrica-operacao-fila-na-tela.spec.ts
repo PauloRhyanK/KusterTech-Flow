@@ -12,6 +12,7 @@ import {
 } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+import { cifraDeTeste } from './chave-de-teste'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
 
@@ -77,7 +78,7 @@ beforeEach(async () => {
       ligada: true,
       modeloPadrao: 'sonnet',
       modelos: ['opus', 'sonnet', 'haiku'],
-      chaveApiCifrada: 'cifra-de-teste',
+      chaveApiCifrada: cifraDeTeste(),
     },
   })
   demandaId = await criarDemanda(['fabrica-api'], 10)

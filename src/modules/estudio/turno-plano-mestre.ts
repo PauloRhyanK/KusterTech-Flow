@@ -13,7 +13,7 @@ import {
   respostaDoCriticoSchema,
   type VersaoAnterior,
 } from '@/modules/fabrica-operacao/contrato-do-planejamento'
-import type { Rotada } from '@/modules/fabrica-operacao/roteamento'
+import type { RotadaComChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
 import { vereditoDaCritica } from '@/modules/fabrica-operacao/turnos'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import { expiracao } from '@/modules/fabrica-operacao/turnos-reserva'
@@ -464,7 +464,11 @@ export async function turnoDoPlanoMestre(
     turnoEmCurso: boolean
     agora: Date
     /** Sem `modelo`, o parceiro da ideia; com ele (o crítico), só esse modelo: sem conta, espera com o `aviso`. */
-    escolherConta: (ideia: LinhaDaIdeia, modelo?: string, aviso?: string) => Promise<Rotada | null>
+    escolherConta: (
+      ideia: LinhaDaIdeia,
+      modelo?: string,
+      aviso?: string,
+    ) => Promise<RotadaComChave | null>
   },
 ): Promise<TarefaParaWorker | 'pular' | null> {
   const lida = await vezDaIdeiaNoPlano(tx, ideia.id, e.turnoEmCurso, e.agora)
@@ -527,6 +531,7 @@ export async function turnoDoPlanoMestre(
     conta: rotada.escolha.conta,
     executor: rotada.escolha.executor,
     orcamentoUsd: rotada.orcamentoUsd ?? null,
+    ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
   }
 }
 
@@ -543,7 +548,11 @@ async function turnoDoCritico(
   e: {
     workerId: string
     agora: Date
-    escolherConta: (ideia: LinhaDaIdeia, modelo?: string, aviso?: string) => Promise<Rotada | null>
+    escolherConta: (
+      ideia: LinhaDaIdeia,
+      modelo?: string,
+      aviso?: string,
+    ) => Promise<RotadaComChave | null>
   },
 ): Promise<TarefaParaWorker | 'pular' | null> {
   const revisao = await tx.revisaoDoPlanoMestre.findUnique({ where: { id: revisaoId } })
@@ -611,6 +620,7 @@ async function turnoDoCritico(
     conta: rotada.escolha.conta,
     executor: rotada.escolha.executor,
     orcamentoUsd: rotada.orcamentoUsd ?? null,
+    ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
   }
 }
 

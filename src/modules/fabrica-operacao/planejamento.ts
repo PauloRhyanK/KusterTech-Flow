@@ -24,6 +24,7 @@ import {
   type ItemParaOPlanejador,
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
+import { comChave } from './chave-para-o-worker'
 import { proximaTentativa } from './agenda'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
 import {
@@ -596,7 +597,10 @@ export async function pegarTurno(
       if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
         await gravarAvisosDaChave(tx, id, ['teto'], agora)
       }
-      const rotada = roteamento.rotada
+      const semChave = roteamento.rotada
+      if (semChave === null) continue
+      // chave de API que não abre: como sem conta livre, o turno espera
+      const rotada = await comChave(semChave)
       if (rotada === null) continue
       const { escolha } = rotada
       const contaAnterior = fila ? await contaAtualDaDemanda(tx, id) : null
@@ -644,6 +648,7 @@ export async function pegarTurno(
         conta: escolha.conta,
         executor: escolha.executor,
         orcamentoUsd: rotada.orcamentoUsd ?? null,
+        ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
       }
     }
     return testa || testaTemporario

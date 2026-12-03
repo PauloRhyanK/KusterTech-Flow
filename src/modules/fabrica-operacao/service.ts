@@ -69,6 +69,7 @@ import {
   type Executor,
   type TipoDeTarefa,
 } from './roteamento'
+import { chaveDaResposta, comChave } from './chave-para-o-worker'
 import { chaveOcupadaNaDemanda, ehContaDaChave, gastoNaChaveDaDemanda } from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
 
@@ -139,6 +140,8 @@ export interface TarefaParaWorker {
    * contas, null.
    */
   orcamentoUsd?: number | null
+  /** Só na tarefa de conta de API: a chave aberta, nunca gravada nem registrada. Nas outras contas, ausente. */
+  chaveApi?: string
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */
@@ -1422,8 +1425,11 @@ async function oferecerGate(
     if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
       await gravarAvisosDaChave(tx, demanda.id, ['teto'], agora)
     }
-    const rotada = roteamento.rotada
-    if (rotada === null) continue // sem conta com cota neste worker: espera
+    const semChave = roteamento.rotada
+    if (semChave === null) continue // sem conta com cota neste worker: espera
+    // chave de API que não abre: como sem conta livre, a etapa espera
+    const rotada = await comChave(semChave)
+    if (rotada === null) continue
     const { escolha } = rotada
     const contaAnterior = fila ? await contaAtualDaDemanda(tx, demanda.id) : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
@@ -1474,6 +1480,7 @@ async function oferecerGate(
       conta: escolha.conta,
       executor: escolha.executor,
       orcamentoUsd: rotada.orcamentoUsd ?? null,
+      ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
     }
   }
   return null
@@ -1661,9 +1668,22 @@ export async function pegarTarefa(
     // a fila esperando por teto: o aviso sai mesmo sem execução nova
     for (const id of noTeto) await gravarAvisosDaChave(tx, id, ['teto'], agora)
     const ativas = (await etapasOcupando(tx)).map(paraEtapa)
-    const [escolhida] = admitir(candidatas, ativas, 1)
-    if (escolhida === undefined) return null
-    const linha = linhas.find((l) => l.id === escolhida)!
+    // uma etapa na chave de API que não abre espera (como sem conta livre); a próxima candidata tem a vez
+    let restantes = candidatas
+    let linha: LinhaDaEtapa
+    let daChave: { chaveApi?: string }
+    for (;;) {
+      const [escolhida] = admitir(restantes, ativas, 1)
+      if (escolhida === undefined) return null
+      const achada = linhas.find((l) => l.id === escolhida)!
+      const resposta = await chaveDaResposta(escolhaDa(achada)!.escolha.conta)
+      if (resposta !== null) {
+        linha = achada
+        daChave = resposta
+        break
+      }
+      restantes = restantes.filter((c) => c.id !== escolhida)
+    }
 
     // só uma etapa ainda pendente vira execução (nunca uma cancelada por outra revisão)
     const tomada = await tx.etapaOperacional.updateMany({
@@ -1723,6 +1743,7 @@ export async function pegarTarefa(
       conta: escolha.conta,
       executor: escolha.executor,
       orcamentoUsd: orcamentoUsd ?? null,
+      ...daChave,
     }
   })
 }

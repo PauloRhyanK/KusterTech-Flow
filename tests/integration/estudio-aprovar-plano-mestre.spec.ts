@@ -21,6 +21,7 @@ import {
   repositorio,
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
+import { cifraDeTeste } from './chave-de-teste'
 
 const modulos = vi.hoisted(() => ({ fabrica: true }))
 vi.mock('@/lib/modulos', async (original) => {
@@ -112,7 +113,7 @@ describe('aprovar o plano mestre (E14a)', () => {
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
-        chaveApiCifrada: 'cifra-de-teste',
+        chaveApiCifrada: cifraDeTeste(),
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 9,
