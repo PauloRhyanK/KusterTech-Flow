@@ -45,6 +45,10 @@ class ErroDoAgente(Exception):
     pass
 
 
+class ChaveNoPacote(Exception):
+    """O pacote que o agente devolveu contém a chave de API da tarefa: nada dele chega à cópia nem ao commit."""
+
+
 def cabecalho_do_token(token: str) -> str:
     basico = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     return f"AUTHORIZATION: basic {basico}"
@@ -199,6 +203,8 @@ class Workspace:
     def __init__(self, raiz, agente=None):
         self.raiz = pathlib.Path(raiz)
         self.agente = agente or AgenteLocal(self.raiz / "agente")
+        self.segredo: str | None = None  # a chave de API da tarefa em curso (o worker define e limpa)
+        self.achou_segredo = False  # o pacote do agente trouxe o segredo; o worker lê e zera
 
     def _espelho(self, repo: str) -> pathlib.Path:
         return self.raiz / "espelhos" / (repo.replace("/", "__") + ".git")
@@ -252,7 +258,11 @@ class Workspace:
         shutil.rmtree(recebido, ignore_errors=True)
         recebido.mkdir(parents=True)
         try:
-            fabrica_agente.desempacotar(self.agente.entregar(copia.execucao_id), str(recebido))
+            pacote = self.agente.entregar(copia.execucao_id)
+            if self.segredo and self.segredo.encode("utf-8") in pacote:
+                self.achou_segredo = True
+                raise ChaveNoPacote("pacote com a chave de API")
+            fabrica_agente.desempacotar(pacote, str(recebido))
             _sincronizar(recebido, copia.limpa)
         finally:
             shutil.rmtree(recebido, ignore_errors=True)

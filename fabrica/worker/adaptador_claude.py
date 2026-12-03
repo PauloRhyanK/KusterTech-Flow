@@ -194,53 +194,91 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
 
 def rodar(
     comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora=lambda: datetime.now(timezone.utc), ao_encerrar=None,
-    classificar=None, entrada: str | None = None,
+    classificar=None, entrada: str | None = None, segredo: str | None = None,
 ) -> Saida:
     """`ao_encerrar` roda no fim, em qualquer caso: com o agente em outro usuário, o `killpg` não alcança os
     filhos dele (o `sudo` não repassa SIGKILL), então quem chama mata o que sobrou. `classificar`: o do
     adaptador do executor (P3d); sem ele, o do Claude. `entrada`: o texto que vai pela entrada padrão (o pedido do
-    Codex no Estúdio, que não cabe com folga como argumento)."""
+    Codex no Estúdio, que não cabe com folga como argumento).
+    `segredo` (a chave de API): vai como a primeira linha da entrada padrão, por um pipe, antes da `entrada`;
+    nunca por argumento, ambiente ou arquivo (o auxiliar lê a linha e deixa o resto para o processo filho)."""
     try:
         return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"],
-                      entrada)
+                      entrada, segredo)
     finally:
         if ao_encerrar is not None:
             ao_encerrar()
 
 
-def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar, entrada=None) -> Saida:
+def _alimentar(fd: int, dados: bytes) -> None:
+    """Escreve no pipe e fecha a ponta. Se o filho saiu (ou foi morto), a escrita falha com `BrokenPipeError`
+    e a thread termina: ninguém espera por ela para sempre."""
+    try:
+        with os.fdopen(fd, "wb") as ponta:
+            ponta.write(dados)
+    except OSError:
+        pass
+
+
+def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar, entrada=None,
+           segredo=None) -> Saida:
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out, tempfile.TemporaryFile(
         "w+", encoding="utf-8", errors="replace"
     ) as err, tempfile.TemporaryFile("w+", encoding="utf-8") as pedido:
-        # a entrada vai por um arquivo (nunca um pipe que o worker precise esvaziar enquanto espera)
-        if entrada is not None:
-            pedido.write(entrada)
-            pedido.seek(0)
-        proc = subprocess.Popen(
-            comando, cwd=cwd, env=ambiente, stdout=out, stderr=err,
-            stdin=pedido if entrada is not None else subprocess.DEVNULL, text=True, start_new_session=True,
-        )
-        limite = time.monotonic() + prazo_s
-        while True:
-            try:
-                proc.wait(timeout=0.5)
-                break
-            except subprocess.TimeoutExpired:
-                pass
-            if cancelar.is_set():
-                _encerrar(proc)
-                return Saida("cancelada", motivo="cancelada")
-            if time.monotonic() >= limite:
-                _encerrar(proc)
-                return Saida("falha_tecnica", motivo=f"prazo de {prazo_s} s estourado")
-        # o agente pode ter deixado filhos no grupo: nada sobrevive à execução
+        escritor = None
+        leitura = None
+        if segredo is not None:
+            # nada da chave (nem da entrada) toca o disco: pipe com uma thread escritora
+            leitura, escrita = os.pipe()
+            escritor = threading.Thread(
+                target=_alimentar, args=(escrita, f"{segredo}\n{entrada or ''}".encode("utf-8")), daemon=True,
+            )
+            stdin = leitura
+        else:
+            # a entrada vai por um arquivo (nunca um pipe que o worker precise esvaziar enquanto espera)
+            if entrada is not None:
+                pedido.write(entrada)
+                pedido.seek(0)
+            stdin = pedido if entrada is not None else subprocess.DEVNULL
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        out.seek(0)
-        err.seek(0)
-        return classificar(proc.returncode, out.read(), err.read()[-2000:], agora())
+            try:
+                proc = subprocess.Popen(
+                    comando, cwd=cwd, env=ambiente, stdout=out, stderr=err, stdin=stdin, text=True,
+                    start_new_session=True,
+                )
+            except BaseException:
+                if escritor is not None:
+                    os.close(escrita)
+                raise
+            finally:
+                if leitura is not None:
+                    os.close(leitura)  # só o filho fica com a ponta de leitura: sem ele, a escrita falha
+            if escritor is not None:
+                escritor.start()
+            limite = time.monotonic() + prazo_s
+            while True:
+                try:
+                    proc.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if cancelar.is_set():
+                    _encerrar(proc)
+                    return Saida("cancelada", motivo="cancelada")
+                if time.monotonic() >= limite:
+                    _encerrar(proc)
+                    return Saida("falha_tecnica", motivo=f"prazo de {prazo_s} s estourado")
+            # o agente pode ter deixado filhos no grupo: nada sobrevive à execução
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            out.seek(0)
+            err.seek(0)
+            return classificar(proc.returncode, out.read(), err.read()[-2000:], agora())
+        finally:
+            if escritor is not None and escritor.is_alive():
+                escritor.join(timeout=5)
 
 
 def tokens(saida: Saida) -> int:

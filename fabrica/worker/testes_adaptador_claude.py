@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 import adaptador_claude as ad
@@ -154,6 +155,82 @@ class RodarTest(unittest.TestCase):
         self.assertEqual(s.uso, {"input_tokens": 10, "output_tokens": 5})
         self.assertEqual(s.custo_usd, 0.0123)
         self.assertTrue(s.texto.startswith("pronto"))
+
+    def _leitor(self, tamanho_extra=False):
+        # lê a primeira linha da entrada (a chave) e depois o resto; imprime os tamanhos como o `result` do Claude
+        codigo = (
+            "import sys,json;l=sys.stdin.buffer.readline();r=sys.stdin.buffer.read();"
+            "print(json.dumps({'type':'result','is_error':False,'result':f'{len(l)}:{len(r)}','session_id':'s'}))"
+        )
+        return [sys.executable, "-c", codigo]
+
+    def test_segredo_vai_pelo_pipe_e_nao_por_argumento_ambiente_nem_arquivo(self):
+        chave = "sk-ant-teste-" + "a" * 24
+        escritos, chamadas = [], []
+
+        class Espia:
+            def __init__(self, f):
+                self.f = f
+
+            def write(self, dados):
+                escritos.append(dados)
+                return self.f.write(dados)
+
+            def __getattr__(self, nome):
+                return getattr(self.f, nome)
+
+            def __enter__(self):
+                self.f.__enter__()
+                return self
+
+            def __exit__(self, *a):
+                return self.f.__exit__(*a)
+
+        original_tf, original_popen = tempfile.TemporaryFile, subprocess.Popen
+
+        def popen(*a, **kw):
+            chamadas.append((a, kw))
+            return original_popen(*a, **kw)
+
+        with mock.patch.object(ad.tempfile, "TemporaryFile", lambda *a, **kw: Espia(original_tf(*a, **kw))), \
+                mock.patch.object(ad.subprocess, "Popen", popen):
+            s = ad.rodar(self._leitor(), self.cwd, {"PATH": os.environ["PATH"]}, 30, threading.Event(),
+                         agora=lambda: self.agora, segredo=chave, entrada="pedido")
+        self.assertEqual((s.tipo, s.texto), ("ok", f"{len(chave) + 1}:{len('pedido')}"))
+        (args, kw), = chamadas
+        self.assertNotIn(chave, " ".join(args[0]))
+        self.assertNotIn(chave, "".join(f"{k}={v}" for k, v in kw["env"].items()))
+        self.assertNotIn(chave, "".join(escritos))
+        self.assertNotIn("pedido", "".join(escritos))
+
+    def test_segredo_com_entrada_de_1_mb_chega_inteiro_sem_travar(self):
+        chave = "sk-ant-teste-" + "a" * 24
+        grande = "x" * 1_000_000
+        t0 = time.monotonic()
+        s = ad.rodar(self._leitor(), self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo=chave, entrada=grande)
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertEqual(s.texto, f"{len(chave) + 1}:{len(grande)}")
+
+    def test_filho_que_sai_sem_ler_a_entrada_nao_trava_a_thread_escritora(self):
+        antes = threading.active_count()
+        s = ad.rodar([sys.executable, "-c", "pass"], self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000)
+        self.assertEqual(s.tipo, "falha_tecnica")
+        self.assertLessEqual(threading.active_count(), antes)
+
+    def test_segredo_com_cancelamento_e_prazo_encerra_a_escritora(self):
+        antes = threading.active_count()
+        cancelar = threading.Event()
+        cancelar.set()
+        dorme = [sys.executable, "-c", "import time;time.sleep(60)"]
+        s = ad.rodar(dorme, self.cwd, {"PATH": os.environ["PATH"]}, 10, cancelar, agora=lambda: self.agora,
+                     segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000)
+        self.assertEqual(s.tipo, "cancelada")
+        s = ad.rodar(dorme, self.cwd, {"PATH": os.environ["PATH"]}, 1, threading.Event(), agora=lambda: self.agora,
+                     segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000)
+        self.assertEqual(s.tipo, "falha_tecnica")
+        self.assertLessEqual(threading.active_count(), antes)
 
     def test_escreve_no_workspace(self):
         self.assertEqual(self.rodar("ESCREVE").tipo, "ok")

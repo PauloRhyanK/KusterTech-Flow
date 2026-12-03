@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ import flow
 import worker
 import workspace
 
+CHAVE = "sk-ant-teste-" + "a" * 24
 FALSO = str(pathlib.Path(__file__).resolve().parent / "claude_falso.py")
 
 
@@ -724,7 +726,8 @@ class ContasExtrasTest(unittest.TestCase):
     def test_conta_api_com_a_chave_e_declarada_e_executa(self):
         """Tarefa 8: a conta `api` vale pelo `api` do conferir; o login de assinatura não conta para ela."""
         self._com_conta_api({"login": False, "assinatura": False, "api": True})
-        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0)])
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0,
+                           chaveApi=CHAVE)])
         self.worker(f).ciclo()
         self.assertEqual(f.contas, "fabrica,fabrica-reserva,fabrica-api")
         self.assertEqual(self.rodadas, [("fabrica-api", FALSO)])
@@ -761,6 +764,101 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(saida.tipo, "falha_tecnica")
         self.assertIn("conta da chave de API sem orçamento", saida.motivo)
         self.assertEqual(self.rodadas, [])
+
+    def _tarefa_da_chave(self, **extra):
+        return tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0, chaveApi=CHAVE, **extra)
+
+    def test_conta_api_sem_a_chave_na_tarefa_e_falha_tecnica_e_nada_roda(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0)])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "tarefa da chave de API sem a chave"})
+
+    def test_chave_malformada_vale_como_ausente(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0,
+                              chaveApi="sk-ant-curta\nsegunda linha")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "tarefa da chave de API sem a chave")
+
+    def test_chave_vai_como_segredo_ao_rodar_e_nao_ao_comando(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+        chamadas = []
+        original = w.rodar
+        w.rodar = lambda cmd, cwd, amb, *a, **kw: (chamadas.append((cmd, amb, kw)), original(cmd, cwd, amb, *a, **kw))[1]
+        w.ciclo()
+        cmd, amb, kw = chamadas[0]
+        self.assertEqual(kw["segredo"], CHAVE)
+        self.assertNotIn(CHAVE, " ".join(cmd))
+        self.assertNotIn(CHAVE, "".join(f"{k}={v}" for k, v in amb.items()))
+
+    def test_saida_e_erro_com_a_chave_chegam_ao_flow_so_com_chave_entre_colchetes(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+        w.rodar = lambda *a, **kw: adaptador_claude.Saida(
+            "falha_tecnica", texto=f"usei {CHAVE} aqui", motivo=f"401 com {CHAVE}", custo_usd=0.5)
+        w.ciclo()
+        envio = f.enviados[0][1]
+        self.assertNotIn(CHAVE, json.dumps(envio))
+        self.assertIn("[chave]", envio["resultado"]["motivo"])
+        self.assertEqual(self.caixa.pendentes(), [])
+
+    def test_excecao_com_a_chave_na_mensagem_e_mascarada(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+
+        def explode(*a, **kw):
+            raise RuntimeError(f"falhou com {CHAVE}")
+
+        w.rodar = explode
+        w.ciclo()
+        envio = f.enviados[0][1]
+        self.assertNotIn(CHAVE, json.dumps(envio))
+        self.assertIn("[chave]", envio["resultado"]["motivo"])
+
+    def test_pacote_do_agente_com_a_chave_e_falha_tecnica_e_nada_e_commitado(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+
+        class Vazador(AgenteDeContaFalso):
+            def entregar(self, execucao_id):
+                (self.pasta(execucao_id) / "vazou.txt").write_text(f"token={CHAVE}\n")
+                return super().entregar(execucao_id)
+
+        base = self.config.raiz.parent
+        self.agentes["fabrica-api"] = Vazador(base / "agente-vaza", "fabrica-api",
+                                              {"login": False, "assinatura": False, "api": True}, self.rodadas)
+        f, gh = FlowFalso([self._tarefa_da_chave()]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "pacote com a chave de API"})
+        self.assertEqual(gh.abertos, [])
+        self.assertEqual(git("branch", "--list", "fabrica/*", cwd=self.remoto), "")
+
+    def test_chave_volta_a_none_depois_da_tarefa_e_no_conserto(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()], consertos=[conserto("ESCREVE")])
+        w = self.worker(f)
+        w.ciclo()
+        self.assertIsNone(w._chave)
+        self.assertIsNone(w.workspace.segredo)
+        chamadas = []
+        original = w.rodar
+        w.rodar = lambda cmd, cwd, amb, *a, **kw: (chamadas.append(kw), original(cmd, cwd, amb, *a, **kw))[1]
+        w._definir_chave(CHAVE)  # sobra de uma tarefa: o conserto não pode herdar
+        w.ciclo()
+        self.assertIsNone(w._chave)
+        self.assertNotIn("segredo", chamadas[0])
+
+    def test_mascarar(self):
+        self.assertEqual(worker.mascarar(f"a {CHAVE} b {CHAVE}", CHAVE), "a [chave] b [chave]")
+        self.assertEqual(worker.mascarar("texto", None), "texto")
 
     def test_conta_de_assinatura_sem_assinatura_nao_vale_pela_chave(self):
         self._com_conta_api({"login": False, "assinatura": False, "api": True},
