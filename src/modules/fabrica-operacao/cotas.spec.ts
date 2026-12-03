@@ -16,17 +16,39 @@ const H = 60 * 60_000
 const antes = (ms: number) => new Date(AGORA.getTime() - ms)
 const depois = (ms: number) => new Date(AGORA.getTime() + ms)
 
+const conta = (
+  c: Omit<
+    ContaCadastrada,
+    'tipo' | 'modelos' | 'modeloPadrao' | 'chaveFinal' | 'chaveTrocadaEm' | 'chaveTrocadaPor'
+  > &
+    Partial<ContaCadastrada>,
+): ContaCadastrada => ({
+  tipo: 'assinatura',
+  modelos: ['sonnet'],
+  modeloPadrao: 'sonnet',
+  chaveFinal: null,
+  chaveTrocadaEm: null,
+  chaveTrocadaPor: null,
+  ...c,
+})
+
 const CONTAS: ContaCadastrada[] = [
-  { chave: 'fabrica-codex', rotulo: 'Codex', executor: 'codex', ordem: 3, ligada: true },
-  { chave: 'fabrica', rotulo: 'Claude principal', executor: 'claude', ordem: 1, ligada: true },
-  {
+  conta({ chave: 'fabrica-codex', rotulo: 'Codex', executor: 'codex', ordem: 3, ligada: true }),
+  conta({
+    chave: 'fabrica',
+    rotulo: 'Claude principal',
+    executor: 'claude',
+    ordem: 1,
+    ligada: true,
+  }),
+  conta({
     chave: 'fabrica-reserva',
     rotulo: 'Claude reserva',
     executor: 'claude',
     ordem: 2,
     ligada: true,
-  },
-  { chave: 'fabrica-agy', rotulo: 'Antigravity', executor: 'agy', ordem: 4, ligada: false },
+  }),
+  conta({ chave: 'fabrica-agy', rotulo: 'Antigravity', executor: 'agy', ordem: 4, ligada: false }),
 ]
 const TODAS = new Set(['fabrica', 'fabrica-reserva', 'fabrica-codex', 'fabrica-agy'])
 
@@ -34,6 +56,7 @@ const medida = (m: Partial<Medida>): Medida => ({
   conta: 'fabrica',
   contaPrevista: 'fabrica',
   tokens: 100,
+  custoUsd: null,
   iniciadaEm: antes(2 * H),
   encerradaEm: antes(H),
   ...m,
@@ -43,12 +66,18 @@ const cartao = (c: Partial<CartaoDeCota>): CartaoDeCota => ({
   chave: 'fabrica',
   rotulo: 'Claude principal',
   executor: 'claude',
+  tipo: 'assinatura',
   ligada: true,
   estado: 'livre',
   voltaEm: null,
   tokens5h: 0,
   tokens7d: 0,
   trocas7d: 0,
+  modelos: ['sonnet'],
+  modeloPadrao: 'sonnet',
+  ordem: 1,
+  chaveApi: null,
+  gasto7dUsd: null,
   ...c,
 })
 
@@ -336,5 +365,67 @@ describe('textos dos cartões', () => {
     expect(quandoVolta(new Date('2026-11-30T22:00:00Z'), AGORA)).toBe('19:00')
     expect(quandoVolta(new Date('2026-12-01T12:40:00Z'), AGORA)).toBe('amanhã, 09:40')
     expect(quandoVolta(new Date('2026-12-03T12:40:00Z'), AGORA)).toBe('03/12, 09:40')
+  })
+})
+
+describe('resumoDasCotas — conta de API', () => {
+  const API = conta({
+    chave: 'api-1',
+    rotulo: 'API',
+    executor: 'claude',
+    ordem: 5,
+    ligada: true,
+    tipo: 'api',
+  })
+  const COM_CHAVE = {
+    ...API,
+    chaveFinal: 'abcd',
+    chaveTrocadaEm: antes(H),
+    chaveTrocadaPor: 'Paulo',
+  }
+
+  test('api sem chave → sem_chave, ligada ou não', () => {
+    const r = resumoDasCotas(
+      [API, { ...API, chave: 'api-2', ligada: false }],
+      [],
+      new Map(),
+      TODAS,
+      AGORA,
+    )
+    expect(r.map((c) => c.estado)).toEqual(['sem_chave', 'sem_chave'])
+    expect(r[0]!.chaveApi).toBeNull()
+  })
+
+  test('api com chave e ligada → livre, com a chave e sem exigir login na oficina', () => {
+    const [c] = resumoDasCotas([COM_CHAVE], [], new Map(), new Set(), AGORA)
+    expect(c).toMatchObject({
+      tipo: 'api',
+      estado: 'livre',
+      chaveApi: { final: 'abcd', trocadaEm: antes(H), trocadaPor: 'Paulo' },
+    })
+  })
+
+  test('api com chave e desligada → desligada', () => {
+    const [c] = resumoDasCotas([{ ...COM_CHAVE, ligada: false }], [], new Map(), TODAS, AGORA)
+    expect(c!.estado).toBe('desligada')
+  })
+
+  test('gasto7dUsd soma só os custos dentro dos 7 dias; assinatura fica nula', () => {
+    const [ass, api] = resumoDasCotas(
+      [COM_CHAVE, CONTAS[1]!],
+      [
+        medida({ conta: 'api-1', custoUsd: 1.25, iniciadaEm: antes(2 * 24 * H) }),
+        medida({ conta: 'api-1', custoUsd: 0.5, iniciadaEm: antes(6 * 24 * H) }),
+        medida({ conta: 'api-1', custoUsd: 9, iniciadaEm: antes(8 * 24 * H) }),
+        medida({ conta: 'api-1', custoUsd: null }),
+        medida({ conta: 'fabrica', custoUsd: 3 }),
+      ],
+      new Map(),
+      TODAS,
+      AGORA,
+    )
+    expect(api!.gasto7dUsd).toBeCloseTo(1.75)
+    expect(ass!.gasto7dUsd).toBeNull()
+    expect(ass!.chaveApi).toBeNull()
   })
 })

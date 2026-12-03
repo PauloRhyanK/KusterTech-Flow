@@ -21,6 +21,8 @@ function textoDoEstado(c: CartaoDeCota, agora: Date): string {
       return 'Fora do ar na oficina'
     case 'desligada':
       return 'Desligada'
+    case 'sem_chave':
+      return 'Sem chave configurada'
   }
 }
 

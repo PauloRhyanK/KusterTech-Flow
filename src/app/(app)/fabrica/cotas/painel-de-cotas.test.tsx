@@ -11,12 +11,18 @@ const cartao = (c: Partial<CartaoDeCota>): CartaoDeCota => ({
   chave: 'fabrica',
   rotulo: 'Claude principal',
   executor: 'claude',
+  tipo: 'assinatura',
   ligada: true,
   estado: 'livre',
   voltaEm: null,
   tokens5h: 0,
   tokens7d: 0,
   trocas7d: 0,
+  modelos: ['sonnet'],
+  modeloPadrao: 'sonnet',
+  ordem: 1,
+  chaveApi: null,
+  gasto7dUsd: null,
   ...c,
 })
 
@@ -48,6 +54,8 @@ function renderizar(podeAlterar = true) {
           texto: 'Claude principal sem cota até 19:00 — seguindo na reserva.',
         },
         podeAlterar,
+        catalogo: {},
+        totalDeContas: CARTOES.length,
       }}
       agora={AGORA}
     />,
