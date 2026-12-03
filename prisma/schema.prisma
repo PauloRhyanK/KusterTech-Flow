@@ -1211,7 +1211,8 @@ model Demanda {
   planoOperacional        PlanoOperacional?
   mensagensDoPlanejamento MensagemDoPlanejamento[]
   turnosDePlanejamento    TurnoDePlanejamento[]
-  ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: SetNull)
+  ideia                   Ideia?                   @relation("DemandaDaIdeia", fields: [ideiaId], references: [id], onDelete: SetNull)
+  ideiasDaDemanda         Ideia[]                  @relation("IdeiaDaDemanda")
   planoMestre             PlanoMestre?             @relation(fields: [planoMestreId], references: [id], onDelete: SetNull)
 
   @@unique([fonteId, chaveDaFonte])
@@ -2066,22 +2067,26 @@ model Ideia {
   /// relato | ticket: a ideia veio do cliente (decisão 12); com ela, pedidoDoCliente fica ligado.
   origemExterna           String?
   criadaPorId             String?
+  /// Demanda de onde a ideia nasceu ("Levar ao Estúdio"); vazia nas demais.
+  demandaId               String?
   criadaEm                DateTime               @default(now())
   atualizadaEm            DateTime               @updatedAt
   cliente                 Cliente?               @relation(fields: [clienteId], references: [id], onDelete: SetNull)
   projeto                 Projeto?               @relation(fields: [projetoId], references: [id], onDelete: SetNull)
   criadaPor               Usuario?               @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
+  demandaDeOrigem         Demanda?               @relation("IdeiaDaDemanda", fields: [demandaId], references: [id], onDelete: SetNull)
   mensagens               MensagemDaIdeia[]
   pedidosDeEspecialista   PedidoDeEspecialista[]
   registros               RegistroDaIdeia[]
   materiais               MaterialDaIdeia[]
   turnos                  TurnoDePlanejamento[]
-  demandas                Demanda[]
+  demandas                Demanda[]              @relation("DemandaDaIdeia")
   fontes                  FonteDeConhecimento[]
   canvas                  Canvas?
   planoMestre             PlanoMestre?
 
   @@index([estado, atualizadaEm])
+  @@index([demandaId])
 }
 
 /// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.

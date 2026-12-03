@@ -8,6 +8,7 @@ import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
+import { levarDemandaAoEstudio } from '@/modules/estudio/service'
 import {
   alterarFilaDaDemanda,
   aprovarDesenho,
@@ -163,6 +164,25 @@ export async function encerrarDemandaAction(
   return decidir(form, { demandaId }, 'encerrar a demanda', 'Demanda encerrada.', (s, d) =>
     encerrarDemanda(s, d.demandaId),
   )
+}
+
+/** "Levar ao Estúdio": abre (ou reabre) a ideia da demanda e segue para a conversa dela. */
+export async function levarAoEstudioAction(
+  _estado: EstadoDaDecisao,
+  form: FormData,
+): Promise<EstadoDaDecisao> {
+  exigirModulo('estudio')
+  const sessao = await exigirSessao()
+  const parse = z.object({ demandaId }).safeParse({ demandaId: form.get('demandaId') })
+  if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
+  let ideiaId: string
+  try {
+    ;({ ideiaId } = await levarDemandaAoEstudio(sessao.sujeito, parse.data.demandaId))
+  } catch (erro) {
+    return traduzirErro(erro, 'levar a demanda ao Estúdio')
+  }
+  revalidatePath('/estudio')
+  redirect(`/estudio/${ideiaId}`)
 }
 
 const chaveDaParte = z.string().min(1, 'Parte inválida.').max(60, 'Parte inválida.')
