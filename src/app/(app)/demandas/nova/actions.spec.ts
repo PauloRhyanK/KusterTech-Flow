@@ -257,16 +257,26 @@ describe('criarDemandaAction: fila de contas', () => {
     )
   })
 
-  test.each(['muito', 'Infinity', 'NaN', ''])(
-    'teto %j no campo chega ao service como teto que falta',
+  test('teto vazio no campo chega ao service como teto que falta', async () => {
+    await expect(criarDemandaAction({}, comFila({ 'teto:fabrica-api': '' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/demandas/d1',
+    )
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ tetosApiUsd: {} }),
+    )
+  })
+
+  test.each(['muito', 'Infinity', 'NaN'])(
+    'teto %j no campo chega ao service como valor inválido (o service recusa)',
     async (valor) => {
       await expect(criarDemandaAction({}, comFila({ 'teto:fabrica-api': valor }))).rejects.toThrow(
         'NEXT_REDIRECT:/demandas/d1',
       )
-      expect(criarDemandaMock).toHaveBeenCalledWith(
-        sujeito,
-        expect.objectContaining({ tetosApiUsd: {} }),
-      )
+      const entrada = criarDemandaMock.mock.calls.at(-1)![1] as {
+        tetosApiUsd: Record<string, number>
+      }
+      expect(Number.isFinite(entrada.tetosApiUsd['fabrica-api'])).toBe(false)
     },
   )
 })

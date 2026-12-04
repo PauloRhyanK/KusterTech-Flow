@@ -79,7 +79,12 @@ import {
   type TipoDeTarefa,
 } from './roteamento'
 import { chaveDaResposta, comChave } from './chave-para-o-worker'
-import { contasOcupadasNaDemanda, ehContaDaChave, gastoPorContaDaDemanda } from './gasto-na-chave'
+import {
+  contaTemTarefaAberta,
+  contasOcupadasNaDemanda,
+  ehContaDaChave,
+  gastoPorContaDaDemanda,
+} from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
@@ -784,6 +789,11 @@ export async function removerContaDaApi(
     const titulos = [...demandas, ...ideias].map((x) => x.titulo)
     if (titulos.length > 0) {
       throw new ErroDeDominio(`Em uso na fila de: ${titulos.slice(0, 3).join(', ')}.`)
+    }
+    if (await contaTemTarefaAberta(tx, conta)) {
+      throw new ErroDeDominio(
+        'A chave está rodando uma tarefa agora. Tente de novo quando ela terminar.',
+      )
     }
     await tx.contaDeExecucao.delete({ where: { chave: conta } })
     await tx.eventoOperacional.create({

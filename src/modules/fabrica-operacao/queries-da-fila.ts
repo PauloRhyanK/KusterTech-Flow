@@ -55,7 +55,7 @@ function lerAvisos(valor: unknown): AvisoDaChave[] {
 
 /**
  * Uma entrada por chave de API da fila com teto, na ordem da fila. O gasto de uma conta fora da fila (por
- * exemplo uma chave removida depois) não entra: só a fila decide quais barras existem.
+ * exemplo uma chave removida depois, sem linha da conta) não entra: só a fila decide quais barras existem.
  */
 function chavesDaFila(
   fila: readonly string[],
@@ -66,9 +66,10 @@ function chavesDaFila(
   return fila.flatMap((conta) => {
     const teto = tetos[conta]
     const linha = contas.find((c) => c.chave === conta)
-    if (teto === undefined || (linha && linha.tipo !== 'api')) return []
+    // sem linha da conta (chave removida depois) ou que não é chave de API: não vira barra
+    if (teto === undefined || !linha || linha.tipo !== 'api') return []
     const gasto = gastos.get(conta) ?? 0
-    return [{ conta, rotulo: linha?.rotulo ?? conta, gasto, teto, noTeto: gasto >= teto }]
+    return [{ conta, rotulo: linha.rotulo, gasto, teto, noTeto: gasto >= teto }]
   })
 }
 

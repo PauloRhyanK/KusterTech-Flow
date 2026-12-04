@@ -98,6 +98,15 @@ export async function contasOcupadasNaIdeia(tx: Tx, ideiaId: string): Promise<Se
   return new Set(turnos.flatMap((l) => (l.conta === null ? [] : [l.conta])))
 }
 
+/** Alguma execução ou turno do Estúdio ainda aberto (mesma definição das ocupadas acima) roda nesta conta? */
+export async function contaTemTarefaAberta(tx: Tx, conta: string): Promise<boolean> {
+  const [execucoes, turnos] = await Promise.all([
+    tx.execucaoOperacional.count({ where: { encerradaEm: null, conta } }),
+    tx.turnoDePlanejamento.count({ where: { encerradoEm: null, conta } }),
+  ])
+  return execucoes + turnos > 0
+}
+
 /** A conta é uma chave de API? */
 export async function ehContaDaChave(tx: Tx, conta: string | null): Promise<boolean> {
   if (conta === null) return false

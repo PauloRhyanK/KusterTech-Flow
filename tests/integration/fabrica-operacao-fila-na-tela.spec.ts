@@ -196,6 +196,24 @@ describe('fila de contas na tela', () => {
     ])
   })
 
+  test('chave removida que ainda está na fila e nos tetos da demanda encerrada não vira barra', async () => {
+    await db.demanda.update({
+      where: { id: demandaId },
+      data: {
+        filaDeContas: ['fabrica-api', 'fabrica-api-9'],
+        tetosApiUsd: { 'fabrica-api': 10, 'fabrica-api-9': 20 },
+      },
+    })
+    await plano(demandaId, [etapa('a')])
+    const dono = { demandaId, finalidade: 'planejar', encerradoEm: AGORA }
+    await db.turnoDePlanejamento.create({ data: { ...dono, conta: 'fabrica-api', custoUsd: 3 } })
+    await db.turnoDePlanejamento.create({ data: { ...dono, conta: 'fabrica-api-9', custoUsd: 7 } })
+    const fila = await obterFilaDaDemanda(demandaId, AGORA)
+    expect(fila!.chaves).toEqual([
+      { conta: 'fabrica-api', rotulo: 'Chave de API', gasto: 3, teto: 10, noTeto: false },
+    ])
+  })
+
   test('chave ocupada por um turno aberto: esperando, motivo ocupada', async () => {
     await plano(demandaId, [etapa('a')])
     await db.turnoDePlanejamento.create({

@@ -1,6 +1,7 @@
 'use client'
 
 import type { OpcaoDaFila } from '@/modules/fabrica-operacao/contas'
+import { TETO_MAXIMO_USD } from '@/modules/fabrica-operacao/fila'
 
 const CLASSE_ACAO =
   'grid size-7 place-items-center rounded-compacto border border-border-strong text-[13px] text-text-tertiary hover:text-text-primary disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'
@@ -104,6 +105,7 @@ export function CampoDaFila({
                     type="number"
                     inputMode="decimal"
                     min="0.01"
+                    max={TETO_MAXIMO_USD}
                     step="0.01"
                     required
                     value={tetos[o.chave] ?? ''}

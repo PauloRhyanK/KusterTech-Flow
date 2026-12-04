@@ -7,7 +7,11 @@ import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { chaveDosSegredos, decifrarSegredo } from '@/lib/segredos'
 import { contextoDaChave } from '@/modules/fabrica-operacao/edicao-da-conta'
-import { adicionarChaveDaApi, removerContaDaApi } from '@/modules/fabrica-operacao/service'
+import {
+  adicionarChaveDaApi,
+  registrarPlanoAprovado,
+  removerContaDaApi,
+} from '@/modules/fabrica-operacao/service'
 import { cartoesDasCotas, obterCotas } from '@/modules/fabrica-operacao/queries-das-cotas'
 import { criarDemandaV2 } from './cenario-de-planejamento'
 import { CHAVE_API_DE_TESTE } from './chave-de-teste'
@@ -199,6 +203,50 @@ describe('removerContaDaApi', () => {
     )
     await db.ideia.update({ where: { id: ideia.id }, data: { estado: 'arquivada' } })
     await removerContaDaApi(a.admin, 'fabrica-api-2')
+  })
+
+  test('recusa enquanto um turno ou uma execução aberta roda na conta; libera quando termina', async () => {
+    const MENSAGEM = 'A chave está rodando uma tarefa agora. Tente de novo quando ela terminar.'
+    await anunciar('fabrica-api-2')
+    await adicionarChaveDaApi(a.admin, entrada())
+    const demandaId = await criarDemandaV2(a.portal, a.repositorioId, 'Rodando')
+    const turno = await db.turnoDePlanejamento.create({
+      data: { demandaId, finalidade: 'planejar', conta: 'fabrica-api-2' },
+    })
+    await expect(removerContaDaApi(a.admin, 'fabrica-api-2')).rejects.toThrow(MENSAGEM)
+    await db.turnoDePlanejamento.update({
+      where: { id: turno.id },
+      data: { encerradoEm: new Date() },
+    })
+    await registrarPlanoAprovado(a.admin, {
+      demandaId,
+      conteudo: { objetivo: 'x', triagem: { risco: 'medio' } },
+      etapas: [
+        {
+          chave: 'a',
+          tipo: 'implementacao',
+          papel: 'backend',
+          instrucoes: 'Faça a.',
+          verificacao: 'pnpm test',
+          repositorioId: a.repositorioId,
+          arquivos: ['src/a/**'],
+          dependeDe: [],
+          prioridade: 0,
+        },
+      ],
+    })
+    const { id: etapaId } = await db.etapaOperacional.findFirstOrThrow({
+      where: { revisao: { plano: { demandaId } } },
+    })
+    const execucao = await db.execucaoOperacional.create({
+      data: { etapaId, tentativa: 1, papel: 'backend', executor: 'claude', conta: 'fabrica-api-2' },
+    })
+    await expect(removerContaDaApi(a.admin, 'fabrica-api-2')).rejects.toThrow(MENSAGEM)
+    await db.execucaoOperacional.update({
+      where: { id: execucao.id },
+      data: { encerradaEm: new Date() },
+    })
+    expect(await removerContaDaApi(a.admin, 'fabrica-api-2')).toEqual({ rotulo: 'Segunda chave' })
   })
 
   test('a mensagem cita até 3 títulos', async () => {

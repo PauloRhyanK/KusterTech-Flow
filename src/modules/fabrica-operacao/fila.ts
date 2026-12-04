@@ -78,8 +78,10 @@ export function validarTetos(
   for (const chave of contas) {
     if (!ehApi(chave, ligadas)) continue
     const teto = tetos[chave]
-    if (teto === undefined || !(teto > 0))
-      return { ok: false, erro: `Falta o teto da conta ${rotulos[chave] ?? chave}.` }
+    const nome = rotulos[chave] ?? chave
+    if (teto === undefined) return { ok: false, erro: `Falta o teto da conta ${nome}.` }
+    if (!Number.isFinite(teto) || teto <= 0 || teto > TETO_MAXIMO_USD)
+      return { ok: false, erro: `Teto inválido na conta ${nome}.` }
     if (teto < TETO_MINIMO_USD) return { ok: false, erro: TETO_ABAIXO_DO_MINIMO }
   }
   return { ok: true }
@@ -93,7 +95,7 @@ export function tetosHerdados(
   return Object.fromEntries(Object.entries(tetos).filter(([chave]) => contas.includes(chave)))
 }
 
-/** O maior teto aceito por chave (US$); acima disso o campo vale como vazio. */
+/** O maior teto aceito por chave (US$); acima disso o teto é inválido. */
 export const TETO_MAXIMO_USD = 100000
 
 /** Lê os tetos gravados (`tetosApiUsd`, JSON): só os pares com número finito; o resto é ignorado. */
@@ -107,8 +109,8 @@ export function lerTetosDoBanco(json: unknown): Record<string, number> {
 }
 
 /**
- * Lê do formulário o campo `teto:<conta>` de cada conta da fila (vírgula ou ponto). Vazio, não numérico, infinito
- * ou acima do máximo conta como sem teto: quem valida (`validarTetos`) pede o que faltar.
+ * Lê do formulário o campo `teto:<conta>` de cada conta da fila (vírgula ou ponto). Vazio ou ausente conta como sem
+ * teto; o valor presente é mantido como veio (texto vira NaN) para `validarTetos` dizer se está inválido.
  */
 export function lerTetos(form: FormData, contas: readonly string[]): Record<string, number> {
   const tetos: Record<string, number> = {}
@@ -116,7 +118,7 @@ export function lerTetos(form: FormData, contas: readonly string[]): Record<stri
     const bruto = form.get(`teto:${conta}`)
     if (typeof bruto !== 'string' || bruto.trim() === '') continue
     const valor = Number(bruto.replace(',', '.'))
-    if (Number.isFinite(valor) && valor <= TETO_MAXIMO_USD) tetos[conta] = valor
+    tetos[conta] = valor
   }
   return tetos
 }

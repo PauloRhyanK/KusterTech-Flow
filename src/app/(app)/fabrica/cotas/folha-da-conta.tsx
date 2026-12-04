@@ -128,14 +128,14 @@ export function FolhaDaConta({
     startTransition(() => mover(form))
   }
   const [removendoConta, setRemovendoConta] = useState(false)
-  const [removido, remover, removendo] = useActionState<EstadoDaConta, FormData>(
-    async (anterior, form) => {
-      const r = await removerContaAction(anterior, form)
-      if (r.sucesso) aoTerminar()
-      return r
-    },
-    {},
-  )
+  // o erro da remoção fica à parte do estado da action: cancelar e reabrir a confirmação o apaga
+  const [erroDaRemocao, setErroDaRemocao] = useState<string | undefined>(undefined)
+  const [, remover, removendo] = useActionState<EstadoDaConta, FormData>(async (anterior, form) => {
+    const r = await removerContaAction(anterior, form)
+    setErroDaRemocao(r.erro)
+    if (r.sucesso) aoTerminar()
+    return r
+  }, {})
   const confirmarRemocao = () => {
     const form = new FormData()
     form.set('conta', cartao.chave)
@@ -295,14 +295,17 @@ export function FolhaDaConta({
               <p className="text-xs text-text-secondary">
                 A chave é apagada e a vaga fica livre de novo.
               </p>
-              <MensagensDeEstado estado={{ erro: removido.erro }} />
+              <MensagensDeEstado estado={{ erro: erroDaRemocao }} />
               <div className="flex justify-end gap-1.5">
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   aria-label="Cancelar remoção"
-                  onClick={() => setRemovendoConta(false)}
+                  onClick={() => {
+                    setErroDaRemocao(undefined)
+                    setRemovendoConta(false)
+                  }}
                 >
                   Cancelar
                 </Button>
@@ -324,7 +327,10 @@ export function FolhaDaConta({
               variant="outline"
               size="sm"
               className="border-erro/50 text-erro"
-              onClick={() => setRemovendoConta(true)}
+              onClick={() => {
+                setErroDaRemocao(undefined)
+                setRemovendoConta(true)
+              }}
             >
               Remover conta
             </Button>

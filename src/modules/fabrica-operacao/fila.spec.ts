@@ -66,7 +66,7 @@ describe('validarFila', () => {
     expect(r).toEqual({ ok: false, erro: 'A conta fabrica-sonnet não tem esse modelo.' })
   })
 
-  it.each([null, 0])('exige teto com a chave na fila (teto %s)', (teto) => {
+  it.each([null])('exige teto com a chave na fila (teto %s)', (teto) => {
     const r = validarFila(fila(['fabrica', 'fabrica-api'], teto), 'claude', 'opus', LIGADAS)
     expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta fabrica-api.' })
     const comRotulo = validarFila(
@@ -167,6 +167,18 @@ describe('validarTetos', () => {
     expect(r).toEqual({ ok: false, erro: TETO_ABAIXO_DO_MINIMO })
   })
 
+  it('teto presente mas inválido (zero, negativo, acima do máximo, NaN) dá "Teto inválido", não "Falta"', () => {
+    const rotulos = { 'fabrica-api': 'Chave A' }
+    const erro = 'Teto inválido na conta Chave A.'
+    for (const v of [0, -5, 100000.01, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(validarTetos(['fabrica-api'], { 'fabrica-api': v }, ligadas, rotulos)).toEqual({
+        ok: false,
+        erro,
+      })
+    }
+    expect(validarTetos(['fabrica-api'], { 'fabrica-api': 100000 }, ligadas)).toEqual({ ok: true })
+  })
+
   it('recusa teto em conta de assinatura ou fora da fila', () => {
     const erro = 'Teto de conta que não é chave de API na fila.'
     expect(validarTetos(['fabrica'], { fabrica: 5 }, ligadas)).toEqual({ ok: false, erro })
@@ -205,8 +217,25 @@ describe('lerTetos', () => {
     expect(lerTetos(f, ['a', 'b'])).toEqual({ a: 50.5, b: 20 })
   })
 
-  it('vazio, texto e valor infinito contam como sem teto', () => {
-    const f = form({ 'teto:a': '', 'teto:b': 'muito', 'teto:c': 'Infinity', 'teto:d': 'NaN' })
-    expect(lerTetos(f, ['a', 'b', 'c', 'd', 'e'])).toEqual({})
+  it('campo vazio ou ausente conta como sem teto', () => {
+    const f = form({ 'teto:a': '  ' })
+    expect(lerTetos(f, ['a', 'e'])).toEqual({})
+  })
+
+  it('guarda o valor inválido (texto, infinito, zero, negativo, acima do máximo) para o validarTetos recusar', () => {
+    const f = form({
+      'teto:a': 'muito',
+      'teto:b': 'Infinity',
+      'teto:c': '0',
+      'teto:d': '-3',
+      'teto:e': '100001',
+    })
+    const tetos = lerTetos(f, ['a', 'b', 'c', 'd', 'e'])
+    expect(Object.keys(tetos)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(tetos.a).toBeNaN()
+    expect(tetos.b).toBe(Number.POSITIVE_INFINITY)
+    expect(tetos.c).toBe(0)
+    expect(tetos.d).toBe(-3)
+    expect(tetos.e).toBe(100001)
   })
 })

@@ -286,4 +286,15 @@ describe('FolhaDaConta (remover vaga)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remover' }))
     expect(await screen.findByText('Em uso na fila de: Painel novo.')).toBeInTheDocument()
   })
+
+  test('o erro de "em uso" some ao cancelar e reabrir a confirmação', async () => {
+    removerMock.mockResolvedValue({ erro: 'Em uso na fila de: Painel novo.' })
+    renderizar(vaga())
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remover' }))
+    expect(await screen.findByText('Em uso na fila de: Painel novo.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar remoção' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    expect(screen.queryByText('Em uso na fila de: Painel novo.')).toBeNull()
+  })
 })
