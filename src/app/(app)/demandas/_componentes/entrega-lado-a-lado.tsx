@@ -82,7 +82,11 @@ export function EntregaLadoALado({
 }) {
   const comDesenho = temTela && desenho !== null
   return (
-    <div className={cn('grid gap-4', comDesenho && 'md:grid-cols-2')}>
+    <div className="space-y-2">
+      <Link href={`/estudio/demandas/${demandaId}`} className={CLASSE_DO_LINK}>
+        Acompanhar no Estúdio
+      </Link>
+      <div className={cn('grid gap-4', comDesenho && 'md:grid-cols-2')}>
       {comDesenho && (
         <section aria-labelledby="entrega-desenho">
           <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -115,6 +119,7 @@ export function EntregaLadoALado({
           />
         </div>
       </section>
+      </div>
     </div>
   )
 }

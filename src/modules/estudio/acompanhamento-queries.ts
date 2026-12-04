@@ -69,6 +69,17 @@ function lerVerificacao(v: unknown): {
 const situacaoDe = (codigo: number | null): 'ok' | 'falhou' | 'sem_resultado' =>
   codigo === null ? 'sem_resultado' : codigo === 0 ? 'ok' : 'falhou'
 
+/** Verificação: pelo código de saída. Revisão: pelo veredito (`aprovado` passa; `correcoes` falha). */
+function situacaoDaEvidencia(tipo: string, dados: unknown): 'ok' | 'falhou' | 'sem_resultado' {
+  if (tipo === 'verificacao') return situacaoDe(lerVerificacao(dados).codigo)
+  if (tipo === 'revisao') {
+    const resultado = obj(dados).resultado
+    if (resultado === 'aprovado') return 'ok'
+    if (resultado === 'correcoes') return 'falhou'
+  }
+  return 'sem_resultado'
+}
+
 /** `null` quando a demanda não existe ou não é da Fábrica 2.0 (a página responde 404). */
 export async function obterAcompanhamento(
   sujeito: Sujeito,
@@ -130,10 +141,7 @@ export async function obterAcompanhamento(
         etapa: x.chave,
         tipo: ev.tipo,
         sha: ev.sha,
-        situacao:
-          ev.tipo === 'verificacao'
-            ? situacaoDe(lerVerificacao(ev.dados).codigo)
-            : ('sem_resultado' as const),
+        situacao: situacaoDaEvidencia(ev.tipo, ev.dados),
         em: ev.criadaEm,
       })),
     )

@@ -71,6 +71,28 @@ class VerificarTest(Base):
         self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0})
         self.assertEqual(chamadas, [(self.sha, "pnpm test", {"imagem": "node:22"}, True)])
 
+    def test_prazo_maior_da_base_vale_para_o_pr_aberto_antes(self):
+        # o PR foi aberto antes de a base dar mais tempo à verificação: não pode estourar com o prazo velho
+        semente = pathlib.Path(tempfile.mkdtemp()) / "s"
+        git("clone", "-q", "-b", "main", str(self.remoto), str(semente), cwd=semente.parent)
+        (semente / ".fabrica" / "config.json").write_text(json.dumps({"verificacao": {"imagem": "node:22", "prazo": 3600}}))
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "prazo", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        recebido = []
+        verificador = lambda repo_dir, sha, comando, *, conteiner: recebido.append(conteiner) or {"sha": sha, "codigo": 0}
+        gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador)
+        self.assertEqual(recebido, [{"imagem": "node:22", "prazo": 3600}])
+
+    def test_prazo_da_base_so_vale_dentro_da_faixa_e_nao_esconde_o_do_commit(self):
+        c = {"imagem": "node:22"}
+        self.assertEqual(gates._com_o_prazo_da_base(c, '{"verificacao": {"prazo": 99999}}'), c)
+        self.assertEqual(gates._com_o_prazo_da_base(c, '{"verificacao": {"prazo": true}}'), c)
+        self.assertEqual(gates._com_o_prazo_da_base(c, "não é json"), c)
+        invalido = {"imagem": "node:22", "prazo": "3600"}
+        self.assertEqual(gates._com_o_prazo_da_base(invalido, '{"verificacao": {"prazo": 3600}}'), invalido)
+        maior = {"imagem": "node:22", "prazo": 5000}
+        self.assertEqual(gates._com_o_prazo_da_base(maior, '{"verificacao": {"prazo": 3600}}'), maior)
+
     def test_codigo_do_comando_vai_como_evidencia(self):
         r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"sha": self.sha, "codigo": 3})
         self.assertEqual(r["codigo"], 3)

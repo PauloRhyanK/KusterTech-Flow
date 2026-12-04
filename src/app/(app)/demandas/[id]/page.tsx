@@ -175,7 +175,15 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
           capturasApagadasEm={p.capturasApagadasEm}
         />
       ) : p.desenho ? (
-        <CanvasDoDesenho demandaId={p.id} desenho={p.desenho} artefatoUrl={p.artefatoUrl} />
+        <div className="space-y-2">
+          <Link
+            href={`/estudio/demandas/${p.id}`}
+            className="text-xs font-normal text-text-link hover:underline"
+          >
+            Acompanhar no Estúdio
+          </Link>
+          <CanvasDoDesenho demandaId={p.id} desenho={p.desenho} artefatoUrl={p.artefatoUrl} />
+        </div>
       ) : (
         p.artefatoUrl && (
           <a

@@ -42,6 +42,12 @@ export default async function DesenhoEmTelaCheia({ params }: { params: Promise<{
       >
         <span aria-hidden="true">← </span>Voltar à demanda
       </Link>
+      <Link
+        href={`/estudio/demandas/${p.id}`}
+        className="fixed top-3 left-48 rounded-compacto border border-border bg-surface px-3 py-1.5 text-[13px] font-medium text-text-link shadow-md hover:underline"
+      >
+        Acompanhar no Estúdio
+      </Link>
       {esperaAprovacao && (
         <div className="fixed right-3 bottom-3">
           <DecisaoNaTelaCheia demandaId={p.id} versao={p.desenho.versao} />

@@ -30,6 +30,16 @@ const TOM_DA_SITUACAO: Record<keyof typeof ROTULO_DA_SITUACAO, TomDeEstado> = {
   nao_comecou: 'neutro',
   travada: 'erro',
 }
+const ROTULO_DA_ETAPA: Record<string, string> = {
+  pendente: 'Aguardando a vez',
+  executando: 'Em execução',
+  aguardando_gates: 'Conferindo o PR',
+  aguardando_dono: 'Espera você',
+  mergeada: 'Entregue',
+  concluida: 'Concluída',
+  bloqueada: 'Travada',
+  cancelada: 'Cancelada',
+}
 const SITUACAO_DO_GATE = {
   ok: { rotulo: 'Passou', tom: 'sucesso' },
   falhou: { rotulo: 'Falhou', tom: 'erro' },
@@ -202,7 +212,7 @@ export function Acompanhamento({
         </h2>
         {etapaAtual ? (
           <p className="mt-1 text-sm text-text-primary">
-            <strong className="font-semibold">{etapaAtual.chave}</strong> · {etapaAtual.estado}
+            <strong className="font-semibold">{etapaAtual.chave}</strong> · {ROTULO_DA_ETAPA[etapaAtual.estado] ?? etapaAtual.estado}
             {etapaAtual.prUrl ? (
               <>
                 {' · '}
