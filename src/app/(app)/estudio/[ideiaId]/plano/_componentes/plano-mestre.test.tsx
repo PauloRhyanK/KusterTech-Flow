@@ -268,7 +268,7 @@ describe('PlanoMestre (tela 6)', () => {
     expect(within(cartoes[0]!).getByText('No ar')).toBeInTheDocument()
     expect(within(cartoes[0]!).queryByText('Começa quando você aprovar')).toBeNull()
     expect(
-      within(cartoes[1]!).getByRole('link', { name: /Marcação pelo paciente/ }),
+      within(cartoes[1]!).getByRole('link', { name: 'Marcação pelo paciente' }),
     ).toHaveAttribute('href', '/demandas/d2')
     expect(
       within(cartoes[2]!).getByText('Espera você: a demanda 1 foi encerrada sem ir ao ar'),
