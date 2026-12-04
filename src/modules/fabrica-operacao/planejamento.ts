@@ -25,7 +25,8 @@ import {
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
 import { comChave } from './chave-para-o-worker'
-import { proximaTentativa } from './agenda'
+import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
+import { contaParaOTetoDoTeste, ehFalhaDeAmbiente } from './falhas'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
@@ -744,10 +745,11 @@ async function oferecerTeste(
     const anteriores = await tx.turnoDePlanejamento.findMany({
       where: { demandaId: d.id, finalidade: 'testar', motivo, iniciadoEm: { gt: desde } },
       orderBy: { iniciadoEm: 'desc' },
-      select: { encerradoEm: true, falhou: true, tentarDepoisDe: true },
+      select: { encerradoEm: true, falhou: true, tentarDepoisDe: true, resultado: true },
     })
     if (anteriores.some((t) => t.encerradoEm === null || !t.falhou)) continue // em curso ou já testado
-    if (anteriores.length >= MAX_FALHAS_DO_TESTE) continue // a sincronização trava para o dono
+    // a sincronização trava para o dono; falha da máquina não gasta tentativa (D2)
+    if (anteriores.filter(contaParaOTetoDoTeste).length >= MAX_FALHAS_DO_TESTE) continue
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
     // comparação visual (E20): a versão aprovada vigente de cada rota com tela, lida agora
@@ -978,12 +980,18 @@ async function falhar(
     },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
-    select: { falhou: true },
+    select: { falhou: true, resultado: true },
   })
   let anteriores = 0
   for (const t of recentes) {
     if (!t.falhou) break
     anteriores++
+  }
+  // teste no navegador: a falha da máquina espera pela própria sequência (D2), sem gastar tentativa
+  let deAmbiente = 0
+  for (const t of recentes) {
+    if (contaParaOTetoDoTeste(t) || !t.falhou) break
+    deAmbiente++
   }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
@@ -994,7 +1002,9 @@ async function falhar(
       tentarDepoisDe:
         turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
           ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
-          : proximaTentativa(resultado, anteriores + 1, agora),
+          : turno.finalidade === 'testar' && ehFalhaDeAmbiente(resultado)
+            ? proximaTentativaDeAmbiente(deAmbiente + 1, agora)
+            : proximaTentativa(resultado, anteriores + 1, agora),
       resultado: resultado as Prisma.InputJsonValue,
     },
   })

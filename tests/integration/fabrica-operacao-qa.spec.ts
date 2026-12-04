@@ -193,6 +193,32 @@ describe('teste no navegador (M5b)', () => {
     expect(turno.falhou).toBe(true)
   })
 
+  test('falha da máquina no teste não gasta as 3 tentativas: espera e oferece de novo', async () => {
+    await demandaEmTeste()
+    let quando = AGORA
+    const esperas = [5, 15, 30, 60]
+    for (let i = 1; i <= 4; i++) {
+      const t = await pegarTurno(w1, quando, () => false, true, false)
+      expect(t).toMatchObject({ finalidade: 'testar' })
+      await receberResultadoDoTurno(
+        w1,
+        {
+          idExterno: `qa-amb-${i}`,
+          turnoId: t!.execucaoId,
+          geracao: 1,
+          resultado: { tipo: 'falha_tecnica', motivo: 'o teste no navegador passou do prazo' },
+        },
+        quando,
+      )
+      const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+      expect(turno.tentarDepoisDe).toEqual(new Date(quando.getTime() + esperas[i - 1]! * 60_000))
+      quando = turno.tentarDepoisDe!
+    }
+    expect(await pegarTurno(w1, quando, () => false, true, false)).toMatchObject({
+      finalidade: 'testar',
+    })
+  })
+
   test('worker que só testa outro repositório não recebe o teste', async () => {
     await demandaEmTeste()
     expect(await pegarTurno(w1, AGORA, () => false, true, false, ['outro/repositorio'])).toBeNull()
