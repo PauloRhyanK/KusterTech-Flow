@@ -61,3 +61,35 @@ export function filaHerdada(fila: FilaDeContas, ligadas: readonly ContaLigada[])
   const sobrou = { contas, tetoApiUsd: fila.tetoApiUsd }
   return { contas, tetoApiUsd: filaTemChave(sobrou, ligadas) ? fila.tetoApiUsd : null }
 }
+
+const ehApi = (chave: string, ligadas: readonly ContaLigada[]) =>
+  ligadas.find((l) => l.chave === chave)?.tipo === 'api'
+
+/** Confere o teto de cada chave de API da fila: todas têm teto (mínimo US$ 0,01) e só chave de API tem teto. */
+export function validarTetos(
+  contas: readonly string[],
+  tetos: Readonly<Record<string, number>>,
+  ligadas: readonly ContaLigada[],
+): ResultadoDaFila {
+  for (const chave of Object.keys(tetos)) {
+    if (!contas.includes(chave) || !ehApi(chave, ligadas)) {
+      return { ok: false, erro: 'Teto de conta que não é chave de API na fila.' }
+    }
+  }
+  for (const chave of contas) {
+    if (!ehApi(chave, ligadas)) continue
+    const teto = tetos[chave]
+    if (teto === undefined || !(teto > 0))
+      return { ok: false, erro: `Falta o teto da conta ${chave}.` }
+    if (teto < TETO_MINIMO_USD) return { ok: false, erro: TETO_ABAIXO_DO_MINIMO }
+  }
+  return { ok: true }
+}
+
+/** Os tetos que a demanda herda da ideia: só os das contas que ficaram na fila. */
+export function tetosHerdados(
+  contas: readonly string[],
+  tetos: Readonly<Record<string, number>>,
+): Record<string, number> {
+  return Object.fromEntries(Object.entries(tetos).filter(([chave]) => contas.includes(chave)))
+}

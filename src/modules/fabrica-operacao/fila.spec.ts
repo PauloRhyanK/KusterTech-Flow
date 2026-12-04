@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { filaHerdada, filaTemChave, validarFila } from './fila'
+import {
+  TETO_ABAIXO_DO_MINIMO,
+  filaHerdada,
+  filaTemChave,
+  tetosHerdados,
+  validarFila,
+  validarTetos,
+} from './fila'
 import type { ContaLigada } from './roteamento'
 
 const conta = (o: Partial<ContaLigada> & Pick<ContaLigada, 'chave'>): ContaLigada => ({
@@ -106,5 +113,41 @@ describe('filaHerdada', () => {
 
   it('sem chave na fila, o teto não vale nada', () => {
     expect(filaHerdada(fila(['fabrica'], 3), LIGADAS)).toEqual(fila(['fabrica']))
+  })
+})
+
+describe('validarTetos', () => {
+  const ligadas = [...LIGADAS, conta({ chave: 'fabrica-api-2', ordem: 4, tipo: 'api' })]
+
+  it('aceita duas chaves de API com os dois tetos', () => {
+    const r = validarTetos(
+      ['fabrica-api', 'fabrica-api-2'],
+      { 'fabrica-api': 5, 'fabrica-api-2': 10 },
+      ligadas,
+    )
+    expect(r).toEqual({ ok: true })
+  })
+
+  it('pede o teto da chave que está sem', () => {
+    const r = validarTetos(['fabrica-api', 'fabrica-api-2'], { 'fabrica-api': 5 }, ligadas)
+    expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta fabrica-api-2.' })
+  })
+
+  it('recusa teto abaixo do mínimo', () => {
+    const r = validarTetos(['fabrica-api'], { 'fabrica-api': 0.001 }, ligadas)
+    expect(r).toEqual({ ok: false, erro: TETO_ABAIXO_DO_MINIMO })
+  })
+
+  it('recusa teto em conta de assinatura ou fora da fila', () => {
+    const erro = 'Teto de conta que não é chave de API na fila.'
+    expect(validarTetos(['fabrica'], { fabrica: 5 }, ligadas)).toEqual({ ok: false, erro })
+    expect(validarTetos(['fabrica'], { 'fabrica-api': 5 }, ligadas)).toEqual({ ok: false, erro })
+  })
+})
+
+describe('tetosHerdados', () => {
+  it('tira o teto da conta que saiu', () => {
+    const r = tetosHerdados(['fabrica-api'], { 'fabrica-api': 5, 'fabrica-api-2': 10 })
+    expect(r).toEqual({ 'fabrica-api': 5 })
   })
 })
