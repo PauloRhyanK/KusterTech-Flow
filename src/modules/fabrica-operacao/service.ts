@@ -58,7 +58,8 @@ import type {
 } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
-import { lerContasDeclaradas } from './contas'
+import { lerContasDeclaradas, MODELOS } from './contas'
+import { vagasLivres } from './vagas'
 import {
   contextoDaChave,
   finalDaChave,
@@ -639,6 +640,151 @@ export async function apagarChaveDaApi(
     }),
   ])
   return { rotulo: atual.rotulo }
+}
+
+export const SEM_VAGA = 'Sem vaga na oficina. Peça mais vagas.'
+const TENTATIVAS_DA_VAGA = 5
+
+/** A união das contas que os workers não revogados declararam (mesma leitura de `contextoDeContas`). */
+export async function contasAnunciadas(tx: Tx | typeof db): Promise<string[]> {
+  const workers = await tx.workerDaFabrica.findMany({
+    where: { revogadoEm: null },
+    select: { contas: true },
+  })
+  return [...new Set(workers.flatMap((w) => contasDoRegistro(w.contas)))]
+}
+
+/** Quantas vagas de chave de API a oficina anunciou e ainda não têm conta cadastrada. */
+export async function contarVagasLivres(tx: Tx | typeof db = db): Promise<number> {
+  const [anunciadas, linhas] = await Promise.all([
+    contasAnunciadas(tx),
+    tx.contaDeExecucao.findMany({ select: { chave: true } }),
+  ])
+  return vagasLivres(
+    anunciadas,
+    linhas.map((l) => l.chave),
+  ).length
+}
+
+/** Repete a transação Serializable em conflito de concorrência (ou de chave, quando duas pegam a mesma vaga). */
+async function serializavel<T>(fazer: (tx: Tx) => Promise<T>): Promise<T> {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await db.$transaction(fazer, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      })
+    } catch (e) {
+      const conflito =
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        (e.code === 'P2034' || e.code === 'P2002')
+      if (!conflito || tentativa >= TENTATIVAS_DA_VAGA) throw e
+    }
+  }
+}
+
+/**
+ * Cadastra uma chave de API nova na primeira vaga livre que a oficina anunciou. A chave aberta não volta nem
+ * entra em evento ou erro: só os 4 últimos caracteres.
+ */
+export async function adicionarChaveDaApi(
+  sujeito: Sujeito,
+  entrada: { rotulo: string; chave: string },
+): Promise<{ conta: string; rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const rotulo = entrada.rotulo.trim()
+  if (rotulo.length < 1 || rotulo.length > 40) {
+    throw new ErroDeDominio('O nome da chave precisa ter de 1 a 40 caracteres.')
+  }
+  const chave = normalizarChaveDaApi(entrada.chave)
+  if (chave === null) throw new ErroDeDominio('Chave da Anthropic inválida.')
+  let segredos: Buffer | null
+  try {
+    segredos = chaveDosSegredos(process.env)
+  } catch {
+    segredos = null
+  }
+  if (segredos === null) throw new ErroDeDominio(MENSAGEM_SEM_CHAVE)
+  const final = finalDaChave(chave)
+  const modelos = Object.entries(MODELOS)
+    .filter(([, m]) => m.executor === 'claude')
+    .map(([valor]) => valor)
+  return serializavel(async (tx) => {
+    const [anunciadas, linhas] = await Promise.all([
+      contasAnunciadas(tx),
+      tx.contaDeExecucao.findMany({ select: { chave: true, ordem: true } }),
+    ])
+    const conta = vagasLivres(
+      anunciadas,
+      linhas.map((l) => l.chave),
+    )[0]
+    if (!conta) throw new ErroDeDominio(SEM_VAGA)
+    const agora = new Date()
+    await tx.contaDeExecucao.create({
+      data: {
+        chave: conta,
+        rotulo,
+        tipo: 'api',
+        executor: 'claude',
+        modelos,
+        modeloPadrao: 'sonnet',
+        ordem: linhas.reduce((m, l) => Math.max(m, l.ordem), 0) + 1,
+        ligada: true,
+        chaveApiCifrada: cifrarSegredo(chave, contextoDaChave(conta), segredos),
+        chaveApiFinal: final,
+        chaveApiTrocadaEm: agora,
+        chaveApiTrocadaPorId: sujeito.usuarioId,
+        atualizadaPorId: sujeito.usuarioId,
+      },
+    })
+    await tx.eventoOperacional.create({
+      data: {
+        ...eventoDaConta(conta, 'conta_criada', { por: sujeito.usuarioId, final }),
+        em: agora,
+      },
+    })
+    return { conta, rotulo }
+  })
+}
+
+/** Remove uma chave de API adicionada (nunca a original) que nenhuma demanda ou ideia aberta usa na fila. */
+export async function removerContaDaApi(
+  sujeito: Sujeito,
+  conta: string,
+): Promise<{ rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  if (conta === 'fabrica-api') {
+    throw new ErroDeDominio('A chave de API original não pode ser removida.')
+  }
+  return serializavel(async (tx) => {
+    const atual = await tx.contaDeExecucao.findUnique({
+      where: { chave: conta },
+      select: { rotulo: true, tipo: true },
+    })
+    if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+    if (atual.tipo !== 'api') throw new ErroDeDominio('Só a conta de API pode ser removida.')
+    // aberta = demanda sem `encerrada` e ideia fora de `arquivada`, como os módulos demandas e estudio filtram
+    const [demandas, ideias] = await Promise.all([
+      tx.demanda.findMany({
+        where: { filaDeContas: { has: conta }, encerrada: null },
+        select: { titulo: true },
+        orderBy: { criadaEm: 'asc' },
+      }),
+      tx.ideia.findMany({
+        where: { filaDeContas: { has: conta }, estado: { not: 'arquivada' } },
+        select: { titulo: true },
+        orderBy: { criadaEm: 'asc' },
+      }),
+    ])
+    const titulos = [...demandas, ...ideias].map((x) => x.titulo)
+    if (titulos.length > 0) {
+      throw new ErroDeDominio(`Em uso na fila de: ${titulos.slice(0, 3).join(', ')}.`)
+    }
+    await tx.contaDeExecucao.delete({ where: { chave: conta } })
+    await tx.eventoOperacional.create({
+      data: eventoDaConta(conta, 'conta_removida', { por: sujeito.usuarioId }),
+    })
+    return { rotulo: atual.rotulo }
+  })
 }
 
 /** Muda nome, modelos liberados e modelo padrão de uma conta, pelas regras de `validarEdicao`. */

@@ -60,6 +60,7 @@ function renderizar(podeAlterar = true, cartoes: CartaoDeCota[] = CARTOES) {
           texto: 'Claude principal sem cota até 19:00 — seguindo na reserva.',
         },
         podeAlterar,
+        vagasLivres: 0,
         catalogo: catalogoDeModelos(),
         totalDeContas: cartoes.length,
       }}

@@ -9,7 +9,7 @@ import {
   type CartaoDeCota,
   type FaixaDeAviso,
 } from './cotas'
-import { contextoDeContas, semCotaAte } from './service'
+import { contarVagasLivres, contextoDeContas, semCotaAte } from './service'
 
 export interface Cotas {
   cartoes: CartaoDeCota[]
@@ -20,6 +20,8 @@ export interface Cotas {
   catalogo: CatalogoDeModelos
   /** Para "2ª de 6". */
   totalDeContas: number
+  /** Vagas de chave de API que a oficina anunciou e ainda não têm conta. */
+  vagasLivres: number
 }
 
 const SETE_DIAS_MS = 7 * 24 * 60 * 60_000
@@ -111,12 +113,13 @@ export async function cartoesDasCotas(agora: Date): Promise<CartaoDeCota[]> {
 
 export async function obterCotas(sujeito: Sujeito, agora: Date): Promise<Cotas> {
   exigirPermissao(sujeito, 'desenvolvimento.ler')
-  const cartoes = await cartoesDasCotas(agora)
+  const [cartoes, vagas] = await Promise.all([cartoesDasCotas(agora), contarVagasLivres()])
   return {
     cartoes,
     faixa: faixaDeAviso(cartoes, agora),
     podeAlterar: autorizar(sujeito, 'configuracoes.gerenciar'),
     catalogo: catalogoDeModelos(),
     totalDeContas: cartoes.length,
+    vagasLivres: vagas,
   }
 }
