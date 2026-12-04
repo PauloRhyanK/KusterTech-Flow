@@ -110,4 +110,29 @@ describe('PainelDeOperacao', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('na reserva')).toBeInTheDocument()
   })
+
+  test('máquina com problema mostra o motivo (D2)', () => {
+    render(
+      <PainelDeOperacao
+        painel={montarPainel(
+          {
+            demandas: [],
+            maquinas: [
+              {
+                nome: 'Oficina 3',
+                ultimoSinalEm: AGORA,
+                tarefa: null,
+                problema: 'erro no worker: OSError: No space left on device',
+              },
+            ],
+            noArHoje: [],
+          },
+          AGORA,
+        )}
+      />,
+    )
+    expect(
+      screen.getByText('Problema na máquina: erro no worker: OSError: No space left on device'),
+    ).toBeInTheDocument()
+  })
 })

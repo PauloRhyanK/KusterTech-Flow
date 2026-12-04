@@ -14,7 +14,8 @@ import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { conferirReutilizacao } from '@/modules/conhecimento/model'
 import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
-import { proximaTentativa } from './agenda'
+import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
+import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente } from './falhas'
 import {
   avisoSaiUmaVez,
   jaFoiAvisado,
@@ -1422,6 +1423,7 @@ function paraEtapa(l: LinhaDaEtapa): Etapa {
     criadaEm: l.criadaEm.toISOString(),
     estado: l.estado as EstadoDaEtapa,
     falhasTecnicas: l.falhasTecnicas,
+    falhasDeAmbiente: l.falhasDeAmbiente,
     correcoes: l.correcoes,
     prUrl: l.prUrl,
     motivo: l.motivo,
@@ -1726,6 +1728,11 @@ async function aplicarResultadoDeGate(
       ],
       skipDuplicates: true,
     })
+    // o gate rodou até o fim: a máquina voltou, a sequência de ambiente recomeça
+    await tx.etapaOperacional.updateMany({
+      where: { id: execucao.etapaId, falhasDeAmbiente: { gt: 0 } },
+      data: { falhasDeAmbiente: 0 },
+    })
     return
   }
   // a etapa só recua ou bloqueia se ainda espera por este gate neste SHA
@@ -1747,9 +1754,40 @@ async function aplicarResultadoDeGate(
     where: { etapaId: execucao.etapaId, finalidade, sha: execucao.sha, encerradaEm: { not: null } },
     select: { resultado: true },
   })
+  if (ehFalhaDeAmbiente(registrado)) {
+    // a máquina falhou, não o código (D2): espera crescente, sem contar para o teto do gate
+    const etapa = await tx.etapaOperacional.findFirst({
+      where: daEtapa,
+      select: { falhasDeAmbiente: true },
+    })
+    if (!etapa) return
+    const falhasDeAmbiente = etapa.falhasDeAmbiente + 1
+    const nome = finalidade === 'verificar' ? 'verificação' : 'revisão'
+    await tx.etapaOperacional.updateMany({
+      where: daEtapa,
+      data:
+        falhasDeAmbiente >= MAX_FALHAS_DE_AMBIENTE
+          ? {
+              falhasDeAmbiente,
+              estado: 'bloqueada',
+              motivo: `a máquina falhou ${falhasDeAmbiente} vezes seguidas na ${nome}: ${motivo}`,
+            }
+          : {
+              falhasDeAmbiente,
+              motivo: `esperando a máquina: ${motivo}`,
+              proximaTentativaEm: proximaTentativaDeAmbiente(falhasDeAmbiente, agora),
+            },
+    })
+    return
+  }
   const falhas = anteriores.filter((a) => {
     const t = (a.resultado as { tipo?: string } | null)?.tipo
-    return t !== esperado && t !== 'cancelada' && t !== 'limite_de_uso'
+    return (
+      t !== esperado &&
+      t !== 'cancelada' &&
+      t !== 'limite_de_uso' &&
+      !ehFalhaDeAmbiente(a.resultado as { tipo?: string } | null)
+    )
   }).length
   if (registrado.tipo !== 'limite_de_uso' && falhas >= MAX_FALHAS_DE_GATE) {
     await tx.etapaOperacional.updateMany({
@@ -2242,13 +2280,19 @@ export async function receberResultado(
           .map((v) => v.id)
         if (ids.length > 0) await tx.evidenciaDaEtapa.deleteMany({ where: { id: { in: ids } } })
       }
+      const falhasDeAmbiente = nova.falhasDeAmbiente ?? 0
       const espera =
-        nova.estado === 'pendente' ? proximaTentativa(resultado, nova.falhasTecnicas, agora) : null
+        nova.estado !== 'pendente'
+          ? null
+          : falhasDeAmbiente > linha.falhasDeAmbiente
+            ? proximaTentativaDeAmbiente(falhasDeAmbiente, agora)
+            : proximaTentativa(resultado, nova.falhasTecnicas, agora)
       await tx.etapaOperacional.update({
         where: { id: linha.id },
         data: {
           estado: nova.estado,
           falhasTecnicas: nova.falhasTecnicas,
+          falhasDeAmbiente,
           correcoes: nova.correcoes,
           prUrl: nova.prUrl,
           motivo: nova.motivo,

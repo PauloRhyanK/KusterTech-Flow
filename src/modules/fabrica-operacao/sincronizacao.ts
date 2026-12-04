@@ -15,6 +15,7 @@ import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { parteDoTeste } from './teste'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
+import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
@@ -273,17 +274,22 @@ async function fotografar(demandaId: string): Promise<{
       telasAprovadas: d.telasAprovadas.length,
       teste: {
         possivel: doTeste !== null && Array.isArray(conteudo.qa) && conteudo.qa.length > 0,
+        // falha da máquina não gasta tentativa, até o teto de segurança (D2)
         esgotado:
           testavel.commitAlvo !== null &&
-          (await db.turnoDePlanejamento.count({
-            where: {
-              demandaId,
-              finalidade: 'testar',
-              motivo: `commit:${testavel.commitAlvo}`,
-              falhou: true,
-              iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
-            },
-          })) >= MAX_FALHAS_DO_TESTE,
+          testeEsgotado(
+            await db.turnoDePlanejamento.findMany({
+              where: {
+                demandaId,
+                finalidade: 'testar',
+                motivo: `commit:${testavel.commitAlvo}`,
+                falhou: true,
+                iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
+              },
+              select: { falhou: true, resultado: true },
+            }),
+            MAX_FALHAS_DO_TESTE,
+          ),
       },
       ultimoAjuste:
         typeof dadosDoAjuste?.versao === 'number' && typeof dadosDoAjuste.texto === 'string'
@@ -442,6 +448,7 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
     data: {
       estado: 'pendente',
       falhasTecnicas: 0,
+      falhasDeAmbiente: 0,
       correcoes: 0,
       motivo: null,
       proximaTentativaEm: null,

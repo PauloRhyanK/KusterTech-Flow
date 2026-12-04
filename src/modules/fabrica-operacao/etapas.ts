@@ -3,6 +3,7 @@
  * uma etapa de leitura (pesquisa, revisão, QA) nunca abre PR. Transição inválida devolve a mesma etapa.
  * Contadores só crescem: nenhuma transição os reinicia.
  */
+import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente } from './falhas'
 import type { DecisaoDeGate } from './gates'
 import { globsSobrepoem } from './globs'
 
@@ -30,6 +31,8 @@ export interface Etapa {
   criadaEm: string
   estado: EstadoDaEtapa
   falhasTecnicas: number
+  /** Falhas de ambiente seguidas (D2): só medem a espera, não são teto; zeram com outro resultado. */
+  falhasDeAmbiente?: number
   correcoes: number
   prUrl: string | null
   motivo: string | null
@@ -93,6 +96,33 @@ export function aplicarResultado(
   limites: Limites = LIMITES_PADRAO,
 ): Etapa {
   if (etapa.estado !== 'executando' || typeof r !== 'object' || r === null) return etapa
+  if (r.tipo === 'falha_tecnica' && ehFalhaDeAmbiente(r)) {
+    // a máquina falhou, não o código: tenta de novo mais tarde, sem gastar o teto nem chamar o dono
+    const falhasDeAmbiente = (etapa.falhasDeAmbiente ?? 0) + 1
+    if (falhasDeAmbiente >= MAX_FALHAS_DE_AMBIENTE) {
+      return {
+        ...etapa,
+        estado: 'bloqueada',
+        falhasDeAmbiente,
+        motivo: `a máquina falhou ${falhasDeAmbiente} vezes seguidas: ${r.motivo}`,
+      }
+    }
+    return {
+      ...etapa,
+      estado: 'pendente',
+      falhasDeAmbiente,
+      motivo: `esperando a máquina: ${r.motivo}`,
+    }
+  }
+  const nova = aplicarResultadoDaExecucao(etapa, r, limites)
+  // limite de uso, cancelamento e incerto não dizem nada sobre a máquina: a sequência continua
+  const neutro = r.tipo === 'limite_de_uso' || r.tipo === 'cancelada' || r.tipo === 'incerto'
+  return nova === etapa || neutro || !etapa.falhasDeAmbiente
+    ? nova
+    : { ...nova, falhasDeAmbiente: 0 }
+}
+
+function aplicarResultadoDaExecucao(etapa: Etapa, r: ResultadoDaExecucao, limites: Limites): Etapa {
   if (etapa.tipo === 'desenho' && (r.tipo === 'pr_aberto' || r.tipo === 'sem_pr')) {
     // desenho nunca abre PR; sem o arquivo, é falha da execução
     return r.tipo === 'pr_aberto'
