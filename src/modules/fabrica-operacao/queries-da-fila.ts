@@ -4,7 +4,7 @@ import type { AvisoDaChave } from './avisos-da-chave'
 import { type ContaParaAFila, lerModeloEscolhido, type OpcaoDaFila, opcoesDaFila } from './contas'
 import { contasLigadas } from './contas-do-banco'
 import { lerTetosDoBanco } from './fila'
-import { gastoPorContaDaDemanda } from './gasto-na-chave'
+import { contasOcupadasNaDemanda, gastoPorContaDaDemanda } from './gasto-na-chave'
 import { decidirPelaFila, type MotivoDaTroca, PODE_TROCAR_DE_EXECUTOR } from './roteamento'
 import { contextoDeContas, semCotaAte } from './service'
 
@@ -12,11 +12,20 @@ export type SituacaoDaFila =
   | { tipo: 'rodando'; conta: OpcaoDaFila }
   | { tipo: 'esperando'; motivo: MotivoDaTroca; voltaEm: Date | null; semChave?: boolean }
 
+export interface ChaveDaFila {
+  conta: string
+  rotulo: string
+  gasto: number
+  teto: number
+  noTeto: boolean
+}
+
 export interface FilaDaDemanda {
   contas: OpcaoDaFila[]
   /** Teto em US$ de cada chave de API da fila. */
   tetos: Record<string, number>
-  gastoUsd: number
+  /** Uma barra por chave de API da fila que tem teto: gasto da demanda naquela chave e o teto dela. */
+  chaves: ChaveDaFila[]
   /** Rodando: a conta da última execução aberta. Esperando: nenhuma aberta e a fila não tem conta livre. */
   situacao: SituacaoDaFila | null
   avisos: AvisoDaChave[]
@@ -39,8 +48,28 @@ function lerAvisos(valor: unknown): AvisoDaChave[] {
       typeof a === 'object' &&
       a !== null &&
       TIPOS_DE_AVISO.has((a as { tipo?: unknown }).tipo as string) &&
-      typeof (a as { em?: unknown }).em === 'string',
+      typeof (a as { em?: unknown }).em === 'string' &&
+      ['string', 'undefined'].includes(typeof (a as { conta?: unknown }).conta),
   )
+}
+
+/**
+ * Uma entrada por chave de API da fila com teto, na ordem da fila. O gasto de uma conta fora da fila (por
+ * exemplo uma chave removida depois) não entra: só a fila decide quais barras existem.
+ */
+function chavesDaFila(
+  fila: readonly string[],
+  tetos: Record<string, number>,
+  gastos: ReadonlyMap<string, number>,
+  contas: readonly { chave: string; rotulo: string; tipo: string }[],
+): ChaveDaFila[] {
+  return fila.flatMap((conta) => {
+    const teto = tetos[conta]
+    const linha = contas.find((c) => c.chave === conta)
+    if (teto === undefined || (linha && linha.tipo !== 'api')) return []
+    const gasto = gastos.get(conta) ?? 0
+    return [{ conta, rotulo: linha?.rotulo ?? conta, gasto, teto, noTeto: gasto >= teto }]
+  })
 }
 
 /** As contas ligadas com o rótulo do dono: o campo da fila na criação da demanda (e da ideia). */
@@ -69,10 +98,11 @@ export async function obterFilaDaDemanda(
   const avisos = lerAvisos(d.avisosDaChave)
   if (!d.modeloEscolhido && d.filaDeContas.length === 0 && avisos.length === 0) return null
 
-  const [todas, ligadas, gastos, aberta] = await Promise.all([
+  const [todas, ligadas, gastos, ocupadas, aberta] = await Promise.all([
     db.contaDeExecucao.findMany({ select: { chave: true, rotulo: true, tipo: true } }),
     contasLigadas(),
     gastoPorContaDaDemanda(db, demandaId),
+    contasOcupadasNaDemanda(db, demandaId),
     db.execucaoOperacional.findFirst({
       where: {
         encerradaEm: null,
@@ -117,7 +147,7 @@ export async function obterFilaDaDemanda(
         'implementacao',
         'baixo',
         escolha,
-        { fila: { contas: d.filaDeContas, tetos }, gastos, ocupadas: new Set() },
+        { fila: { contas: d.filaDeContas, tetos }, gastos, ocupadas },
         declaradas,
         semCota,
         agora,
@@ -145,8 +175,7 @@ export async function obterFilaDaDemanda(
   return {
     contas: d.filaDeContas.map(opcao),
     tetos,
-    // provisório (Tarefa 4: um gasto por conta no cartão): o gasto da chave `fabrica-api`
-    gastoUsd: gastos.get('fabrica-api') ?? 0,
+    chaves: chavesDaFila(d.filaDeContas, tetos, gastos, todas),
     situacao,
     avisos,
     opcoes,

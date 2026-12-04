@@ -273,6 +273,30 @@ describe('alterarFilaDaDemanda', () => {
   })
 })
 
+describe('alterarFilaDaDemanda: avisos por chave', () => {
+  test('subir o teto de uma chave só libera os avisos dela', async () => {
+    const id = await demandaComFila(['fabrica-api', 'fabrica-api-2'], {
+      'fabrica-api': 10,
+      'fabrica-api-2': 10,
+    })
+    const em = AGORA.toISOString()
+    const avisos = [
+      { tipo: 'teto', em, conta: 'fabrica-api' },
+      { tipo: 'chave_80', em, conta: 'fabrica-api' },
+      { tipo: 'teto', em, conta: 'fabrica-api-2' },
+      { tipo: 'chave_80', em, conta: 'fabrica-api-2' },
+      { tipo: 'custo_nao_informado', em },
+    ]
+    await db.demanda.update({ where: { id }, data: { avisosDaChave: avisos } })
+    await alterarFilaDaDemanda(admin, id, {
+      contas: ['fabrica-api', 'fabrica-api-2'],
+      tetos: { 'fabrica-api': 10, 'fabrica-api-2': 25 },
+    })
+    const d = await db.demanda.findUniqueOrThrow({ where: { id } })
+    expect(d.avisosDaChave).toEqual([avisos[0], avisos[1], avisos[4]])
+  })
+})
+
 describe('criarDemanda com fila', () => {
   test('grava fila e teto; fila sem modelo é recusada', async () => {
     const id = await demandaComFila(['fabrica', 'fabrica-api'], { 'fabrica-api': 30 })

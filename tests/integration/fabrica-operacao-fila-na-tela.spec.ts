@@ -136,7 +136,7 @@ describe('fila de contas na tela', () => {
     expect(fila).toMatchObject({
       contas: [{ chave: 'fabrica-api', rotulo: 'Chave de API', tipo: 'api' }],
       tetos: { 'fabrica-api': 10 },
-      gastoUsd: 0,
+      chaves: [{ conta: 'fabrica-api', rotulo: 'Chave de API', gasto: 0, teto: 10, noTeto: false }],
       situacao: { tipo: 'rodando', conta: { chave: 'fabrica-api', rotulo: 'Chave de API' } },
     })
     expect(fila!.opcoes.map((o) => o.chave)).toContain('fabrica-api')
@@ -155,9 +155,54 @@ describe('fila de contas na tela', () => {
     })
     const fila = await obterFilaDaDemanda(demandaId, AGORA)
     expect(fila).toMatchObject({
-      gastoUsd: 10,
+      chaves: [{ conta: 'fabrica-api', gasto: 10, teto: 10, noTeto: true }],
       situacao: { tipo: 'esperando', motivo: 'teto', voltaEm: null },
     })
+  })
+
+  test('uma barra por chave da fila; execução antiga em conta sem linha não vira barra nem quebra', async () => {
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api-2',
+        tipo: 'api',
+        executor: 'claude',
+        rotulo: 'Chave do cliente X',
+        ordem: 6,
+        ligada: true,
+        modeloPadrao: 'sonnet',
+        modelos: ['opus', 'sonnet', 'haiku'],
+        chaveApiCifrada: cifraDeTeste('fabrica-api-2'),
+      },
+    })
+    await db.demanda.update({
+      where: { id: demandaId },
+      data: {
+        filaDeContas: ['fabrica-api', 'fabrica-api-2'],
+        tetosApiUsd: { 'fabrica-api': 10, 'fabrica-api-2': 20 },
+      },
+    })
+    await plano(demandaId, [etapa('a')])
+    const dono = { demandaId, finalidade: 'planejar', encerradoEm: AGORA }
+    await db.turnoDePlanejamento.create({ data: { ...dono, conta: 'fabrica-api', custoUsd: 10 } })
+    await db.turnoDePlanejamento.create({
+      data: { ...dono, conta: 'fabrica-api-2', custoUsd: 4.1 },
+    })
+    // a chave foi removida depois: o gasto antigo fica sem linha da conta
+    await db.turnoDePlanejamento.create({ data: { ...dono, conta: 'fabrica-api-9', custoUsd: 7 } })
+    const fila = await obterFilaDaDemanda(demandaId, AGORA)
+    expect(fila!.chaves).toEqual([
+      { conta: 'fabrica-api', rotulo: 'Chave de API', gasto: 10, teto: 10, noTeto: true },
+      { conta: 'fabrica-api-2', rotulo: 'Chave do cliente X', gasto: 4.1, teto: 20, noTeto: false },
+    ])
+  })
+
+  test('chave ocupada por um turno aberto: esperando, motivo ocupada', async () => {
+    await plano(demandaId, [etapa('a')])
+    await db.turnoDePlanejamento.create({
+      data: { finalidade: 'planejar', conta: 'fabrica-api', demandaId, iniciadoEm: AGORA },
+    })
+    const fila = await obterFilaDaDemanda(demandaId, AGORA)
+    expect(fila!.situacao).toMatchObject({ tipo: 'esperando', motivo: 'ocupada' })
   })
 
   test('primeira conta é a chave sem chave salva: esperando, com o texto da situação', async () => {

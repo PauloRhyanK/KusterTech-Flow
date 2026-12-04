@@ -224,12 +224,6 @@ export interface ContextoDaFila {
 }
 
 /**
- * Provisório (Tarefa 4: os avisos passam a ser por conta): o gasto da chave `fabrica-api`, que os avisos de
- * troca e de teto ainda leem como um número só.
- */
-export const gastoDaChave = (ctx: ContextoDaFila) => ctx.gastos.get('fabrica-api') ?? 0
-
-/**
  * Quem roda a tarefa pela fila de contas do dono: a primeira conta livre, na ordem da fila. Assinatura livre =
  * ligada e declarada (está em `contas`) e sem `semCotaAte` futuro; a chave (`api`) também precisa de gasto
  * abaixo do teto (estrito). Implementação, leitura e desenho usam o modelo escolhido; as outras tarefas, o da

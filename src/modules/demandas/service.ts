@@ -935,7 +935,7 @@ export async function alternarUrgencia(
 
 /**
  * O dono troca a fila de contas e o teto da chave de API da demanda. Vale com execução aberta (a que está
- * rodando termina; a próxima decisão já usa a fila nova). Subir o teto apaga o aviso `teto` pendente.
+ * rodando termina; a próxima decisão já usa a fila nova). Subir o teto de uma chave apaga os avisos `teto` e `chave_80` dela.
  */
 export async function alterarFilaDaDemanda(
   sujeito: Sujeito,
@@ -958,22 +958,26 @@ export async function alterarFilaDaDemanda(
       modeloEscolhido: demanda.modeloEscolhido,
     })
     const anteriores = lerTetosDoBanco(demanda.tetosApiUsd)
-    const subiu = Object.entries(tetos).some(([conta, teto]) => {
-      const anterior = anteriores[conta]
-      return anterior === undefined || teto > anterior
-    })
+    // só as chaves cujo teto subiu (ou entraram agora) voltam a poder avisar `teto` e `chave_80`
+    const subiram = new Set(
+      Object.entries(tetos)
+        .filter(([conta, teto]) => anteriores[conta] === undefined || teto > anteriores[conta])
+        .map(([conta]) => conta),
+    )
     const avisos = Array.isArray(demanda.avisosDaChave) ? demanda.avisosDaChave : []
+    const liberado = (a: unknown) => {
+      if (typeof a !== 'object' || a === null || !('tipo' in a)) return false
+      if (a.tipo !== 'teto' && a.tipo !== 'chave_80') return false
+      const conta = 'conta' in a && typeof a.conta === 'string' ? a.conta : 'fabrica-api'
+      return subiram.has(conta)
+    }
     await tx.demanda.update({
       where: { id: demandaId },
       data: {
         filaDeContas: [...fila.contas],
         tetosApiUsd: tetos,
-        ...(subiu
-          ? {
-              avisosDaChave: avisos.filter(
-                (a) => !(typeof a === 'object' && a !== null && 'tipo' in a && a.tipo === 'teto'),
-              ) as Prisma.InputJsonValue,
-            }
+        ...(subiram.size > 0
+          ? { avisosDaChave: avisos.filter((a) => !liberado(a)) as Prisma.InputJsonValue }
           : {}),
       },
     })

@@ -17,7 +17,7 @@ const AGORA = new Date('2026-12-01T18:00:00Z') // 15:00 em São Paulo
 const fila = (o: Partial<FilaDaDemanda> = {}): FilaDaDemanda => ({
   contas: [RESERVA, CHAVE],
   tetos: { 'fabrica-api': 50 },
-  gastoUsd: 12.4,
+  chaves: [{ conta: 'fabrica-api', rotulo: 'Chave de API', gasto: 12.4, teto: 50, noTeto: false }],
   situacao: { tipo: 'rodando', conta: CHAVE },
   avisos: [],
   opcoes: [RESERVA, CHAVE],
@@ -34,11 +34,51 @@ describe('ContasDaDemanda', () => {
     expect(screen.queryByRole('button', { name: 'Mudar' })).toBeNull()
   })
 
+  test('duas chaves: uma barra por chave, e a que está no teto leva o selo', () => {
+    render(
+      <ContasDaDemanda
+        demandaId="d1"
+        fila={fila({
+          tetos: { 'fabrica-api': 30, 'fabrica-api-2': 20 },
+          chaves: [
+            { conta: 'fabrica-api', rotulo: 'Chave A', gasto: 30, teto: 30, noTeto: true },
+            { conta: 'fabrica-api-2', rotulo: 'Chave X', gasto: 4.1, teto: 20, noTeto: false },
+          ],
+        })}
+        agora={AGORA}
+        podeMudar={false}
+      />,
+    )
+    const linhas = screen.getAllByTestId('gasto-na-chave')
+    expect(linhas).toHaveLength(2)
+    expect(linhas[0]).toHaveTextContent('Chave A · US$ 30,00 de 30')
+    expect(linhas[0]).toHaveTextContent('teto')
+    expect(linhas[1]).toHaveTextContent('Chave X · US$ 4,10 de 20')
+    expect(linhas[1]).not.toHaveTextContent('teto')
+    const barras = screen.getAllByRole('progressbar')
+    expect(barras.map((b) => b.getAttribute('aria-valuenow'))).toEqual(['100', '21'])
+    expect(barras[1]).toHaveAccessibleName('Gasto na Chave X')
+  })
+
+  test('aviso de teto de uma chave diz qual é', () => {
+    render(
+      <ContasDaDemanda
+        demandaId="d1"
+        fila={fila({
+          avisos: [{ tipo: 'teto', em: '2026-12-01T16:02:00Z', conta: 'fabrica-api' }],
+        })}
+        agora={AGORA}
+        podeMudar={false}
+      />,
+    )
+    expect(screen.getByRole('listitem')).toHaveTextContent('Chave de API chegou ao teto')
+  })
+
   test('sem a chave na fila, não mostra o gasto', () => {
     render(
       <ContasDaDemanda
         demandaId="d1"
-        fila={fila({ contas: [RESERVA], tetos: {}, gastoUsd: 0 })}
+        fila={fila({ contas: [RESERVA], tetos: {}, chaves: [] })}
         agora={AGORA}
         podeMudar={false}
       />,

@@ -24,7 +24,6 @@ import {
   type ItemParaOPlanejador,
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
-import { gastoDaChave } from './roteamento'
 import { comChave } from './chave-para-o-worker'
 import { proximaTentativa } from './agenda'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
@@ -69,10 +68,10 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
+  avisarTetoDaFila,
   avisarTrocaNaFila,
   contaAtualDaDemanda,
   filaDaDemanda,
-  gravarAvisosDaChave,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
   rotaNaFilaDoWorker,
@@ -596,7 +595,7 @@ export async function pegarTurno(
         ? (await rota())(decisao.tipo, { risco: 'medio' }, demanda.modeloEscolhido, fila)
         : (await rota())(decisao.tipo, { risco: 'medio' })
       if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
-        await gravarAvisosDaChave(tx, id, ['teto'], agora)
+        await avisarTetoDaFila(tx, id, fila, agora)
       }
       const semChave = roteamento.rotada
       if (semChave === null) continue
@@ -626,7 +625,7 @@ export async function pegarTurno(
         select: { id: true },
       })
       if (fila && escolha.conta !== null) {
-        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, gastoDaChave(fila), agora)
+        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, agora)
       }
       return {
         execucaoId: turno.id,

@@ -470,7 +470,7 @@ describe('fila nos gates e no planejamento (F4)', () => {
     await prontaParaRevisar(demanda)
     expect(await pegarTarefa(w1, AGORA)).toBeNull()
     const { avisosDaChave } = await db.demanda.findUniqueOrThrow({ where: { id: demanda } })
-    expect(avisosDaChave).toEqual([{ tipo: 'teto', em: AGORA.toISOString() }])
+    expect(avisosDaChave).toEqual([{ tipo: 'teto', conta: 'fabrica-api', em: AGORA.toISOString() }])
   })
 
   test('sem fila, o gate revisar fica como antes: assinatura, sem orçamento', async () => {
