@@ -779,6 +779,26 @@ describe('planejamento na pilha', () => {
     expect(PERGUNTAS.planejamento).not.toBe('')
   })
 
+  it('no aviso (planejamento que não fechou), pergunta o aviso e mostra os problemas', () => {
+    const noAviso: PlanejamentoEsperandoODono = {
+      ...naAprovacao,
+      espera: {
+        momento: 'aviso',
+        texto: 'Não consegui fechar um plano válido em três tentativas.',
+        contexto: 'Etapa 1: verificação longa demais.',
+        desde: DESDE,
+      },
+    }
+    const { itens } = pilha({ planejamentos: [noAviso] })
+    expect(itens[0]).toMatchObject({
+      chave: `planejamento:d2:aviso:${DESDE.getTime()}`,
+      pergunta: 'Não consegui fechar um plano válido em três tentativas.',
+      planejamento: { contexto: 'Etapa 1: verificação longa demais.', opcoes: [] },
+      ref: { momento: 'aviso', href: '/fabrica/planejar/d2' },
+    })
+    expect(chaveValida(itens[0]!.chave)).toBe(true)
+  })
+
   it('mudança no meio do caminho: pergunta pela mudança e mostra onde ela entra', () => {
     const mudou: PlanejamentoEsperandoODono = {
       ...naAprovacao,

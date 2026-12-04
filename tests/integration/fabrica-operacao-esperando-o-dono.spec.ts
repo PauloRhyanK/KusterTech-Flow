@@ -214,6 +214,29 @@ describe('planejamentosEsperandoODono', () => {
     expect(await planejamentosEsperandoODono()).toEqual([])
   })
 
+  test('três versões inválidas: o aviso espera o dono, com os problemas, até ele responder', async () => {
+    const invalido = () => {
+      const p = plano()
+      p.etapas[0]!.verificacao = 'x'.repeat(1001)
+      return p
+    }
+    for (let i = 0; i < 3; i++) await turno(invalido(), i)
+    // a Fábrica decide avisar ao procurar o próximo turno
+    expect(await pegarTurno(w1, depois(4))).toBeNull()
+    const aviso = await db.mensagemDoPlanejamento.findFirstOrThrow({
+      where: { demandaId, tipo: 'aviso' },
+    })
+    const [e] = await planejamentosEsperandoODono()
+    expect(e).toMatchObject({
+      ...identificacao(),
+      espera: { momento: 'aviso', texto: aviso.texto, desde: aviso.criadaEm },
+    })
+    expect(e!.espera.momento === 'aviso' && e!.espera.contexto).toContain('verificacao')
+
+    await responderNoPlanejamento(admin, demandaId, { texto: 'Encurte a verificação.' }, depois(5))
+    expect(await planejamentosEsperandoODono()).toEqual([])
+  })
+
   test('entregue, encerrada, de projeto arquivado ou do motor legado ficam de fora', async () => {
     await ateACritica()
     const fora = [

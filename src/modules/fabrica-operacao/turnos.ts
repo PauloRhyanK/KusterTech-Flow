@@ -4,6 +4,11 @@
  * foto da conversa; o service lê, decide aqui e grava.
  */
 import { normalizado } from '@/modules/conhecimento/extracao'
+import {
+  AVISO_DAS_FALHAS,
+  AVISO_DO_CRITICO,
+  AVISO_DO_PLANO_INVALIDO,
+} from './avisos-do-planejamento'
 
 export const MAX_PERGUNTAS = 12
 /** Revisões seguidas do planejador sem o dono falar (inválidas ou com ajuste do crítico) antes de avisar. */
@@ -65,9 +70,7 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
       : { tipo: 'avisar_dono', texto }
 
   if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
-    return avisar(
-      'Não consegui continuar o planejamento: o agente falhou três vezes seguidas. Responda aqui para eu tentar de novo.',
-    )
+    return avisar(AVISO_DAS_FALHAS)
   }
   if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
   const podePerguntar = f.nivel === 'planejar_comigo' && f.perguntasFeitas < MAX_PERGUNTAS
@@ -82,18 +85,10 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
   const esgotou = f.revisoesDesdeODono >= MAX_REVISOES_SEM_O_DONO
   switch (f.revisao.estado) {
     case 'invalida':
-      return esgotou
-        ? avisar(
-            'Não consegui fechar um plano válido em três tentativas. Veja os problemas e me diga como seguir.',
-          )
-        : planejar('plano_invalido')
+      return esgotou ? avisar(AVISO_DO_PLANO_INVALIDO) : planejar('plano_invalido')
     case 'validada':
       if (f.revisao.critica === null) return { tipo: 'criticar', revisaoId: f.revisao.id }
-      return esgotou
-        ? avisar(
-            'O crítico ainda vê problemas depois de três versões. Veja os apontamentos e me diga como seguir.',
-          )
-        : planejar('ajuste_do_critico')
+      return esgotou ? avisar(AVISO_DO_CRITICO) : planejar('ajuste_do_critico')
     default:
       return null
   }
