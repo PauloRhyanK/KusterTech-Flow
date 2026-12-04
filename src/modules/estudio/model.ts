@@ -490,6 +490,37 @@ export function descricaoDaIdeia(p: {
   return texto.length <= MAX_DESCRICAO ? texto : `${texto.slice(0, MAX_DESCRICAO - 1)}…`
 }
 
+/**
+ * O que a ideia aberta a partir de uma demanda leva na primeira mensagem do dono: título, descrição e, da última
+ * revisão do plano, o objetivo e as entregas. Partes vazias ficam de fora.
+ */
+export function textoDaIdeiaDaDemanda(d: {
+  titulo: string
+  descricao: string | null
+  revisao: { objetivo?: unknown; entregas?: unknown } | null
+}): string {
+  const partes = [d.titulo.trim()]
+  const descricao = d.descricao?.trim() ?? ''
+  if (descricao !== '') partes.push(descricao)
+  const objetivo = typeof d.revisao?.objetivo === 'string' ? d.revisao.objetivo.trim() : ''
+  if (objetivo !== '') partes.push(`Objetivo: ${objetivo}`)
+  const entregas = Array.isArray(d.revisao?.entregas)
+    ? d.revisao.entregas
+        .filter((e): e is string => typeof e === 'string')
+        .map((e) => e.trim())
+        .filter((e) => e !== '')
+    : []
+  if (entregas.length > 0) partes.push(`Entregas:\n${entregas.map((e) => `- ${e}`).join('\n')}`)
+  return partes.join('\n\n')
+}
+
+/** "Levar ao Estúdio" só vale para demanda da Fábrica 2.0 ainda aberta e não entregue. */
+export const podeLevarAoEstudio = (d: {
+  motor: string
+  encerrada: string | null
+  entregueEm: Date | null
+}): boolean => d.motor === 'v2' && d.encerrada === null && d.entregueEm === null
+
 const ORDEM_DO_AMBIENTE: Record<string, number> = { PROD: 0, QA: 1, DEV: 2 }
 
 /** Host que só existe na rede da oficina ou da máquina: o chip "Abrir site" nunca manda o agente para lá. */

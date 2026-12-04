@@ -21,6 +21,8 @@ import {
   parceirosDaTela,
   podeLerOEscopoMarcado,
   podeConsolidar,
+  podeLevarAoEstudio,
+  textoDaIdeiaDaDemanda,
   projetoServeAoEscopo,
   resumoDaIdeia,
   vezDoDesenho,
@@ -823,5 +825,48 @@ describe('siteParaAbrir (chip Abrir site, E17)', () => {
     }
     expect(siteParaAbrir([{ tipo: 'PROD', url: 'http://172.32.0.1' }])).toBe('http://172.32.0.1')
     expect(siteParaAbrir([{ tipo: 'PROD', url: null }])).toBeNull()
+  })
+})
+
+describe('textoDaIdeiaDaDemanda', () => {
+  it('junta título, descrição, objetivo e entregas da última revisão do plano', () => {
+    const texto = textoDaIdeiaDaDemanda({
+      titulo: 'Página Custos',
+      descricao: 'Ver o custo por cliente.',
+      revisao: { objetivo: 'Mostrar custos', entregas: ['Tabela', 'Filtro'] },
+    })
+    expect(texto).toBe(
+      'Página Custos\n\nVer o custo por cliente.\n\nObjetivo: Mostrar custos\n\nEntregas:\n- Tabela\n- Filtro',
+    )
+  })
+
+  it('sem descrição nem revisão, é só o título', () => {
+    expect(textoDaIdeiaDaDemanda({ titulo: '  Algo  ', descricao: null, revisao: null })).toBe(
+      'Algo',
+    )
+  })
+
+  it('ignora objetivo vazio e entregas vazias ou que não sejam texto', () => {
+    expect(
+      textoDaIdeiaDaDemanda({
+        titulo: 'T',
+        descricao: '  ',
+        revisao: { objetivo: ' ', entregas: ['', 3, 'A'] as unknown[] },
+      }),
+    ).toBe('T\n\nEntregas:\n- A')
+  })
+})
+
+describe('podeLevarAoEstudio', () => {
+  const base = { motor: 'v2', encerrada: null, entregueEm: null }
+  it('vale para demanda v2 aberta e não entregue', () => {
+    expect(podeLevarAoEstudio(base)).toBe(true)
+  })
+  it.each([
+    ['legada', { motor: 'legado' }],
+    ['encerrada', { encerrada: 'descartada' }],
+    ['entregue', { entregueEm: new Date() }],
+  ])('não vale para demanda %s', (_n, mudanca) => {
+    expect(podeLevarAoEstudio({ ...base, ...mudanca })).toBe(false)
   })
 })

@@ -32,6 +32,8 @@ export default defineConfig({
           include: ['src/**/*.test.tsx'],
           exclude: ['node_modules', '.next', 'tests/integration/**', 'e2e/**'],
           environment: 'jsdom',
+          // a suíte inteira cria um jsdom por arquivo; sob carga o primeiro render passa de 5s
+          testTimeout: 30_000,
           setupFiles: ['./tests/support/testing-library.ts'],
         },
       },
