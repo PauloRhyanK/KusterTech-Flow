@@ -11,7 +11,8 @@ import { modeloMaisForte } from './contas'
 import { PODE_TROCAR_DE_EXECUTOR, type ContaLigada, type TipoDeTarefa } from './roteamento'
 
 export interface ModeloParaForcar {
-  etapas: { id: string; modelo: string }[]
+  /** `atualizadaEm` de quando travou: a retomada só destrava o que travou antes dela. */
+  etapas: { id: string; modelo: string; atualizadaEm: Date }[]
   rotulo: string
 }
 
@@ -42,6 +43,7 @@ export async function planejarModeloMaisForte(
     select: {
       id: true,
       tipo: true,
+      atualizadaEm: true,
       modeloForcado: true,
       execucoes: {
         where: { finalidade: 'executar', encerradaEm: { not: null }, modelo: { not: null } },
@@ -59,7 +61,7 @@ export async function planejarModeloMaisForte(
   const doAgente = etapas.filter((e) => PODE_TROCAR_DE_EXECUTOR.includes(e.tipo as TipoDeTarefa))
   if (doAgente.length === 0) throw new ErroDeDominio('Nenhuma etapa travada para tentar de novo.')
   const ligadas = await contasLigadas()
-  const sobem: { id: string; modelo: string; rotulo: string }[] = []
+  const sobem: { id: string; modelo: string; atualizadaEm: Date; rotulo: string }[] = []
   let semConta: string | null = null
   for (const e of doAgente) {
     const ultima = e.execucoes[0]
@@ -74,7 +76,12 @@ export async function planejarModeloMaisForte(
       semConta = forte.rotulo
       continue
     }
-    sobem.push({ id: e.id, modelo: forte.valor, rotulo: forte.rotulo })
+    sobem.push({
+      id: e.id,
+      modelo: forte.valor,
+      atualizadaEm: e.atualizadaEm,
+      rotulo: forte.rotulo,
+    })
   }
   if (sobem.length === 0) {
     throw new ErroDeDominio(
@@ -83,13 +90,22 @@ export async function planejarModeloMaisForte(
         : 'As etapas travadas já rodam no modelo mais forte.',
     )
   }
-  return { etapas: sobem.map(({ id, modelo }) => ({ id, modelo })), rotulo: sobem[0]!.rotulo }
+  return {
+    etapas: sobem.map(({ id, modelo, atualizadaEm }) => ({ id, modelo, atualizadaEm })),
+    rotulo: sobem[0]!.rotulo,
+  }
 }
 
-/** Grava o modelo forçado (a etapa pode já ter voltado a pendente pela retomada). */
+/**
+ * Grava o modelo forçado sem mexer em `atualizadaEm`: gravado depois da retomada, um `atualizadaEm` novo faria a
+ * sincronização achar que a etapa travou depois dela e nunca a destravaria.
+ */
 export async function gravarModeloForcado(p: ModeloParaForcar): Promise<void> {
   for (const e of p.etapas) {
-    await db.etapaOperacional.update({ where: { id: e.id }, data: { modeloForcado: e.modelo } })
+    await db.etapaOperacional.update({
+      where: { id: e.id },
+      data: { modeloForcado: e.modelo, atualizadaEm: e.atualizadaEm },
+    })
   }
 }
 

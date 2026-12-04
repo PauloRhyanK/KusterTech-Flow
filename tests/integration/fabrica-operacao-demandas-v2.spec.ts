@@ -4,6 +4,10 @@ import { db } from '@/lib/db'
 import { abrirDemanda, conferirTelasPeloPaulo, retomarDemanda } from '@/modules/demandas/service'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
+import {
+  gravarModeloForcado,
+  planejarModeloMaisForte,
+} from '@/modules/fabrica-operacao/modelo-forte-service'
 import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import type { FonteGitHub } from '@/modules/github/fonte'
 import {
@@ -394,6 +398,23 @@ describe('sincronizarDemandasV2', () => {
     await retomarDemanda(admin, id)
     await sincronizarDemandasV2(AGORA)
     expect((await db.etapaOperacional.findFirstOrThrow()).pedidoDeCorrecao).toBeNull()
+  })
+
+  test('"tentar com o modelo mais forte": gravado depois da retomada, a etapa ainda destrava (D7)', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: { estado: 'bloqueada', motivo: 'x', atualizadaEm: new Date(Date.now() - 60_000) },
+    })
+    await sincronizarDemandasV2(AGORA)
+    const forte = await planejarModeloMaisForte(admin, id)
+    await retomarDemanda(admin, id)
+    await gravarModeloForcado(forte)
+    await sincronizarDemandasV2(AGORA)
+    expect(await db.etapaOperacional.findFirstOrThrow()).toMatchObject({
+      estado: 'pendente',
+      modeloForcado: 'claude:opus',
+    })
   })
 
   test('retomar sem texto mantém o pedido que a etapa tinha', async () => {
