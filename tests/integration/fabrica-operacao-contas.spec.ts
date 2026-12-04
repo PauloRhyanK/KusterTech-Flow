@@ -15,6 +15,7 @@ import {
   type EtapaDoPlano,
 } from '@/modules/fabrica-operacao/service'
 import { criarDemanda } from '@/modules/demandas/service'
+import { forcarModeloMaisForte } from '@/modules/fabrica-operacao/modelo-forte-service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -421,5 +422,56 @@ describe('contas de execução (P3b)', () => {
         texto: 'Claude principal sem cota até 14:00 — seguindo na reserva.',
       })
     })
+  })
+})
+
+describe('modelo mais forte na retomada (D7)', () => {
+  test('grava o degrau acima na etapa travada e a próxima execução sai com ele', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ modelo: 'sonnet' })
+    await db.execucaoOperacional.update({
+      where: { id: t!.execucaoId },
+      data: { encerradaEm: AGORA, reservaExpiraEm: null },
+    })
+    await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada', motivo: 'x' } })
+    expect(await forcarModeloMaisForte(admin, demandaId)).toEqual({
+      modelo: 'claude:opus',
+      rotulo: 'Opus',
+    })
+    // a retomada do Decidir devolve a etapa à fila
+    await db.etapaOperacional.updateMany({ data: { estado: 'pendente', motivo: null } })
+    expect(await pegarTarefa(w1, depois(1))).toMatchObject({ executor: 'claude', modelo: 'opus' })
+  })
+
+  test('já no mais forte, ou sem conta com ele: erro claro e nada muda', async () => {
+    await plano([etapa('a')])
+    const e = await db.etapaOperacional.findFirstOrThrow()
+    await db.execucaoOperacional.create({
+      data: {
+        etapaId: e.id,
+        tentativa: 1,
+        papel: 'backend',
+        executor: 'claude',
+        modelo: 'opus',
+        encerradaEm: AGORA,
+      },
+    })
+    await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada' } })
+    await expect(forcarModeloMaisForte(admin, demandaId)).rejects.toThrow(
+      /já roda no modelo mais forte/,
+    )
+    await db.execucaoOperacional.updateMany({ data: { modelo: 'sonnet' } })
+    await db.contaDeExecucao.updateMany({ data: { modelos: ['sonnet'] } })
+    await expect(forcarModeloMaisForte(admin, demandaId)).rejects.toThrow(
+      /Nenhuma conta ligada tem o Opus/,
+    )
+    expect((await db.etapaOperacional.findFirstOrThrow()).modeloForcado).toBeNull()
+  })
+
+  test('sem permissão de gerenciar projetos, recusa', async () => {
+    await expect(
+      forcarModeloMaisForte({ usuarioId: admin.usuarioId, papeis: [] }, demandaId),
+    ).rejects.toThrow()
   })
 })
