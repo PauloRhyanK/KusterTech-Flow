@@ -1,4 +1,4 @@
-import type { PlanoDaTriagem } from '@/modules/demandas/contrato'
+import type { DetalheDaTrava, PlanoDaTriagem } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import {
   rotuloDoDesfecho,
@@ -14,6 +14,7 @@ import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecim
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
+import { cartaoDaTrava, type CartaoDaTrava } from './trava'
 
 export type TipoDeItem =
   | 'trava'
@@ -56,6 +57,8 @@ export interface DemandaEsperando {
   urlDaTrava: string | null
   /** O desfecho do último `travada` (o orquestrador concluiu que não há plano); só na `travada`. */
   desfecho: Desfecho | null
+  /** Os fatos do último `travada` do motor v2 (D3); sem eles, a trava antiga. */
+  detalheDaTrava?: DetalheDaTrava | null
   esperaDesde: Date
   versaoDoDesenho: number
   etapaAtual: string
@@ -179,6 +182,8 @@ export interface ItemDaPilha {
     /** Rótulo do contexto quando não é o padrão (mudança no meio do caminho). */
     rotulo?: string
   }
+  /** O cartão por regra da trava do motor v2 (D4): pergunta, recomendação, ações e fatos. */
+  trava?: CartaoDaTrava
   ref: RefDoItem
 }
 
@@ -499,11 +504,23 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
         ]
       : []
   const rotuloDoTipo = d.tipo ? ROTULO_DO_TIPO[d.tipo] : 'Sem tipo ainda'
+  const travaDePublicacao = d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo)
+  const conferirTelas = d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS
+  // as travas com botões próprios (desfecho, publicação, conferir telas) ficam como estão
+  const trava =
+    d.espera === 'travada' &&
+    d.detalheDaTrava &&
+    !d.desfecho &&
+    !travaDePublicacao &&
+    !conferirTelas
+      ? cartaoDaTrava(d.detalheDaTrava, d.titulo)
+      : undefined
   return {
     chave: chaveDaDemanda(d.id, d.espera, d.esperaDesde),
     tipo,
     titulo: d.titulo,
-    pergunta: PERGUNTAS[tipo],
+    pergunta: trava?.pergunta ?? PERGUNTAS[tipo],
+    ...(trava ? { trava } : {}),
     projeto: d.projeto,
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,
@@ -526,8 +543,8 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
           ? numeroDoPrDaTrava(d.urlDaTrava, d.repositorio)
           : null,
       desfecho: d.espera === 'travada' ? d.desfecho : null,
-      travaDePublicacao: d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo),
-      conferirTelas: d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS,
+      travaDePublicacao,
+      conferirTelas,
     },
   }
 }

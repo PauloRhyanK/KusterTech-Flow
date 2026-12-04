@@ -9,7 +9,7 @@ import { lerRetratoMaisRecente, obterRetratoMaisRecente } from '@/modules/fabric
 import { avisosParaODecidir } from '@/modules/fila-de-publicacao/queries'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
-import { triagemSchema } from '@/modules/demandas/contrato'
+import { detalheDaTravaSchema, triagemSchema } from '@/modules/demandas/contrato'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { filhasSegurasEsperandoODono } from '@/modules/estudio/liberacao'
 import {
@@ -88,6 +88,15 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
     }),
   )
   const desfecho = new Map(eventos.map((e) => [e.demandaId, desfechoDaTrava(e.dados)] as const))
+  // os fatos da trava do motor v2 (D3); torto ou ausente, a trava aparece como antes
+  const detalhe = new Map(
+    eventos.map((e) => {
+      const lido = detalheDaTravaSchema.safeParse(
+        (e.dados as { detalhe?: unknown } | null)?.detalhe,
+      )
+      return [e.demandaId, lido.success ? lido.data : null] as const
+    }),
+  )
   return linhas.map((d) => {
     const triagem = triagemSchema.safeParse(d.triagem)
     return {
@@ -102,6 +111,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       esperaMotivo: d.esperaMotivo,
       urlDaTrava: urlDaTrava.get(d.id) ?? null,
       desfecho: desfecho.get(d.id) ?? null,
+      detalheDaTrava: detalhe.get(d.id) ?? null,
       esperaDesde: d.esperaDesde ?? d.atualizadaEm,
       versaoDoDesenho: d.versaoDoDesenho,
       etapaAtual: d.etapaAtual,
