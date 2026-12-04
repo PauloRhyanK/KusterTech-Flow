@@ -355,7 +355,7 @@ export function chaveDoConflito(relacaoId: string): string {
   return `conflito:${relacaoId}`
 }
 
-const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar):\d+$/
+const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar|aviso):\d+$/
 const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
@@ -626,11 +626,12 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     chave: chaveDoPlanejamento(p.demandaId, espera.momento, espera.desde),
     tipo: 'planejamento',
     titulo: p.titulo,
-    pergunta: naPergunta
-      ? espera.texto
-      : espera.mudanca
-        ? `Mudança no plano: aprovo a versão ${espera.numero}?`
-        : `Aprovo a versão ${espera.numero} do plano?`,
+    pergunta:
+      espera.momento !== 'aprovar'
+        ? espera.texto
+        : espera.mudanca
+          ? `Mudança no plano: aprovo a versão ${espera.numero}?`
+          : `Aprovo a versão ${espera.numero} do plano?`,
     projeto: p.projeto,
     repositorio: p.repositorio,
     linha: `Planejamento · ${formatarIdade(espera.desde, agora)}`,
@@ -639,9 +640,11 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     relato: null,
     planejamento: naPergunta
       ? { contexto: espera.contexto, opcoes: espera.opcoes }
-      : espera.mudanca
-        ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
-        : { contexto: espera.objetivo ?? '', opcoes: [] },
+      : espera.momento === 'aviso'
+        ? { contexto: espera.contexto, opcoes: [] }
+        : espera.mudanca
+          ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
+          : { contexto: espera.objetivo ?? '', opcoes: [] },
     ref: {
       tipo: 'planejamento',
       demandaId: p.demandaId,

@@ -188,10 +188,12 @@ export async function planejamentosEsperandoODono(): Promise<PlanejamentoEsperan
   for (const d of demandas) {
     const mensagem = d.mensagensDoPlanejamento[0]
     const revisao = d.planoOperacional?.revisoes[0]
-    if (mensagem?.tipo !== 'pergunta' && revisao?.estado !== 'criticada') continue
+    const naVezDoDono = mensagem?.tipo === 'pergunta' || mensagem?.tipo === 'aviso'
+    if (!naVezDoDono && revisao?.estado !== 'criticada') continue
     const espera = esperaDoDono(await lerTela(d.id, d.temTela, false), {
       pergunta: mensagem?.criadaEm ?? null,
       revisao: revisao?.criadaEm ?? null,
+      aviso: mensagem?.tipo === 'aviso' ? mensagem.criadaEm : null,
     })
     if (espera === null) continue
     esperando.push({
