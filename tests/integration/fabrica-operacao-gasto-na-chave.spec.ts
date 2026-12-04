@@ -284,7 +284,9 @@ describe('custo no resultado do worker', () => {
     expect((await gastoPorContaDaDemanda(db, demandaId)).get('fabrica-api') ?? 0).toBe(1.5)
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
     // a primeira execução já foi na chave
-    expect(demanda.avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
+    expect(demanda.avisosDaChave).toEqual([
+      { tipo: 'passou_para_chave', conta: 'fabrica-api', em: AGORA.toISOString() },
+    ])
   })
 
   test('resultado sem custoUsd na chave grava null e avisa custo não informado na demanda', async () => {
@@ -303,7 +305,7 @@ describe('custo no resultado do worker', () => {
     expect((await execucao(t!.execucaoId)).custoUsd).toBeNull()
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
     expect(demanda.avisosDaChave).toEqual([
-      { tipo: 'passou_para_chave', em: AGORA.toISOString() },
+      { tipo: 'passou_para_chave', conta: 'fabrica-api', em: AGORA.toISOString() },
       { tipo: 'custo_nao_informado', em: depois(1).toISOString() },
     ])
     // conta como zero no gasto
@@ -332,7 +334,9 @@ describe('custo no resultado do worker', () => {
       depois(60 * 24 + 1),
     )
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
-    expect(demanda.avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
+    expect(demanda.avisosDaChave).toEqual([
+      { tipo: 'passou_para_chave', conta: 'fabrica-api', em: AGORA.toISOString() },
+    ])
   })
 
   test('resultado sem custoUsd numa assinatura não avisa nada', async () => {
@@ -414,7 +418,9 @@ describe('fila nos gates e no planejamento (F4)', () => {
     expect(t).toMatchObject({ finalidade: 'revisar', conta: 'fabrica-api', orcamentoUsd: 10 })
     expect(await execucao(t!.execucaoId)).toMatchObject({ contaPrevista: 'fabrica-reserva' })
     const { avisosDaChave } = await db.demanda.findUniqueOrThrow({ where: { id: demanda } })
-    expect(avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
+    expect(avisosDaChave).toEqual([
+      { tipo: 'passou_para_chave', conta: 'fabrica-api', em: AGORA.toISOString() },
+    ])
   })
 
   test('fila do Codex: o gate revisar segue no Claude, sem a fila (D1)', async () => {
