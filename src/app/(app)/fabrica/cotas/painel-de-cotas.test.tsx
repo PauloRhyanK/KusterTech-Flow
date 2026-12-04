@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 import { catalogoDeModelos, type CartaoDeCota } from '@/modules/fabrica-operacao/cotas'
 import { PainelDeCotas } from './painel-de-cotas'
@@ -9,6 +9,8 @@ vi.mock('./actions', () => ({
   apagarChaveAction: vi.fn(),
   editarContaAction: vi.fn(),
   moverContaAction: vi.fn(),
+  adicionarChaveAction: vi.fn(),
+  removerContaAction: vi.fn(),
 }))
 
 const AGORA = new Date('2026-11-30T18:00:00Z')
@@ -50,7 +52,7 @@ const CARTOES = [
   }),
 ]
 
-function renderizar(podeAlterar = true, cartoes: CartaoDeCota[] = CARTOES) {
+function renderizar(podeAlterar = true, cartoes: CartaoDeCota[] = CARTOES, vagasLivres = 0) {
   render(
     <PainelDeCotas
       cotas={{
@@ -60,7 +62,7 @@ function renderizar(podeAlterar = true, cartoes: CartaoDeCota[] = CARTOES) {
           texto: 'Claude principal sem cota até 19:00 — seguindo na reserva.',
         },
         podeAlterar,
-        vagasLivres: 0,
+        vagasLivres,
         catalogo: catalogoDeModelos(),
         totalDeContas: cartoes.length,
       }}
@@ -182,5 +184,39 @@ describe('PainelDeCotas', () => {
   test('sem permissão não aparece o botão "Editar"', () => {
     renderizar(false)
     expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument()
+  })
+
+  describe('adicionar chave de API', () => {
+    test('com vaga, o bloco mostra quantas vagas livres e abre a folha "Nova chave de API"', () => {
+      renderizar(true, CARTOES, 2)
+      const botao = screen.getByRole('button', { name: /Adicionar chave de API/ })
+      expect(botao).toHaveTextContent('2 vagas livres')
+      fireEvent.click(botao)
+      expect(screen.getByText('Nova chave de API')).toBeInTheDocument()
+      expect(screen.getByLabelText('Nome')).toBeInTheDocument()
+      const chave = screen.getByLabelText('Chave da Anthropic')
+      expect(chave).toHaveAttribute('type', 'password')
+      expect(chave).toHaveAttribute('autocomplete', 'off')
+    })
+
+    test('uma vaga fica no singular', () => {
+      renderizar(true, CARTOES, 1)
+      expect(screen.getByRole('button', { name: /Adicionar chave de API/ })).toHaveTextContent(
+        '1 vaga livre',
+      )
+    })
+
+    test('sem vaga, avisa e não abre nada', () => {
+      renderizar(true, CARTOES, 0)
+      expect(screen.getByText('Sem vaga na oficina')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Adicionar chave de API/ })).toBeNull()
+      expect(screen.queryByText('Nova chave de API')).toBeNull()
+    })
+
+    test('sem permissão, o bloco não aparece', () => {
+      renderizar(false, CARTOES, 2)
+      expect(screen.queryByText(/Adicionar chave de API/)).toBeNull()
+      expect(screen.queryByText('Sem vaga na oficina')).toBeNull()
+    })
   })
 })
