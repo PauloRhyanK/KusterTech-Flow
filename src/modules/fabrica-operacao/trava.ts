@@ -3,7 +3,12 @@
  * (guardando o fim), as últimas tentativas em português curto e o PR. Funções puras; o contrato limita tudo.
  */
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
-import { classificarFalha, ehMotivoDeConfiguracao, type CategoriaDaFalha } from './falhas'
+import {
+  classificarFalha,
+  contaParaOTetoDoTeste,
+  ehMotivoDeConfiguracao,
+  type CategoriaDaFalha,
+} from './falhas'
 
 /** Travas que pedem uma decisão do dono (não é o código nem a máquina). */
 const DE_DECISAO: readonly RegExp[] = [
@@ -25,15 +30,25 @@ export function categoriaDaTrava(motivo: string | null, ultimo: unknown): Catego
   const m = motivo ?? ''
   if (ehMotivoDeConfiguracao(m)) return 'configuracao'
   if (DE_DECISAO.some((p) => p.test(m))) return 'decisao'
-  if (/^a máquina falhou \d+ vezes seguidas/.test(m)) return 'ambiente'
+  if (/^a máquina falhou \d+ vezes seguidas|^reconciliação falhou \d+ vezes/.test(m))
+    return 'ambiente'
   return 'codigo'
 }
 
-/** Corta guardando o fim (o erro costuma estar no fim do log). */
+/** Meia letra (surrogate sozinho) numa ponta: o jsonb do Postgres recusa o texto. */
+const semMeiaLetra = (t: string) =>
+  t.replace(/^[\uDC00-\uDFFF]/, '').replace(/[\uD800-\uDBFF]$/, '')
+
+/** Corta em `max` unidades sem partir um emoji ao meio. */
+export function cortarTexto(texto: string, max: number): string {
+  return texto.length <= max ? texto : semMeiaLetra(texto.slice(0, max))
+}
+
+/** Corta guardando o fim (o erro costuma estar no fim do log), sem partir um emoji. */
 export function recortarMotivo(texto: string, max = 4000): string {
   const t = texto.trim()
   if (t === '') return 'sem motivo registrado'
-  return t.length <= max ? t : `…${t.slice(t.length - (max - 1))}`
+  return t.length <= max ? t : `…${semMeiaLetra(t.slice(t.length - (max - 1)))}`
 }
 
 const primeiraLinha = (t: unknown) =>
@@ -78,7 +93,7 @@ export function resumoDaTentativa(finalidade: string, resultado: unknown): strin
     typeof resultado === 'object' && resultado !== null
       ? (resultado as Record<string, unknown>)
       : null
-  return resumo(finalidade, r).slice(0, 300)
+  return cortarTexto(resumo(finalidade, r), 300)
 }
 
 /** Instante no formato do contrato (sem milissegundos). */
@@ -110,9 +125,9 @@ export function detalheDaEtapa(e: EtapaTravada): DetalheDaTrava {
     .filter((x): x is typeof x & { encerradaEm: Date } => x.encerradaEm !== null)
     .sort((a, b) => a.encerradaEm.getTime() - b.encerradaEm.getTime())
     .slice(-MAX_TENTATIVAS)
-  const objetivo = primeiraLinha(e.instrucoes).slice(0, 300)
+  const objetivo = cortarTexto(primeiraLinha(e.instrucoes), 300)
   return {
-    etapa: e.chave.slice(0, 120),
+    etapa: cortarTexto(e.chave, 120),
     tipoDaEtapa: (e.tipo || 'implementacao').slice(0, 40),
     categoria: categoriaDaTrava(e.motivo, encerradas.at(-1)?.resultado ?? null),
     ...(objetivo ? { objetivo } : {}),
@@ -144,7 +159,10 @@ export function detalheDoTeste(falhas: { em: Date; resultado: unknown }[]): Deta
       resultado: resumoDaTentativa('testar', x.resultado),
     })),
     prUrl: null,
-    falhasTecnicas: falhas.length,
+    // as que gastaram tentativa (a falha da máquina não gasta)
+    falhasTecnicas: falhas.filter((x) =>
+      contaParaOTetoDoTeste({ falhou: true, resultado: x.resultado }),
+    ).length,
     correcoes: 0,
   }
 }

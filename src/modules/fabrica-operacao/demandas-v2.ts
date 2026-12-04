@@ -7,7 +7,7 @@ import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
-import { detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
+import { cortarTexto, detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -372,7 +372,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
       evento: {
         tipo: 'travada',
-        dados: { motivo: motivo.slice(0, 300), url: null, ...(detalhe ? { detalhe } : {}) },
+        dados: { motivo: cortarTexto(motivo, 300), url: null, ...(detalhe ? { detalhe } : {}) },
       },
     }
   }

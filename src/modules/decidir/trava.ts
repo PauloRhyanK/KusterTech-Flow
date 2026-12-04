@@ -87,7 +87,7 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
       return {
         ...comum,
         pergunta: teste
-          ? `O teste no navegador falhou ${d.tentativas.length} vezes e o agente não resolveu. Tento de novo?`
+          ? `O teste no navegador falhou ${d.falhasTecnicas} vezes e o agente não resolveu. Tento de novo?`
           : `O agente não conseguiu concluir ${nome} sozinho. Tento de novo?`,
         recomendacao: 'Recomendo tentar de novo. Se travar outra vez, encerre a demanda.',
         acoes: [{ chave: 'retomar', rotulo: 'Tentar de novo' }, ENCERRAR],

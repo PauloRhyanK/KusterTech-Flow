@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { detalheDaTravaSchema } from '@/modules/demandas/contrato'
 import {
   categoriaDaTrava,
+  cortarTexto,
   detalheDaEtapa,
   detalheDoTeste,
   recortarMotivo,
@@ -33,6 +34,7 @@ describe('categoriaDaTrava', () => {
     ['escalar: verificação falhou (código 1)', 'codigo'],
     ['verificação falhou 3 vezes: x', 'codigo'],
     ['execução terminou sem PR', 'codigo'],
+    ['reconciliação falhou 3 vezes: conferir sessão, commits e PR', 'ambiente'],
     ['o GitHub recusou o merge 3 vezes (conflito com a base ou regra do repositório)', 'codigo'],
   ])('%s → %s', (motivo, categoria) => {
     expect(categoriaDaTrava(motivo, null)).toBe(categoria)
@@ -55,6 +57,11 @@ describe('recortarMotivo', () => {
     expect(r).toHaveLength(100)
     expect(r.startsWith('…')).toBe(true)
     expect(r.endsWith('FIM')).toBe(true)
+  })
+  test('nunca parte um emoji ao meio (o jsonb recusaria o texto)', () => {
+    const r = recortarMotivo(`${'a'.repeat(50)}${'😀'.repeat(60)}`, 100)
+    expect(r).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+    expect(cortarTexto(`${'a'.repeat(299)}😀`, 300)).toBe('a'.repeat(299))
   })
   test('texto curto fica igual; vazio vira um traço', () => {
     expect(recortarMotivo('curto')).toBe('curto')
@@ -157,5 +164,17 @@ describe('detalheDoTeste', () => {
     })
     expect(d.motivo).toBe('o navegador falhou: B')
     expect(d.tentativas.map((t) => t.acao)).toEqual(['testar', 'testar'])
+    expect(d.falhasTecnicas).toBe(2)
+  })
+
+  test('falhas da máquina no teste não entram na contagem das que gastam tentativa', () => {
+    const d = detalheDoTeste([
+      {
+        em: new Date('2026-12-04T10:00:00Z'),
+        resultado: tecnica('o teste no navegador passou do prazo'),
+      },
+      { em: new Date('2026-12-04T11:00:00Z'), resultado: tecnica('o navegador falhou: B') },
+    ])
+    expect(d.falhasTecnicas).toBe(1)
   })
 })

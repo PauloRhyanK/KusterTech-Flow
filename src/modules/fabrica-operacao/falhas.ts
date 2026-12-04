@@ -101,24 +101,40 @@ export function problemaDaMaquina(resultados: unknown[]): string | null {
   return String((ultimas[0] as { motivo: string }).motivo).slice(0, 120)
 }
 
+const SUCESSO = (r: unknown): boolean => {
+  const x = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>
+  if (x.tipo === 'pr_aberto' || x.tipo === 'desenho') return true
+  if (x.tipo === 'verificacao') return x.codigo === 0
+  if (x.tipo === 'revisao') {
+    return (x.veredito as { resultado?: unknown } | undefined)?.resultado === 'aprovado'
+  }
+  return false
+}
+
 /**
- * "Resolvidos sozinhos hoje" no Decidir (D9): etapas com falha da máquina hoje que já saíram da espera (a sequência
- * zerou) sem travar para o dono. Cada etapa conta uma vez.
+ * "Resolvidos sozinhos hoje" no Decidir (D9): etapas em que uma falha da máquina foi seguida de um sucesso (PR
+ * aberto, verificação que passou, revisão aprovada, desenho), sem nenhuma outra falha no meio. Cada etapa conta
+ * uma vez; a retomada do dono não conta, porque só o sucesso de uma execução fecha a sequência.
  */
 export function contarResolvidosSozinhos(
-  execucoes: {
-    etapaId: string
-    resultado: unknown
-    etapa: { falhasDeAmbiente: number; estado: string }
-  }[],
+  execucoes: { etapaId: string; resultado: unknown; encerradaEm: Date }[],
 ): number {
-  const resolvidas = new Set<string>()
-  for (const x of execucoes) {
-    if (!ehFalhaDeAmbiente(x.resultado as { tipo?: unknown } | null)) continue
-    if (x.etapa.falhasDeAmbiente > 0 || x.etapa.estado === 'bloqueada') continue
-    resolvidas.add(x.etapaId)
+  const porEtapa = new Map<string, typeof execucoes>()
+  for (const x of execucoes) porEtapa.set(x.etapaId, [...(porEtapa.get(x.etapaId) ?? []), x])
+  let resolvidas = 0
+  for (const lista of porEtapa.values()) {
+    let esperando = false
+    let resolveu = false
+    for (const x of [...lista].sort((a, b) => a.encerradaEm.getTime() - b.encerradaEm.getTime())) {
+      if (ehFalhaDeAmbiente(x.resultado as { tipo?: unknown } | null)) esperando = true
+      else if (SUCESSO(x.resultado)) {
+        if (esperando) resolveu = true
+        esperando = false
+      } else esperando = false
+    }
+    if (resolveu) resolvidas++
   }
-  return resolvidas.size
+  return resolvidas
 }
 
 /** Meia-noite de hoje em São Paulo (UTC−3, sem horário de verão desde 2019). */

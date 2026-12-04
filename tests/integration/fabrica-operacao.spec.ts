@@ -796,7 +796,7 @@ describe('gates do PR', () => {
 })
 
 describe('resolvidos sozinhos hoje (D9)', () => {
-  test('conta a etapa que falhou pela máquina hoje e já saiu da espera', async () => {
+  test('conta a etapa em que a falha da máquina de hoje foi seguida de um sucesso', async () => {
     await plano([etapa('a'), etapa('b'), etapa('c')])
     const ids = Object.fromEntries(
       (await db.etapaOperacional.findMany({ select: { id: true, chave: true } })).map((e) => [
@@ -805,24 +805,24 @@ describe('resolvidos sozinhos hoje (D9)', () => {
       ]),
     )
     const agora = new Date()
-    const falha = (etapaId: string, tentativa: number, motivo: string, encerradaEm = agora) =>
+    const antes = (min: number) => new Date(agora.getTime() - min * 60_000)
+    const execucao = (etapaId: string, tentativa: number, resultado: object, encerradaEm: Date) =>
       db.execucaoOperacional.create({
-        data: {
-          etapaId,
-          tentativa,
-          papel: 'engenheiro',
-          resultado: { tipo: 'falha_tecnica', motivo },
-          encerradaEm,
-        },
+        data: { etapaId, tentativa, papel: 'engenheiro', resultado, encerradaEm },
       })
-    await falha(ids.a!, 1, 'o docker não respondeu a tempo (run)')
-    await falha(ids.a!, 2, 'prazo de 60 s estourado')
+    const maquina = { tipo: 'falha_tecnica', motivo: 'o docker não respondeu a tempo (run)' }
+    await execucao(ids.a!, 1, maquina, antes(3))
+    await execucao(
+      ids.a!,
+      2,
+      { tipo: 'pr_aberto', prUrl: 'https://github.com/exemplo/flow/pull/1' },
+      antes(2),
+    )
     // ainda esperando a máquina
-    await falha(ids.b!, 1, 'o docker não respondeu a tempo (run)')
-    await db.etapaOperacional.update({ where: { id: ids.b! }, data: { falhasDeAmbiente: 1 } })
-    // ontem não conta; falha de código não conta
-    await falha(ids.c!, 1, 'prazo de 60 s estourado', new Date(agora.getTime() - 2 * 86_400_000))
-    await falha(ids.c!, 2, 'execução terminou sem PR')
+    await execucao(ids.b!, 1, maquina, antes(2))
+    // a falha de ontem não conta; depois dela veio código
+    await execucao(ids.c!, 1, maquina, new Date(agora.getTime() - 2 * 86_400_000))
+    await execucao(ids.c!, 2, { tipo: 'sem_pr' }, antes(1))
     expect(await resolvidosSozinhosHoje(agora)).toBe(1)
   })
 })

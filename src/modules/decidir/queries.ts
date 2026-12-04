@@ -312,20 +312,15 @@ export interface PilhaDoDecidir {
   resolvidosSozinhosHoje: number
 }
 
-/** D9: as execuções encerradas hoje com falha técnica e o estado atual da etapa delas. */
+/** D9: as execuções encerradas hoje; a regra pura acha as falhas da máquina seguidas de sucesso. */
 export async function resolvidosSozinhosHoje(agora: Date): Promise<number> {
   const execucoes = await db.execucaoOperacional.findMany({
-    where: {
-      encerradaEm: { gte: inicioDoDiaEmSaoPaulo(agora) },
-      resultado: { path: ['tipo'], equals: 'falha_tecnica' },
-    },
-    select: {
-      etapaId: true,
-      resultado: true,
-      etapa: { select: { falhasDeAmbiente: true, estado: true } },
-    },
+    where: { encerradaEm: { gte: inicioDoDiaEmSaoPaulo(agora) } },
+    select: { etapaId: true, resultado: true, encerradaEm: true },
   })
-  return contarResolvidosSozinhos(execucoes)
+  return contarResolvidosSozinhos(
+    execucoes.flatMap((x) => (x.encerradaEm ? [{ ...x, encerradaEm: x.encerradaEm }] : [])),
+  )
 }
 
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */

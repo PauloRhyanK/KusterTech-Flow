@@ -146,31 +146,38 @@ describe('contaParaOTetoDoTeste', () => {
 
 describe('resolvidos sozinhos (D9)', () => {
   const amb = tecnica('o docker não respondeu a tempo (run)')
-  test('conta cada etapa com falha da máquina que já saiu da espera, uma vez', () => {
+  const em = (min: number) => new Date(Date.UTC(2026, 11, 4, 12, min))
+  const ok = { tipo: 'pr_aberto', prUrl: 'x' }
+  test('conta a etapa cuja falha da máquina foi seguida de um sucesso, uma vez', () => {
     expect(
       contarResolvidosSozinhos([
-        {
-          etapaId: 'a',
-          resultado: amb,
-          etapa: { falhasDeAmbiente: 0, estado: 'aguardando_gates' },
-        },
-        {
-          etapaId: 'a',
-          resultado: amb,
-          etapa: { falhasDeAmbiente: 0, estado: 'aguardando_gates' },
-        },
+        { etapaId: 'a', resultado: amb, encerradaEm: em(1) },
+        { etapaId: 'a', resultado: amb, encerradaEm: em(2) },
+        { etapaId: 'a', resultado: ok, encerradaEm: em(3) },
+        { etapaId: 'a', resultado: ok, encerradaEm: em(4) },
         // ainda esperando a máquina
-        { etapaId: 'b', resultado: amb, etapa: { falhasDeAmbiente: 2, estado: 'pendente' } },
-        // bateu no teto: foi para o dono
-        { etapaId: 'c', resultado: amb, etapa: { falhasDeAmbiente: 10, estado: 'bloqueada' } },
-        // falha de código não conta
+        { etapaId: 'b', resultado: amb, encerradaEm: em(1) },
+        // sucesso antes da falha não resolve a falha
+        { etapaId: 'c', resultado: ok, encerradaEm: em(1) },
+        { etapaId: 'c', resultado: amb, encerradaEm: em(2) },
+        // depois da máquina veio uma falha de código: não foi resolvida
+        { etapaId: 'd', resultado: amb, encerradaEm: em(1) },
+        { etapaId: 'd', resultado: tecnica('execução terminou sem PR'), encerradaEm: em(2) },
+        // gates que passaram também contam como sucesso
+        { etapaId: 'e', resultado: amb, encerradaEm: em(1) },
         {
-          etapaId: 'd',
-          resultado: tecnica('x'),
-          etapa: { falhasDeAmbiente: 0, estado: 'pendente' },
+          etapaId: 'e',
+          resultado: { tipo: 'verificacao', sha: 'a', codigo: 0 },
+          encerradaEm: em(2),
+        },
+        { etapaId: 'f', resultado: amb, encerradaEm: em(1) },
+        {
+          etapaId: 'f',
+          resultado: { tipo: 'verificacao', sha: 'a', codigo: 1 },
+          encerradaEm: em(2),
         },
       ]),
-    ).toBe(1)
+    ).toBe(2)
   })
 
   test('o dia começa à meia-noite de São Paulo', () => {

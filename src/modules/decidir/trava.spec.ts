@@ -76,8 +76,11 @@ describe('cartaoDaTrava', () => {
 
   test('sem objetivo, o que é vem do título da demanda; o teste no navegador tem texto próprio', () => {
     expect(cartaoDaTrava({ ...base, objetivo: undefined }, 'Pessoas').fatos.oQueE).toBe('Pessoas')
-    const teste = cartaoDaTrava({ ...base, etapa: 'teste no navegador', tipoDaEtapa: 'teste' }, 'P')
-    expect(teste.pergunta).toMatch(/^O teste no navegador falhou 2 vezes/)
+    const teste = cartaoDaTrava(
+      { ...base, etapa: 'teste no navegador', tipoDaEtapa: 'teste', falhasTecnicas: 3 },
+      'P',
+    )
+    expect(teste.pergunta).toMatch(/^O teste no navegador falhou 3 vezes/)
     expect(teste.fatos.oQueE).toMatch(/teste no navegador/)
   })
 })
