@@ -702,6 +702,13 @@ describe('gates do PR', () => {
     )
   })
 
+  test('a instrução do dono ao retomar vai ao agente mesmo sem PR nem correção (D6)', async () => {
+    await plano([etapa('a')])
+    const pedido = 'Instrução do dono ao retomar: use o campo novo'
+    await db.etapaOperacional.updateMany({ data: { pedidoDeCorrecao: pedido } })
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ finalidade: 'executar', correcao: pedido })
+  })
+
   test('a correção vem do pedido guardado, não do último motivo', async () => {
     const id = await emGates()
     await db.etapaOperacional.update({

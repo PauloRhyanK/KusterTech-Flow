@@ -141,6 +141,8 @@ export const detalheDaTravaSchema = z.strictObject({
     )
     .max(6),
   prUrl: urlGithub.nullable(),
+  /** O `executor:modelo` da última execução da etapa (D7: o cartão oferece o mais forte). */
+  modelo: z.string().min(1).max(80).optional(),
   falhasTecnicas: z.number().int().min(0).max(1000),
   correcoes: z.number().int().min(0).max(1000),
 })

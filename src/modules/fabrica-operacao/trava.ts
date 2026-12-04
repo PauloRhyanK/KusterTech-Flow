@@ -114,8 +114,16 @@ export interface EtapaTravada {
   prUrl: string | null
   falhasTecnicas: number
   correcoes: number
+  /** O `executor:modelo` em que a etapa roda (última execução do agente, o forçado ou o da demanda). */
+  modeloAtual?: string | null
   /** Execuções da etapa, em qualquer ordem. */
-  execucoes: { finalidade: string; encerradaEm: Date | null; resultado: unknown }[]
+  execucoes: {
+    finalidade: string
+    encerradaEm: Date | null
+    resultado: unknown
+    executor?: string | null
+    modelo?: string | null
+  }[]
 }
 
 const MAX_TENTATIVAS = 6
@@ -126,6 +134,12 @@ export function detalheDaEtapa(e: EtapaTravada): DetalheDaTrava {
     .sort((a, b) => a.encerradaEm.getTime() - b.encerradaEm.getTime())
     .slice(-MAX_TENTATIVAS)
   const objetivo = cortarTexto(primeiraLinha(e.instrucoes), 300)
+  const doAgente = [...e.execucoes]
+    .filter((x) => x.finalidade === 'executar' && x.encerradaEm !== null && x.executor && x.modelo)
+    .sort((a, b) => b.encerradaEm!.getTime() - a.encerradaEm!.getTime())[0]
+  const lido = doAgente ? `${doAgente.executor}:${doAgente.modelo}` : null
+  const modelo = e.modeloAtual !== undefined ? e.modeloAtual : lido
+  const modeloNoContrato = modelo ? cortarTexto(modelo, 80) : null
   return {
     etapa: cortarTexto(e.chave, 120),
     tipoDaEtapa: (e.tipo || 'implementacao').slice(0, 40),
@@ -138,6 +152,7 @@ export function detalheDaEtapa(e: EtapaTravada): DetalheDaTrava {
       resultado: resumoDaTentativa(x.finalidade, x.resultado),
     })),
     prUrl: e.prUrl !== null && PR_DO_GITHUB.test(e.prUrl) ? e.prUrl : null,
+    ...(modeloNoContrato ? { modelo: modeloNoContrato } : {}),
     falhasTecnicas: Math.min(e.falhasTecnicas, 1000),
     correcoes: Math.min(e.correcoes, 1000),
   }

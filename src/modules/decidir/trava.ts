@@ -3,9 +3,11 @@
  * a recomendação, as ações (a recomendada primeiro), os três fatos e o texto técnico. A IA fica no chat.
  */
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
+import { modeloMaisForte } from '@/modules/fabrica-operacao/contas'
 
 export interface AcaoDaTrava {
-  chave: 'retomar' | 'encerrar'
+  /** `retomar_com_instrucao` abre o cartão de retomar pedindo a instrução (D6); o mais forte grava o modelo (D7). */
+  chave: 'retomar' | 'retomar_com_instrucao' | 'retomar_mais_forte' | 'encerrar'
   rotulo: string
 }
 
@@ -83,14 +85,39 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
         recomendacao: null,
         acoes: [{ chave: 'retomar', rotulo: 'Retomar' }, ENCERRAR],
       }
-    default:
+    default: {
+      if (teste) {
+        return {
+          ...comum,
+          pergunta: `O teste no navegador falhou ${d.falhasTecnicas} vezes e o agente não resolveu. Tento de novo?`,
+          recomendacao: 'Recomendo tentar de novo. Se travar outra vez, encerre a demanda.',
+          acoes: [{ chave: 'retomar', rotulo: 'Tentar de novo' }, ENCERRAR],
+        }
+      }
+      const forte = modeloMaisForte(d.modelo ?? null)
+      const instrucao: AcaoDaTrava = {
+        chave: 'retomar_com_instrucao',
+        rotulo: 'Tentar de novo com uma instrução',
+      }
+      if (forte) {
+        return {
+          ...comum,
+          pergunta: `O agente não conseguiu concluir ${nome} sozinho. Posso tentar com o ${forte.rotulo}?`,
+          recomendacao: `Recomendo tentar com o ${forte.rotulo}, o modelo mais forte. Se você sabe o que está errado, diga ao agente o que mudar.`,
+          acoes: [
+            { chave: 'retomar_mais_forte', rotulo: `Tentar com o ${forte.rotulo}` },
+            instrucao,
+            ENCERRAR,
+          ],
+        }
+      }
       return {
         ...comum,
-        pergunta: teste
-          ? `O teste no navegador falhou ${d.falhasTecnicas} vezes e o agente não resolveu. Tento de novo?`
-          : `O agente não conseguiu concluir ${nome} sozinho. Tento de novo?`,
-        recomendacao: 'Recomendo tentar de novo. Se travar outra vez, encerre a demanda.',
-        acoes: [{ chave: 'retomar', rotulo: 'Tentar de novo' }, ENCERRAR],
+        pergunta: `O agente não conseguiu concluir ${nome} nem com o modelo mais forte. O que eu mudo?`,
+        recomendacao:
+          'Recomendo dizer ao agente o que mudar na próxima tentativa. Se não souber, encerre a demanda.',
+        acoes: [instrucao, ENCERRAR],
       }
+    }
   }
 }

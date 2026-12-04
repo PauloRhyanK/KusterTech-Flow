@@ -1875,7 +1875,8 @@ export async function pegarTarefa(
       const roteamento = naFila(
         l.tipo as TipoDaEtapa,
         triagemDe(r?.conteudo),
-        r?.plano.demanda.modeloEscolhido ?? null,
+        // o modelo forçado pelo dono na retomada vale antes do escolhido na demanda (D7)
+        l.modeloForcado ?? r?.plano.demanda.modeloEscolhido ?? null,
         r ? (filas.get(r.plano.demanda.id) ?? null) : null,
       )
       // só o teto conta: a chave ocupada por outra etapa da demanda não é teto

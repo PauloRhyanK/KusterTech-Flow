@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  modeloMaisForte,
   lerContasDeclaradas,
   lerModeloEscolhido,
   opcoesDaFila,
@@ -220,4 +221,24 @@ describe('opcoesDaFila', () => {
       { chave: 'fabrica-codex', rotulo: 'fabrica-codex', tipo: 'assinatura' },
     ])
   })
+})
+
+describe('modeloMaisForte (D7)', () => {
+  test.each([
+    ['claude:sonnet', { valor: 'claude:opus', rotulo: 'Opus' }],
+    ['claude:haiku', { valor: 'claude:opus', rotulo: 'Opus' }],
+    ['codex:gpt-6.2-sol', { valor: 'codex:gpt-6.2-astra', rotulo: 'GPT-6.2 Astra' }],
+    ['agy:gemini-4-neon-high', { valor: 'agy:gemini-4-carbon-high', rotulo: 'Gemini 4 Carbon' }],
+    // sem modelo registrado: o padrão da implementação (Sonnet)
+    [null, { valor: 'claude:opus', rotulo: 'Opus' }],
+  ])('%s → %j', (atual, esperado) => {
+    expect(modeloMaisForte(atual)).toEqual(esperado)
+  })
+
+  test.each(['claude:opus', 'codex:gpt-6.2-astra', 'lixo', 'claude:', 'conteiner:x'])(
+    '%s → nenhum mais forte',
+    (atual) => {
+      expect(modeloMaisForte(atual)).toBeNull()
+    },
+  )
 })

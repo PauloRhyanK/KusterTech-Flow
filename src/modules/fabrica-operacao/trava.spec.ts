@@ -145,6 +145,41 @@ describe('detalheDaEtapa', () => {
     expect(detalheDaTravaSchema.safeParse(d).success).toBe(true)
   })
 
+  test('o modelo é o da última execução do agente (não a do contêiner)', () => {
+    const d = detalheDaEtapa({
+      ...etapa,
+      execucoes: [
+        {
+          finalidade: 'executar',
+          encerradaEm: em(1),
+          resultado: null,
+          executor: 'claude',
+          modelo: 'haiku',
+        },
+        {
+          finalidade: 'executar',
+          encerradaEm: em(2),
+          resultado: null,
+          executor: 'claude',
+          modelo: 'sonnet',
+        },
+        {
+          finalidade: 'verificar',
+          encerradaEm: em(3),
+          resultado: null,
+          executor: 'conteiner',
+          modelo: null,
+        },
+      ],
+    })
+    expect(d.modelo).toBe('claude:sonnet')
+    expect(detalheDaEtapa(etapa).modelo).toBeUndefined()
+    // o modelo atual lido à parte vale (as 6 últimas podem ser só gates)
+    expect(detalheDaEtapa({ ...etapa, modeloAtual: 'codex:gpt-6.2-sol' }).modelo).toBe(
+      'codex:gpt-6.2-sol',
+    )
+  })
+
   test('PR que não é do GitHub não entra', () => {
     expect(detalheDaEtapa({ ...etapa, prUrl: 'https://exemplo.com/pr/1' }).prUrl).toBeNull()
   })

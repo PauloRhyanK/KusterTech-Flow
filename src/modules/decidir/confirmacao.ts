@@ -1,3 +1,8 @@
+import {
+  gravarModeloForcado,
+  planejarModeloMaisForte,
+} from '@/modules/fabrica-operacao/modelo-forte-service'
+import { textoDaRetomadaDoMerge } from '@/modules/fabrica-operacao/etapas'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -82,6 +87,7 @@ const EVENTO_DO_EFEITO: Partial<Record<Cartao['acao'], string>> = {
   aprovar_desenho: 'desenho_aprovado',
   ajustar_desenho: 'ajuste_pedido',
   retomar: 'retomada',
+  retomar_mais_forte: 'retomada',
   entregar_parcial: 'entrega_parcial',
   concluir: 'etapa_concluida_pelo_paulo',
 }
@@ -338,7 +344,7 @@ async function mergearPr(
  */
 async function retomarDepoisDoMerge(sujeito: Sujeito, demandaId: string, numero: number) {
   try {
-    await retomarDemanda(sujeito, demandaId, `PR #${numero} mergeado pelo Flow.`)
+    await retomarDemanda(sujeito, demandaId, textoDaRetomadaDoMerge(numero))
   } catch (erro) {
     if (!(erro instanceof ErroDeDominio)) throw erro
     log.info({ demandaId, motivo: erro.message }, 'decidir: retomada depois do merge não coube')
@@ -375,9 +381,16 @@ async function aplicarEfeito(
       case 'pedir_ajuste':
         await pedirAjuste(sujeito, efeito.demandaId, efeito.versao, efeito.texto)
         return { ok: true, encerramento: 'confirmada' }
-      case 'retomar':
+      case 'retomar': {
+        // o modelo mais forte (D7): conferido antes (sem conta que o rode, a retomada nem acontece) e gravado só
+        // depois que a retomada passou
+        const forte = efeito.maisForte
+          ? await planejarModeloMaisForte(sujeito, efeito.demandaId)
+          : null
         await retomarDemanda(sujeito, efeito.demandaId, efeito.resposta)
+        if (forte) await gravarModeloForcado(forte)
         return { ok: true, encerramento: 'confirmada' }
+      }
       case 'entregar_parcial': {
         const { filhaId } = await entregarOQueFunciona(sujeito, efeito.demandaId)
         return { ok: true, encerramento: 'confirmada', depois: depoisDaEntregaParcial(filhaId) }

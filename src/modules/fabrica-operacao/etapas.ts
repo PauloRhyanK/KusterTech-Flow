@@ -247,8 +247,42 @@ export function aplicarDecisaoDeGate(
  * com a base não gasta correção e a retomada zera as correções, mas o pedido continua valendo) e no desenho,
  * cujo pedido é sempre o ajuste do dono.
  */
-export function levaPedido(e: Pick<Etapa, 'correcoes' | 'prUrl' | 'tipo'>): boolean {
-  return e.correcoes > 0 || e.prUrl !== null || e.tipo === 'desenho'
+export function levaPedido(
+  e: Pick<Etapa, 'correcoes' | 'prUrl' | 'tipo'> & { pedidoDeCorrecao?: string | null },
+): boolean {
+  return (
+    e.correcoes > 0 ||
+    e.prUrl !== null ||
+    e.tipo === 'desenho' ||
+    (e.pedidoDeCorrecao?.startsWith(PREFIXO_DA_INSTRUCAO) ?? false)
+  )
+}
+
+/** O começo do pedido que leva a instrução do dono ao retomar (D6): vai ao agente mesmo sem PR. */
+export const PREFIXO_DA_INSTRUCAO = 'Instrução do dono ao retomar: '
+
+/** O texto com que o Decidir retoma depois de mergear o PR da trava: registro, não instrução ao agente. */
+export const textoDaRetomadaDoMerge = (numero: number) => `PR #${numero} mergeado pelo Flow.`
+const RETOMADA_DO_MERGE = /^PR #\d+ mergeado pelo Flow\.$/
+
+/** O pedido guardado é uma instrução do dono (D6), não o motivo de um gate. */
+export const ehInstrucaoDoDono = (pedido: string | null) =>
+  pedido?.startsWith(PREFIXO_DA_INSTRUCAO) ?? false
+
+/**
+ * O pedido da próxima tentativa quando o dono retoma com um texto (D6): a instrução e por que a etapa travou.
+ * Sem texto (ou com o registro do merge), null.
+ */
+export function pedidoDaRetomada(
+  resposta: string | null | undefined,
+  motivo: string | null,
+): string | null {
+  const texto = resposta?.trim() ?? ''
+  if (texto === '' || RETOMADA_DO_MERGE.test(texto)) return null
+  const pedido = `${PREFIXO_DA_INSTRUCAO}${texto}${motivo ? `\n\nPor que a etapa travou: ${motivo}` : ''}`
+  return pedido.length <= 2000
+    ? pedido
+    : `${pedido.slice(0, 1999).replace(/[\uD800-\uDBFF]$/, '')}…`
 }
 
 /** O pedido que vai ao agente quando o GitHub recusa o merge: o worker junta a base no branch antes de rodá-lo. */

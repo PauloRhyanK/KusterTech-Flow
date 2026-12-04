@@ -563,7 +563,7 @@ describe('cartão da trava (D4)', () => {
 
   it('a trava com detalhe ganha o cartão, e a pergunta do item é a dele', () => {
     const i = item({})
-    expect(i.trava?.acoes[0]).toEqual({ chave: 'retomar', rotulo: 'Tentar de novo' })
+    expect(i.trava?.acoes[0]).toEqual({ chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' })
     expect(i.pergunta).toBe(i.trava?.pergunta)
   })
 

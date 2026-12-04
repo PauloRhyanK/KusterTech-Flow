@@ -1631,6 +1631,8 @@ model EtapaOperacional {
   /// Falhas de ambiente seguidas (disco, Docker, rede, demora): só medem a espera, nunca travam a etapa.
   falhasDeAmbiente   Int                   @default(0)
   correcoes          Int                   @default(0)
+  /// `executor:modelo` que o dono forçou ao retomar ("Tentar com o modelo mais forte"); vale antes do da demanda.
+  modeloForcado      String?
   prUrl              String?
   motivo             String?
   proximaTentativaEm DateTime?

@@ -19,7 +19,7 @@ import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
-import type { EstadoDaEtapa } from './etapas'
+import { ehInstrucaoDoDono, pedidoDaRetomada, type EstadoDaEtapa } from './etapas'
 
 const PASSOS_POR_CICLO = 6
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -54,6 +54,7 @@ async function fotografar(demandaId: string): Promise<{
       versaoDoDesenho: true,
       desenhoAprovado: true,
       telasAprovadas: true,
+      modeloEscolhido: true,
       partes: {
         orderBy: { ordem: 'asc' },
         select: {
@@ -99,6 +100,7 @@ async function fotografar(demandaId: string): Promise<{
                   instrucoes: true,
                   falhasTecnicas: true,
                   correcoes: true,
+                  modeloForcado: true,
                   estado: true,
                   prUrl: true,
                   motivo: true,
@@ -176,8 +178,30 @@ async function fotografar(demandaId: string): Promise<{
           where: { etapaId: bloqueada.id, encerradaEm: { not: null } },
           orderBy: { encerradaEm: 'desc' },
           take: 6,
-          select: { finalidade: true, encerradaEm: true, resultado: true },
+          select: {
+            finalidade: true,
+            encerradaEm: true,
+            resultado: true,
+            executor: true,
+            modelo: true,
+          },
         }),
+        // o modelo em que a etapa roda (D7), com a mesma regra de "Tentar com o modelo mais forte"
+        modeloAtual: await (async () => {
+          const ultima = await db.execucaoOperacional.findFirst({
+            where: {
+              etapaId: bloqueada.id,
+              finalidade: 'executar',
+              encerradaEm: { not: null },
+              modelo: { not: null },
+            },
+            orderBy: { encerradaEm: 'desc' },
+            select: { executor: true, modelo: true },
+          })
+          return ultima
+            ? `${ultima.executor}:${ultima.modelo}`
+            : (bloqueada.modeloForcado ?? d.modeloEscolhido)
+        })(),
       }
     : null
   const falhasDoTeste =
@@ -460,24 +484,39 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   const retomada = await db.eventoDaDemanda.findFirst({
     where: { demandaId, tipo: 'retomada' },
     orderBy: { seq: 'desc' },
-    select: { em: true },
+    select: { em: true, dados: true },
   })
   if (!retomada) return
-  await db.etapaOperacional.updateMany({
+  const travadas = await db.etapaOperacional.findMany({
     where: {
       estado: 'bloqueada',
       atualizadaEm: { lt: retomada.em },
       revisao: { estado: 'aprovada', plano: { demandaId } },
     },
-    data: {
-      estado: 'pendente',
-      falhasTecnicas: 0,
-      falhasDeAmbiente: 0,
-      correcoes: 0,
-      motivo: null,
-      proximaTentativaEm: null,
-    },
+    select: { id: true, motivo: true, pedidoDeCorrecao: true },
   })
+  // o texto do dono ao retomar vira a instrução da próxima tentativa (D6)
+  const resposta = (retomada.dados as { resposta?: unknown } | null)?.resposta
+  for (const e of travadas) {
+    const pedido = pedidoDaRetomada(typeof resposta === 'string' ? resposta : null, e.motivo)
+    await db.etapaOperacional.updateMany({
+      where: { id: e.id, estado: 'bloqueada' },
+      data: {
+        estado: 'pendente',
+        falhasTecnicas: 0,
+        falhasDeAmbiente: 0,
+        correcoes: 0,
+        motivo: null,
+        proximaTentativaEm: null,
+        // sem instrução nova, a instrução antiga não vai de novo (o pedido de um gate fica)
+        ...(pedido
+          ? { pedidoDeCorrecao: pedido }
+          : ehInstrucaoDoDono(e.pedidoDeCorrecao)
+            ? { pedidoDeCorrecao: null }
+            : {}),
+      },
+    })
+  }
 }
 
 export async function sincronizarDemandasV2(

@@ -4,6 +4,10 @@ import { db } from '@/lib/db'
 import { abrirDemanda, conferirTelasPeloPaulo, retomarDemanda } from '@/modules/demandas/service'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
+import {
+  gravarModeloForcado,
+  planejarModeloMaisForte,
+} from '@/modules/fabrica-operacao/modelo-forte-service'
 import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import type { FonteGitHub } from '@/modules/github/fonte'
 import {
@@ -354,6 +358,83 @@ describe('sincronizarDemandasV2', () => {
     })
     expect(String(dados.detalhe.motivo)).toHaveLength(4000)
     expect(String(dados.detalhe.motivo).endsWith('Unable to find a label')).toBe(true)
+  })
+
+  test('retomar com um texto: vira a instrução da próxima tentativa da etapa (D6)', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: {
+        estado: 'bloqueada',
+        motivo: 'escalar: CI vermelho',
+        pedidoDeCorrecao: 'CI vermelho',
+        correcoes: 2,
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    await retomarDemanda(admin, id, 'use o campo de busca novo')
+    await sincronizarDemandasV2(AGORA)
+    expect(await db.etapaOperacional.findFirstOrThrow()).toMatchObject({
+      estado: 'pendente',
+      correcoes: 0,
+      pedidoDeCorrecao:
+        'Instrução do dono ao retomar: use o campo de busca novo\n\nPor que a etapa travou: escalar: CI vermelho',
+    })
+  })
+
+  test('retomar sem texto depois de uma instrução: a instrução velha não vai de novo', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: {
+        estado: 'bloqueada',
+        motivo: 'x',
+        pedidoDeCorrecao: 'Instrução do dono ao retomar: velha',
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    await retomarDemanda(admin, id)
+    await sincronizarDemandasV2(AGORA)
+    expect((await db.etapaOperacional.findFirstOrThrow()).pedidoDeCorrecao).toBeNull()
+  })
+
+  test('"tentar com o modelo mais forte": gravado depois da retomada, a etapa ainda destrava (D7)', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: { estado: 'bloqueada', motivo: 'x', atualizadaEm: new Date(Date.now() - 60_000) },
+    })
+    await sincronizarDemandasV2(AGORA)
+    const forte = await planejarModeloMaisForte(admin, id)
+    await retomarDemanda(admin, id)
+    await gravarModeloForcado(forte)
+    await sincronizarDemandasV2(AGORA)
+    expect(await db.etapaOperacional.findFirstOrThrow()).toMatchObject({
+      estado: 'pendente',
+      modeloForcado: 'claude:opus',
+    })
+  })
+
+  test('retomar sem texto mantém o pedido que a etapa tinha', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: {
+        estado: 'bloqueada',
+        motivo: 'escalar: CI vermelho',
+        pedidoDeCorrecao: 'CI vermelho',
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    await retomarDemanda(admin, id)
+    await sincronizarDemandasV2(AGORA)
+    expect(await db.etapaOperacional.findFirstOrThrow()).toMatchObject({
+      estado: 'pendente',
+      pedidoDeCorrecao: 'CI vermelho',
+    })
   })
 
   test('"tentar de novo" do dono destrava a etapa bloqueada antes dele e zera falhas e correções', async () => {
