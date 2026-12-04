@@ -32,7 +32,7 @@ class ExtrairRespostaTest(unittest.TestCase):
             self.assertIsNone(planejamento.extrair_resposta(texto))
 
     def test_prompts_existem_e_pedem_os_marcadores(self):
-        for finalidade in ("planejar", "criticar"):
+        for finalidade in ("planejar", "criticar", "atender"):
             p = planejamento.montar_pedido({"finalidade": finalidade})
             self.assertIn(planejamento.INICIO, p)
             self.assertIn(planejamento.ARQUIVO_DO_PACOTE, p)
@@ -84,5 +84,40 @@ class TurnoNoWorkerTest(unittest.TestCase):
         return tw.git("branch", "--list", cwd=self.remoto)
 
 
+
+ATENDIMENTO = {
+    "item": {"titulo": "Exportar pessoas", "pergunta": "Posso tentar com o Opus?", "fatos": [], "pedido": None},
+    "trava": None,
+    "acoes": [{"chave": "encerrar", "rotulo": "Encerrar a demanda"}],
+    "mensagens": [{"autor": "dono", "texto": "isso quebra algo?"}],
+}
+
+
+class AtenderTest(unittest.TestCase):
+    """D8: o atendente do Decidir roda como o planejador (cópia só de leitura), com o pacote do atendimento."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def test_prompt_diz_o_formato_e_que_so_sugere_as_acoes_do_pacote(self):
+        p = planejamento.montar_pedido({"finalidade": "atender"})
+        self.assertIn("acaoSugerida", p)
+        self.assertIn("acoes", p)
+        self.assertIn("português", p)
+
+    def test_atender_le_o_pacote_do_atendimento_e_devolve_a_mensagem(self):
+        t = tw.tarefa(
+            finalidade="atender", papel="atendente", tipoDaEtapa="leitura", etapaChave="atendimento",
+            instrucoes="", verificacao="", atendimento=ATENDIMENTO,
+        )
+        f = tw.FlowFalso([t])
+        self.worker(f).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertIn("Exportar pessoas", r["saida"]["mensagem"])
+        self.assertEqual(r["saida"]["acaoSugerida"], "encerrar")
+
+
 if __name__ == "__main__":
     unittest.main()
+

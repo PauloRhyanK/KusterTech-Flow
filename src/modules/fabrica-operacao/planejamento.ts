@@ -80,6 +80,13 @@ import {
   type TarefaParaWorker,
 } from './service'
 import { parteDoTeste } from './teste'
+import { ESPERA_DO_ATENDENTE_MS } from '@/modules/decidir/atendente-v2'
+import {
+  FINALIDADE_DO_ATENDIMENTO,
+  aplicarDoAtendente,
+  depoisDaFalhaDoAtendimento,
+  pegarAtendimento,
+} from './atendimento'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -573,6 +580,11 @@ export async function pegarTurno(
     await encerrarVencidos(tx, agora)
     let rotaLida: RotaNaFila | null = null
     const rota = async () => (rotaLida ??= await rotaNaFilaDoWorker(tx, workerId, agora))
+    // o atendente do Decidir antes de tudo: o dono está esperando a resposta (D8); as ferramentas são as do crítico
+    if (planeja && !bloqueado('critico')) {
+      const atendimento = await pegarAtendimento(tx, workerId, agora, rota)
+      if (atendimento) return atendimento
+    }
     for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
       if (foto === null) continue
@@ -966,10 +978,14 @@ async function falhar(
       select: { criadaEm: true },
     })
     desde = doDono?.criadaEm ?? null
-    doMesmoAssunto = {
-      demandaId,
-      finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
-    }
+    doMesmoAssunto =
+      turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+        ? // cada mensagem do dono conta as falhas dela
+          { finalidade: FINALIDADE_DO_ATENDIMENTO, motivo: turno.motivo }
+        : {
+            demandaId,
+            finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
+          }
   }
   const recentes = await tx.turnoDePlanejamento.findMany({
     where: {
@@ -1000,16 +1016,23 @@ async function falhar(
       reservaExpiraEm: null,
       falhou: true,
       tentarDepoisDe:
-        turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
-          ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
-          : turno.finalidade === 'testar' && ehFalhaDeAmbiente(resultado)
-            ? proximaTentativaDeAmbiente(deAmbiente + 1, agora)
-            : proximaTentativa(resultado, anteriores + 1, agora),
+        // o atendente: o dono está esperando na conversa (D8)
+        turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+          ? new Date(agora.getTime() + ESPERA_DO_ATENDENTE_MS)
+          : turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
+            ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
+            : turno.finalidade === 'testar' && ehFalhaDeAmbiente(resultado)
+              ? proximaTentativaDeAmbiente(deAmbiente + 1, agora)
+              : proximaTentativa(resultado, anteriores + 1, agora),
       resultado: resultado as Prisma.InputJsonValue,
     },
   })
   // o pedido de mudança do turno volta à fila (ou falha na terceira, com o aviso ao dono)
   if (turno.finalidade === 'desenhar') await devolverPedidosParados(tx, agora)
+  // o atendente: na terceira falha da mesma mensagem, o Flow avisa na conversa (D8)
+  if (turno.finalidade === FINALIDADE_DO_ATENDIMENTO) {
+    await depoisDaFalhaDoAtendimento(tx, turno, resultado, agora)
+  }
   // o pedido de especialista também (E12)
   if (turno.finalidade === 'especialista') await devolverPedidosDeEspecialistaParados(tx, agora)
 }
@@ -1366,24 +1389,29 @@ export async function receberResultadoDoTurno(
           turno.finalidade === 'criticar_plano'
         const aplicar = conversa
           ? aplicarDaConversa
-          : turno.finalidade === 'especialista'
-            ? aplicarDoEspecialista
-            : turno.finalidade === 'desenhar'
-              ? aplicarDoDesenho
-              : turno.finalidade === 'consolidar'
-                ? aplicarDaConsolidacao
-                : turno.finalidade === 'criticar_plano'
-                  ? aplicarDaCriticaDoPlano
-                  : turno.finalidade === 'planejar'
-                    ? aplicarDoPlanejador
-                    : turno.finalidade === 'testar'
-                      ? aplicarDoTeste
-                      : aplicarDoCritico
+          : turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+            ? aplicarDoAtendente
+            : turno.finalidade === 'especialista'
+              ? aplicarDoEspecialista
+              : turno.finalidade === 'desenhar'
+                ? aplicarDoDesenho
+                : turno.finalidade === 'consolidar'
+                  ? aplicarDaConsolidacao
+                  : turno.finalidade === 'criticar_plano'
+                    ? aplicarDaCriticaDoPlano
+                    : turno.finalidade === 'planejar'
+                      ? aplicarDoPlanejador
+                      : turno.finalidade === 'testar'
+                        ? aplicarDoTeste
+                        : aplicarDoCritico
         // revisão do #384: o agente do Estúdio pode ter lido um segredo (código do projeto, reunião) e copiado na
         // resposta; todo texto livre sai mascarado antes de gravar (o HTML de tela e os arquivos ficam como vieram)
-        const saida = (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)
-          ? mascararTextos(r.saida)
-          : r.saida
+        // o atendente leu o repositório: a resposta dele também sai mascarada
+        const saida =
+          (DO_ESTUDIO as readonly string[]).includes(turno.finalidade) ||
+          turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+            ? mascararTextos(r.saida)
+            : r.saida
         const ok = await aplicar(tx, turno, r.modelo, saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
