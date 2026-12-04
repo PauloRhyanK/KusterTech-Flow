@@ -252,6 +252,24 @@ describe('máquinas', () => {
   })
 })
 
+describe('máquina com problema (D2)', () => {
+  test('o problema passa para a máquina em qualquer estado; sem problema não aparece', () => {
+    const problema = 'o docker não respondeu a tempo (run)'
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          { nome: 'Oficina 1', ultimoSinalEm: minAtras(0.5), tarefa: 'Busca', problema },
+          { nome: 'Oficina 2', ultimoSinalEm: minAtras(1), tarefa: null, problema },
+          { nome: 'Oficina 3', ultimoSinalEm: null, tarefa: null, problema },
+          { nome: 'Oficina 4', ultimoSinalEm: minAtras(1), tarefa: null, problema: null },
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas.map((m) => m.problema)).toEqual([problema, problema, problema, undefined])
+  })
+})
+
 describe('cota (M5a)', () => {
   test('máquina livre com a conta sem cota mostra quando a cota volta', () => {
     const p = montarPainel(
