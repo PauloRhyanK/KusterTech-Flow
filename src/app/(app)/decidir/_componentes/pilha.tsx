@@ -88,6 +88,7 @@ export function Pilha({
   onTrazerDeVolta,
   pendente = false,
   resolvidasSemVoce = 0,
+  resolvidosSozinhosHoje = 0,
 }: {
   itens: readonly ItemDaPilha[]
   atual: number
@@ -97,6 +98,8 @@ export function Pilha({
   pendente?: boolean
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias. */
   resolvidasSemVoce?: number
+  /** Falhas da máquina hoje que a Fábrica resolveu tentando de novo (D9). */
+  resolvidosSozinhosHoje?: number
 }) {
   const total = itens.length
   const texto = textoDaPosicao(atual + 1, total)
@@ -133,6 +136,17 @@ export function Pilha({
         ))}
       </ol>
       <Guardados guardados={guardados} onTrazerDeVolta={onTrazerDeVolta} pendente={pendente} />
+      {resolvidosSozinhosHoje > 0 && (
+        <p
+          title="Disco, Docker, rede ou demora: a Fábrica esperou e tentou de novo sem chamar você."
+          className="mt-3.5 flex items-center gap-2 border-t border-border pt-3 text-[12.5px] leading-snug text-text-secondary"
+        >
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-sucesso" />
+          {resolvidosSozinhosHoje === 1
+            ? '1 falha da máquina resolvida sozinha hoje'
+            : `${resolvidosSozinhosHoje} falhas da máquina resolvidas sozinhas hoje`}
+        </p>
+      )}
       {resolvidasSemVoce > 0 && (
         <p className="mt-3.5 border-t border-border pt-3 text-[12.5px] leading-snug text-text-secondary">
           {`A Fábrica resolveu ${resolvidasSemVoce} sem você nesta semana. `}

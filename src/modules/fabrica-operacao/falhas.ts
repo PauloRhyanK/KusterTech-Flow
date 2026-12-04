@@ -100,3 +100,31 @@ export function problemaDaMaquina(resultados: unknown[]): string | null {
   if (!ultimas.every(daMaquina)) return null
   return String((ultimas[0] as { motivo: string }).motivo).slice(0, 120)
 }
+
+/**
+ * "Resolvidos sozinhos hoje" no Decidir (D9): etapas com falha da máquina hoje que já saíram da espera (a sequência
+ * zerou) sem travar para o dono. Cada etapa conta uma vez.
+ */
+export function contarResolvidosSozinhos(
+  execucoes: {
+    etapaId: string
+    resultado: unknown
+    etapa: { falhasDeAmbiente: number; estado: string }
+  }[],
+): number {
+  const resolvidas = new Set<string>()
+  for (const x of execucoes) {
+    if (!ehFalhaDeAmbiente(x.resultado as { tipo?: unknown } | null)) continue
+    if (x.etapa.falhasDeAmbiente > 0 || x.etapa.estado === 'bloqueada') continue
+    resolvidas.add(x.etapaId)
+  }
+  return resolvidas.size
+}
+
+/** Meia-noite de hoje em São Paulo (UTC−3, sem horário de verão desde 2019). */
+export function inicioDoDiaEmSaoPaulo(agora: Date): Date {
+  const FUSO_MS = 3 * 60 * 60 * 1000
+  const DIA_MS = 24 * 60 * 60 * 1000
+  const local = agora.getTime() - FUSO_MS
+  return new Date(local - (local % DIA_MS) + FUSO_MS)
+}

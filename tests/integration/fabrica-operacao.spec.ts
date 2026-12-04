@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { resolvidosSozinhosHoje } from '@/modules/decidir/queries'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
   pedirTarefa,
@@ -791,5 +792,37 @@ describe('gates do PR', () => {
 
   test('implementação sem verificação é recusada no plano', async () => {
     await expect(plano([etapa('z', { verificacao: '' })])).rejects.toThrow(/verificação/)
+  })
+})
+
+describe('resolvidos sozinhos hoje (D9)', () => {
+  test('conta a etapa que falhou pela máquina hoje e já saiu da espera', async () => {
+    await plano([etapa('a'), etapa('b'), etapa('c')])
+    const ids = Object.fromEntries(
+      (await db.etapaOperacional.findMany({ select: { id: true, chave: true } })).map((e) => [
+        e.chave,
+        e.id,
+      ]),
+    )
+    const agora = new Date()
+    const falha = (etapaId: string, tentativa: number, motivo: string, encerradaEm = agora) =>
+      db.execucaoOperacional.create({
+        data: {
+          etapaId,
+          tentativa,
+          papel: 'engenheiro',
+          resultado: { tipo: 'falha_tecnica', motivo },
+          encerradaEm,
+        },
+      })
+    await falha(ids.a!, 1, 'o docker não respondeu a tempo (run)')
+    await falha(ids.a!, 2, 'prazo de 60 s estourado')
+    // ainda esperando a máquina
+    await falha(ids.b!, 1, 'o docker não respondeu a tempo (run)')
+    await db.etapaOperacional.update({ where: { id: ids.b! }, data: { falhasDeAmbiente: 1 } })
+    // ontem não conta; falha de código não conta
+    await falha(ids.c!, 1, 'prazo de 60 s estourado', new Date(agora.getTime() - 2 * 86_400_000))
+    await falha(ids.c!, 2, 'execução terminou sem PR')
+    expect(await resolvidosSozinhosHoje(agora)).toBe(1)
   })
 })

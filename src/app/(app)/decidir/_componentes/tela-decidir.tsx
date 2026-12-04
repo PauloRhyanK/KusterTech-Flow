@@ -101,6 +101,8 @@ export interface PropsDaTela {
   podeAgir: boolean
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias. */
   resolvidasSemVoce?: number
+  /** Falhas da máquina hoje que a Fábrica resolveu sozinha (D9). */
+  resolvidosSozinhosHoje?: number
 }
 
 export function TelaDecidir({
@@ -110,6 +112,7 @@ export function TelaDecidir({
   inicial,
   podeAgir,
   resolvidasSemVoce = 0,
+  resolvidosSozinhosHoje = 0,
 }: PropsDaTela) {
   const router = useRouter()
   const [chave, setChave] = useState<string | null>(inicial ?? itens[0]?.chave ?? null)
@@ -210,6 +213,7 @@ export function TelaDecidir({
           onTrazerDeVolta={trazerDeVolta}
           pendente={pendente}
           resolvidasSemVoce={resolvidasSemVoce}
+          resolvidosSozinhosHoje={resolvidosSozinhosHoje}
         />
         {item.ref.tipo === 'publicacao' ? (
           <AvisoDaPublicacao

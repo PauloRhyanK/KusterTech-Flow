@@ -3,7 +3,9 @@ import {
   MAX_FALHAS_DE_AMBIENTE,
   classificarFalha,
   contaParaOTetoDoTeste,
+  contarResolvidosSozinhos,
   ehFalhaDeAmbiente,
+  inicioDoDiaEmSaoPaulo,
   problemaDaMaquina,
   testeEsgotado,
 } from './falhas'
@@ -139,5 +141,44 @@ describe('contaParaOTetoDoTeste', () => {
     expect(
       contaParaOTetoDoTeste({ falhou: true, resultado: tecnica('o navegador falhou: x') }),
     ).toBe(true)
+  })
+})
+
+describe('resolvidos sozinhos (D9)', () => {
+  const amb = tecnica('o docker não respondeu a tempo (run)')
+  test('conta cada etapa com falha da máquina que já saiu da espera, uma vez', () => {
+    expect(
+      contarResolvidosSozinhos([
+        {
+          etapaId: 'a',
+          resultado: amb,
+          etapa: { falhasDeAmbiente: 0, estado: 'aguardando_gates' },
+        },
+        {
+          etapaId: 'a',
+          resultado: amb,
+          etapa: { falhasDeAmbiente: 0, estado: 'aguardando_gates' },
+        },
+        // ainda esperando a máquina
+        { etapaId: 'b', resultado: amb, etapa: { falhasDeAmbiente: 2, estado: 'pendente' } },
+        // bateu no teto: foi para o dono
+        { etapaId: 'c', resultado: amb, etapa: { falhasDeAmbiente: 10, estado: 'bloqueada' } },
+        // falha de código não conta
+        {
+          etapaId: 'd',
+          resultado: tecnica('x'),
+          etapa: { falhasDeAmbiente: 0, estado: 'pendente' },
+        },
+      ]),
+    ).toBe(1)
+  })
+
+  test('o dia começa à meia-noite de São Paulo', () => {
+    expect(inicioDoDiaEmSaoPaulo(new Date('2026-12-04T12:00:00Z')).toISOString()).toBe(
+      '2026-12-04T03:00:00.000Z',
+    )
+    expect(inicioDoDiaEmSaoPaulo(new Date('2026-12-04T02:00:00Z')).toISOString()).toBe(
+      '2026-12-03T03:00:00.000Z',
+    )
   })
 })

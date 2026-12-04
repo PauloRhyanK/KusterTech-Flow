@@ -10,6 +10,7 @@ import { avisosParaODecidir } from '@/modules/fila-de-publicacao/queries'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
 import { detalheDaTravaSchema, triagemSchema } from '@/modules/demandas/contrato'
+import { contarResolvidosSozinhos, inicioDoDiaEmSaoPaulo } from '@/modules/fabrica-operacao/falhas'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { filhasSegurasEsperandoODono } from '@/modules/estudio/liberacao'
 import {
@@ -307,18 +308,37 @@ export interface PilhaDoDecidir {
   conversas: Record<string, string>
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias (do último retrato). */
   resolvidasSemVoce: number
+  /** Etapas com falha da máquina hoje que a Fábrica resolveu tentando de novo (D9). */
+  resolvidosSozinhosHoje: number
+}
+
+/** D9: as execuções encerradas hoje com falha técnica e o estado atual da etapa delas. */
+export async function resolvidosSozinhosHoje(agora: Date): Promise<number> {
+  const execucoes = await db.execucaoOperacional.findMany({
+    where: {
+      encerradaEm: { gte: inicioDoDiaEmSaoPaulo(agora) },
+      resultado: { path: ['tipo'], equals: 'falha_tecnica' },
+    },
+    select: {
+      etapaId: true,
+      resultado: true,
+      etapa: { select: { falhasDeAmbiente: true, estado: true } },
+    },
+  })
+  return contarResolvidosSozinhos(execucoes)
 }
 
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
-  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }] =
+  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }, sozinhos] =
     await Promise.all([
       demandasEsperando(),
       obterRetratoMaisRecente(sujeito),
       publicacoesNaPilha(agora),
       planejamentosNaPilha(agora),
       reunioesNaPilha(sujeito),
+      resolvidosSozinhosHoje(agora),
     ])
   const publicacoes = lidas ?? []
   const planejamentos = planejamentosLidos ?? []
@@ -383,6 +403,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     guardados,
     conversas,
     resolvidasSemVoce: resolvidasNaSemana(recebido?.retrato.arbitragens, agora),
+    resolvidosSozinhosHoje: sozinhos,
   }
 }
 
