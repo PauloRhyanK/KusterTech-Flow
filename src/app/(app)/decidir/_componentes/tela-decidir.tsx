@@ -54,6 +54,8 @@ function inicialDaResposta(item: ItemDaPilha, chave: string): InicialDoCartao {
     }
   }
   if (chave === RESPONDER_COM_MENSAGEM.chave) return { acao: 'responder' }
+  // "Tentar de novo com uma instrução" (D6): o cartão de retomar, com o texto para o agente
+  if (chave === 'retomar_com_instrucao') return { acao: 'retomar' }
   return { acao: chave as InicialDoCartao['acao'] }
 }
 
@@ -633,6 +635,7 @@ function ItemAberto({
           <FormularioDoCartao
             key={JSON.stringify(ajuste.inicial)}
             tipoDoItem={item.tipo}
+            instrucaoNaRetomada={!!item.trava}
             travaDePublicacao={item.ref.tipo === 'demanda' && item.ref.travaDePublicacao}
             espera={item.ref.tipo === 'demanda' ? item.ref.espera : null}
             desfecho={item.ref.tipo === 'demanda' ? item.ref.desfecho : null}
@@ -645,6 +648,7 @@ function ItemAberto({
         ) : (
           cartao && (
             <CartaoDeFecho
+              instrucaoNaRetomada={!!item.trava}
               travaDePublicacao={item.ref.tipo === 'demanda' && item.ref.travaDePublicacao}
               cartao={cartao}
               erro={erroDoCartao}

@@ -20,11 +20,12 @@ const base: DetalheDaTrava = {
 
 describe('cartaoDaTrava', () => {
   test('código: pergunta, recomendação e a ação recomendada primeiro', () => {
-    const c = cartaoDaTrava(base, 'Pessoas: exportar a lista')
-    expect(c.pergunta).toMatch(/“exportar-pessoas”.*Tento de novo\?$/)
-    expect(c.recomendacao).toMatch(/tentar de novo/i)
+    const c = cartaoDaTrava({ ...base, modelo: 'claude:sonnet' }, 'Pessoas: exportar a lista')
+    expect(c.pergunta).toMatch(/“exportar-pessoas”.*Posso tentar com o Opus\?$/)
+    expect(c.recomendacao).toMatch(/Opus/)
     expect(c.acoes).toEqual([
-      { chave: 'retomar', rotulo: 'Tentar de novo' },
+      { chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' },
+      { chave: 'retomar_com_instrucao', rotulo: 'Tentar de novo com uma instrução' },
       { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
     ])
     expect(c.prUrl).toBe(PR)
@@ -34,6 +35,20 @@ describe('cartaoDaTrava', () => {
       oQueJaTentei: ['Abri o PR', 'A verificação falhou (código 1)'],
     })
     expect(c.tecnico).toBe(base.motivo)
+  })
+
+  test('código já no modelo mais forte: recomenda a instrução (D5)', () => {
+    const c = cartaoDaTrava({ ...base, modelo: 'claude:opus' }, 't')
+    expect(c.acoes.map((a) => a.chave)).toEqual(['retomar_com_instrucao', 'encerrar'])
+    expect(c.recomendacao).toMatch(/dizer ao agente o que mudar/)
+    expect(c.pergunta).toMatch(/O que eu mudo\?$/)
+  })
+
+  test('sem modelo registrado, parte do padrão (Sonnet) e oferece o Opus', () => {
+    expect(cartaoDaTrava(base, 't').acoes[0]).toEqual({
+      chave: 'retomar_mais_forte',
+      rotulo: 'Tentar com o Opus',
+    })
   })
 
   test('configuração: diz onde ajustar e recomenda tentar depois de ajustar', () => {

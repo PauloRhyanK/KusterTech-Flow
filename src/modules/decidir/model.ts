@@ -249,11 +249,13 @@ const SO_NO_TESTE_QUE_FALHOU = ['entregar_parcial']
 
 /** As respostas rápidas do item: "Entregar o que funciona" só na espera `teste_falhou`. */
 export function respostasDoItem(
-  item: Pick<ItemDaPilha, 'tipo' | 'ref'>,
+  item: Pick<ItemDaPilha, 'tipo' | 'ref' | 'trava'>,
 ): readonly { chave: string; rotulo: string }[] {
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.desfecho) {
     return [{ chave: 'encerrar', rotulo: `Encerrar como ${rotuloDoDesfecho(item.ref.desfecho)}` }]
   }
+  // a trava v2 com cartão: as respostas são os botões dele (o rótulo na conversa é o do botão)
+  if (item.trava) return item.trava.acoes
   // conferir as telas é na página da demanda (o "Tentar de novo" só travaria de novo)
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.conferirTelas) return []
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.travaDePublicacao) {

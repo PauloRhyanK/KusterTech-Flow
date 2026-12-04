@@ -530,6 +530,45 @@ describe('TelaDecidir', () => {
     fetchMock.mockImplementation(async () => new Response(JSON.stringify(corpo()), { status: 200 }))
   })
 
+  test('"Tentar de novo com uma instrução" abre o cartão de retomar pedindo a instrução (D6)', async () => {
+    const trava: ItemDaPilha = {
+      ...item(8),
+      chave: 'demanda:d8:travada:8',
+      tipo: 'trava',
+      pergunta: 'O que eu mudo?',
+      trava: {
+        pergunta: 'O que eu mudo?',
+        recomendacao: null,
+        acoes: [
+          { chave: 'retomar_com_instrucao', rotulo: 'Tentar de novo com uma instrução' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(8).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockResolvedValueOnce({ faltam: ['resposta'] })
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-8' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo com uma instrução' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByLabelText('Instrução para o agente (opcional)')).toBeInTheDocument()
+  })
+
   test('pilha vazia mostra "Nada esperando por você." com "Voltar ao Início"', () => {
     render(<TelaDecidir itens={[]} guardados={[]} conversas={{}} inicial={null} podeAgir />)
     expect(screen.getByText('Nada esperando por você.')).toBeInTheDocument()

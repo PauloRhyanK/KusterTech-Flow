@@ -1,3 +1,4 @@
+import { forcarModeloMaisForte } from '@/modules/fabrica-operacao/modelo-forte-service'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -82,6 +83,7 @@ const EVENTO_DO_EFEITO: Partial<Record<Cartao['acao'], string>> = {
   aprovar_desenho: 'desenho_aprovado',
   ajustar_desenho: 'ajuste_pedido',
   retomar: 'retomada',
+  retomar_mais_forte: 'retomada',
   entregar_parcial: 'entrega_parcial',
   concluir: 'etapa_concluida_pelo_paulo',
 }
@@ -376,6 +378,8 @@ async function aplicarEfeito(
         await pedirAjuste(sujeito, efeito.demandaId, efeito.versao, efeito.texto)
         return { ok: true, encerramento: 'confirmada' }
       case 'retomar':
+        // o modelo mais forte primeiro (D7): se nenhuma conta o tem, a retomada nem acontece
+        if (efeito.maisForte) await forcarModeloMaisForte(sujeito, efeito.demandaId)
         await retomarDemanda(sujeito, efeito.demandaId, efeito.resposta)
         return { ok: true, encerramento: 'confirmada' }
       case 'entregar_parcial': {
