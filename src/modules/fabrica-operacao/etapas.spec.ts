@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   levaPedido,
+  pedidoDaRetomada,
   aplicarConflitoComABase,
   LIMITES_PADRAO,
   admitir,
@@ -435,6 +436,36 @@ describe('levaPedido', () => {
     ).toBe(true)
     // desenho retomado pelo dono (correções zeradas) ainda leva o último ajuste pedido
     expect(levaPedido({ correcoes: 0, prUrl: null, tipo: 'desenho' })).toBe(true)
+  })
+
+  test('a instrução do dono na retomada vai mesmo sem PR nem correção (D6)', () => {
+    const pedido = pedidoDaRetomada('use o campo de busca novo', 'escalar: CI vermelho')!
+    expect(
+      levaPedido({ correcoes: 0, prUrl: null, tipo: 'implementacao', pedidoDeCorrecao: pedido }),
+    ).toBe(true)
+    expect(
+      levaPedido({
+        correcoes: 0,
+        prUrl: null,
+        tipo: 'implementacao',
+        pedidoDeCorrecao: 'motivo velho',
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('pedidoDaRetomada (D6)', () => {
+  test('a instrução e o motivo da trava; sem texto, nada', () => {
+    expect(pedidoDaRetomada('  use o campo novo ', 'escalar: CI vermelho')).toBe(
+      'Instrução do dono ao retomar: use o campo novo\n\nPor que a etapa travou: escalar: CI vermelho',
+    )
+    expect(pedidoDaRetomada('faça X', null)).toBe('Instrução do dono ao retomar: faça X')
+    expect(pedidoDaRetomada('   ', 'm')).toBeNull()
+    expect(pedidoDaRetomada(undefined, 'm')).toBeNull()
+  })
+
+  test('cabe em 2000', () => {
+    expect(pedidoDaRetomada('x'.repeat(1500), 'y'.repeat(1500))!.length).toBeLessThanOrEqual(2000)
   })
 })
 
