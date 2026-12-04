@@ -4,6 +4,7 @@
  * curso e das revisões do plano. Função pura; a página só desenha.
  */
 import type { EstadoDaRevisao } from './turnos'
+import { avisoQuePara, type AvisoQuePara } from './avisos-do-planejamento'
 
 export type PassoDaTrilha = 'entender' | 'decidir' | 'plano' | 'critica' | 'aprovar'
 export const PASSOS: readonly PassoDaTrilha[] = [
@@ -95,6 +96,8 @@ export interface Tela {
   respondidas: { pergunta: string; resposta: string }[]
   pergunta: (MensagemLida & { pergunta: NonNullable<MensagemLida['pergunta']> }) | null
   ultimoAviso: string | null
+  /** O aviso que para o planejamento até o dono responder; null quando o último aviso só informa. */
+  avisoQuePara: AvisoQuePara | null
   pensando: boolean
   plano: PlanoNaTela | null
   /** O dono pode aprovar esta versão exata. */
@@ -223,7 +226,10 @@ export function montarTela(e: EntradaDaTela): Tela {
   const pensando =
     !e.encerrada &&
     (e.turnoEmCurso !== null ||
-      (pergunta === null && aprovar === null && ultimoAviso === null && passo !== 'aprovado'))
+      (pergunta === null &&
+        aprovar === null &&
+        avisoQuePara(ultimoAviso) === null &&
+        passo !== 'aprovado'))
   return {
     passo,
     encerrada: e.encerrada === true,
@@ -231,6 +237,7 @@ export function montarTela(e: EntradaDaTela): Tela {
     respondidas,
     pergunta,
     ultimoAviso,
+    avisoQuePara: avisoQuePara(ultimoAviso),
     pensando,
     plano,
     aprovar,
@@ -282,12 +289,18 @@ export function esperaDoDono(
     }
   }
   if (tela.aprovar === null || datas.revisao === null) {
-    // o aviso só espera o dono enquanto o plano não foi aprovado (depois, a Fábrica segue sozinha)
-    if (tela.ultimoAviso === null || tela.passo === 'aprovado' || !datas.aviso) return null
+    // só o aviso que para o planejamento espera o dono; o que só informa não entra
+    if (tela.ultimoAviso === null || tela.avisoQuePara === null || !datas.aviso) return null
+    const contexto =
+      tela.avisoQuePara === 'invalido'
+        ? (tela.plano?.problemas ?? [])
+        : tela.avisoQuePara === 'critico'
+          ? (tela.plano?.achados ?? [])
+          : []
     return {
       momento: 'aviso',
       texto: tela.ultimoAviso,
-      contexto: tela.plano?.problemas.join('\n') ?? '',
+      contexto: contexto.join('\n'),
       desde: datas.aviso,
     }
   }

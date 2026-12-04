@@ -206,7 +206,7 @@ function Conversa({
         <h2 className="mb-2 text-lg font-semibold">Plano aprovado. A Fábrica está trabalhando.</h2>
       ) : (
         !tela.pensando &&
-        !tela.ultimoAviso && (
+        !tela.avisoQuePara && (
           <p className="text-text-secondary">A Fábrica vai continuar em instantes.</p>
         )
       )}
