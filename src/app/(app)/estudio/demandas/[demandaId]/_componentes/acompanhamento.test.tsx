@@ -23,6 +23,7 @@ function dados(extra: Partial<Dados['planejamento']['tela']> = {}, d: Partial<Da
         respondidas: [],
         pergunta: null,
         ultimoAviso: null,
+        avisoQuePara: null,
         pensando: false,
         plano: null,
         aprovar: null,
