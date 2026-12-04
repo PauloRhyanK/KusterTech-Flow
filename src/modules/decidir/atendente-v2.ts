@@ -1,12 +1,14 @@
 /**
  * O atendente da Fábrica no motor v2 (D8 da spec das travas claras): o pacote que o agente lê e a leitura da
- * resposta dele. Regras puras; a oferta do turno e a gravação ficam em `atendente-v2-service.ts`.
+ * resposta dele. Regras puras; a oferta do turno e a gravação ficam em `fabrica-operacao/atendimento.ts`.
  */
 import { LIMITE_DA_MENSAGEM, texto } from './contrato'
 import { respostasDoItem, type ItemDaPilha } from './model'
 
 export const LIMITE_DE_MENSAGENS_DO_ATENDIMENTO = 30
 export const MAX_FALHAS_DO_ATENDENTE = 3
+/** O dono está esperando: a falha tenta de novo logo (não no recuo dos outros turnos). */
+export const ESPERA_DO_ATENDENTE_MS = 60_000
 const LIMITE_DO_TECNICO = 4000
 
 export type AutorNaConversa = 'PAULO' | 'AGENTE' | 'FLOW'

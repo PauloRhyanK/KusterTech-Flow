@@ -178,7 +178,7 @@ describe('atendente v2 (D8)', () => {
       const t = await pegarTurno(w1, quando)
       expect(t, `tentativa ${i + 1}`).toMatchObject({ finalidade: 'atender' })
       await responder(t!.execucaoId, { tipo: 'saida_invalida', motivo: 'sem marcadores' }, quando)
-      quando = depois((i + 1) * 120)
+      quando = depois((i + 1) * 2)
     }
     expect((await doAtendente()).at(-1)).toMatchObject({
       autor: 'FLOW',
@@ -186,6 +186,34 @@ describe('atendente v2 (D8)', () => {
     })
     expect((await conversa()).aguardaAgenteDesde).toBeNull()
     expect(await pegarTurno(w1, quando)).toBeNull()
+  })
+
+  test('a falha tenta de novo em um minuto; sem cota, o Flow avisa já', async () => {
+    await escrever('oi?')
+    const t = await pegarTurno(w1, AGORA)
+    await responder(t!.execucaoId, { tipo: 'falha_tecnica', motivo: 'x' })
+    expect(await pegarTurno(w1, depois(0.5))).toBeNull()
+    const t2 = await pegarTurno(w1, depois(1))
+    expect(t2).toMatchObject({ finalidade: 'atender' })
+    await responder(t2!.execucaoId, { tipo: 'limite_de_uso', retornoEm: null }, depois(1))
+    expect((await doAtendente()).at(-1)).toMatchObject({ autor: 'FLOW' })
+    expect((await conversa()).aguardaAgenteDesde).toBeNull()
+  })
+
+  test('o item saiu da pilha: a espera da conversa termina sem turno', async () => {
+    await escrever('oi?')
+    await db.demanda.update({ where: { id: demandaId }, data: { espera: null } })
+    expect(await pegarTurno(w1, AGORA)).toBeNull()
+    expect((await conversa()).aguardaAgenteDesde).toBeNull()
+  })
+
+  test('um turno por vez na conversa: a mensagem nova espera o anterior', async () => {
+    await escrever('primeira')
+    const t = await pegarTurno(w1, AGORA)
+    await escrever('segunda')
+    expect(await pegarTurno(w1, AGORA)).toBeNull()
+    await responder(t!.execucaoId, { tipo: 'turno', modelo: 'sonnet', saida: { mensagem: 'ok' } })
+    expect(await pegarTurno(w1, AGORA)).toMatchObject({ finalidade: 'atender' })
   })
 
   test('a conversa de demanda do motor legado não vai ao atendente v2', async () => {

@@ -80,6 +80,7 @@ import {
   type TarefaParaWorker,
 } from './service'
 import { parteDoTeste } from './teste'
+import { ESPERA_DO_ATENDENTE_MS } from '@/modules/decidir/atendente-v2'
 import {
   FINALIDADE_DO_ATENDIMENTO,
   aplicarDoAtendente,
@@ -1015,19 +1016,23 @@ async function falhar(
       reservaExpiraEm: null,
       falhou: true,
       tentarDepoisDe:
-        turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
-          ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
-          : turno.finalidade === 'testar' && ehFalhaDeAmbiente(resultado)
-            ? proximaTentativaDeAmbiente(deAmbiente + 1, agora)
-            : proximaTentativa(resultado, anteriores + 1, agora),
+        // o atendente: o dono está esperando na conversa (D8)
+        turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+          ? new Date(agora.getTime() + ESPERA_DO_ATENDENTE_MS)
+          : turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
+            ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
+            : turno.finalidade === 'testar' && ehFalhaDeAmbiente(resultado)
+              ? proximaTentativaDeAmbiente(deAmbiente + 1, agora)
+              : proximaTentativa(resultado, anteriores + 1, agora),
       resultado: resultado as Prisma.InputJsonValue,
     },
   })
   // o pedido de mudança do turno volta à fila (ou falha na terceira, com o aviso ao dono)
   if (turno.finalidade === 'desenhar') await devolverPedidosParados(tx, agora)
   // o atendente: na terceira falha da mesma mensagem, o Flow avisa na conversa (D8)
-  if (turno.finalidade === FINALIDADE_DO_ATENDIMENTO)
-    await depoisDaFalhaDoAtendimento(tx, turno, agora)
+  if (turno.finalidade === FINALIDADE_DO_ATENDIMENTO) {
+    await depoisDaFalhaDoAtendimento(tx, turno, resultado, agora)
+  }
   // o pedido de especialista também (E12)
   if (turno.finalidade === 'especialista') await devolverPedidosDeEspecialistaParados(tx, agora)
 }

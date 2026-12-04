@@ -45,9 +45,18 @@ export async function pegarAtendimento(
     },
     orderBy: [{ aguardaAgenteDesde: 'asc' }, { criadaEm: 'asc' }],
     select: { id: true, chave: true, responderA: true, demandaId: true },
-    take: 20,
+    take: 10,
   })
   for (const c of esperando) {
+    // um turno por vez na conversa: a mensagem nova espera o turno da anterior terminar
+    const emCurso = await tx.turnoDePlanejamento.count({
+      where: {
+        finalidade: FINALIDADE_DO_ATENDIMENTO,
+        motivo: { startsWith: `conversa:${c.id}:` },
+        encerradoEm: null,
+      },
+    })
+    if (emCurso > 0) continue
     const motivo = motivoDoAtendimento(c.id, c.responderA!)
     const anteriores = await tx.turnoDePlanejamento.findMany({
       where: { finalidade: FINALIDADE_DO_ATENDIMENTO, motivo },
@@ -62,7 +71,11 @@ export async function pegarAtendimento(
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
     const l = await localizarItem(c.chave, agora)
-    if (!l || c.demandaId === null) continue
+    if (!l || c.demandaId === null) {
+      // o item saiu da pilha (resolvido por outro caminho): ninguém mais espera resposta aqui
+      await encerrarEspera(tx, c.id, c.responderA!)
+      continue
+    }
     const demanda = await tx.demanda.findUniqueOrThrow({
       where: { id: c.demandaId },
       select: { id: true, modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true },
@@ -127,6 +140,13 @@ export async function pegarAtendimento(
   return null
 }
 
+async function encerrarEspera(tx: Tx, conversaId: string, responderA: string) {
+  await tx.conversa.updateMany({
+    where: { id: conversaId, responderA },
+    data: { aguardaAgenteDesde: null, responderA: null },
+  })
+}
+
 /** Grava a mensagem na conversa e encerra a espera só se o dono não escreveu de novo. */
 async function escrever(
   tx: Tx,
@@ -150,14 +170,15 @@ async function escrever(
       criadaEm: agora,
     },
   })
-  await tx.conversa.updateMany({
-    where: { id: conversaId, responderA },
-    data: { aguardaAgenteDesde: null, responderA: null },
-  })
+  await encerrarEspera(tx, conversaId, responderA)
 }
 
+/** Só avisa enquanto a conversa está aberta e a mensagem do dono ainda é a última sem resposta. */
 async function desistir(tx: Tx, conversaId: string, responderA: string, agora: Date) {
-  await escrever(tx, conversaId, responderA, 'FLOW', FALHOU, [], agora)
+  const ainda = await tx.conversa.count({
+    where: { id: conversaId, encerradaEm: null, responderA },
+  })
+  if (ainda > 0) await escrever(tx, conversaId, responderA, 'FLOW', FALHOU, [], agora)
 }
 
 /**
@@ -181,7 +202,10 @@ export async function aplicarDoAtendente(
   const acoes = l ? respostasDoItem(l.item) : []
   const lida = lerRespostaDoAtendente(saida, acoes)
   if (lida === null) return false
-  if (!l) return true
+  if (!l) {
+    await encerrarEspera(tx, alvo.conversaId, alvo.responderA)
+    return true
+  }
   await escrever(
     tx,
     alvo.conversaId,
@@ -198,10 +222,16 @@ export async function aplicarDoAtendente(
 export async function depoisDaFalhaDoAtendimento(
   tx: Tx,
   turno: { motivo: string | null },
+  resultado: { tipo: string },
   agora: Date,
 ): Promise<void> {
   const alvo = lerMotivoDoAtendimento(turno.motivo)
   if (!alvo) return
+  // sem cota na conta, esperar horas não ajuda o dono: avisa já
+  if (resultado.tipo === 'limite_de_uso') {
+    await desistir(tx, alvo.conversaId, alvo.responderA, agora)
+    return
+  }
   const falhas = await tx.turnoDePlanejamento.count({
     where: { finalidade: FINALIDADE_DO_ATENDIMENTO, motivo: turno.motivo, falhou: true },
   })
