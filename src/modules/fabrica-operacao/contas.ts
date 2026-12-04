@@ -165,3 +165,20 @@ export function opcoesDaFila(
     .sort((a, b) => a.ordem - b.ordem)
     .map((c) => ({ chave: c.chave, rotulo: c.rotulo ?? c.chave, tipo: c.tipo }))
 }
+
+/**
+ * O degrau acima na escada do modelo (D7 da spec das travas claras): o "mais forte" do mesmo executor na tabela
+ * `MODELOS`. Sem modelo registrado, parte do padrão da implementação (`claude:sonnet`). Já no mais forte, modelo
+ * desconhecido ou formato inválido: null.
+ */
+export function modeloMaisForte(atual: string | null): { valor: string; rotulo: string } | null {
+  const m = MODELO_ESCOLHIDO.exec(atual ?? 'claude:sonnet')
+  if (!m) return null
+  const [, executor, modelo] = m
+  if (!MODELOS[modelo!]) return null
+  const forte = Object.entries(MODELOS).find(
+    ([, v]) => v.executor === executor && v.nota === 'mais forte',
+  )
+  if (!forte || forte[0] === modelo) return null
+  return { valor: `${executor}:${forte[0]}`, rotulo: forte[1].rotulo }
+}

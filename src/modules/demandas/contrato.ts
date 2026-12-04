@@ -121,6 +121,34 @@ export const parteDeclaradaSchema = z.strictObject({
   chegaAoAr: z.enum(['publicacao', 'versao']),
 })
 
+/**
+ * Os fatos de uma trava do motor v2 (D3 da spec das travas claras): o Decidir monta o cartão por regra com
+ * eles. `motivo` guarda o fim do texto (onde está o erro); cada campo tem limite.
+ */
+export const detalheDaTravaSchema = z.strictObject({
+  etapa: z.string().min(1).max(120),
+  tipoDaEtapa: z.string().min(1).max(40),
+  categoria: z.enum(['ambiente', 'configuracao', 'codigo', 'decisao']),
+  objetivo: texto300.optional(),
+  motivo: texto4000,
+  tentativas: z
+    .array(
+      z.strictObject({
+        em: instante,
+        acao: z.enum(['executar', 'verificar', 'revisar', 'testar']),
+        resultado: texto300,
+      }),
+    )
+    .max(6),
+  prUrl: urlGithub.nullable(),
+  /** O `executor:modelo` da última execução da etapa (D7: o cartão oferece o mais forte). */
+  modelo: z.string().min(1).max(80).optional(),
+  falhasTecnicas: z.number().int().min(0).max(1000),
+  correcoes: z.number().int().min(0).max(1000),
+})
+
+export type DetalheDaTrava = z.infer<typeof detalheDaTravaSchema>
+
 const eventosComuns = [
   evento('triagem', triagemSchema),
   evento('triagem_falhou', z.strictObject({ motivo: texto300 })),
@@ -139,6 +167,7 @@ const eventosComuns = [
           de: z.string().regex(UUID_DA_DEMANDA).nullable(),
         })
         .optional(),
+      detalhe: detalheDaTravaSchema.optional(),
     }),
   ),
   evento('destravada', z.strictObject({})),

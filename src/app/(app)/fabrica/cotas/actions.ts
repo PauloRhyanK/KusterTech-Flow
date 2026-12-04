@@ -9,10 +9,12 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import {
+  adicionarChaveDaApi,
   alternarConta,
   apagarChaveDaApi,
   editarConta,
   moverConta,
+  removerContaDaApi,
   salvarChaveDaApi,
 } from '@/modules/fabrica-operacao/service'
 import { resumirErroParaLog } from '@/modules/github/model'
@@ -161,5 +163,61 @@ export async function moverContaAction(
     return {}
   } catch (erro) {
     return erroDaConta(erro, 'Erro inesperado ao mover conta.')
+  }
+}
+
+const adicionarSchema = z.object({
+  rotulo: z
+    .string({ error: 'Informe o nome da chave.' })
+    .trim()
+    .min(1, { error: 'Informe o nome da chave.' })
+    .max(40, { error: 'O nome da chave precisa ter de 1 a 40 caracteres.' }),
+  chaveApi: z.string({ error: 'Informe a chave.' }).min(1, { error: 'Informe a chave.' }).max(500, {
+    error: 'Chave da Anthropic inválida.',
+  }),
+})
+
+/** Cadastra uma chave de API numa vaga livre. O estado devolvido nunca traz a chave recebida. */
+export async function adicionarChaveAction(
+  _estado: EstadoDaConta,
+  form: FormData,
+): Promise<EstadoDaConta> {
+  exigirModulo('fabrica-operacao')
+  const sessao = await obterSessao()
+  if (!sessao) redirect('/entrar')
+  const parse = adicionarSchema.safeParse({
+    rotulo: form.get('rotulo'),
+    chaveApi: form.get('chaveApi'),
+  })
+  if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
+  try {
+    const r = await adicionarChaveDaApi(sessao.sujeito, {
+      rotulo: parse.data.rotulo,
+      chave: parse.data.chaveApi,
+    })
+    revalidatePath('/fabrica/cotas')
+    revalidatePath('/fabrica/operacao')
+    return { sucesso: `${r.rotulo} adicionada.` }
+  } catch (erro) {
+    return erroDaConta(erro, 'Erro inesperado ao adicionar a chave de API.')
+  }
+}
+
+export async function removerContaAction(
+  _estado: EstadoDaConta,
+  form: FormData,
+): Promise<EstadoDaConta> {
+  exigirModulo('fabrica-operacao')
+  const sessao = await obterSessao()
+  if (!sessao) redirect('/entrar')
+  const parse = z.object({ conta: CONTA }).safeParse({ conta: form.get('conta') })
+  if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
+  try {
+    const r = await removerContaDaApi(sessao.sujeito, parse.data.conta)
+    revalidatePath('/fabrica/cotas')
+    revalidatePath('/fabrica/operacao')
+    return { sucesso: `${r.rotulo} removida.` }
+  } catch (erro) {
+    return erroDaConta(erro, 'Erro inesperado ao remover a conta.')
   }
 }

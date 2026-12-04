@@ -89,7 +89,7 @@ describe('ACOES_POR_TIPO', () => {
       desenho: ['aprovar_desenho', 'ajustar_desenho'],
       decisao_da_fabrica: ['responder'],
       fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
-      trava: ['retomar', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
+      trava: ['retomar', 'retomar_mais_forte', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
       concluir_etapa: ['concluir'],
       // O aviso da publicação não fecha por cartão: resolve-se na tela Publicação.
       publicacao: [],
@@ -850,5 +850,52 @@ describe('protegidosDaConfig (como config_do_repo da Fábrica)', () => {
     expect(protegidosDaConfig('[]')).toBeNull()
     expect(protegidosDaConfig('{"protegidos": "infra/"}')).toBeNull()
     expect(protegidosDaConfig('{"protegidos": ["", "a"]}')).toBeNull()
+  })
+})
+
+describe('ações do cartão da trava v2 (D5, D6, D7)', () => {
+  const comCartao = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada' }),
+    trava: {
+      pergunta: 'p',
+      recomendacao: null,
+      acoes: [
+        { chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' },
+        { chave: 'retomar_com_instrucao', rotulo: 'Tentar de novo com uma instrução' },
+        { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+      ],
+      prUrl: null,
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+  const SEM_PR: ContextoDoItem = { pr: null }
+
+  it('"com uma instrução" pede o texto e monta o cartão de retomar', () => {
+    expect(cartaoDaRespostaRapida(comCartao(), SEM_PR, 'retomar_com_instrucao')).toEqual({
+      faltam: ['resposta'],
+      base: { acao: 'retomar' },
+    })
+    const r = validarCartao(comCartao(), SEM_PR, { acao: 'retomar', resposta: ' use X ' })
+    expect(r).toEqual({ ok: true, cartao: { acao: 'retomar', resposta: 'use X' } })
+  })
+
+  it('"modelo mais forte" vira a retomada que força o modelo', () => {
+    const r = cartaoDaRespostaRapida(comCartao(), SEM_PR, 'retomar_mais_forte')
+    expect(r).toEqual({ cartao: { acao: 'retomar_mais_forte', resposta: null } })
+    expect(
+      efeitoDoCartao(comCartao(), { acao: 'retomar_mais_forte', resposta: 'cuidado com Y' }),
+    ).toEqual({ tipo: 'retomar', demandaId: 'd1', resposta: 'cuidado com Y', maisForte: true })
+  })
+
+  it('o mais forte só vale onde o cartão o oferece', () => {
+    const legado = itemDeDemanda('trava', { espera: 'travada' })
+    expect(validarCartao(legado, SEM_PR, { acao: 'retomar_mais_forte' }).ok).toBe(false)
+    const semForte = comCartao()
+    semForte.trava!.acoes = semForte.trava!.acoes.filter((a) => a.chave !== 'retomar_mais_forte')
+    expect(validarCartao(semForte, SEM_PR, { acao: 'retomar_mais_forte' }).ok).toBe(false)
+    expect(() => efeitoDoCartao(semForte, { acao: 'retomar_mais_forte', resposta: null })).toThrow(
+      ErroDeDominio,
+    )
   })
 })

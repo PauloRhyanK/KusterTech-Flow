@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { filaHerdada, filaTemChave, validarFila } from './fila'
+import {
+  type FilaDeContas,
+  TETO_ABAIXO_DO_MINIMO,
+  filaHerdada,
+  filaTemChave,
+  lerTetos,
+  lerTetosDoBanco,
+  tetosHerdados,
+  validarFila,
+  validarTetos,
+} from './fila'
 import type { ContaLigada } from './roteamento'
 
 const conta = (o: Partial<ContaLigada> & Pick<ContaLigada, 'chave'>): ContaLigada => ({
@@ -20,7 +30,11 @@ const LIGADAS: ContaLigada[] = [
   conta({ chave: 'fabrica-codex-api', executor: 'codex', tipo: 'api', modelos: [] }),
 ]
 
-const fila = (contas: string[], tetoApiUsd: number | null = null) => ({ contas, tetoApiUsd })
+/** Fila de teste: o teto dado vale para a chave `fabrica-api` (a única chave da fila, na maioria dos casos). */
+const fila = (contas: string[], teto: number | null = null): FilaDeContas => ({
+  contas,
+  tetos: teto === null ? {} : { 'fabrica-api': teto },
+})
 
 describe('validarFila', () => {
   it('aceita fila vazia', () => {
@@ -52,12 +66,19 @@ describe('validarFila', () => {
     expect(r).toEqual({ ok: false, erro: 'A conta fabrica-sonnet não tem esse modelo.' })
   })
 
-  it.each([null, 0])('exige teto com a chave na fila (teto %s)', (teto) => {
+  it.each([null])('exige teto com a chave na fila (teto %s)', (teto) => {
     const r = validarFila(fila(['fabrica', 'fabrica-api'], teto), 'claude', 'opus', LIGADAS)
-    expect(r).toEqual({
-      ok: false,
-      erro: 'Com a chave de API na fila, o teto em US$ é obrigatório.',
-    })
+    expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta fabrica-api.' })
+    const comRotulo = validarFila(
+      fila(['fabrica', 'fabrica-api'], teto),
+      'claude',
+      'opus',
+      LIGADAS,
+      {
+        'fabrica-api': 'Chave de API',
+      },
+    )
+    expect(comRotulo).toEqual({ ok: false, erro: 'Falta o teto da conta Chave de API.' })
   })
 
   it('recusa teto da chave abaixo de US$ 0,01 e aceita 0,01', () => {
@@ -97,14 +118,124 @@ describe('filaHerdada', () => {
     )
   })
 
-  it('a chave saiu: o teto vira null', () => {
+  it('a chave saiu: o teto dela sai junto', () => {
     const semChave = LIGADAS.filter((c) => c.chave !== 'fabrica-api')
     expect(filaHerdada(fila(['fabrica-reserva', 'fabrica-api'], 12.5), semChave)).toEqual(
       fila(['fabrica-reserva']),
     )
   })
 
-  it('sem chave na fila, o teto não vale nada', () => {
-    expect(filaHerdada(fila(['fabrica'], 3), LIGADAS)).toEqual(fila(['fabrica']))
+  it('só os tetos das chaves que ficaram na fila seguem', () => {
+    const f = {
+      contas: ['fabrica-api', 'fabrica-api-2'],
+      tetos: { 'fabrica-api': 5, 'fabrica-api-2': 7 },
+    }
+    const ligadas = LIGADAS.filter((c) => c.chave !== 'fabrica-api-2')
+    expect(filaHerdada(f, ligadas)).toEqual({
+      contas: ['fabrica-api'],
+      tetos: { 'fabrica-api': 5 },
+    })
+  })
+})
+
+describe('validarTetos', () => {
+  const ligadas = [...LIGADAS, conta({ chave: 'fabrica-api-2', ordem: 4, tipo: 'api' })]
+
+  it('aceita duas chaves de API com os dois tetos', () => {
+    const r = validarTetos(
+      ['fabrica-api', 'fabrica-api-2'],
+      { 'fabrica-api': 5, 'fabrica-api-2': 10 },
+      ligadas,
+    )
+    expect(r).toEqual({ ok: true })
+  })
+
+  it('pede o teto da chave que está sem', () => {
+    const r = validarTetos(['fabrica-api', 'fabrica-api-2'], { 'fabrica-api': 5 }, ligadas)
+    expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta fabrica-api-2.' })
+  })
+
+  it('com os rótulos, a mensagem de teto faltando traz o rótulo', () => {
+    const r = validarTetos(['fabrica-api', 'fabrica-api-2'], { 'fabrica-api': 5 }, ligadas, {
+      'fabrica-api-2': 'Chave do cliente X',
+    })
+    expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta Chave do cliente X.' })
+  })
+
+  it('recusa teto abaixo do mínimo', () => {
+    const r = validarTetos(['fabrica-api'], { 'fabrica-api': 0.001 }, ligadas)
+    expect(r).toEqual({ ok: false, erro: TETO_ABAIXO_DO_MINIMO })
+  })
+
+  it('teto presente mas inválido (zero, negativo, acima do máximo, NaN) dá "Teto inválido", não "Falta"', () => {
+    const rotulos = { 'fabrica-api': 'Chave A' }
+    const erro = 'Teto inválido na conta Chave A.'
+    for (const v of [0, -5, 100000.01, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(validarTetos(['fabrica-api'], { 'fabrica-api': v }, ligadas, rotulos)).toEqual({
+        ok: false,
+        erro,
+      })
+    }
+    expect(validarTetos(['fabrica-api'], { 'fabrica-api': 100000 }, ligadas)).toEqual({ ok: true })
+  })
+
+  it('recusa teto em conta de assinatura ou fora da fila', () => {
+    const erro = 'Teto de conta que não é chave de API na fila.'
+    expect(validarTetos(['fabrica'], { fabrica: 5 }, ligadas)).toEqual({ ok: false, erro })
+    expect(validarTetos(['fabrica'], { 'fabrica-api': 5 }, ligadas)).toEqual({ ok: false, erro })
+  })
+})
+
+describe('tetosHerdados', () => {
+  it('tira o teto da conta que saiu', () => {
+    const r = tetosHerdados(['fabrica-api'], { 'fabrica-api': 5, 'fabrica-api-2': 10 })
+    expect(r).toEqual({ 'fabrica-api': 5 })
+  })
+})
+
+describe('lerTetosDoBanco', () => {
+  it('lê os números e ignora o resto', () => {
+    expect(lerTetosDoBanco({ 'fabrica-api': 5, b: '7', c: null, d: 2.5 })).toEqual({
+      'fabrica-api': 5,
+      d: 2.5,
+    })
+    expect(lerTetosDoBanco(null)).toEqual({})
+    expect(lerTetosDoBanco([1, 2])).toEqual({})
+    expect(lerTetosDoBanco('x')).toEqual({})
+  })
+})
+
+describe('lerTetos', () => {
+  const form = (campos: Record<string, string>) => {
+    const f = new FormData()
+    for (const [k, v] of Object.entries(campos)) f.set(k, v)
+    return f
+  }
+
+  it('lê o campo teto:<conta> de cada conta da fila, com vírgula ou ponto', () => {
+    const f = form({ 'teto:a': '50,5', 'teto:b': '20', 'teto:fora': '9' })
+    expect(lerTetos(f, ['a', 'b'])).toEqual({ a: 50.5, b: 20 })
+  })
+
+  it('campo vazio ou ausente conta como sem teto', () => {
+    const f = form({ 'teto:a': '  ' })
+    expect(lerTetos(f, ['a', 'e'])).toEqual({})
+  })
+
+  it('guarda o valor inválido (texto, infinito, zero, negativo, acima do máximo) para o validarTetos recusar', () => {
+    const f = form({
+      'teto:a': 'muito',
+      'teto:b': 'Infinity',
+      'teto:c': '0',
+      'teto:d': '-3',
+      'teto:e': '100001',
+    })
+    const tetos = lerTetos(f, ['a', 'b', 'c', 'd', 'e'])
+    expect(Object.keys(tetos)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(tetos.a).toBeNaN()
+    expect(tetos.b).toBe(Number.POSITIVE_INFINITY)
+    expect(tetos.c).toBe(0)
+    expect(tetos.d).toBe(-3)
+    expect(tetos.e).toBe(100001)
   })
 })

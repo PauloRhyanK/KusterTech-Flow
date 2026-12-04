@@ -1,4 +1,4 @@
-import type { PlanoDaTriagem } from '@/modules/demandas/contrato'
+import type { DetalheDaTrava, PlanoDaTriagem } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import {
   rotuloDoDesfecho,
@@ -14,6 +14,7 @@ import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecim
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
+import { cartaoDaTrava, type CartaoDaTrava } from './trava'
 
 export type TipoDeItem =
   | 'trava'
@@ -56,6 +57,8 @@ export interface DemandaEsperando {
   urlDaTrava: string | null
   /** O desfecho do último `travada` (o orquestrador concluiu que não há plano); só na `travada`. */
   desfecho: Desfecho | null
+  /** Os fatos do último `travada` do motor v2 (D3); sem eles, a trava antiga. */
+  detalheDaTrava?: DetalheDaTrava | null
   esperaDesde: Date
   versaoDoDesenho: number
   etapaAtual: string
@@ -179,6 +182,8 @@ export interface ItemDaPilha {
     /** Rótulo do contexto quando não é o padrão (mudança no meio do caminho). */
     rotulo?: string
   }
+  /** O cartão por regra da trava do motor v2 (D4): pergunta, recomendação, ações e fatos. */
+  trava?: CartaoDaTrava
   ref: RefDoItem
 }
 
@@ -244,11 +249,13 @@ const SO_NO_TESTE_QUE_FALHOU = ['entregar_parcial']
 
 /** As respostas rápidas do item: "Entregar o que funciona" só na espera `teste_falhou`. */
 export function respostasDoItem(
-  item: Pick<ItemDaPilha, 'tipo' | 'ref'>,
+  item: Pick<ItemDaPilha, 'tipo' | 'ref' | 'trava'>,
 ): readonly { chave: string; rotulo: string }[] {
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.desfecho) {
     return [{ chave: 'encerrar', rotulo: `Encerrar como ${rotuloDoDesfecho(item.ref.desfecho)}` }]
   }
+  // a trava v2 com cartão: as respostas são os botões dele (o rótulo na conversa é o do botão)
+  if (item.trava) return item.trava.acoes
   // conferir as telas é na página da demanda (o "Tentar de novo" só travaria de novo)
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.conferirTelas) return []
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.travaDePublicacao) {
@@ -348,7 +355,7 @@ export function chaveDoConflito(relacaoId: string): string {
   return `conflito:${relacaoId}`
 }
 
-const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar):\d+$/
+const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar|aviso):\d+$/
 const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
@@ -499,11 +506,23 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
         ]
       : []
   const rotuloDoTipo = d.tipo ? ROTULO_DO_TIPO[d.tipo] : 'Sem tipo ainda'
+  const travaDePublicacao = d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo)
+  const conferirTelas = d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS
+  // as travas com botões próprios (desfecho, publicação, conferir telas) ficam como estão
+  const trava =
+    d.espera === 'travada' &&
+    d.detalheDaTrava &&
+    !d.desfecho &&
+    !travaDePublicacao &&
+    !conferirTelas
+      ? cartaoDaTrava(d.detalheDaTrava, d.titulo)
+      : undefined
   return {
     chave: chaveDaDemanda(d.id, d.espera, d.esperaDesde),
     tipo,
     titulo: d.titulo,
-    pergunta: PERGUNTAS[tipo],
+    pergunta: trava?.pergunta ?? PERGUNTAS[tipo],
+    ...(trava ? { trava } : {}),
     projeto: d.projeto,
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,
@@ -526,8 +545,8 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
           ? numeroDoPrDaTrava(d.urlDaTrava, d.repositorio)
           : null,
       desfecho: d.espera === 'travada' ? d.desfecho : null,
-      travaDePublicacao: d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo),
-      conferirTelas: d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS,
+      travaDePublicacao,
+      conferirTelas,
     },
   }
 }
@@ -607,11 +626,12 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     chave: chaveDoPlanejamento(p.demandaId, espera.momento, espera.desde),
     tipo: 'planejamento',
     titulo: p.titulo,
-    pergunta: naPergunta
-      ? espera.texto
-      : espera.mudanca
-        ? `Mudança no plano: aprovo a versão ${espera.numero}?`
-        : `Aprovo a versão ${espera.numero} do plano?`,
+    pergunta:
+      espera.momento !== 'aprovar'
+        ? espera.texto
+        : espera.mudanca
+          ? `Mudança no plano: aprovo a versão ${espera.numero}?`
+          : `Aprovo a versão ${espera.numero} do plano?`,
     projeto: p.projeto,
     repositorio: p.repositorio,
     linha: `Planejamento · ${formatarIdade(espera.desde, agora)}`,
@@ -620,9 +640,11 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     relato: null,
     planejamento: naPergunta
       ? { contexto: espera.contexto, opcoes: espera.opcoes }
-      : espera.mudanca
-        ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
-        : { contexto: espera.objetivo ?? '', opcoes: [] },
+      : espera.momento === 'aviso'
+        ? { contexto: espera.contexto, opcoes: [] }
+        : espera.mudanca
+          ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
+          : { contexto: espera.objetivo ?? '', opcoes: [] },
     ref: {
       tipo: 'planejamento',
       demandaId: p.demandaId,

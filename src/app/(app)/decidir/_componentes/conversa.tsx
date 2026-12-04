@@ -74,6 +74,7 @@ export function Conversa({
   onTextoRapido,
   desabilitado = false,
   decisaoDaFabrica = false,
+  semDecidirSemOAgente = false,
   onOpcao,
 }: {
   mensagens: readonly MensagemNaTela[]
@@ -85,6 +86,8 @@ export function Conversa({
   onTextoRapido: (texto: string) => void
   desabilitado?: boolean
   decisaoDaFabrica?: boolean
+  /** Os botões já estão na tela (cartão da trava): a espera longa não os repete. */
+  semDecidirSemOAgente?: boolean
   onOpcao?: (rotulo: string) => void
 }) {
   const fim = useRef<HTMLDivElement>(null)
@@ -214,28 +217,31 @@ export function Conversa({
           {`Enviada, aguardando o agente · ${tempoDeEspera(espera)}`}
         </p>
       )}
-      {espera !== null && espera >= ESPERA_LONGA_MS && respostasDoFlow.length > 0 && (
-        <div
-          role="group"
-          aria-label="Decidir sem o agente"
-          className="space-y-2.5 rounded-padrao border border-border bg-surface-subtle px-3.5 py-3 text-sm text-text-secondary"
-        >
-          <p>{avisoDeEspera(atendenteBuscouEm, agora)}</p>
-          <div className="flex flex-wrap gap-2">
-            {respostasDoFlow.map((r) => (
-              <button
-                key={r.chave}
-                type="button"
-                disabled={desabilitado}
-                onClick={() => onRespostaRapida(r.chave)}
-                className={cn(BOTAO_RAPIDO, 'border-border-strong')}
-              >
-                {r.rotulo}
-              </button>
-            ))}
+      {espera !== null &&
+        espera >= ESPERA_LONGA_MS &&
+        respostasDoFlow.length > 0 &&
+        !semDecidirSemOAgente && (
+          <div
+            role="group"
+            aria-label="Decidir sem o agente"
+            className="space-y-2.5 rounded-padrao border border-border bg-surface-subtle px-3.5 py-3 text-sm text-text-secondary"
+          >
+            <p>{avisoDeEspera(atendenteBuscouEm, agora)}</p>
+            <div className="flex flex-wrap gap-2">
+              {respostasDoFlow.map((r) => (
+                <button
+                  key={r.chave}
+                  type="button"
+                  disabled={desabilitado}
+                  onClick={() => onRespostaRapida(r.chave)}
+                  className={cn(BOTAO_RAPIDO, 'border-border-strong')}
+                >
+                  {r.rotulo}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
       <div ref={fim} />
     </div>
   )

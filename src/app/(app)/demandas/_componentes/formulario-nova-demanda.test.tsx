@@ -318,7 +318,7 @@ describe('Resolver uma ressalva', () => {
         await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
         const form = criar.mock.calls[0]![1] as FormData
         expect(form.getAll('contas')).toEqual([])
-        expect(form.get('tetoApiUsd')).toBeNull()
+        expect(form.get('teto:fabrica-api')).toBeNull()
       })
 
       test('lista só as contas do executor do modelo', async () => {
@@ -334,11 +334,11 @@ describe('Resolver uma ressalva', () => {
         formulario()
         await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
         await adicionar('Claude reserva')
-        expect(screen.queryByLabelText(/Gastar até/)).toBeNull()
+        expect(screen.queryByLabelText('Teto de Chave de API')).toBeNull()
         await adicionar('Chave de API')
-        expect(screen.getByLabelText(/Gastar até/)).toBeRequired()
+        expect(screen.getByLabelText('Teto de Chave de API')).toBeRequired()
         await userEvent.click(screen.getByRole('button', { name: 'Tirar Chave de API' }))
-        expect(screen.queryByLabelText(/Gastar até/)).toBeNull()
+        expect(screen.queryByLabelText('Teto de Chave de API')).toBeNull()
       })
 
       test('reordenar muda a ordem enviada', async () => {
@@ -349,13 +349,13 @@ describe('Resolver uma ressalva', () => {
         await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
         await adicionar('Claude reserva')
         await adicionar('Chave de API')
-        await userEvent.type(screen.getByLabelText(/Gastar até/), '50')
+        await userEvent.type(screen.getByLabelText('Teto de Chave de API'), '50')
         await userEvent.click(screen.getByRole('button', { name: 'Subir Chave de API' }))
         await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
         await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
         const form = criar.mock.calls[0]![1] as FormData
         expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
-        expect(form.get('tetoApiUsd')).toBe('50')
+        expect(form.get('teto:fabrica-api')).toBe('50')
       })
     })
   })

@@ -1132,8 +1132,8 @@ model Demanda {
   id                      String                   @id @default(uuid())
   /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
   filaDeContas            String[]                 @default([])
-  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
-  tetoApiUsd              Decimal?                 @db.Decimal(10, 2)
+  /// Teto de gasto em US$ de cada conta `api` da fila: `{ "<conta>": <US$> }`; obrigatório para cada uma.
+  tetosApiUsd             Json                     @default("{}")
   /// Avisos sobre a chave de API (lista de `{ tipo, em }`).
   avisosDaChave           Json                     @default("[]")
   projetoId               String
@@ -1211,7 +1211,8 @@ model Demanda {
   planoOperacional        PlanoOperacional?
   mensagensDoPlanejamento MensagemDoPlanejamento[]
   turnosDePlanejamento    TurnoDePlanejamento[]
-  ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: SetNull)
+  ideia                   Ideia?                   @relation("DemandaDaIdeia", fields: [ideiaId], references: [id], onDelete: SetNull)
+  ideiasDaDemanda         Ideia[]                  @relation("IdeiaDaDemanda")
   planoMestre             PlanoMestre?             @relation(fields: [planoMestreId], references: [id], onDelete: SetNull)
 
   @@unique([fonteId, chaveDaFonte])
@@ -1628,7 +1629,11 @@ model EtapaOperacional {
   prioridade         Int                   @default(0)
   estado             String                @default("pendente")
   falhasTecnicas     Int                   @default(0)
+  /// Falhas de ambiente seguidas (disco, Docker, rede, demora): só medem a espera, nunca travam a etapa.
+  falhasDeAmbiente   Int                   @default(0)
   correcoes          Int                   @default(0)
+  /// `executor:modelo` que o dono forçou ao retomar ("Tentar com o modelo mais forte"); vale antes do da demanda.
+  modeloForcado      String?
   prUrl              String?
   motivo             String?
   proximaTentativaEm DateTime?
@@ -1675,6 +1680,8 @@ model ExecucaoOperacional {
 
   @@unique([etapaId, tentativa])
   @@index([encerradaEm, reservaExpiraEm])
+  /// As últimas execuções de cada máquina na tela da Fábrica (máquina com problema).
+  @@index([workerId, encerradaEm])
 }
 
 model WorkerDaFabrica {
@@ -1981,6 +1988,8 @@ model TurnoDePlanejamento {
   @@index([encerradoEm, reservaExpiraEm])
   @@index([demandaId, iniciadoEm])
   @@index([ideiaId, iniciadoEm])
+  /// O atendente do Decidir (D8): os turnos de uma mensagem do dono (`motivo = conversa:<id>:<mensagem>`).
+  @@index([finalidade, motivo])
 }
 
 /// Trilha idempotente da operação: o mesmo `idExterno` com o mesmo conteúdo é `repetido`.
@@ -2040,8 +2049,8 @@ model Ideia {
   id                      String                 @id @default(uuid())
   /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
   filaDeContas            String[]               @default([])
-  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
-  tetoApiUsd              Decimal?               @db.Decimal(10, 2)
+  /// Teto de gasto em US$ de cada conta `api` da fila: `{ "<conta>": <US$> }`; obrigatório para cada uma.
+  tetosApiUsd             Json                   @default("{}")
   titulo                  String
   /// ideia, projeto_novo, evolucao, reuniao, documento.
   origem                  String
@@ -2072,22 +2081,26 @@ model Ideia {
   /// relato | ticket: a ideia veio do cliente (decisão 12); com ela, pedidoDoCliente fica ligado.
   origemExterna           String?
   criadaPorId             String?
+  /// Demanda de onde a ideia nasceu ("Levar ao Estúdio"); vazia nas demais.
+  demandaId               String?
   criadaEm                DateTime               @default(now())
   atualizadaEm            DateTime               @updatedAt
   cliente                 Cliente?               @relation(fields: [clienteId], references: [id], onDelete: SetNull)
   projeto                 Projeto?               @relation(fields: [projetoId], references: [id], onDelete: SetNull)
   criadaPor               Usuario?               @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
+  demandaDeOrigem         Demanda?               @relation("IdeiaDaDemanda", fields: [demandaId], references: [id], onDelete: SetNull)
   mensagens               MensagemDaIdeia[]
   pedidosDeEspecialista   PedidoDeEspecialista[]
   registros               RegistroDaIdeia[]
   materiais               MaterialDaIdeia[]
   turnos                  TurnoDePlanejamento[]
-  demandas                Demanda[]
+  demandas                Demanda[]              @relation("DemandaDaIdeia")
   fontes                  FonteDeConhecimento[]
   canvas                  Canvas?
   planoMestre             PlanoMestre?
 
   @@index([estado, atualizadaEm])
+  @@index([demandaId])
 }
 
 /// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.

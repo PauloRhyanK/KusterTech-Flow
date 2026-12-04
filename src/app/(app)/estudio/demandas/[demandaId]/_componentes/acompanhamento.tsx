@@ -212,7 +212,8 @@ export function Acompanhamento({
         </h2>
         {etapaAtual ? (
           <p className="mt-1 text-sm text-text-primary">
-            <strong className="font-semibold">{etapaAtual.chave}</strong> · {ROTULO_DA_ETAPA[etapaAtual.estado] ?? etapaAtual.estado}
+            <strong className="font-semibold">{etapaAtual.chave}</strong> ·{' '}
+            {ROTULO_DA_ETAPA[etapaAtual.estado] ?? etapaAtual.estado}
             {etapaAtual.prUrl ? (
               <>
                 {' · '}

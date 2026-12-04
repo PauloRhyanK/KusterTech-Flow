@@ -51,6 +51,11 @@ if "_FABRICA_PLANEJAMENTO.json" in pedido:
     pacote = json.loads(pathlib.Path("_FABRICA_PLANEJAMENTO.json").read_text())
     if "crítico independente" in pedido:
         resposta = {"veredito": "aprovado", "achados": []}
+    elif "atendente da Fábrica" in pedido:
+        resposta = {
+            "mensagem": f"Sobre {pacote['item']['titulo']}: nada foi para o ar.",
+            "acaoSugerida": pacote["acoes"][0]["chave"],
+        }
     else:
         resposta = {
             "tipo": "pergunta", "texto": f"Sobre {pacote['demanda']['titulo']}: real ou estimado?",

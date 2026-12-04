@@ -87,38 +87,38 @@ export function EntregaLadoALado({
         Acompanhar no Estúdio
       </Link>
       <div className={cn('grid gap-4', comDesenho && 'md:grid-cols-2')}>
-      {comDesenho && (
-        <section aria-labelledby="entrega-desenho">
+        {comDesenho && (
+          <section aria-labelledby="entrega-desenho">
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <h2 id="entrega-desenho" className={`${CLASSE_DO_TITULO} mb-0`}>
+                Desenho aprovado
+              </h2>
+              <Link href={`/demandas/${demandaId}/desenho`} className={CLASSE_DO_LINK}>
+                Abrir em tela cheia <span aria-hidden="true">⤢</span>
+              </Link>
+            </div>
+            <div className={CLASSE_DA_MOLDURA}>
+              <QuadroDoDesenho demandaId={demandaId} desenho={desenho} className="h-[300px]" />
+            </div>
+          </section>
+        )}
+        <section aria-labelledby="entrega-capturas">
           <div className="mb-2 flex items-baseline justify-between gap-2">
-            <h2 id="entrega-desenho" className={`${CLASSE_DO_TITULO} mb-0`}>
-              Desenho aprovado
+            <h2 id="entrega-capturas" className={`${CLASSE_DO_TITULO} mb-0`}>
+              Entregue · desktop e celular
             </h2>
-            <Link href={`/demandas/${demandaId}/desenho`} className={CLASSE_DO_LINK}>
-              Abrir em tela cheia <span aria-hidden="true">⤢</span>
-            </Link>
+            {capturas.length > 0 && (
+              <span className="text-xs text-text-secondary">clique para abrir em tamanho real</span>
+            )}
           </div>
           <div className={CLASSE_DA_MOLDURA}>
-            <QuadroDoDesenho demandaId={demandaId} desenho={desenho} className="h-[300px]" />
+            <Capturas
+              demandaId={demandaId}
+              capturas={capturas}
+              capturasApagadasEm={capturasApagadasEm}
+            />
           </div>
         </section>
-      )}
-      <section aria-labelledby="entrega-capturas">
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <h2 id="entrega-capturas" className={`${CLASSE_DO_TITULO} mb-0`}>
-            Entregue · desktop e celular
-          </h2>
-          {capturas.length > 0 && (
-            <span className="text-xs text-text-secondary">clique para abrir em tamanho real</span>
-          )}
-        </div>
-        <div className={CLASSE_DA_MOLDURA}>
-          <Capturas
-            demandaId={demandaId}
-            capturas={capturas}
-            capturasApagadasEm={capturasApagadasEm}
-          />
-        </div>
-      </section>
       </div>
     </div>
   )

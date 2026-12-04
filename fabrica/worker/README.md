@@ -146,6 +146,48 @@ FABRICA_CONTAS='{"fabrica":{"executor":"claude","binario":"/opt/claude/claude-2.
 
 Não ponha na lista um usuário de conta de assinatura (ex.: `fabrica`): ele passaria a exigir a chave na entrada.
 
+### Como criar mais vagas
+
+Cada chave de API extra adicionada no painel (Fábrica → Cotas → "+ Adicionar chave de API") ocupa uma **vaga**: um
+usuário `fabrica-api-N` (N ≥ 2; o nome precisa casar com `^fabrica-api-\d+$`) preparado na oficina como o
+`fabrica-api`. O painel mostra "N vagas livres" = contas anunciadas por um worker vivo que ainda não têm linha no Flow.
+Preparação única, por SSH, com sudo:
+
+```bash
+VAGAS="fabrica-api-2 fabrica-api-3 fabrica-api-4"   # as vagas novas
+
+# 1. confirme que nenhum agente está rodando (painel da Fábrica sem execução em andamento)
+
+# 2. usuário e pasta-mãe de cada vaga (como no fabrica-api)
+for V in $VAGAS; do
+  sudo useradd --system --create-home --shell /usr/sbin/nologin $V
+  sudo install -d -o $V -g $V -m 700 /srv/fabrica-agente-$V
+  echo $V | sudo tee -a /etc/cron.deny /etc/at.deny >/dev/null
+  sudo loginctl disable-linger $V
+done
+
+# 3. sudoers: uma linha por vaga, validada antes de valer
+for V in $VAGAS; do echo "devops ALL=($V) NOPASSWD: /usr/local/sbin/fabrica-agente"; done \
+  | sudo tee /etc/sudoers.d/fabrica-api-vagas >/dev/null
+sudo visudo -cf /etc/sudoers.d/fabrica-api-vagas && sudo chmod 440 /etc/sudoers.d/fabrica-api-vagas
+
+# 4. lista de usuários de chave de API: acrescente sem apagar as outras (continua root:root, 0644)
+for V in $VAGAS; do echo $V | sudo tee -a /etc/fabrica/contas-api >/dev/null; done
+sudo chown root:root /etc/fabrica/contas-api && sudo chmod 644 /etc/fabrica/contas-api
+
+# 5. FABRICA_CONTAS do worker: faça cópia do env e acrescente cada vaga (a chave do objeto) com "tipo":"api"
+cp ~/fabrica-2/worker.env ~/fabrica-2/worker.env.bak
+#    ex.: "fabrica-api-2":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"],"tipo":"api"}
+
+# 6. reinicie os workers
+systemctl --user restart fabrica-worker fabrica-worker@2
+
+# 7. confira cada vaga: deve mostrar "api": true
+for V in $VAGAS; do sudo -u $V /usr/local/sbin/fabrica-agente conferir claude; done
+```
+
+Depois, Fábrica → Cotas deve mostrar as vagas como livres. Apagar uma chave no painel libera a vaga; o usuário Unix fica.
+
 ### Mais de um worker
 
 Cada worker extra roda uma tarefa por vez, em paralelo com os outros. Ele precisa de um **usuário de agente

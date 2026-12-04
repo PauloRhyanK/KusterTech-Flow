@@ -270,6 +270,77 @@ describe('proximoPasso', () => {
     expect(proximoPasso(foto({ marco: 'no_ar' }))).toBeNull()
   })
 
+  test('a trava da etapa leva o detalhe estruturado (D3); sem a foto da etapa, só o motivo', () => {
+    const etapas = [
+      {
+        chave: 'a',
+        estado: 'bloqueada' as const,
+        prUrl: PR1,
+        motivo: 'escalar: verificação falhou (código 1)',
+        tentativas: 3,
+      },
+    ]
+    const travaDaEtapa = {
+      chave: 'a',
+      tipo: 'implementacao',
+      instrucoes: 'Exportar a lista.',
+      motivo: 'escalar: verificação falhou (código 1)',
+      prUrl: PR1,
+      falhasTecnicas: 0,
+      correcoes: 2,
+      execucoes: [
+        {
+          finalidade: 'verificar',
+          encerradaEm: new Date('2026-12-04T10:00:00Z'),
+          resultado: { tipo: 'verificacao', sha: 'a', codigo: 1 },
+        },
+      ],
+    }
+    const passo = proximoPasso(foto({ marco: 'desenvolvida', etapas, travaDaEtapa }))
+    expect(passo).toMatchObject({
+      evento: {
+        tipo: 'travada',
+        dados: {
+          detalhe: {
+            etapa: 'a',
+            categoria: 'codigo',
+            objetivo: 'Exportar a lista.',
+            prUrl: PR1,
+            correcoes: 2,
+            tentativas: [{ acao: 'verificar', resultado: 'A verificação falhou (código 1)' }],
+          },
+        },
+      },
+    })
+    const sem = proximoPasso(foto({ marco: 'desenvolvida', etapas }))
+    expect(sem).toMatchObject({ evento: { tipo: 'travada' } })
+    expect((sem as { evento: { dados: object } }).evento.dados).not.toHaveProperty('detalhe')
+  })
+
+  test('o teste no navegador esgotado leva os motivos dos turnos no detalhe', () => {
+    const passo = proximoPasso(
+      foto({
+        marco: 'testada',
+        teste: {
+          possivel: true,
+          esgotado: true,
+          falhas: [
+            {
+              em: new Date('2026-12-04T10:00:00Z'),
+              resultado: { tipo: 'falha_tecnica', motivo: 'o navegador falhou: X' },
+            },
+          ],
+        },
+      }),
+    )
+    expect(passo).toMatchObject({
+      evento: {
+        tipo: 'travada',
+        dados: { detalhe: { etapa: 'teste no navegador', motivo: 'o navegador falhou: X' } },
+      },
+    })
+  })
+
   test('etapa bloqueada trava a demanda para o dono; ao destravar, volta', () => {
     const bloqueada = {
       etapas: [

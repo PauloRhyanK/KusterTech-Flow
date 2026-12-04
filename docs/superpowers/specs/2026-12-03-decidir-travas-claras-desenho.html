@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Decidir — formato novo (desenho)</title>
+<style>
+  :root {
+    --background:#f5f7fa; --surface:#fff; --surface-subtle:#edf2f5; --text-primary:#172033; --text-secondary:#607083;
+    --text-tertiary:#8290a1; --border:#dce4ea; --border-strong:#c6d2dc; --action-primary:#2d6be4; --action-hover:#2358be;
+    --cor-sucesso:#287a50; --cor-atencao:#a96011; --cor-erro:#b34343; --cor-execucao:#7157a6; --marca-flow:#138d82;
+    --radius:12px; --radius-amplo:16px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Inter Variable",Inter,system-ui,sans-serif; background:var(--background); color:var(--text-primary); }
+  .app { display:grid; grid-template-columns:280px 1fr 380px; height:100vh; }
+  aside, .chat { background:var(--surface); border-right:1px solid var(--border); display:flex; flex-direction:column; }
+  .chat { border-right:0; border-left:1px solid var(--border); }
+  h1 { font-size:22px; margin:0; }
+  .topo { padding:20px; border-bottom:1px solid var(--border); }
+  .resumo { margin-top:12px; display:flex; gap:8px; }
+  .num { flex:1; border-radius:var(--radius); padding:10px 12px; background:var(--surface-subtle); }
+  .num b { display:block; font-size:26px; }
+  .num span { font-size:12px; color:var(--text-secondary); }
+  .num.precisa b { color:var(--cor-atencao); }
+  .num.sozinho b { color:var(--cor-sucesso); }
+  .item { display:flex; gap:10px; padding:14px 20px; border-bottom:1px solid var(--border); cursor:pointer; }
+  .item.ativo { background:color-mix(in srgb,var(--action-primary) 7%,transparent); box-shadow:inset 3px 0 var(--action-primary); }
+  .ponto { width:10px; height:10px; border-radius:50%; margin-top:5px; flex:none; }
+  .item small { display:block; color:var(--text-secondary); font-size:12px; margin-top:2px; }
+  .item .t { font-size:14px; font-weight:600; }
+  .secao { padding:14px 20px 6px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-tertiary); }
+  .sozinho-item { opacity:.75; }
+
+  main { overflow:auto; padding:32px 40px; }
+  .cab { display:flex; align-items:center; gap:10px; color:var(--text-secondary); font-size:13px; }
+  .chip { background:var(--surface-subtle); border-radius:999px; padding:3px 10px; font-size:12px; color:var(--text-secondary); }
+  .titulo { font-size:26px; font-weight:700; margin:10px 0 24px; }
+
+  .pergunta { border-radius:var(--radius-amplo); padding:24px 26px; background:color-mix(in srgb,var(--cor-atencao) 9%,var(--surface)); border:1px solid color-mix(in srgb,var(--cor-atencao) 30%,transparent); }
+  .pergunta .rot { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--cor-atencao); }
+  .pergunta p { font-size:21px; font-weight:600; margin:8px 0 6px; line-height:1.35; }
+  .pergunta .rec { font-size:14px; color:var(--text-secondary); margin:0 0 18px; }
+  .pergunta .rec b { color:var(--text-primary); }
+  .botoes { display:flex; gap:10px; flex-wrap:wrap; }
+  button { font:inherit; font-size:14px; border-radius:10px; padding:10px 16px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text-primary); cursor:pointer; }
+  button.prim { background:var(--action-primary); border-color:var(--action-primary); color:#fff; font-weight:600; }
+  button.link { border:0; background:none; color:var(--action-primary); }
+
+  .fatos { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:22px; }
+  .fato { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:16px; }
+  .fato .ic { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; font-size:16px; margin-bottom:10px; }
+  .fato h3 { margin:0 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--text-tertiary); }
+  .fato div.tx { font-size:15px; line-height:1.45; }
+  .tent { display:flex; flex-direction:column; gap:6px; font-size:14px; }
+  .tent span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--cor-erro); margin-right:8px; }
+
+  details { margin-top:18px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:12px 16px; color:var(--text-secondary); font-size:14px; }
+  details pre { background:var(--surface-subtle); padding:12px; border-radius:8px; font-size:12px; white-space:pre-wrap; }
+
+  .nota { margin-top:28px; border:1px dashed var(--border-strong); border-radius:var(--radius); padding:14px 16px; font-size:13px; color:var(--text-secondary); background:var(--surface); }
+  .nota b { color:var(--text-primary); }
+
+  .chat .topo h2 { font-size:15px; margin:0; }
+  .chat .topo small { color:var(--text-secondary); }
+  .msgs { flex:1; overflow:auto; padding:18px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:88%; padding:10px 14px; border-radius:14px; font-size:14px; line-height:1.45; }
+  .msg.dono { align-self:flex-end; background:var(--action-primary); color:#fff; border-bottom-right-radius:4px; }
+  .msg.ia { align-self:flex-start; background:var(--surface-subtle); border-bottom-left-radius:4px; }
+  .msg.ia .acao { margin-top:8px; display:flex; gap:6px; }
+  .msg.ia .acao button { font-size:12px; padding:6px 10px; }
+  .entrada { border-top:1px solid var(--border); padding:12px; display:flex; gap:8px; align-items:center; }
+  .entrada input { flex:1; font:inherit; font-size:14px; padding:10px 12px; border-radius:10px; border:1px solid var(--border-strong); }
+  .ico { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:var(--surface-subtle); }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Lista: o que espera o dono e o que a Fábrica resolveu sozinha -->
+  <aside>
+    <div class="topo">
+      <h1>Decidir</h1>
+      <div class="resumo">
+        <div class="num precisa"><b>2</b><span>precisam de você</span></div>
+        <div class="num sozinho"><b>4</b><span>resolvidos sozinhos hoje</span></div>
+      </div>
+    </div>
+    <div class="secao">Precisa de você</div>
+    <div class="item ativo">
+      <div class="ponto" style="background:var(--cor-atencao)"></div>
+      <div><div class="t">Pessoas: exportar a lista</div><small>CAIS v2 · teste que o agente não conserta</small></div>
+    </div>
+    <div class="item">
+      <div class="ponto" style="background:var(--cor-execucao)"></div>
+      <div><div class="t">Sugestão de texto: tom da mensagem</div><small>Flow.ia · escolha de produto</small></div>
+    </div>
+    <div class="secao">Resolvido sozinho</div>
+    <div class="item sozinho-item">
+      <div class="ponto" style="background:var(--cor-sucesso)"></div>
+      <div><div class="t">Estúdio: histórico rola</div><small>disco cheio na máquina · repetido depois</small></div>
+    </div>
+    <div class="item sozinho-item">
+      <div class="ponto" style="background:var(--cor-sucesso)"></div>
+      <div><div class="t">Motivos da aprovação</div><small>verificação lenta · prazo maior</small></div>
+    </div>
+  </aside>
+
+  <!-- Cartão: título, a pergunta, três fatos, o resto recolhido -->
+  <main>
+    <div class="cab"><span class="chip">CAIS v2</span><span class="chip">etapa 3 de 5</span><span>parada há 2 h</span></div>
+    <div class="titulo">Pessoas: exportar a lista</div>
+
+    <section class="pergunta">
+      <div class="rot">O que preciso de você</div>
+      <p>Um teste da busca de pessoas falha e o agente não conseguiu consertar em 3 tentativas. Posso tentar com um modelo mais forte?</p>
+      <div class="rec">Recomendo: <b>tentar com o modelo mais forte</b>. O erro é pequeno e fica só nesse teste.</div>
+      <div class="botoes">
+        <button class="prim">Tentar com modelo mais forte</button>
+        <button>Tirar essa etapa da demanda</button>
+        <button class="link">Ver o PR ↗</button>
+      </div>
+    </section>
+
+    <div class="fatos">
+      <div class="fato">
+        <div class="ic" style="background:color-mix(in srgb,var(--action-primary) 12%,transparent)">📋</div>
+        <h3>O que é</h3>
+        <div class="tx">Botão para baixar a lista de pessoas em planilha.</div>
+      </div>
+      <div class="fato">
+        <div class="ic" style="background:color-mix(in srgb,var(--cor-erro) 12%,transparent)">⚠️</div>
+        <h3>O que aconteceu</h3>
+        <div class="tx">O teste não acha o campo “Buscar pela pessoa” na tela.</div>
+      </div>
+      <div class="fato">
+        <div class="ic" style="background:color-mix(in srgb,var(--cor-execucao) 12%,transparent)">🔁</div>
+        <h3>O que já tentei</h3>
+        <div class="tent">
+          <span>Corrigi o teste</span>
+          <span>Corrigi a tela</span>
+          <span>Juntei com a base e testei de novo</span>
+        </div>
+      </div>
+    </div>
+
+    <details>
+      <summary>Detalhes técnicos</summary>
+      <pre>verificação falhou (código 1)
+TestingLibraryElementError: Unable to find a label with the text of: Buscar pela pessoa
+  &lt;label for="_r_1q_"&gt;Buscar pela pessoa&lt;/label&gt; …</pre>
+    </details>
+
+    <div class="nota"><b>Nota do desenho (não vai para a tela):</b> falhas do ambiente, como disco cheio, rede, Docker ou demora, não chegam mais aqui como pergunta. A Fábrica tenta de novo e, se não resolver, avisa como alerta da máquina. No Decidir elas aparecem só no contador “resolvidos sozinhos”.</div>
+  </main>
+
+  <!-- Atendente: responde em português simples sobre o cartão aberto -->
+  <section class="chat">
+    <div class="topo"><h2>Atendente da Fábrica</h2><small>conhece esta demanda, o PR e as tentativas</small></div>
+    <div class="msgs">
+      <div class="msg dono">eu preciso de mais contexto</div>
+      <div class="msg ia">A tela de pessoas ganhou um botão de exportar. O teste automático procura o campo de busca pelo nome “Buscar pela pessoa” e não acha, porque o campo mudou de lugar quando o botão entrou. O agente mexeu no teste e na tela, e nos dois casos o mesmo teste continuou falhando.
+        <div class="acao"><button>Tentar com modelo mais forte</button></div>
+      </div>
+      <div class="msg dono">isso quebra algo pro usuário?</div>
+      <div class="msg ia">Não. Nada disso foi para o ar: o PR está parado antes do merge. O que está no ar continua igual.</div>
+    </div>
+    <div class="entrada"><div class="ico">📎</div><input placeholder="Pergunte sobre esta trava…"><div class="ico">🎙️</div></div>
+  </section>
+
+</div>
+</body>
+</html>

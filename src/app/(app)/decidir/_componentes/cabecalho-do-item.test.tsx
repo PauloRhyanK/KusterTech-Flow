@@ -1,5 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
-import { describe, expect, test } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import { CabecalhoDoItem } from './cabecalho-do-item'
 
@@ -140,5 +140,58 @@ describe('CabecalhoDoItem', () => {
     expect(screen.queryByRole('region', { name: 'O que foi pedido' })).toBeNull()
     rerender(<CabecalhoDoItem item={{ ...PEDIDO, tipo: 'desenho', pedido: 'algo' }} />)
     expect(screen.queryByRole('region', { name: 'O que foi pedido' })).toBeNull()
+  })
+
+  describe('cartão da trava (D4)', () => {
+    const TRAVA: ItemDaPilha = {
+      ...PEDIDO,
+      tipo: 'trava',
+      pergunta: 'O agente não conseguiu concluir “exportar-pessoas” sozinho. Tento de novo?',
+      trava: {
+        pergunta: 'O agente não conseguiu concluir “exportar-pessoas” sozinho. Tento de novo?',
+        recomendacao: 'Recomendo tentar de novo. Se travar outra vez, encerre a demanda.',
+        acoes: [
+          { chave: 'retomar', rotulo: 'Tentar de novo' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: 'https://github.com/kustertech-exemplo/alfa/pull/7',
+        fatos: {
+          oQueE: 'Botão para baixar a lista de pessoas.',
+          oQueAconteceu: 'CI vermelho',
+          oQueJaTentei: ['Abri o PR', 'A verificação falhou (código 1)'],
+        },
+        tecnico: 'escalar: CI vermelho\nstack',
+      },
+    }
+
+    test('pergunta com recomendação e botões, a recomendada primeiro; o toque chama a ação', () => {
+      const onAcao = vi.fn()
+      render(<CabecalhoDoItem item={TRAVA} onAcao={onAcao} />)
+      const destaque = screen.getByRole('region', { name: 'O que preciso de você' })
+      expect(within(destaque).getByText(/Recomendo tentar de novo/)).toBeInTheDocument()
+      const botoes = within(destaque).getAllByRole('button')
+      expect(botoes.map((b) => b.textContent)).toEqual(['Tentar de novo', 'Encerrar a demanda'])
+      fireEvent.click(botoes[0]!)
+      expect(onAcao).toHaveBeenCalledWith('retomar')
+      expect(within(destaque).getByRole('link', { name: /Ver o PR/ })).toHaveAttribute(
+        'href',
+        'https://github.com/kustertech-exemplo/alfa/pull/7',
+      )
+    })
+
+    test('três fatos e os detalhes técnicos recolhidos; sem os fatos da triagem', () => {
+      render(<CabecalhoDoItem item={TRAVA} onAcao={() => {}} />)
+      const fatos = screen.getByRole('region', { name: 'Fatos da trava' })
+      expect(within(fatos).getByText('O que é')).toBeInTheDocument()
+      expect(within(fatos).getByText('CI vermelho')).toBeInTheDocument()
+      expect(within(fatos).getAllByRole('listitem')).toHaveLength(2)
+      expect(screen.getByText('Detalhes técnicos')).toBeInTheDocument()
+      expect(screen.queryByText('Mexe em')).toBeNull()
+    })
+
+    test('desabilitado: os botões não respondem', () => {
+      render(<CabecalhoDoItem item={TRAVA} onAcao={() => {}} desabilitado />)
+      for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled()
+    })
   })
 })

@@ -8,6 +8,7 @@ import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
+import { levarDemandaAoEstudio } from '@/modules/estudio/service'
 import {
   alterarFilaDaDemanda,
   aprovarDesenho,
@@ -25,7 +26,7 @@ import {
   reabrirRessalvaPeloPaulo,
 } from '@/modules/demandas/ressalva-service'
 import { resumirErroParaLog } from '@/modules/github/model'
-import { TETO_ABAIXO_DO_MINIMO, TETO_MINIMO_USD } from '@/modules/fabrica-operacao/fila'
+import { lerTetos } from '@/modules/fabrica-operacao/fila'
 
 export interface EstadoDaDecisao {
   erro?: string
@@ -165,6 +166,25 @@ export async function encerrarDemandaAction(
   )
 }
 
+/** "Levar ao Estúdio": abre (ou reabre) a ideia da demanda e segue para a conversa dela. */
+export async function levarAoEstudioAction(
+  _estado: EstadoDaDecisao,
+  form: FormData,
+): Promise<EstadoDaDecisao> {
+  exigirModulo('estudio')
+  const sessao = await exigirSessao()
+  const parse = z.object({ demandaId }).safeParse({ demandaId: form.get('demandaId') })
+  if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
+  let ideiaId: string
+  try {
+    ;({ ideiaId } = await levarDemandaAoEstudio(sessao.sujeito, parse.data.demandaId))
+  } catch (erro) {
+    return traduzirErro(erro, 'levar a demanda ao Estúdio')
+  }
+  revalidatePath('/estudio')
+  redirect(`/estudio/${ideiaId}`)
+}
+
 const chaveDaParte = z.string().min(1, 'Parte inválida.').max(60, 'Parte inválida.')
 
 /** "Conferi no ar": o Paulo confirma que a parte está no site (seção 4 da spec). */
@@ -222,7 +242,7 @@ export async function desfazerConferenciaAction(
   }
 }
 
-/** "Fila de contas" da demanda: as contas em ordem (`contas`, repetido) e o teto em US$ da chave de API. */
+/** "Fila de contas" da demanda: as contas em ordem (`contas`, repetido) e o teto em US$ de cada chave (`teto:<conta>`). */
 export async function alterarFilaDaDemandaAction(
   _estado: EstadoDaDecisao,
   form: FormData,
@@ -232,26 +252,16 @@ export async function alterarFilaDaDemandaAction(
     .object({
       demandaId,
       contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
-      teto: z.preprocess(
-        (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : null),
-        z
-          .number({ error: 'Teto inválido.' })
-          .positive('Teto inválido.')
-          .min(TETO_MINIMO_USD, TETO_ABAIXO_DO_MINIMO)
-          .max(100000)
-          .nullable(),
-      ),
     })
     .safeParse({
       demandaId: form.get('demandaId') ?? undefined,
       contas: form.getAll('contas').map(String),
-      teto: form.get('tetoApiUsd'),
     })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
   try {
     await alterarFilaDaDemanda(sessao.sujeito, parse.data.demandaId, {
       contas: parse.data.contas,
-      tetoApiUsd: parse.data.teto,
+      tetos: lerTetos(form, parse.data.contas),
     })
     revalidar(parse.data.demandaId)
     return { sucesso: 'Fila de contas salva.' }

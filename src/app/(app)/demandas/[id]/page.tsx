@@ -16,6 +16,7 @@ import { CanvasDoDesenho } from '../_componentes/canvas-do-desenho'
 import { ComparacaoVisual } from '../_componentes/comparacao-visual'
 import { ContasDaDemanda } from '../_componentes/contas-da-demanda'
 import { DesfazerConferencia } from '../_componentes/desfazer-conferencia'
+import { LevarAoEstudio } from '../_componentes/levar-ao-estudio'
 import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
 import { FaixaDaEspera } from '../_componentes/faixa-da-espera'
@@ -60,6 +61,12 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
   const fila = moduloAtivo('fabrica-operacao') ? await obterFilaDaDemanda(p.id, new Date()) : null
   const podeMudar =
     Boolean(comFabrica) &&
+    p.aberta &&
+    !p.entrega &&
+    autorizar(sessao.sujeito, 'configuracoes.gerenciar')
+  const podeLevarAoEstudio =
+    moduloAtivo('estudio') &&
+    p.planejamento &&
     p.aberta &&
     !p.entrega &&
     autorizar(sessao.sujeito, 'configuracoes.gerenciar')
@@ -201,6 +208,8 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       <ComparacaoVisual demandaId={p.id} telas={p.comparacoes} />
 
       <HistoricoDaDemanda eventos={p.historico} />
+
+      {podeLevarAoEstudio && <LevarAoEstudio demandaId={p.id} />}
 
       {p.podeEncerrar && !p.faixa?.encerrar && <EncerrarDemanda demandaId={p.id} />}
     </div>

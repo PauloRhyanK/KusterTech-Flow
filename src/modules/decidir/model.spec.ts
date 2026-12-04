@@ -546,6 +546,35 @@ describe('travaDeCorrecao', () => {
   })
 })
 
+describe('cartão da trava (D4)', () => {
+  const detalheDaTrava = {
+    etapa: 'exportar-pessoas',
+    tipoDaEtapa: 'implementacao',
+    categoria: 'codigo' as const,
+    motivo: 'escalar: CI vermelho',
+    tentativas: [],
+    prUrl: null,
+    falhasTecnicas: 0,
+    correcoes: 2,
+  }
+  const item = (o: Partial<DemandaEsperando>) =>
+    pilha({ demandas: [demanda({ espera: 'travada', esperaMotivo: 'x', detalheDaTrava, ...o })] })
+      .itens[0]!
+
+  it('a trava com detalhe ganha o cartão, e a pergunta do item é a dele', () => {
+    const i = item({})
+    expect(i.trava?.acoes[0]).toEqual({ chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' })
+    expect(i.pergunta).toBe(i.trava?.pergunta)
+  })
+
+  it('sem detalhe, com desfecho, publicação ou conferir telas: sem cartão', () => {
+    expect(item({ detalheDaTrava: null }).trava).toBeUndefined()
+    expect(item({ desfecho: { resultado: 'duplicada', de: null } }).trava).toBeUndefined()
+    expect(item({ esperaMotivo: MOTIVO_CONFERIR_TELAS }).trava).toBeUndefined()
+    expect(item({ espera: 'teste_falhou' }).trava).toBeUndefined()
+  })
+})
+
 describe('respostasDoItem', () => {
   const pilha = (d: DemandaEsperando) =>
     montarPilha({
@@ -748,6 +777,26 @@ describe('planejamento na pilha', () => {
       ref: { momento: 'aprovar', href: '/fabrica/planejar/d2' },
     })
     expect(PERGUNTAS.planejamento).not.toBe('')
+  })
+
+  it('no aviso (planejamento que não fechou), pergunta o aviso e mostra os problemas', () => {
+    const noAviso: PlanejamentoEsperandoODono = {
+      ...naAprovacao,
+      espera: {
+        momento: 'aviso',
+        texto: 'Não consegui fechar um plano válido em três tentativas.',
+        contexto: 'Etapa 1: verificação longa demais.',
+        desde: DESDE,
+      },
+    }
+    const { itens } = pilha({ planejamentos: [noAviso] })
+    expect(itens[0]).toMatchObject({
+      chave: `planejamento:d2:aviso:${DESDE.getTime()}`,
+      pergunta: 'Não consegui fechar um plano válido em três tentativas.',
+      planejamento: { contexto: 'Etapa 1: verificação longa demais.', opcoes: [] },
+      ref: { momento: 'aviso', href: '/fabrica/planejar/d2' },
+    })
+    expect(chaveValida(itens[0]!.chave)).toBe(true)
   })
 
   it('mudança no meio do caminho: pergunta pela mudança e mostra onde ela entra', () => {

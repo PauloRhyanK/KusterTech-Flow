@@ -14,6 +14,8 @@ export type Acao =
   | 'aprovar_e_mergear'
   | 'pedir_mudanca'
   | 'retomar'
+  /** Retomar com o modelo mais forte (D7): só onde o cartão da trava v2 o oferece. */
+  | 'retomar_mais_forte'
   | 'entregar_parcial'
   | 'encerrar'
   | 'concluir'
@@ -26,7 +28,7 @@ export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   desenho: ['aprovar_desenho', 'ajustar_desenho'],
   decisao_da_fabrica: ['responder'],
   fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
-  trava: ['retomar', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
+  trava: ['retomar', 'retomar_mais_forte', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
   concluir_etapa: ['concluir'],
   publicacao: [],
   planejamento: [],
@@ -52,10 +54,15 @@ export function cabeNoDesfecho(acao: Acao, desfecho: Desfecho | null): boolean {
   return desfecho === null || acao === 'encerrar'
 }
 
+/** O modelo mais forte só vale quando o cartão da trava v2 o oferece (há um degrau acima). */
+const ofereceOMaisForte = (item: ItemDaPilha) =>
+  item.trava?.acoes.some((a) => a.chave === 'retomar_mais_forte') ?? false
+
 /** A ação vale para o item: está no tipo dele e cabe na espera e no desfecho da demanda. */
 function valeNoItem(item: ItemDaPilha, acao: Acao): boolean {
   return (
     ACOES_POR_TIPO[item.tipo].includes(acao) &&
+    (acao !== 'retomar_mais_forte' || ofereceOMaisForte(item)) &&
     cabeNaEspera(acao, esperaDo(item)) &&
     cabeNoDesfecho(acao, desfechoDo(item))
   )
@@ -73,6 +80,8 @@ export function acoesDoItem(
 ): Acao[] {
   return ACOES_POR_TIPO[tipo].filter(
     (a) =>
+      // o mais forte é um botão do cartão da trava v2, nunca uma proposta do agente legado
+      a !== 'retomar_mais_forte' &&
       (a !== 'aprovar_e_mergear' || contexto.pr !== null) &&
       cabeNaEspera(a, espera) &&
       cabeNoDesfecho(a, desfecho),
@@ -99,6 +108,7 @@ export type Cartao =
   | { acao: 'aprovar_e_mergear'; pr: string; numero: number; head: string; protegidos: string[] }
   | { acao: 'pedir_mudanca'; texto: string }
   | { acao: 'retomar'; resposta: string | null }
+  | { acao: 'retomar_mais_forte'; resposta: string | null }
   | { acao: 'entregar_parcial' }
   | { acao: 'encerrar'; desfecho?: Desfecho }
   | { acao: 'concluir'; etapa: string }
@@ -143,6 +153,7 @@ export const propostaDoAgenteSchema = z.discriminatedUnion('acao', [
   z.strictObject({ acao: z.literal('aprovar_e_mergear') }),
   z.strictObject({ acao: z.literal('pedir_mudanca'), texto: textoLivre }),
   z.strictObject({ acao: z.literal('retomar'), resposta: opcional }),
+  z.strictObject({ acao: z.literal('retomar_mais_forte'), resposta: opcional }),
   z.strictObject({ acao: z.literal('entregar_parcial') }),
   z.strictObject({ acao: z.literal('encerrar') }),
   z.strictObject({ acao: z.literal('concluir') }),
@@ -226,9 +237,10 @@ function montar(item: ItemDaPilha, contexto: ContextoDoItem, p: Proposta): Resul
           },
         }
       case 'retomar':
+      case 'retomar_mais_forte':
         return {
           ok: true,
-          cartao: { acao: 'retomar', resposta: opcionalAparado(p.resposta, LIMITE_DA_RESPOSTA) },
+          cartao: { acao: p.acao, resposta: opcionalAparado(p.resposta, LIMITE_DA_RESPOSTA) },
         }
       case 'entregar_parcial':
         return { ok: true, cartao: { acao: 'entregar_parcial' } }
@@ -281,7 +293,7 @@ export function validarCartao(
   }
 }
 
-type Falta = 'tipoDeDemanda' | 'texto'
+type Falta = 'tipoDeDemanda' | 'texto' | 'resposta'
 
 export function cartaoDaRespostaRapida(
   item: ItemDaPilha,
@@ -315,6 +327,8 @@ export function cartaoDaRespostaRapida(
     return { faltam: ['texto'], base: { acao: 'ajustar_desenho', versao: ref.versaoDoDesenho } }
   }
   if (chave === 'pedir_mudanca') return { faltam: ['texto'], base: { acao: 'pedir_mudanca' } }
+  // a instrução da retomada (D6): o cartão de retomar, com o foco no texto
+  if (chave === 'retomar_com_instrucao') return { faltam: ['resposta'], base: { acao: 'retomar' } }
   const r = validarCartao(item, contexto, { acao: chave })
   if (!r.ok) throw new ErroDeDominio(r.motivo)
   return { cartao: r.cartao }
@@ -331,7 +345,7 @@ export type Efeito =
   | { tipo: 'encerrar_demanda'; demandaId: string }
   | { tipo: 'aprovar_desenho'; demandaId: string; versao: number }
   | { tipo: 'pedir_ajuste'; demandaId: string; versao: number; texto: string }
-  | { tipo: 'retomar'; demandaId: string; resposta?: string }
+  | { tipo: 'retomar'; demandaId: string; resposta?: string; maisForte?: true }
   | { tipo: 'entregar_parcial'; demandaId: string }
   | { tipo: 'concluir_etapa'; demandaId: string; chave: string }
   | { tipo: 'responder_issue'; repositorio: string; numero: number; comentario: string }
@@ -374,10 +388,12 @@ export function efeitoDoCartao(item: ItemDaPilha, cartao: Cartao): Efeito {
       case 'ajustar_desenho':
         return { tipo: 'pedir_ajuste', demandaId, versao: cartao.versao, texto: cartao.texto }
       case 'retomar':
+      case 'retomar_mais_forte':
         return {
           tipo: 'retomar',
           demandaId,
           ...(cartao.resposta !== null ? { resposta: cartao.resposta } : {}),
+          ...(cartao.acao === 'retomar_mais_forte' ? { maisForte: true as const } : {}),
         }
       case 'entregar_parcial':
         return { tipo: 'entregar_parcial', demandaId }
