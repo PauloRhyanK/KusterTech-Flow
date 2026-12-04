@@ -20,7 +20,13 @@ import {
 } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 import type { CartaoDeCota, CatalogoDeModelos } from '@/modules/fabrica-operacao/cotas'
-import { editarContaAction, moverContaAction, type EstadoDaConta } from './actions'
+import { ehVaga } from '@/modules/fabrica-operacao/vagas'
+import {
+  editarContaAction,
+  moverContaAction,
+  removerContaAction,
+  type EstadoDaConta,
+} from './actions'
 import { BlocoDaChave } from './bloco-da-chave'
 
 const NOME_DO_EXECUTOR: Record<string, string> = {
@@ -120,6 +126,20 @@ export function FolhaDaConta({
     form.set('conta', cartao.chave)
     form.set('direcao', direcao)
     startTransition(() => mover(form))
+  }
+  const [removendoConta, setRemovendoConta] = useState(false)
+  // o erro da remoção fica à parte do estado da action: cancelar e reabrir a confirmação o apaga
+  const [erroDaRemocao, setErroDaRemocao] = useState<string | undefined>(undefined)
+  const [, remover, removendo] = useActionState<EstadoDaConta, FormData>(async (anterior, form) => {
+    const r = await removerContaAction(anterior, form)
+    setErroDaRemocao(r.erro)
+    if (r.sucesso) aoTerminar()
+    return r
+  }, {})
+  const confirmarRemocao = () => {
+    const form = new FormData()
+    form.set('conta', cartao.chave)
+    startTransition(() => remover(form))
   }
   // campos controlados: o envio de "mover" não apaga o que já foi mudado
   const [rotulo, setRotulo] = useState(cartao.rotulo)
@@ -262,6 +282,61 @@ export function FolhaDaConta({
           </Button>
         </div>
       </form>
+
+      {ehVaga(cartao.chave) ? (
+        <div className="space-y-2 border-t border-border pt-4">
+          {removendoConta ? (
+            <div
+              role="group"
+              aria-label="Confirmar remover a conta"
+              className="space-y-2 rounded-xl border border-erro/45 px-3.5 py-3"
+            >
+              <p className="text-sm font-semibold text-text-primary">{`Remover "${cartao.rotulo}"?`}</p>
+              <p className="text-xs text-text-secondary">
+                A chave é apagada e a vaga fica livre de novo.
+              </p>
+              <MensagensDeEstado estado={{ erro: erroDaRemocao }} />
+              <div className="flex justify-end gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Cancelar remoção"
+                  onClick={() => {
+                    setErroDaRemocao(undefined)
+                    setRemovendoConta(false)
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  aria-busy={removendo}
+                  disabled={removendo}
+                  onClick={confirmarRemocao}
+                >
+                  Remover
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="border-erro/50 text-erro"
+              onClick={() => {
+                setErroDaRemocao(undefined)
+                setRemovendoConta(true)
+              }}
+            >
+              Remover conta
+            </Button>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }

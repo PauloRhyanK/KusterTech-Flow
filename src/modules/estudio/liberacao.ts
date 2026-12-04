@@ -196,9 +196,9 @@ async function abrirAUma(planoMestreId: string, ideiaId: string, agora: Date): P
           nivel: nivelDaTela(ideia.nivelDeExecucao),
           planejamentoPesado: ideia.planejamentoPesado,
           modeloEscolhido: ideia.modeloEscolhido,
-          // a fila de contas e o teto da ideia seguem (sem as contas desligadas); o gasto começa do zero
+          // a fila de contas e os tetos da ideia seguem (sem as contas desligadas); o gasto começa do zero
           filaDeContas: herdada.filaDeContas,
-          tetoApiUsd: herdada.tetoApiUsd === null ? null : new Prisma.Decimal(herdada.tetoApiUsd),
+          tetosApiUsd: herdada.tetosApiUsd,
           temTela: plano.temTela || plano.telas.length > 0,
           origem: 'flow',
           ...(plano.pedidoPorId ? { usuarioId: plano.pedidoPorId } : {}),

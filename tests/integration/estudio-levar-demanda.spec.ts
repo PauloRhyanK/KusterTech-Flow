@@ -171,6 +171,16 @@ describe('levarDemandaAoEstudio', () => {
     expect(await db.ideia.count()).toBe(0)
   })
 
+  test('anexo inválido (PDF com conteúdo de outro tipo) apaga a ideia recém-criada', async () => {
+    const demandaId = await criarDemandaV2(agenda, repositorioId)
+    await anexo(demandaId, 'falso.pdf', 'application/pdf', 'isto não é um PDF')
+
+    await expect(levarDemandaAoEstudio(admin, demandaId, AGORA)).rejects.toThrow()
+
+    expect(await db.ideia.count({ where: { demandaId } })).toBe(0)
+    expect(await db.ideia.count()).toBe(0)
+  })
+
   test('recusa demanda inexistente', async () => {
     await expect(levarDemandaAoEstudio(admin, randomUUID(), AGORA)).rejects.toThrow(
       'Demanda não encontrada.',

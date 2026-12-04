@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { catalogoDeModelos, type CartaoDeCota } from '@/modules/fabrica-operacao/cotas'
-import { editarContaAction, moverContaAction } from './actions'
+import { editarContaAction, moverContaAction, removerContaAction } from './actions'
 import { EditarConta } from './folha-da-conta'
 
 vi.mock('./actions', () => ({
@@ -10,14 +10,18 @@ vi.mock('./actions', () => ({
   apagarChaveAction: vi.fn(),
   editarContaAction: vi.fn(async () => ({})),
   moverContaAction: vi.fn(async () => ({})),
+  adicionarChaveAction: vi.fn(),
+  removerContaAction: vi.fn(async () => ({})),
 }))
 
 const moverMock = vi.mocked(moverContaAction)
 const editarMock = vi.mocked(editarContaAction)
+const removerMock = vi.mocked(removerContaAction)
 
 beforeEach(() => {
   moverMock.mockReset().mockResolvedValue({})
   editarMock.mockReset().mockResolvedValue({})
+  removerMock.mockReset().mockResolvedValue({})
 })
 
 const CHAVE_INTEIRA = 'sk-ant-teste-' + 'a'.repeat(24)
@@ -232,5 +236,65 @@ describe('FolhaDaConta (envios)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     expect(await screen.findByText('Nome muito longo.')).toBeInTheDocument()
     expect(screen.queryByText('Sem permissão para esta ação.')).not.toBeInTheDocument()
+  })
+})
+
+describe('FolhaDaConta (remover vaga)', () => {
+  const vaga = (c: Partial<CartaoDeCota> = {}) =>
+    cartao({
+      chave: 'fabrica-api-2',
+      rotulo: 'Chave do cliente X',
+      tipo: 'api',
+      chaveApi: { final: '9c1e', trocadaEm: new Date('2026-12-03T12:00:00Z'), trocadaPor: null },
+      ...c,
+    })
+
+  test('a conta de API original não tem "Remover conta"', () => {
+    renderizar(vaga({ chave: 'fabrica-api', rotulo: 'Chave de API' }))
+    expect(screen.queryByRole('button', { name: 'Remover conta' })).toBeNull()
+  })
+
+  test('conta de assinatura não tem "Remover conta"', () => {
+    renderizar(cartao({}))
+    expect(screen.queryByRole('button', { name: 'Remover conta' })).toBeNull()
+  })
+
+  test('na vaga, pede confirmação e remove', async () => {
+    renderizar(vaga())
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    expect(screen.getByText('Remover "Chave do cliente X"?')).toBeInTheDocument()
+    expect(screen.getByText('A chave é apagada e a vaga fica livre de novo.')).toBeInTheDocument()
+    expect(removerMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Remover' }))
+    await waitFor(() => expect(removerMock).toHaveBeenCalledTimes(1))
+    const form = removerMock.mock.calls[0]![1] as FormData
+    expect(form.get('conta')).toBe('fabrica-api-2')
+  })
+
+  test('cancelar fecha a confirmação sem remover', () => {
+    renderizar(vaga())
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar remoção' }))
+    expect(screen.queryByText('A chave é apagada e a vaga fica livre de novo.')).toBeNull()
+    expect(removerMock).not.toHaveBeenCalled()
+  })
+
+  test('o erro de "em uso" aparece na folha', async () => {
+    removerMock.mockResolvedValue({ erro: 'Em uso na fila de: Painel novo.' })
+    renderizar(vaga())
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remover' }))
+    expect(await screen.findByText('Em uso na fila de: Painel novo.')).toBeInTheDocument()
+  })
+
+  test('o erro de "em uso" some ao cancelar e reabrir a confirmação', async () => {
+    removerMock.mockResolvedValue({ erro: 'Em uso na fila de: Painel novo.' })
+    renderizar(vaga())
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remover' }))
+    expect(await screen.findByText('Em uso na fila de: Painel novo.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar remoção' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remover conta' }))
+    expect(screen.queryByText('Em uso na fila de: Painel novo.')).toBeNull()
   })
 })

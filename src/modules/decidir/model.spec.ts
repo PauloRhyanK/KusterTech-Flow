@@ -546,6 +546,35 @@ describe('travaDeCorrecao', () => {
   })
 })
 
+describe('cartão da trava (D4)', () => {
+  const detalheDaTrava = {
+    etapa: 'exportar-pessoas',
+    tipoDaEtapa: 'implementacao',
+    categoria: 'codigo' as const,
+    motivo: 'escalar: CI vermelho',
+    tentativas: [],
+    prUrl: null,
+    falhasTecnicas: 0,
+    correcoes: 2,
+  }
+  const item = (o: Partial<DemandaEsperando>) =>
+    pilha({ demandas: [demanda({ espera: 'travada', esperaMotivo: 'x', detalheDaTrava, ...o })] })
+      .itens[0]!
+
+  it('a trava com detalhe ganha o cartão, e a pergunta do item é a dele', () => {
+    const i = item({})
+    expect(i.trava?.acoes[0]).toEqual({ chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' })
+    expect(i.pergunta).toBe(i.trava?.pergunta)
+  })
+
+  it('sem detalhe, com desfecho, publicação ou conferir telas: sem cartão', () => {
+    expect(item({ detalheDaTrava: null }).trava).toBeUndefined()
+    expect(item({ desfecho: { resultado: 'duplicada', de: null } }).trava).toBeUndefined()
+    expect(item({ esperaMotivo: MOTIVO_CONFERIR_TELAS }).trava).toBeUndefined()
+    expect(item({ espera: 'teste_falhou' }).trava).toBeUndefined()
+  })
+})
+
 describe('respostasDoItem', () => {
   const pilha = (d: DemandaEsperando) =>
     montarPilha({

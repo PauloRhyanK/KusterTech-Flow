@@ -1132,8 +1132,8 @@ model Demanda {
   id                      String                   @id @default(uuid())
   /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
   filaDeContas            String[]                 @default([])
-  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
-  tetoApiUsd              Decimal?                 @db.Decimal(10, 2)
+  /// Teto de gasto em US$ de cada conta `api` da fila: `{ "<conta>": <US$> }`; obrigatório para cada uma.
+  tetosApiUsd             Json                     @default("{}")
   /// Avisos sobre a chave de API (lista de `{ tipo, em }`).
   avisosDaChave           Json                     @default("[]")
   projetoId               String
@@ -1629,7 +1629,11 @@ model EtapaOperacional {
   prioridade         Int                   @default(0)
   estado             String                @default("pendente")
   falhasTecnicas     Int                   @default(0)
+  /// Falhas de ambiente seguidas (disco, Docker, rede, demora): só medem a espera, nunca travam a etapa.
+  falhasDeAmbiente   Int                   @default(0)
   correcoes          Int                   @default(0)
+  /// `executor:modelo` que o dono forçou ao retomar ("Tentar com o modelo mais forte"); vale antes do da demanda.
+  modeloForcado      String?
   prUrl              String?
   motivo             String?
   proximaTentativaEm DateTime?
@@ -1676,6 +1680,8 @@ model ExecucaoOperacional {
 
   @@unique([etapaId, tentativa])
   @@index([encerradaEm, reservaExpiraEm])
+  /// As últimas execuções de cada máquina na tela da Fábrica (máquina com problema).
+  @@index([workerId, encerradaEm])
 }
 
 model WorkerDaFabrica {
@@ -1982,6 +1988,8 @@ model TurnoDePlanejamento {
   @@index([encerradoEm, reservaExpiraEm])
   @@index([demandaId, iniciadoEm])
   @@index([ideiaId, iniciadoEm])
+  /// O atendente do Decidir (D8): os turnos de uma mensagem do dono (`motivo = conversa:<id>:<mensagem>`).
+  @@index([finalidade, motivo])
 }
 
 /// Trilha idempotente da operação: o mesmo `idExterno` com o mesmo conteúdo é `repetido`.
@@ -2041,8 +2049,8 @@ model Ideia {
   id                      String                 @id @default(uuid())
   /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
   filaDeContas            String[]               @default([])
-  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
-  tetoApiUsd              Decimal?               @db.Decimal(10, 2)
+  /// Teto de gasto em US$ de cada conta `api` da fila: `{ "<conta>": <US$> }`; obrigatório para cada uma.
+  tetosApiUsd             Json                   @default("{}")
   titulo                  String
   /// ideia, projeto_novo, evolucao, reuniao, documento.
   origem                  String

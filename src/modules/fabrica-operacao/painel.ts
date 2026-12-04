@@ -26,6 +26,8 @@ export interface DadosDoPainel {
     toolkit?: string | null
     /** A tarefa atual foi para outra conta (`na reserva`, `no Codex`), ou null (P3f). */
     troca?: string | null
+    /** Falhas de ambiente seguidas nesta máquina (D2): o motivo da mais nova, ou null. */
+    problema?: string | null
   }[]
   /** Faixa de cota (P3f): uma conta ligada sem cota. */
   aviso?: FaixaDeAviso | null
@@ -64,6 +66,8 @@ export interface Painel {
     toolkit: string | null
     /** Etiqueta da troca de conta da tarefa atual (P3f). */
     troca?: string
+    /** A máquina falhou por ambiente várias vezes seguidas: a Fábrica segue tentando sozinha. */
+    problema?: string
   }[]
   noArHoje: string[]
   aviso: FaixaDeAviso | null
@@ -153,7 +157,12 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
     ]
   })
 
-  const maquinas: Painel['maquinas'] = d.maquinas.map((m) => {
+  const maquinas: Painel['maquinas'] = d.maquinas.map((m) => ({
+    ...estadoDaMaquina(m),
+    ...(m.problema ? { problema: m.problema } : {}),
+  }))
+
+  function estadoDaMaquina(m: DadosDoPainel['maquinas'][number]): Painel['maquinas'][number] {
     const toolkit = m.toolkit ?? null
     if (m.ultimoSinalEm === null) {
       return { nome: m.nome, estado: 'sem_sinal', texto: 'Nunca se conectou', toolkit }
@@ -178,7 +187,7 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
       texto: cota ? `Livre · agentes esperando a cota (volta às ${hora(cota)})` : 'Livre',
       toolkit,
     }
-  })
+  }
 
   const n = new Set(travadas.map((t) => t.demandaId)).size
   const situacao: Painel['situacao'] =
