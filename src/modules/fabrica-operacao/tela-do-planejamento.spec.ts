@@ -239,6 +239,51 @@ describe('esperaDoDono', () => {
     }
   })
 
+  const aviso = (texto: string): MensagemLida => ({
+    autor: 'fabrica',
+    tipo: 'aviso',
+    texto,
+    opcao: null,
+    pergunta: null,
+  })
+  const datasComAviso = { ...datas, aviso: new Date('2026-11-30T18:21:07.000Z') }
+  const invalida = revisao({ numero: 3, estado: 'invalida', problemas: ['verificacao: longa'] })
+
+  test('aviso do planejamento (3 versões inválidas) espera o dono, com os problemas', () => {
+    const t = montarTela(
+      entrada({ ultima: invalida, mensagens: [aviso('Não consegui fechar um plano válido.')] }),
+    )
+    expect(esperaDoDono(t, datasComAviso)).toEqual({
+      momento: 'aviso',
+      texto: 'Não consegui fechar um plano válido.',
+      contexto: 'verificacao: longa',
+      desde: datasComAviso.aviso,
+    })
+  })
+
+  test('aviso sem versão: só o texto', () => {
+    const t = montarTela(entrada({ mensagens: [aviso('O agente falhou três vezes.')] }))
+    expect(esperaDoDono(t, datasComAviso)).toMatchObject({ momento: 'aviso', contexto: '' })
+  })
+
+  test('aviso não vale com a Fábrica trabalhando, com versão para aprovar nem sem a data', () => {
+    const msgs = [aviso('x')]
+    expect(
+      esperaDoDono(
+        montarTela(entrada({ mensagens: msgs, turnoEmCurso: 'planejar' })),
+        datasComAviso,
+      ),
+    ).toBeNull()
+    expect(
+      esperaDoDono(montarTela(entrada({ mensagens: msgs, ultima: criticada })), datasComAviso),
+    ).toMatchObject({ momento: 'aprovar' })
+    expect(esperaDoDono(montarTela(entrada({ mensagens: msgs })), datas)).toBeNull()
+    const aprovada = revisao({ estado: 'aprovada' })
+    expect(
+      esperaDoDono(montarTela(entrada({ mensagens: msgs, ultima: aprovada })), datasComAviso),
+    ).toBeNull()
+  })
+
   test('sem a data do momento não há espera', () => {
     const comPergunta = montarTela(entrada({ mensagens: [pergunta('Real?')] }))
     expect(esperaDoDono(comPergunta, { ...datas, pergunta: null })).toBeNull()

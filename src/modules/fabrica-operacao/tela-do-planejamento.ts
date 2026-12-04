@@ -254,11 +254,19 @@ export type EsperaDoDono =
       mudanca: string | null
       desde: Date
     }
+  | {
+      /** O planejamento parou e avisou (falhas seguidas, versões inválidas, crítico insatisfeito). */
+      momento: 'aviso'
+      texto: string
+      /** Os problemas da última versão, quando a conferência automática apontou algum. */
+      contexto: string
+      desde: Date
+    }
 
 /** O que a conversa espera do dono agora e desde quando; null quando não espera nada dele. */
 export function esperaDoDono(
   tela: Tela,
-  datas: { pergunta: Date | null; revisao: Date | null },
+  datas: { pergunta: Date | null; revisao: Date | null; aviso?: Date | null },
 ): EsperaDoDono | null {
   // `pensando` é a vez da Fábrica (inclui o turno em curso, quando a pergunta ainda está na tela)
   if (tela.encerrada || tela.pensando) return null
@@ -273,7 +281,16 @@ export function esperaDoDono(
       desde: datas.pergunta,
     }
   }
-  if (tela.aprovar === null || datas.revisao === null) return null
+  if (tela.aprovar === null || datas.revisao === null) {
+    // o aviso só espera o dono enquanto o plano não foi aprovado (depois, a Fábrica segue sozinha)
+    if (tela.ultimoAviso === null || tela.passo === 'aprovado' || !datas.aviso) return null
+    return {
+      momento: 'aviso',
+      texto: tela.ultimoAviso,
+      contexto: tela.plano?.problemas.join('\n') ?? '',
+      desde: datas.aviso,
+    }
+  }
   return {
     momento: 'aprovar',
     numero: tela.aprovar.numero,
