@@ -182,6 +182,13 @@ class WorkspaceTest(unittest.TestCase):
         self.assertTrue(self.ws.tem_mudancas(c))
         self.assertEqual(self.ws.conflitos_restantes(c, conflitos), ["LEIA.md"])
 
+    def test_juntar_base_numa_maquina_sem_identidade_do_git(self):
+        # a oficina não tem user.name/email e o git recusa adivinhar: o merge tem que levar o AUTOR, como o commit
+        self._divergir({"etapa.txt": "e\n"}, {"base.txt": "b\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        git("config", "user.useConfigOnly", "true", cwd=self.ws._espelho("dono/repo"))
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+
     def test_juntar_base_ja_em_dia_nao_muda_nada(self):
         self._divergir({"etapa.txt": "e\n"}, {})
         c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
