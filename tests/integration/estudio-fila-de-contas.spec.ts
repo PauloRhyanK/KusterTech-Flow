@@ -66,7 +66,7 @@ async function ideiaComFila(contas: string[], teto: number | null): Promise<stri
   const ideiaId = await ideiaEmConversa(a)
   await db.ideia.update({
     where: { id: ideiaId },
-    data: { filaDeContas: contas, tetoApiUsd: teto },
+    data: { filaDeContas: contas, tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto } },
   })
   return ideiaId
 }

@@ -108,7 +108,7 @@ describe('aprovar o plano mestre (E14a)', () => {
     expect(await db.eventoDaDemanda.count({ where: { tipo: 'criada' } })).toBe(4)
   })
 
-  test('as filhas herdam a fila de contas e o teto da ideia', async () => {
+  test('as filhas herdam a fila de contas e os tetos da ideia', async () => {
     await db.contaDeExecucao.create({
       data: {
         chave: 'fabrica-api',
@@ -125,14 +125,17 @@ describe('aprovar o plano mestre (E14a)', () => {
     const p = await planoPronto(a)
     await db.ideia.update({
       where: { id: p.ideiaId },
-      data: { filaDeContas: ['fabrica-reserva', 'fabrica-api'], tetoApiUsd: 12.5 },
+      data: {
+        filaDeContas: ['fabrica-reserva', 'fabrica-api'],
+        tetosApiUsd: { 'fabrica-api': 12.5 },
+      },
     })
     await aprovar(p)
     const fs = await filhas(p.planoMestreId)
     expect(fs).toHaveLength(4)
     for (const f of fs) {
       expect(f.filaDeContas).toEqual(['fabrica-reserva', 'fabrica-api'])
-      expect(f.tetoApiUsd?.toFixed(2)).toBe('12.50')
+      expect(f.tetosApiUsd).toEqual({ 'fabrica-api': 12.5 })
     }
   })
 
@@ -140,13 +143,13 @@ describe('aprovar o plano mestre (E14a)', () => {
     const p = await planoPronto(a)
     await db.ideia.update({
       where: { id: p.ideiaId },
-      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetosApiUsd: { 'fabrica-api': 12.5 } },
     })
     await db.contaDeExecucao.update({ where: { chave: 'fabrica' }, data: { ligada: false } })
     await aprovar(p)
     for (const f of await filhas(p.planoMestreId)) {
       expect(f.filaDeContas).toEqual(['fabrica-reserva'])
-      expect(f.tetoApiUsd).toBeNull()
+      expect(f.tetosApiUsd).toEqual({})
     }
   })
 

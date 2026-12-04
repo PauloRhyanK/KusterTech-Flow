@@ -14,7 +14,7 @@ import { NIVEIS } from '@/modules/demandas/contrato'
 import { criarDemanda } from '@/modules/demandas/service'
 import { criarIdeiaDaDemanda } from '@/modules/estudio/service'
 import { resumirErroParaLog } from '@/modules/github/model'
-import { TETO_ABAIXO_DO_MINIMO, TETO_MINIMO_USD } from '@/modules/fabrica-operacao/fila'
+import { lerTetos } from '@/modules/fabrica-operacao/fila'
 
 export interface EstadoDaNovaDemanda {
   erro?: string
@@ -46,17 +46,8 @@ const schema = z.object({
     .string({ error: DADOS_INVALIDOS })
     .regex(/^(claude|codex|agy):[A-Za-z0-9._-]{1,64}$/, DADOS_INVALIDOS)
     .nullable(),
-  // Fila de contas (na ordem) e teto da chave de API; o service confere contra as contas ligadas.
+  // Fila de contas (na ordem); o teto de cada chave vem em `teto:<conta>` e o service confere tudo.
   contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
-  tetoApiUsd: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : null),
-    z
-      .number({ error: 'Teto inválido.' })
-      .positive('Teto inválido.')
-      .min(TETO_MINIMO_USD, TETO_ABAIXO_DO_MINIMO)
-      .max(100000)
-      .nullable(),
-  ),
   // Vinda do "Resolver".
   resolver: z.uuid({ error: DADOS_INVALIDOS }).nullable(),
 })
@@ -80,10 +71,10 @@ export async function criarDemandaAction(
     planejamentoPesado: form.get('planejamentoPesado'),
     modeloEscolhido: form.get('modeloEscolhido') || null,
     contas: form.getAll('contas').map(String),
-    tetoApiUsd: form.get('tetoApiUsd'),
     resolver: form.get('resolver'),
   })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? DADOS_INVALIDOS }
+  const tetos = lerTetos(form, parse.data.contas)
 
   // Campo de arquivo vazio chega como um arquivo sem nome e sem bytes.
   const anexos = form.getAll('anexos').filter((a): a is File => a instanceof File && a.size > 0)
@@ -107,7 +98,7 @@ export async function criarDemandaAction(
         planejamentoPesado: parse.data.planejamentoPesado === 'sim',
         modeloEscolhido: parse.data.modeloEscolhido,
         filaDeContas: parse.data.contas,
-        tetoApiUsd: parse.data.tetoApiUsd,
+        tetosApiUsd: tetos,
       }))
     } catch (erro) {
       if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }
@@ -130,7 +121,7 @@ export async function criarDemandaAction(
       planejamentoPesado: parse.data.planejamentoPesado === 'sim',
       modeloEscolhido: parse.data.modeloEscolhido,
       filaDeContas: parse.data.contas,
-      tetoApiUsd: parse.data.tetoApiUsd,
+      tetosApiUsd: tetos,
       temTela: parse.data.temTela === 'sim',
       anexos,
       resolve: parse.data.resolver,

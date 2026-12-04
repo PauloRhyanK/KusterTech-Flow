@@ -202,7 +202,7 @@ export function FormularioNovaDemanda({
   }, [estado, modeloEscolhido])
   // A fila só existe com um modelo escolhido: lista as contas do executor dele que têm o modelo.
   const [fila, setFila] = useState<string[]>([])
-  const [teto, setTeto] = useState('')
+  const [tetos, setTetos] = useState<Record<string, string>>({})
   const [executor, modelo] = modeloEscolhido.split(':') as [string, string | undefined]
   const opcoesDeFila =
     modelo === undefined
@@ -415,8 +415,8 @@ export function FormularioNovaDemanda({
           opcoes={opcoesDeFila}
           contas={fila}
           aoMudarContas={setFila}
-          teto={teto}
-          aoMudarTeto={setTeto}
+          tetos={tetos}
+          aoMudarTeto={(conta, teto) => setTetos((t) => ({ ...t, [conta]: teto }))}
         />
       )}
 

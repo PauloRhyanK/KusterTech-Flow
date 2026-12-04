@@ -128,7 +128,7 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
       planejamentoPesado: true,
       modeloEscolhido: 'codex:gpt-6.2-astra',
       filaDeContas: [],
-      tetoApiUsd: null,
+      tetosApiUsd: {},
     })
     expect(criarDemandaMock).not.toHaveBeenCalled()
   })
@@ -204,7 +204,11 @@ describe('criarDemandaAction: fila de contas', () => {
   })
 
   const comFila = (extra: Record<string, string> = {}) => {
-    const form = formulario({ modeloEscolhido: 'claude:opus', tetoApiUsd: '50,5', ...extra })
+    const form = formulario({
+      modeloEscolhido: 'claude:opus',
+      'teto:fabrica-api': '50,5',
+      ...extra,
+    })
     form.append('contas', 'fabrica-api')
     form.append('contas', 'fabrica-reserva')
     return form
@@ -214,22 +218,22 @@ describe('criarDemandaAction: fila de contas', () => {
     await expect(criarDemandaAction({}, formulario())).rejects.toThrow('NEXT_REDIRECT')
     expect(criarDemandaMock).toHaveBeenCalledWith(
       sujeito,
-      expect.objectContaining({ filaDeContas: [], tetoApiUsd: null }),
+      expect.objectContaining({ filaDeContas: [], tetosApiUsd: {} }),
     )
   })
 
-  test('repassa a fila na ordem e o teto à demanda', async () => {
+  test('repassa a fila na ordem e os tetos por conta à demanda', async () => {
     await expect(criarDemandaAction({}, comFila())).rejects.toThrow('NEXT_REDIRECT:/demandas/d1')
     expect(criarDemandaMock).toHaveBeenCalledWith(
       sujeito,
       expect.objectContaining({
         filaDeContas: ['fabrica-api', 'fabrica-reserva'],
-        tetoApiUsd: 50.5,
+        tetosApiUsd: { 'fabrica-api': 50.5 },
       }),
     )
   })
 
-  test('repassa a fila e o teto à ideia do Estúdio', async () => {
+  test('repassa a fila e os tetos à ideia do Estúdio', async () => {
     moduloAtivoMock.mockImplementation((id: string) => id === 'estudio')
     await expect(criarDemandaAction({}, comFila({ nivel: 'planejar_comigo' }))).rejects.toThrow(
       'NEXT_REDIRECT:/estudio/nova?ideia=i1',
@@ -238,20 +242,41 @@ describe('criarDemandaAction: fila de contas', () => {
       sujeito,
       expect.objectContaining({
         filaDeContas: ['fabrica-api', 'fabrica-reserva'],
-        tetoApiUsd: 50.5,
+        tetosApiUsd: { 'fabrica-api': 50.5 },
       }),
     )
   })
 
-  test('teto abaixo de US$ 0,01 é recusado sem criar', async () => {
-    const r = await criarDemandaAction({}, comFila({ tetoApiUsd: '0,001' }))
-    expect(r.erro).toBe('O teto mínimo é US$ 0,01.')
-    expect(criarDemandaMock).not.toHaveBeenCalled()
+  test('duas chaves: cada uma leva o seu teto', async () => {
+    const form = comFila({ 'teto:fabrica-api-2': '20' })
+    form.append('contas', 'fabrica-api-2')
+    await expect(criarDemandaAction({}, form)).rejects.toThrow('NEXT_REDIRECT:/demandas/d1')
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ tetosApiUsd: { 'fabrica-api': 50.5, 'fabrica-api-2': 20 } }),
+    )
   })
 
-  test('teto inválido é recusado sem criar', async () => {
-    const r = await criarDemandaAction({}, comFila({ tetoApiUsd: 'muito' }))
-    expect(r.erro).toBe('Teto inválido.')
-    expect(criarDemandaMock).not.toHaveBeenCalled()
+  test('teto vazio no campo chega ao service como teto que falta', async () => {
+    await expect(criarDemandaAction({}, comFila({ 'teto:fabrica-api': '' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/demandas/d1',
+    )
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ tetosApiUsd: {} }),
+    )
   })
+
+  test.each(['muito', 'Infinity', 'NaN'])(
+    'teto %j no campo chega ao service como valor inválido (o service recusa)',
+    async (valor) => {
+      await expect(criarDemandaAction({}, comFila({ 'teto:fabrica-api': valor }))).rejects.toThrow(
+        'NEXT_REDIRECT:/demandas/d1',
+      )
+      const entrada = criarDemandaMock.mock.calls.at(-1)![1] as {
+        tetosApiUsd: Record<string, number>
+      }
+      expect(Number.isFinite(entrada.tetosApiUsd['fabrica-api'])).toBe(false)
+    },
+  )
 })

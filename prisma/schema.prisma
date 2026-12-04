@@ -1132,8 +1132,8 @@ model Demanda {
   id                      String                   @id @default(uuid())
   /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
   filaDeContas            String[]                 @default([])
-  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
-  tetoApiUsd              Decimal?                 @db.Decimal(10, 2)
+  /// Teto de gasto em US$ de cada conta `api` da fila: `{ "<conta>": <US$> }`; obrigatório para cada uma.
+  tetosApiUsd             Json                     @default("{}")
   /// Avisos sobre a chave de API (lista de `{ tipo, em }`).
   avisosDaChave           Json                     @default("[]")
   projetoId               String
@@ -2040,8 +2040,8 @@ model Ideia {
   id                      String                 @id @default(uuid())
   /// Fila de contas (chaves de `ContaDeExecucao`) em ordem de preferência; vazia = comportamento de hoje.
   filaDeContas            String[]               @default([])
-  /// Teto de gasto em US$ da chave de API; obrigatório quando a fila contém uma conta `api`.
-  tetoApiUsd              Decimal?               @db.Decimal(10, 2)
+  /// Teto de gasto em US$ de cada conta `api` da fila: `{ "<conta>": <US$> }`; obrigatório para cada uma.
+  tetosApiUsd             Json                   @default("{}")
   titulo                  String
   /// ideia, projeto_novo, evolucao, reuniao, documento.
   origem                  String

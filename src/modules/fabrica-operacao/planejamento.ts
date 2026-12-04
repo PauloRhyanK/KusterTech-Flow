@@ -68,10 +68,10 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
+  avisarTetoDaFila,
   avisarTrocaNaFila,
   contaAtualDaDemanda,
   filaDaDemanda,
-  gravarAvisosDaChave,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
   rotaNaFilaDoWorker,
@@ -588,14 +588,14 @@ export async function pegarTurno(
       // conta sai dela (F4), com o orçamento da chave
       const demanda = await tx.demanda.findUniqueOrThrow({
         where: { id },
-        select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+        select: { id: true, modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true },
       })
       const fila = await filaDaDemanda(tx, demanda)
       const roteamento = fila
         ? (await rota())(decisao.tipo, { risco: 'medio' }, demanda.modeloEscolhido, fila)
         : (await rota())(decisao.tipo, { risco: 'medio' })
       if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
-        await gravarAvisosDaChave(tx, id, ['teto'], agora)
+        await avisarTetoDaFila(tx, id, fila, agora)
       }
       const semChave = roteamento.rotada
       if (semChave === null) continue
@@ -625,7 +625,7 @@ export async function pegarTurno(
         select: { id: true },
       })
       if (fila && escolha.conta !== null) {
-        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, fila.gastoNaChaveUsd, agora)
+        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, agora)
       }
       return {
         execucaoId: turno.id,

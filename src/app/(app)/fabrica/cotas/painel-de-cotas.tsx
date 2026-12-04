@@ -5,6 +5,7 @@ import type { Cotas } from '@/modules/fabrica-operacao/queries-das-cotas'
 import { FaixaDeCota } from '../_componentes/faixa-de-cota'
 import { ChaveDaConta } from './chave-da-conta'
 import { EditarConta } from './folha-da-conta'
+import { NovaChave } from './nova-chave'
 
 const NOME_DO_EXECUTOR: Record<string, string> = {
   claude: 'Claude',
@@ -110,6 +111,7 @@ export function PainelDeCotas({ cotas, agora }: { cotas: Cotas; agora: Date }) {
           </li>
         ))}
       </ul>
+      {cotas.podeAlterar ? <NovaChave vagasLivres={cotas.vagasLivres} /> : null}
       <div className="space-y-1.5 text-xs text-text-tertiary">
         <p>
           Os números contam só o trabalho da Fábrica, em tokens. Busca com IA e reuniões usam a

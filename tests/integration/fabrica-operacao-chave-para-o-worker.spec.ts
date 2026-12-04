@@ -90,7 +90,7 @@ describe('tarefa da demanda', () => {
           etapaAtual: 'recebida',
           modeloEscolhido: 'claude:sonnet',
           filaDeContas: fila,
-          tetoApiUsd: teto,
+          tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto },
         } as never,
       })
     ).id
@@ -212,7 +212,10 @@ describe('turno do Estúdio', () => {
 
   async function ideiaNaChave() {
     const id = await ideiaEmConversa(a)
-    await db.ideia.update({ where: { id }, data: { filaDeContas: ['fabrica-api'], tetoApiUsd: 5 } })
+    await db.ideia.update({
+      where: { id },
+      data: { filaDeContas: ['fabrica-api'], tetosApiUsd: { 'fabrica-api': 5 } },
+    })
     return id
   }
 
