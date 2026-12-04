@@ -80,7 +80,7 @@ function PlanoParaAvaliar({ plano }: { plano: PlanoDaTriagem }) {
 function FatosDaTrava({ trava }: { trava: CartaoDaTrava }) {
   const fato = 'min-w-0 space-y-1.5 rounded-padrao border border-border bg-surface px-4 py-3'
   return (
-    <section aria-label="Fatos da trava" className="grid gap-3 md:grid-cols-3">
+    <section aria-label="Fatos da trava" className="grid gap-3 lg:grid-cols-3">
       <div className={fato}>
         <h3 className={SUBTITULO}>O que é</h3>
         <p className="break-words text-sm leading-relaxed text-text-primary">{trava.fatos.oQueE}</p>
