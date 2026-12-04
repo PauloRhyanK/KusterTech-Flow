@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
   CLIENTES_FORA_DO_PROJETO,
   configurarIdeia,
@@ -414,6 +415,9 @@ describe('consolidar na demanda de origem', () => {
         nivel: 'APROVAR_DESENHO',
         temTela: false,
         criadaPorId: admin.usuarioId,
+        origem: 'FLOW',
+        etapas: MODELO_PADRAO as never,
+        etapaAtual: 'recebida',
       } as never,
     })
     return d.id
