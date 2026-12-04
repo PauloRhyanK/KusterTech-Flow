@@ -1987,6 +1987,8 @@ model TurnoDePlanejamento {
   @@index([encerradoEm, reservaExpiraEm])
   @@index([demandaId, iniciadoEm])
   @@index([ideiaId, iniciadoEm])
+  /// O atendente do Decidir (D8): os turnos de uma mensagem do dono (`motivo = conversa:<id>:<mensagem>`).
+  @@index([finalidade, motivo])
 }
 
 /// Trilha idempotente da operação: o mesmo `idExterno` com o mesmo conteúdo é `repetido`.

@@ -3,6 +3,7 @@
  * eventos idempotentes. As decisões são as funções puras de `etapas.ts`, `reserva.ts` e `agenda.ts`; aqui só
  * se lê, trava e grava.
  */
+import type { PacoteDoAtendimento } from '@/modules/decidir/atendente-v2'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { conferirMudanca, mudancaSchema, situacaoDaEtapa, type Andamento } from './mudanca'
 import { Prisma } from '@prisma/client'
@@ -109,6 +110,7 @@ export interface TarefaParaWorker {
     | 'especialista'
     | 'consolidar'
     | 'criticar_plano'
+    | 'atender'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -122,6 +124,8 @@ export interface TarefaParaWorker {
   expiraEm: string
   /** Só nos turnos de planejamento (`planejar`/`criticar`): o que o agente precisa ler. */
   planejamento?: PacoteDoTurno
+  /** Só no turno `atender` (D8): a demanda, a trava, as ações válidas e o fim da conversa do Decidir. */
+  atendimento?: PacoteDoAtendimento
   /** Só no turno `conversar` do Estúdio: o pacote da conversa (memória, escopo e ferramentas). */
   conversa?: PacoteDaConversa
   /** Só no turno `especialista` do Estúdio (E12): a conversa, o papel e a pergunta. */
