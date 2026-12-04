@@ -21,7 +21,7 @@ describe('novosAvisos', () => {
         tipoDaConta,
         [],
       ),
-    ).toEqual([{ tipo: 'passou_para_chave' }])
+    ).toEqual([{ tipo: 'passou_para_chave', conta: 'fabrica-api' }])
   })
 
   test('chave para a assinatura: voltou_para_assinatura', () => {
@@ -34,12 +34,12 @@ describe('novosAvisos', () => {
         tipoDaConta,
         [],
       ),
-    ).toEqual([{ tipo: 'voltou_para_assinatura' }])
+    ).toEqual([{ tipo: 'voltou_para_assinatura', conta: 'fabrica-api' }])
   })
 
   test('primeira execução da demanda: na chave avisa, em assinatura não', () => {
     expect(novosAvisos(na(null), na('fabrica-api'), {}, gastos(), tipoDaConta, [])).toEqual([
-      { tipo: 'passou_para_chave' },
+      { tipo: 'passou_para_chave', conta: 'fabrica-api' },
     ])
     expect(novosAvisos(na(null), na('fabrica-reserva'), {}, gastos(), tipoDaConta, [])).toEqual([])
   })

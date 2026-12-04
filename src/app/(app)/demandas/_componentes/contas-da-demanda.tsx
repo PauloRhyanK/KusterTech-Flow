@@ -53,6 +53,8 @@ function textoDoAviso(a: AvisoDaChave, rotulos: ReadonlyMap<string, string>): st
   if (rotulo === undefined) return TEXTO_DO_AVISO[a.tipo]
   if (a.tipo === 'chave_80') return `${rotulo} passou de 80% do teto`
   if (a.tipo === 'teto') return `${rotulo} chegou ao teto`
+  if (a.tipo === 'passou_para_chave') return `Passou para ${rotulo}`
+  if (a.tipo === 'voltou_para_assinatura') return `Saiu de ${rotulo}, voltou para a assinatura`
   return TEXTO_DO_AVISO[a.tipo]
 }
 

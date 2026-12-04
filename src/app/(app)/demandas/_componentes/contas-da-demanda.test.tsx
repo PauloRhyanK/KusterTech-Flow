@@ -74,6 +74,28 @@ describe('ContasDaDemanda', () => {
     expect(screen.getByRole('listitem')).toHaveTextContent('Chave de API chegou ao teto')
   })
 
+  test('avisos de troca citam a chave; sem conta, o texto de antes', () => {
+    render(
+      <ContasDaDemanda
+        demandaId="d1"
+        fila={fila({
+          avisos: [
+            { tipo: 'passou_para_chave', em: '2026-12-01T16:02:00Z', conta: 'fabrica-api' },
+            { tipo: 'voltou_para_assinatura', em: '2026-12-01T15:00:00Z', conta: 'fabrica-api' },
+            { tipo: 'passou_para_chave', em: '2026-12-01T14:00:00Z' },
+          ],
+        })}
+        agora={AGORA}
+        podeMudar={false}
+      />,
+    )
+    expect(screen.getAllByRole('listitem').map((l) => l.textContent)).toEqual([
+      'Passou para Chave de API13:02',
+      'Saiu de Chave de API, voltou para a assinatura12:00',
+      'Passou para a chave de API11:00',
+    ])
+  })
+
   test('sem a chave na fila, não mostra o gasto', () => {
     render(
       <ContasDaDemanda

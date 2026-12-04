@@ -56,8 +56,12 @@ export function novosAvisos(
     // sem conta anterior (primeira execução da demanda), conta como assinatura
     const era = antes.contaAtual === null ? 'assinatura' : tipoDaConta(antes.contaAtual)
     const agora = tipoDaConta(depois.contaAtual)
-    if (era !== 'api' && agora === 'api') avisos.push({ tipo: 'passou_para_chave' })
-    if (era === 'api' && agora !== 'api') avisos.push({ tipo: 'voltou_para_assinatura' })
+    if (era !== 'api' && agora === 'api') {
+      avisos.push({ tipo: 'passou_para_chave', conta: depois.contaAtual })
+    }
+    if (era === 'api' && agora !== 'api') {
+      avisos.push({ tipo: 'voltou_para_assinatura', conta: antes.contaAtual! })
+    }
   }
   const conta = depois.contaAtual
   const teto = tetos[conta]
