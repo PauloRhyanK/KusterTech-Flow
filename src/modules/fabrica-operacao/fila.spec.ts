@@ -69,6 +69,16 @@ describe('validarFila', () => {
   it.each([null, 0])('exige teto com a chave na fila (teto %s)', (teto) => {
     const r = validarFila(fila(['fabrica', 'fabrica-api'], teto), 'claude', 'opus', LIGADAS)
     expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta fabrica-api.' })
+    const comRotulo = validarFila(
+      fila(['fabrica', 'fabrica-api'], teto),
+      'claude',
+      'opus',
+      LIGADAS,
+      {
+        'fabrica-api': 'Chave de API',
+      },
+    )
+    expect(comRotulo).toEqual({ ok: false, erro: 'Falta o teto da conta Chave de API.' })
   })
 
   it('recusa teto da chave abaixo de US$ 0,01 e aceita 0,01', () => {
@@ -143,6 +153,13 @@ describe('validarTetos', () => {
   it('pede o teto da chave que está sem', () => {
     const r = validarTetos(['fabrica-api', 'fabrica-api-2'], { 'fabrica-api': 5 }, ligadas)
     expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta fabrica-api-2.' })
+  })
+
+  it('com os rótulos, a mensagem de teto faltando traz o rótulo', () => {
+    const r = validarTetos(['fabrica-api', 'fabrica-api-2'], { 'fabrica-api': 5 }, ligadas, {
+      'fabrica-api-2': 'Chave do cliente X',
+    })
+    expect(r).toEqual({ ok: false, erro: 'Falta o teto da conta Chave do cliente X.' })
   })
 
   it('recusa teto abaixo do mínimo', () => {

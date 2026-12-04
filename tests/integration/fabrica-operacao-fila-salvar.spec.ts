@@ -132,7 +132,7 @@ describe('alterarFilaDaDemanda', () => {
     ).rejects.toThrow(ErroDeDominio)
     await expect(
       alterarFilaDaDemanda(admin, id, { contas: ['fabrica-api'], tetos: {} }),
-    ).rejects.toThrow('Falta o teto da conta fabrica-api.')
+    ).rejects.toThrow('Falta o teto da conta Chave de API.')
   })
 
   test('fila sem modelo escolhido na demanda é recusada', async () => {
@@ -204,7 +204,7 @@ describe('alterarFilaDaDemanda', () => {
         contas: ['fabrica-api', 'fabrica-api-2'],
         tetos: { 'fabrica-api': 30 },
       }),
-    ).rejects.toThrow('Falta o teto da conta fabrica-api-2.')
+    ).rejects.toThrow('Falta o teto da conta Chave do cliente X.')
     await expect(
       alterarFilaDaDemanda(admin, id, {
         contas: ['fabrica-api'],
@@ -310,7 +310,7 @@ describe('criarDemanda com fila', () => {
 
   test('fila inválida não cria a demanda', async () => {
     await expect(criarDemanda(admin, entrada({ filaDeContas: ['fabrica-api'] }))).rejects.toThrow(
-      'Falta o teto da conta fabrica-api.',
+      'Falta o teto da conta Chave de API.',
     )
     expect(await db.demanda.count()).toBe(0)
   })
@@ -349,7 +349,7 @@ describe('criarIdeiaDaDemanda com fila', () => {
     ).rejects.toThrow(SEM_MODELO)
     await expect(
       criarIdeiaDaDemanda(admin, ideia({ filaDeContas: ['fabrica-api'] }), AGORA),
-    ).rejects.toThrow('Falta o teto da conta fabrica-api.')
+    ).rejects.toThrow('Falta o teto da conta Chave de API.')
     await expect(
       criarIdeiaDaDemanda(
         admin,

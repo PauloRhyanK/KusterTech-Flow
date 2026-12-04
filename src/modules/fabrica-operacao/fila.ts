@@ -19,6 +19,7 @@ export function validarFila(
   executor: ContaLigada['executor'],
   modelo: string,
   ligadas: readonly ContaLigada[],
+  rotulos: Readonly<Record<string, string>> = {},
 ): ResultadoDaFila {
   if (fila.contas.length === 0) return { ok: true }
   if (new Set(fila.contas).size !== fila.contas.length) {
@@ -42,7 +43,7 @@ export function validarFila(
       return { ok: false, erro: `A conta ${conta.chave} não tem esse modelo.` }
     }
   }
-  return validarTetos(fila.contas, fila.tetos, ligadas)
+  return validarTetos(fila.contas, fila.tetos, ligadas, rotulos)
 }
 
 /** A fila contém alguma conta de chave de API? */
@@ -67,6 +68,7 @@ export function validarTetos(
   contas: readonly string[],
   tetos: Readonly<Record<string, number>>,
   ligadas: readonly ContaLigada[],
+  rotulos: Readonly<Record<string, string>> = {},
 ): ResultadoDaFila {
   for (const chave of Object.keys(tetos)) {
     if (!contas.includes(chave) || !ehApi(chave, ligadas)) {
@@ -77,7 +79,7 @@ export function validarTetos(
     if (!ehApi(chave, ligadas)) continue
     const teto = tetos[chave]
     if (teto === undefined || !(teto > 0))
-      return { ok: false, erro: `Falta o teto da conta ${chave}.` }
+      return { ok: false, erro: `Falta o teto da conta ${rotulos[chave] ?? chave}.` }
     if (teto < TETO_MINIMO_USD) return { ok: false, erro: TETO_ABAIXO_DO_MINIMO }
   }
   return { ok: true }

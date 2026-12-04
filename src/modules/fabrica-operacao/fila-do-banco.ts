@@ -29,11 +29,17 @@ export async function conferirFilaParaSalvar(
       'Esse modelo não está disponível. Escolha outro ou deixe a Fábrica escolher.',
     )
   }
+  const linhas = await tx.contaDeExecucao.findMany({
+    where: { chave: { in: [...e.contas] } },
+    select: { chave: true, rotulo: true },
+  })
+  const rotulos = Object.fromEntries(linhas.map((l) => [l.chave, l.rotulo]))
   const r = validarFila(
     { contas: e.contas, tetos: e.tetos },
     escolha.executor as 'claude' | 'codex' | 'agy',
     escolha.modelo,
     ligadas,
+    rotulos,
   )
   if (!r.ok) throw new ErroDeDominio(r.erro)
   return { ...e.tetos }
