@@ -133,7 +133,7 @@ describe('levarDemandaAoEstudio', () => {
     const r = await levarDemandaAoEstudio(admin, demandaId, AGORA)
 
     const fontes = await db.fonteDeConhecimento.findMany({ where: { ideiaId: r.ideiaId } })
-    expect(fontes.map((f) => f.nome)).toEqual(['briefing.txt'])
+    expect(fontes.map((f) => f.titulo)).toEqual(['briefing.txt'])
   })
 
   test('reabre a ideia aberta ligada à demanda em vez de criar outra', async () => {

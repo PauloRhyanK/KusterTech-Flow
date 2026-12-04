@@ -22,6 +22,6 @@ describe('LevarAoEstudio', () => {
   test('o botão começa habilitado e sem erro na tela', () => {
     render(<LevarAoEstudio demandaId={ID} />)
     expect(screen.getByRole('button', { name: 'Levar ao Estúdio' })).toBeEnabled()
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
   })
 })
