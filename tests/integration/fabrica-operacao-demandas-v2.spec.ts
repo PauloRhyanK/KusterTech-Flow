@@ -314,6 +314,48 @@ describe('sincronizarDemandasV2', () => {
     expect((await demanda(id)).espera).toBeNull()
   })
 
+  test('a trava da etapa leva o detalhe estruturado com as tentativas (D3)', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const etapa = await db.etapaOperacional.findFirstOrThrow()
+    for (const [i, codigo] of [1, 1, 1].entries()) {
+      await db.execucaoOperacional.create({
+        data: {
+          etapaId: etapa.id,
+          tentativa: i + 1,
+          papel: 'engenheiro',
+          finalidade: 'verificar',
+          resultado: { tipo: 'verificacao', sha: 'a'.repeat(40), codigo },
+          encerradaEm: new Date(AGORA.getTime() - (3 - i) * 60_000),
+        },
+      })
+    }
+    const longo = `verificação falhou 3 vezes: ${'x'.repeat(5000)} Unable to find a label`
+    await db.etapaOperacional.updateMany({
+      data: { estado: 'bloqueada', motivo: longo, correcoes: 2 },
+    })
+    await sincronizarDemandasV2(AGORA)
+    expect(await demanda(id)).toMatchObject({ espera: 'travada' })
+    const ev = await db.eventoDaDemanda.findFirstOrThrow({
+      where: { demandaId: id, tipo: 'travada' },
+      orderBy: { seq: 'desc' },
+    })
+    const dados = ev.dados as { motivo: string; detalhe: Record<string, unknown> }
+    expect(dados.motivo.length).toBeLessThanOrEqual(300)
+    expect(dados.detalhe).toMatchObject({
+      etapa: etapa.chave,
+      categoria: 'codigo',
+      correcoes: 2,
+      tentativas: [
+        { acao: 'verificar', resultado: 'A verificação falhou (código 1)' },
+        { acao: 'verificar' },
+        { acao: 'verificar' },
+      ],
+    })
+    expect(String(dados.detalhe.motivo)).toHaveLength(4000)
+    expect(String(dados.detalhe.motivo).endsWith('Unable to find a label')).toBe(true)
+  })
+
   test('"tentar de novo" do dono destrava a etapa bloqueada antes dele e zera falhas e correções', async () => {
     const id = await demandaComPlano()
     await sincronizarDemandasV2(AGORA)

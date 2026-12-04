@@ -5,7 +5,9 @@
  */
 import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
+import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
+import { detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -89,7 +91,14 @@ export interface FotoDaDemandaV2 {
   ultimoAjuste?: { versao: number; texto: string } | null
   /** Teste no navegador (M5b): dá para fazer aqui (repositório que se publica sozinho e plano com telas)
    *  e se já falhou tecnicamente o limite de vezes neste commit. */
-  teste?: { possivel: boolean; esgotado: boolean }
+  teste?: {
+    possivel: boolean
+    esgotado: boolean
+    /** Os turnos do teste que falharam neste commit: vão no detalhe da trava (D3). */
+    falhas?: { em: Date; resultado: unknown }[]
+  }
+  /** A primeira etapa bloqueada com as execuções: os fatos da trava para o Decidir (D3). */
+  travaDaEtapa?: EtapaTravada | null
 }
 
 export type DecisaoDoDesenho = { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string }
@@ -234,10 +243,18 @@ function soDesenhoAprovado(f: FotoDaDemandaV2): boolean {
   )
 }
 
-function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
+interface Problema {
+  motivo: string
+  detalhe?: DetalheDaTrava
+}
+
+function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
   const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
-  if (bloqueada)
-    return `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
+  if (bloqueada) {
+    const motivo = `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
+    const trava = f.travaDaEtapa?.chave === bloqueada.chave ? f.travaDaEtapa : null
+    return trava ? { motivo, detalhe: detalheDaEtapa(trava) } : motivo
+  }
   if (f.marco === 'desenho' && !f.desenho && !temTelasDoEstudio(f)) {
     return 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
   }
@@ -245,7 +262,10 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
     return MOTIVO_CONFERIR_TELAS
   }
   if (f.marco === 'testada' && f.teste?.esgotado) {
-    return 'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.'
+    const motivo =
+      'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.'
+    const falhas = f.teste.falhas ?? []
+    return falhas.length > 0 ? { motivo, detalhe: detalheDoTeste(falhas) } : motivo
   }
   if (
     f.semResponsavel === true &&
@@ -345,11 +365,17 @@ function passoDasTelasDoEstudio(
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
-  const travar = (motivo: string): PassoDaDemanda => ({
-    tipo: 'evento',
-    chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
-    evento: { tipo: 'travada', dados: { motivo: motivo.slice(0, 300), url: null } },
-  })
+  const travar = (p: Problema | string): PassoDaDemanda => {
+    const { motivo, detalhe } = typeof p === 'string' ? { motivo: p, detalhe: undefined } : p
+    return {
+      tipo: 'evento',
+      chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
+      evento: {
+        tipo: 'travada',
+        dados: { motivo: motivo.slice(0, 300), url: null, ...(detalhe ? { detalhe } : {}) },
+      },
+    }
+  }
   const problema = problemaDaDemanda(f)
   if (problema !== null) return f.espera === 'travada' ? null : travar(problema)
   // o desenho depois dos problemas: uma etapa travada aparece para o dono mesmo com desenho pendente

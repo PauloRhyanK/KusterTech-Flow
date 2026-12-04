@@ -40,6 +40,10 @@ const DE_CONFIGURACAO: readonly RegExp[] = [
   /manifest unknown|pull access denied|repository does not exist/,
 ]
 
+/** O texto é de algo que só o dono ajusta (chave, orçamento, config do repositório). */
+export const ehMotivoDeConfiguracao = (motivo: string) =>
+  DE_CONFIGURACAO.some((p) => p.test(motivo))
+
 /** Parece máquina, mas é o próprio commit: conflito com a base ou export recusado (symlink, caminho). */
 const DO_CODIGO = /conflito|conflict|export inválido|ExportInvalido/i
 
@@ -50,7 +54,7 @@ export function classificarFalha(
   if (r.tipo === 'erro_de_configuracao') return 'configuracao'
   if (r.tipo !== 'falha_tecnica' || typeof r.motivo !== 'string') return 'codigo'
   const motivo = r.motivo
-  if (DE_CONFIGURACAO.some((p) => p.test(motivo))) return 'configuracao'
+  if (ehMotivoDeConfiguracao(motivo)) return 'configuracao'
   if (DO_CODIGO.test(motivo)) return 'codigo'
   if (DE_AMBIENTE.some((p) => p.test(motivo))) return 'ambiente'
   return 'codigo'
