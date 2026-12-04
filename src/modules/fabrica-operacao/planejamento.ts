@@ -24,6 +24,7 @@ import {
   type ItemParaOPlanejador,
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
+import { gastoDaChave } from './roteamento'
 import { comChave } from './chave-para-o-worker'
 import { proximaTentativa } from './agenda'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
@@ -625,7 +626,7 @@ export async function pegarTurno(
         select: { id: true },
       })
       if (fila && escolha.conta !== null) {
-        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, fila.gastoNaChaveUsd, agora)
+        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, gastoDaChave(fila), agora)
       }
       return {
         execucaoId: turno.id,

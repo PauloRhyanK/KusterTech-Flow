@@ -66,13 +66,14 @@ import {
   rotearNaFila,
   type ContaLigada,
   type ContextoDaFila,
+  gastoDaChave,
   type Rotada,
   type Roteamento,
   type Executor,
   type TipoDeTarefa,
 } from './roteamento'
 import { chaveDaResposta, comChave } from './chave-para-o-worker'
-import { chaveOcupadaNaDemanda, ehContaDaChave, gastoNaChaveDaDemanda } from './gasto-na-chave'
+import { contasOcupadasNaDemanda, ehContaDaChave, gastoPorContaDaDemanda } from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
@@ -314,17 +315,17 @@ export async function filaDaDemanda(
   demanda: { id: string; filaDeContas: string[]; tetosApiUsd: Prisma.JsonValue },
 ): Promise<ContextoDaFila | null> {
   if (demanda.filaDeContas.length === 0) return null
-  const [gastoNaChaveUsd, chaveOcupada] = await Promise.all([
-    gastoNaChaveDaDemanda(tx, demanda.id),
-    chaveOcupadaNaDemanda(tx, demanda.id),
+  const [gastos, ocupadas] = await Promise.all([
+    gastoPorContaDaDemanda(tx, demanda.id),
+    contasOcupadasNaDemanda(tx, demanda.id),
   ])
   return {
     fila: {
       contas: demanda.filaDeContas,
       tetos: lerTetosDoBanco(demanda.tetosApiUsd),
     },
-    gastoNaChaveUsd,
-    chaveOcupada,
+    gastos,
+    ocupadas,
   }
 }
 
@@ -1460,7 +1461,7 @@ async function oferecerGate(
         demanda.id,
         contaAnterior,
         escolha.conta,
-        fila.gastoNaChaveUsd,
+        gastoDaChave(fila),
         agora,
       )
     }
@@ -1734,7 +1735,7 @@ export async function pegarTarefa(
         demandaDaLinha,
         contaAnterior,
         escolha.conta,
-        filaDaLinha.gastoNaChaveUsd,
+        gastoDaChave(filaDaLinha),
         agora,
       )
     }
@@ -1920,7 +1921,7 @@ async function avisarGastoNaChave(
   })
   const demandaId = revisao.plano.demandaId
   const { ja, teto } = await avisosDaDemanda(tx, demandaId)
-  const depois = await gastoNaChaveDaDemanda(tx, demandaId) // já inclui este custo
+  const depois = (await gastoPorContaDaDemanda(tx, demandaId)).get(execucao.conta) ?? 0 // já inclui este custo
   const conta = execucao.conta
   const avisos = novosAvisos(
     { contaAtual: conta, gasto: depois - custoUsd },

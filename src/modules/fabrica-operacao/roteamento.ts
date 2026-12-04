@@ -211,23 +211,30 @@ export function decidirNoEstudio(
 /** O orçamento vai ao worker com 4 casas (a precisão do custo no banco), sem resto de ponto flutuante. */
 export const emQuatroCasas = (usd: number) => Math.round(usd * 10_000) / 10_000
 
-/** A fila da demanda (ou ideia) e quanto ela já gastou na chave de API. */
+/** A fila da demanda (ou ideia), o que ela já gastou em cada chave de API e quais chaves estão em uso. */
 export interface ContextoDaFila {
   fila: FilaDeContas
-  gastoNaChaveUsd: number
+  /** Gasto em USD por conta de chave de API; conta sem gasto não aparece (vale zero). */
+  gastos: ReadonlyMap<string, number>
   /**
-   * A demanda já tem uma execução ou turno aberto na chave: uma segunda tarefa levaria o mesmo orçamento
+   * Chaves com execução ou turno aberto da demanda: uma segunda tarefa na mesma chave levaria o mesmo orçamento
    * restante e estouraria o teto. A fila pula a chave ocupada como pula uma conta sem cota.
    */
-  chaveOcupada?: boolean
+  ocupadas: ReadonlySet<string>
 }
+
+/**
+ * Provisório (Tarefa 4: os avisos passam a ser por conta): o gasto da chave `fabrica-api`, que os avisos de
+ * troca e de teto ainda leem como um número só.
+ */
+export const gastoDaChave = (ctx: ContextoDaFila) => ctx.gastos.get('fabrica-api') ?? 0
 
 /**
  * Quem roda a tarefa pela fila de contas do dono: a primeira conta livre, na ordem da fila. Assinatura livre =
  * ligada e declarada (está em `contas`) e sem `semCotaAte` futuro; a chave (`api`) também precisa de gasto
  * abaixo do teto (estrito). Implementação, leitura e desenho usam o modelo escolhido; as outras tarefas, o da
  * `MATRIZ` quando a conta o tem. Conta que não é a primeira da fila é troca registrada, com o motivo da primeira.
- * A chave já ocupada por outra execução da demanda (`chaveOcupada`) também é pulada (`ocupada`). Nenhuma livre:
+ * Cada chave tem o teto e o gasto dela; a chave já ocupada por outra execução da demanda (`ocupadas`) também é pulada (`ocupada`). Nenhuma livre:
  * espera até a primeira volta de cota conhecida (ou null), com o motivo da primeira conta da fila. Nunca sai da
  * fila nem do executor.
  * `verificar` ignora a fila (F4). Quem chama não passa fila vazia: ela segue o caminho sem fila.
@@ -247,9 +254,11 @@ export function decidirPelaFila(
     return { decisao: { escolha: escolher(tarefa, risco), trocou: null }, orcamentoUsd: null }
   }
   const { contas: fila } = ctx.fila
-  // provisório (até o teto por conta no roteamento): o teto da chave `fabrica-api`
-  const tetoDaChave = ctx.fila.tetos['fabrica-api'] ?? null
-  const restante = tetoDaChave === null ? 0 : tetoDaChave - ctx.gastoNaChaveUsd
+  /** O que resta do teto da chave; sem teto, zero (não é livre). */
+  const restanteDe = (chave: string) => {
+    const teto = ctx.fila.tetos[chave]
+    return teto === undefined ? 0 : teto - (ctx.gastos.get(chave) ?? 0)
+  }
   const voltas: Date[] = []
   let primeira: MotivoDaTroca | null = null
   for (const chave of fila) {
@@ -267,9 +276,9 @@ export function decidirPelaFila(
                 modeloEscolhido.modelo !== null &&
                 !conta.modelos.includes(modeloEscolhido.modelo))
             ? 'desligada'
-            : conta.tipo === 'api' && !(restante > 0)
+            : conta.tipo === 'api' && !(restanteDe(chave) > 0)
               ? 'teto'
-              : conta.tipo === 'api' && ctx.chaveOcupada === true
+              : conta.tipo === 'api' && ctx.ocupadas.has(chave)
                 ? 'ocupada'
                 : null
     if (motivo !== null) {
@@ -288,7 +297,7 @@ export function decidirPelaFila(
         escolha: { executor: conta!.executor, conta: chave, modelo },
         trocou: primeira === null ? null : { de: fila[0]!, motivo: primeira },
       },
-      orcamentoUsd: conta!.tipo === 'api' ? emQuatroCasas(restante) : null,
+      orcamentoUsd: conta!.tipo === 'api' ? emQuatroCasas(restanteDe(chave)) : null,
     }
   }
   return {

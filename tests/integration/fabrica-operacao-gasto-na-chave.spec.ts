@@ -3,8 +3,8 @@ import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
-  gastoNaChaveDaDemanda,
-  gastoNaChaveDaIdeia,
+  gastoPorContaDaDemanda,
+  gastoPorContaDaIdeia,
 } from '@/modules/fabrica-operacao/gasto-na-chave'
 import { pegarTurno } from '@/modules/fabrica-operacao/planejamento'
 import { receberResultadoDoWorker } from '@/modules/fabrica-operacao/recepcao'
@@ -172,7 +172,7 @@ describe('gasto na chave de API', () => {
     const outra = await criarDemanda(['fabrica-api'], 10)
     await plano(outra, [etapa('z')])
     await execucoesEncerradas(outra, [['fabrica-api', 4]])
-    expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(3.75)
+    expect((await gastoPorContaDaDemanda(db, demandaId)).get('fabrica-api') ?? 0).toBe(3.75)
   })
 
   test('turno do Estúdio na chave com a demanda entra na soma; o da ideia fica na ideia', async () => {
@@ -187,12 +187,12 @@ describe('gasto na chave de API', () => {
     ).id
     await turnoNaConta('fabrica-api', 0.75, { ideiaId })
     await turnoNaConta('fabrica', 2, { ideiaId })
-    expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(1.75)
-    expect(await gastoNaChaveDaIdeia(db, ideiaId)).toBe(0.75)
+    expect((await gastoPorContaDaDemanda(db, demandaId)).get('fabrica-api') ?? 0).toBe(1.75)
+    expect((await gastoPorContaDaIdeia(db, ideiaId)).get('fabrica-api') ?? 0).toBe(0.75)
   })
 
   test('sem gasto nenhum: zero', async () => {
-    expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(0)
+    expect((await gastoPorContaDaDemanda(db, demandaId)).get('fabrica-api') ?? 0).toBe(0)
   })
 })
 
@@ -281,7 +281,7 @@ describe('custo no resultado do worker', () => {
       ),
     ).toBe('aplicado')
     expect((await execucao(t!.execucaoId)).custoUsd?.toFixed(4)).toBe('1.5000')
-    expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(1.5)
+    expect((await gastoPorContaDaDemanda(db, demandaId)).get('fabrica-api') ?? 0).toBe(1.5)
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
     // a primeira execução já foi na chave
     expect(demanda.avisosDaChave).toEqual([{ tipo: 'passou_para_chave', em: AGORA.toISOString() }])
@@ -307,7 +307,7 @@ describe('custo no resultado do worker', () => {
       { tipo: 'custo_nao_informado', em: depois(1).toISOString() },
     ])
     // conta como zero no gasto
-    expect(await gastoNaChaveDaDemanda(db, demandaId)).toBe(0)
+    expect((await gastoPorContaDaDemanda(db, demandaId)).get('fabrica-api') ?? 0).toBe(0)
   })
 
   test('reconciliar sem custoUsd numa execução da chave não avisa custo não informado', async () => {

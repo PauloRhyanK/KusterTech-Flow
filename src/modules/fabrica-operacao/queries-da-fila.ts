@@ -4,7 +4,7 @@ import type { AvisoDaChave } from './avisos-da-chave'
 import { type ContaParaAFila, lerModeloEscolhido, type OpcaoDaFila, opcoesDaFila } from './contas'
 import { contasLigadas } from './contas-do-banco'
 import { lerTetosDoBanco } from './fila'
-import { gastoNaChaveDaDemanda } from './gasto-na-chave'
+import { gastoPorContaDaDemanda } from './gasto-na-chave'
 import { decidirPelaFila, type MotivoDaTroca, PODE_TROCAR_DE_EXECUTOR } from './roteamento'
 import { contextoDeContas, semCotaAte } from './service'
 
@@ -69,10 +69,10 @@ export async function obterFilaDaDemanda(
   const avisos = lerAvisos(d.avisosDaChave)
   if (!d.modeloEscolhido && d.filaDeContas.length === 0 && avisos.length === 0) return null
 
-  const [todas, ligadas, gastoUsd, aberta] = await Promise.all([
+  const [todas, ligadas, gastos, aberta] = await Promise.all([
     db.contaDeExecucao.findMany({ select: { chave: true, rotulo: true, tipo: true } }),
     contasLigadas(),
-    gastoNaChaveDaDemanda(db, demandaId),
+    gastoPorContaDaDemanda(db, demandaId),
     db.execucaoOperacional.findFirst({
       where: {
         encerradaEm: null,
@@ -117,7 +117,7 @@ export async function obterFilaDaDemanda(
         'implementacao',
         'baixo',
         escolha,
-        { fila: { contas: d.filaDeContas, tetos }, gastoNaChaveUsd: gastoUsd },
+        { fila: { contas: d.filaDeContas, tetos }, gastos, ocupadas: new Set() },
         declaradas,
         semCota,
         agora,
@@ -145,7 +145,8 @@ export async function obterFilaDaDemanda(
   return {
     contas: d.filaDeContas.map(opcao),
     tetos,
-    gastoUsd,
+    // provisório (Tarefa 4: um gasto por conta no cartão): o gasto da chave `fabrica-api`
+    gastoUsd: gastos.get('fabrica-api') ?? 0,
     situacao,
     avisos,
     opcoes,

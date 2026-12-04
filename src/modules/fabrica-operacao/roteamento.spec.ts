@@ -399,7 +399,8 @@ describe('decidirNoEstudio', () => {
     const opus = { executor: 'claude' as const, conta: 'fabrica', modelo: 'opus' }
     const fila = (gasto = 10, contas = ['fabrica-reserva', 'fabrica-api']) => ({
       fila: { contas, tetos: { 'fabrica-api': 50 } },
-      gastoNaChaveUsd: gasto,
+      gastos: new Map([['fabrica-api', gasto]]),
+      ocupadas: new Set<string>(),
     })
 
     test('reserva sem cota → fabrica-api com o orçamento, troca registrada', () => {
@@ -487,7 +488,8 @@ describe('decidirPelaFila', () => {
     fila: { contas: string[]; tetos: Record<string, number> } = FILA,
   ) => ({
     fila,
-    gastoNaChaveUsd: gasto,
+    gastos: new Map([['fabrica-api', gasto]]),
+    ocupadas: new Set<string>(),
   })
   const reservaAte15 = new Map([['fabrica-reserva', QUINZE]])
   const contas = [PRINCIPAL, RESERVA, API]
@@ -606,6 +608,58 @@ describe('decidirPelaFila', () => {
     })
   })
 
+  describe('tetos e gastos por conta', () => {
+    const TRES = {
+      contas: ['fabrica-reserva', 'fabrica-api', 'fabrica-api-2'],
+      tetos: { 'fabrica-api': 10, 'fabrica-api-2': 5 },
+    }
+    const API2 = { ...API, chave: 'fabrica-api-2', ordem: 1 }
+    const tres = [PRINCIPAL, RESERVA, API, API2]
+    const decidir = (gastos: [string, number][], ocupadas: string[] = []) =>
+      decidirPelaFila(
+        'implementacao',
+        'medio',
+        SONNET,
+        { fila: TRES, gastos: new Map(gastos), ocupadas: new Set(ocupadas) },
+        tres,
+        reservaAte15,
+        MEIO_DIA,
+      )
+
+    test('a primeira chave no teto → a segunda, com o restante dela e o motivo da primeira conta', () => {
+      expect(decidir([['fabrica-api', 10]])).toEqual({
+        decisao: {
+          escolha: { executor: 'claude', conta: 'fabrica-api-2', modelo: 'sonnet' },
+          trocou: { de: 'fabrica-reserva', motivo: 'sem_cota' },
+        },
+        orcamentoUsd: 5,
+      })
+    })
+
+    test('o orçamento é o restante da conta escolhida', () => {
+      expect(decidir([['fabrica-api', 2.5]])).toMatchObject({
+        decisao: { escolha: { conta: 'fabrica-api' } },
+        orcamentoUsd: 7.5,
+      })
+    })
+
+    test('a primeira chave ocupada → a segunda', () => {
+      expect(decidir([], ['fabrica-api'])).toMatchObject({
+        decisao: { escolha: { conta: 'fabrica-api-2' } },
+        orcamentoUsd: 5,
+      })
+    })
+
+    test('as duas chaves no teto → espera a reserva', () => {
+      expect(
+        decidir([
+          ['fabrica-api', 10],
+          ['fabrica-api-2', 6],
+        ]),
+      ).toEqual({ espera: QUINZE, motivo: 'sem_cota' })
+    })
+  })
+
   test('chave ocupada é pulada como sem cota: [chave, reserva] → reserva, troca por ocupada', () => {
     const chavePrimeiro = {
       contas: ['fabrica-api', 'fabrica-reserva'],
@@ -616,7 +670,7 @@ describe('decidirPelaFila', () => {
         'implementacao',
         'medio',
         SONNET,
-        { ...ctx(0, chavePrimeiro), chaveOcupada: true },
+        { ...ctx(0, chavePrimeiro), ocupadas: new Set(['fabrica-api']) },
         contas,
         SEM_NADA,
         MEIO_DIA,
@@ -636,7 +690,7 @@ describe('decidirPelaFila', () => {
         'implementacao',
         'medio',
         SONNET,
-        { ...ctx(0), chaveOcupada: true },
+        { ...ctx(0), ocupadas: new Set(['fabrica-api']) },
         contas,
         reservaAte15,
         MEIO_DIA,
@@ -650,7 +704,7 @@ describe('decidirPelaFila', () => {
     expect(
       decidirPelaFila(
         ...args,
-        { ...ctx(0, soChave), chaveOcupada: true },
+        { ...ctx(0, soChave), ocupadas: new Set(['fabrica-api']) },
         contas,
         SEM_NADA,
         MEIO_DIA,
@@ -1000,7 +1054,7 @@ describe('decidirPelaFila', () => {
     test('chave ocupada e sem outra conta livre → espera com o motivo ocupada', () => {
       const ocupada = {
         ...ctx(10, { contas: ['fabrica-api', 'fabrica-reserva'], tetos: { 'fabrica-api': 50 } }),
-        chaveOcupada: true,
+        ocupadas: new Set(['fabrica-api']),
       }
       const args = [
         'implementacao',
