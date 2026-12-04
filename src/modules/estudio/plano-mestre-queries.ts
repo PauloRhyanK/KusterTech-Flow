@@ -53,6 +53,8 @@ export interface AndamentoDoPlano {
     titulo: string
     /** A demanda na Fábrica (o cartão leva a ela). */
     href: string
+    /** A página de acompanhamento da filha no Estúdio. */
+    acompanhar: string
     andamento: AndamentoDaFilha
   }[]
   /** Pendências abertas que seguram filhas, com o rótulo do painel e o atalho para responder. */
@@ -125,6 +127,7 @@ export async function obterAndamentoDoPlano(
       ordem: filhas[i]!.ordem,
       titulo: d.titulo,
       href: `/demandas/${d.id}`,
+      acompanhar: `/estudio/demandas/${d.id}`,
       andamento: andamentoDaFilha(filhas[i]!, filhas, ids, textos),
     })),
     pendencias,
@@ -140,7 +143,12 @@ export const MONTANDO = 'O parceiro está montando o plano…'
 
 export interface DemandaNaTela extends DemandaNoPlano {
   /** Depois de aprovado: o estado vivo da filha e o link para ela (Task 24). */
-  andamento: { tipo: AndamentoDaFilha['tipo']; rotulo: string; href: string } | null
+  andamento: {
+    tipo: AndamentoDaFilha['tipo']
+    rotulo: string
+    href: string
+    acompanhar?: string
+  } | null
 }
 
 export interface PlanoMestreNaTela {
@@ -238,7 +246,14 @@ export async function obterPlanoMestre(
       const f = porOrdem.get(d.numero)
       return {
         ...d,
-        andamento: f ? { tipo: f.andamento.tipo, rotulo: f.andamento.rotulo, href: f.href } : null,
+        andamento: f
+          ? {
+              tipo: f.andamento.tipo,
+              rotulo: f.andamento.rotulo,
+              href: f.href,
+              acompanhar: f.acompanhar,
+            }
+          : null,
       }
     })
     leva = resumoDoPlanoMestre(conteudo, {
