@@ -206,6 +206,8 @@ export function CabecalhoDoItem({
                   key={a.chave}
                   type="button"
                   variant={i === 0 ? 'default' : 'outline'}
+                  // no celular o rótulo longo quebra a linha em vez de passar da borda do cartão
+                  className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left"
                   disabled={desabilitado || !onAcao}
                   onClick={() => onAcao?.(a.chave)}
                 >
