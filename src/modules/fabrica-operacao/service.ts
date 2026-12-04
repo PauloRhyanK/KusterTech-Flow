@@ -15,7 +15,7 @@ import { conferirReutilizacao } from '@/modules/conhecimento/model'
 import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
-import { ehFalhaDeAmbiente } from './falhas'
+import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente } from './falhas'
 import {
   avisoSaiUmaVez,
   jaFoiAvisado,
@@ -1728,6 +1728,11 @@ async function aplicarResultadoDeGate(
       ],
       skipDuplicates: true,
     })
+    // o gate rodou até o fim: a máquina voltou, a sequência de ambiente recomeça
+    await tx.etapaOperacional.updateMany({
+      where: { id: execucao.etapaId, falhasDeAmbiente: { gt: 0 } },
+      data: { falhasDeAmbiente: 0 },
+    })
     return
   }
   // a etapa só recua ou bloqueia se ainda espera por este gate neste SHA
@@ -1757,13 +1762,21 @@ async function aplicarResultadoDeGate(
     })
     if (!etapa) return
     const falhasDeAmbiente = etapa.falhasDeAmbiente + 1
+    const nome = finalidade === 'verificar' ? 'verificação' : 'revisão'
     await tx.etapaOperacional.updateMany({
       where: daEtapa,
-      data: {
-        falhasDeAmbiente,
-        motivo: `esperando a máquina: ${motivo}`,
-        proximaTentativaEm: proximaTentativaDeAmbiente(falhasDeAmbiente, agora),
-      },
+      data:
+        falhasDeAmbiente >= MAX_FALHAS_DE_AMBIENTE
+          ? {
+              falhasDeAmbiente,
+              estado: 'bloqueada',
+              motivo: `a máquina falhou ${falhasDeAmbiente} vezes seguidas na ${nome}: ${motivo}`,
+            }
+          : {
+              falhasDeAmbiente,
+              motivo: `esperando a máquina: ${motivo}`,
+              proximaTentativaEm: proximaTentativaDeAmbiente(falhasDeAmbiente, agora),
+            },
     })
     return
   }

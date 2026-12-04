@@ -26,7 +26,7 @@ import {
 } from '@/modules/conhecimento/service'
 import { comChave } from './chave-para-o-worker'
 import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
-import { contaParaOTetoDoTeste, ehFalhaDeAmbiente } from './falhas'
+import { contaParaOTetoDoTeste, ehFalhaDeAmbiente, testeEsgotado } from './falhas'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
@@ -749,7 +749,7 @@ async function oferecerTeste(
     })
     if (anteriores.some((t) => t.encerradoEm === null || !t.falhou)) continue // em curso ou já testado
     // a sincronização trava para o dono; falha da máquina não gasta tentativa (D2)
-    if (anteriores.filter(contaParaOTetoDoTeste).length >= MAX_FALHAS_DO_TESTE) continue
+    if (testeEsgotado(anteriores, MAX_FALHAS_DO_TESTE)) continue
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
     // comparação visual (E20): a versão aprovada vigente de cada rota com tela, lida agora

@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import {
+  MAX_FALHAS_DE_AMBIENTE,
   classificarFalha,
   contaParaOTetoDoTeste,
   ehFalhaDeAmbiente,
   problemaDaMaquina,
+  testeEsgotado,
 } from './falhas'
 
 const tecnica = (motivo: string) => ({ tipo: 'falha_tecnica', motivo })
@@ -11,7 +13,9 @@ const tecnica = (motivo: string) => ({ tipo: 'falha_tecnica', motivo })
 describe('classificarFalha', () => {
   test.each([
     'erro no worker: OSError: [Errno 28] No space left on device',
-    'erro no worker: ErroDeGit: git merge falhou (código 128)',
+    'erro no worker: ErroDeGit: git fetch falhou (código 128)',
+    'erro no worker: ErroDeGit: git merge passou de 120 s',
+    'erro no worker: TimeoutExpired: Command timed out',
     'erro no worker: interrompido',
     'o Claude terminou com código 1 sem resultado',
     'o Codex terminou com código 2 sem resultado',
@@ -70,7 +74,40 @@ describe('classificarFalha', () => {
   })
 })
 
+describe('o que parece máquina mas não é (revisão)', () => {
+  test.each([
+    ['erro no worker: ErroDeGit: git push falhou (código 1)', 'codigo'],
+    ['erro no worker: ErroDoGitHub: POST /repos/o/r/pulls: HTTP 422', 'codigo'],
+    ["erro no worker: KeyError: 'sha'", 'codigo'],
+    ['verificador: config de contêiner inválida: imagem vazia', 'configuracao'],
+    ['verificador: comando inválido', 'configuracao'],
+    ['verificador: docker pull node:99: manifest unknown', 'configuracao'],
+    ['verificador: export inválido: componente é um symlink', 'codigo'],
+    ['não consegui exportar o commit abc1234: ExportInvalido', 'codigo'],
+  ])('%s → %s', (motivo, categoria) => {
+    expect(classificarFalha(tecnica(motivo))).toBe(categoria)
+  })
+})
+
+describe('testeEsgotado', () => {
+  const amb = { falhou: true, resultado: tecnica('o teste no navegador passou do prazo') }
+  const cod = { falhou: true, resultado: tecnica('o navegador falhou: x') }
+  test('3 de código esgotam; 3 de ambiente e 1 de código não', () => {
+    expect(testeEsgotado([cod, cod, cod], 3)).toBe(true)
+    expect(testeEsgotado([amb, amb, amb, cod], 3)).toBe(false)
+  })
+  test('o teto de segurança das de ambiente esgota', () => {
+    expect(testeEsgotado(Array(MAX_FALHAS_DE_AMBIENTE - 1).fill(amb), 3)).toBe(false)
+    expect(testeEsgotado(Array(MAX_FALHAS_DE_AMBIENTE).fill(amb), 3)).toBe(true)
+  })
+})
+
 describe('problemaDaMaquina', () => {
+  test('reconciliação não culpa a máquina que reconcilia', () => {
+    const rec = tecnica('reconciliação: nada entregue pela execução anterior')
+    const amb = tecnica('o docker não respondeu a tempo (run)')
+    expect(problemaDaMaquina([rec, amb, amb, amb])).toBeNull()
+  })
   const amb = tecnica('o docker não respondeu a tempo (run)')
   test('3 falhas de ambiente ainda não é problema', () => {
     expect(problemaDaMaquina([amb, amb, amb])).toBeNull()

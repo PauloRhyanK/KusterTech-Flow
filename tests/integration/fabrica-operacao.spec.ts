@@ -612,6 +612,29 @@ describe('gates do PR', () => {
     expect(e.motivo).toMatch(/verificação falhou 3 vezes/)
   })
 
+  test('falha de ambiente no gate trava só no teto de segurança; a verificação boa zera a sequência', async () => {
+    await emGates()
+    let quando = AGORA
+    const falhar = async (i: number) => {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar' })
+      const motivo = 'verificador: o docker não respondeu'
+      await enviar(v!, { tipo: 'falha_tecnica', motivo } as never, `s${i}`, quando)
+      quando = depois(i * 120 * MIN)
+    }
+    for (let i = 1; i <= 3; i++) await falhar(i)
+    const v = await pegarTarefa(w1, quando)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 0 } as never, 'ok', quando)
+    expect(
+      (await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })).falhasDeAmbiente,
+    ).toBe(0)
+    await db.evidenciaDaEtapa.deleteMany()
+    for (let i = 4; i <= 13; i++) await falhar(i)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'bloqueada', falhasDeAmbiente: 10 })
+    expect(e.motivo).toMatch(/^a máquina falhou 10 vezes seguidas na verificação: verificador:/)
+  })
+
   test('head novo pede verificação nova', async () => {
     await emGates()
     const v = await pegarTarefa(w1, AGORA)

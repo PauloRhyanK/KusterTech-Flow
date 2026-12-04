@@ -476,6 +476,22 @@ describe('falha de ambiente (D2)', () => {
     ).toMatchObject({ falhasTecnicas: 1, falhasDeAmbiente: 0 })
   })
 
+  test('o teto de segurança trava na 10ª seguida, com o motivo claro', () => {
+    const e = aplicarResultado(rodando({ falhasDeAmbiente: 9 }), daMaquina)
+    expect(e).toMatchObject({ estado: 'bloqueada', falhasTecnicas: 0, falhasDeAmbiente: 10 })
+    expect(e.motivo).toBe(`a máquina falhou 10 vezes seguidas: ${daMaquina.motivo}`)
+  })
+
+  test('limite de uso, cancelamento e incerto não zeram a sequência', () => {
+    const r = [
+      { tipo: 'limite_de_uso', retornoEm: null },
+      { tipo: 'cancelada' },
+      { tipo: 'incerto' },
+    ] as const
+    for (const x of r)
+      expect(aplicarResultado(rodando({ falhasDeAmbiente: 3 }), x).falhasDeAmbiente).toBe(3)
+  })
+
   test('falha de código continua travando na terceira', () => {
     let e = rodando()
     for (let i = 0; i < 3; i++)
