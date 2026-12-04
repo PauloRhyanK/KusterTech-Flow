@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { RECUOS_MIN, proximaTentativa } from './agenda'
+import { RECUOS_MIN, proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
 
 const AGORA = new Date('2026-11-27T12:00:00.000Z')
 const em = (min: number) => new Date(AGORA.getTime() + min * 60_000)
@@ -49,5 +49,18 @@ describe('proximaTentativa', () => {
 
   test('recuos iguais aos do kit', () => {
     expect(RECUOS_MIN).toEqual([5, 15, 45])
+  })
+})
+
+describe('proximaTentativaDeAmbiente', () => {
+  test.each([
+    [1, 5],
+    [2, 15],
+    [3, 30],
+    [4, 60],
+    [9, 60],
+    [0, 5],
+  ])('falha de ambiente número %d espera %d min', (falhas, min) => {
+    expect(proximaTentativaDeAmbiente(falhas, AGORA)).toEqual(em(min))
   })
 })
