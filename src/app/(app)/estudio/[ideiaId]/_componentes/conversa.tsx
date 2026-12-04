@@ -269,8 +269,8 @@ export function Conversa({
   const fechada = ideia.estado === 'consolidada' || ideia.estado === 'arquivada'
 
   return (
-    <div className="-m-6 flex min-h-[calc(100dvh-3.5rem)] [contain:inline-size] md:min-h-dvh">
-      <section className="flex min-w-0 flex-1 flex-col">
+    <div className="-m-6 flex h-[calc(100dvh-3.5rem)] overflow-hidden [contain:inline-size] md:h-dvh">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-4 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[17px] font-semibold text-text-primary sm:text-[19px]">
@@ -305,7 +305,7 @@ export function Conversa({
           />
         </header>
 
-        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
           {tela.mensagens.map((m) => (
             <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}
@@ -316,7 +316,7 @@ export function Conversa({
               ))}
         </div>
 
-        <div className="sticky bottom-0 z-10">
+        <div className="z-10 shrink-0">
           {tela.espera ? (
             <p
               role="status"
@@ -342,7 +342,7 @@ export function Conversa({
 
       <aside
         aria-label="Painel do planejamento"
-        className="hidden w-[340px] shrink-0 border-l border-border bg-surface px-4 py-3 lg:block"
+        className="hidden w-[340px] shrink-0 border-l border-border bg-surface px-4 py-3 lg:block overflow-y-auto"
       >
         <Painel ideiaId={ideia.id} painel={painel} desenhos={tela.canvas} />
       </aside>

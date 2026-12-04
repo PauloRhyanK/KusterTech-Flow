@@ -46,6 +46,20 @@ describe('ContasDaDemanda', () => {
     expect(screen.queryByTestId('gasto-na-chave')).toBeNull()
   })
 
+  test('chave sem chave salva mostra o texto próprio', () => {
+    render(
+      <ContasDaDemanda
+        demandaId="d1"
+        fila={fila({
+          situacao: { tipo: 'esperando', motivo: 'desligada', voltaEm: null, semChave: true },
+        })}
+        agora={AGORA}
+        podeMudar={false}
+      />,
+    )
+    expect(screen.getByText('Chave de API sem chave configurada')).toBeInTheDocument()
+  })
+
   test('estados de espera', () => {
     const { rerender } = render(
       <ContasDaDemanda

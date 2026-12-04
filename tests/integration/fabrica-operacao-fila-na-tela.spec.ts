@@ -12,6 +12,7 @@ import {
 } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+import { cifraDeTeste } from './chave-de-teste'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
 
@@ -77,6 +78,7 @@ beforeEach(async () => {
       ligada: true,
       modeloPadrao: 'sonnet',
       modelos: ['opus', 'sonnet', 'haiku'],
+      chaveApiCifrada: cifraDeTeste(),
     },
   })
   demandaId = await criarDemanda(['fabrica-api'], 10)
@@ -156,6 +158,20 @@ describe('fila de contas na tela', () => {
       gastoUsd: 10,
       situacao: { tipo: 'esperando', motivo: 'teto', voltaEm: null },
     })
+  })
+
+  test('primeira conta é a chave sem chave salva: esperando, com o texto da situação', async () => {
+    await plano(demandaId, [etapa('a')])
+    // como fica de verdade: sem chave, a conta de API está desligada (apagar a chave desliga; ligar sem chave é recusado)
+    await db.contaDeExecucao.update({
+      where: { chave: 'fabrica-api' },
+      data: { chaveApiCifrada: null, ligada: false },
+    })
+    const fila = await obterFilaDaDemanda(demandaId, AGORA)
+    expect(fila).toMatchObject({
+      situacao: { tipo: 'esperando', motivo: 'desligada', semChave: true },
+    })
+    // o texto "Chave de API sem chave configurada" sai de `semChave` (contas-da-demanda.test.tsx)
   })
 
   test('as contas da criação trazem o rótulo do dono', async () => {

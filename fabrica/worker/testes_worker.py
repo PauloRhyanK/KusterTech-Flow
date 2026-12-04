@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import pathlib
 import subprocess
 import tempfile
@@ -14,6 +15,7 @@ import flow
 import worker
 import workspace
 
+CHAVE = "sk-ant-teste-" + "a" * 24
 FALSO = str(pathlib.Path(__file__).resolve().parent / "claude_falso.py")
 
 
@@ -487,6 +489,49 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(r["tipo"], "erro_de_configuracao")
         self.assertIn("gpt-qualquer", r["motivo"])
 
+    def _pr_atras_da_base(self, conflito: bool):
+        """Branch da etapa no remoto e a base andando depois dela (com ou sem conflito no LEIA.md)."""
+        trabalho = pathlib.Path(tempfile.mkdtemp()) / "t"
+        git("clone", "-q", str(self.remoto), str(trabalho), cwd=trabalho.parent)
+        cfg_git = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("checkout", "-qb", "fabrica/22222222", cwd=trabalho)
+        (trabalho / "LEIA.md").write_text("do branch\n")
+        git(*cfg_git, "commit", "-qam", "branch", cwd=trabalho)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=trabalho)
+        git("checkout", "-q", "main", cwd=trabalho)
+        (trabalho / ("LEIA.md" if conflito else "base.txt")).write_text("da base\n")
+        git("add", "-A", cwd=trabalho)
+        git(*cfg_git, "commit", "-qm", "base", cwd=trabalho)
+        git("push", "-q", "origin", "main", cwd=trabalho)
+
+    def test_correcao_no_pr_existente_atualiza_o_branch_com_a_base(self):
+        self._pr_atras_da_base(conflito=False)
+        pr = "https://github.com/dono/repo/pull/9"
+        f = FlowFalso([tarefa(instrucoes="nada", prUrl=pr, correcao="o GitHub recusou o merge")])
+        self.worker(f).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        juntou = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "main", "fabrica/22222222"], cwd=self.remoto
+        ).returncode
+        self.assertEqual(juntou, 0)
+
+    def test_conflito_que_o_agente_nao_resolve_nao_e_entregue(self):
+        self._pr_atras_da_base(conflito=True)
+        antes = git("rev-parse", "fabrica/22222222", cwd=self.remoto)
+        pr = "https://github.com/dono/repo/pull/9"
+        f = FlowFalso([tarefa(instrucoes="ESCREVE", prUrl=pr, correcao="o GitHub recusou o merge")])
+        self.worker(f).ciclo()
+        resultado = f.enviados[0][1]["resultado"]
+        self.assertEqual(resultado["tipo"], "saida_invalida")
+        self.assertIn("LEIA.md", resultado["motivo"])
+        self.assertEqual(git("rev-parse", "fabrica/22222222", cwd=self.remoto), antes)
+
+    def test_conflitos_vao_no_pedido(self):
+        p = worker.montar_pedido(tarefa(correcao="o GitHub recusou o merge"), conflitos=["src/a.ts", "b.md"])
+        self.assertIn("src/a.ts", p)
+        self.assertIn("<<<<<<<", p)
+        self.assertNotIn("<<<<<<<", worker.montar_pedido(tarefa(correcao="x")))
+
     def test_correcao_vai_no_pedido(self):
         p = worker.montar_pedido(tarefa(instrucoes="Faça o rodapé.", correcao="CI vermelho; revisão: falta teste"))
         self.assertIn("CI vermelho; revisão: falta teste", p)
@@ -720,15 +765,29 @@ class ContasExtrasTest(unittest.TestCase):
         self.config.contas["fabrica-api"] = cfg.Conta("fabrica-api", "claude", FALSO, ("opus", "sonnet"), "api")
         self.agentes["fabrica-api"] = AgenteDeContaFalso(base / "agente-fabrica-api", "fabrica-api", conferido_api,
                                                          self.rodadas)
+        self.agentes["fabrica-api"].isolado = True  # a chave só roda em agente isolado (como na produção)
 
     def test_conta_api_com_a_chave_e_declarada_e_executa(self):
         """Tarefa 8: a conta `api` vale pelo `api` do conferir; o login de assinatura não conta para ela."""
         self._com_conta_api({"login": False, "assinatura": False, "api": True})
-        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0)])
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0,
+                           chaveApi=CHAVE)])
         self.worker(f).ciclo()
         self.assertEqual(f.contas, "fabrica,fabrica-reserva,fabrica-api")
         self.assertEqual(self.rodadas, [("fabrica-api", FALSO)])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+
+    def test_conta_api_no_agente_isolado_de_verdade_e_declarada(self):
+        """Revisão final C1: passa pelo `AgenteIsolado.conferir` real (o JSON do auxiliar), não pelo falso."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        self.agentes["fabrica-api"] = workspace.AgenteIsolado("fabrica-api", auxiliar="/usr/local/sbin/fabrica-agente")
+
+        def auxiliar(args, *a, **k):
+            return subprocess.CompletedProcess(args, 0, b'{"login": false, "assinatura": false, "api": true}', b"")
+
+        w = self.worker(FlowFalso([]))
+        with mock.patch.object(workspace.subprocess, "run", auxiliar):
+            self.assertEqual(w.contas_declaradas(), "fabrica,fabrica-reserva,fabrica-api")
 
     def test_conta_api_sem_a_chave_nao_e_declarada_nem_roda(self):
         for conferido in ({"login": False, "assinatura": False, "api": False},
@@ -761,6 +820,145 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(saida.tipo, "falha_tecnica")
         self.assertIn("conta da chave de API sem orçamento", saida.motivo)
         self.assertEqual(self.rodadas, [])
+
+    def _tarefa_da_chave(self, **extra):
+        return tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0, chaveApi=CHAVE, **extra)
+
+    def test_conta_api_sem_a_chave_na_tarefa_e_falha_tecnica_e_nada_roda(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0)])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "tarefa da chave de API sem a chave"})
+
+    def test_chave_malformada_vale_como_ausente(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0,
+                              chaveApi="sk-ant-curta\nsegunda linha")])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "tarefa da chave de API sem a chave")
+
+    def test_chave_em_agente_sem_isolamento_e_recusada_sem_rodar(self):
+        """Revisão final: sem o auxiliar isolado ninguém tira a chave da entrada; não roda."""
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        self.agentes["fabrica-api"].isolado = False
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+        chamadas = []
+        w.rodar = lambda *a, **kw: chamadas.append(kw)
+        w.ciclo()
+        self.assertEqual(chamadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "chave de API exige agente isolado"})
+
+    def test_chave_vai_como_segredo_ao_rodar_e_nao_ao_comando(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+        chamadas = []
+        original = w.rodar
+        w.rodar = lambda cmd, cwd, amb, *a, **kw: (chamadas.append((cmd, amb, kw)), original(cmd, cwd, amb, *a, **kw))[1]
+        w.ciclo()
+        cmd, amb, kw = chamadas[0]
+        self.assertEqual(kw["segredo"], CHAVE)
+        self.assertNotIn(CHAVE, " ".join(cmd))
+        self.assertNotIn(CHAVE, "".join(f"{k}={v}" for k, v in amb.items()))
+
+    def test_saida_e_erro_com_a_chave_chegam_ao_flow_so_com_chave_entre_colchetes(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+        w.rodar = lambda *a, **kw: adaptador_claude.Saida(
+            "falha_tecnica", texto=f"usei {CHAVE} aqui", motivo=f"401 com {CHAVE}", custo_usd=0.5)
+        w.ciclo()
+        envio = f.enviados[0][1]
+        self.assertNotIn(CHAVE, json.dumps(envio))
+        self.assertIn("[chave]", envio["resultado"]["motivo"])
+        self.assertEqual(self.caixa.pendentes(), [])
+
+    def test_excecao_com_a_chave_na_mensagem_e_mascarada(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()])
+        w = self.worker(f)
+
+        def explode(*a, **kw):
+            raise RuntimeError(f"falhou com {CHAVE}")
+
+        w.rodar = explode
+        w.ciclo()
+        envio = f.enviados[0][1]
+        self.assertNotIn(CHAVE, json.dumps(envio))
+        self.assertIn("[chave]", envio["resultado"]["motivo"])
+
+    def test_pacote_do_agente_com_a_chave_e_falha_tecnica_e_nada_e_commitado(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+
+        class Vazador(AgenteDeContaFalso):
+            isolado = True
+
+            def entregar(self, execucao_id):
+                (self.pasta(execucao_id) / "vazou.txt").write_text(f"token={CHAVE}\n")
+                return super().entregar(execucao_id)
+
+        base = self.config.raiz.parent
+        self.agentes["fabrica-api"] = Vazador(base / "agente-vaza", "fabrica-api",
+                                              {"login": False, "assinatura": False, "api": True}, self.rodadas)
+        f, gh = FlowFalso([self._tarefa_da_chave()]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "pacote com a chave de API"})
+        self.assertEqual(gh.abertos, [])
+        self.assertEqual(git("branch", "--list", "fabrica/*", cwd=self.remoto), "")
+
+    def test_chave_volta_a_none_depois_da_tarefa_e_no_conserto(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([self._tarefa_da_chave()], consertos=[conserto("ESCREVE")])
+        w = self.worker(f)
+        w.ciclo()
+        self.assertIsNone(w._chave)
+        self.assertIsNone(w.workspace.segredo)
+        chamadas = []
+        original = w.rodar
+        w.rodar = lambda cmd, cwd, amb, *a, **kw: (chamadas.append(kw), original(cmd, cwd, amb, *a, **kw))[1]
+        w._definir_chave(CHAVE)  # sobra de uma tarefa: o conserto não pode herdar
+        w.ciclo()
+        self.assertIsNone(w._chave)
+        self.assertNotIn("segredo", chamadas[0])
+
+    def test_mascarar(self):
+        self.assertEqual(worker.mascarar(f"a {CHAVE} b {CHAVE}", CHAVE), "a [chave] b [chave]")
+        self.assertEqual(worker.mascarar("texto", None), "texto")
+
+    def test_chave_cortada_pelo_limite_do_motivo_nao_deixa_pedaco(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        chave = "sk-ant-" + "Zq9_" * 8
+        f = FlowFalso([tarefa(conta="fabrica-api", executor="claude", modelo="sonnet", orcamentoUsd=40.0,
+                              chaveApi=chave)])
+        w = self.worker(f)
+
+        def explode(*a, **kw):
+            sobra = worker.LIMITE_DO_MOTIVO - len("erro no worker: RuntimeError: ") - 25
+            raise RuntimeError("p" * sobra + chave)  # o corte cairia 25 caracteres dentro da chave
+
+        w.rodar = explode
+        w.ciclo()
+        enviado = json.dumps(f.enviados[0][1])
+        for n in range(20, len(chave)):
+            self.assertNotIn(chave[:n], enviado)
+
+    def test_chave_em_conta_que_nao_e_de_api_e_recusada_sem_rodar_o_agente(self):
+        self._com_conta_api({"login": False, "assinatura": False, "api": True})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet", chaveApi=CHAVE)])
+        self.worker(f).ciclo()
+        self.assertEqual(self.rodadas, [])
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "chave de API em conta que não é de API"})
+        w = self.worker(FlowFalso([]))
+        w._chave = CHAVE
+        s = w._rodar_agente(["claude"], None, threading.Event())
+        self.assertEqual(s.motivo, "chave de API em conta que não é de API")
 
     def test_conta_de_assinatura_sem_assinatura_nao_vale_pela_chave(self):
         self._com_conta_api({"login": False, "assinatura": False, "api": True},

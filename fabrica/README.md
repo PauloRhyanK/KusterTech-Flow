@@ -471,6 +471,8 @@ Limitações:
   }
   ```
 
+  O `prazo` (opcional, em segundos, de 60 a 7200) diz quanto a verificação do repositório pode levar; sem ele vale 1800. Ao estourar, a verificação sai com 124.
+
   Esse `preparo` é de um repositório com pnpm e Prisma. Cada repositório ajusta os passos. O `preparo` é opcional. Ele roda antes de todo comando de verificação, no mesmo contêiner e no mesmo shell. Por isso, um `export` feito nele vale para o comando. Se ele falhar, o código de saída dele vira o resultado e o comando não roda. Encadeie os passos com `&&`: o código só acrescenta `|| exit $?` no fim do texto, então com `;` ou várias linhas uma falha no meio pode passar.
 
   Banco e outros serviços de que a verificação precisa entram em `servicos`, acessíveis pelo `nome`.

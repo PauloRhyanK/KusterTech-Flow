@@ -45,6 +45,10 @@ class ErroDoAgente(Exception):
     pass
 
 
+class ChaveNoPacote(Exception):
+    """O pacote que o agente devolveu contém a chave de API da tarefa: nada dele chega à cópia nem ao commit."""
+
+
 def cabecalho_do_token(token: str) -> str:
     basico = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     return f"AUTHORIZATION: basic {basico}"
@@ -178,9 +182,13 @@ class AgenteIsolado:
         return [*self._prefixo(), "rodar", execucao_id, *comando], "/"
 
     def conferir(self, executor: str) -> dict:
-        """Login e assinatura da conta (P3), sem ver o conteúdo do login."""
+        """Login e assinatura da conta (P3) e se ela está na lista das contas de API, sem ver o conteúdo do login."""
         dados = json.loads(self._chamar("conferir", executor))
-        return {"login": dados.get("login") is True, "assinatura": dados.get("assinatura") is True}
+        return {
+            "login": dados.get("login") is True,
+            "assinatura": dados.get("assinatura") is True,
+            "api": dados.get("api") is True,
+        }
 
     def matar(self) -> None:
         try:
@@ -199,6 +207,8 @@ class Workspace:
     def __init__(self, raiz, agente=None):
         self.raiz = pathlib.Path(raiz)
         self.agente = agente or AgenteLocal(self.raiz / "agente")
+        self.segredo: str | None = None  # a chave de API da tarefa em curso (o worker define e limpa)
+        self.achou_segredo = False  # o pacote do agente trouxe o segredo; o worker lê e zera
 
     def _espelho(self, repo: str) -> pathlib.Path:
         return self.raiz / "espelhos" / (repo.replace("/", "__") + ".git")
@@ -240,6 +250,46 @@ class Workspace:
     def _git_limpa(self, copia: Copia, *args, cabecalho: str | None = None) -> str:
         return _git("--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa), *args, cwd=copia.limpa, cabecalho=cabecalho)
 
+    def ler_na_base(self, copia: Copia, base: str, caminho: str) -> str | None:
+        """Texto de `caminho` na ponta da base (None quando o arquivo não existe lá)."""
+        try:
+            return self._git_limpa(copia, "show", f"refs/heads/{base}:{caminho}")
+        except ErroDeGit:
+            return None
+
+    def juntar_base(self, copia: Copia, base: str) -> list[str]:
+        """Junta a base no head da cópia sem commitar (o commit da entrega fecha o merge). Devolve os arquivos em
+        conflito, que ficam com os marcadores para o agente resolver; base já contida não muda nada."""
+        nome, email = AUTOR  # o merge pede identidade mesmo sem commitar; a oficina não tem uma configurada
+        try:
+            p = subprocess.run(
+                ["git", *_SEGURO, "-c", f"user.name={nome}", "-c", f"user.email={email}",
+                 "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+                 "merge", "--no-commit", "--no-ff", "-q", f"refs/heads/{base}"],
+                cwd=copia.limpa, capture_output=True, text=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+            )
+        except subprocess.TimeoutExpired:
+            raise ErroDeGit(f"git merge passou de {PRAZO_DO_GIT_S} s") from None
+        # -z: nome com acento ou espaço vem cru (sem aspas nem escape), para achar o arquivo depois
+        saida = self._git_limpa(copia, "diff", "--name-only", "-z", "--diff-filter=U")
+        conflitos = [a for a in saida.split("\0") if a]
+        if p.returncode != 0 and not conflitos:
+            raise ErroDeGit(f"git merge da base falhou (código {p.returncode})")
+        return conflitos
+
+    def conflitos_restantes(self, copia: Copia, arquivos: list[str]) -> list[str]:
+        """Dos arquivos que tiveram conflito, os que ainda têm marcador (depois de `tem_mudancas` trazer o agente)."""
+        restantes = []
+        for nome in arquivos:
+            caminho = copia.limpa / nome
+            if caminho.is_symlink() or not caminho.is_file():
+                continue  # apagado pelo agente: resolveu removendo
+            linhas = caminho.read_text(errors="replace").splitlines()
+            # só as pontas: "=======" sozinho é sublinhado de título em Markdown
+            if any(linha.startswith(("<<<<<<< ", ">>>>>>> ")) for linha in linhas):
+                restantes.append(nome)
+        return restantes
+
     def levar_ao_agente(self, copia: Copia, extras: dict[str, str] | None = None) -> None:
         self.agente.receber(copia.execucao_id, fabrica_agente.empacotar(str(copia.limpa), extras or {}))
 
@@ -252,7 +302,11 @@ class Workspace:
         shutil.rmtree(recebido, ignore_errors=True)
         recebido.mkdir(parents=True)
         try:
-            fabrica_agente.desempacotar(self.agente.entregar(copia.execucao_id), str(recebido))
+            pacote = self.agente.entregar(copia.execucao_id)
+            if self.segredo and self.segredo.encode("utf-8") in pacote:
+                self.achou_segredo = True
+                raise ChaveNoPacote("pacote com a chave de API")
+            fabrica_agente.desempacotar(pacote, str(recebido))
             _sincronizar(recebido, copia.limpa)
         finally:
             shutil.rmtree(recebido, ignore_errors=True)

@@ -5,6 +5,7 @@
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
+import { comChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { chaveOcupadaNaIdeia, gastoNaChaveDaIdeia } from '@/modules/fabrica-operacao/gasto-na-chave'
 import {
@@ -1274,7 +1275,7 @@ export async function pegarTurnoDaConversa(
         }
         return null
       }
-      return paraOWorker(
+      const rotada = paraOWorker(
         { escolha: { ...escolha, conta: d.conta }, trocou: d.trocou },
         contas.todas,
         contas.doWorker,
@@ -1283,6 +1284,8 @@ export async function pegarTurnoDaConversa(
         agora,
         fila === null ? null : { orcamentoUsd: d.orcamentoUsd },
       )
+      // a chave de API que não abre é como conta que não está livre: o turno espera
+      return rotada === null ? null : comChave(rotada)
     }
 
     for (const ideia of ideias) {
@@ -1352,6 +1355,7 @@ export async function pegarTurnoDaConversa(
           conta: escolha.conta,
           executor: escolha.executor,
           orcamentoUsd: rotada.orcamentoUsd ?? null,
+          ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
         }
       }
       const pedido = await pedidoDeEspecialistaDaVez(tx, ideia, lida.foto, agora)
@@ -1445,6 +1449,7 @@ export async function pegarTurnoDaConversa(
               conta: escolha.conta,
               executor: escolha.executor,
               orcamentoUsd: rotada.orcamentoUsd ?? null,
+              ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
             }
           }
         }
@@ -1516,6 +1521,7 @@ export async function pegarTurnoDaConversa(
         conta: escolha.conta,
         executor: escolha.executor,
         orcamentoUsd: rotada.orcamentoUsd ?? null,
+        ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
       }
     }
     return null

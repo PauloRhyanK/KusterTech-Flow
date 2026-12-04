@@ -10,6 +10,7 @@ import { alterarFilaDaDemanda, criarDemanda } from '@/modules/demandas/service'
 import { criarIdeiaDaDemanda } from '@/modules/estudio/service'
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import { limparBanco } from './banco-de-teste'
+import { cifraDeTeste } from './chave-de-teste'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -65,6 +66,7 @@ beforeEach(async () => {
     data: {
       chave: 'fabrica-api',
       tipo: 'api',
+      chaveApiCifrada: cifraDeTeste(),
       executor: 'claude',
       rotulo: 'Chave de API',
       ordem: 0,

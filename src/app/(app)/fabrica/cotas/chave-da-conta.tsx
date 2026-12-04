@@ -10,11 +10,14 @@ export function ChaveDaConta({
   rotulo,
   ligada,
   podeAlterar,
+  semChave = false,
 }: {
   chave: string
   rotulo: string
   ligada: boolean
   podeAlterar: boolean
+  /** Conta de API sem chave: não liga até a chave ser salva (o serviço também recusa). */
+  semChave?: boolean
 }) {
   const [estado, alternar, pendente] = useActionState(alternarContaAction, {})
   return (
@@ -28,9 +31,13 @@ export function ChaveDaConta({
           aria-checked={ligada}
           aria-label={rotulo}
           aria-busy={pendente}
-          disabled={!podeAlterar || pendente}
+          disabled={!podeAlterar || semChave || pendente}
           title={
-            podeAlterar ? undefined : 'Só quem gerencia as configurações liga e desliga contas'
+            !podeAlterar
+              ? 'Só quem gerencia as configurações liga e desliga contas'
+              : semChave
+                ? 'Salve a chave para ligar esta conta'
+                : undefined
           }
           className="cota-chave"
         />

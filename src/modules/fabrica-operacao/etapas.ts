@@ -212,6 +212,38 @@ export function aplicarDecisaoDeGate(
   }
 }
 
+/**
+ * A execução leva o pedido gravado (`pedidoDeCorrecao`): depois de uma correção, numa etapa com PR (o conflito
+ * com a base não gasta correção e a retomada zera as correções, mas o pedido continua valendo) e no desenho,
+ * cujo pedido é sempre o ajuste do dono.
+ */
+export function levaPedido(e: Pick<Etapa, 'correcoes' | 'prUrl' | 'tipo'>): boolean {
+  return e.correcoes > 0 || e.prUrl !== null || e.tipo === 'desenho'
+}
+
+/** O pedido que vai ao agente quando o GitHub recusa o merge: o worker junta a base no branch antes de rodá-lo. */
+export const PEDIDO_DO_CONFLITO =
+  'o GitHub recusou o merge: o PR tem conflito com a base. O branch foi atualizado com a base; resolva os ' +
+  'conflitos mantendo o que a base trouxe e o que esta etapa precisa.'
+
+/**
+ * Conflito com a base (ou regra do repositório) no merge: volta ao agente sem gastar correção (o código foi
+ * aprovado; quem mudou foi a base). Conta como falha técnica: na 3ª trava para o dono.
+ */
+export function aplicarConflitoComABase(etapa: Etapa, limites: Limites = LIMITES_PADRAO): Etapa {
+  if (etapa.estado !== 'aguardando_gates') return etapa
+  const falhasTecnicas = etapa.falhasTecnicas + 1
+  if (falhasTecnicas >= limites.maxFalhasTecnicas) {
+    return {
+      ...etapa,
+      falhasTecnicas,
+      estado: 'bloqueada',
+      motivo: `o GitHub recusou o merge ${falhasTecnicas} vezes (conflito com a base ou regra do repositório)`,
+    }
+  }
+  return { ...etapa, falhasTecnicas, estado: 'pendente', motivo: PEDIDO_DO_CONFLITO }
+}
+
 /** O merge é um fato externo: só a confirmação (GitHub) move para `mergeada`. */
 export function confirmarMerge(etapa: Etapa): Etapa {
   if (etapa.estado !== 'aguardando_gates') return etapa

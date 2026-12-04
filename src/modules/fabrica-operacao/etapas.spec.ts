@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
+  levaPedido,
+  aplicarConflitoComABase,
   LIMITES_PADRAO,
   admitir,
   aplicarDecisaoDeGate,
@@ -395,5 +397,43 @@ describe('etapa de desenho', () => {
     }
     expect(etapasElegiveis([desenho({ estado: 'aguardando_dono' }), codigo])).toEqual([])
     expect(etapasElegiveis([desenho({ estado: 'concluida' }), codigo])).toEqual(['c1'])
+  })
+})
+
+describe('aplicarConflitoComABase', () => {
+  const nos = (extra: Partial<Etapa> = {}) =>
+    etapa('a', { estado: 'aguardando_gates', prUrl: 'https://github.com/o/r/pull/1', ...extra })
+
+  test('volta ao agente sem gastar correção, contando falha técnica', () => {
+    expect(aplicarConflitoComABase(nos({ correcoes: 2 }))).toMatchObject({
+      estado: 'pendente',
+      correcoes: 2,
+      falhasTecnicas: 1,
+      motivo: expect.stringMatching(/conflito com a base/),
+    })
+  })
+
+  test('na 3ª vez trava com o motivo do GitHub', () => {
+    expect(aplicarConflitoComABase(nos({ falhasTecnicas: 2 }))).toMatchObject({
+      estado: 'bloqueada',
+      motivo: expect.stringMatching(/recusou o merge/),
+    })
+  })
+
+  test('fora dos gates não muda nada', () => {
+    const e = etapa('a', { estado: 'pendente' })
+    expect(aplicarConflitoComABase(e)).toBe(e)
+  })
+})
+
+describe('levaPedido', () => {
+  test('correção, PR existente ou desenho levam o pedido; etapa nova sem PR não', () => {
+    expect(levaPedido({ correcoes: 0, prUrl: null, tipo: 'implementacao' })).toBe(false)
+    expect(levaPedido({ correcoes: 1, prUrl: null, tipo: 'implementacao' })).toBe(true)
+    expect(
+      levaPedido({ correcoes: 0, prUrl: 'https://github.com/o/r/pull/1', tipo: 'implementacao' }),
+    ).toBe(true)
+    // desenho retomado pelo dono (correções zeradas) ainda leva o último ajuste pedido
+    expect(levaPedido({ correcoes: 0, prUrl: null, tipo: 'desenho' })).toBe(true)
   })
 })
