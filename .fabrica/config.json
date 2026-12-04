@@ -123,7 +123,8 @@
         }
       }
     ],
-    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate"
+    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate",
+    "prazo": 3600
   },
   "qa": {
     "imagem": "node:22-bookworm",

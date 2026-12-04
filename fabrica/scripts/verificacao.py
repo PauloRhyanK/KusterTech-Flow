@@ -58,7 +58,7 @@ _CPUS = re.compile(r"[0-9]{1,2}(\.[0-9]{1,2})?")
 # Qualquer posição da chave conta (substring), não só o começo.
 _PROIBIDAS_SEMPRE = ("GH_", "GITHUB_", "WARREN", "ANTHROPIC")
 _PROIBIDAS_FORA_DE_SERVICO = ("TOKEN", "SECRET", "PASSWORD")
-_CHAVES_DO_CONTEINER = {"imagem", "env", "servicos", "memoria", "cpus", "pids", "shell", "rede", "preparo"}
+_CHAVES_DO_CONTEINER = {"imagem", "env", "servicos", "memoria", "cpus", "pids", "shell", "rede", "preparo", "prazo"}
 
 
 class _ConfigInvalida(Exception):
@@ -112,6 +112,10 @@ def _validar_conteiner(conteiner) -> dict:
     rede = conteiner.get("rede", "internet")
     if rede not in ("internet", "isolada"):
         raise _ConfigInvalida("rede")
+    # segundos que a verificação do repositório pode levar (None: o padrão de quem chama)
+    prazo = conteiner.get("prazo")
+    if prazo is not None and (not isinstance(prazo, int) or isinstance(prazo, bool) or not 60 <= prazo <= 7200):
+        raise _ConfigInvalida("prazo")
     env = _env_valido(conteiner.get("env", {}), "env", False)
     # preparo do repositório (instalar dependências etc.), roda antes de todo comando de verificação
     preparo = conteiner.get("preparo", "")
@@ -152,6 +156,7 @@ def _validar_conteiner(conteiner) -> dict:
         "shell": shell,
         "rede": rede,
         "preparo": preparo.strip(),
+        "prazo": prazo,
     }
 
 
@@ -408,6 +413,7 @@ def verificar(
         config = _validar_conteiner(conteiner)
     except _ConfigInvalida as erro:
         return _resposta(sha, CODIGO_ENTRADA_INVALIDA, "config de contêiner inválida: %s" % erro, interno=True)
+    timeout_s = config["prazo"] or timeout_s
 
     avisos: list[str] = []
     ambiente_git = _exportar.ambiente_git()

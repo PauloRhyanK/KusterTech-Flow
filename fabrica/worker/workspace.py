@@ -250,12 +250,21 @@ class Workspace:
     def _git_limpa(self, copia: Copia, *args, cabecalho: str | None = None) -> str:
         return _git("--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa), *args, cwd=copia.limpa, cabecalho=cabecalho)
 
+    def ler_na_base(self, copia: Copia, base: str, caminho: str) -> str | None:
+        """Texto de `caminho` na ponta da base (None quando o arquivo não existe lá)."""
+        try:
+            return self._git_limpa(copia, "show", f"refs/heads/{base}:{caminho}")
+        except ErroDeGit:
+            return None
+
     def juntar_base(self, copia: Copia, base: str) -> list[str]:
         """Junta a base no head da cópia sem commitar (o commit da entrega fecha o merge). Devolve os arquivos em
         conflito, que ficam com os marcadores para o agente resolver; base já contida não muda nada."""
+        nome, email = AUTOR  # o merge pede identidade mesmo sem commitar; a oficina não tem uma configurada
         try:
             p = subprocess.run(
-                ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+                ["git", *_SEGURO, "-c", f"user.name={nome}", "-c", f"user.email={email}",
+                 "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
                  "merge", "--no-commit", "--no-ff", "-q", f"refs/heads/{base}"],
                 cwd=copia.limpa, capture_output=True, text=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
             )
