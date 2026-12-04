@@ -9,7 +9,11 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { MAX_TEXTO_DA_MENSAGEM, MAX_TITULO } from '@/modules/estudio/service'
-import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import {
+  consolidarNaDemanda,
+  ideiaNasceuDeDemanda,
+  pedirConsolidacao,
+} from '@/modules/estudio/plano-mestre-service'
 import {
   decidirRegistro,
   liberarWeb,
@@ -267,6 +271,12 @@ const consolidarSchema = z.object({
   telas: z.array(z.uuid({ error: 'Tela inválida.' })).max(200, { error: 'Telas demais.' }),
 })
 
+/** O id da ideia quando ela nasceu de uma demanda (a folha dela não pede projeto, repositório nem tela). */
+async function ideiaDeDemanda(bruto: FormDataEntryValue | null): Promise<string | null> {
+  const lido = id.safeParse(bruto)
+  return lido.success && (await ideiaNasceuDeDemanda(lido.data)) ? lido.data : null
+}
+
 const opcional = (v: FormDataEntryValue | null) => (typeof v === 'string' && v !== '' ? v : null)
 
 /**
@@ -278,6 +288,18 @@ export async function consolidarAction(
   form: FormData,
 ): Promise<EstadoDaConversa> {
   const sessao = await exigirSessao()
+  const daDemanda = await ideiaDeDemanda(form.get('ideiaId'))
+  if (daDemanda) {
+    let demandaId: string
+    try {
+      ;({ demandaId } = await consolidarNaDemanda(sessao.sujeito, daDemanda))
+    } catch (erro) {
+      return traduzirErro(erro, 'consolidar a ideia na demanda')
+    }
+    revalidatePath(`/estudio/${daDemanda}`)
+    revalidatePath('/estudio')
+    redirect(`/demandas/${demandaId}`)
+  }
   const lido = consolidarSchema.safeParse({
     ideiaId: form.get('ideiaId'),
     titulo: form.get('titulo') ?? '',

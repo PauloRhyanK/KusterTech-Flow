@@ -214,6 +214,7 @@ describe('Planejar comigo abre o Estúdio', () => {
       AGORA,
     )
     expect(await obterConsolidacao(admin, ideiaId)).toEqual({
+      demandaId: null,
       tituloPadrao: 'Agenda online',
       temTela: null,
       projetoDaIdeia: null,

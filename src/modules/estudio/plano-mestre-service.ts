@@ -12,6 +12,7 @@ import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { texto as textoDoContrato } from '@/modules/fabrica-operacao/contrato-do-planejamento'
+import { responderNoPlanejamento } from '@/modules/fabrica-operacao/planejamento'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import { moduloAtivo } from '@/lib/modulos'
 import { abrirDemanda, TRAVA_DOS_EVENTOS_SQL } from '@/modules/demandas/service'
@@ -33,6 +34,7 @@ import {
 import {
   conferirClientesDoEscopo,
   conferirEscopo,
+  fotoDaConsolidacao,
   MAX_TITULO,
   TRAVA_DA_IDEIA,
   type Consolidacao,
@@ -161,6 +163,77 @@ export async function pedirConsolidacao(
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
     return { planoMestreId: plano.id }
   })
+}
+
+/** A ideia tem demanda de origem ("Levar ao Estúdio")? Só decide o caminho; o service confere tudo de novo. */
+export async function ideiaNasceuDeDemanda(ideiaId: string): Promise<boolean> {
+  const ideia = await db.ideia.findUnique({ where: { id: ideiaId }, select: { demandaId: true } })
+  return ideia?.demandaId != null
+}
+
+/**
+ * "Consolidar" de uma ideia que nasceu de uma demanda ("Levar ao Estúdio"): nenhuma demanda nova. O painel da
+ * ideia (`descricaoDaIdeia`, até 4000 caracteres) vira a resposta do dono no planejamento da demanda de origem,
+ * a ideia fica `consolidada` e os turnos abertos terminam como obsoletos.
+ */
+export async function consolidarNaDemanda(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<{ demandaId: string }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { clienteId: true, projetoId: true, demandaId: true },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  if (ideia.demandaId === null) throw new ErroDeDominio('Esta ideia não nasceu de uma demanda.')
+  const demandaId = ideia.demandaId
+  const conferirDemanda = async (tx: Tx | typeof db) => {
+    const d = await tx.demanda.findUnique({
+      where: { id: demandaId },
+      select: { motor: true, encerrada: true, entregueEm: true, projetoId: true },
+    })
+    if (!d || d.motor !== 'v2') throw new ErroDeDominio('Demanda não encontrada.')
+    if (d.encerrada !== null || d.entregueEm !== null) {
+      throw new ErroDeDominio('A demanda já foi entregue ou encerrada.')
+    }
+    return d
+  }
+  const demanda = await conferirDemanda(db)
+  const antes = await fotoDaConsolidacao(db, ideiaId, demanda.projetoId, agora)
+  if (!antes.pode.ok) throw new ErroDeDominio(antes.pode.motivo)
+  // a resposta do dono no planejamento da demanda (revalida a demanda sob a trava do planejamento)
+  await responderNoPlanejamento(s, demandaId, { texto: antes.descricao }, agora)
+
+  await db.$transaction(async (tx) => {
+    await travarIdeia(tx, ideiaId)
+    await conferirDemanda(tx)
+    const atual = await tx.ideia.findUniqueOrThrow({
+      where: { id: ideiaId },
+      select: { estado: true },
+    })
+    if (atual.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
+    await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+    await tx.planoMestre.updateMany({
+      where: { ideiaId, estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] } },
+      data: { estado: 'cancelado' },
+    })
+    await tx.turnoDePlanejamento.updateMany({
+      where: { ideiaId, encerradoEm: null },
+      data: {
+        encerradoEm: agora,
+        reservaExpiraEm: null,
+        resultado: { tipo: 'obsoleto', motivo: 'a ideia foi consolidada na demanda' },
+      },
+    })
+    await tx.ideia.update({
+      where: { id: ideiaId },
+      data: { estado: 'consolidada', atualizadaEm: agora },
+    })
+  })
+  return { demandaId }
 }
 
 /** A linha do plano mestre da ideia presa (`FOR UPDATE`), depois da ideia. */
