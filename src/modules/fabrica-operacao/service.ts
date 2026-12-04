@@ -60,6 +60,7 @@ import {
   validarEdicao,
 } from './edicao-da-conta'
 import { contasLigadas } from './contas-do-banco'
+import { lerTetosDoBanco } from './fila'
 import {
   lerRisco,
   rotearNaFila,
@@ -310,7 +311,7 @@ export async function rotaDoWorker(tx: Tx, workerId: string, agora: Date): Promi
  */
 export async function filaDaDemanda(
   tx: Tx,
-  demanda: { id: string; filaDeContas: string[]; tetoApiUsd: Prisma.Decimal | null },
+  demanda: { id: string; filaDeContas: string[]; tetosApiUsd: Prisma.JsonValue },
 ): Promise<ContextoDaFila | null> {
   if (demanda.filaDeContas.length === 0) return null
   const [gastoNaChaveUsd, chaveOcupada] = await Promise.all([
@@ -320,7 +321,7 @@ export async function filaDaDemanda(
   return {
     fila: {
       contas: demanda.filaDeContas,
-      tetoApiUsd: demanda.tetoApiUsd === null ? null : demanda.tetoApiUsd.toNumber(),
+      tetos: lerTetosDoBanco(demanda.tetosApiUsd),
     },
     gastoNaChaveUsd,
     chaveOcupada,
@@ -365,11 +366,12 @@ export async function gravarAvisosDaChave(
 async function avisosDaDemanda(tx: Tx, demandaId: string) {
   const d = await tx.demanda.findUniqueOrThrow({
     where: { id: demandaId },
-    select: { avisosDaChave: true, tetoApiUsd: true },
+    select: { avisosDaChave: true, tetosApiUsd: true },
   })
   return {
     ja: (Array.isArray(d.avisosDaChave) ? d.avisosDaChave : []) as unknown as AvisoDaChave[],
-    teto: d.tetoApiUsd === null ? null : d.tetoApiUsd.toNumber(),
+    // provisório (até os avisos por conta): o teto da chave `fabrica-api`
+    teto: lerTetosDoBanco(d.tetosApiUsd)['fabrica-api'] ?? null,
   }
 }
 
@@ -1399,7 +1401,7 @@ async function oferecerGate(
           plano: {
             select: {
               demanda: {
-                select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+                select: { id: true, modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true },
               },
             },
           },
@@ -1626,7 +1628,12 @@ export async function pegarTarefa(
             plano: {
               select: {
                 demanda: {
-                  select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+                  select: {
+                    id: true,
+                    modeloEscolhido: true,
+                    filaDeContas: true,
+                    tetosApiUsd: true,
+                  },
                 },
               },
             },

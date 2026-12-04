@@ -599,9 +599,9 @@ export async function aprovarPlanoMestre(
           planejamentoPesado: ideia.planejamentoPesado,
           // o que o dono escolheu para a ideia vale para todas as filhas (Pergunta 10); vazio, a Fábrica escolhe
           modeloEscolhido: ideia.modeloEscolhido,
-          // a fila de contas (sem as desligadas) e o teto também; o gasto é de cada filha, do zero
+          // a fila de contas (sem as desligadas) e os tetos também; o gasto é de cada filha, do zero
           filaDeContas: herdada.filaDeContas,
-          tetoApiUsd: herdada.tetoApiUsd === null ? null : new Prisma.Decimal(herdada.tetoApiUsd),
+          tetosApiUsd: herdada.tetosApiUsd,
           temTela: f.temTela,
           origem: 'flow',
           usuarioId: s.usuarioId,

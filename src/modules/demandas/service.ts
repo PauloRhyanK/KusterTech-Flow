@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { conferirFilaParaSalvar } from '@/modules/fabrica-operacao/fila-do-banco'
-import type { FilaDeContas } from '@/modules/fabrica-operacao/fila'
+import { lerTetosDoBanco, type FilaDeContas } from '@/modules/fabrica-operacao/fila'
 import { moduloAtivo } from '@/lib/modulos'
 import {
   Prisma,
@@ -210,9 +210,9 @@ export interface AberturaDeDemanda {
   usuarioId?: string
   /** Ideia do Estúdio que virou esta demanda. */
   ideiaId?: string
-  /** Fila de contas e teto da chave de API herdados da ideia do Estúdio (já validados quando o dono salvou). */
+  /** Fila de contas e tetos das chaves de API herdados da ideia do Estúdio (já validados quando o dono salvou). */
   filaDeContas?: string[]
-  tetoApiUsd?: Prisma.Decimal | null
+  tetosApiUsd?: Record<string, number>
 }
 
 /**
@@ -267,7 +267,7 @@ export async function abrirDemanda(
       criadaPorId: e.usuarioId ?? null,
       ideiaId: e.ideiaId ?? null,
       filaDeContas: e.filaDeContas ?? [],
-      tetoApiUsd: e.tetoApiUsd ?? null,
+      tetosApiUsd: e.tetosApiUsd ?? {},
       modeloId: modelo.modeloId,
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],
@@ -352,9 +352,9 @@ export async function criarDemanda(
     resolve?: string | null
     /** Vinda do Estúdio: a ideia consolidada nesta demanda. */
     ideiaId?: string
-    /** Fila de contas (chaves) e teto da chave de API em US$; vazia, a Fábrica escolhe como hoje. */
+    /** Fila de contas e o teto em US$ de cada chave de API dela; vazia, a Fábrica escolhe como hoje. */
     filaDeContas?: string[]
-    tetoApiUsd?: number | null
+    tetosApiUsd?: Record<string, number>
   },
   /** Roda na mesma transação, depois de abrir a demanda; qualquer falha desfaz a demanda. */
   naTransacao?: (tx: Prisma.TransactionClient, demandaId: string) => Promise<void>,
@@ -418,9 +418,9 @@ export async function criarDemanda(
   const { id } = await db.$transaction(async (tx) => {
     const agora = new Date()
     // as contas ligadas valem as de agora: a conferência é feita dentro da transação
-    const tetoApiUsd = await conferirFilaParaSalvar(tx, {
+    const tetosApiUsd = await conferirFilaParaSalvar(tx, {
       contas: fila,
-      tetoApiUsd: e.tetoApiUsd ?? null,
+      tetos: e.tetosApiUsd ?? {},
       modeloEscolhido,
     })
     // A trava da demanda com aviso vem antes da dos eventos, como em todo o módulo.
@@ -441,7 +441,7 @@ export async function criarDemanda(
         usuarioId: sujeito.usuarioId,
         ...(e.ideiaId ? { ideiaId: e.ideiaId } : {}),
         filaDeContas: fila,
-        tetoApiUsd: tetoApiUsd === null ? null : new Prisma.Decimal(tetoApiUsd),
+        tetosApiUsd,
       },
       agora,
     )
@@ -950,21 +950,24 @@ export async function alterarFilaDaDemanda(
     if (travada.length === 0) throw new ErroDeDominio('Demanda não encontrada.')
     const demanda = await tx.demanda.findUniqueOrThrow({
       where: { id: demandaId },
-      select: { modeloEscolhido: true, tetoApiUsd: true, avisosDaChave: true },
+      select: { modeloEscolhido: true, tetosApiUsd: true, avisosDaChave: true },
     })
-    const teto = await conferirFilaParaSalvar(tx, {
+    const tetos = await conferirFilaParaSalvar(tx, {
       contas: fila.contas,
-      tetoApiUsd: fila.tetoApiUsd,
+      tetos: fila.tetos,
       modeloEscolhido: demanda.modeloEscolhido,
     })
-    const anterior = demanda.tetoApiUsd === null ? null : Number(demanda.tetoApiUsd)
-    const subiu = teto !== null && (anterior === null || teto > anterior)
+    const anteriores = lerTetosDoBanco(demanda.tetosApiUsd)
+    const subiu = Object.entries(tetos).some(([conta, teto]) => {
+      const anterior = anteriores[conta]
+      return anterior === undefined || teto > anterior
+    })
     const avisos = Array.isArray(demanda.avisosDaChave) ? demanda.avisosDaChave : []
     await tx.demanda.update({
       where: { id: demandaId },
       data: {
         filaDeContas: [...fila.contas],
-        tetoApiUsd: teto === null ? null : new Prisma.Decimal(teto),
+        tetosApiUsd: tetos,
         ...(subiu
           ? {
               avisosDaChave: avisos.filter(

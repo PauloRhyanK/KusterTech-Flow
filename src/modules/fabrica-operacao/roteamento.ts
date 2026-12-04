@@ -246,8 +246,10 @@ export function decidirPelaFila(
   if (tarefa === 'verificar') {
     return { decisao: { escolha: escolher(tarefa, risco), trocou: null }, orcamentoUsd: null }
   }
-  const { contas: fila, tetoApiUsd } = ctx.fila
-  const restante = tetoApiUsd === null ? 0 : tetoApiUsd - ctx.gastoNaChaveUsd
+  const { contas: fila } = ctx.fila
+  // provisório (até o teto por conta no roteamento): o teto da chave `fabrica-api`
+  const tetoDaChave = ctx.fila.tetos['fabrica-api'] ?? null
+  const restante = tetoDaChave === null ? 0 : tetoDaChave - ctx.gastoNaChaveUsd
   const voltas: Date[] = []
   let primeira: MotivoDaTroca | null = null
   for (const chave of fila) {

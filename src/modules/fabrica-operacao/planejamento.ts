@@ -588,7 +588,7 @@ export async function pegarTurno(
       // conta sai dela (F4), com o orçamento da chave
       const demanda = await tx.demanda.findUniqueOrThrow({
         where: { id },
-        select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+        select: { id: true, modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true },
       })
       const fila = await filaDaDemanda(tx, demanda)
       const roteamento = fila

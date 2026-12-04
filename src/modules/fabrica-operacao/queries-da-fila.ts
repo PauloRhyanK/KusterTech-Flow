@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import type { AvisoDaChave } from './avisos-da-chave'
 import { type ContaParaAFila, lerModeloEscolhido, type OpcaoDaFila, opcoesDaFila } from './contas'
 import { contasLigadas } from './contas-do-banco'
+import { lerTetosDoBanco } from './fila'
 import { gastoNaChaveDaDemanda } from './gasto-na-chave'
 import { decidirPelaFila, type MotivoDaTroca, PODE_TROCAR_DE_EXECUTOR } from './roteamento'
 import { contextoDeContas, semCotaAte } from './service'
@@ -13,7 +14,8 @@ export type SituacaoDaFila =
 
 export interface FilaDaDemanda {
   contas: OpcaoDaFila[]
-  tetoApiUsd: number | null
+  /** Teto em US$ de cada chave de API da fila. */
+  tetos: Record<string, number>
   gastoUsd: number
   /** Rodando: a conta da última execução aberta. Esperando: nenhuma aberta e a fila não tem conta livre. */
   situacao: SituacaoDaFila | null
@@ -61,7 +63,7 @@ export async function obterFilaDaDemanda(
 ): Promise<FilaDaDemanda | null> {
   const d = await db.demanda.findUnique({
     where: { id: demandaId },
-    select: { modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true, avisosDaChave: true },
+    select: { modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true, avisosDaChave: true },
   })
   if (!d) return null
   const avisos = lerAvisos(d.avisosDaChave)
@@ -85,7 +87,7 @@ export async function obterFilaDaDemanda(
     const c = todas.find((t) => t.chave === chave)
     return { chave, rotulo: c?.rotulo ?? chave, tipo: c?.tipo === 'api' ? 'api' : 'assinatura' }
   }
-  const tetoApiUsd = d.tetoApiUsd === null ? null : Number(d.tetoApiUsd)
+  const tetos = lerTetosDoBanco(d.tetosApiUsd)
   const escolha = d.modeloEscolhido ? lerModeloEscolhido(d.modeloEscolhido, ligadas) : null
   const comRotulo = ligadas.map((c) => ({ ...c, rotulo: opcao(c.chave).rotulo }))
   const opcoes =
@@ -115,7 +117,7 @@ export async function obterFilaDaDemanda(
         'implementacao',
         'baixo',
         escolha,
-        { fila: { contas: d.filaDeContas, tetoApiUsd }, gastoNaChaveUsd: gastoUsd },
+        { fila: { contas: d.filaDeContas, tetos }, gastoNaChaveUsd: gastoUsd },
         declaradas,
         semCota,
         agora,
@@ -142,7 +144,7 @@ export async function obterFilaDaDemanda(
 
   return {
     contas: d.filaDeContas.map(opcao),
-    tetoApiUsd,
+    tetos,
     gastoUsd,
     situacao,
     avisos,

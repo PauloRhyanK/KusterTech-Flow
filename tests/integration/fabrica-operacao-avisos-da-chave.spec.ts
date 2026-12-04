@@ -37,7 +37,7 @@ async function criarDemanda(fila: string[], teto: number | null): Promise<string
         etapaAtual: 'recebida',
         modeloEscolhido: 'claude:sonnet',
         filaDeContas: fila,
-        tetoApiUsd: teto,
+        tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto },
       } as never,
     })
   ).id

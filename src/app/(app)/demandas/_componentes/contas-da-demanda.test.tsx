@@ -16,7 +16,7 @@ const AGORA = new Date('2026-12-01T18:00:00Z') // 15:00 em São Paulo
 
 const fila = (o: Partial<FilaDaDemanda> = {}): FilaDaDemanda => ({
   contas: [RESERVA, CHAVE],
-  tetoApiUsd: 50,
+  tetos: { 'fabrica-api': 50 },
   gastoUsd: 12.4,
   situacao: { tipo: 'rodando', conta: CHAVE },
   avisos: [],
@@ -38,7 +38,7 @@ describe('ContasDaDemanda', () => {
     render(
       <ContasDaDemanda
         demandaId="d1"
-        fila={fila({ contas: [RESERVA], tetoApiUsd: null, gastoUsd: 0 })}
+        fila={fila({ contas: [RESERVA], tetos: {}, gastoUsd: 0 })}
         agora={AGORA}
         podeMudar={false}
       />,
@@ -113,16 +113,16 @@ describe('ContasDaDemanda', () => {
     const salvar = vi.mocked(alterarFilaDaDemandaAction)
     render(<ContasDaDemanda demandaId="d1" fila={fila()} agora={AGORA} podeMudar />)
     await userEvent.click(screen.getByRole('button', { name: 'Mudar' }))
-    expect(screen.getByLabelText(/Gastar até/)).toHaveValue(50)
+    expect(screen.getByLabelText('Teto de Chave de API')).toHaveValue(50)
     await userEvent.click(screen.getByRole('button', { name: 'Subir Chave de API' }))
-    await userEvent.clear(screen.getByLabelText(/Gastar até/))
-    await userEvent.type(screen.getByLabelText(/Gastar até/), '80')
+    await userEvent.clear(screen.getByLabelText('Teto de Chave de API'))
+    await userEvent.type(screen.getByLabelText('Teto de Chave de API'), '80')
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(salvar).toHaveBeenCalled())
     const form = salvar.mock.calls.at(-1)![1] as FormData
     expect(form.get('demandaId')).toBe('d1')
     expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
-    expect(form.get('tetoApiUsd')).toBe('80')
+    expect(form.get('teto:fabrica-api')).toBe('80')
   })
 
   test('conta da fila que não é mais opção aparece desligada e não some ao salvar', async () => {
@@ -135,13 +135,13 @@ describe('ContasDaDemanda', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mudar' }))
     const linhaDaChave = screen.getByRole('button', { name: 'Tirar Chave de API' }).closest('li')!
     expect(linhaDaChave).toHaveTextContent('desligada')
-    expect(screen.getByLabelText(/Gastar até/)).toHaveValue(50)
+    expect(screen.getByLabelText('Teto de Chave de API')).toHaveValue(50)
     await userEvent.click(screen.getByRole('button', { name: 'Descer Claude reserva' }))
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(salvar).toHaveBeenCalled())
     const form = salvar.mock.calls.at(-1)![1] as FormData
     expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
-    expect(form.get('tetoApiUsd')).toBe('50')
+    expect(form.get('teto:fabrica-api')).toBe('50')
   })
 
   test('conta desligada sai da fila pelo ✕', async () => {
@@ -152,11 +152,11 @@ describe('ContasDaDemanda', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Mudar' }))
     await userEvent.click(screen.getByRole('button', { name: 'Tirar Chave de API' }))
-    expect(screen.queryByLabelText(/Gastar até/)).toBeNull()
+    expect(screen.queryByLabelText('Teto de Chave de API')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(salvar).toHaveBeenCalled())
     const form = salvar.mock.calls.at(-1)![1] as FormData
     expect(form.getAll('contas')).toEqual(['fabrica-reserva'])
-    expect(form.get('tetoApiUsd')).toBeNull()
+    expect(form.get('teto:fabrica-api')).toBeNull()
   })
 })

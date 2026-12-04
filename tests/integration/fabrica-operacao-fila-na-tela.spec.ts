@@ -37,7 +37,7 @@ async function criarDemanda(fila: string[], teto: number | null): Promise<string
         etapaAtual: 'recebida',
         modeloEscolhido: 'claude:sonnet',
         filaDeContas: fila,
-        tetoApiUsd: teto,
+        tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto },
       } as never,
     })
   ).id
@@ -135,7 +135,7 @@ describe('fila de contas na tela', () => {
     const fila = await obterFilaDaDemanda(demandaId, AGORA)
     expect(fila).toMatchObject({
       contas: [{ chave: 'fabrica-api', rotulo: 'Chave de API', tipo: 'api' }],
-      tetoApiUsd: 10,
+      tetos: { 'fabrica-api': 10 },
       gastoUsd: 0,
       situacao: { tipo: 'rodando', conta: { chave: 'fabrica-api', rotulo: 'Chave de API' } },
     })

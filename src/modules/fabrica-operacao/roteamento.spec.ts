@@ -398,7 +398,7 @@ describe('decidirNoEstudio', () => {
     const declaradas = new Set(comApi.map((c) => c.chave))
     const opus = { executor: 'claude' as const, conta: 'fabrica', modelo: 'opus' }
     const fila = (gasto = 10, contas = ['fabrica-reserva', 'fabrica-api']) => ({
-      fila: { contas, tetoApiUsd: 50 },
+      fila: { contas, tetos: { 'fabrica-api': 50 } },
       gastoNaChaveUsd: gasto,
     })
 
@@ -481,8 +481,11 @@ describe('decidirPelaFila', () => {
   const QUINZE = new Date('2026-12-01T15:00:00Z')
   const QUINZE_E_UM = new Date('2026-12-01T15:01:00Z')
   const SONNET = { executor: 'claude', conta: 'fabrica-reserva', modelo: 'sonnet' } as const
-  const FILA = { contas: ['fabrica-reserva', 'fabrica-api'], tetoApiUsd: 50 }
-  const ctx = (gasto: number, fila: { contas: string[]; tetoApiUsd: number | null } = FILA) => ({
+  const FILA = { contas: ['fabrica-reserva', 'fabrica-api'], tetos: { 'fabrica-api': 50 } }
+  const ctx = (
+    gasto: number,
+    fila: { contas: string[]; tetos: Record<string, number> } = FILA,
+  ) => ({
     fila,
     gastoNaChaveUsd: gasto,
   })
@@ -550,7 +553,7 @@ describe('decidirPelaFila', () => {
   })
 
   test('fila só com a reserva, fora do ar → espera sem hora, nunca outra conta (Review Focus 1)', () => {
-    const soReserva = { contas: ['fabrica-reserva'], tetoApiUsd: null }
+    const soReserva = { contas: ['fabrica-reserva'], tetos: {} }
     expect(
       decidirPelaFila(
         'implementacao',
@@ -565,7 +568,7 @@ describe('decidirPelaFila', () => {
   })
 
   test('o dono tirou a chave da fila: reserva sem cota → espera, nunca a chave (Review Focus 2)', () => {
-    const semChave = { contas: ['fabrica-reserva'], tetoApiUsd: 50 }
+    const semChave = { contas: ['fabrica-reserva'], tetos: { 'fabrica-api': 50 } }
     expect(
       decidirPelaFila(
         'implementacao',
@@ -580,7 +583,10 @@ describe('decidirPelaFila', () => {
   })
 
   test('primeira da fila é a chave sem teto restante → reserva com troca por teto', () => {
-    const chavePrimeiro = { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }
+    const chavePrimeiro = {
+      contas: ['fabrica-api', 'fabrica-reserva'],
+      tetos: { 'fabrica-api': 50 },
+    }
     expect(
       decidirPelaFila(
         'leitura',
@@ -601,7 +607,10 @@ describe('decidirPelaFila', () => {
   })
 
   test('chave ocupada é pulada como sem cota: [chave, reserva] → reserva, troca por ocupada', () => {
-    const chavePrimeiro = { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }
+    const chavePrimeiro = {
+      contas: ['fabrica-api', 'fabrica-reserva'],
+      tetos: { 'fabrica-api': 50 },
+    }
     expect(
       decidirPelaFila(
         'implementacao',
@@ -636,7 +645,7 @@ describe('decidirPelaFila', () => {
   })
 
   test('só a chave na fila: ocupada → espera por ocupada; no teto → espera por teto', () => {
-    const soChave = { contas: ['fabrica-api'], tetoApiUsd: 50 }
+    const soChave = { contas: ['fabrica-api'], tetos: { 'fabrica-api': 50 } }
     const args = ['implementacao', 'medio', SONNET] as const
     expect(
       decidirPelaFila(
@@ -659,7 +668,7 @@ describe('decidirPelaFila', () => {
         'implementacao',
         'medio',
         SONNET,
-        ctx(gasto, { contas: ['fabrica-api'], tetoApiUsd: teto }),
+        ctx(gasto, { contas: ['fabrica-api'], tetos: { 'fabrica-api': teto } }),
         contas,
         SEM_NADA,
         MEIO_DIA,
@@ -722,7 +731,7 @@ describe('decidirPelaFila', () => {
   })
 
   test('chave sem chave como primeira da fila → motivo desligada', () => {
-    const f = { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }
+    const f = { contas: ['fabrica-api', 'fabrica-reserva'], tetos: { 'fabrica-api': 50 } }
     expect(
       decidirPelaFila(
         'implementacao',
@@ -740,7 +749,7 @@ describe('decidirPelaFila', () => {
 
   test('assinatura sem o modelo escolhido é pulada (desligada) e a próxima serve', () => {
     const opus = { executor: 'claude', conta: 'fabrica-reserva', modelo: 'opus' } as const
-    const f = { contas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: null }
+    const f = { contas: ['fabrica-reserva', 'fabrica'], tetos: {} }
     const reservaSoSonnet = { ...RESERVA, modelos: ['sonnet'] }
     expect(
       decidirPelaFila(
@@ -851,7 +860,7 @@ describe('decidirPelaFila', () => {
     })
 
     test('fila vazia → caminho de hoje', () => {
-      const vazia = ctx(0, { contas: [], tetoApiUsd: null })
+      const vazia = ctx(0, { contas: [], tetos: {} })
       expect(
         rotear('revisar', 'medio', doWorker('fabrica'), SEM_NADA, MEIO_DIA, null, vazia),
       ).toEqual(rotear('revisar', 'medio', doWorker('fabrica'), SEM_NADA, MEIO_DIA, null))
@@ -869,7 +878,7 @@ describe('decidirPelaFila', () => {
       ] as const
       for (const tarefa of tarefas) {
         for (const escolhido of [null, 'claude:sonnet', 'claude:opus']) {
-          for (const fila of [null, ctx(0, { contas: [], tetoApiUsd: null })]) {
+          for (const fila of [null, ctx(0, { contas: [], tetos: {} })]) {
             const r = rotear(
               tarefa,
               'alto',
@@ -920,7 +929,7 @@ describe('decidirPelaFila', () => {
     })
 
     test('rotearNaFila: a fila manda esperar → rotada null com a hora em que a reserva volta', () => {
-      const soReserva = ctx(0, { contas: ['fabrica-reserva'], tetoApiUsd: null })
+      const soReserva = ctx(0, { contas: ['fabrica-reserva'], tetos: {} })
       const args = [
         'implementacao',
         'medio',
@@ -951,7 +960,7 @@ describe('decidirPelaFila', () => {
     })
 
     test('fila do Codex: revisar, planejar e criticar ignoram a fila e seguem no Claude (D1)', () => {
-      const filaCodex = ctx(0, { contas: ['fabrica-codex'], tetoApiUsd: null })
+      const filaCodex = ctx(0, { contas: ['fabrica-codex'], tetos: {} })
       const contas = doWorker('fabrica', 'fabrica-codex')
       for (const tarefa of ['revisar', 'planejar', 'criticar'] as const) {
         const comFila = rotearNaFila(
@@ -990,7 +999,7 @@ describe('decidirPelaFila', () => {
 
     test('chave ocupada e sem outra conta livre → espera com o motivo ocupada', () => {
       const ocupada = {
-        ...ctx(10, { contas: ['fabrica-api', 'fabrica-reserva'], tetoApiUsd: 50 }),
+        ...ctx(10, { contas: ['fabrica-api', 'fabrica-reserva'], tetos: { 'fabrica-api': 50 } }),
         chaveOcupada: true,
       }
       const args = [

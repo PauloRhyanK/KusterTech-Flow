@@ -46,7 +46,7 @@ async function criarDemanda(fila: string[], teto: number | null): Promise<string
         etapaAtual: 'recebida',
         modeloEscolhido: 'claude:sonnet',
         filaDeContas: fila,
-        tetoApiUsd: teto,
+        tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto },
       } as never,
     })
   ).id
@@ -489,7 +489,7 @@ describe('fila nos gates e no planejamento (F4)', () => {
       data: {
         modeloEscolhido: 'claude:sonnet',
         filaDeContas: ['fabrica-reserva', 'fabrica-api'],
-        tetoApiUsd: 10,
+        tetosApiUsd: { 'fabrica-api': 10 },
       },
     })
     await registrarContas(w1, 'fabrica, fabrica-api', AGORA)

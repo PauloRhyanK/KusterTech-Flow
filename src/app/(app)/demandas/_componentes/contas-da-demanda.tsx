@@ -109,7 +109,9 @@ function MudarAFila({
 }) {
   const [estado, salvar, salvando] = useActionState(alterarFilaDaDemandaAction, {})
   const [contas, setContas] = useState(() => fila.contas.map((c) => c.chave))
-  const [teto, setTeto] = useState(() => (fila.tetoApiUsd === null ? '' : String(fila.tetoApiUsd)))
+  const [tetos, setTetos] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(fila.tetos).map(([conta, usd]) => [conta, String(usd)])),
+  )
   useEffect(() => {
     if (estado.sucesso) aoFechar()
   }, [estado, aoFechar])
@@ -123,8 +125,8 @@ function MudarAFila({
         conhecidas={fila.contas}
         contas={contas}
         aoMudarContas={setContas}
-        teto={teto}
-        aoMudarTeto={setTeto}
+        tetos={tetos}
+        aoMudarTeto={(conta, teto) => setTetos((t) => ({ ...t, [conta]: teto }))}
       />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={salvando} aria-busy={salvando}>
@@ -152,7 +154,8 @@ export function ContasDaDemanda({
 }) {
   const [mudando, setMudando] = useState(false)
   const podeAbrir = podeMudar && fila.opcoes.length > 0
-  const teto = fila.tetoApiUsd
+  // provisório (até uma linha por chave): o teto e o gasto da chave `fabrica-api`
+  const teto = fila.tetos['fabrica-api'] ?? null
   const fracao = teto ? Math.min(100, Math.round((fila.gastoUsd / teto) * 100)) : 0
 
   return (

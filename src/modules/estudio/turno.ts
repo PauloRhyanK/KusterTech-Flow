@@ -7,6 +7,7 @@ import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
 import { comChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { lerTetosDoBanco } from '@/modules/fabrica-operacao/fila'
 import { chaveOcupadaNaIdeia, gastoNaChaveDaIdeia } from '@/modules/fabrica-operacao/gasto-na-chave'
 import {
   decidirNoEstudio,
@@ -1188,7 +1189,7 @@ async function filaDaIdeia(tx: Tx, ideia: LinhaDaIdeia): Promise<ContextoDaFila>
   return {
     fila: {
       contas: ideia.filaDeContas,
-      tetoApiUsd: ideia.tetoApiUsd === null ? null : ideia.tetoApiUsd.toNumber(),
+      tetos: lerTetosDoBanco(ideia.tetosApiUsd),
     },
     gastoNaChaveUsd,
     chaveOcupada,
