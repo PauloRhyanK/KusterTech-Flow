@@ -50,8 +50,8 @@ function ehConflitoDeUnicidade(erro: unknown): boolean {
   return erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002'
 }
 
-// Atualiza só se o guardado não for mais novo; sem linha ainda, cria. Atômico sem transação:
-// a corrida na criação cai no P2002 e a segunda tentativa vira atualização condicional.
+// Atualiza só se o guardado não for mais novo; sem linha ainda, cria. Atômico sem transação: a linha que
+// outro envio cria no meio do caminho (vista na leitura ou no P2002) volta à atualização condicional.
 async function gravarSeForMaisNovo(
   fonteId: string,
   geradoEm: Date,
@@ -69,16 +69,17 @@ async function gravarSeForMaisNovo(
     where: { fonteId },
     select: { fonteId: true },
   })
-  if (existe) return 'descartado'
-  try {
-    await db.retratoDaFabrica.create({
-      data: { fonteId, geradoEm, recebidoEm: agora, conteudo },
-    })
-    return 'gravado'
-  } catch (erro) {
-    if (!ehConflitoDeUnicidade(erro)) throw erro
-    return (await atualizar()).count > 0 ? 'gravado' : 'descartado'
+  if (!existe) {
+    try {
+      await db.retratoDaFabrica.create({
+        data: { fonteId, geradoEm, recebidoEm: agora, conteudo },
+      })
+      return 'gravado'
+    } catch (erro) {
+      if (!ehConflitoDeUnicidade(erro)) throw erro
+    }
   }
+  return (await atualizar()).count > 0 ? 'gravado' : 'descartado'
 }
 
 // Sem sessão: o token da fonte é a autorização. Nenhuma escrita antes de autenticar e validar o corpo.

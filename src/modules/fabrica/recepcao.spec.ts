@@ -168,6 +168,19 @@ describe('fabrica / recepcao (db simulado)', () => {
     expect(r.corpo).toEqual({ resultado: 'descartado', consertos: [] })
   })
 
+  test('linha mais antiga criada entre a atualização e a leitura não descarta o mais novo', async () => {
+    // a primeira atualização não acha linha; outro envio a cria antes da leitura seguinte
+    mockDb.retratoDaFabrica.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ fonteId: 'f-1' })
+    mockDb.retratoDaFabrica.updateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 })
+    const r = await enviar(exemplo)
+    expect(r.corpo).toEqual({ resultado: 'gravado', consertos: [] })
+    expect(mockDb.retratoDaFabrica.create).not.toHaveBeenCalled()
+  })
+
   test('retrato gravado com consertos aplica os estados e responde os abertos', async () => {
     const aberto = {
       id: CONSERTO.id,
