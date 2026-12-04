@@ -412,6 +412,7 @@ describe('consolidar na demanda de origem', () => {
         descricao: 'Pedido original',
         motor: 'v2',
         nivel: 'APROVAR_DESENHO',
+        temTela: false,
         criadaPorId: admin.usuarioId,
       } as never,
     })
