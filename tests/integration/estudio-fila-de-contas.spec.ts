@@ -16,6 +16,7 @@ import {
   prepararAmbiente,
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
+import { cifraDeTeste } from './chave-de-teste'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -37,6 +38,7 @@ beforeEach(async () => {
     data: {
       chave: 'fabrica-api',
       tipo: 'api',
+      chaveApiCifrada: cifraDeTeste(),
       executor: 'claude',
       rotulo: 'Chave de API',
       ordem: 0,
@@ -64,7 +66,7 @@ async function ideiaComFila(contas: string[], teto: number | null): Promise<stri
   const ideiaId = await ideiaEmConversa(a)
   await db.ideia.update({
     where: { id: ideiaId },
-    data: { filaDeContas: contas, tetoApiUsd: teto },
+    data: { filaDeContas: contas, tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto } },
   })
   return ideiaId
 }

@@ -3,6 +3,7 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
 import { montarPainel, type DadosDoPainel, type Painel } from './painel'
+import { FALHAS_PARA_O_PROBLEMA_DA_MAQUINA, problemaDaMaquina } from './falhas'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
 import { voltaDaCotaClaude } from './roteamento'
 import { contextoDeContas, semCotaAte } from './service'
@@ -100,6 +101,20 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
     semCotaAte(db, agora),
   ])
   const executores = new Map(cartoes.map((c) => [c.chave, c.executor]))
+  // as últimas execuções encerradas de cada máquina: falhas de ambiente seguidas a marcam com problema (D2)
+  const problemas = new Map(
+    await Promise.all(
+      workers.map(async (w) => {
+        const ultimas = await db.execucaoOperacional.findMany({
+          where: { worker: { nome: w.nome }, encerradaEm: { not: null } },
+          orderBy: { encerradaEm: 'desc' },
+          take: FALHAS_PARA_O_PROBLEMA_DA_MAQUINA,
+          select: { resultado: true },
+        })
+        return [w.nome, problemaDaMaquina(ultimas.map((u) => u.resultado))] as const
+      }),
+    ),
+  )
 
   const dados: DadosDoPainel = {
     demandas: demandas.map((d) => ({
@@ -127,6 +142,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
           : null,
         toolkit: resumoDoToolkit(lerToolkitGuardado(w.toolkit)),
         troca: ex ? etiquetaDaTroca(ex.conta, ex.contaPrevista, executores) : null,
+        problema: problemas.get(w.nome) ?? null,
       }
     }),
     noArHoje: noAr,

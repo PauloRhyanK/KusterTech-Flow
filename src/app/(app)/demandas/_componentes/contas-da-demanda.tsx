@@ -47,6 +47,17 @@ const TEXTO_DO_AVISO: Record<TipoDeAviso, string> = {
   custo_nao_informado: 'Uma execução não informou o custo',
 }
 
+/** Com a conta no aviso, o texto diz qual chave (pelo rótulo da fila; sem rótulo, a mesma frase de antes). */
+function textoDoAviso(a: AvisoDaChave, rotulos: ReadonlyMap<string, string>): string {
+  const rotulo = a.conta ? rotulos.get(a.conta) : undefined
+  if (rotulo === undefined) return TEXTO_DO_AVISO[a.tipo]
+  if (a.tipo === 'chave_80') return `${rotulo} passou de 80% do teto`
+  if (a.tipo === 'teto') return `${rotulo} chegou ao teto`
+  if (a.tipo === 'passou_para_chave') return `Passou para ${rotulo}`
+  if (a.tipo === 'voltou_para_assinatura') return `Saiu de ${rotulo}, voltou para a assinatura`
+  return TEXTO_DO_AVISO[a.tipo]
+}
+
 const { neutro: SELO_NEUTRO, chave: SELO_CHAVE, agora: SELO_AGORA } = CLASSE_DO_SELO
 
 function LinhaDaSituacao({ situacao, agora }: { situacao: SituacaoDaFila; agora: Date }) {
@@ -55,6 +66,9 @@ function LinhaDaSituacao({ situacao, agora }: { situacao: SituacaoDaFila; agora:
   if (situacao.tipo === 'rodando') {
     texto = `Rodando agora: ${situacao.conta.rotulo}`
     selo = { rotulo: 'ativa', classe: SELO_AGORA }
+  } else if (situacao.semChave) {
+    texto = 'Chave de API sem chave configurada'
+    selo = { rotulo: 'sem chave', classe: SELO_CHAVE }
   } else if (situacao.motivo === 'teto') {
     texto = 'Esperando: chave chegou ao teto'
     selo = { rotulo: 'teto', classe: SELO_CHAVE }
@@ -79,13 +93,21 @@ function LinhaDaSituacao({ situacao, agora }: { situacao: SituacaoDaFila; agora:
   )
 }
 
-function Avisos({ avisos, agora }: { avisos: readonly AvisoDaChave[]; agora: Date }) {
+function Avisos({
+  avisos,
+  rotulos,
+  agora,
+}: {
+  avisos: readonly AvisoDaChave[]
+  rotulos: ReadonlyMap<string, string>
+  agora: Date
+}) {
   const recentes = [...avisos].sort((a, b) => b.em.localeCompare(a.em)).slice(0, 5)
   return (
     <ul className="space-y-1 py-2.5">
       {recentes.map((a) => (
-        <li key={`${a.tipo}-${a.em}`} className="flex gap-2.5 text-[13px]">
-          <span className="font-medium text-text-primary">{TEXTO_DO_AVISO[a.tipo]}</span>
+        <li key={`${a.tipo}-${a.conta ?? ''}-${a.em}`} className="flex gap-2.5 text-[13px]">
+          <span className="font-medium text-text-primary">{textoDoAviso(a, rotulos)}</span>
           <time dateTime={a.em} className="ml-auto whitespace-nowrap text-text-tertiary">
             {quando(new Date(a.em), agora)}
           </time>
@@ -106,7 +128,9 @@ function MudarAFila({
 }) {
   const [estado, salvar, salvando] = useActionState(alterarFilaDaDemandaAction, {})
   const [contas, setContas] = useState(() => fila.contas.map((c) => c.chave))
-  const [teto, setTeto] = useState(() => (fila.tetoApiUsd === null ? '' : String(fila.tetoApiUsd)))
+  const [tetos, setTetos] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(fila.tetos).map(([conta, usd]) => [conta, String(usd)])),
+  )
   useEffect(() => {
     if (estado.sucesso) aoFechar()
   }, [estado, aoFechar])
@@ -120,8 +144,8 @@ function MudarAFila({
         conhecidas={fila.contas}
         contas={contas}
         aoMudarContas={setContas}
-        teto={teto}
-        aoMudarTeto={setTeto}
+        tetos={tetos}
+        aoMudarTeto={(conta, teto) => setTetos((t) => ({ ...t, [conta]: teto }))}
       />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={salvando} aria-busy={salvando}>
@@ -149,8 +173,8 @@ export function ContasDaDemanda({
 }) {
   const [mudando, setMudando] = useState(false)
   const podeAbrir = podeMudar && fila.opcoes.length > 0
-  const teto = fila.tetoApiUsd
-  const fracao = teto ? Math.min(100, Math.round((fila.gastoUsd / teto) * 100)) : 0
+  const temChaves = fila.chaves.length > 0
+  const rotulos = new Map(fila.contas.map((c) => [c.chave, c.rotulo]))
 
   return (
     <section
@@ -159,7 +183,7 @@ export function ContasDaDemanda({
     >
       <div className="flex items-center justify-between gap-3 pb-2">
         <h2 className="text-[15px] font-[650] text-text-primary">Contas</h2>
-        {podeAbrir && !mudando && teto === null && (
+        {podeAbrir && !mudando && !temChaves && (
           <Button type="button" size="sm" variant="ghost" onClick={() => setMudando(true)}>
             Mudar
           </Button>
@@ -168,31 +192,34 @@ export function ContasDaDemanda({
 
       {fila.situacao && <LinhaDaSituacao situacao={fila.situacao} agora={agora} />}
 
-      {teto !== null && (
-        <div className="py-2.5">
-          <div className="flex items-center justify-between gap-3">
-            <span data-testid="gasto-na-chave" className="text-sm text-text-primary">
-              <span className="hidden sm:inline">Chave de API · </span>US$ {dinheiro(fila.gastoUsd)}{' '}
-              de {tetoEmTexto(teto)}
-            </span>
-            {podeAbrir && !mudando && (
-              <Button type="button" size="sm" variant="ghost" onClick={() => setMudando(true)}>
-                Mudar
-              </Button>
-            )}
+      {fila.chaves.map((c, i) => {
+        const fracao = Math.min(100, Math.round((c.gasto / c.teto) * 100))
+        return (
+          <div key={c.conta} className="py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span data-testid="gasto-na-chave" className="text-sm text-text-primary">
+                {c.rotulo} · US$ {dinheiro(c.gasto)} de {tetoEmTexto(c.teto)}
+                {c.noTeto && <span className={`ml-2 ${SELO_CHAVE}`}>teto</span>}
+              </span>
+              {i === 0 && podeAbrir && !mudando && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => setMudando(true)}>
+                  Mudar
+                </Button>
+              )}
+            </div>
+            <div
+              role="progressbar"
+              aria-valuenow={fracao}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`Gasto na ${c.rotulo}`}
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-elevated"
+            >
+              <div className="h-full bg-atencao" style={{ width: `${fracao}%` }} />
+            </div>
           </div>
-          <div
-            role="progressbar"
-            aria-valuenow={fracao}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="Gasto na chave de API"
-            className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-elevated"
-          >
-            <div className="h-full bg-atencao" style={{ width: `${fracao}%` }} />
-          </div>
-        </div>
-      )}
+        )
+      })}
 
       {mudando ? (
         <MudarAFila demandaId={demandaId} fila={fila} aoFechar={() => setMudando(false)} />
@@ -204,7 +231,7 @@ export function ContasDaDemanda({
         </p>
       )}
 
-      {fila.avisos.length > 0 && <Avisos avisos={fila.avisos} agora={agora} />}
+      {fila.avisos.length > 0 && <Avisos avisos={fila.avisos} rotulos={rotulos} agora={agora} />}
     </section>
   )
 }

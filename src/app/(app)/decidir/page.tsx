@@ -39,6 +39,7 @@ export default async function PaginaDoDecidir({
       inicial={inicial}
       podeAgir={autorizar(sessao.sujeito, 'projetos.gerenciar')}
       resolvidasSemVoce={pilha.resolvidasSemVoce}
+      resolvidosSozinhosHoje={pilha.resolvidosSozinhosHoje}
     />
   )
 }

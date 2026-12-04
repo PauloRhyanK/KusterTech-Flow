@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { resolvidosSozinhosHoje } from '@/modules/decidir/queries'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
   pedirTarefa,
@@ -612,6 +613,29 @@ describe('gates do PR', () => {
     expect(e.motivo).toMatch(/verificação falhou 3 vezes/)
   })
 
+  test('falha de ambiente no gate trava só no teto de segurança; a verificação boa zera a sequência', async () => {
+    await emGates()
+    let quando = AGORA
+    const falhar = async (i: number) => {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar' })
+      const motivo = 'verificador: o docker não respondeu'
+      await enviar(v!, { tipo: 'falha_tecnica', motivo } as never, `s${i}`, quando)
+      quando = depois(i * 120 * MIN)
+    }
+    for (let i = 1; i <= 3; i++) await falhar(i)
+    const v = await pegarTarefa(w1, quando)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 0 } as never, 'ok', quando)
+    expect(
+      (await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })).falhasDeAmbiente,
+    ).toBe(0)
+    await db.evidenciaDaEtapa.deleteMany()
+    for (let i = 4; i <= 13; i++) await falhar(i)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'bloqueada', falhasDeAmbiente: 10 })
+    expect(e.motivo).toMatch(/^a máquina falhou 10 vezes seguidas na verificação: verificador:/)
+  })
+
   test('head novo pede verificação nova', async () => {
     await emGates()
     const v = await pegarTarefa(w1, AGORA)
@@ -678,6 +702,13 @@ describe('gates do PR', () => {
     )
   })
 
+  test('a instrução do dono ao retomar vai ao agente mesmo sem PR nem correção (D6)', async () => {
+    await plano([etapa('a')])
+    const pedido = 'Instrução do dono ao retomar: use o campo novo'
+    await db.etapaOperacional.updateMany({ data: { pedidoDeCorrecao: pedido } })
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ finalidade: 'executar', correcao: pedido })
+  })
+
   test('a correção vem do pedido guardado, não do último motivo', async () => {
     const id = await emGates()
     await db.etapaOperacional.update({
@@ -693,7 +724,112 @@ describe('gates do PR', () => {
     expect(await pegarTarefa(w1, AGORA)).toMatchObject({ correcao: 'CI vermelho' })
   })
 
+  test('verificação que estoura o tempo é da máquina: verifica de novo, sem correção e sem travar', async () => {
+    await emGates()
+    let quando = AGORA
+    const esperas = [5, 15, 30, 60, 60]
+    for (let i = 1; i <= 5; i++) {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar', sha: SHA })
+      const tempo = {
+        tipo: 'verificacao',
+        sha: SHA,
+        codigo: 124,
+        saida: 'tempo esgotado após 1800 s',
+      }
+      await enviar(v!, tempo as never, `t${i}`, quando)
+      expect(await db.evidenciaDaEtapa.count()).toBe(0)
+      const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+      expect(e.proximaTentativaEm).toEqual(new Date(quando.getTime() + esperas[i - 1]! * MIN))
+      quando = e.proximaTentativaEm!
+    }
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'aguardando_gates', correcoes: 0, falhasDeAmbiente: 5 })
+    expect(e.motivo).toMatch(/^esperando a máquina: a verificação estourou o tempo/)
+  })
+
+  test('falha do verificador no gate nunca trava a etapa', async () => {
+    await emGates()
+    let quando = AGORA
+    for (let i = 1; i <= 5; i++) {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar' })
+      const motivo = 'verificador: o docker não respondeu'
+      await enviar(v!, { tipo: 'falha_tecnica', motivo } as never, `d${i}`, quando)
+      quando = depois(i * 120 * MIN)
+    }
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'aguardando_gates', falhasDeAmbiente: 5 })
+  })
+
+  test('correção que não muda nada depois de verificação vermelha verifica de novo o mesmo SHA', async () => {
+    const id = await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 1, saida: 'FAIL' } as never)
+    // o avaliador pediu a correção (o head fica gravado)
+    await db.etapaOperacional.update({
+      where: { id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'verificação falhou (código 1)' },
+    })
+    const c = await pegarTarefa(w1, AGORA)
+    expect(c).toMatchObject({ finalidade: 'executar' })
+    expect(await enviar(c!, { tipo: 'sem_pr' } as never, 'c1')).toBe('aplicado')
+    expect(await estadoDa('a')).toBe('aguardando_gates')
+    expect(await db.evidenciaDaEtapa.count({ where: { tipo: 'verificacao' } })).toBe(0)
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ finalidade: 'verificar', sha: SHA })
+  })
+
+  test('correção que não muda nada depois da revisão mantém a verificação verde', async () => {
+    const id = await emGates()
+    await db.evidenciaDaEtapa.createMany({
+      data: [
+        { etapaId: id, tipo: 'verificacao', sha: SHA, dados: { codigo: 0 } },
+        { etapaId: id, tipo: 'revisao', sha: SHA, dados: { resultado: 'correcoes', achados: [] } },
+      ],
+    })
+    await db.etapaOperacional.update({
+      where: { id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'revisão pediu correções' },
+    })
+    const c = await pegarTarefa(w1, AGORA)
+    await enviar(c!, { tipo: 'sem_pr' } as never, 'c1')
+    expect(await estadoDa('a')).toBe('aguardando_gates')
+    expect(await db.evidenciaDaEtapa.count()).toBe(2)
+  })
+
   test('implementação sem verificação é recusada no plano', async () => {
     await expect(plano([etapa('z', { verificacao: '' })])).rejects.toThrow(/verificação/)
+  })
+})
+
+describe('resolvidos sozinhos hoje (D9)', () => {
+  test('conta a etapa em que a falha da máquina de hoje foi seguida de um sucesso', async () => {
+    await plano([etapa('a'), etapa('b'), etapa('c')])
+    const ids = Object.fromEntries(
+      (await db.etapaOperacional.findMany({ select: { id: true, chave: true } })).map((e) => [
+        e.chave,
+        e.id,
+      ]),
+    )
+    const agora = new Date()
+    const antes = (min: number) => new Date(agora.getTime() - min * 60_000)
+    const execucao = (etapaId: string, tentativa: number, resultado: object, encerradaEm: Date) =>
+      db.execucaoOperacional.create({
+        data: { etapaId, tentativa, papel: 'engenheiro', resultado, encerradaEm },
+      })
+    const maquina = { tipo: 'falha_tecnica', motivo: 'o docker não respondeu a tempo (run)' }
+    await execucao(ids.a!, 1, maquina, antes(3))
+    await execucao(
+      ids.a!,
+      2,
+      { tipo: 'pr_aberto', prUrl: 'https://github.com/exemplo/flow/pull/1' },
+      antes(2),
+    )
+    // ainda esperando a máquina
+    await execucao(ids.b!, 1, maquina, antes(2))
+    // a falha de ontem não conta; depois dela veio código
+    await execucao(ids.c!, 1, maquina, new Date(agora.getTime() - 2 * 86_400_000))
+    await execucao(ids.c!, 2, { tipo: 'sem_pr' }, antes(1))
+    expect(await resolvidosSozinhosHoje(agora)).toBe(1)
   })
 })

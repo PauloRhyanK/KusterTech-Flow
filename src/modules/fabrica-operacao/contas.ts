@@ -40,16 +40,19 @@ const NOME_DO_EXECUTOR: Record<ContaLigada['executor'], string> = {
 }
 
 /** Nome e nota de cada modelo liberado (D4); modelo novo sem nome aparece como veio. */
-const MODELOS: Record<string, { rotulo: string; nota: string }> = {
-  opus: { rotulo: 'Opus', nota: 'mais forte' },
-  sonnet: { rotulo: 'Sonnet', nota: 'o de sempre' },
-  haiku: { rotulo: 'Haiku', nota: 'leve' },
-  'gpt-6.2-sol': { rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
-  'gpt-6.2-astra': { rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
-  'gpt-6-luna': { rotulo: 'GPT-6 Luna', nota: 'leve' },
-  'gemini-4-neon-high': { rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
-  'gemini-4-carbon-high': { rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
-  'gemini-3.8-flash-medium': { rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
+export const MODELOS: Record<
+  string,
+  { executor: ContaLigada['executor']; rotulo: string; nota: string }
+> = {
+  opus: { executor: 'claude', rotulo: 'Opus', nota: 'mais forte' },
+  sonnet: { executor: 'claude', rotulo: 'Sonnet', nota: 'o de sempre' },
+  haiku: { executor: 'claude', rotulo: 'Haiku', nota: 'leve' },
+  'gpt-6.2-sol': { executor: 'codex', rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
+  'gpt-6.2-astra': { executor: 'codex', rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
+  'gpt-6-luna': { executor: 'codex', rotulo: 'GPT-6 Luna', nota: 'leve' },
+  'gemini-4-neon-high': { executor: 'agy', rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
+  'gemini-4-carbon-high': { executor: 'agy', rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
+  'gemini-3.8-flash-medium': { executor: 'agy', rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
 }
 
 export interface GrupoDeModelos {
@@ -161,4 +164,21 @@ export function opcoesDaFila(
     .filter((c) => modelo === undefined || c.tipo === 'api' || c.modelos.includes(modelo))
     .sort((a, b) => a.ordem - b.ordem)
     .map((c) => ({ chave: c.chave, rotulo: c.rotulo ?? c.chave, tipo: c.tipo }))
+}
+
+/**
+ * O degrau acima na escada do modelo (D7 da spec das travas claras): o "mais forte" do mesmo executor na tabela
+ * `MODELOS`. Sem modelo registrado, parte do padrão da implementação (`claude:sonnet`). Já no mais forte, modelo
+ * desconhecido ou formato inválido: null.
+ */
+export function modeloMaisForte(atual: string | null): { valor: string; rotulo: string } | null {
+  const m = MODELO_ESCOLHIDO.exec(atual ?? 'claude:sonnet')
+  if (!m) return null
+  const [, executor, modelo] = m
+  if (!MODELOS[modelo!]) return null
+  const forte = Object.entries(MODELOS).find(
+    ([, v]) => v.executor === executor && v.nota === 'mais forte',
+  )
+  if (!forte || forte[0] === modelo) return null
+  return { valor: `${executor}:${forte[0]}`, rotulo: forte[1].rotulo }
 }

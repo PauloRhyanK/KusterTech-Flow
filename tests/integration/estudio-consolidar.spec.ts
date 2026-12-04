@@ -8,6 +8,7 @@ import {
   criarIdeia,
 } from '@/modules/estudio/service'
 import { limparBanco } from './banco-de-teste'
+import { cifraDeTeste } from './chave-de-teste'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -178,13 +179,14 @@ describe('consolidar a ideia', () => {
     )
   })
 
-  test('a fila de contas e o teto da ideia vão para a demanda', async () => {
+  test('a fila de contas e os tetos da ideia vão para a demanda', async () => {
     const ideiaId = await ideiaEmConversa()
     // a fila exige o modelo escolhido e o teto só vale com a chave de API nela
     await db.contaDeExecucao.create({
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
+        chaveApiCifrada: cifraDeTeste(),
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 0,
@@ -198,21 +200,22 @@ describe('consolidar a ideia', () => {
       data: {
         modeloEscolhido: 'claude:opus',
         filaDeContas: ['fabrica-reserva', 'fabrica-api'],
-        tetoApiUsd: 12.5,
+        tetosApiUsd: { 'fabrica-api': 12.5 },
       },
     })
     const { demandaId } = await consolidar(ideiaId)
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
     expect(demanda.filaDeContas).toEqual(['fabrica-reserva', 'fabrica-api'])
-    expect(demanda.tetoApiUsd?.toFixed(2)).toBe('12.50')
+    expect(demanda.tetosApiUsd).toEqual({ 'fabrica-api': 12.5 })
   })
 
-  test('conta da fila que não está mais ligada sai da herança; sem a chave, o teto vira null', async () => {
+  test('conta da fila que não está mais ligada sai da herança; sem a chave, o teto sai junto', async () => {
     const ideiaId = await ideiaEmConversa()
     await db.contaDeExecucao.create({
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
+        chaveApiCifrada: cifraDeTeste(),
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 0,
@@ -226,13 +229,13 @@ describe('consolidar a ideia', () => {
       data: {
         modeloEscolhido: 'claude:opus',
         filaDeContas: ['fabrica-reserva', 'fabrica-api'],
-        tetoApiUsd: 12.5,
+        tetosApiUsd: { 'fabrica-api': 12.5 },
       },
     })
     const { demandaId } = await consolidar(ideiaId)
     const demanda = await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })
     expect(demanda.filaDeContas).toEqual(['fabrica-reserva'])
-    expect(demanda.tetoApiUsd).toBeNull()
+    expect(demanda.tetosApiUsd).toEqual({})
   })
 
   test('a ideia vira consolidada', async () => {

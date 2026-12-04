@@ -6,6 +6,7 @@ commit, o push e abre o PR depois que ele termina. Merge não existe aqui (é do
 
     python3 -I -B fabrica/worker/worker.py      # lê a configuração do ambiente (config.py)
 """
+import dataclasses
 import json
 import os
 import pathlib
@@ -52,6 +53,11 @@ CAMPO_DO_PACOTE = {
 }
 CONFERIR_CONTAS_S = 600
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
+MOTIVO_CHAVE_SEM_ISOLAMENTO = "chave de API exige agente isolado"
+MOTIVO_SEM_CHAVE = "tarefa da chave de API sem a chave"
+MOTIVO_CHAVE_NO_PACOTE = "pacote com a chave de API"
+MOTIVO_CHAVE_EM_CONTA_COMUM = "chave de API em conta que não é de API"
+FORMATO_DA_CHAVE = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 LIMITE_DO_DESENHO = 250_000
@@ -90,7 +96,7 @@ def _pedido_das_telas(telas: list[dict]) -> str:
     )
 
 
-def montar_pedido(tarefa: dict) -> str:
+def montar_pedido(tarefa: dict, conflitos: list[str] | None = None) -> str:
     tipo = tarefa["tipoDaEtapa"]
     regras = {"implementacao": REGRAS_DE_ESCRITA, "desenho": REGRAS_DO_DESENHO}.get(tipo, REGRAS_DE_LEITURA)
     partes = [tarefa["instrucoes"].strip()]
@@ -100,6 +106,12 @@ def montar_pedido(tarefa: dict) -> str:
         partes.append(
             "Correção pedida pela revisão e pelos testes da Fábrica (o PR desta etapa já existe; corrija nele):\n"
             + tarefa["correcao"].strip()
+        )
+    if conflitos:
+        partes.append(
+            "O branch desta etapa foi atualizado com a base e estes arquivos ficaram em conflito (marcadores "
+            "<<<<<<<, ======= e >>>>>>>). Resolva cada um mantendo o que a base trouxe e o que esta etapa precisa, "
+            "sem deixar nenhum marcador:\n" + "\n".join(f"- {a}" for a in conflitos)
         )
     telas = _telas(tarefa)
     if telas:
@@ -120,6 +132,33 @@ def pedido_do_conserto(c: dict) -> str:
         repositorio=c["repositorio"], commit=c["commit"], execucao=c.get("execucaoUrl") or "sem link",
         parte=parte, log=log,
     ) + "\n\n" + REGRAS_DE_ESCRITA
+
+
+def mascarar(texto: str, segredo: str | None) -> str:
+    """Troca a chave de API por `[chave]` (nada que ela tenha tocado sai do worker com o valor)."""
+    if not segredo or not isinstance(texto, str):
+        return texto
+    return texto.replace(segredo, "[chave]")
+
+
+def _mascarar_tudo(valor, segredo: str | None):
+    """O mesmo em qualquer estrutura (o resultado inteiro que vai ao Flow)."""
+    if not segredo:
+        return valor
+    if isinstance(valor, str):
+        return mascarar(valor, segredo)
+    if isinstance(valor, dict):
+        return {_mascarar_tudo(k, segredo): _mascarar_tudo(v, segredo) for k, v in valor.items()}
+    if isinstance(valor, (list, tuple)):
+        return type(valor)(_mascarar_tudo(v, segredo) for v in valor)
+    return valor
+
+
+def _chave_da_tarefa(valor) -> str | None:
+    """A chave só vale no formato combinado (uma linha, sem espaço): outra coisa é como se não viesse."""
+    if isinstance(valor, str) and FORMATO_DA_CHAVE.fullmatch(valor.strip()):
+        return valor.strip()
+    return None
 
 
 def _motivo(texto: str, limite: int = LIMITE_DO_MOTIVO) -> str:
@@ -151,6 +190,7 @@ class Worker:
         self._tokens: int | None = None
         self._custo: float | None = None  # US$ da execução (`total_cost_usd` das chamadas do Claude)
         self._orcamento: float | None = None  # o que resta da chave de API para a tarefa; None fora dela
+        self._chave: str | None = None  # a chave de API da tarefa (vai por pipe ao agente); None fora dela
         self._cancelar_atual: threading.Event | None = None
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
         # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
@@ -201,16 +241,24 @@ class Worker:
         self._custo = None
         orcamento = tarefa.get("orcamentoUsd")
         self._orcamento = float(orcamento) if isinstance(orcamento, (int, float)) and not isinstance(orcamento, bool) else None
+        self._definir_chave(_chave_da_tarefa(tarefa.get("chaveApi")))
+        resultado: dict = {"tipo": "falha_tecnica", "motivo": "erro no worker: interrompido"}
         try:
             with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
                 resultado = self.executar(tarefa, cancelar)
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira falha técnica, sem detalhe sensível
-            resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {erro}")}
+            # mascara antes de truncar: um corte no meio da chave deixaria um pedaço que não casa mais
+            detalhe = mascarar(str(erro), self._chave)
+            resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {detalhe}")}
         finally:
             fim_do_sinal.set()
             batimento.join(timeout=5)
             self._cancelar_atual = None
             custo, self._custo, self._orcamento = self._custo, None, None  # nada vaza para a tarefa nem o conserto seguintes
+            # a chave só vive na tarefa: mascara o resultado inteiro antes de zerá-la
+            if self._chave:
+                resultado = _mascarar_tudo(resultado, self._chave)
+            self._definir_chave(None)
 
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
         if self._tokens:
@@ -226,6 +274,11 @@ class Worker:
         except flow_.FlowIndisponivel:
             pass  # fica na caixa; o próximo ciclo reenvia
         return "executou"
+
+    def _definir_chave(self, chave: str | None) -> None:
+        self._chave = chave
+        self.workspace.segredo = chave
+        self.workspace.achou_segredo = False
 
     def _sinalizar(self, tarefa: dict, cancelar: threading.Event, fim: threading.Event) -> None:
         while not fim.wait(self.config.intervalo_do_sinal_s):
@@ -281,6 +334,10 @@ class Worker:
             if conta.tipo == "api" and self._orcamento is None:
                 # a chave de API só roda com limite de gasto: sem orçamento, nada roda (revisão final I1)
                 return {"tipo": "erro_de_configuracao", "motivo": MOTIVO_SEM_ORCAMENTO}
+            if conta.tipo == "api" and self._chave is None:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_SEM_CHAVE}
+            if conta.tipo != "api" and self._chave is not None:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_EM_CONTA_COMUM}
             # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
             # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
             finalidade = tarefa.get("finalidade", "executar")
@@ -297,7 +354,12 @@ class Worker:
             self._conta = conta or self.contas[self.conta_padrao]
             self.workspace.agente = agente or anterior
             try:
-                return self._executar(tarefa, cancelar)
+                resultado = self._executar(tarefa, cancelar)
+                if self.workspace.achou_segredo:  # nada que o agente devolveu com a chave segue adiante
+                    return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_NO_PACOTE}
+                return resultado
+            except workspace_.ChaveNoPacote:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_NO_PACOTE}
             finally:
                 self.workspace.agente = anterior
                 self._conta = self.contas[self.conta_padrao]
@@ -368,16 +430,18 @@ class Worker:
             return telas
         copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho)
         try:
+            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
+            # correção num PR que já existe: o branch alcança a base antes (resolve o conflito que travou o merge)
+            conflitos = self.workspace.juntar_base(copia, base) if implementacao and tarefa.get("prUrl") else []
             if telas:
                 # as telas vão no pacote do agente; o exclude as deixa fora do commit (o gate do PR confere)
                 self.workspace.excluir_do_git(copia, PASTA_DAS_TELAS + "/")
             self.workspace.levar_ao_agente(copia, telas or None)
-            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
             desenho = tarefa["tipoDaEtapa"] == "desenho"
             adaptador = executores.ADAPTADORES[self._conta.executor]
             comando = adaptador.montar_comando(
                 self._conta.binario,
-                montar_pedido(tarefa),
+                montar_pedido(tarefa, conflitos),
                 modelo,
                 "escrita" if implementacao or desenho else "leitura",
             )
@@ -391,6 +455,9 @@ class Worker:
                 return self._ler_desenho(copia)
             if not implementacao or not self.workspace.tem_mudancas(copia):
                 return {"tipo": "sem_pr"}
+            restantes = self.workspace.conflitos_restantes(copia, conflitos)
+            if restantes:
+                return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
             if cancelar.is_set():  # a reserva deixou de ser nossa: outro worker reconcilia
                 return {"tipo": "cancelada"}
             self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
@@ -421,6 +488,7 @@ class Worker:
             if c is None:
                 return "sem_tarefa"
             self._orcamento = self._custo = None  # o conserto nunca herda o orçamento de uma tarefa
+            self._definir_chave(None)  # nem a chave
             cancelar = threading.Event()
             self._cancelar_atual = cancelar
             try:
@@ -577,6 +645,15 @@ class Worker:
         agente = self.workspace.agente
         if self._conta.tipo == "api" and self._orcamento is None:
             return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_ORCAMENTO)
+        if self._conta.tipo == "api" and self._chave is None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_CHAVE)
+        if self._conta.tipo != "api" and self._chave is not None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_EM_CONTA_COMUM)
+        if self._chave is not None and adaptador is not adaptador_claude:
+            return adaptador_claude.Saida("falha_tecnica", motivo="a chave de API só vale para o Claude")
+        if self._chave is not None and not agente.isolado:
+            # a primeira linha da entrada só é consumida (e tirada do alcance do agente) pelo auxiliar isolado
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_SEM_ISOLAMENTO)
         if self._orcamento is not None and adaptador is not adaptador_claude:
             return adaptador_claude.Saida("falha_tecnica", motivo="orçamento só vale para a chave do Claude")
         if self._orcamento is not None:
@@ -589,6 +666,8 @@ class Worker:
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
         if entrada is not None:
             extra["entrada"] = entrada  # o pedido pela entrada padrão (Codex no Estúdio)
+        if self._chave is not None:
+            extra["segredo"] = self._chave  # a primeira linha da entrada, por pipe (nunca argumento nem ambiente)
         # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
         with self.trava_do_agente:
             if agente.isolado:
@@ -599,6 +678,10 @@ class Worker:
                 cmd, cwd, adaptador_claude.ambiente_do_agente(dict(os.environ)), prazo_s or self.config.prazo_s,
                 cancelar,
                 **extra,
+            )
+        if self._chave is not None and dataclasses.is_dataclass(saida):
+            saida = dataclasses.replace(
+                saida, texto=mascarar(saida.texto, self._chave), motivo=mascarar(saida.motivo, self._chave)
             )
         # tokens da execução, para o painel de Desempenho (M5d), na conta de cada executor
         tokens = adaptador.tokens(saida) if hasattr(saida, "uso") else 0

@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Contas e chave no painel (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120; --surface: #121a2c; --surface-subtle: #0f1728; --surface-elevated: #1a2338;
+        --text-primary: #e8efff; --text-secondary: #a7b4c9; --text-tertiary: #7e8da6;
+        --border: #26334a; --border-strong: #34445f; --tech: #5b8ff9; --sucesso: #72d9a2;
+        --atencao: #f2b85b; --erro: #f28b82;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--text-primary); font: 14px/1.5 Inter, system-ui, sans-serif; padding: 28px 16px 64px; }
+      .quadro { max-width: 1080px; margin: 0 auto 56px; }
+      .rotulo { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+      .grade { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .lado { display: grid; grid-template-columns: 1fr 400px; gap: 24px; align-items: start; }
+      .cartao { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 16px 18px; }
+      .topo { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+      .nome { font-weight: 600; margin: 0; }
+      .meta { font-size: 12px; color: var(--text-tertiary); margin: 0; }
+      .estado { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; margin-top: 6px; }
+      .estado i { width: 8px; height: 8px; border-radius: 99px; background: var(--sucesso); }
+      .estado.alerta i { background: var(--atencao); } .estado.alerta { color: var(--atencao); }
+      .estado.off i { background: var(--text-tertiary); } .estado.off { color: var(--text-tertiary); }
+      .direita { display: flex; gap: 10px; align-items: center; }
+      .chave { width: 38px; height: 22px; border-radius: 99px; background: var(--tech); position: relative; }
+      .chave::after { content: ""; position: absolute; right: 3px; top: 3px; width: 16px; height: 16px; border-radius: 99px; background: #fff; }
+      .chave.off { background: var(--border-strong); } .chave.off::after { right: auto; left: 3px; }
+      .editar { font-size: 13px; color: var(--tech); padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border-strong); }
+      .numeros { display: flex; gap: 24px; border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
+      .numeros b { display: block; font-size: 17px; }
+      .numeros span { font-size: 12px; color: var(--text-tertiary); }
+      .folha { border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface-elevated); padding: 20px; }
+      .folha h2 { font-size: 16px; margin: 0 0 2px; }
+      .campo { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 6px; }
+      .entrada { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--text-secondary); }
+      .opcoes { display: flex; gap: 8px; flex-wrap: wrap; }
+      .opcao { padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text-secondary); font-size: 13px; }
+      .opcao.sim { border-color: var(--tech); color: var(--text-primary); background: color-mix(in srgb, var(--tech) 15%, transparent); }
+      .ordem { display: flex; align-items: center; gap: 8px; }
+      .seta { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border-strong); display: grid; place-items: center; color: var(--text-tertiary); }
+      .botoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+      .botao { padding: 8px 16px; border-radius: 10px; background: var(--tech); color: #0b1120; font-weight: 600; font-size: 13px; }
+      .botao.fraco { background: transparent; color: var(--text-secondary); border: 1px solid var(--border-strong); }
+      .botao.perigo { background: transparent; color: var(--erro); border: 1px solid color-mix(in srgb, var(--erro) 50%, var(--border)); }
+      .bloco-chave { margin-top: 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--atencao) 45%, var(--border)); background: color-mix(in srgb, var(--atencao) 7%, var(--surface)); padding: 12px 14px; }
+      .bloco-chave .linha { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+      .ajuda { font-size: 12px; color: var(--text-secondary); margin: 6px 0 0; }
+      .nota { border-left: 3px solid var(--tech); padding: 8px 12px; color: var(--text-secondary); font-size: 13px; background: var(--surface-subtle); border-radius: 0 10px 10px 0; margin-bottom: 10px; }
+      .celular { width: 360px; border-radius: 28px; border: 1px solid var(--border-strong); background: var(--background); padding: 18px 14px; }
+      @media (max-width: 900px) { .grade, .lado { grid-template-columns: 1fr; } .celular { width: 100%; } }
+    </style>
+  </head>
+  <body>
+    <!-- 1. Aba Cotas -->
+    <section class="quadro">
+      <p class="rotulo">1 · Fábrica → Cotas — cada cartão ganha "Editar"; a chave de API mostra se tem chave</p>
+      <div class="grade">
+        <div class="cartao">
+          <div class="topo">
+            <div>
+              <p class="nome">Claude reserva</p>
+              <p class="meta">Claude · Sonnet padrão</p>
+              <span class="estado"><i></i>Livre</span>
+            </div>
+            <div class="direita"><span class="editar">Editar</span><span class="chave"></span></div>
+          </div>
+          <div class="numeros">
+            <div><b>1,2 mi</b><span>últimas 5 h</span></div>
+            <div><b>8,4 mi</b><span>7 dias</span></div>
+            <div><b>3</b><span>trocas</span></div>
+          </div>
+        </div>
+
+        <div class="cartao">
+          <div class="topo">
+            <div>
+              <p class="nome">Chave de API</p>
+              <p class="meta">Claude · paga por uso</p>
+              <span class="estado alerta"><i></i>Sem chave configurada</span>
+            </div>
+            <div class="direita"><span class="editar">Editar</span><span class="chave off"></span></div>
+          </div>
+          <div class="numeros">
+            <div><b>US$ 0</b><span>7 dias</span></div>
+            <div><b>0</b><span>trocas</span></div>
+          </div>
+        </div>
+
+        <div class="cartao">
+          <div class="topo">
+            <div>
+              <p class="nome">Chave de API</p>
+              <p class="meta">Claude · paga por uso · chave …4f2a</p>
+              <span class="estado"><i></i>Livre</span>
+            </div>
+            <div class="direita"><span class="editar">Editar</span><span class="chave"></span></div>
+          </div>
+          <div class="numeros">
+            <div><b>US$ 12,40</b><span>7 dias</span></div>
+            <div><b>2</b><span>trocas</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="nota">A conta de API mostra o gasto em US$ no lugar dos tokens.</div>
+          <div class="nota">Sem chave, ela não liga: a chave liga/desliga fica travada até a chave ser salva.</div>
+          <p class="meta">A ordem dos cartões é a ordem das contas (a mesma que a Fábrica usa sem fila).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Editar conta de assinatura -->
+    <section class="quadro">
+      <p class="rotulo">2 · Editar uma conta de assinatura — folha lateral</p>
+      <div class="lado">
+        <div class="folha">
+          <h2>Editar conta</h2>
+          <p class="meta">fabrica-reserva · Claude</p>
+
+          <label class="campo">Nome</label>
+          <div class="entrada">Claude reserva</div>
+
+          <label class="campo">Modelos liberados</label>
+          <div class="opcoes"><span class="opcao sim">Opus</span><span class="opcao sim">Sonnet</span><span class="opcao">Haiku</span></div>
+
+          <label class="campo">Modelo padrão</label>
+          <div class="entrada">Sonnet ▾</div>
+
+          <label class="campo">Posição</label>
+          <div class="ordem"><span class="seta">↑</span><span class="seta">↓</span><span class="meta">2ª de 6</span></div>
+
+          <div class="botoes"><span class="botao fraco">Cancelar</span><span class="botao">Salvar</span></div>
+        </div>
+        <div>
+          <p class="meta" style="margin-bottom:8px">Os modelos vêm do catálogo do executor (Claude, Codex, Antigravity); não se digita nome de modelo.</p>
+          <p class="meta" style="margin-bottom:8px">O modelo padrão só oferece os liberados. Tirar um modelo que uma demanda em andamento usa: aviso e a demanda espera outra conta da fila.</p>
+          <p class="meta">O executor e o login não mudam aqui (são da oficina).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Editar a conta de API -->
+    <section class="quadro">
+      <p class="rotulo">3 · Editar a chave de API — mesmos campos + o bloco da chave</p>
+      <div class="lado">
+        <div class="folha">
+          <h2>Editar conta</h2>
+          <p class="meta">fabrica-api · Claude · paga por uso</p>
+
+          <div class="bloco-chave">
+            <div class="linha">
+              <div>
+                <b>Chave configurada</b>
+                <p class="meta">termina em …4f2a · trocada em 03/12 por Paulo</p>
+              </div>
+              <div style="display:flex;gap:6px"><span class="botao fraco">Trocar</span><span class="botao perigo">Apagar</span></div>
+            </div>
+          </div>
+
+          <label class="campo">Nome</label>
+          <div class="entrada">Chave de API</div>
+          <label class="campo">Modelos liberados</label>
+          <div class="opcoes"><span class="opcao sim">Opus</span><span class="opcao sim">Sonnet</span><span class="opcao sim">Haiku</span></div>
+          <div class="botoes"><span class="botao fraco">Cancelar</span><span class="botao">Salvar</span></div>
+        </div>
+
+        <div>
+          <p class="meta" style="margin:0 0 8px">Sem chave (ou ao clicar em Trocar), o bloco vira:</p>
+          <div class="folha" style="padding:14px 16px">
+            <div class="bloco-chave" style="margin:0">
+              <b>Chave da Anthropic</b>
+              <div class="entrada" style="margin-top:8px">sk-ant-••••••••••••••••</div>
+              <p class="ajuda">Fica cifrada no Flow. Depois de salva, ninguém vê a chave inteira de novo.</p>
+              <div class="botoes" style="margin-top:10px"><span class="botao">Salvar chave</span></div>
+            </div>
+          </div>
+          <p class="meta" style="margin:12px 0 8px">Apagar pede confirmação: "As demandas com a chave na fila vão esperar outra conta."</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Celular -->
+    <section class="quadro">
+      <p class="rotulo">4 · Celular — cartões empilhados; a folha ocupa a tela</p>
+      <div class="celular">
+        <div class="cartao">
+          <div class="topo">
+            <div>
+              <p class="nome">Chave de API</p>
+              <span class="estado alerta"><i></i>Sem chave configurada</span>
+            </div>
+            <div class="direita"><span class="editar">Editar</span><span class="chave off"></span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </body>
+</html>

@@ -17,6 +17,7 @@ import {
   prepararAmbiente,
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
+import { cifraDeTeste } from './chave-de-teste'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -265,11 +266,12 @@ describe('a uma demanda do consolidar (E14b)', () => {
     )
   })
 
-  test('a demanda herda a fila de contas e o teto da ideia', async () => {
+  test('a demanda herda a fila de contas e os tetos da ideia', async () => {
     await db.contaDeExecucao.create({
       data: {
         chave: 'fabrica-api',
         tipo: 'api',
+        chaveApiCifrada: cifraDeTeste(),
         executor: 'claude',
         rotulo: 'Chave de API',
         ordem: 9,
@@ -281,25 +283,28 @@ describe('a uma demanda do consolidar (E14b)', () => {
     const { ideiaId } = await umaDemanda()
     await db.ideia.update({
       where: { id: ideiaId },
-      data: { filaDeContas: ['fabrica-reserva', 'fabrica-api'], tetoApiUsd: 12.5 },
+      data: {
+        filaDeContas: ['fabrica-reserva', 'fabrica-api'],
+        tetosApiUsd: { 'fabrica-api': 12.5 },
+      },
     })
     await liberarDemandasDosPlanos(min(1))
     const demanda = await db.demanda.findFirstOrThrow({ where: { ideiaId } })
     expect(demanda.filaDeContas).toEqual(['fabrica-reserva', 'fabrica-api'])
-    expect(demanda.tetoApiUsd?.toFixed(2)).toBe('12.50')
+    expect(demanda.tetosApiUsd).toEqual({ 'fabrica-api': 12.5 })
   })
 
   test('conta da fila que não está mais ligada sai da herança', async () => {
     const { ideiaId } = await umaDemanda()
     await db.ideia.update({
       where: { id: ideiaId },
-      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetoApiUsd: 12.5 },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetosApiUsd: { 'fabrica-api': 12.5 } },
     })
     await db.contaDeExecucao.update({ where: { chave: 'fabrica' }, data: { ligada: false } })
     await liberarDemandasDosPlanos(min(1))
     const demanda = await db.demanda.findFirstOrThrow({ where: { ideiaId } })
     expect(demanda.filaDeContas).toEqual(['fabrica-reserva'])
-    expect(demanda.tetoApiUsd).toBeNull()
+    expect(demanda.tetosApiUsd).toEqual({})
   })
 
   test('falha vira mensagem e o plano espera o dono, sem tentar de novo', async () => {

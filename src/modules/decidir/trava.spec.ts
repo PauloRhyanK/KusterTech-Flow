@@ -1,0 +1,118 @@
+import { describe, expect, test } from 'vitest'
+import type { DetalheDaTrava } from '@/modules/demandas/contrato'
+import { cartaoDaTrava, oQueAconteceu } from './trava'
+
+const PR = 'https://github.com/kustertech-exemplo/alfa/pull/7'
+const base: DetalheDaTrava = {
+  etapa: 'exportar-pessoas',
+  tipoDaEtapa: 'implementacao',
+  categoria: 'codigo',
+  objetivo: 'Botão para baixar a lista de pessoas em planilha.',
+  motivo: 'escalar: verificação falhou (código 1)\nTestingLibraryElementError: x',
+  tentativas: [
+    { em: '2026-12-04T10:00:00Z', acao: 'executar', resultado: 'Abri o PR' },
+    { em: '2026-12-04T10:05:00Z', acao: 'verificar', resultado: 'A verificação falhou (código 1)' },
+  ],
+  prUrl: PR,
+  falhasTecnicas: 0,
+  correcoes: 2,
+}
+
+describe('cartaoDaTrava', () => {
+  test('código: pergunta, recomendação e a ação recomendada primeiro', () => {
+    const c = cartaoDaTrava({ ...base, modelo: 'claude:sonnet' }, 'Pessoas: exportar a lista')
+    expect(c.pergunta).toMatch(/“exportar-pessoas”.*Posso tentar com o Opus\?$/)
+    expect(c.recomendacao).toMatch(/Opus/)
+    expect(c.acoes).toEqual([
+      { chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' },
+      { chave: 'retomar_com_instrucao', rotulo: 'Tentar de novo com uma instrução' },
+      { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+    ])
+    expect(c.prUrl).toBe(PR)
+    expect(c.fatos).toEqual({
+      oQueE: 'Botão para baixar a lista de pessoas em planilha.',
+      oQueAconteceu: 'verificação falhou (código 1)',
+      oQueJaTentei: ['Abri o PR', 'A verificação falhou (código 1)'],
+    })
+    expect(c.tecnico).toBe(base.motivo)
+  })
+
+  test('código já no modelo mais forte: recomenda a instrução (D5)', () => {
+    const c = cartaoDaTrava({ ...base, modelo: 'claude:opus' }, 't')
+    expect(c.acoes.map((a) => a.chave)).toEqual(['retomar_com_instrucao', 'encerrar'])
+    expect(c.recomendacao).toMatch(/dizer ao agente o que mudar/)
+    expect(c.pergunta).toMatch(/O que eu mudo\?$/)
+  })
+
+  test('sem modelo registrado, parte do padrão (Sonnet) e oferece o Opus', () => {
+    expect(cartaoDaTrava(base, 't').acoes[0]).toEqual({
+      chave: 'retomar_mais_forte',
+      rotulo: 'Tentar com o Opus',
+    })
+  })
+
+  test('configuração: diz onde ajustar e recomenda tentar depois de ajustar', () => {
+    const chave = cartaoDaTrava(
+      { ...base, categoria: 'configuracao', motivo: 'orçamento da chave esgotado' },
+      't',
+    )
+    expect(chave.acoes[0]).toEqual({ chave: 'retomar', rotulo: 'Já ajustei, tentar de novo' })
+    expect(chave.recomendacao).toMatch(/Fábrica › Cotas/)
+    const conteiner = cartaoDaTrava(
+      { ...base, categoria: 'configuracao', motivo: 'verificador: config de contêiner inválida' },
+      't',
+    )
+    expect(conteiner.recomendacao).toMatch(/\.fabrica\/config\.json/)
+  })
+
+  test('ambiente no teto: aponta para a máquina', () => {
+    const c = cartaoDaTrava(
+      {
+        ...base,
+        categoria: 'ambiente',
+        motivo: 'a máquina falhou 10 vezes seguidas: prazo de 60 s estourado',
+      },
+      't',
+    )
+    expect(c.recomendacao).toMatch(/Fábrica › Operação/)
+    expect(c.fatos.oQueAconteceu).toBe('prazo de 60 s estourado')
+    expect(c.acoes[0]!.chave).toBe('retomar')
+  })
+
+  test('decisão: sem recomendação, Retomar e Encerrar', () => {
+    const c = cartaoDaTrava(
+      { ...base, categoria: 'decisao', motivo: 'toca arquivos protegidos: a' },
+      't',
+    )
+    expect(c.recomendacao).toBeNull()
+    expect(c.acoes.map((a) => a.rotulo)).toEqual(['Retomar', 'Encerrar a demanda'])
+    expect(c.pergunta).toMatch(/precisa de uma decisão sua/)
+  })
+
+  test('sem objetivo, o que é vem do título da demanda; o teste no navegador tem texto próprio', () => {
+    expect(cartaoDaTrava({ ...base, objetivo: undefined }, 'Pessoas').fatos.oQueE).toBe('Pessoas')
+    const teste = cartaoDaTrava(
+      { ...base, etapa: 'teste no navegador', tipoDaEtapa: 'teste', falhasTecnicas: 3 },
+      'P',
+    )
+    expect(teste.pergunta).toMatch(/^O teste no navegador falhou 3 vezes/)
+    expect(teste.fatos.oQueE).toMatch(/teste no navegador/)
+  })
+})
+
+describe('oQueAconteceu', () => {
+  test.each([
+    ['escalar: CI vermelho', 'CI vermelho'],
+    ['verificação falhou 3 vezes: Error: boom\nstack', 'Error: boom'],
+    ['revisão falhou 3 vezes: sem veredito', 'sem veredito'],
+    ['a máquina falhou 10 vezes seguidas na verificação: código 124', 'código 124'],
+    ['…cortado no começo\nlinha útil', 'cortado no começo'],
+    ['   ', 'Sem motivo registrado.'],
+  ])('%s', (motivo, texto) => {
+    expect(oQueAconteceu(motivo)).toBe(texto)
+  })
+
+  test('linha longa é cortada em 240', () => {
+    expect(oQueAconteceu('x'.repeat(500))).toHaveLength(240)
+  })
+})

@@ -44,7 +44,14 @@ describe('Pilha', () => {
     }
     const sem = render(<Pilha {...props} />)
     expect(screen.queryByText(/sem você/)).toBeNull()
+    expect(screen.queryByText(/resolvid[oa]s? sozinh/)).toBeNull()
     sem.unmount()
+
+    const hoje = render(<Pilha {...props} resolvidosSozinhosHoje={1} />)
+    expect(screen.getByText('1 falha da máquina resolvida sozinha hoje')).toBeInTheDocument()
+    hoje.rerender(<Pilha {...props} resolvidosSozinhosHoje={4} />)
+    expect(screen.getByText('4 falhas da máquina resolvidas sozinhas hoje')).toBeInTheDocument()
+    hoje.unmount()
 
     render(<Pilha {...props} resolvidasSemVoce={2} />)
     expect(screen.getByText(/A Fábrica resolveu 2 sem você nesta semana\./)).toBeInTheDocument()

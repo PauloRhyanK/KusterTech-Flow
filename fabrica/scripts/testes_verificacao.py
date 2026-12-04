@@ -455,6 +455,22 @@ class TestesVerificarComFalso(unittest.TestCase):
         self.assertIn("rede-rm", fake.tipos())
         self.assertFalse(src_do_principal(fake).parent.exists())
 
+    def test_prazo_do_repositorio_vale_no_lugar_do_padrao(self):
+        # a suíte do Flow passou de 30 min: o repositório diz quanto a verificação dele pode levar
+        fake = DockerFalso()
+        fake.respostas["principal"] = subprocess.TimeoutExpired(["docker"], 3600, output="", stderr="")
+        r, _ = self.verificar(fake=fake, conteiner={"imagem": IMAGEM, "prazo": 3600})
+        self.assertEqual(r["codigo"], 124)
+        self.assertIn("tempo esgotado após 3600 s", r["saida"][:60])
+
+    def test_prazo_fora_da_faixa_e_config_invalida(self):
+        for prazo in (59, 7201, "3600", True, 1.5):
+            fake = DockerFalso()
+            r, fake = self.verificar(fake=fake, conteiner={"imagem": IMAGEM, "prazo": prazo})
+            self.assertTrue(r.get("interno"), repr(prazo))
+            self.assertIn("prazo", r["saida"])
+            self.assertNotIn("principal", fake.tipos())
+
     def test_timeout_com_bytes_e_none(self):
         for out, err in ((b"bytes", b"x"), (None, None), ("t", None)):
             fake = DockerFalso()

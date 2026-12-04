@@ -12,6 +12,7 @@ import {
 } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
+import { cifraDeTeste } from './chave-de-teste'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
 const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
@@ -36,7 +37,7 @@ async function criarDemanda(fila: string[], teto: number | null): Promise<string
         etapaAtual: 'recebida',
         modeloEscolhido: 'claude:sonnet',
         filaDeContas: fila,
-        tetoApiUsd: teto,
+        tetosApiUsd: teto === null ? {} : { 'fabrica-api': teto },
       } as never,
     })
   ).id
@@ -71,6 +72,7 @@ beforeEach(async () => {
     data: {
       chave: 'fabrica-api',
       tipo: 'api',
+      chaveApiCifrada: cifraDeTeste(),
       executor: 'claude',
       rotulo: 'Chave de API',
       ordem: 5,
@@ -113,7 +115,10 @@ const turnoNaConta = (conta: string, custoUsd: number, dono: { demandaId: string
   })
 
 const avisosDa = async (id: string) =>
-  (await db.demanda.findUniqueOrThrow({ where: { id } })).avisosDaChave as { tipo: string }[]
+  (await db.demanda.findUniqueOrThrow({ where: { id } })).avisosDaChave as {
+    tipo: string
+    conta?: string
+  }[]
 const tipos = async (id: string) => (await avisosDa(id)).map((a) => a.tipo)
 
 const resultado = (idExterno: string, execucaoId: string, custoUsd: number) => ({
@@ -214,5 +219,46 @@ describe('avisos da chave na demanda', () => {
     expect(await pegarTarefa(w1, depois(1))).toBeNull()
     // só o aviso de ter passado para a chave; esperar pela chave ocupada não é teto
     expect(await tipos(id)).toEqual(['passou_para_chave'])
+  })
+
+  test('duas chaves: chave_80 e teto saem uma vez por chave, com a conta', async () => {
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api-2',
+        tipo: 'api',
+        chaveApiCifrada: cifraDeTeste('fabrica-api-2'),
+        executor: 'claude',
+        rotulo: 'Chave do cliente X',
+        ordem: 6,
+        ligada: true,
+        modeloPadrao: 'sonnet',
+        modelos: ['opus', 'sonnet', 'haiku'],
+      },
+    })
+    await registrarContas(w1, 'fabrica-reserva, fabrica-api, fabrica-api-2', AGORA)
+    const id = await criarDemanda(['fabrica-api', 'fabrica-api-2'], 10)
+    await db.demanda.update({
+      where: { id },
+      data: { tetosApiUsd: { 'fabrica-api': 10, 'fabrica-api-2': 10 } },
+    })
+    await plano(id, [etapa('a'), etapa('b')])
+    const a = await pegarTarefa(w1, AGORA)
+    expect(a).toMatchObject({ conta: 'fabrica-api' })
+    await receberResultado(w1, resultado('r-a', a!.execucaoId, 8.5), depois(1))
+    // a primeira chave passou de 80%
+    expect((await avisosDa(id)).filter((x) => x.tipo === 'chave_80')).toEqual([
+      expect.objectContaining({ tipo: 'chave_80', conta: 'fabrica-api' }),
+    ])
+    // a primeira chega ao teto e é pulada; a segunda (já com 7) passa de 80% com o custo da etapa b
+    await turnoNaConta('fabrica-api', 1.5, { demandaId: id })
+    await turnoNaConta('fabrica-api-2', 7, { demandaId: id })
+    const b = await pegarTarefa(w1, depois(2))
+    expect(b).toMatchObject({ etapaChave: 'b', conta: 'fabrica-api-2' })
+    await receberResultado(w1, resultado('r-b', b!.execucaoId, 1.5), depois(3))
+    const avisos = (await avisosDa(id)).filter((x) => x.tipo === 'chave_80' || x.tipo === 'teto')
+    expect(avisos.map((x) => `${x.tipo}:${x.conta}`).sort()).toEqual([
+      'chave_80:fabrica-api',
+      'chave_80:fabrica-api-2',
+    ])
   })
 })

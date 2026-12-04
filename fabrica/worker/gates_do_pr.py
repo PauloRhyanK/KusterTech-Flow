@@ -79,6 +79,25 @@ def _ler_config(pasta: pathlib.Path) -> dict:
     return dados if isinstance(dados, dict) else {}
 
 
+def _com_o_prazo_da_base(conteiner: dict, texto_da_base: str | None) -> dict:
+    """O PR aberto antes de a base aumentar o `prazo` da verificação leva o prazo maior (o resto é o do commit)."""
+    try:
+        da_base = (json.loads(texto_da_base or "{}").get("verificacao") or {}).get("prazo")
+    except (ValueError, AttributeError):
+        return conteiner
+    if not _prazo_valido(da_base):
+        return conteiner
+    proprio = conteiner.get("prazo")
+    # um prazo inválido no commit fica: o kit recusa e o erro aparece, em vez de a base escondê-lo
+    if proprio is not None and (not _prazo_valido(proprio) or proprio >= da_base):
+        return conteiner
+    return {**conteiner, "prazo": da_base}
+
+
+def _prazo_valido(prazo) -> bool:
+    return isinstance(prazo, int) and not isinstance(prazo, bool) and 60 <= prazo <= 7200
+
+
 # um push durante o gate não é falha: a tarefa perdeu o sentido e o Flow oferece o SHA novo
 HEAD_MUDOU = {"tipo": "cancelada"}
 
@@ -96,6 +115,7 @@ def verificar(
         conteiner = config_do_repo(copia.limpa).get("verificacao")
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}
+        conteiner = _com_o_prazo_da_base(conteiner, ws.ler_na_base(copia, base, ".fabrica/config.json"))
         # o `preparo` da config (instalar dependências) é aplicado pelo verificador do kit
         r = verificador(str(copia.limpa), tarefa["sha"], tarefa["verificacao"], conteiner=conteiner)
         if r.get("interno") or r.get("imagemIndisponivel"):

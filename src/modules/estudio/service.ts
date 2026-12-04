@@ -659,7 +659,7 @@ export async function consolidarIdeia(
       planejamentoPesado: true,
       modeloEscolhido: true,
       filaDeContas: true,
-      tetoApiUsd: true,
+      tetosApiUsd: true,
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
@@ -697,10 +697,10 @@ export async function consolidarIdeia(
       planejamentoPesado: ideia.planejamentoPesado,
       // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
       modeloEscolhido: ideia.modeloEscolhido,
-      // a fila de contas e o teto da ideia seguem para a demanda (sem as contas desligadas); o gasto da
+      // a fila de contas e os tetos da ideia seguem para a demanda (sem as contas desligadas); o gasto da
       // demanda começa do zero
       filaDeContas: herdada.filaDeContas,
-      tetoApiUsd: herdada.tetoApiUsd,
+      tetosApiUsd: herdada.tetosApiUsd,
       temTela: e.temTela || escolhidas.length > 0,
       anexos: [],
       ideiaId,
@@ -852,9 +852,9 @@ export async function criarIdeiaDaDemanda(
     planejamentoPesado: boolean
     /** "Quem faz o trabalho" (P3e): vai para a demanda consolidada; vazio, a Fábrica escolhe. */
     modeloEscolhido?: string | null
-    /** Fila de contas e teto da chave de API (só com `modeloEscolhido`); vão para a demanda consolidada. */
+    /** Fila de contas e o teto de cada chave de API (só com `modeloEscolhido`); vão para a demanda consolidada. */
     filaDeContas?: string[]
-    tetoApiUsd?: number | null
+    tetosApiUsd?: Record<string, number>
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -879,9 +879,9 @@ export async function criarIdeiaDaDemanda(
   await conferirEscopoDaIdeia(s, escopo)
 
   const ideia = await db.$transaction(async (tx) => {
-    const tetoApiUsd = await conferirFilaParaSalvar(tx, {
+    const tetosApiUsd = await conferirFilaParaSalvar(tx, {
       contas: e.filaDeContas ?? [],
-      tetoApiUsd: e.tetoApiUsd ?? null,
+      tetos: e.tetosApiUsd ?? {},
       modeloEscolhido: e.modeloEscolhido || null,
     })
     const criada = await tx.ideia.create({
@@ -892,7 +892,7 @@ export async function criarIdeiaDaDemanda(
         planejamentoPesado: e.planejamentoPesado,
         modeloEscolhido: e.modeloEscolhido || null,
         filaDeContas: e.filaDeContas ?? [],
-        tetoApiUsd: tetoApiUsd === null ? null : new Prisma.Decimal(tetoApiUsd),
+        tetosApiUsd,
         clienteId: clientes.length === 1 ? clientes[0]! : null,
         projetoId: e.projetoId,
         escopo: { ...escopo },

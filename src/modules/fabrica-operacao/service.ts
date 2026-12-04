@@ -3,19 +3,28 @@
  * eventos idempotentes. As decisões são as funções puras de `etapas.ts`, `reserva.ts` e `agenda.ts`; aqui só
  * se lê, trava e grava.
  */
-import { randomBytes } from 'node:crypto'
+import type { PacoteDoAtendimento } from '@/modules/decidir/atendente-v2'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { conferirMudanca, mudancaSchema, situacaoDaEtapa, type Andamento } from './mudanca'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
+import { chaveDosSegredos, cifrarSegredo, MENSAGEM_SEM_CHAVE } from '@/lib/segredos'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
 import { conferirReutilizacao } from '@/modules/conhecimento/model'
 import { itensVisiveis } from '@/modules/conhecimento/service'
 import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
-import { proximaTentativa } from './agenda'
-import { avisoSaiUmaVez, novosAvisos, type AvisoDaChave, type TipoDeAviso } from './avisos-da-chave'
-import { proximaTarefaDeGate } from './gates-da-etapa'
+import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
+import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente } from './falhas'
+import {
+  avisoSaiUmaVez,
+  jaFoiAvisado,
+  novosAvisos,
+  type AvisoDaChave,
+  type NovoAviso,
+} from './avisos-da-chave'
+import { proximaTarefaDeGate, verificacaoSemVeredito } from './gates-da-etapa'
 import { guardarArquivo } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import type { AprovadaNoTeste } from './contrato-do-planejamento'
@@ -25,6 +34,7 @@ import {
   aplicarDecisaoDoDesenho,
   aplicarResultado,
   etapasElegiveis,
+  levaPedido,
   type Etapa,
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
@@ -50,8 +60,16 @@ import type {
 } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
-import { lerContasDeclaradas } from './contas'
+import { lerContasDeclaradas, MODELOS } from './contas'
+import { vagasLivres } from './vagas'
+import {
+  contextoDaChave,
+  finalDaChave,
+  normalizarChaveDaApi,
+  validarEdicao,
+} from './edicao-da-conta'
 import { contasLigadas } from './contas-do-banco'
+import { lerTetosDoBanco } from './fila'
 import {
   lerRisco,
   rotearNaFila,
@@ -62,7 +80,13 @@ import {
   type Executor,
   type TipoDeTarefa,
 } from './roteamento'
-import { chaveOcupadaNaDemanda, ehContaDaChave, gastoNaChaveDaDemanda } from './gasto-na-chave'
+import { chaveDaResposta, comChave } from './chave-para-o-worker'
+import {
+  contaTemTarefaAberta,
+  contasOcupadasNaDemanda,
+  ehContaDaChave,
+  gastoPorContaDaDemanda,
+} from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
 
 type Tx = Prisma.TransactionClient
@@ -86,6 +110,7 @@ export interface TarefaParaWorker {
     | 'especialista'
     | 'consolidar'
     | 'criticar_plano'
+    | 'atender'
   sha: string | null
   verificacao: string
   /** Motivos do gate quando a etapa volta para correção. */
@@ -99,6 +124,8 @@ export interface TarefaParaWorker {
   expiraEm: string
   /** Só nos turnos de planejamento (`planejar`/`criticar`): o que o agente precisa ler. */
   planejamento?: PacoteDoTurno
+  /** Só no turno `atender` (D8): a demanda, a trava, as ações válidas e o fim da conversa do Decidir. */
+  atendimento?: PacoteDoAtendimento
   /** Só no turno `conversar` do Estúdio: o pacote da conversa (memória, escopo e ferramentas). */
   conversa?: PacoteDaConversa
   /** Só no turno `especialista` do Estúdio (E12): a conversa, o papel e a pergunta. */
@@ -132,6 +159,8 @@ export interface TarefaParaWorker {
    * contas, null.
    */
   orcamentoUsd?: number | null
+  /** Só na tarefa de conta de API: a chave aberta, nunca gravada nem registrada. Nas outras contas, ausente. */
+  chaveApi?: string
 }
 
 /** Até quando cada conta está sem cota, pelo último `limite_de_uso` de execução ou turno (M5a). */
@@ -200,32 +229,38 @@ export interface ContextoDeContas {
   ligadas: ReadonlySet<string>
 }
 
+/**
+ * Os workers que valem para as contas: não revogados, não pausados e com a declaração dentro da validade (o
+ * próprio worker do pedido vale sempre). Do mais antigo para o mais novo. Regra única do roteamento e das vagas.
+ */
+async function workersVivos(tx: Tx | typeof db, workerId: string, agora: Date) {
+  const workers = await tx.workerDaFabrica.findMany({
+    where: { revogadoEm: null, pausado: false },
+    select: { id: true, contas: true, ultimoSinalEm: true },
+    orderBy: { criadoEm: 'asc' },
+  })
+  const desde = agora.getTime() - VALIDADE_DAS_CONTAS_MS
+  return workers.filter((w) => {
+    const emTexto = (w.contas as { em?: unknown } | null)?.em
+    const em = typeof emTexto === 'string' ? new Date(emTexto) : w.ultimoSinalEm
+    return w.id === workerId || (em !== null && em.getTime() >= desde)
+  })
+}
+
 export async function contextoDeContas(
   tx: Tx | typeof db,
   workerId: string,
   agora: Date,
 ): Promise<ContextoDeContas> {
-  const [linhas, workers] = await Promise.all([
-    contasLigadas(tx),
-    tx.workerDaFabrica.findMany({
-      where: { revogadoEm: null, pausado: false },
-      select: { id: true, contas: true, ultimoSinalEm: true },
-      orderBy: { criadoEm: 'asc' },
-    }),
-  ])
-  const desde = agora.getTime() - VALIDADE_DAS_CONTAS_MS
+  const [linhas, vivos] = await Promise.all([contasLigadas(tx), workersVivos(tx, workerId, agora)])
   const declaradas = new Set<string>()
   // cada conta é de um worker só (o auxiliar mata os processos do usuário do agente): numa declaração
   // repetida, fica com o worker mais antigo; o worker antigo sem cabeçalho não disputa (vale `fabrica`)
   const dona = new Map<string, string>()
   let doWorker: string[] = []
-  for (const w of workers) {
+  for (const w of vivos) {
     const lista = contasDoRegistro(w.contas)
     const explicita = Array.isArray((w.contas as { contas?: unknown } | null)?.contas)
-    const emTexto = (w.contas as { em?: unknown } | null)?.em
-    const em = typeof emTexto === 'string' ? new Date(emTexto) : w.ultimoSinalEm
-    const viva = w.id === workerId || (em !== null && em.getTime() >= desde)
-    if (!viva) continue
     if (explicita) for (const c of lista) if (!dona.has(c)) dona.set(c, w.id)
     if (w.id === workerId) doWorker = lista
     lista.forEach((c) => declaradas.add(c))
@@ -299,20 +334,20 @@ export async function rotaDoWorker(tx: Tx, workerId: string, agora: Date): Promi
  */
 export async function filaDaDemanda(
   tx: Tx,
-  demanda: { id: string; filaDeContas: string[]; tetoApiUsd: Prisma.Decimal | null },
+  demanda: { id: string; filaDeContas: string[]; tetosApiUsd: Prisma.JsonValue },
 ): Promise<ContextoDaFila | null> {
   if (demanda.filaDeContas.length === 0) return null
-  const [gastoNaChaveUsd, chaveOcupada] = await Promise.all([
-    gastoNaChaveDaDemanda(tx, demanda.id),
-    chaveOcupadaNaDemanda(tx, demanda.id),
+  const [gastos, ocupadas] = await Promise.all([
+    gastoPorContaDaDemanda(tx, demanda.id),
+    contasOcupadasNaDemanda(tx, demanda.id),
   ])
   return {
     fila: {
       contas: demanda.filaDeContas,
-      tetoApiUsd: demanda.tetoApiUsd === null ? null : demanda.tetoApiUsd.toNumber(),
+      tetos: lerTetosDoBanco(demanda.tetosApiUsd),
     },
-    gastoNaChaveUsd,
-    chaveOcupada,
+    gastos,
+    ocupadas,
   }
 }
 
@@ -331,34 +366,36 @@ async function tiposDasContas(tx: Tx): Promise<(chave: string) => 'assinatura' |
 export async function gravarAvisosDaChave(
   tx: Tx,
   demandaId: string,
-  tipos: readonly TipoDeAviso[],
+  avisos: readonly NovoAviso[],
   agora: Date,
 ): Promise<void> {
-  if (tipos.length === 0) return
+  if (avisos.length === 0) return
   await tx.$queryRaw`SELECT "id" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
   const { avisosDaChave } = await tx.demanda.findUniqueOrThrow({
     where: { id: demandaId },
     select: { avisosDaChave: true },
   })
   const ja = (Array.isArray(avisosDaChave) ? avisosDaChave : []) as unknown as AvisoDaChave[]
-  const novos = tipos
-    .filter((t) => !(avisoSaiUmaVez(t) && ja.some((a) => a.tipo === t)))
-    .map((tipo) => ({ tipo, em: agora.toISOString() }))
+  const novos: AvisoDaChave[] = []
+  for (const a of avisos) {
+    if (avisoSaiUmaVez(a.tipo) && jaFoiAvisado([...ja, ...novos], a)) continue
+    novos.push({ ...a, em: agora.toISOString() })
+  }
   if (novos.length === 0) return
   await tx.$executeRaw`
     UPDATE "Demanda" SET "avisosDaChave" = "avisosDaChave" || ${JSON.stringify(novos)}::jsonb
     WHERE "id" = ${demandaId}`
 }
 
-/** Os avisos já gravados na demanda e o teto dela, para decidir o que ainda falta avisar. */
+/** Os avisos já gravados na demanda e o teto de cada chave, para decidir o que ainda falta avisar. */
 async function avisosDaDemanda(tx: Tx, demandaId: string) {
   const d = await tx.demanda.findUniqueOrThrow({
     where: { id: demandaId },
-    select: { avisosDaChave: true, tetoApiUsd: true },
+    select: { avisosDaChave: true, tetosApiUsd: true },
   })
   return {
     ja: (Array.isArray(d.avisosDaChave) ? d.avisosDaChave : []) as unknown as AvisoDaChave[],
-    teto: d.tetoApiUsd === null ? null : d.tetoApiUsd.toNumber(),
+    tetos: lerTetosDoBanco(d.tetosApiUsd),
   }
 }
 
@@ -390,6 +427,28 @@ export async function contaAtualDaDemanda(tx: Tx, demandaId: string): Promise<st
 }
 
 /**
+ * A fila da demanda esperando por teto: o aviso `teto` sai (uma vez) para cada chave da fila que já chegou ao
+ * teto dela, mesmo sem execução nova.
+ */
+export async function avisarTetoDaFila(
+  tx: Tx,
+  demandaId: string,
+  ctx: ContextoDaFila,
+  agora: Date,
+): Promise<void> {
+  const noTeto = ctx.fila.contas.filter((conta) => {
+    const teto = ctx.fila.tetos[conta]
+    return teto !== undefined && teto > 0 && (ctx.gastos.get(conta) ?? 0) >= teto
+  })
+  await gravarAvisosDaChave(
+    tx,
+    demandaId,
+    noTeto.map((conta) => ({ tipo: 'teto' as const, conta })),
+    agora,
+  )
+}
+
+/**
  * Uma tarefa da demanda saiu pela fila na `conta`: avisa a troca entre assinatura e chave. O gasto não muda ao
  * rotear, então não há aviso de 80% nem de teto aqui. `contaAnterior` é lida antes de criar a tarefa nova.
  */
@@ -398,17 +457,17 @@ export async function avisarTrocaNaFila(
   demandaId: string,
   contaAnterior: string | null,
   conta: string,
-  gasto: number,
   agora: Date,
 ): Promise<void> {
-  const { ja, teto } = await avisosDaDemanda(tx, demandaId)
+  const { ja } = await avisosDaDemanda(tx, demandaId)
   const troca = novosAvisos(
-    { contaAtual: contaAnterior, gasto },
-    { contaAtual: conta, gasto },
-    teto,
+    { contaAtual: contaAnterior },
+    { contaAtual: conta },
+    {},
+    new Map(),
     await tiposDasContas(tx),
     ja,
-  ).filter((t) => t === 'passou_para_chave' || t === 'voltou_para_assinatura')
+  ).filter((a) => a.tipo === 'passou_para_chave' || a.tipo === 'voltou_para_assinatura')
   await gravarAvisosDaChave(tx, demandaId, troca, agora)
 }
 
@@ -491,15 +550,348 @@ export async function alternarConta(
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const atual = await db.contaDeExecucao.findUnique({
     where: { chave },
-    select: { rotulo: true, ligada: true },
+    select: { rotulo: true, ligada: true, tipo: true, chaveApiCifrada: true },
   })
   if (!atual) throw new ErroDeDominio('Conta não encontrada.')
   if (atual.ligada === ligada) return { rotulo: atual.rotulo, ligada }
+  if (ligada && atual.tipo === 'api' && atual.chaveApiCifrada === null) {
+    throw new ErroDeDominio('Salve a chave antes de ligar.')
+  }
   await db.contaDeExecucao.update({
     where: { chave },
     data: { ligada, atualizadaPorId: sujeito.usuarioId },
   })
   return { rotulo: atual.rotulo, ligada }
+}
+
+function eventoDaConta(
+  chave: string,
+  tipo: string,
+  dados: Prisma.InputJsonValue,
+): Prisma.EventoOperacionalUncheckedCreateInput {
+  return {
+    idExterno: randomUUID(),
+    entidade: 'conta',
+    entidadeId: chave,
+    tipo,
+    origem: 'painel',
+    dados,
+  }
+}
+
+/**
+ * Guarda a chave de API da Anthropic, cifrada, na conta de API. A chave aberta não volta nem entra em
+ * evento ou em mensagem de erro: só os 4 últimos caracteres.
+ */
+export async function salvarChaveDaApi(
+  sujeito: Sujeito,
+  conta: string,
+  bruta: string,
+): Promise<{ rotulo: string; final: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave: conta },
+    select: { rotulo: true, tipo: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  if (atual.tipo !== 'api') throw new ErroDeDominio('Só a conta de API guarda chave.')
+  const chave = normalizarChaveDaApi(bruta)
+  if (chave === null) throw new ErroDeDominio('Chave da Anthropic inválida.')
+  let segredos: Buffer | null
+  try {
+    segredos = chaveDosSegredos(process.env)
+  } catch {
+    segredos = null
+  }
+  if (segredos === null) throw new ErroDeDominio(MENSAGEM_SEM_CHAVE)
+  const final = finalDaChave(chave)
+  const agora = new Date()
+  await db.$transaction([
+    db.contaDeExecucao.update({
+      where: { chave: conta },
+      data: {
+        chaveApiCifrada: cifrarSegredo(chave, contextoDaChave(conta), segredos),
+        chaveApiFinal: final,
+        chaveApiTrocadaEm: agora,
+        chaveApiTrocadaPorId: sujeito.usuarioId,
+        atualizadaPorId: sujeito.usuarioId,
+      },
+    }),
+    db.eventoOperacional.create({
+      data: {
+        ...eventoDaConta(conta, 'chave_api_salva', { por: sujeito.usuarioId, final }),
+        em: agora,
+      },
+    }),
+  ])
+  return { rotulo: atual.rotulo, final }
+}
+
+/** Apaga a chave de API e desliga a conta (conta de API sem chave não pode ficar ligada). */
+export async function apagarChaveDaApi(
+  sujeito: Sujeito,
+  conta: string,
+): Promise<{ rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave: conta },
+    select: { rotulo: true, tipo: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  if (atual.tipo !== 'api') throw new ErroDeDominio('Só a conta de API guarda chave.')
+  await db.$transaction([
+    db.contaDeExecucao.update({
+      where: { chave: conta },
+      data: {
+        chaveApiCifrada: null,
+        chaveApiFinal: null,
+        chaveApiTrocadaEm: null,
+        chaveApiTrocadaPorId: null,
+        ligada: false,
+        atualizadaPorId: sujeito.usuarioId,
+      },
+    }),
+    db.eventoOperacional.create({
+      data: eventoDaConta(conta, 'chave_api_apagada', { por: sujeito.usuarioId }),
+    }),
+  ])
+  return { rotulo: atual.rotulo }
+}
+
+export const SEM_VAGA = 'Sem vaga na oficina. Peça mais vagas.'
+const TENTATIVAS_DA_VAGA = 5
+
+/** A união das contas que os workers ativos declararam (mesma regra de `contextoDeContas`). */
+export async function contasAnunciadas(
+  tx: Tx | typeof db,
+  agora: Date = new Date(),
+): Promise<string[]> {
+  const vivos = await workersVivos(tx, '', agora)
+  return [...new Set(vivos.flatMap((w) => contasDoRegistro(w.contas)))]
+}
+
+/** Quantas vagas de chave de API a oficina anunciou e ainda não têm conta cadastrada. */
+export async function contarVagasLivres(tx: Tx | typeof db = db): Promise<number> {
+  const [anunciadas, linhas] = await Promise.all([
+    contasAnunciadas(tx),
+    tx.contaDeExecucao.findMany({ select: { chave: true } }),
+  ])
+  return vagasLivres(
+    anunciadas,
+    linhas.map((l) => l.chave),
+  ).length
+}
+
+/** Repete a transação Serializable em conflito de concorrência (ou de chave, quando duas pegam a mesma vaga). */
+async function serializavel<T>(fazer: (tx: Tx) => Promise<T>): Promise<T> {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await db.$transaction(fazer, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      })
+    } catch (e) {
+      const conflito =
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        (e.code === 'P2034' || e.code === 'P2002')
+      if (!conflito || tentativa >= TENTATIVAS_DA_VAGA) throw e
+    }
+  }
+}
+
+/**
+ * Cadastra uma chave de API nova na primeira vaga livre que a oficina anunciou. A chave aberta não volta nem
+ * entra em evento ou erro: só os 4 últimos caracteres.
+ */
+export async function adicionarChaveDaApi(
+  sujeito: Sujeito,
+  entrada: { rotulo: string; chave: string },
+): Promise<{ conta: string; rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const rotulo = entrada.rotulo.trim()
+  if (rotulo.length < 1 || rotulo.length > 40) {
+    throw new ErroDeDominio('O nome da chave precisa ter de 1 a 40 caracteres.')
+  }
+  const chave = normalizarChaveDaApi(entrada.chave)
+  if (chave === null) throw new ErroDeDominio('Chave da Anthropic inválida.')
+  let segredos: Buffer | null
+  try {
+    segredos = chaveDosSegredos(process.env)
+  } catch {
+    segredos = null
+  }
+  if (segredos === null) throw new ErroDeDominio(MENSAGEM_SEM_CHAVE)
+  const final = finalDaChave(chave)
+  const modelos = Object.entries(MODELOS)
+    .filter(([, m]) => m.executor === 'claude')
+    .map(([valor]) => valor)
+  return serializavel(async (tx) => {
+    const [anunciadas, linhas] = await Promise.all([
+      contasAnunciadas(tx),
+      tx.contaDeExecucao.findMany({ select: { chave: true, ordem: true } }),
+    ])
+    const conta = vagasLivres(
+      anunciadas,
+      linhas.map((l) => l.chave),
+    )[0]
+    if (!conta) throw new ErroDeDominio(SEM_VAGA)
+    const agora = new Date()
+    await tx.contaDeExecucao.create({
+      data: {
+        chave: conta,
+        rotulo,
+        tipo: 'api',
+        executor: 'claude',
+        modelos,
+        modeloPadrao: 'sonnet',
+        ordem: linhas.reduce((m, l) => Math.max(m, l.ordem), 0) + 1,
+        ligada: true,
+        chaveApiCifrada: cifrarSegredo(chave, contextoDaChave(conta), segredos),
+        chaveApiFinal: final,
+        chaveApiTrocadaEm: agora,
+        chaveApiTrocadaPorId: sujeito.usuarioId,
+        atualizadaPorId: sujeito.usuarioId,
+      },
+    })
+    await tx.eventoOperacional.create({
+      data: {
+        ...eventoDaConta(conta, 'conta_criada', { por: sujeito.usuarioId, final }),
+        em: agora,
+      },
+    })
+    return { conta, rotulo }
+  })
+}
+
+/** Remove uma chave de API adicionada (nunca a original) que nenhuma demanda ou ideia aberta usa na fila. */
+export async function removerContaDaApi(
+  sujeito: Sujeito,
+  conta: string,
+): Promise<{ rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  if (conta === 'fabrica-api') {
+    throw new ErroDeDominio('A chave de API original não pode ser removida.')
+  }
+  return serializavel(async (tx) => {
+    const atual = await tx.contaDeExecucao.findUnique({
+      where: { chave: conta },
+      select: { rotulo: true, tipo: true },
+    })
+    if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+    if (atual.tipo !== 'api') throw new ErroDeDominio('Só a conta de API pode ser removida.')
+    // aberta = demanda sem `encerrada` e ideia fora de `arquivada`, como os módulos demandas e estudio filtram
+    const [demandas, ideias] = await Promise.all([
+      tx.demanda.findMany({
+        where: { filaDeContas: { has: conta }, encerrada: null },
+        select: { titulo: true },
+        orderBy: { criadaEm: 'asc' },
+      }),
+      tx.ideia.findMany({
+        where: { filaDeContas: { has: conta }, estado: { not: 'arquivada' } },
+        select: { titulo: true },
+        orderBy: { criadaEm: 'asc' },
+      }),
+    ])
+    const titulos = [...demandas, ...ideias].map((x) => x.titulo)
+    if (titulos.length > 0) {
+      throw new ErroDeDominio(`Em uso na fila de: ${titulos.slice(0, 3).join(', ')}.`)
+    }
+    if (await contaTemTarefaAberta(tx, conta)) {
+      throw new ErroDeDominio(
+        'A chave está rodando uma tarefa agora. Tente de novo quando ela terminar.',
+      )
+    }
+    await tx.contaDeExecucao.delete({ where: { chave: conta } })
+    await tx.eventoOperacional.create({
+      data: eventoDaConta(conta, 'conta_removida', { por: sujeito.usuarioId }),
+    })
+    return { rotulo: atual.rotulo }
+  })
+}
+
+/** Muda nome, modelos liberados e modelo padrão de uma conta, pelas regras de `validarEdicao`. */
+export async function editarConta(
+  sujeito: Sujeito,
+  conta: string,
+  entrada: { rotulo: string; modelos: string[]; modeloPadrao: string },
+): Promise<{ rotulo: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const atual = await db.contaDeExecucao.findUnique({
+    where: { chave: conta },
+    select: { executor: true },
+  })
+  if (!atual) throw new ErroDeDominio('Conta não encontrada.')
+  const r = validarEdicao(atual.executor, entrada)
+  if (!r.ok) throw new ErroDeDominio(r.erro)
+  const { rotulo, modelos, modeloPadrao } = r.valor
+  await db.$transaction([
+    db.contaDeExecucao.update({
+      where: { chave: conta },
+      data: { rotulo, modelos, modeloPadrao, atualizadaPorId: sujeito.usuarioId },
+    }),
+    db.eventoOperacional.create({
+      data: eventoDaConta(conta, 'conta_editada', {
+        por: sujeito.usuarioId,
+        rotulo,
+        modelos,
+        modeloPadrao,
+      }),
+    }),
+  ])
+  return { rotulo }
+}
+
+/**
+ * Troca a `ordem` da conta com a vizinha (acima = mais cedo na fila). Transação Serializable com nova
+ * tentativa em conflito de concorrência, para nunca deixar ordem repetida. Na ponta não muda nada.
+ */
+export async function moverConta(
+  sujeito: Sujeito,
+  conta: string,
+  direcao: 'acima' | 'abaixo',
+): Promise<void> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const TENTATIVAS = 5
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      await db.$transaction(
+        async (tx) => {
+          const todas = await tx.contaDeExecucao.findMany({
+            orderBy: [{ ordem: 'asc' }, { chave: 'asc' }],
+            select: { chave: true, ordem: true },
+          })
+          const i = todas.findIndex((c) => c.chave === conta)
+          if (i < 0) throw new ErroDeDominio('Conta não encontrada.')
+          const j = direcao === 'acima' ? i - 1 : i + 1
+          const vizinha = todas[j]
+          if (!vizinha) return
+          const propria = todas[i]!
+          // se as duas já têm a mesma ordem (dado antigo), a troca desempata pela posição na lista
+          const [ordemPropria, ordemVizinha] =
+            propria.ordem === vizinha.ordem
+              ? direcao === 'acima'
+                ? [propria.ordem, propria.ordem + 1]
+                : [propria.ordem + 1, propria.ordem]
+              : [vizinha.ordem, propria.ordem]
+          await tx.contaDeExecucao.update({
+            where: { chave: propria.chave },
+            data: { ordem: ordemPropria, atualizadaPorId: sujeito.usuarioId },
+          })
+          await tx.contaDeExecucao.update({
+            where: { chave: vizinha.chave },
+            data: { ordem: ordemVizinha, atualizadaPorId: sujeito.usuarioId },
+          })
+          await tx.eventoOperacional.create({
+            data: eventoDaConta(conta, 'conta_movida', { por: sujeito.usuarioId, direcao }),
+          })
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      )
+      return
+    } catch (e) {
+      const conflito = e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034'
+      if (!conflito || tentativa >= TENTATIVAS) throw e
+    }
+  }
 }
 
 /** O que o worker conferiu do toolkit no último pedido (para a Operação). */
@@ -1035,6 +1427,7 @@ function paraEtapa(l: LinhaDaEtapa): Etapa {
     criadaEm: l.criadaEm.toISOString(),
     estado: l.estado as EstadoDaEtapa,
     falhasTecnicas: l.falhasTecnicas,
+    falhasDeAmbiente: l.falhasDeAmbiente,
     correcoes: l.correcoes,
     prUrl: l.prUrl,
     motivo: l.motivo,
@@ -1163,7 +1556,8 @@ async function reatribuirVencida(
     sha: vencida.sha,
     verificacao: vencida.etapa.verificacao,
     correcao:
-      vencida.finalidade === 'executar' && vencida.etapa.correcoes > 0
+      vencida.finalidade === 'executar' &&
+      levaPedido({ ...vencida.etapa, tipo: vencida.etapa.tipo as TipoDaEtapa })
         ? vencida.etapa.pedidoDeCorrecao
         : null,
     etapaChave: vencida.etapa.chave,
@@ -1204,7 +1598,7 @@ async function oferecerGate(
           plano: {
             select: {
               demanda: {
-                select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+                select: { id: true, modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true },
               },
             },
           },
@@ -1230,10 +1624,13 @@ async function oferecerGate(
       ? naFila(finalidade, triagemDe(etapa.revisao.conteudo), demanda.modeloEscolhido, fila)
       : naFila(finalidade, triagemDe(etapa.revisao.conteudo))
     if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
-      await gravarAvisosDaChave(tx, demanda.id, ['teto'], agora)
+      await avisarTetoDaFila(tx, demanda.id, fila, agora)
     }
-    const rotada = roteamento.rotada
-    if (rotada === null) continue // sem conta com cota neste worker: espera
+    const semChave = roteamento.rotada
+    if (semChave === null) continue // sem conta com cota neste worker: espera
+    // chave de API que não abre: como sem conta livre, a etapa espera
+    const rotada = await comChave(semChave)
+    if (rotada === null) continue
     const { escolha } = rotada
     const contaAnterior = fila ? await contaAtualDaDemanda(tx, demanda.id) : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
@@ -1255,14 +1652,7 @@ async function oferecerGate(
       },
     })
     if (fila && escolha.conta !== null) {
-      await avisarTrocaNaFila(
-        tx,
-        demanda.id,
-        contaAnterior,
-        escolha.conta,
-        fila.gastoNaChaveUsd,
-        agora,
-      )
+      await avisarTrocaNaFila(tx, demanda.id, contaAnterior, escolha.conta, agora)
     }
     return {
       execucaoId: execucao.id,
@@ -1284,6 +1674,7 @@ async function oferecerGate(
       conta: escolha.conta,
       executor: escolha.executor,
       orcamentoUsd: rotada.orcamentoUsd ?? null,
+      ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
     }
   }
   return null
@@ -1303,12 +1694,18 @@ async function aplicarResultadoDeGate(
   const finalidade = execucao.finalidade as Exclude<Finalidade, 'executar'>
   const esperado = EVIDENCIA_DA_FINALIDADE[finalidade]
   const doTipo = resultado.tipo === 'verificacao' || resultado.tipo === 'revisao'
-  const evidencia = doTipo && resultado.tipo === esperado && resultado.sha === execucao.sha
+  const doSha = doTipo && resultado.tipo === esperado && resultado.sha === execucao.sha
+  // tempo esgotado não julga o código: repete a verificação (com teto) em vez de pedir correção ao agente
+  const semVeredito =
+    resultado.tipo === 'verificacao' && doSha ? verificacaoSemVeredito(resultado) : null
+  const evidencia = doSha && semVeredito === null
   // evidência de outro SHA ou de outro tipo é saída inválida e conta como falha
   const registrado: ResultadoDoWorker =
-    doTipo && !evidencia
-      ? { tipo: 'saida_invalida', motivo: `evidência que não é de ${finalidade} no SHA pedido` }
-      : resultado
+    semVeredito !== null
+      ? { tipo: 'falha_tecnica', motivo: semVeredito }
+      : doTipo && !evidencia
+        ? { tipo: 'saida_invalida', motivo: `evidência que não é de ${finalidade} no SHA pedido` }
+        : resultado
   await tx.execucaoOperacional.update({
     where: { id: execucao.id },
     data: {
@@ -1335,6 +1732,11 @@ async function aplicarResultadoDeGate(
       ],
       skipDuplicates: true,
     })
+    // o gate rodou até o fim: a máquina voltou, a sequência de ambiente recomeça
+    await tx.etapaOperacional.updateMany({
+      where: { id: execucao.etapaId, falhasDeAmbiente: { gt: 0 } },
+      data: { falhasDeAmbiente: 0 },
+    })
     return
   }
   // a etapa só recua ou bloqueia se ainda espera por este gate neste SHA
@@ -1356,9 +1758,40 @@ async function aplicarResultadoDeGate(
     where: { etapaId: execucao.etapaId, finalidade, sha: execucao.sha, encerradaEm: { not: null } },
     select: { resultado: true },
   })
+  if (ehFalhaDeAmbiente(registrado)) {
+    // a máquina falhou, não o código (D2): espera crescente, sem contar para o teto do gate
+    const etapa = await tx.etapaOperacional.findFirst({
+      where: daEtapa,
+      select: { falhasDeAmbiente: true },
+    })
+    if (!etapa) return
+    const falhasDeAmbiente = etapa.falhasDeAmbiente + 1
+    const nome = finalidade === 'verificar' ? 'verificação' : 'revisão'
+    await tx.etapaOperacional.updateMany({
+      where: daEtapa,
+      data:
+        falhasDeAmbiente >= MAX_FALHAS_DE_AMBIENTE
+          ? {
+              falhasDeAmbiente,
+              estado: 'bloqueada',
+              motivo: `a máquina falhou ${falhasDeAmbiente} vezes seguidas na ${nome}: ${motivo}`,
+            }
+          : {
+              falhasDeAmbiente,
+              motivo: `esperando a máquina: ${motivo}`,
+              proximaTentativaEm: proximaTentativaDeAmbiente(falhasDeAmbiente, agora),
+            },
+    })
+    return
+  }
   const falhas = anteriores.filter((a) => {
     const t = (a.resultado as { tipo?: string } | null)?.tipo
-    return t !== esperado && t !== 'cancelada' && t !== 'limite_de_uso'
+    return (
+      t !== esperado &&
+      t !== 'cancelada' &&
+      t !== 'limite_de_uso' &&
+      !ehFalhaDeAmbiente(a.resultado as { tipo?: string } | null)
+    )
   }).length
   if (registrado.tipo !== 'limite_de_uso' && falhas >= MAX_FALHAS_DE_GATE) {
     await tx.etapaOperacional.updateMany({
@@ -1421,7 +1854,12 @@ export async function pegarTarefa(
             plano: {
               select: {
                 demanda: {
-                  select: { id: true, modeloEscolhido: true, filaDeContas: true, tetoApiUsd: true },
+                  select: {
+                    id: true,
+                    modeloEscolhido: true,
+                    filaDeContas: true,
+                    tetosApiUsd: true,
+                  },
                 },
               },
             },
@@ -1435,13 +1873,14 @@ export async function pegarTarefa(
         filas.set(plano.demanda.id, await filaDaDemanda(tx, plano.demanda))
     }
     // `esperaDaFila.voltaEm`: até quando a fila da demanda manda esperar (os avisos da Tarefa 9 a usam)
-    const noTeto = new Set<string>()
+    const noTeto = new Set<string>() // demandas cuja fila espera por teto
     const roteamentoDa = (l: LinhaDaEtapa): Roteamento => {
       const r = conteudos.get(l.revisaoId)
       const roteamento = naFila(
         l.tipo as TipoDaEtapa,
         triagemDe(r?.conteudo),
-        r?.plano.demanda.modeloEscolhido ?? null,
+        // o modelo forçado pelo dono na retomada vale antes do escolhido na demanda (D7)
+        l.modeloForcado ?? r?.plano.demanda.modeloEscolhido ?? null,
         r ? (filas.get(r.plano.demanda.id) ?? null) : null,
       )
       // só o teto conta: a chave ocupada por outra etapa da demanda não é teto
@@ -1469,11 +1908,24 @@ export async function pegarTarefa(
       }
     }
     // a fila esperando por teto: o aviso sai mesmo sem execução nova
-    for (const id of noTeto) await gravarAvisosDaChave(tx, id, ['teto'], agora)
+    for (const id of noTeto) await avisarTetoDaFila(tx, id, filas.get(id)!, agora)
     const ativas = (await etapasOcupando(tx)).map(paraEtapa)
-    const [escolhida] = admitir(candidatas, ativas, 1)
-    if (escolhida === undefined) return null
-    const linha = linhas.find((l) => l.id === escolhida)!
+    // uma etapa na chave de API que não abre espera (como sem conta livre); a próxima candidata tem a vez
+    let restantes = candidatas
+    let linha: LinhaDaEtapa
+    let daChave: { chaveApi?: string }
+    for (;;) {
+      const [escolhida] = admitir(restantes, ativas, 1)
+      if (escolhida === undefined) return null
+      const achada = linhas.find((l) => l.id === escolhida)!
+      const resposta = await chaveDaResposta(escolhaDa(achada)!.escolha.conta)
+      if (resposta !== null) {
+        linha = achada
+        daChave = resposta
+        break
+      }
+      restantes = restantes.filter((c) => c.id !== escolhida)
+    }
 
     // só uma etapa ainda pendente vira execução (nunca uma cancelada por outra revisão)
     const tomada = await tx.etapaOperacional.updateMany({
@@ -1504,14 +1956,7 @@ export async function pegarTarefa(
     })
     const filaDaLinha = filas.get(demandaDaLinha)
     if (escolha.conta !== null && filaDaLinha) {
-      await avisarTrocaNaFila(
-        tx,
-        demandaDaLinha,
-        contaAnterior,
-        escolha.conta,
-        filaDaLinha.gastoNaChaveUsd,
-        agora,
-      )
+      await avisarTrocaNaFila(tx, demandaDaLinha, contaAnterior, escolha.conta, agora)
     }
     return {
       execucaoId: execucao.id,
@@ -1521,7 +1966,9 @@ export async function pegarTarefa(
       finalidade: 'executar',
       sha: null,
       verificacao: linha.verificacao,
-      correcao: linha.correcoes > 0 ? linha.pedidoDeCorrecao : null,
+      correcao: levaPedido({ ...linha, tipo: linha.tipo as TipoDaEtapa })
+        ? linha.pedidoDeCorrecao
+        : null,
       etapaChave: linha.chave,
       tipoDaEtapa: linha.tipo as TipoDaEtapa,
       instrucoes: linha.instrucoes,
@@ -1533,6 +1980,7 @@ export async function pegarTarefa(
       conta: escolha.conta,
       executor: escolha.executor,
       orcamentoUsd: orcamentoUsd ?? null,
+      ...daChave,
     }
   })
 }
@@ -1691,13 +2139,14 @@ async function avisarGastoNaChave(
     select: { revisao: { select: { plano: { select: { demandaId: true } } } } },
   })
   const demandaId = revisao.plano.demandaId
-  const { ja, teto } = await avisosDaDemanda(tx, demandaId)
-  const depois = await gastoNaChaveDaDemanda(tx, demandaId) // já inclui este custo
+  const { ja, tetos } = await avisosDaDemanda(tx, demandaId)
+  const gastos = await gastoPorContaDaDemanda(tx, demandaId) // já inclui este custo
   const conta = execucao.conta
   const avisos = novosAvisos(
-    { contaAtual: conta, gasto: depois - custoUsd },
-    { contaAtual: conta, gasto: depois },
-    teto,
+    { contaAtual: conta },
+    { contaAtual: conta },
+    tetos,
+    gastos,
     await tiposDasContas(tx),
     ja,
   )
@@ -1824,13 +2273,31 @@ export async function receberResultado(
           ? { tipo: 'saida_invalida', motivo: 'evidência de gate numa execução da etapa' }
           : envio.resultado
       const nova = aplicarResultado(paraEtapa(linha), resultado)
+      if (resultado.tipo === 'sem_pr' && nova.estado === 'aguardando_gates' && linha.headSha) {
+        // a correção não mudou nada: a verificação vermelha deste SHA sai, para rodar de novo (teste instável,
+        // máquina carregada) em vez de pedir outra vez a mesma correção sobre o mesmo código
+        const vermelhas = await tx.evidenciaDaEtapa.findMany({
+          where: { etapaId: linha.id, tipo: 'verificacao', sha: linha.headSha },
+          select: { id: true, dados: true },
+        })
+        const ids = vermelhas
+          .filter((v) => (v.dados as { codigo?: unknown } | null)?.codigo !== 0)
+          .map((v) => v.id)
+        if (ids.length > 0) await tx.evidenciaDaEtapa.deleteMany({ where: { id: { in: ids } } })
+      }
+      const falhasDeAmbiente = nova.falhasDeAmbiente ?? 0
       const espera =
-        nova.estado === 'pendente' ? proximaTentativa(resultado, nova.falhasTecnicas, agora) : null
+        nova.estado !== 'pendente'
+          ? null
+          : falhasDeAmbiente > linha.falhasDeAmbiente
+            ? proximaTentativaDeAmbiente(falhasDeAmbiente, agora)
+            : proximaTentativa(resultado, nova.falhasTecnicas, agora)
       await tx.etapaOperacional.update({
         where: { id: linha.id },
         data: {
           estado: nova.estado,
           falhasTecnicas: nova.falhasTecnicas,
+          falhasDeAmbiente,
           correcoes: nova.correcoes,
           prUrl: nova.prUrl,
           motivo: nova.motivo,

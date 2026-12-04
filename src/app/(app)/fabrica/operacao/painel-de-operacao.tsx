@@ -236,6 +236,11 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
                       {m.troca}
                     </span>
                   )}
+                  {m.problema && (
+                    <p className="text-xs text-erro" title="A Fábrica tenta de novo sozinha">
+                      Problema na máquina: {m.problema}
+                    </p>
+                  )}
                   {m.toolkit && (
                     <p
                       className="text-xs text-atencao"
