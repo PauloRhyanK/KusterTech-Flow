@@ -39,8 +39,7 @@ const RESPONDER_COM_MENSAGEM: RespostaDoFlow = {
 const DESTINOS = ['urgente', 'lote_da_noite', 'fila_de_agentes']
 
 function respostasDoFlow(item: ItemDaPilha): readonly RespostaDoFlow[] {
-  // a trava com cartão (D4) tem os botões no cartão; a conversa não os repete
-  if (item.trava) return []
+  // na trava com cartão (D4), são os botões do cartão: o botão que o atendente sugere (D8) chama a ação
   return item.tipo === 'decisao_da_fabrica' ? [RESPONDER_COM_MENSAGEM] : respostasDoItem(item)
 }
 
@@ -615,6 +614,8 @@ function ItemAberto({
           atendenteBuscouEm={buscou}
           agora={agora}
           respostasDoFlow={respostasDoFlow(item)}
+          // o cartão da trava já tem os botões: sem o bloco "Decidir sem o agente"
+          semDecidirSemOAgente={!!item.trava}
           onRespostaRapida={(c) => void responderRapido(c)}
           onTextoRapido={(t) => void textoRapido(t)}
           decisaoDaFabrica={decisaoDaFabrica}
