@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import {
   levaPedido,
   pedidoDaRetomada,
+  textoDaRetomadaDoMerge,
   aplicarConflitoComABase,
   LIMITES_PADRAO,
   admitir,
@@ -462,6 +463,8 @@ describe('pedidoDaRetomada (D6)', () => {
     expect(pedidoDaRetomada('faça X', null)).toBe('Instrução do dono ao retomar: faça X')
     expect(pedidoDaRetomada('   ', 'm')).toBeNull()
     expect(pedidoDaRetomada(undefined, 'm')).toBeNull()
+    // o registro da retomada depois do merge não é instrução
+    expect(pedidoDaRetomada(textoDaRetomadaDoMerge(42), 'm')).toBeNull()
   })
 
   test('cabe em 2000', () => {

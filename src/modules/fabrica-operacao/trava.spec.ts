@@ -174,6 +174,10 @@ describe('detalheDaEtapa', () => {
     })
     expect(d.modelo).toBe('claude:sonnet')
     expect(detalheDaEtapa(etapa).modelo).toBeUndefined()
+    // o modelo atual lido à parte vale (as 6 últimas podem ser só gates)
+    expect(detalheDaEtapa({ ...etapa, modeloAtual: 'codex:gpt-6.2-sol' }).modelo).toBe(
+      'codex:gpt-6.2-sol',
+    )
   })
 
   test('PR que não é do GitHub não entra', () => {

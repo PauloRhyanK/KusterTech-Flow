@@ -459,14 +459,60 @@ describe('modelo mais forte na retomada (D7)', () => {
     })
     await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada' } })
     await expect(forcarModeloMaisForte(admin, demandaId)).rejects.toThrow(
-      /já roda no modelo mais forte/,
+      /já rodam no modelo mais forte/,
     )
     await db.execucaoOperacional.updateMany({ data: { modelo: 'sonnet' } })
     await db.contaDeExecucao.updateMany({ data: { modelos: ['sonnet'] } })
     await expect(forcarModeloMaisForte(admin, demandaId)).rejects.toThrow(
-      /Nenhuma conta ligada tem o Opus/,
+      /Nenhuma conta que roda esta demanda tem o Opus/,
     )
     expect((await db.etapaOperacional.findFirstOrThrow()).modeloForcado).toBeNull()
+  })
+
+  test('a etapa já no mais forte fica; as outras sobem', async () => {
+    await plano([etapa('a'), etapa('b')])
+    for (const [chave, modelo] of [
+      ['a', 'sonnet'],
+      ['b', 'opus'],
+    ] as const) {
+      const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave } })
+      await db.execucaoOperacional.create({
+        data: {
+          etapaId: e.id,
+          tentativa: 1,
+          papel: 'backend',
+          executor: 'claude',
+          modelo,
+          encerradaEm: AGORA,
+        },
+      })
+    }
+    await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada' } })
+    await forcarModeloMaisForte(admin, demandaId)
+    const porChave = Object.fromEntries(
+      (await db.etapaOperacional.findMany()).map((e) => [e.chave, e.modeloForcado]),
+    )
+    expect(porChave).toEqual({ a: 'claude:opus', b: null })
+  })
+
+  test('sem fila, a chave de API não conta como conta que roda o modelo', async () => {
+    await plano([etapa('a')])
+    await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada' } })
+    await db.contaDeExecucao.updateMany({ data: { modelos: ['sonnet'] } })
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api',
+        rotulo: 'Chave de API',
+        chaveApiCifrada: 'cifrada-de-teste',
+        executor: 'claude',
+        tipo: 'api',
+        ligada: true,
+        ordem: 9,
+        modeloPadrao: 'opus',
+        modelos: ['opus'],
+      } as never,
+    })
+    await expect(forcarModeloMaisForte(admin, demandaId)).rejects.toThrow(/Nenhuma conta/)
   })
 
   test('sem permissão de gerenciar projetos, recusa', async () => {

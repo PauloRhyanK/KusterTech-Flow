@@ -379,6 +379,23 @@ describe('sincronizarDemandasV2', () => {
     })
   })
 
+  test('retomar sem texto depois de uma instrução: a instrução velha não vai de novo', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({
+      data: {
+        estado: 'bloqueada',
+        motivo: 'x',
+        pedidoDeCorrecao: 'Instrução do dono ao retomar: velha',
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    await retomarDemanda(admin, id)
+    await sincronizarDemandasV2(AGORA)
+    expect((await db.etapaOperacional.findFirstOrThrow()).pedidoDeCorrecao).toBeNull()
+  })
+
   test('retomar sem texto mantém o pedido que a etapa tinha', async () => {
     const id = await demandaComPlano()
     await sincronizarDemandasV2(AGORA)

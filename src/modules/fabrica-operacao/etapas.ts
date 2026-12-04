@@ -261,16 +261,24 @@ export function levaPedido(
 /** O começo do pedido que leva a instrução do dono ao retomar (D6): vai ao agente mesmo sem PR. */
 export const PREFIXO_DA_INSTRUCAO = 'Instrução do dono ao retomar: '
 
+/** O texto com que o Decidir retoma depois de mergear o PR da trava: registro, não instrução ao agente. */
+export const textoDaRetomadaDoMerge = (numero: number) => `PR #${numero} mergeado pelo Flow.`
+const RETOMADA_DO_MERGE = /^PR #\d+ mergeado pelo Flow\.$/
+
+/** O pedido guardado é uma instrução do dono (D6), não o motivo de um gate. */
+export const ehInstrucaoDoDono = (pedido: string | null) =>
+  pedido?.startsWith(PREFIXO_DA_INSTRUCAO) ?? false
+
 /**
  * O pedido da próxima tentativa quando o dono retoma com um texto (D6): a instrução e por que a etapa travou.
- * Sem texto, null (o pedido da etapa fica como estava).
+ * Sem texto (ou com o registro do merge), null.
  */
 export function pedidoDaRetomada(
   resposta: string | null | undefined,
   motivo: string | null,
 ): string | null {
   const texto = resposta?.trim() ?? ''
-  if (texto === '') return null
+  if (texto === '' || RETOMADA_DO_MERGE.test(texto)) return null
   const pedido = `${PREFIXO_DA_INSTRUCAO}${texto}${motivo ? `\n\nPor que a etapa travou: ${motivo}` : ''}`
   return pedido.length <= 2000
     ? pedido
