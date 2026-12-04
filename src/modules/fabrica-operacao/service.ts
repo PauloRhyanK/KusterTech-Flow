@@ -219,32 +219,38 @@ export interface ContextoDeContas {
   ligadas: ReadonlySet<string>
 }
 
+/**
+ * Os workers que valem para as contas: não revogados, não pausados e com a declaração dentro da validade (o
+ * próprio worker do pedido vale sempre). Do mais antigo para o mais novo. Regra única do roteamento e das vagas.
+ */
+async function workersVivos(tx: Tx | typeof db, workerId: string, agora: Date) {
+  const workers = await tx.workerDaFabrica.findMany({
+    where: { revogadoEm: null, pausado: false },
+    select: { id: true, contas: true, ultimoSinalEm: true },
+    orderBy: { criadoEm: 'asc' },
+  })
+  const desde = agora.getTime() - VALIDADE_DAS_CONTAS_MS
+  return workers.filter((w) => {
+    const emTexto = (w.contas as { em?: unknown } | null)?.em
+    const em = typeof emTexto === 'string' ? new Date(emTexto) : w.ultimoSinalEm
+    return w.id === workerId || (em !== null && em.getTime() >= desde)
+  })
+}
+
 export async function contextoDeContas(
   tx: Tx | typeof db,
   workerId: string,
   agora: Date,
 ): Promise<ContextoDeContas> {
-  const [linhas, workers] = await Promise.all([
-    contasLigadas(tx),
-    tx.workerDaFabrica.findMany({
-      where: { revogadoEm: null, pausado: false },
-      select: { id: true, contas: true, ultimoSinalEm: true },
-      orderBy: { criadoEm: 'asc' },
-    }),
-  ])
-  const desde = agora.getTime() - VALIDADE_DAS_CONTAS_MS
+  const [linhas, vivos] = await Promise.all([contasLigadas(tx), workersVivos(tx, workerId, agora)])
   const declaradas = new Set<string>()
   // cada conta é de um worker só (o auxiliar mata os processos do usuário do agente): numa declaração
   // repetida, fica com o worker mais antigo; o worker antigo sem cabeçalho não disputa (vale `fabrica`)
   const dona = new Map<string, string>()
   let doWorker: string[] = []
-  for (const w of workers) {
+  for (const w of vivos) {
     const lista = contasDoRegistro(w.contas)
     const explicita = Array.isArray((w.contas as { contas?: unknown } | null)?.contas)
-    const emTexto = (w.contas as { em?: unknown } | null)?.em
-    const em = typeof emTexto === 'string' ? new Date(emTexto) : w.ultimoSinalEm
-    const viva = w.id === workerId || (em !== null && em.getTime() >= desde)
-    if (!viva) continue
     if (explicita) for (const c of lista) if (!dona.has(c)) dona.set(c, w.id)
     if (w.id === workerId) doWorker = lista
     lista.forEach((c) => declaradas.add(c))
@@ -645,13 +651,13 @@ export async function apagarChaveDaApi(
 export const SEM_VAGA = 'Sem vaga na oficina. Peça mais vagas.'
 const TENTATIVAS_DA_VAGA = 5
 
-/** A união das contas que os workers não revogados declararam (mesma leitura de `contextoDeContas`). */
-export async function contasAnunciadas(tx: Tx | typeof db): Promise<string[]> {
-  const workers = await tx.workerDaFabrica.findMany({
-    where: { revogadoEm: null },
-    select: { contas: true },
-  })
-  return [...new Set(workers.flatMap((w) => contasDoRegistro(w.contas)))]
+/** A união das contas que os workers ativos declararam (mesma regra de `contextoDeContas`). */
+export async function contasAnunciadas(
+  tx: Tx | typeof db,
+  agora: Date = new Date(),
+): Promise<string[]> {
+  const vivos = await workersVivos(tx, '', agora)
+  return [...new Set(vivos.flatMap((w) => contasDoRegistro(w.contas)))]
 }
 
 /** Quantas vagas de chave de API a oficina anunciou e ainda não têm conta cadastrada. */

@@ -124,6 +124,23 @@ describe('adicionarChaveDaApi', () => {
     expect(new Set(ordens).size).toBe(ordens.length)
   })
 
+  test('worker com declaração vencida (mais de 2h) não anuncia vaga', async () => {
+    const velha = new Date(Date.now() - 3 * 60 * 60_000).toISOString()
+    await db.workerDaFabrica.update({
+      where: { id: a.workerId },
+      data: { contas: { contas: ['fabrica-api-2'], em: velha } },
+    })
+    await expect(adicionarChaveDaApi(a.admin, entrada())).rejects.toThrow(SEM_VAGA)
+    expect((await obterCotas(a.admin, new Date())).vagasLivres).toBe(0)
+  })
+
+  test('worker pausado não anuncia vaga', async () => {
+    await anunciar('fabrica-api-2')
+    await db.workerDaFabrica.update({ where: { id: a.workerId }, data: { pausado: true } })
+    await expect(adicionarChaveDaApi(a.admin, entrada())).rejects.toThrow(SEM_VAGA)
+    expect((await obterCotas(a.admin, new Date())).vagasLivres).toBe(0)
+  })
+
   test('worker revogado não anuncia vaga', async () => {
     await anunciar('fabrica-api-2')
     await db.workerDaFabrica.update({ where: { id: a.workerId }, data: { revogadoEm: new Date() } })
