@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   demandaDaSessaoSchema,
+  detalheDaTravaSchema,
   eventoDaFabricaSchema,
   eventoDaFabricaV2Schema,
   planoDaSessaoSchema,
@@ -53,6 +54,34 @@ describe('eventoDaFabricaSchema', () => {
     expect(travada({ resultado: 'duplicada', de: '7b7ba4b8' })).toBe(false)
     expect(travada({ resultado: 'duplicada', de: null, extra: 1 })).toBe(false)
     expect(travada({ resultado: 'duplicada' })).toBe(false)
+  })
+
+  test('travada aceita o detalhe estruturado (D3); recusa o que passa dos limites', () => {
+    const detalhe = {
+      etapa: 'exportar-pessoas',
+      tipoDaEtapa: 'implementacao',
+      categoria: 'codigo',
+      objetivo: 'Botão para baixar a lista de pessoas.',
+      motivo: 'verificação falhou 3 vezes: x'.padEnd(4000, 'x'),
+      tentativas: [{ em: EM, acao: 'executar', resultado: 'Abri o PR' }],
+      prUrl: PR,
+      falhasTecnicas: 0,
+      correcoes: 2,
+    }
+    const travada = (d: unknown) =>
+      eventoDaFabricaV2Schema.safeParse({
+        id: ID,
+        em: EM,
+        tipo: 'travada',
+        dados: { motivo: 'x', url: null, detalhe: d },
+      }).success
+    expect(travada(detalhe)).toBe(true)
+    expect(travada({ ...detalhe, prUrl: null, objetivo: undefined })).toBe(true)
+    expect(travada({ ...detalhe, motivo: 'x'.repeat(4001) })).toBe(false)
+    expect(travada({ ...detalhe, tentativas: Array(7).fill(detalhe.tentativas[0]) })).toBe(false)
+    expect(travada({ ...detalhe, categoria: 'outra' })).toBe(false)
+    expect(travada({ ...detalhe, extra: 1 })).toBe(false)
+    expect(detalheDaTravaSchema.safeParse(detalhe).success).toBe(true)
   })
 
   test('recusa campo extra, id que não é uuid e instante fora do formato', () => {

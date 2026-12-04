@@ -93,8 +93,12 @@ async function fotografar(demandaId: string): Promise<{
               aprovadaPelaPolitica: true,
               etapas: {
                 select: {
+                  id: true,
                   chave: true,
                   tipo: true,
+                  instrucoes: true,
+                  falhasTecnicas: true,
+                  correcoes: true,
                   estado: true,
                   prUrl: true,
                   motivo: true,
@@ -157,6 +161,38 @@ async function fotografar(demandaId: string): Promise<{
     orderBy: { seq: 'desc' },
     select: { idExterno: true },
   })
+  // a primeira etapa bloqueada leva as execuções: os fatos da trava para o Decidir (D3)
+  const bloqueada = revisao?.etapas.find((e) => e.estado === 'bloqueada') ?? null
+  const travaDaEtapa = bloqueada
+    ? {
+        chave: bloqueada.chave,
+        tipo: bloqueada.tipo,
+        instrucoes: bloqueada.instrucoes,
+        motivo: bloqueada.motivo,
+        prUrl: bloqueada.prUrl,
+        falhasTecnicas: bloqueada.falhasTecnicas,
+        correcoes: bloqueada.correcoes,
+        execucoes: await db.execucaoOperacional.findMany({
+          where: { etapaId: bloqueada.id, encerradaEm: { not: null } },
+          orderBy: { encerradaEm: 'desc' },
+          take: 6,
+          select: { finalidade: true, encerradaEm: true, resultado: true },
+        }),
+      }
+    : null
+  const falhasDoTeste =
+    testavel.commitAlvo === null
+      ? []
+      : await db.turnoDePlanejamento.findMany({
+          where: {
+            demandaId,
+            finalidade: 'testar',
+            motivo: `commit:${testavel.commitAlvo}`,
+            falhou: true,
+            iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
+          },
+          select: { falhou: true, resultado: true, iniciadoEm: true },
+        })
   const conteudo = (revisao?.conteudo ?? {}) as Record<string, unknown>
   // desenho: a primeira etapa de desenho do plano, se o arquivo dela já foi para a demanda, e o último ajuste
   const etapaDeDesenho =
@@ -275,22 +311,10 @@ async function fotografar(demandaId: string): Promise<{
       teste: {
         possivel: doTeste !== null && Array.isArray(conteudo.qa) && conteudo.qa.length > 0,
         // falha da máquina não gasta tentativa, até o teto de segurança (D2)
-        esgotado:
-          testavel.commitAlvo !== null &&
-          testeEsgotado(
-            await db.turnoDePlanejamento.findMany({
-              where: {
-                demandaId,
-                finalidade: 'testar',
-                motivo: `commit:${testavel.commitAlvo}`,
-                falhou: true,
-                iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
-              },
-              select: { falhou: true, resultado: true },
-            }),
-            MAX_FALHAS_DO_TESTE,
-          ),
+        esgotado: testavel.commitAlvo !== null && testeEsgotado(falhasDoTeste, MAX_FALHAS_DO_TESTE),
+        falhas: falhasDoTeste.map((t) => ({ em: t.iniciadoEm, resultado: t.resultado })),
       },
+      travaDaEtapa,
       ultimoAjuste:
         typeof dadosDoAjuste?.versao === 'number' && typeof dadosDoAjuste.texto === 'string'
           ? { versao: dadosDoAjuste.versao, texto: dadosDoAjuste.texto }

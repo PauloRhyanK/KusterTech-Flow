@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { resolvidosSozinhosHoje } from '@/modules/decidir/queries'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
   pedirTarefa,
@@ -791,5 +792,37 @@ describe('gates do PR', () => {
 
   test('implementação sem verificação é recusada no plano', async () => {
     await expect(plano([etapa('z', { verificacao: '' })])).rejects.toThrow(/verificação/)
+  })
+})
+
+describe('resolvidos sozinhos hoje (D9)', () => {
+  test('conta a etapa em que a falha da máquina de hoje foi seguida de um sucesso', async () => {
+    await plano([etapa('a'), etapa('b'), etapa('c')])
+    const ids = Object.fromEntries(
+      (await db.etapaOperacional.findMany({ select: { id: true, chave: true } })).map((e) => [
+        e.chave,
+        e.id,
+      ]),
+    )
+    const agora = new Date()
+    const antes = (min: number) => new Date(agora.getTime() - min * 60_000)
+    const execucao = (etapaId: string, tentativa: number, resultado: object, encerradaEm: Date) =>
+      db.execucaoOperacional.create({
+        data: { etapaId, tentativa, papel: 'engenheiro', resultado, encerradaEm },
+      })
+    const maquina = { tipo: 'falha_tecnica', motivo: 'o docker não respondeu a tempo (run)' }
+    await execucao(ids.a!, 1, maquina, antes(3))
+    await execucao(
+      ids.a!,
+      2,
+      { tipo: 'pr_aberto', prUrl: 'https://github.com/exemplo/flow/pull/1' },
+      antes(2),
+    )
+    // ainda esperando a máquina
+    await execucao(ids.b!, 1, maquina, antes(2))
+    // a falha de ontem não conta; depois dela veio código
+    await execucao(ids.c!, 1, maquina, new Date(agora.getTime() - 2 * 86_400_000))
+    await execucao(ids.c!, 2, { tipo: 'sem_pr' }, antes(1))
+    expect(await resolvidosSozinhosHoje(agora)).toBe(1)
   })
 })

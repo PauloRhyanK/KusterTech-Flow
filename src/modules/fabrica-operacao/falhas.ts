@@ -40,6 +40,10 @@ const DE_CONFIGURACAO: readonly RegExp[] = [
   /manifest unknown|pull access denied|repository does not exist/,
 ]
 
+/** O texto é de algo que só o dono ajusta (chave, orçamento, config do repositório). */
+export const ehMotivoDeConfiguracao = (motivo: string) =>
+  DE_CONFIGURACAO.some((p) => p.test(motivo))
+
 /** Parece máquina, mas é o próprio commit: conflito com a base ou export recusado (symlink, caminho). */
 const DO_CODIGO = /conflito|conflict|export inválido|ExportInvalido/i
 
@@ -50,7 +54,7 @@ export function classificarFalha(
   if (r.tipo === 'erro_de_configuracao') return 'configuracao'
   if (r.tipo !== 'falha_tecnica' || typeof r.motivo !== 'string') return 'codigo'
   const motivo = r.motivo
-  if (DE_CONFIGURACAO.some((p) => p.test(motivo))) return 'configuracao'
+  if (ehMotivoDeConfiguracao(motivo)) return 'configuracao'
   if (DO_CODIGO.test(motivo)) return 'codigo'
   if (DE_AMBIENTE.some((p) => p.test(motivo))) return 'ambiente'
   return 'codigo'
@@ -95,4 +99,48 @@ export function problemaDaMaquina(resultados: unknown[]): string | null {
     !String((r as { motivo?: unknown }).motivo).startsWith('reconciliação:')
   if (!ultimas.every(daMaquina)) return null
   return String((ultimas[0] as { motivo: string }).motivo).slice(0, 120)
+}
+
+const SUCESSO = (r: unknown): boolean => {
+  const x = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>
+  if (x.tipo === 'pr_aberto' || x.tipo === 'desenho') return true
+  if (x.tipo === 'verificacao') return x.codigo === 0
+  if (x.tipo === 'revisao') {
+    return (x.veredito as { resultado?: unknown } | undefined)?.resultado === 'aprovado'
+  }
+  return false
+}
+
+/**
+ * "Resolvidos sozinhos hoje" no Decidir (D9): etapas em que uma falha da máquina foi seguida de um sucesso (PR
+ * aberto, verificação que passou, revisão aprovada, desenho), sem nenhuma outra falha no meio. Cada etapa conta
+ * uma vez; a retomada do dono não conta, porque só o sucesso de uma execução fecha a sequência.
+ */
+export function contarResolvidosSozinhos(
+  execucoes: { etapaId: string; resultado: unknown; encerradaEm: Date }[],
+): number {
+  const porEtapa = new Map<string, typeof execucoes>()
+  for (const x of execucoes) porEtapa.set(x.etapaId, [...(porEtapa.get(x.etapaId) ?? []), x])
+  let resolvidas = 0
+  for (const lista of porEtapa.values()) {
+    let esperando = false
+    let resolveu = false
+    for (const x of [...lista].sort((a, b) => a.encerradaEm.getTime() - b.encerradaEm.getTime())) {
+      if (ehFalhaDeAmbiente(x.resultado as { tipo?: unknown } | null)) esperando = true
+      else if (SUCESSO(x.resultado)) {
+        if (esperando) resolveu = true
+        esperando = false
+      } else esperando = false
+    }
+    if (resolveu) resolvidas++
+  }
+  return resolvidas
+}
+
+/** Meia-noite de hoje em São Paulo (UTC−3, sem horário de verão desde 2019). */
+export function inicioDoDiaEmSaoPaulo(agora: Date): Date {
+  const FUSO_MS = 3 * 60 * 60 * 1000
+  const DIA_MS = 24 * 60 * 60 * 1000
+  const local = agora.getTime() - FUSO_MS
+  return new Date(local - (local % DIA_MS) + FUSO_MS)
 }

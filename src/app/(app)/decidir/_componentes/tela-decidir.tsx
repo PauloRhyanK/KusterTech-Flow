@@ -39,6 +39,8 @@ const RESPONDER_COM_MENSAGEM: RespostaDoFlow = {
 const DESTINOS = ['urgente', 'lote_da_noite', 'fila_de_agentes']
 
 function respostasDoFlow(item: ItemDaPilha): readonly RespostaDoFlow[] {
+  // a trava com cartão (D4) tem os botões no cartão; a conversa não os repete
+  if (item.trava) return []
   return item.tipo === 'decisao_da_fabrica' ? [RESPONDER_COM_MENSAGEM] : respostasDoItem(item)
 }
 
@@ -99,6 +101,8 @@ export interface PropsDaTela {
   podeAgir: boolean
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias. */
   resolvidasSemVoce?: number
+  /** Falhas da máquina hoje que a Fábrica resolveu sozinha (D9). */
+  resolvidosSozinhosHoje?: number
 }
 
 export function TelaDecidir({
@@ -108,6 +112,7 @@ export function TelaDecidir({
   inicial,
   podeAgir,
   resolvidasSemVoce = 0,
+  resolvidosSozinhosHoje = 0,
 }: PropsDaTela) {
   const router = useRouter()
   const [chave, setChave] = useState<string | null>(inicial ?? itens[0]?.chave ?? null)
@@ -208,6 +213,7 @@ export function TelaDecidir({
           onTrazerDeVolta={trazerDeVolta}
           pendente={pendente}
           resolvidasSemVoce={resolvidasSemVoce}
+          resolvidosSozinhosHoje={resolvidosSozinhosHoje}
         />
         {item.ref.tipo === 'publicacao' ? (
           <AvisoDaPublicacao
@@ -587,6 +593,8 @@ function ItemAberto({
             ? perguntaDoCorpo(mensagens[0].texto)
             : null
         }
+        onAcao={(c) => void responderRapido(c)}
+        desabilitado={fechado || pendente || conversaId === null}
       />
       <div className="space-y-4 bg-background p-4 md:p-6">
         {conversaId === null && !erro && (
@@ -595,7 +603,12 @@ function ItemAberto({
           </p>
         )}
         <Conversa
-          mensagens={mensagens}
+          mensagens={
+            // na trava com cartão, os botões da abertura do Flow já estão no cartão
+            item.trava
+              ? mensagens.map((m) => (m.autor === 'flow' ? { ...m, respostasRapidas: [] } : m))
+              : mensagens
+          }
           aguardaAgenteDesde={aguarda}
           atendenteBuscouEm={buscou}
           agora={agora}

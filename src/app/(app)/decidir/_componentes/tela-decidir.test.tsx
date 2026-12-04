@@ -469,6 +469,67 @@ describe('TelaDecidir', () => {
     expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('responder_com_mensagem')
   })
 
+  test('trava com cartão: os botões ficam só no cartão e o toque responde pela conversa', async () => {
+    const trava: ItemDaPilha = {
+      ...item(7),
+      chave: 'demanda:d7:travada:7',
+      tipo: 'trava',
+      pergunta: 'Tento de novo?',
+      trava: {
+        pergunta: 'Tento de novo?',
+        recomendacao: 'Recomendo tentar de novo.',
+        acoes: [
+          { chave: 'retomar', rotulo: 'Tentar de novo' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(7).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify(
+            corpo({
+              mensagens: [
+                {
+                  ...corpo().mensagens[0],
+                  respostasRapidas: ['Retomar', 'Encerrar a demanda'],
+                  texto: 'A etapa travou.',
+                },
+              ],
+              aguardaAgenteDesde: '2026-11-21T10:00:00.000Z',
+            }),
+          ),
+          { status: 200 },
+        ),
+    )
+    vi.mocked(responderRapidoAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-7' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getAllByRole('button', { name: 'Encerrar a demanda' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Retomar' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![0]).toBe('conv-7')
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('retomar')
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(corpo()), { status: 200 }))
+  })
+
   test('pilha vazia mostra "Nada esperando por você." com "Voltar ao Início"', () => {
     render(<TelaDecidir itens={[]} guardados={[]} conversas={{}} inicial={null} podeAgir />)
     expect(screen.getByText('Nada esperando por você.')).toBeInTheDocument()

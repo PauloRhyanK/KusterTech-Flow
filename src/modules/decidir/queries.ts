@@ -9,7 +9,8 @@ import { lerRetratoMaisRecente, obterRetratoMaisRecente } from '@/modules/fabric
 import { avisosParaODecidir } from '@/modules/fila-de-publicacao/queries'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
-import { triagemSchema } from '@/modules/demandas/contrato'
+import { detalheDaTravaSchema, triagemSchema } from '@/modules/demandas/contrato'
+import { contarResolvidosSozinhos, inicioDoDiaEmSaoPaulo } from '@/modules/fabrica-operacao/falhas'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { filhasSegurasEsperandoODono } from '@/modules/estudio/liberacao'
 import {
@@ -88,6 +89,15 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
     }),
   )
   const desfecho = new Map(eventos.map((e) => [e.demandaId, desfechoDaTrava(e.dados)] as const))
+  // os fatos da trava do motor v2 (D3); torto ou ausente, a trava aparece como antes
+  const detalhe = new Map(
+    eventos.map((e) => {
+      const lido = detalheDaTravaSchema.safeParse(
+        (e.dados as { detalhe?: unknown } | null)?.detalhe,
+      )
+      return [e.demandaId, lido.success ? lido.data : null] as const
+    }),
+  )
   return linhas.map((d) => {
     const triagem = triagemSchema.safeParse(d.triagem)
     return {
@@ -102,6 +112,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       esperaMotivo: d.esperaMotivo,
       urlDaTrava: urlDaTrava.get(d.id) ?? null,
       desfecho: desfecho.get(d.id) ?? null,
+      detalheDaTrava: detalhe.get(d.id) ?? null,
       esperaDesde: d.esperaDesde ?? d.atualizadaEm,
       versaoDoDesenho: d.versaoDoDesenho,
       etapaAtual: d.etapaAtual,
@@ -297,18 +308,32 @@ export interface PilhaDoDecidir {
   conversas: Record<string, string>
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias (do último retrato). */
   resolvidasSemVoce: number
+  /** Etapas com falha da máquina hoje que a Fábrica resolveu tentando de novo (D9). */
+  resolvidosSozinhosHoje: number
+}
+
+/** D9: as execuções encerradas hoje; a regra pura acha as falhas da máquina seguidas de sucesso. */
+export async function resolvidosSozinhosHoje(agora: Date): Promise<number> {
+  const execucoes = await db.execucaoOperacional.findMany({
+    where: { encerradaEm: { gte: inicioDoDiaEmSaoPaulo(agora) } },
+    select: { etapaId: true, resultado: true, encerradaEm: true },
+  })
+  return contarResolvidosSozinhos(
+    execucoes.flatMap((x) => (x.encerradaEm ? [{ ...x, encerradaEm: x.encerradaEm }] : [])),
+  )
 }
 
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
-  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }] =
+  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }, sozinhos] =
     await Promise.all([
       demandasEsperando(),
       obterRetratoMaisRecente(sujeito),
       publicacoesNaPilha(agora),
       planejamentosNaPilha(agora),
       reunioesNaPilha(sujeito),
+      resolvidosSozinhosHoje(agora),
     ])
   const publicacoes = lidas ?? []
   const planejamentos = planejamentosLidos ?? []
@@ -373,6 +398,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     guardados,
     conversas,
     resolvidasSemVoce: resolvidasNaSemana(recebido?.retrato.arbitragens, agora),
+    resolvidosSozinhosHoje: sozinhos,
   }
 }
 
