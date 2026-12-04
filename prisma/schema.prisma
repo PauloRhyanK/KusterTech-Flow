@@ -1628,6 +1628,8 @@ model EtapaOperacional {
   prioridade         Int                   @default(0)
   estado             String                @default("pendente")
   falhasTecnicas     Int                   @default(0)
+  /// Falhas de ambiente seguidas (disco, Docker, rede, demora): só medem a espera, nunca travam a etapa.
+  falhasDeAmbiente   Int                   @default(0)
   correcoes          Int                   @default(0)
   prUrl              String?
   motivo             String?

@@ -693,10 +693,11 @@ describe('gates do PR', () => {
     expect(await pegarTarefa(w1, AGORA)).toMatchObject({ correcao: 'CI vermelho' })
   })
 
-  test('verificação que estoura o tempo não pede correção: verifica de novo e trava só na 3ª', async () => {
+  test('verificação que estoura o tempo é da máquina: verifica de novo, sem correção e sem travar', async () => {
     await emGates()
     let quando = AGORA
-    for (let i = 1; i <= 3; i++) {
+    const esperas = [5, 15, 30, 60, 60]
+    for (let i = 1; i <= 5; i++) {
       const v = await pegarTarefa(w1, quando)
       expect(v).toMatchObject({ finalidade: 'verificar', sha: SHA })
       const tempo = {
@@ -707,11 +708,27 @@ describe('gates do PR', () => {
       }
       await enviar(v!, tempo as never, `t${i}`, quando)
       expect(await db.evidenciaDaEtapa.count()).toBe(0)
-      quando = depois(i * 60 * MIN)
+      const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+      expect(e.proximaTentativaEm).toEqual(new Date(quando.getTime() + esperas[i - 1]! * MIN))
+      quando = e.proximaTentativaEm!
     }
     const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
-    expect(e).toMatchObject({ estado: 'bloqueada', correcoes: 0 })
-    expect(e.motivo).toMatch(/verificação falhou 3 vezes: a verificação estourou o tempo/)
+    expect(e).toMatchObject({ estado: 'aguardando_gates', correcoes: 0, falhasDeAmbiente: 5 })
+    expect(e.motivo).toMatch(/^esperando a máquina: a verificação estourou o tempo/)
+  })
+
+  test('falha do verificador no gate nunca trava a etapa', async () => {
+    await emGates()
+    let quando = AGORA
+    for (let i = 1; i <= 5; i++) {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar' })
+      const motivo = 'verificador: o docker não respondeu'
+      await enviar(v!, { tipo: 'falha_tecnica', motivo } as never, `d${i}`, quando)
+      quando = depois(i * 120 * MIN)
+    }
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'aguardando_gates', falhasDeAmbiente: 5 })
   })
 
   test('correção que não muda nada depois de verificação vermelha verifica de novo o mesmo SHA', async () => {

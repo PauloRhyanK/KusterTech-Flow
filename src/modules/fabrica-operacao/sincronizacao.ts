@@ -442,6 +442,7 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
     data: {
       estado: 'pendente',
       falhasTecnicas: 0,
+      falhasDeAmbiente: 0,
       correcoes: 0,
       motivo: null,
       proximaTentativaEm: null,
