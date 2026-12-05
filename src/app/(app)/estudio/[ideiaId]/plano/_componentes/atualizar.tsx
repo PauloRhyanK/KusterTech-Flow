@@ -7,13 +7,13 @@ import { useEffect } from 'react'
 const ATUALIZAR_A_CADA_MS = 4000
 
 /** Enquanto o parceiro monta o plano, a tela se atualiza sozinha (aba escondida não consome o servidor). */
-export function Atualizar() {
+export function Atualizar({ cadaMs = ATUALIZAR_A_CADA_MS }: { cadaMs?: number }) {
   const router = useRouter()
   useEffect(() => {
     const t = setInterval(() => {
       if (!document.hidden) router.refresh()
-    }, ATUALIZAR_A_CADA_MS)
+    }, cadaMs)
     return () => clearInterval(t)
-  }, [router])
+  }, [router, cadaMs])
   return null
 }
