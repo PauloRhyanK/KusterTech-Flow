@@ -55,6 +55,35 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(sorted(arquivos), ["LEIA.md", "novo.txt"])
         self.assertEqual(git("log", "-1", "--format=%an", "fabrica/abc", cwd=self.remoto), "Fábrica KusterTech")
 
+    def test_arquivos_mudados_inclui_novo_apagado_e_renomeado(self):
+        (self.remoto.parent / "semente" / "a.txt").write_text("a\n")
+        semente = self.remoto.parent / "semente"
+        git("add", "a.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.preparar()
+        (self.agente(c) / "novo.txt").write_text("x\n")
+        (self.agente(c) / "velho.txt").unlink()
+        (self.agente(c) / "b").mkdir()
+        (self.agente(c) / "a.txt").rename(self.agente(c) / "b" / "ç d.txt")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(
+            set(self.ws.arquivos_mudados(c)), {"novo.txt", "velho.txt", "a.txt", "b/ç d.txt"}
+        )
+
+    def test_commit_local_e_desfazer(self):
+        c = self.preparar()
+        antes = self.ws.head(c)
+        (self.agente(c) / "novo.txt").write_text("x\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        sha = self.ws.commitar_local(c, "teste")
+        self.assertEqual(self.ws.head(c), sha)
+        self.assertNotEqual(sha, antes)
+        self.ws.desfazer_commit_local(c)
+        self.assertEqual(self.ws.head(c), antes)
+        self.assertEqual(self.ws.arquivos_mudados(c), ["novo.txt"])
+        self.assertEqual(git("branch", "--list", "fabrica/abc", cwd=self.remoto), "")  # nada saiu da máquina
+
     def test_repositorio_aninhado_criado_pelo_agente_nao_entra(self):
         c = self.preparar()
         (self.agente(c) / "sub" / ".git").mkdir(parents=True)
