@@ -36,7 +36,8 @@ _CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def _branch(tarefa: dict) -> str:
-    return f"fabrica/{tarefa['etapaId'][:8]}"
+    # F2b: o PR de uma sessão (etapa externa) é verificado e revisado na branch dele
+    return tarefa.get("branch") or f"fabrica/{tarefa['etapaId'][:8]}"
 
 
 def resultado_de_falha(s: ad.Saida) -> dict | None:

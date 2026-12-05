@@ -54,6 +54,7 @@ function paraEtapa(l: Linha): Etapa {
     correcoes: l.correcoes,
     prUrl: l.prUrl,
     motivo: l.motivo,
+    externa: l.externa,
   }
 }
 
@@ -258,7 +259,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   }
   // F2a: o PR aprovado entra na fila do main; só o da vez de cada repositório mergeia, e só sobre o main
   // que a verificação usou (o main andou: a verificação velha sai e o PR é verificado de novo)
-  const item = await entrarNaFila(l.id, l.repositorioId, numero, l.prUrl!, pr.head)
+  const item = await entrarNaFila(l.id, l.repositorioId, numero, l.prUrl!, pr.head, l.externa)
   if (item.estado !== 'na_vez') return false
   const main = await fonte.lerCabecaDoBranchPadrao(ref)
   const naVez = decidirNaVez({
@@ -313,6 +314,7 @@ async function entrarNaFila(
   prNumero: number,
   prUrl: string,
   headSha: string,
+  externa: boolean,
 ): Promise<{ id: string; estado: string; headSha: string }> {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DA_FILA)
@@ -326,7 +328,16 @@ async function entrarNaFila(
       })
     }
     if (!aberto || aberto.headSha !== headSha) {
-      await tx.itemDaFila.create({ data: { repositorioId, prNumero, prUrl, etapaId, headSha } })
+      await tx.itemDaFila.create({
+        data: {
+          repositorioId,
+          prNumero,
+          prUrl,
+          etapaId,
+          headSha,
+          origem: externa ? 'sessao' : 'etapa',
+        },
+      })
     }
     await promoverNaFila(tx, repositorioId)
     return tx.itemDaFila.findFirstOrThrow({
@@ -366,7 +377,8 @@ export async function limparFila(): Promise<number> {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DA_FILA)
     const abertos = await tx.itemDaFila.findMany({
-      where: { estado: { in: ['aguardando', 'na_vez'] }, origem: 'etapa' },
+      // o PR de sessão também tem etapa (externa, F2b)
+      where: { estado: { in: ['aguardando', 'na_vez'] }, etapaId: { not: null } },
       select: {
         id: true,
         repositorioId: true,
@@ -494,10 +506,13 @@ export function comentarioDoPrOrfao(estado: string, motivo: string | null): stri
   return superada ? `Substituído pela versão ${superada[1]} do plano; este PR não entra.` : null
 }
 
-/** F2a: PR de etapa cancelada ou superada é fechado, uma vez só (evento `pr_fechado:<etapa>`). */
+/**
+ * F2a: PR de etapa cancelada ou superada é fechado, uma vez só (evento `pr_fechado:<etapa>`). O PR de sessão
+ * (externa, F2b) nunca: ele é da sessão, que corrige e põe o rótulo de novo.
+ */
 async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
   const candidatas = await db.etapaOperacional.findMany({
-    where: { prUrl: { not: null }, estado: { in: ['cancelada', 'bloqueada'] } },
+    where: { prUrl: { not: null }, estado: { in: ['cancelada', 'bloqueada'] }, externa: false },
     select: {
       id: true,
       estado: true,
