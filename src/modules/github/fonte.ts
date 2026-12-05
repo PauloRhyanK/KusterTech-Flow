@@ -85,6 +85,21 @@ export interface PullRequestParaMerge {
   urlHtml: string
 }
 
+/** F2b: PR aberto com um rótulo (o `fila` das sessões). */
+export interface PrComRotulo {
+  numero: number
+  titulo: string
+  corpo: string
+  head: string
+  /** A branch do head. */
+  branch: string
+  /** A branch base. */
+  base: string
+  urlHtml: string
+  /** O head está no próprio repositório (não é fork): a Fábrica consegue buscar a branch. */
+  doProprioRepositorio: boolean
+}
+
 export interface ComentarioDaFonte {
   id: bigint
   corpo: string
@@ -165,6 +180,12 @@ export interface FonteGitHub {
   ): Promise<'success' | 'pending' | 'failure' | 'error' | null>
   /** Não idempotente: só com `sha` igual ao head conferido. */
   mergearPullRequest(repo: RefRepositorio, numero: number, head: string): Promise<ResultadoDoMerge>
+  /** F2b: os PRs abertos com o rótulo (pela lista de issues, só as que são PR). */
+  listarPrsComRotulo(repo: RefRepositorio, rotulo: string): Promise<PrComRotulo[]>
+  /** F2b: tira o rótulo do PR; já sem ele (404) não é erro. */
+  removerRotulo(repo: RefRepositorio, numero: number, rotulo: string): Promise<void>
+  /** F2b: comenta no PR, sem fechar. */
+  comentarNoPr(repo: RefRepositorio, numero: number, corpo: string): Promise<void>
 }
 
 const data = z.string().transform((s, ctx) => {
@@ -271,6 +292,34 @@ const esquemaPullParaMerge = z.object({
   head: z.object({ sha: z.string().min(1) }),
   base: z.object({ ref: z.string().min(1), repo: z.object({ full_name: z.string().min(1) }) }),
 })
+
+const esquemaPrComRotulo = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string().nullish(),
+  html_url: z.string().min(1),
+  head: z.object({
+    sha: z.string().min(1),
+    ref: z.string().min(1),
+    repo: z.object({ full_name: z.string().min(1) }).nullish(),
+  }),
+  base: z.object({ ref: z.string().min(1), repo: z.object({ full_name: z.string().min(1) }) }),
+})
+
+export function mapearPrComRotulo(bruto: unknown): PrComRotulo {
+  const p = validar(esquemaPrComRotulo, bruto)
+  return {
+    numero: p.number,
+    titulo: p.title,
+    corpo: p.body ?? '',
+    head: p.head.sha,
+    branch: p.head.ref,
+    base: p.base.ref,
+    urlHtml: p.html_url,
+    doProprioRepositorio:
+      (p.head.repo?.full_name ?? '').toLowerCase() === p.base.repo.full_name.toLowerCase(),
+  }
+}
 
 export const esquemaArquivoDoPull = z.object({
   filename: z.string().min(1),

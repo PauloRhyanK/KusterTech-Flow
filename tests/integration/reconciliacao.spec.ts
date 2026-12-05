@@ -57,6 +57,9 @@ function fonteComFalha(falha: () => Error | null): FonteGitHub {
     lerPullRequestParaMerge: guardar(base.lerPullRequestParaMerge),
     lerStatusCombinado: guardar(base.lerStatusCombinado),
     mergearPullRequest: guardar(base.mergearPullRequest),
+    listarPrsComRotulo: guardar(base.listarPrsComRotulo),
+    removerRotulo: guardar(base.removerRotulo),
+    comentarNoPr: guardar(base.comentarNoPr),
   }
 }
 

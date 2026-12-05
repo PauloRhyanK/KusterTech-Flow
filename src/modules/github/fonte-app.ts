@@ -8,6 +8,7 @@ import {
   mapearExecucao,
   mapearIssue,
   mapearIssueCriada,
+  mapearPrComRotulo,
   mapearPullParaMerge,
   mapearPullRequest,
   mapearStatusCombinado,
@@ -18,6 +19,7 @@ import {
   type ExecucaoDaFonte,
   type FonteGitHub,
   type IssueDaFonte,
+  type PrComRotulo,
   type PullRequestDaFonte,
   type RefRepositorio,
   type ResultadoDoMerge,
@@ -131,7 +133,7 @@ export function criarFonteApp(
   }
 
   async function chamar(
-    metodo: 'GET' | 'POST' | 'PATCH' | 'PUT',
+    metodo: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     url: string,
     autorizacao: string,
     em404?: CategoriaDeFalha | 'vazio',
@@ -667,6 +669,55 @@ export function criarFonteApp(
         return { resultado: 'recusado', motivo: 'nao_mergeavel' }
       }
       return { resultado: 'mergeado' }
+    },
+
+    async listarPrsComRotulo(repo, rotulo) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      const brutas = await paginas(
+        `${caminhoDoRepo(repo)}/issues?state=open&labels=${encodeURIComponent(rotulo)}&per_page=100`,
+        token,
+        lista,
+      )
+      // a lista de issues traz os PRs (com `pull_request`), mas sem head nem branch: lê cada um
+      const numeros = brutas.flatMap((b) => {
+        const r = z.safeParse(
+          z.object({ number: z.number().int().positive(), pull_request: z.unknown() }),
+          b,
+        )
+        return r.success && r.data.pull_request ? [r.data.number] : []
+      })
+      const prs: PrComRotulo[] = []
+      for (const numero of numeros) {
+        const { corpo } = await chamar(
+          'GET',
+          `${apiUrl}${caminhoDoRepo(repo)}/pulls/${numero}`,
+          token,
+          'vazio',
+        )
+        if (corpo !== null) prs.push(mapearPrComRotulo(corpo))
+      }
+      return prs
+    },
+
+    async removerRotulo(repo, numero, rotulo) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      await chamar(
+        'DELETE',
+        `${apiUrl}${caminhoDoRepo(repo)}/issues/${numero}/labels/${encodeURIComponent(rotulo)}`,
+        token,
+        'vazio',
+      )
+    },
+
+    async comentarNoPr(repo, numero, corpo) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      await chamar(
+        'POST',
+        `${apiUrl}${caminhoDoRepo(repo)}/issues/${numero}/comments`,
+        token,
+        undefined,
+        { body: corpo },
+      )
     },
 
     async criarIssue(repo, issue) {

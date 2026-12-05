@@ -3,13 +3,23 @@ import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
+import {
+  COMENTARIO_DE_ENTRADA,
+  COMENTARIO_SEM_VERIFICACAO,
+  receberPrsDeSessao,
+} from '@/modules/fabrica-operacao/fila-de-sessao'
 import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
 import {
   criarWorker,
   pegarTarefa,
   registrarPlanoAprovado,
 } from '@/modules/fabrica-operacao/service'
-import type { FonteGitHub, PullRequestParaMerge, ResultadoDoMerge } from '@/modules/github/fonte'
+import type {
+  FonteGitHub,
+  PrComRotulo,
+  PullRequestParaMerge,
+  ResultadoDoMerge,
+} from '@/modules/github/fonte'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -58,6 +68,38 @@ class FonteFalsa {
   async mergearPullRequest(_ref: unknown, numero: number, head: string) {
     this.merges.push({ numero, head })
     return this.merge
+  }
+  /** F2b: os PRs com o rótulo `fila` (sem `rotulados`, o `pr` de sempre quando aberto). */
+  rotulados: PrComRotulo[] | null = null
+  config: string | null = JSON.stringify({ verificacaoDaSessao: 'pnpm verifica' })
+  comentarios: { numero: number; corpo: string }[] = []
+  rotulosRemovidos: number[] = []
+  async listarPrsComRotulo(_ref: unknown, rotulo: string) {
+    expect(rotulo).toBe('fila')
+    if (this.rotulados) return this.rotulados
+    return this.pr?.estado === 'ABERTO' ? [this.comRotulo()] : []
+  }
+  comRotulo(extra: Partial<PrComRotulo> = {}): PrComRotulo {
+    return {
+      numero: 12,
+      titulo: 'Ajusta o rodapé',
+      corpo: 'A sessão mexeu no rodapé.',
+      head: this.pr?.head ?? SHA,
+      branch: 'feat/sessao',
+      base: 'main',
+      urlHtml: PR_URL,
+      doProprioRepositorio: true,
+      ...extra,
+    }
+  }
+  async lerArquivo(_ref: unknown, caminho: string) {
+    return caminho === '.fabrica/config.json' ? this.config : null
+  }
+  async comentarNoPr(_ref: unknown, numero: number, corpo: string) {
+    this.comentarios.push({ numero, corpo })
+  }
+  async removerRotulo(_ref: unknown, numero: number) {
+    this.rotulosRemovidos.push(numero)
   }
 }
 
@@ -249,5 +291,144 @@ describe('etapa externa (F2b)', () => {
     }
     expect(await aplicarOrcamentos(AGORA)).toBe(0)
     expect((await ler(e.id)).estado).toBe('aguardando_gates')
+  })
+})
+
+describe('receberPrsDeSessao (F2b)', () => {
+  const externas = () => db.etapaOperacional.findMany({ where: { externa: true } })
+
+  test('PR com o rótulo vira demanda de sessão com a etapa externa nos gates, e comenta uma vez', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    expect(e).toMatchObject({
+      chave: 'pr-da-sessao',
+      tipo: 'implementacao',
+      papel: 'engenheiro',
+      arquivos: ['**'],
+      verificacao: 'pnpm verifica',
+      branch: 'feat/sessao',
+      prUrl: PR_URL,
+      headSha: SHA,
+      estado: 'aguardando_gates',
+      repositorioId,
+    })
+    expect(e!.instrucoes).toContain('Ajusta o rodapé')
+    expect(e!.instrucoes).toContain('A sessão mexeu no rodapé.')
+    const revisao = await db.revisaoDoPlano.findUniqueOrThrow({
+      where: { id: e!.revisaoId },
+      include: { plano: { include: { demanda: true } } },
+    })
+    expect(revisao).toMatchObject({
+      estado: 'aprovada',
+      aprovadaPelaPolitica: true,
+      politica: 'vai_sozinho',
+    })
+    expect(revisao.plano.demanda).toMatchObject({
+      titulo: 'Ajusta o rodapé',
+      origem: 'SESSAO',
+      nivel: 'VAI_SOZINHO',
+      temTela: false,
+      motor: 'v2',
+    })
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_DE_ENTRADA }])
+    expect(COMENTARIO_DE_ENTRADA).toBe(
+      'Entrou na fila da Fábrica: verificação, revisão e merge pela fila.',
+    )
+    // o ciclo de novo (o rótulo continua): nada duplica
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    expect(await db.demanda.count({ where: { origem: 'SESSAO' } })).toBe(1)
+    expect(f.comentarios).toHaveLength(1)
+  })
+
+  test('caminho feliz: rótulo, gates, fila e merge pela App', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    const v = await pegarTarefa(workerId, AGORA)
+    expect(v).toMatchObject({ finalidade: 'verificar', branch: 'feat/sessao', sha: SHA })
+    await db.execucaoOperacional.updateMany({ data: { encerradaEm: AGORA } })
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({ finalidade: 'revisar' })
+    await db.execucaoOperacional.updateMany({ data: { encerradaEm: AGORA } })
+    await evidencia(e!.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect((await ler(e!.id)).estado).toBe('mergeada')
+  })
+
+  test('repositório sem verificacaoDaSessao: comenta e tira o rótulo, uma vez só', async () => {
+    const f = new FonteFalsa()
+    f.config = JSON.stringify({ verificacao: { imagem: 'node:22' } })
+    await receberPrsDeSessao(como(f), AGORA)
+    await receberPrsDeSessao(como(f), AGORA) // o rótulo ainda aparece (a remoção falhou ou demorou)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_SEM_VERIFICACAO }])
+    expect(COMENTARIO_SEM_VERIFICACAO).toBe(
+      'Este repositório não tem `verificacaoDaSessao` em .fabrica/config.json; o PR não entra na fila.',
+    )
+    expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('push novo enquanto está na fila: a mesma etapa, os gates rodam de novo no head novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    const NOVO = 'c'.repeat(40)
+    f.pr = { ...f.pr!, head: NOVO }
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'aguardando_gates', headSha: NOVO })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({
+      finalidade: 'verificar',
+      sha: NOVO,
+      branch: 'feat/sessao',
+    })
+    expect(f.comentarios).toHaveLength(1)
+  })
+
+  test('reprovado e rotulado de novo com head novo: a etapa nasce de novo na mesma demanda', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+    // o mesmo head com o rótulo de novo: nada muda
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+    // a sessão corrigiu (head novo) e pôs o rótulo
+    const NOVO = 'd'.repeat(40)
+    f.pr = { ...f.pr!, head: NOVO }
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    expect(await ler(e!.id)).toMatchObject({
+      estado: 'aguardando_gates',
+      headSha: NOVO,
+      motivo: null,
+      correcoes: 0,
+      falhasTecnicas: 0,
+    })
+    expect(await db.demanda.count({ where: { origem: 'SESSAO' } })).toBe(1)
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({ finalidade: 'verificar', sha: NOVO })
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(2)
+  })
+
+  test('fork, base que não é o branch padrão e projeto fora do motor v2 ficam de fora', async () => {
+    const f = new FonteFalsa()
+    f.rotulados = [
+      f.comRotulo({ numero: 13, doProprioRepositorio: false }),
+      f.comRotulo({ numero: 14, base: 'develop' }),
+    ]
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    await db.projeto.updateMany({ data: { motorPadrao: 'legado' } })
+    f.rotulados = null
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([])
   })
 })

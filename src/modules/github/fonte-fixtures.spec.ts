@@ -372,4 +372,23 @@ describe('fonte de fixtures: Decidir', () => {
       f.comentarEFecharIssue(portal, 4999, 'ok', { jaComentado: false }),
     ).rejects.toMatchObject({ categoria: 'rede', progresso: { comentado: true } })
   })
+
+  test('F2b: rótulo, arquivo e comentário registrados pelos testes; remover e comentar viram escritas', async () => {
+    const f = criarFonteFixtures()
+    const [portal] = await f.listarRepositorios()
+    expect(await f.listarPrsComRotulo(portal!, 'fila')).toEqual([])
+    f.registrarRotulo('kustertech-exemplo/portal', 412, 'fila')
+    expect(await f.listarPrsComRotulo(portal!, 'fila')).toMatchObject([
+      { numero: 412, branch: 'fabrica/fase-cadastro', base: 'main', doProprioRepositorio: true },
+    ])
+    f.registrarArquivo('kustertech-exemplo/portal', '.fabrica/config.json', '{}')
+    expect(await f.lerArquivo(portal!, '.fabrica/config.json')).toBe('{}')
+    await f.comentarNoPr(portal!, 412, 'oi')
+    await f.removerRotulo(portal!, 412, 'fila')
+    expect(await f.listarPrsComRotulo(portal!, 'fila')).toEqual([])
+    expect(f.escritas.slice(-2)).toEqual([
+      { tipo: 'comentar', repositorio: 'kustertech-exemplo/portal', numero: 412 },
+      { tipo: 'remover_rotulo', repositorio: 'kustertech-exemplo/portal', numero: 412 },
+    ])
+  })
 })

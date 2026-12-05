@@ -4,6 +4,7 @@ import {
   mapearDeployment,
   mapearExecucao,
   mapearIssue,
+  mapearPrComRotulo,
   mapearPullParaMerge,
   mapearPullRequest,
   mapearStatusCombinado,
@@ -147,7 +148,7 @@ function desdeFiltro<T extends { updated_at: string }>(itens: T[], desde: Date |
 
 export type EscritaDaFonte =
   | {
-      tipo: 'reabrir' | 'criar' | 'comentar' | 'fechar' | 'mergear'
+      tipo: 'reabrir' | 'criar' | 'comentar' | 'fechar' | 'mergear' | 'remover_rotulo'
       repositorio: string
       numero: number
     }
@@ -169,6 +170,10 @@ export function criarFonteFixtures(relogio: () => Date = () => new Date()): Font
   registrarLog(repositorio: string, execucaoId: bigint, texto: string): void
   /** Um comentário que já está na issue (postado antes de o processo cair). */
   registrarComentario(repositorio: string, numero: number, corpo: string): void
+  /** F2b: põe um rótulo num PR das fixtures do Decidir. */
+  registrarRotulo(repositorio: string, numero: number, rotulo: string): void
+  /** F2b: um arquivo do branch padrão lido por `lerArquivo` (vale antes do das fixtures). */
+  registrarArquivo(repositorio: string, caminho: string, texto: string): void
 } {
   const escritas: EscritaDaFonte[] = []
   const decidir = decidir_portal as unknown as {
@@ -190,6 +195,8 @@ export function criarFonteFixtures(relogio: () => Date = () => new Date()): Font
     comentarios.set(chave, [...(comentarios.get(chave) ?? []), corpo])
   }
   let contador = 0
+  const rotulos = new Map<string, Set<string>>()
+  const arquivosExtras = new Map<string, string>()
 
   const execucoesDe = (repo: RefRepositorio): ExecucaoDaFonte[] => [
     ...(extras.get(repo.nomeCompleto) ?? []),
@@ -225,6 +232,36 @@ export function criarFonteFixtures(relogio: () => Date = () => new Date()): Font
     },
     registrarComentario(repositorio, numero, corpo) {
       comentar(repositorio, numero, corpo)
+    },
+    registrarRotulo(repositorio, numero, rotulo) {
+      const chave = `${repositorio}#${numero}`
+      rotulos.set(chave, new Set([...(rotulos.get(chave) ?? []), rotulo]))
+    },
+    registrarArquivo(repositorio, caminho, texto) {
+      arquivosExtras.set(`${repositorio}:${caminho}`, texto)
+    },
+    async listarPrsComRotulo(repo, rotulo) {
+      dados(repo)
+      return decidir.pulls
+        .filter((p) => rotulos.get(`${repo.nomeCompleto}#${p.pull.number}`)?.has(rotulo))
+        .map((p) => {
+          const pull = p.pull as unknown as { head: Record<string, unknown> }
+          // as fixtures do Decidir não trazem o repositório do head: é o próprio
+          return mapearPrComRotulo({
+            ...pull,
+            head: { repo: { full_name: repo.nomeCompleto }, ...pull.head },
+          })
+        })
+    },
+    async removerRotulo(repo, numero, rotulo) {
+      dados(repo)
+      rotulos.get(`${repo.nomeCompleto}#${numero}`)?.delete(rotulo)
+      escritas.push({ tipo: 'remover_rotulo', repositorio: repo.nomeCompleto, numero })
+    },
+    async comentarNoPr(repo, numero, corpo) {
+      dados(repo)
+      escritas.push({ tipo: 'comentar', repositorio: repo.nomeCompleto, numero })
+      comentar(repo.nomeCompleto, numero, corpo)
     },
     async listarRepositorios() {
       const instalacaoId = BigInt(instalacoes[0]!.id)
@@ -262,6 +299,8 @@ export function criarFonteFixtures(relogio: () => Date = () => new Date()): Font
     },
     async lerArquivo(repo, caminho) {
       dados(repo)
+      const extra = arquivosExtras.get(`${repo.nomeCompleto}:${caminho}`)
+      if (extra !== undefined) return extra
       return ARQUIVOS[repo.nomeCompleto]?.[caminho] ?? null
     },
     async lerArquivoBinario(repo, caminho) {
