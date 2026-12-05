@@ -17,6 +17,9 @@ _RESETS = re.compile(r"resets?\s+in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)
 RETORNO_MAXIMO = timedelta(days=8)
 
 
+# F1 da esteira: a volta ao agente retoma a sessão (`sessao`) em vez de repetir o pedido inteiro
+RETOMA_SESSAO = False
+
 def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None) -> list[str]:
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")

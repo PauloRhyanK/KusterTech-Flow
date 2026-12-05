@@ -36,6 +36,10 @@ if "QUEBRA" in pedido:
     sys.exit(3)
 if "ESCREVE" in pedido:
     pathlib.Path("feito.txt").write_text("ok\n")
+if "PLANTA_FORA" in pedido:
+    pathlib.Path("fora.txt").write_text("fora\n")
+if "Desfaça a mudança" in pedido and pathlib.Path("feito.txt").exists():
+    pathlib.Path("feito.txt").unlink()  # a volta do escopo: desfaz só o feito.txt (o fora.txt fica)
 if "VE_TELAS" in pedido:
     # o que o executor achou em .fabrica-telas/; e mexe numa tela (nada disso pode ir ao commit)
     pasta = pathlib.Path(".fabrica-telas")
