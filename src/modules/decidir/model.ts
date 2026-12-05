@@ -14,7 +14,7 @@ import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecim
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
-import { cartaoDaTrava, type CartaoDaTrava } from './trava'
+import { cartaoDaTrava, cartaoDaTravaDaDemanda, type CartaoDaTrava } from './trava'
 
 export type TipoDeItem =
   | 'trava'
@@ -514,7 +514,7 @@ export function travaDaManutencao(d: DemandaEsperando): boolean {
 }
 
 function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): ItemDaPilha {
-  const fatos =
+  const triagem =
     d.triagem !== null
       ? [
           { rotulo: 'Tamanho', valor: ROTULO_DO_TAMANHO[d.triagem.tamanho] ?? d.triagem.tamanho },
@@ -525,14 +525,15 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
   const travaDePublicacao = d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo)
   const conferirTelas = d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS
   // as travas com botões próprios (desfecho, publicação, conferir telas) ficam como estão
-  const trava =
-    d.espera === 'travada' &&
-    d.detalheDaTrava &&
-    !d.desfecho &&
-    !travaDePublicacao &&
-    !conferirTelas
-      ? cartaoDaTrava(d.detalheDaTrava, d.titulo)
+  const comCartao = d.espera === 'travada' && !d.desfecho && !travaDePublicacao && !conferirTelas
+  // a trava da demanda inteira (sem etapa) tem o cartão dela; os fatos da triagem velha não dizem nada ali
+  const daDemanda =
+    comCartao && !d.detalheDaTrava
+      ? (cartaoDaTravaDaDemanda(d.esperaMotivo ?? '', d.titulo) ?? undefined)
       : undefined
+  const trava =
+    comCartao && d.detalheDaTrava ? cartaoDaTrava(d.detalheDaTrava, d.titulo) : daDemanda
+  const fatos = daDemanda ? [] : triagem
   return {
     chave: chaveDaDemanda(d.id, d.espera, d.esperaDesde),
     tipo,

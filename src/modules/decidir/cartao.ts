@@ -22,6 +22,8 @@ export type Acao =
   /** A parte que não sai (F3): pedir ao planejador que a divida, ou descartá-la. Só onde o cartão os oferece. */
   | 'dividir'
   | 'descartar'
+  /** A trava da demanda inteira: o texto do dono vai à conversa de planejamento. Só onde o cartão o oferece. */
+  | 'explicar'
 
 const ACOES_DE_PEDIDO = ['destino', 'guardar', 'recusar'] as const
 
@@ -39,6 +41,7 @@ export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
     'aprovar_e_mergear',
     'dividir',
     'descartar',
+    'explicar',
   ],
   concluir_etapa: ['concluir'],
   publicacao: [],
@@ -69,7 +72,12 @@ export function cabeNoDesfecho(acao: Acao, desfecho: Desfecho | null): boolean {
  * Ações que só existem como botão do cartão da trava v2: o modelo mais forte (há um degrau acima) e as da
  * parte que não sai (F3).
  */
-export const SO_NO_CARTAO_DA_TRAVA: readonly Acao[] = ['retomar_mais_forte', 'dividir', 'descartar']
+export const SO_NO_CARTAO_DA_TRAVA: readonly Acao[] = [
+  'retomar_mais_forte',
+  'dividir',
+  'descartar',
+  'explicar',
+]
 
 const oCartaoOferece = (item: ItemDaPilha, acao: Acao) =>
   item.trava?.acoes.some((a) => a.chave === acao) ?? false
@@ -131,6 +139,8 @@ export type Cartao =
   /** `resposta`: como dividir, nas palavras do dono (opcional). */
   | { acao: 'dividir'; resposta: string | null }
   | { acao: 'descartar' }
+  /** O que a Fábrica deve fazer, nas palavras do dono (obrigatório). */
+  | { acao: 'explicar'; texto: string }
 
 export type EstadoDoCi = 'verde' | 'pendente' | 'vermelho' | 'ausente'
 
@@ -178,6 +188,7 @@ export const propostaDoAgenteSchema = z.discriminatedUnion('acao', [
   z.strictObject({ acao: z.literal('concluir') }),
   z.strictObject({ acao: z.literal('dividir'), resposta: opcional }),
   z.strictObject({ acao: z.literal('descartar') }),
+  z.strictObject({ acao: z.literal('explicar'), texto: textoLivre.nullish() }),
 ])
 
 type Proposta = z.infer<typeof propostaDoAgenteSchema>
@@ -187,6 +198,7 @@ const FORMATO = 'O cartão não tem o formato esperado.'
 const NAO_VALE = 'Esta ação não vale para este item.'
 const LIMITE = 'O texto passou do limite.'
 const SEM_PR = 'O PR não pôde ser lido; abra no GitHub.'
+const SEM_EXPLICACAO = 'Escreva o que a Fábrica deve fazer.'
 
 class ForaDoLimite extends Error {}
 
@@ -281,6 +293,13 @@ function montar(item: ItemDaPilha, contexto: ContextoDoItem, p: Proposta): Resul
         }
       case 'descartar':
         return { ok: true, cartao: { acao: 'descartar' } }
+      case 'explicar': {
+        if ((p.texto ?? '').trim() === '') return { ok: false, motivo: SEM_EXPLICACAO }
+        return {
+          ok: true,
+          cartao: { acao: 'explicar', texto: obrigatorioAparado(p.texto!, LIMITE_DO_COMENTARIO) },
+        }
+      }
       case 'aprovar_e_mergear':
         return cartaoDeMerge(contexto)
       default:
@@ -359,6 +378,8 @@ export function cartaoDaRespostaRapida(
   if (chave === 'retomar_com_instrucao') return { faltam: ['resposta'], base: { acao: 'retomar' } }
   // "Dividir mais" (F3): o dono pode escrever como dividir (o texto é opcional)
   if (chave === 'dividir') return { faltam: ['resposta'], base: { acao: 'dividir' } }
+  // "Explicar de novo" (trava da demanda inteira): o texto é obrigatório
+  if (chave === 'explicar') return { faltam: ['texto'], base: { acao: 'explicar' } }
   const r = validarCartao(item, contexto, { acao: chave })
   if (!r.ok) throw new ErroDeDominio(r.motivo)
   return { cartao: r.cartao }
@@ -380,6 +401,7 @@ export type Efeito =
   | { tipo: 'concluir_etapa'; demandaId: string; chave: string }
   | { tipo: 'dividir_parte'; demandaId: string; resposta?: string }
   | { tipo: 'descartar_parte'; demandaId: string }
+  | { tipo: 'explicar_de_novo'; demandaId: string; texto: string }
   | { tipo: 'responder_issue'; repositorio: string; numero: number; comentario: string }
   | {
       tipo: 'mergear_pr'
@@ -439,6 +461,8 @@ export function efeitoDoCartao(item: ItemDaPilha, cartao: Cartao): Efeito {
         }
       case 'descartar':
         return { tipo: 'descartar_parte', demandaId }
+      case 'explicar':
+        return { tipo: 'explicar_de_novo', demandaId, texto: cartao.texto }
       // Depois do merge, a retomada avisa a Fábrica, que confere o PR e segue a correção.
       case 'aprovar_e_mergear':
         return {
