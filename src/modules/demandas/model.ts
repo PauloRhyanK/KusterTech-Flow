@@ -1,3 +1,7 @@
+/** A resposta ao usuário na recusa quando o dono não escreveu nenhuma (o relato sempre recebe um retorno). */
+export const RESPOSTA_PADRAO_DA_RECUSA =
+  'Analisamos o seu pedido e, por enquanto, não vamos fazer esta mudança.'
+
 export type Nivel = 'planejar_comigo' | 'aprovar_desenho' | 'vai_sozinho'
 export type Destino =
   'urgente' | 'lote_da_noite' | 'fila_de_agentes' | 'decisao_do_paulo' | 'orientada'

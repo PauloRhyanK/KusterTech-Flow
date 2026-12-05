@@ -31,7 +31,8 @@ export type AnaliseGravada = AnaliseDoPedido | { falhou: true }
 export interface PacoteDaAnalise {
   titulo: string
   descricao: string | null
-  relato: { texto: string | null; anexos: string[] } | null
+  /** Só os anexos: o texto do relato já entra limpo de nomes na `descricao`. */
+  relato: { anexos: string[] } | null
   projeto: string
   regrasConhecidas: { titulo: string; texto: string }[]
 }
@@ -58,7 +59,8 @@ const analiseSchema = z
       return z.NEVER
     }
     const lida: AnaliseDoPedido = {
-      classe: a.classe,
+      // bug claro que não recomenda aceitar não pula o dono: vai como pedido
+      classe: a.classe === 'bug_claro' && a.recomendacao !== 'aceitar' ? 'pedido' : a.classe,
       analise: a.analise,
       recomendacao: a.recomendacao,
     }

@@ -998,9 +998,8 @@ export async function encerrarDemanda(sujeito: Sujeito, demandaId: string): Prom
 
 export const FORA_DA_TRIAGEM = 'A demanda não está na triagem.'
 export const PEDIDO_AJUSTADO_VAZIO = 'Escreva o texto ajustado do pedido.'
-/** A resposta ao usuário na recusa quando o dono não escreveu nenhuma (o relato sempre recebe um retorno). */
-export const RESPOSTA_PADRAO_DA_RECUSA =
-  'Analisamos o seu pedido e, por enquanto, não vamos fazer esta mudança.'
+import { RESPOSTA_PADRAO_DA_RECUSA } from './model'
+export { RESPOSTA_PADRAO_DA_RECUSA }
 
 /**
  * F4: o dono aceita o pedido de usuário em triagem; com `descricao` (o "Ajustar e aceitar"), o texto dele vira

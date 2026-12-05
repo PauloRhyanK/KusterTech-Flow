@@ -52,7 +52,7 @@ export type EventoAplicavel =
   /** O interruptor "Urgente / normal": muda só o destino (`urgente` ↔ `fila_de_agentes`), sem mover a etapa. */
   | { tipo: 'urgencia_alterada'; dados: { urgente: boolean } }
   /** F4: a análise da Fábrica viu um defeito claro no pedido do usuário; a triagem sai e o planejamento começa. */
-  | { tipo: 'triagem_bug_claro'; dados: Record<string, never> }
+  | { tipo: 'triagem_bug_claro'; dados: { analise?: string } }
   /** F4: o dono aceita o pedido do usuário; `descricao` é o texto ajustado por ele (vira a descrição da demanda). */
   | { tipo: 'triagem_aceita'; dados: { descricao?: string } }
 

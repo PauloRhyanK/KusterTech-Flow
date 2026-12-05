@@ -1135,6 +1135,10 @@ export function textoDoEvento(tipo: string, dados: unknown): string {
     return `Retomada com resposta: ${curta}`
   }
   if (tipo === 'migrada' && typeof d.texto === 'string') return d.texto
+  // a análise que fez o pedido seguir sem o dono fica na página da demanda (spec 4.13)
+  if (tipo === 'triagem_bug_claro' && typeof d.analise === 'string' && d.analise.trim()) {
+    return `${TEXTO_DO_EVENTO.triagem_bug_claro}: ${d.analise.trim()}`
+  }
   if (tipo === 'urgencia_alterada') {
     return d.urgente === true ? 'Marcada como urgente' : 'Voltou à fila normal'
   }

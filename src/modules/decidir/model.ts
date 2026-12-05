@@ -193,6 +193,8 @@ export interface ItemDaPilha {
   trava?: CartaoDaTrava
   /** F4: a análise da Fábrica, a recomendação e as três respostas do pedido de usuário. */
   analiseDoPedido?: CartaoDaTriagem
+  /** F4: a descrição inteira do pedido (o `pedido` do cartão é cortado); o "Ajustar e aceitar" parte dela. */
+  pedidoCompleto?: string | null
   ref: RefDoItem
 }
 
@@ -559,7 +561,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
     titulo: d.titulo,
     pergunta: trava?.pergunta ?? PERGUNTAS[tipo],
     ...(trava ? { trava } : {}),
-    ...(analiseDoPedido ? { analiseDoPedido } : {}),
+    ...(analiseDoPedido ? { analiseDoPedido, pedidoCompleto: d.descricao } : {}),
     projeto: d.projeto,
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,

@@ -55,8 +55,8 @@ async function pacoteDaAnalise(
   const relato = await tx.relato.findFirst({
     where: { demandaId: demanda.id },
     orderBy: { em: 'asc' },
-    // nunca o autor: o analista não precisa saber quem pediu
-    select: { texto: true, anexos: true },
+    // nunca o autor nem o texto cru (pode trazer nomes): a `descricao` já vem limpa (`textoSemNomes`)
+    select: { anexos: true },
   })
   const anexos = Array.isArray(relato?.anexos)
     ? (relato.anexos as { caminho?: unknown }[])
@@ -68,7 +68,7 @@ async function pacoteDaAnalise(
   return {
     titulo: demanda.titulo,
     descricao: demanda.descricao,
-    relato: relato ? { texto: relato.texto, anexos } : null,
+    relato: relato ? { anexos } : null,
     projeto: demanda.projeto,
     regrasConhecidas: regras.map((r) => ({ titulo: r.titulo, texto: r.resumo })),
   }
@@ -192,7 +192,7 @@ export async function aplicarDaAnalise(
   const r = await registrarEventoNa(tx, {
     demandaId: turno.demandaId,
     idExterno: `triagem_bug_claro:${turno.id}`,
-    evento: { tipo: 'triagem_bug_claro', dados: {}, ator: 'fabrica' },
+    evento: { tipo: 'triagem_bug_claro', dados: { analise: lida.analise }, ator: 'fabrica' },
     origem: 'fabrica',
     em: agora,
   })

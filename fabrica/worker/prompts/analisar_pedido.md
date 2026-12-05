@@ -4,7 +4,7 @@ leitura do repositório do sistema. O arquivo `_FABRICA_PLANEJAMENTO.json`, na r
 pacote `analise`:
 
 - `titulo` e `descricao`: o pedido como chegou ao Flow;
-- `relato`: o texto do usuário e os nomes dos anexos (prints), ou `null`;
+- `relato`: os nomes dos anexos (prints), ou `null` (o texto do usuário já está em `descricao`, sem nomes de pessoas);
 - `projeto`: o nome do projeto;
 - `regrasConhecidas`: as regras de negócio que o catálogo já conhece (título e texto).
 

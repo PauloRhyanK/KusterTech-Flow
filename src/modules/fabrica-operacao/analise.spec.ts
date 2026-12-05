@@ -61,3 +61,19 @@ describe('lerAnaliseGravada', () => {
     expect(lerAnaliseGravada({ classe: 'x' })).toBeNull()
   })
 })
+
+describe('revisão da F4', () => {
+  test('bug claro que não recomenda aceitar vira pedido (vai ao dono)', () => {
+    expect(
+      lerAnalise({
+        classe: 'bug_claro',
+        analise: 'x',
+        recomendacao: 'recusar',
+        respostaAoUsuario: 'não vamos fazer',
+      })?.classe,
+    ).toBe('pedido')
+    expect(lerAnalise({ classe: 'bug_claro', analise: 'x', recomendacao: 'aceitar' })?.classe).toBe(
+      'bug_claro',
+    )
+  })
+})
