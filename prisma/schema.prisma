@@ -1182,6 +1182,8 @@ model Demanda {
   esperaDesde             DateTime?
   antesDaTrava            Json?
   triagem                 Json?
+  /// F4: a análise do pedido de usuário pela Fábrica (turno `analisar_pedido`), ou `{ falhou: true }`.
+  analiseDoPedido         Json?
   recusasDoDesenho        Int                      @default(0)
   falhasDoTeste           Int                      @default(0)
   versaoDoDesenho         Int                      @default(0)

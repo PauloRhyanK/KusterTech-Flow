@@ -3,12 +3,13 @@ import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { abrirDemanda } from '@/modules/demandas/service'
 import type { Origem } from '@/modules/demandas/model'
-import { pegarTurno } from '@/modules/fabrica-operacao/planejamento'
+import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { criarWorker } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
 const AGORA = new Date()
+const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
 
 let admin: Sujeito
 let w1: string
@@ -106,5 +107,103 @@ describe('triagem na entrada (F4, 4.13)', () => {
     expect(t2).toMatchObject({ finalidade: 'planejar' })
     const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t2!.execucaoId } })
     expect(turno.demandaId).toBe(doDono)
+  })
+})
+
+let envios = 0
+const responder = (turnoId: string, resultado: object, agora = AGORA) =>
+  receberResultadoDoTurno(
+    w1,
+    { idExterno: `t-${++envios}`, turnoId, geracao: 1, resultado: resultado as never },
+    agora,
+  )
+const analise = (saida: object) => ({ tipo: 'turno', modelo: 'sonnet', saida })
+
+describe('turno analisar_pedido (F4)', () => {
+  test('é oferecido para o pedido de usuário em triagem, no Sonnet, com o pacote da análise', async () => {
+    const id = await abrir('usuario')
+    const t = await pegarTurno(w1, AGORA)
+    expect(t).toMatchObject({
+      finalidade: 'analisar_pedido',
+      papel: 'analista',
+      repo: 'exemplo/v2',
+      modelo: 'sonnet',
+      analise: {
+        titulo: 'Pedido usuario',
+        descricao: 'A tela não abre.',
+        relato: null,
+        projeto: 'P v2',
+        regrasConhecidas: [],
+      },
+    })
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(turno).toMatchObject({ demandaId: id, finalidade: 'analisar_pedido' })
+    // um turno por vez
+    expect(await pegarTurno(w1, AGORA)).toBeNull()
+  })
+
+  test('bug claro: a análise fica na demanda e o planejamento começa', async () => {
+    const id = await abrir('usuario')
+    const t = await pegarTurno(w1, AGORA)
+    expect(
+      await responder(
+        t!.execucaoId,
+        analise({ classe: 'bug_claro', analise: 'Erro 500 em Pedidos.', recomendacao: 'aceitar' }),
+      ),
+    ).toBe('aplicado')
+    const d = await demanda(id)
+    expect(d.espera).toBeNull()
+    expect(d.analiseDoPedido).toMatchObject({
+      classe: 'bug_claro',
+      analise: 'Erro 500 em Pedidos.',
+    })
+    const ev = await db.eventoDaDemanda.findMany({
+      where: { demandaId: id, tipo: 'triagem_bug_claro' },
+    })
+    expect(ev).toHaveLength(1)
+    expect(await pegarTurno(w1, AGORA)).toMatchObject({ finalidade: 'planejar' })
+  })
+
+  test('pedido: a demanda continua na triagem, com a análise, e não planeja', async () => {
+    const id = await abrir('usuario')
+    const t = await pegarTurno(w1, AGORA)
+    expect(
+      await responder(
+        t!.execucaoId,
+        analise({
+          classe: 'pedido',
+          analise: 'Pede uma função nova.',
+          recomendacao: 'recusar',
+          respostaAoUsuario: 'Isso já existe em Relatórios.',
+        }),
+      ),
+    ).toBe('aplicado')
+    const d = await demanda(id)
+    expect(d.espera).toBe('triagem')
+    expect(d.analiseDoPedido).toMatchObject({
+      classe: 'pedido',
+      recomendacao: 'recusar',
+      respostaAoUsuario: 'Isso já existe em Relatórios.',
+    })
+    expect(await pegarTurno(w1, depois(5))).toBeNull()
+  })
+
+  test('saída fora do formato é falha; na terceira a demanda vai ao Decidir sem a análise', async () => {
+    const id = await abrir('usuario')
+    let agora = AGORA
+    for (let i = 0; i < 3; i++) {
+      const t = await pegarTurno(w1, agora)
+      expect(t).toMatchObject({ finalidade: 'analisar_pedido' })
+      const r =
+        i === 0
+          ? analise({ classe: 'pedido', analise: 'x', recomendacao: 'ajustar' })
+          : { tipo: 'falha_tecnica', motivo: 'caiu' }
+      expect(await responder(t!.execucaoId, r, agora)).toBe('aplicado')
+      agora = new Date(agora.getTime() + 24 * 60 * 60_000)
+    }
+    const d = await demanda(id)
+    expect(d.espera).toBe('triagem')
+    expect(d.analiseDoPedido).toMatchObject({ falhou: true })
+    expect(await pegarTurno(w1, agora)).toBeNull()
   })
 })

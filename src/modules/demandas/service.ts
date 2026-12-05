@@ -642,6 +642,8 @@ function colunasDoEvento(evento: EventoAplicavel, demanda: LinhaDaDemanda, agora
         triagem: evento.dados as unknown as Prisma.InputJsonValue,
         tipo: demanda.tipo ?? doFio.tipo(evento.dados.tipo),
       }
+    case 'triagem_aceita':
+      return evento.dados.descricao ? { descricao: evento.dados.descricao } : {}
     case 'plano_criado':
       return { planoCaminho: evento.dados.plano, planoPrUrl: evento.dados.prUrl }
     case 'plano_entregue':

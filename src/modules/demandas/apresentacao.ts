@@ -1080,6 +1080,8 @@ const TEXTO_DO_EVENTO: Record<string, string> = {
   anexo: 'Anexo recebido',
   triagem: 'Triagem feita',
   triagem_falhou: 'A triagem falhou',
+  triagem_bug_claro: 'A Fábrica viu um defeito claro e seguiu para o planejamento',
+  triagem_aceita: 'Pedido aceito por você',
   destino_decidido: 'Destino escolhido',
   plano_criado: 'Plano criado',
   plano_entregue: 'Plano entregue',

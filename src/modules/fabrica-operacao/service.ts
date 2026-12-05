@@ -91,6 +91,7 @@ import {
   gastoPorContaDaDemanda,
 } from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
+import type { PacoteDaAnalise } from './analise'
 
 type Tx = Prisma.TransactionClient
 
@@ -114,6 +115,7 @@ export interface TarefaParaWorker {
     | 'consolidar'
     | 'criticar_plano'
     | 'atender'
+    | 'analisar_pedido'
   sha: string | null
   verificacao: string
   /** Globs dos arquivos da etapa (F1 da esteira): o worker recusa o que sair deles antes do push. */
@@ -131,6 +133,8 @@ export interface TarefaParaWorker {
   planejamento?: PacoteDoTurno
   /** Só no turno `atender` (D8): a demanda, a trava, as ações válidas e o fim da conversa do Decidir. */
   atendimento?: PacoteDoAtendimento
+  /** Só no turno `analisar_pedido` (F4): o pedido do usuário, o relato e as regras conhecidas. */
+  analise?: PacoteDaAnalise
   /** Só no turno `conversar` do Estúdio: o pacote da conversa (memória, escopo e ferramentas). */
   conversa?: PacoteDaConversa
   /** Só no turno `especialista` do Estúdio (E12): a conversa, o papel e a pergunta. */

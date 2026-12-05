@@ -51,6 +51,10 @@ export type EventoAplicavel =
   | { tipo: 'telas_conferidas'; dados: Record<string, never> }
   /** O interruptor "Urgente / normal": muda só o destino (`urgente` ↔ `fila_de_agentes`), sem mover a etapa. */
   | { tipo: 'urgencia_alterada'; dados: { urgente: boolean } }
+  /** F4: a análise da Fábrica viu um defeito claro no pedido do usuário; a triagem sai e o planejamento começa. */
+  | { tipo: 'triagem_bug_claro'; dados: Record<string, never> }
+  /** F4: o dono aceita o pedido do usuário; `descricao` é o texto ajustado por ele (vira a descrição da demanda). */
+  | { tipo: 'triagem_aceita'; dados: { descricao?: string } }
 
 export interface ContextoDaTransicao {
   etapas: readonly EtapaDefinida[]
@@ -91,6 +95,8 @@ const ATORES: Record<EventoAplicavel['tipo'], readonly Ator[]> = {
   entrega_parcial: ['paulo'],
   telas_conferidas: ['paulo'],
   urgencia_alterada: ['paulo'],
+  triagem_bug_claro: ['fabrica'],
+  triagem_aceita: ['paulo'],
 }
 
 /**
@@ -149,6 +155,7 @@ export function aplicarEvento(
     estado.espera !== null &&
     evento.tipo !== 'travada' &&
     evento.tipo !== 'destravada' &&
+    evento.tipo !== 'triagem_bug_claro' &&
     // estes dois têm recusa própria, com o motivo exato
     !(evento.tipo === 'plano_criado' && estado.espera === 'planejar_comigo') &&
     !(
@@ -392,6 +399,10 @@ export function aplicarEvento(
       if (atual.marco !== 'desenvolvida') return naoE('desenvolvida')
       if (estado.desenhoAprovado === null) return recusa('O desenho ainda não foi aprovado.')
       return aceita({ ...estado, espera: null, esperaMotivo: null, encerrada: 'entregue' })
+    case 'triagem_bug_claro':
+    case 'triagem_aceita':
+      if (estado.espera !== 'triagem') return recusa('A demanda não está na triagem.')
+      return aceita({ ...estado, espera: null, esperaMotivo: null })
     case 'encerrada_pelo_paulo':
       return aceita({
         ...estado,
