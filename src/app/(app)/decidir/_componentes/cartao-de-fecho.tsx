@@ -48,6 +48,7 @@ export const ROTULO_DA_ACAO: Record<Acao, string> = {
   concluir: 'Concluir a etapa',
   dividir: 'Dividir mais',
   descartar: 'Descartar a parte',
+  explicar: 'Explicar de novo',
 }
 
 const resposta = (r: string | null, instrucao = false): Linha[] =>
@@ -157,6 +158,11 @@ export function linhasDoCartao(
       return [
         { rotulo: 'Ação', valor: 'descartar a parte' },
         { rotulo: 'Depois', valor: 'a parte é cancelada e o PR dela é fechado' },
+      ]
+    case 'explicar':
+      return [
+        { rotulo: 'Ação', valor: 'mandar a sua explicação para o planejamento da demanda' },
+        { rotulo: 'Explicação', valor: c.texto },
       ]
   }
 }
@@ -282,6 +288,7 @@ function camposDaAcao(acao: Acao, v: Valores): Record<string, unknown> {
     case 'ajustar_desenho':
     case 'responder':
     case 'pedir_mudanca':
+    case 'explicar':
       return { acao, texto: v.texto }
     default:
       return { acao }
@@ -329,7 +336,7 @@ export function FormularioDoCartao({
   const base = useId()
   const acoes = ACOES_POR_TIPO[tipoDoItem].filter(
     (a) =>
-      // os botões do cartão da trava (o mais forte, dividir, descartar) só aparecem quando são a ação escolhida
+      // os botões do cartão da trava (o mais forte, dividir, descartar, explicar) só aparecem quando são a ação escolhida
       (!SO_NO_CARTAO_DA_TRAVA.includes(a) || inicial.acao === a) &&
       cabeNaEspera(a, espera) &&
       cabeNoDesfecho(a, desfecho),
@@ -455,6 +462,7 @@ export function FormularioDoCartao({
         )}
       {acao === 'dividir' && texto('resposta', 'Como dividir (opcional)', LIMITE.resposta)}
       {acao === 'ajustar_desenho' && texto('texto', 'Ajuste', LIMITE.ajuste)}
+      {acao === 'explicar' && texto('texto', 'O que a Fábrica deve fazer', LIMITE.comentario)}
       {(acao === 'responder' || acao === 'pedir_mudanca') &&
         texto('texto', 'Comentário', LIMITE.comentario)}
       {erro && (

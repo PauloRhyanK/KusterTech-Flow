@@ -7,6 +7,7 @@ import {
   descartarParteQueNaoSai,
   dividirParteQueNaoSai,
 } from '@/modules/fabrica-operacao/parte-que-nao-sai'
+import { responderNoPlanejamento } from '@/modules/fabrica-operacao/planejamento'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -412,6 +413,19 @@ async function aplicarEfeito(
       case 'descartar_parte':
         await descartarParteQueNaoSai(sujeito, efeito.demandaId, new Date())
         return { ok: true, encerramento: 'confirmada' }
+      case 'explicar_de_novo':
+        // a mensagem do dono na conversa de planejamento: o planejador propõe uma versão nova do plano
+        await responderNoPlanejamento(
+          sujeito,
+          efeito.demandaId,
+          { texto: efeito.texto },
+          new Date(),
+        )
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'A Fábrica vai ler a sua explicação e propor uma versão nova do plano.',
+        }
       case 'responder_issue':
       case 'mergear_pr': {
         const fonte = fonteDe()

@@ -9,6 +9,7 @@ export interface AcaoDaTrava {
   /**
    * `retomar_com_instrucao` abre o cartão de retomar pedindo a instrução (D6); o mais forte grava o modelo (D7).
    * `dividir`, `adiar` e `descartar` são da parte que não sai (F3): adiar é o "Deixar para amanhã" do item.
+   * `explicar` é da trava da demanda inteira: o texto do dono vai à conversa de planejamento.
    */
   chave:
     | 'retomar'
@@ -18,6 +19,7 @@ export interface AcaoDaTrava {
     | 'dividir'
     | 'adiar'
     | 'descartar'
+    | 'explicar'
   rotulo: string
 }
 
@@ -154,5 +156,48 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
         acoes: [instrucao, ENCERRAR],
       }
     }
+  }
+}
+
+/** A trava da demanda inteira (sem etapa), pelo motivo que o motor v2 grava: a pergunta e os botões. */
+const TRAVAS_DA_DEMANDA: readonly {
+  motivo: RegExp
+  pergunta: string
+  recomendacao: string | null
+  explicar: string
+}[] = [
+  {
+    motivo: /^O plano terminou sem nenhuma mudança de código para publicar\.$/,
+    pergunta: 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+    recomendacao:
+      'Leia na conversa do planejamento o que a Fábrica concluiu. Se falta algo, explique de novo; se não, encerre.',
+    explicar: 'Explicar de novo',
+  },
+  {
+    motivo: /^O plano não tem etapa de desenho; esta demanda precisa do dono\.$/,
+    pergunta: 'O plano não tem a etapa de desenho que esta demanda precisa. Peço para incluir?',
+    recomendacao: null,
+    explicar: 'Pedir a etapa de desenho',
+  },
+  {
+    motivo: /^A parte "[^"]*" está "(descartada|nao_chegou)"/,
+    pergunta:
+      'Uma parte desta demanda não chegou ao ar e a Fábrica não a retoma sozinha. Como seguimos?',
+    recomendacao: null,
+    explicar: 'Explicar o que fazer',
+  },
+]
+
+export function cartaoDaTravaDaDemanda(motivo: string, titulo: string): CartaoDaTrava | null {
+  const t = motivo.trim()
+  const caso = TRAVAS_DA_DEMANDA.find((c) => c.motivo.test(t))
+  if (!caso) return null
+  return {
+    pergunta: caso.pergunta,
+    recomendacao: caso.recomendacao,
+    acoes: [{ chave: 'explicar', rotulo: caso.explicar }, ENCERRAR],
+    prUrl: null,
+    fatos: { oQueE: titulo, oQueAconteceu: t, oQueJaTentei: [] },
+    tecnico: t,
   }
 }

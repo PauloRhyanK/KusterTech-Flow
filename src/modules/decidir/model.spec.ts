@@ -574,6 +574,23 @@ describe('cartão da trava (D4)', () => {
     expect(item({ espera: 'teste_falhou' }).trava).toBeUndefined()
   })
 
+  it('a trava da demanda inteira (sem detalhe) ganha o cartão claro, sem os fatos da triagem', () => {
+    const i = item({
+      detalheDaTrava: null,
+      esperaMotivo: 'O plano terminou sem nenhuma mudança de código para publicar.',
+    })
+    expect(i.pergunta).toBe(
+      'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+    )
+    expect(i.trava?.acoes.map((a) => a.chave)).toEqual(['explicar', 'encerrar'])
+    expect(i.fatos).toEqual([])
+    // um motivo sem cartão fica como estava: pergunta genérica e os fatos da triagem
+    const outro = item({ detalheDaTrava: null, esperaMotivo: 'o PR do plano foi recusado' })
+    expect(outro.trava).toBeUndefined()
+    expect(outro.pergunta).toBe('Qual caminho seguimos?')
+    expect(outro.fatos.map((f) => f.rotulo)).toEqual(['Tamanho', 'Mexe em'])
+  })
+
   it('Decidir só com negócio (F3): ambiente, configuração e orçamento não viram item', () => {
     const com = (categoria: string) =>
       pilha({

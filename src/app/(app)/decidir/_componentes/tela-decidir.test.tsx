@@ -612,6 +612,54 @@ describe('TelaDecidir', () => {
     expect(screen.getByLabelText('Instrução para o agente (opcional)')).toBeInTheDocument()
   })
 
+  test('a trava da demanda inteira mostra a pergunta e "Explicar de novo" pede o texto', async () => {
+    const pergunta = 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?'
+    const trava: ItemDaPilha = {
+      ...item(7),
+      chave: 'demanda:d7:travada:7',
+      tipo: 'trava',
+      pergunta,
+      fatos: [],
+      trava: {
+        pergunta,
+        recomendacao: 'Leia na conversa do planejamento o que a Fábrica concluiu.',
+        acoes: [
+          { chave: 'explicar', rotulo: 'Explicar de novo' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: {
+          oQueE: 'a',
+          oQueAconteceu: 'O plano terminou sem nenhuma mudança de código para publicar.',
+          oQueJaTentei: [],
+        },
+        tecnico: 'O plano terminou sem nenhuma mudança de código para publicar.',
+      },
+      ref: { ...item(7).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(responderRapidoAcao).mockResolvedValueOnce({ faltam: ['texto'] })
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-7' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getAllByText(pergunta).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Explicar de novo' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('explicar')
+    expect(screen.getByLabelText('O que a Fábrica deve fazer')).toBeInTheDocument()
+  })
+
   test('o botão que o atendente sugere na trava com cartão chama a ação (D8)', async () => {
     const trava: ItemDaPilha = {
       ...item(9),

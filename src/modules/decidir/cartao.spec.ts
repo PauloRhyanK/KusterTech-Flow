@@ -97,6 +97,7 @@ describe('ACOES_POR_TIPO', () => {
         'aprovar_e_mergear',
         'dividir',
         'descartar',
+        'explicar',
       ],
       concluir_etapa: ['concluir'],
       // O aviso da publicação não fecha por cartão: resolve-se na tela Publicação.
@@ -962,5 +963,52 @@ describe('ações do cartão "Esta parte não sai" (F3)', () => {
     expect(() => efeitoDoCartao(legado, { acao: 'descartar' })).toThrow(ErroDeDominio)
     expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('dividir')
     expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('descartar')
+  })
+})
+
+describe('"Explicar de novo" na trava da demanda inteira', () => {
+  const SEM_PR: ContextoDoItem = { pr: null }
+  const travada = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada' }),
+    trava: {
+      pergunta: 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+      recomendacao: null,
+      acoes: [
+        { chave: 'explicar', rotulo: 'Explicar de novo' },
+        { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+      ],
+      prUrl: null,
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+
+  it('pede o texto, que é obrigatório, e vira a mensagem do dono no planejamento', () => {
+    expect(cartaoDaRespostaRapida(travada(), SEM_PR, 'explicar')).toEqual({
+      faltam: ['texto'],
+      base: { acao: 'explicar' },
+    })
+    expect(validarCartao(travada(), SEM_PR, { acao: 'explicar', texto: ' falta a tela ' })).toEqual(
+      { ok: true, cartao: { acao: 'explicar', texto: 'falta a tela' } },
+    )
+    expect(efeitoDoCartao(travada(), { acao: 'explicar', texto: 'falta a tela' })).toEqual({
+      tipo: 'explicar_de_novo',
+      demandaId: 'd1',
+      texto: 'falta a tela',
+    })
+  })
+
+  it('texto vazio é recusado com um motivo claro', () => {
+    expect(validarCartao(travada(), SEM_PR, { acao: 'explicar', texto: '   ' })).toEqual({
+      ok: false,
+      motivo: 'Escreva o que a Fábrica deve fazer.',
+    })
+    expect(validarCartao(travada(), SEM_PR, { acao: 'explicar' }).ok).toBe(false)
+  })
+
+  it('só vale onde o cartão o oferece; o agente legado não o propõe', () => {
+    const legado = itemDeDemanda('trava', { espera: 'travada' })
+    expect(validarCartao(legado, SEM_PR, { acao: 'explicar', texto: 'x' }).ok).toBe(false)
+    expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('explicar')
   })
 })

@@ -219,6 +219,40 @@ describe('CartaoDeFecho', () => {
     expect(screen.getByText(linha('Como dividir: primeiro a tela'))).toBeInTheDocument()
   })
 
+  test('explicar de novo pede o texto; a confirmação diz que vai ao planejamento', () => {
+    const onSalvar = vi.fn(async () => ({}))
+    const { unmount } = render(
+      <FormularioDoCartao
+        tipoDoItem="trava"
+        espera="travada"
+        inicial={{ acao: 'explicar' }}
+        foco="texto"
+        onSalvar={onSalvar}
+        onCancelar={vi.fn()}
+      />,
+    )
+    const texto = screen.getByRole('textbox', { name: 'O que a Fábrica deve fazer' })
+    expect(texto).toHaveFocus()
+    fireEvent.change(texto, { target: { value: 'falta a tela de lista' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar o cartão' }))
+    expect(onSalvar).toHaveBeenCalledWith({ acao: 'explicar', texto: 'falta a tela de lista' })
+    unmount()
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'explicar', texto: 'falta a tela de lista' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(linha('Ação: mandar a sua explicação para o planejamento da demanda')),
+    ).toBeInTheDocument()
+    expect(screen.getByText(linha('Explicação: falta a tela de lista'))).toBeInTheDocument()
+  })
+
   test('parte que não sai (F3): descartar diz que a parte é cancelada e o PR fechado', () => {
     render(
       <CartaoDeFecho
