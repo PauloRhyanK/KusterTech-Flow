@@ -658,6 +658,14 @@ function itemDaPublicacao(a: AvisoDaPublicacaoNaPilha, agora: Date): ItemDaPilha
   }
 }
 
+/** O objetivo e, abaixo, por que a versão voltou para o dono (sem lista quando não há motivo). */
+function objetivoComMotivos(objetivo: string | null | undefined, porQue: string[]): string {
+  const base = objetivo ?? ''
+  if (porQue.length === 0) return base
+  const lista = ['Por que voltou para você:', ...porQue.map((m) => `- ${m}`)].join('\n')
+  return base === '' ? lista : `${base}\n\n${lista}`
+}
+
 function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaPilha {
   const { espera } = p
   const naPergunta = espera.momento === 'pergunta'
@@ -683,7 +691,7 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
         ? { contexto: espera.contexto, opcoes: [] }
         : espera.mudanca
           ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
-          : { contexto: espera.objetivo ?? '', opcoes: [] },
+          : { contexto: objetivoComMotivos(espera.objetivo, espera.porQue), opcoes: [] },
     ref: {
       tipo: 'planejamento',
       demandaId: p.demandaId,

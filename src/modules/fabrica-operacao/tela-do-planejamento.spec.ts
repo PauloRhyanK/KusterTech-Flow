@@ -221,7 +221,16 @@ describe('esperaDoDono', () => {
       numero: 3,
       objetivo: 'Ver o custo.',
       mudanca: null,
+      porQue: [],
       desde: datas.revisao,
+    })
+  })
+
+  test('versão para aprovar leva os motivos que a consulta calculou', () => {
+    const porQue = ['O crítico apontou um risco médio: Falta paginação.', 'A demanda tem tela.']
+    expect(esperaDoDono(montarTela(entrada({ ultima: criticada })), datas, porQue)).toMatchObject({
+      momento: 'aprovar',
+      porQue,
     })
   })
 

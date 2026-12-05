@@ -259,6 +259,8 @@ export type EsperaDoDono =
       objetivo: string | null | undefined
       /** Versão com mudança no meio do caminho: onde ela entra. */
       mudanca: string | null
+      /** Por que a versão voltou para o dono em vez de seguir sozinha (motivos da política). */
+      porQue: string[]
       desde: Date
     }
   | {
@@ -274,6 +276,8 @@ export type EsperaDoDono =
 export function esperaDoDono(
   tela: Tela,
   datas: { pergunta: Date | null; revisao: Date | null; aviso?: Date | null },
+  /** Calculado por quem lê o banco (precisa das etapas e dos achados com gravidade). */
+  porQue: string[] = [],
 ): EsperaDoDono | null {
   // `pensando` é a vez da Fábrica (inclui o turno em curso, quando a pergunta ainda está na tela)
   if (tela.encerrada || tela.pensando) return null
@@ -309,6 +313,7 @@ export function esperaDoDono(
     numero: tela.aprovar.numero,
     objetivo: tela.plano?.objetivo,
     mudanca: tela.plano?.mudanca ?? null,
+    porQue,
     desde: datas.revisao,
   }
 }
