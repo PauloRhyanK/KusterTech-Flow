@@ -302,6 +302,18 @@ Quando uma das duas falha, o problema volta ao agente na mesma execução, até 
 
 O `resumo` (até 1000 caracteres) traz o fim da saída da checagem, a lista dos arquivos ou o que o agente disse. O Flow põe esse resumo no pedido da próxima execução. Uma checagem que estoura o tempo (código 124) é falha da máquina: não gasta volta.
 
+## Fila do main (F2a da esteira)
+
+A tarefa `verificar` junta o main atual na cópia (sem push) e verifica o resultado; o PR que já contém o main é verificado no próprio head. Conflito com o main volta como verificação vermelha com a lista dos arquivos. O resultado traz `shaBase`, o main usado.
+
+No Flow, o PR aprovado entra na fila do repositório (`ItemDaFila`). Só um por vez fica na vez. Na vez, o Flow mergeia se a verificação foi feita sobre o main atual; se o main andou, apaga a verificação velha e o PR é verificado de novo. Verificação sem `shaBase` (worker antigo) mergeia como antes.
+
+Uma verificação por vez em cada máquina: os workers dividem as vagas em `FABRICA_TRAVA_DA_VERIFICACAO` (padrão `~/.fabrica-verificacao`) e `FABRICA_VERIFICACOES_POR_MAQUINA` (padrão 1). O prazo do verificador só conta depois da vaga. Vale para a verificação e para a checagem rápida.
+
+Arquivos de versão são da publicação: `versionamento.arquivos` e, com `versionamento.campoDoPackage`, o campo `version` do `package.json` ficam fora do escopo de qualquer etapa.
+
+PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow com um comentário.
+
 ## Testes
 
 ```bash
