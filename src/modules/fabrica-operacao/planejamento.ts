@@ -4,6 +4,7 @@
  * execuções). A decisão de quem fala é `turnos.ts`; o plano é gravado e aprovado pelas mesmas funções de
  * `service.ts` (validação, versão exata, mudança material).
  */
+import { MOTIVO_ORCAMENTO } from './orcamento'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import type { Andamento } from './mudanca'
@@ -163,6 +164,11 @@ export interface PacoteDoTurno {
   reunioes: ReuniaoNoPacote[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
+  /**
+   * F3: turno com o motivo `orcamento`: a parte que estourou e o que deu errado nas últimas tentativas. O
+   * planejador refaz ou divide só ela; o resto do plano fica.
+   */
+  etapaEstourada?: EtapaEstourada
   /**
    * Demanda consolidada no Estúdio (E6): as decisões que o dono aprovou na conversa, as pendências que
    * ficaram abertas (nenhuma bloqueia) e os materiais da ideia. `null` para as demais demandas.
@@ -358,6 +364,16 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
   const ultimo = turnos[0]
   const revisao = d.planoOperacional?.revisoes[0] ?? null
   const critica = (revisao?.critica as { veredito?: unknown } | null)?.veredito
+  // F3: etapa do plano aprovado bloqueada por orçamento estourado (a Fábrica refaz a parte)
+  const etapaEstourada =
+    revisao?.estado === 'aprovada' &&
+    (await tx.etapaOperacional.count({
+      where: {
+        revisaoId: revisao.id,
+        estado: 'bloqueada',
+        motivo: { startsWith: MOTIVO_ORCAMENTO },
+      },
+    })) > 0
   return {
     nivel: nivelDe(d.nivel),
     encerrada: d.encerrada !== null || d.entregueEm !== null,
@@ -369,6 +385,7 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
         }
       : null,
     donoNaoLido,
+    etapaEstourada,
     perguntasFeitas,
     revisao: revisao
       ? {
@@ -509,9 +526,69 @@ async function pacote(
         ).map((m) => m.fonteId!),
       ),
       andamento: await andamentoDaDemanda(tx, demandaId),
+      ...(decisao.tipo === 'planejar' && decisao.motivo === 'orcamento'
+        ? { etapaEstourada: await etapaEstourada(tx, demandaId) }
+        : {}),
       estudio: await estudioDaDemanda(tx, d.ideiaId),
       ...(d.planoMestreId !== null ? { planoMestre: await planoMestreDaFilha(tx, d) } : {}),
     },
+  }
+}
+
+export type EtapaEstourada = {
+  chave: string
+  instrucoes: string
+  arquivos: string[]
+  motivo: string | null
+  /** Os porquês das últimas tentativas (motivo, fim da verificação, achados da revisão), cada um cortado. */
+  tentativas: string[]
+}
+
+const TENTATIVAS_NO_PACOTE = 6
+const CORTE_DA_TENTATIVA = 500
+
+async function etapaEstourada(tx: Tx, demandaId: string): Promise<EtapaEstourada | undefined> {
+  const e = await tx.etapaOperacional.findFirst({
+    where: {
+      revisao: { plano: { demandaId }, estado: 'aprovada' },
+      estado: 'bloqueada',
+      motivo: { startsWith: MOTIVO_ORCAMENTO },
+    },
+    select: {
+      chave: true,
+      instrucoes: true,
+      arquivos: true,
+      motivo: true,
+      execucoes: {
+        where: { encerradaEm: { not: null } },
+        orderBy: { iniciadaEm: 'desc' },
+        take: TENTATIVAS_NO_PACOTE,
+        select: { finalidade: true, resultado: true },
+      },
+    },
+  })
+  if (!e) return undefined
+  const tentativas = e.execucoes.map((x) => {
+    const r = (x.resultado ?? {}) as {
+      motivo?: unknown
+      saida?: unknown
+      resumo?: unknown
+      veredito?: { achados?: { motivo?: unknown }[] }
+    }
+    const partes = [
+      r.motivo,
+      r.resumo,
+      r.saida,
+      ...(r.veredito?.achados ?? []).map((a) => a.motivo),
+    ].filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+    return `${x.finalidade}: ${partes.join(' | ') || 'sem detalhe'}`.slice(0, CORTE_DA_TENTATIVA)
+  })
+  return {
+    chave: e.chave,
+    instrucoes: e.instrucoes,
+    arquivos: e.arquivos,
+    motivo: e.motivo,
+    tentativas,
   }
 }
 
@@ -1085,6 +1162,7 @@ async function aplicarDoPlanejador(
       origem: 'planejador',
       modeloPlanejador: modelo,
       conhecimentoConsultado: consultados,
+      ...(turno.motivo === 'orcamento' ? { motivo: 'orcamento' } : {}),
     },
     agora,
   )

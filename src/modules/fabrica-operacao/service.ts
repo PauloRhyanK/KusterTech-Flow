@@ -3,6 +3,7 @@
  * eventos idempotentes. As decisões são as funções puras de `etapas.ts`, `reserva.ts` e `agenda.ts`; aqui só
  * se lê, trava e grava.
  */
+import { MOTIVO_ORCAMENTO } from './orcamento'
 import type { PacoteDoAtendimento } from '@/modules/decidir/atendente-v2'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { conferirMudanca, mudancaSchema, situacaoDaEtapa, type Andamento } from './mudanca'
@@ -925,6 +926,8 @@ export async function autenticarWorker(
 // ---------------------------------------------------------------- planos
 
 export interface PropostaDeRevisao {
+  /** F3: `orcamento` quando a versão refaz a parte que estourou o orçamento. */
+  motivo?: string
   demandaId: string
   conteudo: unknown
   /** Lidas pelo `etapasDoPlanoSchema`: só os campos da definição são gravados. */
@@ -1089,6 +1092,10 @@ async function materializar(
     })),
   )
   const reaproveitadas = new Set<string>()
+  // F3: a versão que refaz a parte estourada marca as etapas novas (o próximo estouro vai ao dono)
+  const doOrcamento =
+    (await tx.revisaoDoPlano.findUnique({ where: { id: revisao.id }, select: { motivo: true } }))
+      ?.motivo === 'orcamento'
   for (const [i, et] of revisao.etapas.entries()) {
     const id = plano[i]!.reaproveita
     if (id !== null) {
@@ -1105,13 +1112,29 @@ async function materializar(
         },
       })
     } else {
-      await tx.etapaOperacional.create({ data: { ...et, revisaoId: revisao.id } })
+      await tx.etapaOperacional.create({
+        data: {
+          ...et,
+          revisaoId: revisao.id,
+          ...(doOrcamento ? { replanejadaPorOrcamento: true } : {}),
+        },
+      })
     }
   }
   if (anterior) {
     await tx.etapaOperacional.updateMany({
       where: { revisaoId: anterior.id, id: { notIn: [...reaproveitadas] }, estado: 'pendente' },
       data: { estado: 'cancelada', motivo: `substituída pela revisão ${revisao.numero}` },
+    })
+    // a parte que estourou o orçamento foi refeita: a etapa velha sai (o avaliador fecha o PR dela)
+    await tx.etapaOperacional.updateMany({
+      where: {
+        revisaoId: anterior.id,
+        id: { notIn: [...reaproveitadas] },
+        estado: 'bloqueada',
+        motivo: { startsWith: MOTIVO_ORCAMENTO },
+      },
+      data: { estado: 'cancelada', motivo: `refeita pela versão ${revisao.numero} do plano` },
     })
     await tx.revisaoDoPlano.update({ where: { id: anterior.id }, data: { estado: 'substituida' } })
   }
@@ -1264,6 +1287,7 @@ export async function proporRevisaoNa(
       conhecimentoConsultado: e.conhecimentoConsultado
         ? (e.conhecimentoConsultado as Prisma.InputJsonValue)
         : Prisma.DbNull,
+      motivo: e.motivo ?? null,
     },
     select: { id: true },
   })
