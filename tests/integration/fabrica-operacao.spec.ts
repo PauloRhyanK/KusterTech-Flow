@@ -402,6 +402,16 @@ describe('recepção HTTP do worker', () => {
       422,
     ],
     [
+      'shaBase inválido',
+      {
+        idExterno: 'x',
+        geracao: 1,
+        resultado: { tipo: 'verificacao', sha: 'a'.repeat(40), codigo: 0, shaBase: 'curto' },
+      },
+      'application/json',
+      422,
+    ],
+    [
       'motivo do sem_pr fora da lista',
       { idExterno: 'x', geracao: 1, resultado: { tipo: 'sem_pr', motivo: 'outro' } },
       'application/json',
@@ -567,6 +577,17 @@ describe('gates do PR', () => {
 
   const enviar = (t: { execucaoId: string }, resultado: never, id = 'g1', quando = AGORA) =>
     receberResultado(w1, { idExterno: id, execucaoId: t.execucaoId, geracao: 1, resultado }, quando)
+
+  test('a verificação guarda o main usado (shaBase)', async () => {
+    const id = await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    const base = 'c'.repeat(40)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 0, shaBase: base } as never)
+    const ev = await db.evidenciaDaEtapa.findFirstOrThrow({
+      where: { etapaId: id, tipo: 'verificacao' },
+    })
+    expect(ev.dados).toEqual({ codigo: 0, shaBase: base })
+  })
 
   test('sem head não oferece gate', async () => {
     await emGates(null)
