@@ -1307,6 +1307,52 @@ class ContasDoAmbienteTest(unittest.TestCase):
                 cfg.contas_do_ambiente({"FABRICA_CONTAS": ruim}, "claude")
 
 
+class TestesLimparVerificacoesOrfas(unittest.TestCase):
+    def executor(self, respostas=None, falha=None):
+        comandos = []
+
+        def executar(argv, **_):
+            comandos.append(argv)
+            if falha is not None:
+                raise falha
+            saida = (respostas or {}).get(tuple(argv[1:3]), "")
+            return subprocess.CompletedProcess(argv, 0, saida, "")
+
+        return comandos, executar
+
+    def test_remove_so_conteineres_e_redes_com_o_rotulo_do_dono(self):
+        comandos, executar = self.executor({("ps", "-aq"): "c1\nc2\n", ("network", "ls"): "r1\n"})
+        worker.limpar_verificacoes_orfas("/srv/fabrica-a", executar=executar)
+        self.assertEqual(
+            comandos,
+            [
+                ["docker", "ps", "-aq", "--filter", "label=fabrica.dono=/srv/fabrica-a"],
+                ["docker", "rm", "-f", "c1", "c2"],
+                ["docker", "network", "ls", "-q", "--filter", "label=fabrica.dono=/srv/fabrica-a"],
+                ["docker", "network", "rm", "r1"],
+            ],
+        )
+
+    def test_nada_do_dono_nao_remove_nada(self):
+        comandos, executar = self.executor()
+        worker.limpar_verificacoes_orfas("/srv/fabrica-a", executar=executar)
+        self.assertEqual([c[1] for c in comandos], ["ps", "network"])
+        self.assertFalse(any("rm" in c for c in comandos))
+
+    def test_falha_do_docker_nao_impede_o_worker_de_subir(self):
+        comandos, executar = self.executor(falha=FileNotFoundError("docker"))
+        worker.limpar_verificacoes_orfas("/srv/fabrica-a", executar=executar)  # não lança
+        self.assertEqual(len(comandos), 2)
+
+    def test_dono_vazio_nao_limpa_nada(self):
+        comandos, executar = self.executor()
+        worker.limpar_verificacoes_orfas("", executar=executar)
+        self.assertEqual(comandos, [])
+
+    def test_dono_da_verificacao_e_a_raiz_resolvida(self):
+        self.assertEqual(worker.dono_da_verificacao(pathlib.Path("/tmp/../tmp/x")), str(pathlib.Path("/tmp/x").resolve()))
+
+
 if __name__ == "__main__":
     unittest.main()
 
