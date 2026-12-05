@@ -424,6 +424,7 @@ export async function avaliarEtapasEmGates(
 ): Promise<{ avaliadas: number; mergeadas: number }> {
   if (fonte === null) return { avaliadas: 0, mergeadas: 0 }
   await limparFila()
+  await fecharPrsOrfaos(fonte, agora)
   const etapas = await db.etapaOperacional.findMany({
     where: { estado: 'aguardando_gates', prUrl: { not: null } },
     orderBy: { atualizadaEm: 'asc' },
@@ -449,4 +450,58 @@ export async function avaliarEtapasEmGates(
     }
   }
   return { avaliadas: etapas.length, mergeadas }
+}
+
+const SUPERADA = /^a versão (\d+) do plano tirou ou refez esta etapa/
+
+/** O comentário do PR que não entra; null quando a etapa parou por outro motivo (o PR fica aberto). */
+export function comentarioDoPrOrfao(estado: string, motivo: string | null): string | null {
+  if (estado === 'cancelada') return 'Etapa cancelada; este PR não entra.'
+  const superada = estado === 'bloqueada' ? SUPERADA.exec(motivo ?? '') : null
+  return superada ? `Substituído pela versão ${superada[1]} do plano; este PR não entra.` : null
+}
+
+/** F2a: PR de etapa cancelada ou superada é fechado, uma vez só (evento `pr_fechado:<etapa>`). */
+async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
+  const candidatas = await db.etapaOperacional.findMany({
+    where: { prUrl: { not: null }, estado: { in: ['cancelada', 'bloqueada'] } },
+    select: {
+      id: true,
+      estado: true,
+      motivo: true,
+      prUrl: true,
+      repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
+    },
+  })
+  for (const e of candidatas) {
+    const comentario = comentarioDoPrOrfao(e.estado, e.motivo)
+    const casa = PR.exec(e.prUrl ?? '')
+    if (!comentario || !casa) continue
+    const idExterno = `pr_fechado:${e.id}`
+    if (await db.eventoOperacional.findUnique({ where: { idExterno } })) continue
+    try {
+      await fonte.comentarEFecharIssue(e.repositorio, Number(casa[2]), comentario, {
+        jaComentado: false,
+      })
+      await db.eventoOperacional.createMany({
+        data: [
+          {
+            idExterno,
+            entidade: 'etapa',
+            entidadeId: e.id,
+            tipo: 'pr_fechado',
+            origem: 'flow',
+            dados: { prUrl: e.prUrl, comentario } as Prisma.InputJsonValue,
+            em: agora,
+          },
+        ],
+        skipDuplicates: true,
+      })
+    } catch (erro) {
+      log.warn(
+        { etapaId: e.id, erro: resumirErroParaLog(erro) },
+        'gates: falha ao fechar o PR órfão',
+      )
+    }
+  }
 }

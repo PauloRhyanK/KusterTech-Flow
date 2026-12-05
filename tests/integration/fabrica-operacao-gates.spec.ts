@@ -49,6 +49,11 @@ class FonteFalsa {
     const t = this.pacotes[sha]
     return t === undefined || t === null ? null : new TextEncoder().encode(t)
   }
+  fechados: { numero: number; comentario: string }[] = []
+  async comentarEFecharIssue(_ref: unknown, numero: number, comentario: string) {
+    this.fechados.push({ numero, comentario })
+    return { comentado: true as const, fechada: true }
+  }
   async mergearPullRequest(_ref: unknown, numero: number, head: string) {
     this.merges.push({ numero, head })
     return this.merge
@@ -639,5 +644,38 @@ describe('fila do main (F2a)', () => {
     const depois = await itens()
     expect(depois.find((i) => i.id === naVez.id)!.estado).toBe('cancelado')
     expect(depois.filter((i) => i.estado === 'na_vez')).toHaveLength(1)
+  })
+})
+
+describe('PR órfão (F2a)', () => {
+  test('etapa superada pela versão N tem o PR fechado com o comentário, uma vez só', async () => {
+    const f = fonte()
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: {
+        estado: 'bloqueada',
+        motivo: 'a versão 4 do plano tirou ou refez esta etapa; o PR não entra',
+      },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.fechados).toEqual([
+      { numero: 7, comentario: 'Substituído pela versão 4 do plano; este PR não entra.' },
+    ])
+  })
+
+  test('etapa cancelada com PR é fechada; bloqueada por outro motivo não', async () => {
+    const f = fonte()
+    await db.etapaOperacional.update({ where: { id: etapaId }, data: { estado: 'cancelada' } })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.fechados).toEqual([{ numero: 7, comentario: 'Etapa cancelada; este PR não entra.' }])
+    const g = fonte()
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', motivo: 'o PR foi fechado sem merge' },
+    })
+    await db.eventoOperacional.deleteMany({ where: { tipo: 'pr_fechado' } })
+    await avaliarEtapasEmGates(como(g), AGORA)
+    expect(g.fechados).toEqual([])
   })
 })
