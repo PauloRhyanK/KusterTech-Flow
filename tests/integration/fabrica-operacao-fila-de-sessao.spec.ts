@@ -2,6 +2,12 @@ import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
+import { retomarDemanda } from '@/modules/demandas/service'
+import {
+  RESPOSTA_DA_RECUSA_DA_SESSAO,
+  textoDaRetomadaDoMerge,
+} from '@/modules/fabrica-operacao/etapas'
+import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import {
   COMENTARIO_DE_ENTRADA,
@@ -562,5 +568,84 @@ describe('selo e saída da fila (F2b)', () => {
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(f.comentarios.filter((c) => c.corpo.startsWith('Saiu da fila: '))).toHaveLength(2)
     expect(f.rotulosRemovidos).toEqual([12, 12])
+  })
+})
+
+describe('trava do PR de sessão no Decidir (F2b)', () => {
+  /** A externa recebida e travada para o dono (arquivo sensível), com a demanda travada pelo motor. */
+  async function travada(f: FonteFalsa) {
+    await receberPrsDeSessao(como(f), AGORA)
+    const e = (await db.etapaOperacional.findFirstOrThrow({ where: { externa: true } }))!
+    await db.etapaOperacional.update({
+      where: { id: e.id },
+      data: {
+        estado: 'bloqueada',
+        motivo:
+          'plano aprovado pela política, mas o PR mexe em arquivo sensível (prisma/schema.prisma); precisa do dono',
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    for (let i = 0; i < 3; i++) await sincronizarDemandasV2(AGORA)
+    const demandaId = (
+      await db.revisaoDoPlano.findUniqueOrThrow({
+        where: { id: e.revisaoId },
+        select: { plano: { select: { demandaId: true } } },
+      })
+    ).plano.demandaId
+    return { etapaId: e.id, demandaId }
+  }
+
+  test('a trava cita o PR e marca a etapa externa', async () => {
+    const { demandaId } = await travada(new FonteFalsa())
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBe(
+      'travada',
+    )
+    const ev = await db.eventoDaDemanda.findFirstOrThrow({
+      where: { demandaId, tipo: 'travada' },
+      orderBy: { seq: 'desc' },
+    })
+    const dados = ev.dados as { url: string | null; detalhe?: { externa?: boolean } }
+    expect(dados.url).toBe(PR_URL)
+    expect(dados.detalhe?.externa).toBe(true)
+  })
+
+  test('retomar a externa travada a cancela: o PR sai da fila com o comentário', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await retomarDemanda(admin, demandaId)
+    await sincronizarDemandasV2(AGORA)
+    expect(await ler(etapaId)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'PR de sessão reprovado: o dono pediu nova tentativa',
+    })
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.comentarios.at(-1)!.corpo).toBe(
+      'Saiu da fila: o dono pediu nova tentativa. Corrija e ponha o rótulo fila de novo.',
+    )
+    expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('recusar pelo Decidir cancela com a recusa do dono', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await retomarDemanda(admin, demandaId, RESPOSTA_DA_RECUSA_DA_SESSAO)
+    await sincronizarDemandasV2(AGORA)
+    expect(await ler(etapaId)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'PR de sessão reprovado: recusado pelo dono',
+    })
+  })
+
+  test('aprovar e mergear pelo Decidir: a retomada do merge confirma a etapa como mergeada', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    f.pr = { ...f.pr!, estado: 'MERGEADO' }
+    await retomarDemanda(admin, demandaId, textoDaRetomadaDoMerge(12))
+    await sincronizarDemandasV2(AGORA)
+    expect((await ler(etapaId)).estado).toBe('aguardando_gates')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await ler(etapaId)).estado).toBe('mergeada')
+    expect(f.comentarios.filter((c) => c.corpo.startsWith('Saiu da fila'))).toEqual([])
   })
 })

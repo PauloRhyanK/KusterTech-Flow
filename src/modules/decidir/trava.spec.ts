@@ -18,6 +18,23 @@ const base: DetalheDaTrava = {
   correcoes: 2,
 }
 
+describe('cartaoDaTrava do PR de sessão (F2b)', () => {
+  test('aprovar e mergear ou recusar, em qualquer categoria; nada que chame o planejador ou o agente', () => {
+    for (const categoria of ['codigo', 'decisao', 'parte_que_nao_sai'] as const) {
+      const c = cartaoDaTrava(
+        { ...base, categoria, externa: true, modelo: 'claude:sonnet' },
+        'Ajusta o rodapé',
+      )
+      expect(c.acoes, categoria).toEqual([
+        { chave: 'aprovar_e_mergear', rotulo: 'Aprovar e mergear' },
+        { chave: 'recusar_sessao', rotulo: 'Recusar' },
+      ])
+      expect(c.pergunta).toMatch(/sessão/)
+      expect(c.prUrl).toBe(PR)
+    }
+  })
+})
+
 describe('cartaoDaTrava', () => {
   test('código: pergunta, recomendação e a ação recomendada primeiro', () => {
     const c = cartaoDaTrava({ ...base, modelo: 'claude:sonnet' }, 'Pessoas: exportar a lista')

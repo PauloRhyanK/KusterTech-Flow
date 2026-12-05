@@ -319,6 +319,28 @@ export const PREFIXO_DA_INSTRUCAO = 'Instrução do dono ao retomar: '
 /** O texto com que o Decidir retoma depois de mergear o PR da trava: registro, não instrução ao agente. */
 export const textoDaRetomadaDoMerge = (numero: number) => `PR #${numero} mergeado pelo Flow.`
 const RETOMADA_DO_MERGE = /^PR #\d+ mergeado pelo Flow\.$/
+/** A retomada é o registro do merge pelo Decidir (o dono aprovou e a App mergeou). */
+export const ehRetomadaDoMerge = (resposta: string | null | undefined) =>
+  RETOMADA_DO_MERGE.test(resposta?.trim() ?? '')
+
+/** F2b: o "Recusar" do cartão do PR de sessão retoma com este texto; a etapa externa sai da fila. */
+export const RESPOSTA_DA_RECUSA_DA_SESSAO = 'Recusado pelo dono.'
+
+/**
+ * F2b: a etapa externa travada não volta ao agente quando o dono retoma. Com o merge feito pelo Decidir ela volta
+ * aos gates (o avaliador confirma o merge); senão sai da fila como reprovada (comentário no PR, rótulo removido)
+ * e a sessão pode corrigir e pôr o rótulo de novo.
+ */
+export function retomadaDaExterna(
+  resposta: string | null | undefined,
+): { estado: 'aguardando_gates'; motivo: null } | { estado: 'cancelada'; motivo: string } {
+  if (ehRetomadaDoMerge(resposta)) return { estado: 'aguardando_gates', motivo: null }
+  const porque =
+    resposta?.trim() === RESPOSTA_DA_RECUSA_DA_SESSAO
+      ? 'recusado pelo dono'
+      : 'o dono pediu nova tentativa'
+  return { estado: 'cancelada', motivo: PREFIXO_DA_EXTERNA_REPROVADA + porque }
+}
 
 /** O pedido guardado é uma instrução do dono (D6), não o motivo de um gate. */
 export const ehInstrucaoDoDono = (pedido: string | null) =>

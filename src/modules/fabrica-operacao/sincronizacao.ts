@@ -20,7 +20,12 @@ import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
-import { ehInstrucaoDoDono, pedidoDaRetomada, type EstadoDaEtapa } from './etapas'
+import {
+  ehInstrucaoDoDono,
+  pedidoDaRetomada,
+  retomadaDaExterna,
+  type EstadoDaEtapa,
+} from './etapas'
 
 const PASSOS_POR_CICLO = 6
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -103,6 +108,7 @@ async function fotografar(demandaId: string): Promise<{
                   falhasTecnicas: true,
                   correcoes: true,
                   modeloForcado: true,
+                  externa: true,
                   estado: true,
                   prUrl: true,
                   motivo: true,
@@ -181,6 +187,7 @@ async function fotografar(demandaId: string): Promise<{
         prUrl: bloqueada.prUrl,
         falhasTecnicas: bloqueada.falhasTecnicas,
         correcoes: bloqueada.correcoes,
+        externa: bloqueada.externa,
         execucoes: await db.execucaoOperacional.findMany({
           where: { etapaId: bloqueada.id, encerradaEm: { not: null } },
           orderBy: { encerradaEm: 'desc' },
@@ -501,11 +508,20 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
       atualizadaEm: { lt: retomada.em },
       revisao: { estado: 'aprovada', plano: { demandaId } },
     },
-    select: { id: true, motivo: true, pedidoDeCorrecao: true },
+    select: { id: true, motivo: true, pedidoDeCorrecao: true, externa: true },
   })
   // o texto do dono ao retomar vira a instrução da próxima tentativa (D6)
   const resposta = (retomada.dados as { resposta?: unknown } | null)?.resposta
   for (const e of travadas) {
+    if (e.externa) {
+      // F2b: o PR de sessão nunca volta ao agente
+      const destino = retomadaDaExterna(typeof resposta === 'string' ? resposta : null)
+      await db.etapaOperacional.updateMany({
+        where: { id: e.id, estado: 'bloqueada' },
+        data: { ...destino, proximaTentativaEm: null },
+      })
+      continue
+    }
     const pedido = pedidoDaRetomada(typeof resposta === 'string' ? resposta : null, e.motivo)
     await db.etapaOperacional.updateMany({
       where: { id: e.id, estado: 'bloqueada' },

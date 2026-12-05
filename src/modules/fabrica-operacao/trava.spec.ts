@@ -230,4 +230,19 @@ describe('detalheDoTeste', () => {
     ])
     expect(d.falhasTecnicas).toBe(1)
   })
+
+  test('a etapa externa (PR de sessão, F2b) vai marcada no detalhe', () => {
+    const e = {
+      chave: 'pr-da-sessao',
+      tipo: 'implementacao',
+      instrucoes: 'PR de sessão: x',
+      motivo: 'precisa do dono',
+      prUrl: 'https://github.com/o/r/pull/7',
+      falhasTecnicas: 0,
+      correcoes: 0,
+      execucoes: [],
+    }
+    expect(detalheDaEtapa({ ...e, externa: true }).externa).toBe(true)
+    expect(detalheDaEtapa(e)).not.toHaveProperty('externa')
+  })
 })
