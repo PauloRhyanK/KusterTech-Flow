@@ -73,6 +73,11 @@ describe('resumoDaTentativa', () => {
   test.each([
     ['executar', { tipo: 'pr_aberto', prUrl: PR }, 'Abri o PR'],
     ['executar', { tipo: 'sem_pr' }, 'Terminei sem abrir PR'],
+    [
+      'executar',
+      { tipo: 'sem_pr', motivo: 'checagem_vermelha', resumo: 'erro' },
+      'Terminei sem abrir PR: a checagem rápida ficou vermelha',
+    ],
     ['executar', tecnica('erro no worker: KeyError\nlinha 2'), 'Falhou: erro no worker: KeyError'],
     [
       'executar',

@@ -35,6 +35,8 @@ import {
   aplicarResultado,
   etapasElegiveis,
   levaPedido,
+  ehSemPrQueRefaz,
+  pedidoDaTentativaSemPr,
   type Etapa,
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
@@ -113,6 +115,8 @@ export interface TarefaParaWorker {
     | 'atender'
   sha: string | null
   verificacao: string
+  /** Globs dos arquivos da etapa (F1 da esteira): o worker recusa o que sair deles antes do push. */
+  arquivos?: string[]
   /** Motivos do gate quando a etapa volta para correção. */
   correcao: string | null
   etapaChave: string
@@ -1555,6 +1559,7 @@ async function reatribuirVencida(
     finalidade: vencida.finalidade as Finalidade,
     sha: vencida.sha,
     verificacao: vencida.etapa.verificacao,
+    arquivos: vencida.etapa.arquivos,
     correcao:
       vencida.finalidade === 'executar' &&
       levaPedido({ ...vencida.etapa, tipo: vencida.etapa.tipo as TipoDaEtapa })
@@ -1749,7 +1754,7 @@ async function aplicarResultadoDeGate(
     return
   }
   const motivo =
-    'motivo' in registrado
+    'motivo' in registrado && registrado.tipo !== 'sem_pr'
       ? registrado.motivo
       : registrado.tipo === 'limite_de_uso'
         ? 'limite de uso'
@@ -1966,6 +1971,7 @@ export async function pegarTarefa(
       finalidade: 'executar',
       sha: null,
       verificacao: linha.verificacao,
+      arquivos: linha.arquivos,
       correcao: levaPedido({ ...linha, tipo: linha.tipo as TipoDaEtapa })
         ? linha.pedidoDeCorrecao
         : null,
@@ -2302,6 +2308,16 @@ export async function receberResultado(
           prUrl: nova.prUrl,
           motivo: nova.motivo,
           proximaTentativaEm: espera,
+          // nada foi enviado (checagem rápida vermelha, arquivo fora da etapa): a próxima execução recebe o porquê
+          ...(resultado.tipo === 'sem_pr' && ehSemPrQueRefaz(resultado.motivo)
+            ? {
+                pedidoDeCorrecao: pedidoDaTentativaSemPr(
+                  linha.pedidoDeCorrecao,
+                  resultado.motivo!,
+                  resultado.resumo ?? null,
+                ),
+              }
+            : {}),
           // desenho entregue: o arquivo da demanda que o dono vai aprovar
           ...(envio.resultado.tipo === 'desenho' && nova.estado === 'aguardando_dono'
             ? { arquivoId: envio.resultado.arquivoId }

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
+  PREFIXO_SEM_PR,
+  pedidoDaTentativaSemPr,
   levaPedido,
   pedidoDaRetomada,
   textoDaRetomadaDoMerge,
@@ -537,5 +539,65 @@ describe('falha de ambiente (D2)', () => {
         },
       )
     expect(e).toMatchObject({ estado: 'bloqueada', falhasTecnicas: 3 })
+  })
+})
+
+describe('sem_pr com motivo (F1 da esteira)', () => {
+  const executando = (extra: Partial<Etapa> = {}) => etapa('a', { estado: 'executando', ...extra })
+  const comPr = () => executando({ prUrl: 'https://x/pull/1', correcoes: 1 })
+
+  test('checagem_vermelha numa etapa com PR volta a pendente, sem ir aos gates', () => {
+    const depois = aplicarResultado(comPr(), {
+      tipo: 'sem_pr',
+      motivo: 'checagem_vermelha',
+      resumo: 'erro X',
+    })
+    expect(depois.estado).toBe('pendente')
+    expect(depois.falhasTecnicas).toBe(1)
+    expect(depois.motivo).toBe('a checagem rápida ficou vermelha: erro X')
+  })
+
+  test('fora_do_escopo sem PR é falha técnica com a lista no motivo', () => {
+    const depois = aplicarResultado(executando(), {
+      tipo: 'sem_pr',
+      motivo: 'fora_do_escopo',
+      resumo: '- fora.txt',
+    })
+    expect(depois).toMatchObject({ estado: 'pendente', falhasTecnicas: 1 })
+    expect(depois.motivo).toContain('fora da etapa')
+    expect(depois.motivo).toContain('fora.txt')
+  })
+
+  test('sem motivo (worker antigo) e sem_mudancas seguem o comportamento de hoje', () => {
+    expect(aplicarResultado(comPr(), { tipo: 'sem_pr' }).estado).toBe('aguardando_gates')
+    expect(aplicarResultado(comPr(), { tipo: 'sem_pr', motivo: 'sem_mudancas' }).estado).toBe(
+      'aguardando_gates',
+    )
+    expect(aplicarResultado(executando(), { tipo: 'sem_pr', motivo: 'sem_mudancas' }).motivo).toBe(
+      'execução terminou sem PR',
+    )
+  })
+
+  test('pedidoDaTentativaSemPr junta ao anterior e corta em 4000 guardando o fim', () => {
+    const p = pedidoDaTentativaSemPr('corrija Y', 'checagem_vermelha', 'z'.repeat(5000))
+    expect(p.length).toBe(4000)
+    expect(p.endsWith('z')).toBe(true)
+    expect(pedidoDaTentativaSemPr(null, 'fora_do_escopo', 'a.txt')).toBe(
+      `${PREFIXO_SEM_PR} (o agente mexeu em arquivos fora da etapa):\na.txt`,
+    )
+    expect(pedidoDaTentativaSemPr('corrija Y', 'checagem_vermelha', 'erro')).toMatch(
+      /^corrija Y\n\nA última tentativa não chegou ao PR/,
+    )
+  })
+
+  test('levaPedido: etapa nova com o pedido da tentativa sem PR leva o pedido', () => {
+    const base = { correcoes: 0, prUrl: null, tipo: 'implementacao' as const }
+    expect(
+      levaPedido({
+        ...base,
+        pedidoDeCorrecao: pedidoDaTentativaSemPr(null, 'checagem_vermelha', 'y'),
+      }),
+    ).toBe(true)
+    expect(levaPedido({ ...base, pedidoDeCorrecao: null })).toBe(false)
   })
 })

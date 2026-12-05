@@ -3,6 +3,7 @@
  * Sem sessão de usuário: o token é a autorização.
  */
 import { z } from 'zod'
+import { MOTIVOS_SEM_PR } from './etapas'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { guardarArquivo } from '@/modules/demandas/service'
@@ -86,7 +87,11 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
       .max(300)
       .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/),
   }),
-  z.strictObject({ tipo: z.literal('sem_pr') }),
+  z.strictObject({
+    tipo: z.literal('sem_pr'),
+    motivo: z.enum(MOTIVOS_SEM_PR).optional(),
+    resumo: texto(1000).optional(),
+  }),
   z.strictObject({ tipo: z.literal('falha_tecnica'), motivo: texto(500) }),
   z.strictObject({
     tipo: z.literal('limite_de_uso'),
