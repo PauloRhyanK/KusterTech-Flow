@@ -69,7 +69,7 @@ const etapa = (chave: string) => ({
 })
 
 /** Demanda v2 com plano aprovado; a etapa `exportar` travou no segundo estouro do orçamento. */
-async function parteQueNaoSai(chaves: string[] = ['exportar']) {
+async function parteQueNaoSai(chaves: string[] = ['exportar'], motivo = MOTIVO) {
   const { id } = await db.$transaction((tx) =>
     abrirDemanda(
       tx,
@@ -96,7 +96,7 @@ async function parteQueNaoSai(chaves: string[] = ['exportar']) {
   const alvo = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'exportar' } })
   await db.etapaOperacional.update({
     where: { id: alvo.id },
-    data: { estado: 'bloqueada', motivo: MOTIVO, replanejadaPorOrcamento: true },
+    data: { estado: 'bloqueada', motivo, replanejadaPorOrcamento: true },
   })
   await sincronizarDemandasV2(AGORA)
   const d = await db.demanda.findUniqueOrThrow({ where: { id } })
@@ -197,5 +197,26 @@ describe('Decidir: "Esta parte não sai" (F3)', () => {
     expect(hoje.itens.some((i) => i.chave === chave)).toBe(false)
     const amanha = await obterPilha(admin, new Date(AGORA.getTime() + 24 * 3600_000))
     expect(amanha.itens.some((i) => i.chave === chave)).toBe(true)
+  })
+})
+
+describe('Decidir só com negócio (F3)', () => {
+  test.each([
+    ['ambiente', 'a máquina falhou 10 vezes seguidas: prazo de 60 s estourado'],
+    ['configuração', 'verificador: config de contêiner inválida: imagem vazia'],
+    [
+      'orçamento (a Fábrica refaz)',
+      'orçamento estourado: 8 execuções em 6.2 h; a Fábrica vai refazer o plano desta parte',
+    ],
+  ])('%s não vira item', async (_, motivo) => {
+    const { chave } = await parteQueNaoSai(['exportar'], motivo)
+    const pilha = await obterPilha(admin, AGORA)
+    expect(pilha.itens.some((i) => i.chave === chave)).toBe(false)
+  })
+
+  test('arquivo protegido (humano) continua no Decidir', async () => {
+    const { chave } = await parteQueNaoSai(['exportar'], 'humano: toca .env')
+    const pilha = await obterPilha(admin, AGORA)
+    expect(pilha.itens.some((i) => i.chave === chave)).toBe(true)
   })
 })

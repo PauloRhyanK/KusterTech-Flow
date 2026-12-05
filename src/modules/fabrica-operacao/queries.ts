@@ -47,9 +47,13 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
                     estado: true,
                     motivo: true,
                     proximaTentativaEm: true,
+                    falhasDeAmbiente: true,
+                    atualizadaEm: true,
+                    // a aberta (se houver) e a última encerrada (a categoria da trava olha para ela)
                     execucoes: {
-                      where: { encerradaEm: null },
-                      select: { iniciadaEm: true },
+                      orderBy: { iniciadaEm: 'desc' },
+                      take: 3,
+                      select: { iniciadaEm: true, encerradaEm: true, resultado: true },
                     },
                   },
                 },
@@ -127,7 +131,15 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         estado: e.estado as EstadoDaEtapa,
         motivo: e.motivo,
         proximaTentativaEm: e.proximaTentativaEm,
-        execucaoDesde: e.execucoes[0]?.iniciadaEm ?? null,
+        execucaoDesde: e.execucoes.find((x) => x.encerradaEm === null)?.iniciadaEm ?? null,
+        ultimoResultado:
+          e.execucoes
+            .filter((x) => x.encerradaEm !== null)
+            .sort((a, b) => b.encerradaEm!.getTime() - a.encerradaEm!.getTime())[0]?.resultado ??
+          null,
+        falhasDeAmbiente: e.falhasDeAmbiente,
+        // não há o instante da primeira falha de ambiente: vale a última mudança da etapa
+        atualizadaEm: e.atualizadaEm,
       })),
     })),
     maquinas: workers.map((w) => {

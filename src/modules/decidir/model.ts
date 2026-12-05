@@ -497,6 +497,22 @@ const ROTULO_DO_TAMANHO: Record<string, string> = {
   grande: 'grande',
 }
 
+/**
+ * Decidir só com negócio (F3): a trava da máquina ou da configuração é da manutenção (aparece na Saúde da
+ * Fábrica), e o primeiro estouro do orçamento a Fábrica refaz sozinha. Nenhuma delas vira item.
+ */
+const CATEGORIAS_DA_MANUTENCAO: readonly string[] = ['ambiente', 'configuracao', 'orcamento']
+
+export function travaDaManutencao(d: DemandaEsperando): boolean {
+  return (
+    d.espera === 'travada' &&
+    !!d.detalheDaTrava &&
+    // o teste no navegador esgotado ainda não tem linha na Saúde: fica no Decidir
+    d.detalheDaTrava.tipoDaEtapa !== 'teste' &&
+    CATEGORIAS_DA_MANUTENCAO.includes(d.detalheDaTrava.categoria)
+  )
+}
+
 function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): ItemDaPilha {
   const fatos =
     d.triagem !== null
@@ -721,7 +737,7 @@ export function montarPilha(e: {
   const todos: ItemDaPilha[] = []
   for (const d of e.demandas) {
     const tipo = tipoDaDemanda(d)
-    if (tipo !== null) todos.push(itemDaDemanda(d, tipo, e.agora))
+    if (tipo !== null && !travaDaManutencao(d)) todos.push(itemDaDemanda(d, tipo, e.agora))
   }
   const vistas = new Set<string>()
   for (const d of e.decisoes) {

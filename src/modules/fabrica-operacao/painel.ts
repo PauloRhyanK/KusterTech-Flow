@@ -5,6 +5,7 @@
 import type { FaixaDeAviso } from './cotas'
 import type { EstadoDaEtapa } from './etapas'
 import { DURACAO_DA_RESERVA_MS } from './reserva'
+import { categoriaDaTrava, type CategoriaDaTrava } from './trava'
 
 export interface EtapaNoPainel {
   chave: string
@@ -14,6 +15,12 @@ export interface EtapaNoPainel {
   proximaTentativaEm: Date | null
   /** Início da execução aberta, se houver. */
   execucaoDesde: Date | null
+  /** O resultado da última execução encerrada (a categoria da trava olha para ele). */
+  ultimoResultado?: unknown
+  /** Falhas de ambiente seguidas (F3: a Saúde mostra quem espera a máquina). */
+  falhasDeAmbiente?: number
+  /** Última mudança da etapa: o "desde quando" de quem espera a máquina (não há campo melhor). */
+  atualizadaEm?: Date | null
 }
 
 export interface DadosDoPainel {
@@ -37,6 +44,14 @@ export interface DadosDoPainel {
 }
 
 export type Icone = 'lupa' | 'tela' | 'codigo'
+
+/** Uma linha da Saúde da Fábrica (F3): o que é, onde, e quem cuida. Nada ali pede decisão do dono. */
+export interface LinhaDaSaude {
+  nivel: 'ok' | 'atencao' | 'erro'
+  titulo: string
+  detalhe: string
+  quem: 'tudo certo' | 'a manutenção cuida' | 'só aviso'
+}
 
 export interface Painel {
   situacao: { tipo: 'vazia' | 'andando' | 'travada'; titulo: string; frase: string }
@@ -71,6 +86,7 @@ export interface Painel {
   }[]
   noArHoje: string[]
   aviso: FaixaDeAviso | null
+  saude: LinhaDaSaude[]
 }
 
 const FEITAS: readonly EstadoDaEtapa[] = ['mergeada', 'concluida']
@@ -104,6 +120,18 @@ function oQueAcontece(e: EtapaNoPainel): { texto: string; icone: Icone } {
   return { texto: `${papel} fazendo ${e.chave}`, icone: 'codigo' }
 }
 
+/** As travas que pedem o dono (F3); as outras são da manutenção (Saúde) ou a Fábrica refaz sozinha. */
+const DE_NEGOCIO: readonly CategoriaDaTrava[] = ['decisao', 'codigo', 'parte_que_nao_sai']
+
+const categoria = (e: EtapaNoPainel) => categoriaDaTrava(e.motivo, e.ultimoResultado ?? null)
+
+const esperandoAMaquina = (e: EtapaNoPainel) =>
+  e.estado === 'pendente' && (e.falhasDeAmbiente ?? 0) > 0
+
+const UMA_HORA_MS = 60 * 60_000
+
+const primeiraLinha = (t: string | null) => (t ?? '').split('\n')[0]!.trim()
+
 const conferindo = (e: EtapaNoPainel) =>
   e.estado === 'aguardando_gates' || (e.estado === 'executando' && VERIFICADORES.includes(e.papel))
 
@@ -113,7 +141,11 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
   const travadas: Painel['travadas'] = d.demandas
     .flatMap((dm) =>
       dm.etapas
-        .filter((e) => e.estado === 'bloqueada' || emRecuo(e, agora))
+        .filter((e) =>
+          e.estado === 'bloqueada'
+            ? DE_NEGOCIO.includes(categoria(e))
+            : emRecuo(e, agora) && !esperandoAMaquina(e),
+        )
         .map((e) => ({
           demandaId: dm.id,
           titulo: dm.titulo,
@@ -189,6 +221,8 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
     }
   }
 
+  const saude = linhasDaSaude(d, maquinas, agora)
+
   const n = new Set(travadas.map((t) => t.demandaId)).size
   const situacao: Painel['situacao'] =
     d.demandas.length === 0
@@ -205,7 +239,7 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
               ? 'O resto está andando. Uma delas precisa de você.'
               : 'O resto está andando. A Fábrica tenta de novo sozinha.',
           }
-        : { tipo: 'andando', titulo: 'Tudo andando', frase: 'Nenhuma etapa travada agora.' }
+        : { tipo: 'andando', titulo: 'Tudo andando', frase: 'Nada precisa de você agora.' }
 
   return {
     situacao,
@@ -219,5 +253,71 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
     maquinas,
     noArHoje: d.noArHoje.map((x) => x.titulo),
     aviso: d.aviso ?? null,
+    saude,
   }
+}
+
+const MANUTENCAO = 'a manutenção cuida' as const
+
+/**
+ * A Saúde da Fábrica (F3): máquina com problema, etapa esperando a máquina há mais de 1 h, etapa parada pela
+ * máquina e configuração inválida. Sem nenhum problema, fica só a linha verde das máquinas.
+ */
+function linhasDaSaude(
+  d: DadosDoPainel,
+  maquinas: Painel['maquinas'],
+  agora: Date,
+): LinhaDaSaude[] {
+  const problemas: LinhaDaSaude[] = d.maquinas
+    .filter((m) => m.problema)
+    .map((m) => ({
+      nivel: 'erro',
+      titulo: 'Máquinas',
+      detalhe: `${m.nome}: ${m.problema}`,
+      quem: MANUTENCAO,
+    }))
+  for (const dm of d.demandas) {
+    for (const e of dm.etapas) {
+      const onde = `etapa “${e.chave}” (${dm.projeto})`
+      if (
+        esperandoAMaquina(e) &&
+        e.atualizadaEm &&
+        agora.getTime() - e.atualizadaEm.getTime() > UMA_HORA_MS
+      ) {
+        problemas.push({
+          nivel: 'atencao',
+          titulo: `Esperando a máquina ${duracao(e.atualizadaEm, agora)}`,
+          detalhe: `${onde}: a máquina falhou ${e.falhasDeAmbiente} vezes seguidas`,
+          quem: MANUTENCAO,
+        })
+      }
+      if (e.estado !== 'bloqueada') continue
+      const c = categoria(e)
+      if (c === 'configuracao') {
+        problemas.push({
+          nivel: 'erro',
+          titulo: 'Configuração inválida',
+          detalhe: `${dm.projeto}: ${primeiraLinha(e.motivo) || 'sem motivo registrado'}`,
+          quem: MANUTENCAO,
+        })
+      } else if (c === 'ambiente') {
+        problemas.push({
+          nivel: 'erro',
+          titulo: 'Parada pela máquina',
+          detalhe: `${onde}: ${primeiraLinha(e.motivo)}`,
+          quem: MANUTENCAO,
+        })
+      }
+    }
+  }
+  if (problemas.length > 0) return problemas
+  const ativos = maquinas.filter((m) => m.estado !== 'sem_sinal').length
+  return [
+    {
+      nivel: 'ok',
+      titulo: 'Máquinas',
+      detalhe: ativos === 1 ? '1 worker ativo' : `${ativos} workers ativos`,
+      quem: 'tudo certo',
+    },
+  ]
 }

@@ -573,6 +573,36 @@ describe('cartão da trava (D4)', () => {
     expect(item({ esperaMotivo: MOTIVO_CONFERIR_TELAS }).trava).toBeUndefined()
     expect(item({ espera: 'teste_falhou' }).trava).toBeUndefined()
   })
+
+  it('Decidir só com negócio (F3): ambiente, configuração e orçamento não viram item', () => {
+    const com = (categoria: string) =>
+      pilha({
+        demandas: [
+          demanda({
+            espera: 'travada',
+            esperaMotivo: 'x',
+            detalheDaTrava: { ...detalheDaTrava, categoria } as never,
+          }),
+        ],
+      }).itens
+    expect(com('ambiente')).toEqual([])
+    expect(com('configuracao')).toEqual([])
+    expect(com('orcamento')).toEqual([])
+    expect(com('decisao')).toHaveLength(1)
+    expect(com('codigo')).toHaveLength(1)
+    expect(com('parte_que_nao_sai')).toHaveLength(1)
+    // o teste no navegador esgotado não tem linha na Saúde: continua no Decidir
+    const teste = pilha({
+      demandas: [
+        demanda({
+          espera: 'travada',
+          esperaMotivo: 'x',
+          detalheDaTrava: { ...detalheDaTrava, categoria: 'ambiente', tipoDaEtapa: 'teste' },
+        }),
+      ],
+    }).itens
+    expect(teste).toHaveLength(1)
+  })
 })
 
 describe('respostasDoItem', () => {
