@@ -240,9 +240,8 @@ async function pedidoAnalisado(saida: object, comRelato = true) {
     ).id
   }
   const t = await pegarTurno(w1, AGORA)
-  expect(t?.analise?.relato).toEqual(
-    comRelato ? { texto: 'Quero baixar a lista de pessoas.', anexos: [] } : null,
-  )
+  // só os anexos: o texto cru do relato pode trazer nomes; o limpo já está na descrição (revisão da F4)
+  expect(t?.analise?.relato).toEqual(comRelato ? { anexos: [] } : null)
   expect(JSON.stringify(t?.analise)).not.toContain('Ana')
   expect(await responder(t!.execucaoId, analise({ classe: 'pedido', ...saida }))).toBe('aplicado')
   const item = (await obterPilha(admin, AGORA)).itens.find(
