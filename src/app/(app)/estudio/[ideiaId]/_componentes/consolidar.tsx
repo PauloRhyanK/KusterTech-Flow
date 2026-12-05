@@ -50,7 +50,8 @@ export function Consolidar({ ideiaId, motivo, dados, planoMestre = false }: Prop
       </Link>
     )
   }
-  const pedeProjeto = dados !== null && dados.projetoDaIdeia === null
+  const daDemanda = dados !== null && dados.demandaId !== null
+  const pedeProjeto = dados !== null && !daDemanda && dados.projetoDaIdeia === null
   const bloqueio =
     motivo === MOTIVO_SEM_PROJETO && pedeProjeto
       ? dados.projetos.length === 0
@@ -78,11 +79,38 @@ export function Consolidar({ ideiaId, motivo, dados, planoMestre = false }: Prop
                 As decisões aprovadas, os desenhos e o que ficou em aberto vão para o plano.
               </SheetDescription>
             </SheetHeader>
-            <Folha ideiaId={ideiaId} dados={dados} pedeProjeto={pedeProjeto} />
+            {daDemanda ? (
+              <FolhaDaDemanda ideiaId={ideiaId} />
+            ) : (
+              <Folha ideiaId={ideiaId} dados={dados} pedeProjeto={pedeProjeto} />
+            )}
           </SheetContent>
         </Sheet>
       ) : null}
     </>
+  )
+}
+
+/** A ideia que nasceu de uma demanda volta para ela: só o botão, sem projeto, repositório nem tela. */
+function FolhaDaDemanda({ ideiaId }: { ideiaId: string }) {
+  const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(consolidarAction, {})
+  return (
+    <form action={acao} className="space-y-5">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      {estado.erro ? (
+        <p role="alert" className="text-sm text-erro">
+          {estado.erro}
+        </p>
+      ) : null}
+      <div className="space-y-2">
+        <Button type="submit" aria-busy={enviando} disabled={enviando}>
+          Consolidar
+        </Button>
+        <p className="text-xs text-text-secondary">
+          O que foi decidido volta para a demanda de origem; nenhuma demanda nova é criada.
+        </p>
+      </div>
+    </form>
   )
 }
 

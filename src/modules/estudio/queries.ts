@@ -772,6 +772,8 @@ function achadosDoCritico(v: unknown): NonNullable<MensagemNaConversa['achados']
 // ---------------------------------------------------------------- consolidar
 
 export interface DadosDaConsolidacao {
+  /** A ideia nasceu de uma demanda: consolidar volta para ela, sem pedir projeto, repositório nem tela. */
+  demandaId: string | null
   tituloPadrao: string
   /** "Tem tela?" dito no formulário de demanda; `null`: a folha começa em "Sim". */
   temTela: boolean | null
@@ -805,6 +807,7 @@ export async function obterConsolidacao(
       projetoId: true,
       escopo: true,
       temTela: true,
+      demandaId: true,
       projeto: { select: { id: true, nome: true } },
     },
   })
@@ -831,6 +834,7 @@ export async function obterConsolidacao(
   })
   const doCanvas = await telasParaConsolidar(db, ideiaId)
   return {
+    demandaId: ideia.demandaId,
     tituloPadrao: ideia.titulo,
     temTela: ideia.temTela,
     telas:

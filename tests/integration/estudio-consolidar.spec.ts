@@ -1,12 +1,15 @@
 import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
   CLIENTES_FORA_DO_PROJETO,
   configurarIdeia,
   consolidarIdeia,
   criarIdeia,
 } from '@/modules/estudio/service'
+import { consolidarNaDemanda } from '@/modules/estudio/plano-mestre-service'
+import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import { limparBanco } from './banco-de-teste'
 import { cifraDeTeste } from './chave-de-teste'
 
@@ -398,5 +401,117 @@ describe('consolidar a ideia', () => {
       consolidarIdeia(leitor, ideiaId, { projetoId: null, repositorioId: null, temTela: true }),
     ).rejects.toThrow()
     expect(await db.demanda.count()).toBe(0)
+  })
+})
+
+describe('consolidar na demanda de origem', () => {
+  async function demandaDeOrigem(): Promise<string> {
+    const d = await db.demanda.create({
+      data: {
+        projetoId: portal,
+        repositorioId: repo,
+        titulo: 'Agenda online',
+        descricao: 'Pedido original',
+        motor: 'v2',
+        nivel: 'APROVAR_DESENHO',
+        temTela: false,
+        criadaPorId: admin.usuarioId,
+        origem: 'FLOW',
+        etapas: MODELO_PADRAO as never,
+        etapaAtual: 'recebida',
+      } as never,
+    })
+    return d.id
+  }
+
+  test('grava a descrição como resposta do dono, consolida a ideia e não cria demanda nova', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+    const turno = await db.turnoDePlanejamento.create({
+      data: { ideiaId, finalidade: 'conversar', iniciadoEm: min(-5) } as never,
+    })
+    const antes = await db.demanda.count()
+
+    const r = await consolidarNaDemanda(admin, ideiaId, AGORA)
+
+    expect(r).toEqual({ demandaId })
+    expect(await db.demanda.count()).toBe(antes)
+    const m = await db.mensagemDoPlanejamento.findMany({ where: { demandaId } })
+    expect(m).toHaveLength(1)
+    expect(m[0]).toMatchObject({ autor: 'dono', tipo: 'resposta' })
+    expect(m[0]!.texto.length).toBeLessThanOrEqual(4000)
+    expect(m[0]!.texto).toContain('- Paciente marca pelo celular.')
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).toBe(
+      'consolidada',
+    )
+    const t = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: turno.id } })
+    expect(t.encerradoEm).not.toBeNull()
+    expect(t.resultado).toMatchObject({ tipo: 'obsoleto' })
+  })
+
+  test('consolidar repetido não grava uma segunda resposta na demanda', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+
+    await consolidarNaDemanda(admin, ideiaId, AGORA)
+    await expect(consolidarNaDemanda(admin, ideiaId, min(1))).rejects.toThrow(
+      'Esta ideia já virou demanda.',
+    )
+
+    expect(await db.mensagemDoPlanejamento.count({ where: { demandaId } })).toBe(1)
+  })
+
+  test('dois envios simultâneos gravam uma resposta só', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+    const antes = await db.demanda.count()
+
+    const r = await Promise.allSettled([
+      consolidarNaDemanda(admin, ideiaId, AGORA),
+      consolidarNaDemanda(admin, ideiaId, AGORA),
+    ])
+
+    expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
+    const recusa = r.find((x) => x.status === 'rejected') as PromiseRejectedResult
+    expect(String(recusa.reason)).toContain('Esta ideia já virou demanda.')
+    expect(await db.mensagemDoPlanejamento.count({ where: { demandaId } })).toBe(1)
+    expect(await db.demanda.count()).toBe(antes)
+  })
+
+  test('demanda encerrada entre a conferência e a trava: nada gravado, ideia segue em conversa', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+    // outra conexão segura a trava do planejamento e entrega a demanda enquanto o envio espera
+    let envio!: Promise<unknown>
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+      envio = consolidarNaDemanda(admin, ideiaId, AGORA)
+      envio.catch(() => undefined)
+      await new Promise((ok) => setTimeout(ok, 300))
+      await tx.demanda.update({ where: { id: demandaId }, data: { entregueEm: AGORA } })
+    })
+
+    await expect(envio).rejects.toThrow('A demanda já foi entregue ou encerrada.')
+    expect(await db.mensagemDoPlanejamento.count({ where: { demandaId } })).toBe(0)
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).not.toBe(
+      'consolidada',
+    )
+  })
+
+  test('recusa demanda encerrada e ideia sem demanda de origem', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await expect(consolidarNaDemanda(admin, ideiaId, AGORA)).rejects.toThrow(
+      'Esta ideia não nasceu de uma demanda.',
+    )
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+    await db.demanda.update({ where: { id: demandaId }, data: { entregueEm: AGORA } })
+    await expect(consolidarNaDemanda(admin, ideiaId, AGORA)).rejects.toThrow(
+      'A demanda já foi entregue ou encerrada.',
+    )
   })
 })
