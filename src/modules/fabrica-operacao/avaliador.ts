@@ -217,6 +217,17 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     scriptsMudaram: doPlanoMestre ? await scriptsQueMudaram(fonte, ref, pr) : [],
   })
   if (r.decisao === 'aguardar') return false
+  const verificacao = doHead('verificacao') as { codigo?: number; saida?: unknown } | null
+  if (
+    r.decisao === 'corrigir' &&
+    typeof verificacao?.saida === 'string' &&
+    verificacao.saida.startsWith(PREFIXO_DO_CONFLITO_COM_O_MAIN)
+  ) {
+    // a verificação juntou o main e deu conflito: é o mesmo caso do merge recusado (não gasta correção)
+    await sairDaFilaDaEtapa(l.id, 'conflito com o main')
+    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
+    return false
+  }
   if (r.decisao === 'corrigir' || r.decisao === 'humano') {
     await aplicar(
       l.id,
@@ -230,7 +241,11 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   // mudança no meio do caminho: versão aprovada depois que tirou ou refez a etapa (a linha não foi
   // aproveitada) não deixa o PR entrar; versão pendente que a redefine segura o merge até a aprovação
   const mudanca = await seguradaPelaMudanca(l.revisaoId, l.chave)
-  if (mudanca === 'segurada') return false
+  if (mudanca === 'segurada') {
+    // segurada até a nova aprovação: não ocupa a vez do repositório (pode levar dias)
+    await sairDaFilaDaEtapa(l.id, 'segurada pela versão pendente do plano')
+    return false
+  }
   if (mudanca !== null) {
     await aplicar(
       l.id,
@@ -277,6 +292,16 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+/** Começo da saída da verificação quando o PR tem conflito com o main (`fabrica/worker/gates_do_pr.py`). */
+export const PREFIXO_DO_CONFLITO_COM_O_MAIN = 'o PR tem conflito com o main'
+
+async function sairDaFilaDaEtapa(etapaId: string, motivo: string) {
+  await db.itemDaFila.updateMany({
+    where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado: 'cancelado', motivo },
+  })
 }
 
 const TRAVA_DA_FILA = Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('fabrica-fila-do-main'))`
@@ -423,8 +448,16 @@ export async function avaliarEtapasEmGates(
   agora: Date,
 ): Promise<{ avaliadas: number; mergeadas: number }> {
   if (fonte === null) return { avaliadas: 0, mergeadas: 0 }
-  await limparFila()
-  await fecharPrsOrfaos(fonte, agora)
+  try {
+    await limparFila()
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao limpar a fila do main')
+  }
+  try {
+    await fecharPrsOrfaos(fonte, agora)
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao fechar PRs órfãos')
+  }
   const etapas = await db.etapaOperacional.findMany({
     where: { estado: 'aguardando_gates', prUrl: { not: null } },
     orderBy: { atualizadaEm: 'asc' },
@@ -479,29 +512,39 @@ async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
     if (!comentario || !casa) continue
     const idExterno = `pr_fechado:${e.id}`
     if (await db.eventoOperacional.findUnique({ where: { idExterno } })) continue
+    // uma tentativa só: PR que já não está aberto (merge ou fechamento à mão) não recebe comentário, e uma
+    // falha não repete o comentário a cada ciclo
+    let resultado: string
     try {
-      await fonte.comentarEFecharIssue(e.repositorio, Number(casa[2]), comentario, {
-        jaComentado: false,
-      })
-      await db.eventoOperacional.createMany({
-        data: [
-          {
-            idExterno,
-            entidade: 'etapa',
-            entidadeId: e.id,
-            tipo: 'pr_fechado',
-            origem: 'flow',
-            dados: { prUrl: e.prUrl, comentario } as Prisma.InputJsonValue,
-            em: agora,
-          },
-        ],
-        skipDuplicates: true,
-      })
+      const pr = await fonte.lerPullRequestParaMerge(e.repositorio, Number(casa[2]))
+      if (pr?.estado === 'ABERTO') {
+        await fonte.comentarEFecharIssue(e.repositorio, Number(casa[2]), comentario, {
+          jaComentado: false,
+        })
+        resultado = 'fechado'
+      } else {
+        resultado = pr ? `ja_${pr.estado.toLowerCase()}` : 'sumiu'
+      }
     } catch (erro) {
+      resultado = 'falhou'
       log.warn(
         { etapaId: e.id, erro: resumirErroParaLog(erro) },
         'gates: falha ao fechar o PR órfão',
       )
     }
+    await db.eventoOperacional.createMany({
+      data: [
+        {
+          idExterno,
+          entidade: 'etapa',
+          entidadeId: e.id,
+          tipo: 'pr_fechado',
+          origem: 'flow',
+          dados: { prUrl: e.prUrl, comentario, resultado } as Prisma.InputJsonValue,
+          em: agora,
+        },
+      ],
+      skipDuplicates: true,
+    })
   }
 }

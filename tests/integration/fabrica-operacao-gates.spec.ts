@@ -214,9 +214,23 @@ describe('avaliarEtapasEmGates', () => {
         etapasPropostas: [definicao('pnpm test:integration')],
       },
     })
+    // o PR já estava na vez quando a versão pendente apareceu: ele sai da fila e não segura o repositório
+    const naVez = await db.itemDaFila.create({
+      data: {
+        repositorioId: etapaA.repositorioId,
+        prNumero: 7,
+        prUrl: PR_URL,
+        etapaId,
+        headSha: SHA,
+        estado: 'na_vez',
+      },
+    })
     expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 0 })
     expect(f.merges).toEqual([])
     expect((await etapa()).estado).toBe('aguardando_gates')
+    expect((await db.itemDaFila.findUniqueOrThrow({ where: { id: naVez.id } })).estado).toBe(
+      'cancelado',
+    )
     // a versão pendente que não mexe na etapa não segura
     await db.revisaoDoPlano.update({
       where: { id: pendente.id },
@@ -647,6 +661,25 @@ describe('fila do main (F2a)', () => {
   })
 })
 
+describe('conflito com o main na verificação (F2a)', () => {
+  test('volta pelo caminho do conflito, sem gastar uma correção', async () => {
+    const f = fonte()
+    await db.evidenciaDaEtapa.create({
+      data: {
+        etapaId,
+        tipo: 'verificacao',
+        sha: SHA,
+        dados: { codigo: 1, saida: 'o PR tem conflito com o main nestes arquivos:\n- src/a.ts' },
+      },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const e = await etapa()
+    expect(e.estado).toBe('pendente')
+    expect(e.correcoes).toBe(0)
+    expect(e.pedidoDeCorrecao).toContain('conflito com a base')
+  })
+})
+
 describe('PR órfão (F2a)', () => {
   test('etapa superada pela versão N tem o PR fechado com o comentário, uma vez só', async () => {
     const f = fonte()
@@ -662,6 +695,28 @@ describe('PR órfão (F2a)', () => {
     expect(f.fechados).toEqual([
       { numero: 7, comentario: 'Substituído pela versão 4 do plano; este PR não entra.' },
     ])
+  })
+
+  test('PR que já não está aberto não recebe comentário e não é olhado de novo', async () => {
+    const f = fonte()
+    f.pr = { ...f.pr!, estado: 'MERGEADO' }
+    await db.etapaOperacional.update({ where: { id: etapaId }, data: { estado: 'cancelada' } })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.fechados).toEqual([])
+    expect(await db.eventoOperacional.count({ where: { tipo: 'pr_fechado' } })).toBe(1)
+  })
+
+  test('falha ao fechar não repete o comentário a cada ciclo', async () => {
+    const f = fonte()
+    let tentativas = 0
+    f.comentarEFecharIssue = async () => {
+      tentativas++
+      throw new Error('403')
+    }
+    await db.etapaOperacional.update({ where: { id: etapaId }, data: { estado: 'cancelada' } })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(tentativas).toBe(1)
   })
 
   test('etapa cancelada com PR é fechada; bloqueada por outro motivo não', async () => {

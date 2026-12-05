@@ -312,7 +312,9 @@ Uma verificação por vez em cada máquina: os workers dividem as vagas em `FABR
 
 Arquivos de versão são da publicação: `versionamento.arquivos` e, com `versionamento.campoDoPackage`, o campo `version` do `package.json` ficam fora do escopo de qualquer etapa.
 
-PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow com um comentário.
+PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow com um comentário (só se ainda estiver aberto; uma tentativa por etapa).
+
+**Ordem de atualização:** primeiro o Flow (migration da fila e o campo `shaBase`), depois o kit dos workers. Um worker novo falando com um Flow antigo tem toda verificação recusada.
 
 ## Testes
 
