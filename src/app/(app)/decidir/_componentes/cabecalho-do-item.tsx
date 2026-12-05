@@ -221,6 +221,9 @@ export function CabecalhoDoItem({
               )}
             </div>
           )}
+          {trava?.ajuda && (
+            <p className="mt-2 break-words text-[12.5px] text-text-secondary">{trava.ajuda}</p>
+          )}
         </div>
       </section>
 

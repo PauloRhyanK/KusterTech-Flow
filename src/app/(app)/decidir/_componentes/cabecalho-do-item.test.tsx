@@ -193,5 +193,33 @@ describe('CabecalhoDoItem', () => {
       render(<CabecalhoDoItem item={TRAVA} onAcao={() => {}} desabilitado />)
       for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled()
     })
+
+    test('a parte que não sai (F3): Dividir mais, Adiar e Descartar, com o que cada um faz', () => {
+      const onAcao = vi.fn()
+      const parte: ItemDaPilha = {
+        ...TRAVA,
+        trava: {
+          ...TRAVA.trava!,
+          pergunta: 'Esta parte não sai. Como seguimos?',
+          recomendacao: 'Recomendo: dividir em partes menores.',
+          acoes: [
+            { chave: 'dividir', rotulo: 'Dividir mais' },
+            { chave: 'adiar', rotulo: 'Adiar' },
+            { chave: 'descartar', rotulo: 'Descartar' },
+          ],
+          ajuda: 'Dividir pede ao planejador para quebrar a parte. Descartar cancela a parte.',
+        },
+      }
+      render(<CabecalhoDoItem item={parte} onAcao={onAcao} />)
+      const destaque = screen.getByRole('region', { name: 'O que preciso de você' })
+      expect(
+        within(destaque).getByText('Recomendo: dividir em partes menores.'),
+      ).toBeInTheDocument()
+      const botoes = within(destaque).getAllByRole('button')
+      expect(botoes.map((b) => b.textContent)).toEqual(['Dividir mais', 'Adiar', 'Descartar'])
+      fireEvent.click(botoes[2]!)
+      expect(onAcao).toHaveBeenCalledWith('descartar')
+      expect(within(destaque).getByText(/Descartar cancela a parte/)).toBeInTheDocument()
+    })
   })
 })

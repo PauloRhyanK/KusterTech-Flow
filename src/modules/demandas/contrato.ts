@@ -128,7 +128,15 @@ export const parteDeclaradaSchema = z.strictObject({
 export const detalheDaTravaSchema = z.strictObject({
   etapa: z.string().min(1).max(120),
   tipoDaEtapa: z.string().min(1).max(40),
-  categoria: z.enum(['ambiente', 'configuracao', 'codigo', 'decisao']),
+  // F3: `orcamento` (a Fábrica refaz a parte) e `parte_que_nao_sai` (o dono decide)
+  categoria: z.enum([
+    'ambiente',
+    'configuracao',
+    'codigo',
+    'decisao',
+    'parte_que_nao_sai',
+    'orcamento',
+  ]),
   objetivo: texto300.optional(),
   motivo: texto4000,
   tentativas: z

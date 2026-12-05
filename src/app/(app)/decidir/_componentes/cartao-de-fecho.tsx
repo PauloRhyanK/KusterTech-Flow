@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
   ACOES_POR_TIPO,
+  SO_NO_CARTAO_DA_TRAVA,
   cabeNaEspera,
   cabeNoDesfecho,
   type Acao,
@@ -45,6 +46,8 @@ export const ROTULO_DA_ACAO: Record<Acao, string> = {
   entregar_parcial: 'Entregar o que funciona',
   encerrar: 'Encerrar a demanda',
   concluir: 'Concluir a etapa',
+  dividir: 'Dividir mais',
+  descartar: 'Descartar a parte',
 }
 
 const resposta = (r: string | null, instrucao = false): Linha[] =>
@@ -145,6 +148,16 @@ export function linhasDoCartao(
       ]
     case 'concluir':
       return [{ rotulo: 'Ação', valor: `concluir a etapa ${c.etapa}` }]
+    case 'dividir':
+      return [
+        { rotulo: 'Ação', valor: 'pedir ao planejador para dividir a parte em partes menores' },
+        ...(c.resposta ? [{ rotulo: 'Como dividir', valor: c.resposta }] : []),
+      ]
+    case 'descartar':
+      return [
+        { rotulo: 'Ação', valor: 'descartar a parte' },
+        { rotulo: 'Depois', valor: 'a parte é cancelada e o PR dela é fechado' },
+      ]
   }
 }
 
@@ -264,6 +277,7 @@ function camposDaAcao(acao: Acao, v: Valores): Record<string, unknown> {
     case 'recusar':
     case 'retomar':
     case 'retomar_mais_forte':
+    case 'dividir':
       return { acao, resposta: v.resposta }
     case 'ajustar_desenho':
     case 'responder':
@@ -315,8 +329,8 @@ export function FormularioDoCartao({
   const base = useId()
   const acoes = ACOES_POR_TIPO[tipoDoItem].filter(
     (a) =>
-      // o mais forte só aparece quando é a ação escolhida no cartão da trava
-      (a !== 'retomar_mais_forte' || inicial.acao === 'retomar_mais_forte') &&
+      // os botões do cartão da trava (o mais forte, dividir, descartar) só aparecem quando são a ação escolhida
+      (!SO_NO_CARTAO_DA_TRAVA.includes(a) || inicial.acao === a) &&
       cabeNaEspera(a, espera) &&
       cabeNoDesfecho(a, desfecho),
   )
@@ -439,6 +453,7 @@ export function FormularioDoCartao({
           instrucaoNaRetomada ? 'Instrução para o agente (opcional)' : 'Resposta a quem pediu',
           LIMITE.resposta,
         )}
+      {acao === 'dividir' && texto('resposta', 'Como dividir (opcional)', LIMITE.resposta)}
       {acao === 'ajustar_desenho' && texto('texto', 'Ajuste', LIMITE.ajuste)}
       {(acao === 'responder' || acao === 'pedir_mudanca') &&
         texto('texto', 'Comentário', LIMITE.comentario)}

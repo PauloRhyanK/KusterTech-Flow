@@ -10,6 +10,7 @@ import { respostasDoItem, type ItemDaPilha } from '@/modules/decidir/model'
 import {
   abrirItemAcao,
   ajustarCartaoAcao,
+  amanhaAcao,
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
@@ -37,6 +38,7 @@ const RESPONDER_COM_MENSAGEM: RespostaDoFlow = {
   rotulo: 'Responder com a minha mensagem',
 }
 const DESTINOS = ['urgente', 'lote_da_noite', 'fila_de_agentes']
+const ADIAR = 'adiar'
 
 function respostasDoFlow(item: ItemDaPilha): readonly RespostaDoFlow[] {
   // na trava com cartão (D4), são os botões do cartão: o botão que o atendente sugere (D8) chama a ação
@@ -510,6 +512,13 @@ function ItemAberto({
     setPendente(true)
     setErro(null)
     try {
+      // "Adiar" da parte que não sai (F3) é o "Deixar para amanhã" do item
+      if (chave === ADIAR) {
+        const r = await amanhaAcao(item.chave)
+        if (r.erro) setErro(r.erro)
+        else aposSair(null)
+        return
+      }
       const r = await responderRapidoAcao(conversaId, crypto.randomUUID(), chave)
       if (r.erro) setErro(r.erro)
       else if (r.faltam && r.faltam.length > 0) {

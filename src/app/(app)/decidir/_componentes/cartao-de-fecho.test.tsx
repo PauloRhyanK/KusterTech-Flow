@@ -183,6 +183,59 @@ describe('CartaoDeFecho', () => {
     expect(screen.queryByText(/Retomar/)).toBeNull()
   })
 
+  test('parte que não sai (F3): dividir pede o texto opcional; a confirmação diz o que acontece', () => {
+    const onSalvar = vi.fn(async () => ({}))
+    const { unmount } = render(
+      <FormularioDoCartao
+        tipoDoItem="trava"
+        espera="travada"
+        inicial={{ acao: 'dividir' }}
+        foco="resposta"
+        onSalvar={onSalvar}
+        onCancelar={vi.fn()}
+      />,
+    )
+    const texto = screen.getByRole('textbox', { name: 'Como dividir (opcional)' })
+    expect(texto).toHaveFocus()
+    // as outras ações do cartão da parte não aparecem como troca (nem o mais forte)
+    expect(screen.queryByRole('option', { name: 'Descartar a parte' })).toBeNull()
+    fireEvent.change(texto, { target: { value: 'primeiro a tela' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar o cartão' }))
+    expect(onSalvar).toHaveBeenCalledWith({ acao: 'dividir', resposta: 'primeiro a tela' })
+    unmount()
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'dividir', resposta: 'primeiro a tela' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(linha('Ação: pedir ao planejador para dividir a parte em partes menores')),
+    ).toBeInTheDocument()
+    expect(screen.getByText(linha('Como dividir: primeiro a tela'))).toBeInTheDocument()
+  })
+
+  test('parte que não sai (F3): descartar diz que a parte é cancelada e o PR fechado', () => {
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'descartar' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(linha('Ação: descartar a parte'))).toBeInTheDocument()
+    expect(
+      screen.getByText(linha('Depois: a parte é cancelada e o PR dela é fechado')),
+    ).toBeInTheDocument()
+  })
+
   test('FormularioDoCartao de destino envia os campos do cartão; o campo que falta vem em foco', () => {
     const onSalvar = vi.fn(async () => ({}))
     render(

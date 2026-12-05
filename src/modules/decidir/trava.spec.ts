@@ -100,6 +100,34 @@ describe('cartaoDaTrava', () => {
   })
 })
 
+describe('cartaoDaTrava: a parte que não sai (F3)', () => {
+  const parte: DetalheDaTrava = {
+    ...base,
+    categoria: 'parte_que_nao_sai',
+    motivo: 'parte que não sai: 8 execuções em 6.2 h depois de refazer o plano',
+  }
+
+  test('pergunta, recomendação e os três botões nos textos exatos', () => {
+    const c = cartaoDaTrava(parte, 't')
+    expect(c.pergunta).toBe('Esta parte não sai. Como seguimos?')
+    expect(c.recomendacao).toBe('Recomendo: dividir em partes menores.')
+    expect(c.acoes).toEqual([
+      { chave: 'dividir', rotulo: 'Dividir mais' },
+      { chave: 'adiar', rotulo: 'Adiar' },
+      { chave: 'descartar', rotulo: 'Descartar' },
+    ])
+    expect(c.ajuda).toBe(
+      'Dividir pede ao planejador para quebrar a parte (você pode escrever como). Adiar deixa a demanda esperando. Descartar cancela a parte e fecha o PR.',
+    )
+  })
+
+  test('o que aconteceu em linguagem simples, sem o prefixo do motor', () => {
+    expect(cartaoDaTrava(parte, 't').fatos.oQueAconteceu).toBe(
+      'A Fábrica tentou 8 vezes em 6,2 h, refez o plano desta parte e tentou de novo.',
+    )
+  })
+})
+
 describe('oQueAconteceu', () => {
   test.each([
     ['escalar: CI vermelho', 'CI vermelho'],
