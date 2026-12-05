@@ -219,6 +219,10 @@ describe('PlanoMestre (tela 6)', () => {
       />,
     )
     expect(screen.getByText('É pequeno: vai como uma demanda só.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Acompanhar' })).toHaveAttribute(
+      'href',
+      '/estudio/demandas/d-9',
+    )
     expect(screen.getByRole('link', { name: 'Abrir a demanda' })).toHaveAttribute(
       'href',
       '/demandas/d-9',
@@ -228,7 +232,12 @@ describe('PlanoMestre (tela 6)', () => {
   test('depois de aprovado: estado vivo no cartão, link para a filha e "Espera você"', () => {
     const com = (d: DemandaNaTela, tipo: string, rotulo: string): DemandaNaTela => ({
       ...d,
-      andamento: { tipo: tipo as never, rotulo, href: `/demandas/${d.chave}` },
+      andamento: {
+        tipo: tipo as never,
+        rotulo,
+        href: `/demandas/${d.chave}`,
+        acompanhar: `/estudio/demandas/${d.chave}`,
+      },
     })
     render(
       <PlanoMestre
@@ -259,7 +268,7 @@ describe('PlanoMestre (tela 6)', () => {
     expect(within(cartoes[0]!).getByText('No ar')).toBeInTheDocument()
     expect(within(cartoes[0]!).queryByText('Começa quando você aprovar')).toBeNull()
     expect(
-      within(cartoes[1]!).getByRole('link', { name: /Marcação pelo paciente/ }),
+      within(cartoes[1]!).getByRole('link', { name: 'Marcação pelo paciente' }),
     ).toHaveAttribute('href', '/demandas/d2')
     expect(
       within(cartoes[2]!).getByText('Espera você: a demanda 1 foi encerrada sem ir ao ar'),
@@ -268,6 +277,9 @@ describe('PlanoMestre (tela 6)', () => {
       'href',
       `/estudio/${ID}`,
     )
+    expect(
+      within(cartoes[1]!).getByRole('link', { name: /Acompanhar no Estúdio/ }),
+    ).toHaveAttribute('href', '/estudio/demandas/d2')
     expect(screen.queryByRole('link', { name: 'Pedir revisão do crítico' })).toBeNull()
   })
 })
