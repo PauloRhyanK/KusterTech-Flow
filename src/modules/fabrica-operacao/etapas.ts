@@ -92,7 +92,8 @@ export interface Limites {
   maxFalhasTecnicas: number
 }
 
-export const LIMITES_PADRAO: Readonly<Limites> = { maxCorrecoes: 2, maxFalhasTecnicas: 3 }
+/** F3 da esteira: viram contadores; o teto real é o orçamento por etapa (`orcamento.ts`). */
+export const LIMITES_PADRAO: Readonly<Limites> = { maxCorrecoes: 50, maxFalhasTecnicas: 50 }
 
 const PRONTAS: readonly EstadoDaEtapa[] = ['mergeada', 'concluida']
 

@@ -18,6 +18,13 @@ import {
   type Etapa,
 } from './etapas'
 
+/** O teto de antes da F3 (o padrão agora é o orçamento); os testes do mecanismo de teto usam este. */
+const TETO_ANTIGO = { maxCorrecoes: 2, maxFalhasTecnicas: 3 }
+
+test('o padrão deixa o orçamento ser o teto (F3)', () => {
+  expect(LIMITES_PADRAO).toEqual({ maxCorrecoes: 50, maxFalhasTecnicas: 50 })
+})
+
 function etapa(id: string, extra: Partial<Etapa> = {}): Etapa {
   return {
     id,
@@ -126,11 +133,11 @@ describe('aplicarResultado', () => {
 
   test('falha técnica volta a pendente até o teto, depois bloqueia', () => {
     const r = { tipo: 'falha_tecnica', motivo: 'rede' } as const
-    expect(aplicarResultado(executando({ falhasTecnicas: 1 }), r)).toMatchObject({
+    expect(aplicarResultado(executando({ falhasTecnicas: 1 }), r, TETO_ANTIGO)).toMatchObject({
       estado: 'pendente',
       falhasTecnicas: 2,
     })
-    expect(aplicarResultado(executando({ falhasTecnicas: 2 }), r)).toMatchObject({
+    expect(aplicarResultado(executando({ falhasTecnicas: 2 }), r, TETO_ANTIGO)).toMatchObject({
       estado: 'bloqueada',
       falhasTecnicas: 3,
     })
@@ -418,7 +425,7 @@ describe('aplicarConflitoComABase', () => {
   })
 
   test('na 3ª vez trava com o motivo do GitHub', () => {
-    expect(aplicarConflitoComABase(nos({ falhasTecnicas: 2 }))).toMatchObject({
+    expect(aplicarConflitoComABase(nos({ falhasTecnicas: 2 }), TETO_ANTIGO)).toMatchObject({
       estado: 'bloqueada',
       motivo: expect.stringMatching(/recusou o merge/),
     })
@@ -537,6 +544,7 @@ describe('falha de ambiente (D2)', () => {
           tipo: 'falha_tecnica',
           motivo: 'teste vermelho',
         },
+        TETO_ANTIGO,
       )
     expect(e).toMatchObject({ estado: 'bloqueada', falhasTecnicas: 3 })
   })
