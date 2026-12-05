@@ -31,7 +31,6 @@ import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import type { AprovadaNoTeste } from './contrato-do-planejamento'
 import {
   admitir,
-  LIMITES_PADRAO,
   aplicarDecisaoDoDesenho,
   aplicarResultado,
   etapasElegiveis,
