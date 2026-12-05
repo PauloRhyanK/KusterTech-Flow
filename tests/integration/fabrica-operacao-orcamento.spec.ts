@@ -72,7 +72,10 @@ beforeEach(async () => {
   })
   etapaId = (await db.etapaOperacional.findFirstOrThrow()).id
   // o orçamento conta desde a criação da etapa; o relógio dos testes é fixo e anterior ao de verdade
-  await db.etapaOperacional.update({ where: { id: etapaId }, data: { orcamentoDesde: new Date(0) } })
+  await db.etapaOperacional.update({
+    where: { id: etapaId },
+    data: { orcamentoDesde: new Date(0) },
+  })
 })
 
 afterAll(async () => {
