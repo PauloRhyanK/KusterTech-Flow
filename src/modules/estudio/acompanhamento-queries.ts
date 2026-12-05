@@ -92,6 +92,7 @@ export async function obterAcompanhamento(
     where: { plano: { demandaId }, aprovadaEm: { not: null } },
     orderBy: { numero: 'desc' },
     select: {
+      id: true,
       etapas: {
         orderBy: { criadaEm: 'asc' },
         select: {
@@ -116,7 +117,11 @@ export async function obterAcompanhamento(
     prUrl: x.prUrl,
   }))
   const execucao = await db.execucaoOperacional.findFirst({
-    where: { finalidade: 'verificar', etapa: { revisao: { plano: { demandaId } } } },
+    where: {
+      finalidade: 'verificar',
+      // só etapas da versão aprovada mais recente do plano
+      etapa: aprovada ? { revisaoId: aprovada.id } : { id: '' },
+    },
     orderBy: { iniciadaEm: 'desc' },
     select: {
       resultado: true,

@@ -54,6 +54,7 @@ describe('EntregaLadoALado', () => {
   test('leva ao acompanhamento no Estúdio', () => {
     render(
       <EntregaLadoALado
+        acompanhavel
         demandaId={ID}
         desenho={DESENHO}
         temTela
@@ -65,6 +66,19 @@ describe('EntregaLadoALado', () => {
       'href',
       `/estudio/demandas/${ID}`,
     )
+  })
+
+  test('motor legado: sem o link para o Estúdio', () => {
+    render(
+      <EntregaLadoALado
+        demandaId={ID}
+        desenho={null}
+        temTela={false}
+        capturas={CAPTURAS}
+        capturasApagadasEm={null}
+      />,
+    )
+    expect(screen.queryByRole('link', { name: 'Acompanhar no Estúdio' })).toBeNull()
   })
 
   test('sem tela: só as capturas', () => {

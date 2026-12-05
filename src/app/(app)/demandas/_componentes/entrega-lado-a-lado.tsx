@@ -73,8 +73,11 @@ export function EntregaLadoALado({
   temTela,
   capturas,
   capturasApagadasEm,
+  acompanhavel = false,
 }: {
   demandaId: string
+  /** Só a demanda do motor v2 tem página de acompanhamento no Estúdio. */
+  acompanhavel?: boolean
   desenho: DesenhoNaPagina | null
   temTela: boolean
   capturas: readonly { id: string; tela: 'desktop' | 'celular' }[]
@@ -83,9 +86,11 @@ export function EntregaLadoALado({
   const comDesenho = temTela && desenho !== null
   return (
     <div className="space-y-2">
-      <Link href={`/estudio/demandas/${demandaId}`} className={CLASSE_DO_LINK}>
-        Acompanhar no Estúdio
-      </Link>
+      {acompanhavel && (
+        <Link href={`/estudio/demandas/${demandaId}`} className={CLASSE_DO_LINK}>
+          Acompanhar no Estúdio
+        </Link>
+      )}
       <div className={cn('grid gap-4', comDesenho && 'md:grid-cols-2')}>
         {comDesenho && (
           <section aria-labelledby="entrega-desenho">
