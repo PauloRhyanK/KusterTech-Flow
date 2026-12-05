@@ -3,6 +3,7 @@
  * (guardando o fim), as últimas tentativas em português curto e o PR. Funções puras; o contrato limita tudo.
  */
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
+import { ROTULO_SEM_PR, type MotivoSemPr } from './etapas'
 import {
   classificarFalha,
   contaParaOTetoDoTeste,
@@ -60,8 +61,10 @@ function resumo(finalidade: string, r: Record<string, unknown> | null): string {
   switch (r.tipo) {
     case 'pr_aberto':
       return 'Abri o PR'
-    case 'sem_pr':
-      return 'Terminei sem abrir PR'
+    case 'sem_pr': {
+      const rotulo = ROTULO_SEM_PR[r.motivo as MotivoSemPr] as string | undefined
+      return rotulo ? `Terminei sem abrir PR: ${rotulo}` : 'Terminei sem abrir PR'
+    }
     case 'falha_tecnica':
       return `Falhou: ${motivo}`
     case 'saida_invalida':
