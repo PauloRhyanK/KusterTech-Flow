@@ -36,6 +36,10 @@ if "QUEBRA" in pedido:
     sys.exit(3)
 if "ESCREVE" in pedido:
     pathlib.Path("feito.txt").write_text("ok\n")
+if "ESCREVE_CHANGELOG" in pedido:
+    pathlib.Path("CHANGELOG.md").write_text("- 1.8.1\n")
+if "SOBE_VERSAO" in pedido:
+    pathlib.Path("package.json").write_text('{"name": "x", "version": "1.8.1"}\n')
 if "PLANTA_FORA" in pedido:
     pathlib.Path("fora.txt").write_text("fora\n")
 if "Desfaça a mudança" in pedido and pathlib.Path("feito.txt").exists():

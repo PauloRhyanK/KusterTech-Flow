@@ -329,6 +329,27 @@ class WorkerTest(unittest.TestCase):
         self.worker_com(f, gh, None, comandos).ciclo()
         self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "fora_do_escopo")
 
+    def test_mudar_changelog_e_fora_do_escopo(self):
+        self.com_config(versionamento={"arquivos": ["CHANGELOG.md"]})
+        f, comandos = FlowFalso([tarefa(instrucoes="ESCREVE_CHANGELOG", arquivos=["**"])]), []
+        self.worker_com(f, GitHubFalso(), None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "fora_do_escopo"))
+        self.assertIn("CHANGELOG.md", r["resumo"])
+
+    def test_mudar_o_campo_version_e_fora_do_escopo(self):
+        self.com_config(versionamento={"campoDoPackage": True})
+        semente = self.remoto.parent / "semente"
+        (semente / "package.json").write_text('{"name": "x", "version": "1.8.0"}\n')
+        git("add", "package.json", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pkg", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        f, comandos = FlowFalso([tarefa(instrucoes="SOBE_VERSAO", arquivos=["**"])]), []
+        self.worker_com(f, GitHubFalso(), None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["motivo"], "fora_do_escopo")
+        self.assertIn("package.json (campo version)", r["resumo"])
+
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
         self.worker_com(f, gh, None, comandos).ciclo()

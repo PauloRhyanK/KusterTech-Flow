@@ -506,6 +506,12 @@ class Worker:
                 return sem_pr("sem_mudancas", saida.texto)
             config_da_base = self.workspace.ler_na_base(copia, base, ".fabrica/config.json")
             protegidos = [*escopo.PROTEGIDOS_FIXOS, *escopo.protegidos_da_config(config_da_base)]
+            # F2a: versão, CHANGELOG e notas são da publicação, nunca da etapa
+            versao_nunca, campo_da_versao = escopo.versionamento_da_config(config_da_base)
+            versao_da_base = (
+                escopo.versao_do_package(self.workspace.ler_na_base(copia, base, "package.json"))
+                if campo_da_versao else None
+            )
             checar = checagem.checagem_da_config(config_da_base, tarefa.get("verificacao") or "")
             if isinstance(checar, str):
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(checar)}
@@ -517,7 +523,9 @@ class Worker:
                 mudados = self.workspace.arquivos_mudados(copia, base)
                 if not mudados:
                     return sem_pr("sem_mudancas", saida.texto)
-                problema = self._problema_antes_do_push(tarefa, copia, mudados, protegidos, checar, cabecalho)
+                problema = self._problema_antes_do_push(
+                    tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
+                )
                 if problema is None:
                     break
                 if "falha" in problema:
@@ -772,9 +780,16 @@ class Worker:
             self._custo = (self._custo or 0.0) + custo
         return saida
 
-    def _problema_antes_do_push(self, tarefa, copia, mudados, protegidos, checar, cabecalho) -> dict | None:
+    def _problema_antes_do_push(
+        self, tarefa, copia, mudados, protegidos, checar, cabecalho, nunca=(), campo_da_versao=False, versao_da_base=None,
+    ) -> dict | None:
         """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta."""
-        fora = escopo.fora_do_escopo(mudados, tarefa.get("arquivos") or [], protegidos)
+        fora = escopo.fora_do_escopo(mudados, tarefa.get("arquivos") or [], protegidos, nunca)
+        if campo_da_versao and "package.json" in mudados:
+            pacote = copia.limpa / "package.json"
+            atual = escopo.versao_do_package(pacote.read_text(errors="replace") if pacote.is_file() else None)
+            if atual != versao_da_base:
+                fora.append("package.json (campo version)")
         if fora:
             return {"motivo": "fora_do_escopo", "resumo": "\n".join(f"- {a}" for a in fora)}
         if checar is None:
