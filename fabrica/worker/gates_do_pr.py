@@ -116,12 +116,23 @@ def verificar(
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}
         conteiner = _com_o_prazo_da_base(conteiner, ws.ler_na_base(copia, base, ".fabrica/config.json"))
+        # F2a da esteira: verifica o PR juntado com o main atual (sem push); o `shaBase` diz qual main foi usado
+        sha_base = ws.sha_da_base(copia, base)
+        alvo = tarefa["sha"]
+        if not ws.contem(copia, sha_base):
+            conflitos = ws.juntar_base(copia, base)
+            if conflitos:
+                return {
+                    "tipo": "verificacao", "sha": tarefa["sha"], "codigo": 1, "shaBase": sha_base,
+                    "saida": "o PR tem conflito com o main nestes arquivos:\n" + "\n".join(f"- {a}" for a in conflitos),
+                }
+            alvo = ws.commitar_local(copia, "fabrica: verificação sobre o main")
         # o `preparo` da config (instalar dependências) é aplicado pelo verificador do kit
-        r = verificador(str(copia.limpa), tarefa["sha"], tarefa["verificacao"], conteiner=conteiner)
+        r = verificador(str(copia.limpa), alvo, tarefa["verificacao"], conteiner=conteiner)
         if r.get("interno") or r.get("imagemIndisponivel"):
             # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código
             return {"tipo": "falha_tecnica", "motivo": f"verificador: {str(r.get('saida') or '')[:300]}".strip()}
-        resultado = {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": int(r["codigo"])}
+        resultado = {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": int(r["codigo"]), "shaBase": sha_base}
         trecho = trecho_da_saida(r.get("saida"), segredos) if resultado["codigo"] != 0 else None
         if trecho:
             resultado["saida"] = trecho

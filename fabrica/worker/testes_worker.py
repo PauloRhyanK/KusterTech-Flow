@@ -559,7 +559,8 @@ class WorkerTest(unittest.TestCase):
         w = self.worker(f)
         w.verificador = lambda repo_dir, s, comando, *, conteiner: {"sha": s, "codigo": 0, "saida": ""}
         w.ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "verificacao", "sha": sha, "codigo": 0})
+        main = git("rev-parse", "main", cwd=self.remoto)
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "verificacao", "sha": sha, "codigo": 0, "shaBase": main})
 
     def test_verificar_vermelho_leva_o_erro_sem_o_token_do_github(self):
         sha = self._branch_no_remoto()
@@ -575,7 +576,8 @@ class WorkerTest(unittest.TestCase):
         w.ciclo()
         self.assertEqual(
             f.enviados[0][1]["resultado"],
-            {"tipo": "verificacao", "sha": sha, "codigo": 1, "saida": "clone com *** ***\nERRO: grep achou nomeAntigo"},
+            {"tipo": "verificacao", "sha": sha, "codigo": 1, "shaBase": git("rev-parse", "main", cwd=self.remoto),
+             "saida": "clone com *** ***\nERRO: grep achou nomeAntigo"},
         )
 
     def test_revisar_sem_veredito_e_saida_invalida(self):

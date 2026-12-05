@@ -353,6 +353,17 @@ class Workspace:
         saida = self._git_limpa(copia, "diff", "--cached", "--name-only", "-z", "--no-renames", contra)
         return [c for c in saida.split("\0") if c]
 
+    def sha_da_base(self, copia: Copia, base: str) -> str:
+        return self._git_limpa(copia, "rev-parse", f"refs/heads/{base}")
+
+    def contem(self, copia: Copia, sha: str) -> bool:
+        """O HEAD da cópia já contém `sha` (a base não traria nada)."""
+        p = subprocess.run(
+            ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "merge-base", "--is-ancestor", sha, "HEAD"],
+            cwd=copia.limpa, capture_output=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+        )
+        return p.returncode == 0
+
     def commitar_local(self, copia: Copia, mensagem: str) -> str:
         """Commit do que já foi trazido por `tem_mudancas`, sem push (a cópia limpa é só do worker)."""
         self._git_limpa(copia, "add", "-A")
