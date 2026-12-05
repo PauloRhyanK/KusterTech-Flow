@@ -321,3 +321,170 @@ describe('contas e cotas (P3f)', () => {
     expect(montarPainel({ demandas: [], maquinas: [], noArHoje: [] }, AGORA).aviso).toBeNull()
   })
 })
+
+describe('Saúde da Fábrica (F3)', () => {
+  const maquina = (nome: string, extra: Partial<DadosDoPainel['maquinas'][number]> = {}) => ({
+    nome,
+    ultimoSinalEm: minAtras(0.5),
+    tarefa: null,
+    ...extra,
+  })
+  const demanda = (etapas: EtapaNoPainel[]) => ({
+    id: 'd1',
+    titulo: 'Exportar pessoas',
+    projeto: 'CAIS v2',
+    etapas,
+  })
+
+  test('com tudo bem, fica só "Máquinas · tudo certo"', () => {
+    const p = montarPainel(
+      dados({ maquinas: [maquina('a'), maquina('b'), maquina('c', { ultimoSinalEm: null })] }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      { nivel: 'ok', titulo: 'Máquinas', detalhe: '2 workers ativos', quem: 'tudo certo' },
+    ])
+  })
+
+  test('máquina com problema: linha de erro, e a linha verde some', () => {
+    const p = montarPainel(
+      dados({ maquinas: [maquina('a'), maquina('b', { problema: 'disco cheio' })] }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      { nivel: 'erro', titulo: 'Máquinas', detalhe: 'b: disco cheio', quem: 'a manutenção cuida' },
+    ])
+  })
+
+  test('esperando a máquina há mais de 1 h: linha de atenção; menos de 1 h, nada', () => {
+    const esperando = (min: number) =>
+      montarPainel(
+        dados({
+          maquinas: [maquina('a')],
+          demandas: [
+            demanda([etapa('exportar', { falhasDeAmbiente: 3, atualizadaEm: minAtras(min) })]),
+          ],
+        }),
+        AGORA,
+      )
+    expect(esperando(80).saude).toEqual([
+      {
+        nivel: 'atencao',
+        titulo: 'Esperando a máquina há 1 h 20 min',
+        detalhe: 'etapa “exportar” (CAIS v2): a máquina falhou 3 vezes seguidas',
+        quem: 'a manutenção cuida',
+      },
+    ])
+    expect(esperando(30).saude.map((l) => l.nivel)).toEqual(['ok'])
+  })
+
+  test('configuração inválida: linha de erro, fora do Travou', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [maquina('a')],
+        demandas: [
+          demanda([
+            etapa('exportar', {
+              estado: 'bloqueada',
+              motivo: 'verificador: config de contêiner inválida: imagem vazia',
+            }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      {
+        nivel: 'erro',
+        titulo: 'Configuração inválida',
+        detalhe: 'CAIS v2: verificador: config de contêiner inválida: imagem vazia',
+        quem: 'a manutenção cuida',
+      },
+    ])
+    expect(p.travadas).toEqual([])
+    expect(p.situacao.tipo).toBe('andando')
+  })
+
+  test('erro de configuração no último resultado também é configuração', () => {
+    const p = montarPainel(
+      dados({
+        demandas: [
+          demanda([
+            etapa('exportar', {
+              estado: 'bloqueada',
+              motivo: 'sem endereço',
+              ultimoResultado: { tipo: 'erro_de_configuracao', motivo: 'x' },
+            }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.saude.map((l) => l.titulo)).toEqual(['Configuração inválida'])
+  })
+
+  test('parada pela máquina (teto de falhas de ambiente): vai para a Saúde', () => {
+    const p = montarPainel(
+      dados({
+        demandas: [
+          demanda([
+            etapa('exportar', {
+              estado: 'bloqueada',
+              motivo: 'a máquina falhou 10 vezes seguidas: prazo de 60 s estourado',
+            }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      {
+        nivel: 'erro',
+        titulo: 'Parada pela máquina',
+        detalhe:
+          'etapa “exportar” (CAIS v2): a máquina falhou 10 vezes seguidas: prazo de 60 s estourado',
+        quem: 'a manutenção cuida',
+      },
+    ])
+    expect(p.travadas).toEqual([])
+  })
+
+  test('o topo e o Travou contam só as travas de negócio; orçamento a Fábrica refaz sozinha', () => {
+    const p = montarPainel(
+      dados({
+        demandas: [
+          demanda([
+            etapa('a', { estado: 'bloqueada', motivo: 'toca arquivos protegidos: .env' }),
+            etapa('b', { estado: 'bloqueada', motivo: 'humano: toca .env' }),
+            etapa('c', {
+              estado: 'bloqueada',
+              motivo: 'parte que não sai: 8 execuções em 6.2 h depois de refazer o plano',
+            }),
+            etapa('d', {
+              estado: 'bloqueada',
+              motivo:
+                'orçamento estourado: 8 execuções em 6.2 h; a Fábrica vai refazer o plano desta parte',
+            }),
+            // recuo depois de falha da máquina: não é trava de negócio
+            etapa('e', { proximaTentativaEm: minDepois(10), falhasDeAmbiente: 1 }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.travadas.map((t) => t.etapa)).toEqual(['a', 'b', 'c'])
+    expect(p.situacao.titulo).toBe('Uma coisa travou')
+  })
+
+  test('tudo andando: nada precisa do dono', () => {
+    const p = montarPainel(
+      dados({ demandas: [demanda([etapa('a', { estado: 'executando' })])] }),
+      AGORA,
+    )
+    expect(p.situacao).toEqual({
+      tipo: 'andando',
+      titulo: 'Tudo andando',
+      frase: 'Nada precisa de você agora.',
+    })
+  })
+})

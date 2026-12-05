@@ -27,6 +27,8 @@ export interface FotoDaDemandaV2 {
   /** Marco da etapa atual da demanda (recebida, planejada, desenvolvida, entregue, no_ar…). */
   marco: string | null
   espera: string | null
+  /** O motivo da espera atual (com a trava, diz qual etapa travou). */
+  esperaMotivo?: string | null
   encerrada: boolean
   tipo: string | null
   /** A última revisão aprovada do plano operacional; `triagem` vem do conteúdo aprovado. */
@@ -249,7 +251,10 @@ interface Problema {
 }
 
 function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
-  const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
+  // a etapa que a foto escolheu (a trava de negócio vem antes da de manutenção); senão, a primeira
+  const bloqueada =
+    f.etapas.find((e) => e.estado === 'bloqueada' && e.chave === f.travaDaEtapa?.chave) ??
+    f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada) {
     const motivo = `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
     const trava = f.travaDaEtapa?.chave === bloqueada.chave ? f.travaDaEtapa : null
@@ -377,7 +382,17 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
     }
   }
   const problema = problemaDaDemanda(f)
-  if (problema !== null) return f.espera === 'travada' ? null : travar(problema)
+  if (problema !== null) {
+    if (f.espera !== 'travada') return travar(problema)
+    // já travada: troca a trava só quando a etapa escolhida mudou (a de negócio passa à frente da de manutenção)
+    const etapaDe = (m: string | null | undefined) => /^A etapa "([^"]+)" travou/.exec(m ?? '')?.[1]
+    const nova = etapaDe(typeof problema === 'string' ? problema : problema.motivo)
+    return nova !== undefined &&
+      etapaDe(f.esperaMotivo) !== undefined &&
+      nova !== etapaDe(f.esperaMotivo)
+      ? travar(problema)
+      : null
+  }
   // o desenho depois dos problemas: uma etapa travada aparece para o dono mesmo com desenho pendente
   const doDesenho = passoDoDesenho(f) ?? passoDasTelasDoEstudio(f, r)
   if (doDesenho !== null) return doDesenho

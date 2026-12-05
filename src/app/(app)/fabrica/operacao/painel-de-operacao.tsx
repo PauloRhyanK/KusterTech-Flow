@@ -1,7 +1,7 @@
 // Tela Operação da Fábrica 2.0 (desenho aprovado em docs/superpowers/specs/2026-11-27-fabrica-operacao-desenho.html).
 // Só leitura. Estilos em globals.css (classes op-*); cores só pelos tokens.
 import type { ReactNode } from 'react'
-import type { Icone, Painel } from '@/modules/fabrica-operacao/painel'
+import type { Icone, LinhaDaSaude, Painel } from '@/modules/fabrica-operacao/painel'
 import { FaixaDeCota } from '../_componentes/faixa-de-cota'
 
 const traco = {
@@ -60,6 +60,47 @@ const Rotulo = ({ children }: { children: ReactNode }) => (
     {children}
   </h2>
 )
+
+const COR_DO_PONTO: Record<LinhaDaSaude['nivel'], string> = {
+  ok: 'bg-sucesso',
+  atencao: 'bg-atencao',
+  erro: 'bg-erro',
+}
+
+/** Saúde da Fábrica (F3, desenho em 2026-12-05-esteira-f3-desenho.html): o que é, onde, e quem cuida. */
+function Saude({ linhas }: { linhas: LinhaDaSaude[] }) {
+  return (
+    <section aria-labelledby="op-saude">
+      <h2
+        id="op-saude"
+        className="mb-3 text-xs font-medium uppercase tracking-wider text-text-tertiary"
+      >
+        Saúde da Fábrica
+      </h2>
+      <ul className="grid gap-2">
+        {linhas.map((l, i) => (
+          <li
+            key={`${l.titulo}:${l.detalhe}:${i}`}
+            data-nivel={l.nivel}
+            className="grid grid-cols-[10px_1fr] items-center gap-x-3 gap-y-1 rounded-[10px] border border-border bg-surface px-3.5 py-2.5 sm:grid-cols-[10px_1fr_auto]"
+          >
+            <span aria-hidden className={`size-2.5 rounded-full ${COR_DO_PONTO[l.nivel]}`} />
+            <p className="min-w-0 break-words text-sm">
+              <b className="font-semibold text-text-primary">{l.titulo}</b>{' '}
+              <span className="text-text-secondary">· {l.detalhe}</span>
+            </p>
+            <span className="col-start-2 whitespace-nowrap text-xs text-text-tertiary sm:col-start-auto">
+              {l.quem}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-text-tertiary">
+        Cada linha diz o que é, onde, e quem cuida. Nada aqui pede decisão sua.
+      </p>
+    </section>
+  )
+}
 
 function Anel({ progresso }: { progresso: number }) {
   const r = 27
@@ -124,6 +165,8 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
           </dl>
         )}
       </div>
+
+      {painel.saude.length > 0 && <Saude linhas={painel.saude} />}
 
       {painel.travadas.length > 0 && (
         <section>

@@ -3,6 +3,10 @@ import {
   planejarModeloMaisForte,
 } from '@/modules/fabrica-operacao/modelo-forte-service'
 import { textoDaRetomadaDoMerge } from '@/modules/fabrica-operacao/etapas'
+import {
+  descartarParteQueNaoSai,
+  dividirParteQueNaoSai,
+} from '@/modules/fabrica-operacao/parte-que-nao-sai'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -397,6 +401,16 @@ async function aplicarEfeito(
       }
       case 'concluir_etapa':
         await concluirEtapaPeloPaulo(sujeito, efeito.demandaId, efeito.chave)
+        return { ok: true, encerramento: 'confirmada' }
+      case 'dividir_parte':
+        await dividirParteQueNaoSai(sujeito, efeito.demandaId, efeito.resposta, new Date())
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'O planejador vai propor a parte dividida em uma versão nova do plano.',
+        }
+      case 'descartar_parte':
+        await descartarParteQueNaoSai(sujeito, efeito.demandaId, new Date())
         return { ok: true, encerramento: 'confirmada' }
       case 'responder_issue':
       case 'mergear_pr': {

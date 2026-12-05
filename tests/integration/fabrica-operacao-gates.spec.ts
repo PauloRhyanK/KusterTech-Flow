@@ -293,7 +293,8 @@ describe('avaliarEtapasEmGates', () => {
     })
     await db.etapaOperacional.update({
       where: { id: etapaId },
-      data: { estado: 'aguardando_gates', falhasTecnicas: 2 },
+      // F3: o teto antigo (3) virou de segurança (50); o orçamento é quem para antes
+      data: { estado: 'aguardando_gates', falhasTecnicas: 49 },
     })
     await rodouOAgente()
     await avaliarEtapasEmGates(como(f), AGORA)
@@ -359,7 +360,7 @@ describe('avaliarEtapasEmGates', () => {
 
     await db.etapaOperacional.update({
       where: { id: etapaId },
-      data: { estado: 'aguardando_gates', correcoes: 2 },
+      data: { estado: 'aguardando_gates', correcoes: 50 },
     })
     await rodouOAgente()
     await avaliarEtapasEmGates(como(f), AGORA)
@@ -408,10 +409,12 @@ describe('avaliarEtapasEmGates', () => {
   test('volta aos gates no mesmo head depois de uma correção: decide de novo e escala no teto', async () => {
     const f = fonte()
     await evidencias(1, null)
+    // F3: perto do teto de segurança (50); o orçamento é quem para antes
+    await db.etapaOperacional.update({ where: { id: etapaId }, data: { correcoes: 48 } })
     for (let rodada = 1; rodada <= 3; rodada++) {
       await avaliarEtapasEmGates(como(f), AGORA)
       if (rodada < 3) {
-        expect(await etapa()).toMatchObject({ estado: 'pendente', correcoes: rodada })
+        expect(await etapa()).toMatchObject({ estado: 'pendente', correcoes: 48 + rodada })
         // a correção rodou sem push: o PR continua no mesmo head
         await rodouOAgente()
         await db.etapaOperacional.update({
@@ -429,7 +432,7 @@ describe('avaliarEtapasEmGates', () => {
   test('depois de escalar, a etapa retomada que volta ao mesmo head é decidida de novo (não fica presa)', async () => {
     const f = fonte()
     await evidencias(1, null)
-    await db.etapaOperacional.update({ where: { id: etapaId }, data: { correcoes: 2 } })
+    await db.etapaOperacional.update({ where: { id: etapaId }, data: { correcoes: 50 } })
     await avaliarEtapasEmGates(como(f), AGORA)
     expect((await etapa()).estado).toBe('bloqueada')
     // o dono retomou com as correções ainda em 2; o agente rodou e não mudou nada

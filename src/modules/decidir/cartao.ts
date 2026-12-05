@@ -19,6 +19,9 @@ export type Acao =
   | 'entregar_parcial'
   | 'encerrar'
   | 'concluir'
+  /** A parte que não sai (F3): pedir ao planejador que a divida, ou descartá-la. Só onde o cartão os oferece. */
+  | 'dividir'
+  | 'descartar'
 
 const ACOES_DE_PEDIDO = ['destino', 'guardar', 'recusar'] as const
 
@@ -28,7 +31,15 @@ export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   desenho: ['aprovar_desenho', 'ajustar_desenho'],
   decisao_da_fabrica: ['responder'],
   fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
-  trava: ['retomar', 'retomar_mais_forte', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
+  trava: [
+    'retomar',
+    'retomar_mais_forte',
+    'entregar_parcial',
+    'encerrar',
+    'aprovar_e_mergear',
+    'dividir',
+    'descartar',
+  ],
   concluir_etapa: ['concluir'],
   publicacao: [],
   planejamento: [],
@@ -54,15 +65,20 @@ export function cabeNoDesfecho(acao: Acao, desfecho: Desfecho | null): boolean {
   return desfecho === null || acao === 'encerrar'
 }
 
-/** O modelo mais forte só vale quando o cartão da trava v2 o oferece (há um degrau acima). */
-const ofereceOMaisForte = (item: ItemDaPilha) =>
-  item.trava?.acoes.some((a) => a.chave === 'retomar_mais_forte') ?? false
+/**
+ * Ações que só existem como botão do cartão da trava v2: o modelo mais forte (há um degrau acima) e as da
+ * parte que não sai (F3).
+ */
+export const SO_NO_CARTAO_DA_TRAVA: readonly Acao[] = ['retomar_mais_forte', 'dividir', 'descartar']
+
+const oCartaoOferece = (item: ItemDaPilha, acao: Acao) =>
+  item.trava?.acoes.some((a) => a.chave === acao) ?? false
 
 /** A ação vale para o item: está no tipo dele e cabe na espera e no desfecho da demanda. */
 function valeNoItem(item: ItemDaPilha, acao: Acao): boolean {
   return (
     ACOES_POR_TIPO[item.tipo].includes(acao) &&
-    (acao !== 'retomar_mais_forte' || ofereceOMaisForte(item)) &&
+    (!SO_NO_CARTAO_DA_TRAVA.includes(acao) || oCartaoOferece(item, acao)) &&
     cabeNaEspera(acao, esperaDo(item)) &&
     cabeNoDesfecho(acao, desfechoDo(item))
   )
@@ -80,8 +96,8 @@ export function acoesDoItem(
 ): Acao[] {
   return ACOES_POR_TIPO[tipo].filter(
     (a) =>
-      // o mais forte é um botão do cartão da trava v2, nunca uma proposta do agente legado
-      a !== 'retomar_mais_forte' &&
+      // os botões do cartão da trava v2 nunca são uma proposta do agente legado
+      !SO_NO_CARTAO_DA_TRAVA.includes(a) &&
       (a !== 'aprovar_e_mergear' || contexto.pr !== null) &&
       cabeNaEspera(a, espera) &&
       cabeNoDesfecho(a, desfecho),
@@ -112,6 +128,9 @@ export type Cartao =
   | { acao: 'entregar_parcial' }
   | { acao: 'encerrar'; desfecho?: Desfecho }
   | { acao: 'concluir'; etapa: string }
+  /** `resposta`: como dividir, nas palavras do dono (opcional). */
+  | { acao: 'dividir'; resposta: string | null }
+  | { acao: 'descartar' }
 
 export type EstadoDoCi = 'verde' | 'pendente' | 'vermelho' | 'ausente'
 
@@ -157,6 +176,8 @@ export const propostaDoAgenteSchema = z.discriminatedUnion('acao', [
   z.strictObject({ acao: z.literal('entregar_parcial') }),
   z.strictObject({ acao: z.literal('encerrar') }),
   z.strictObject({ acao: z.literal('concluir') }),
+  z.strictObject({ acao: z.literal('dividir'), resposta: opcional }),
+  z.strictObject({ acao: z.literal('descartar') }),
 ])
 
 type Proposta = z.infer<typeof propostaDoAgenteSchema>
@@ -253,6 +274,13 @@ function montar(item: ItemDaPilha, contexto: ContextoDoItem, p: Proposta): Resul
         }
       case 'concluir':
         return { ok: true, cartao: { acao: 'concluir', etapa: ref.etapaAtual } }
+      case 'dividir':
+        return {
+          ok: true,
+          cartao: { acao: 'dividir', resposta: opcionalAparado(p.resposta, LIMITE_DA_RESPOSTA) },
+        }
+      case 'descartar':
+        return { ok: true, cartao: { acao: 'descartar' } }
       case 'aprovar_e_mergear':
         return cartaoDeMerge(contexto)
       default:
@@ -329,6 +357,8 @@ export function cartaoDaRespostaRapida(
   if (chave === 'pedir_mudanca') return { faltam: ['texto'], base: { acao: 'pedir_mudanca' } }
   // a instrução da retomada (D6): o cartão de retomar, com o foco no texto
   if (chave === 'retomar_com_instrucao') return { faltam: ['resposta'], base: { acao: 'retomar' } }
+  // "Dividir mais" (F3): o dono pode escrever como dividir (o texto é opcional)
+  if (chave === 'dividir') return { faltam: ['resposta'], base: { acao: 'dividir' } }
   const r = validarCartao(item, contexto, { acao: chave })
   if (!r.ok) throw new ErroDeDominio(r.motivo)
   return { cartao: r.cartao }
@@ -348,6 +378,8 @@ export type Efeito =
   | { tipo: 'retomar'; demandaId: string; resposta?: string; maisForte?: true }
   | { tipo: 'entregar_parcial'; demandaId: string }
   | { tipo: 'concluir_etapa'; demandaId: string; chave: string }
+  | { tipo: 'dividir_parte'; demandaId: string; resposta?: string }
+  | { tipo: 'descartar_parte'; demandaId: string }
   | { tipo: 'responder_issue'; repositorio: string; numero: number; comentario: string }
   | {
       tipo: 'mergear_pr'
@@ -399,6 +431,14 @@ export function efeitoDoCartao(item: ItemDaPilha, cartao: Cartao): Efeito {
         return { tipo: 'entregar_parcial', demandaId }
       case 'concluir':
         return { tipo: 'concluir_etapa', demandaId, chave: cartao.etapa }
+      case 'dividir':
+        return {
+          tipo: 'dividir_parte',
+          demandaId,
+          ...(cartao.resposta !== null ? { resposta: cartao.resposta } : {}),
+        }
+      case 'descartar':
+        return { tipo: 'descartar_parte', demandaId }
       // Depois do merge, a retomada avisa a Fábrica, que confere o PR e segue a correção.
       case 'aprovar_e_mergear':
         return {

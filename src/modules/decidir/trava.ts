@@ -6,8 +6,18 @@ import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import { modeloMaisForte } from '@/modules/fabrica-operacao/contas'
 
 export interface AcaoDaTrava {
-  /** `retomar_com_instrucao` abre o cartão de retomar pedindo a instrução (D6); o mais forte grava o modelo (D7). */
-  chave: 'retomar' | 'retomar_com_instrucao' | 'retomar_mais_forte' | 'encerrar'
+  /**
+   * `retomar_com_instrucao` abre o cartão de retomar pedindo a instrução (D6); o mais forte grava o modelo (D7).
+   * `dividir`, `adiar` e `descartar` são da parte que não sai (F3): adiar é o "Deixar para amanhã" do item.
+   */
+  chave:
+    | 'retomar'
+    | 'retomar_com_instrucao'
+    | 'retomar_mais_forte'
+    | 'encerrar'
+    | 'dividir'
+    | 'adiar'
+    | 'descartar'
   rotulo: string
 }
 
@@ -15,6 +25,8 @@ export interface CartaoDaTrava {
   pergunta: string
   recomendacao: string | null
   acoes: AcaoDaTrava[]
+  /** O que cada botão faz, em uma linha (só onde os botões não se explicam sozinhos). */
+  ajuda?: string
   prUrl: string | null
   fatos: { oQueE: string; oQueAconteceu: string; oQueJaTentei: string[] }
   tecnico: string
@@ -43,6 +55,15 @@ export function oQueAconteceu(motivo: string): string {
   return linha.length > 240 ? `${linha.slice(0, 239)}…` : linha
 }
 
+const PARTE_QUE_NAO_SAI = /^parte que não sai: (\d+) execuções em (\d+(?:\.\d+)?) h/
+
+/** O segundo estouro do orçamento em linguagem simples (sem o prefixo do motor). */
+function oQueAconteceuNaParte(motivo: string): string {
+  const m = PARTE_QUE_NAO_SAI.exec(motivo.trim())
+  if (!m) return oQueAconteceu(motivo)
+  return `A Fábrica tentou ${m[1]} vezes em ${m[2]!.replace('.', ',')} h, refez o plano desta parte e tentou de novo.`
+}
+
 function ondeAjustar(motivo: string): string {
   if (/chave|orçamento/i.test(motivo)) return 'a conta e a chave de API em Fábrica › Cotas'
   if (/contêiner|comando inválido|manifest|pull access|repository does not exist/i.test(motivo)) {
@@ -63,6 +84,20 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
   }
   const comum = { prUrl: d.prUrl, fatos, tecnico: d.motivo }
   switch (d.categoria) {
+    case 'parte_que_nao_sai':
+      return {
+        ...comum,
+        fatos: { ...fatos, oQueAconteceu: oQueAconteceuNaParte(d.motivo) },
+        pergunta: 'Esta parte não sai. Como seguimos?',
+        recomendacao: 'Recomendo: dividir em partes menores.',
+        acoes: [
+          { chave: 'dividir', rotulo: 'Dividir mais' },
+          { chave: 'adiar', rotulo: 'Adiar' },
+          { chave: 'descartar', rotulo: 'Descartar' },
+        ],
+        ajuda:
+          'Dividir pede ao planejador para quebrar a parte (você pode escrever como). Adiar deixa a demanda esperando. Descartar cancela a parte e fecha o PR.',
+      }
     case 'configuracao':
       return {
         ...comum,

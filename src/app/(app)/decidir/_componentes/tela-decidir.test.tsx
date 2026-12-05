@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import {
   abrirItemAcao,
+  amanhaAcao,
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
@@ -528,6 +529,48 @@ describe('TelaDecidir', () => {
     expect(vi.mocked(responderRapidoAcao).mock.calls[0]![0]).toBe('conv-7')
     expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('retomar')
     fetchMock.mockImplementation(async () => new Response(JSON.stringify(corpo()), { status: 200 }))
+  })
+
+  test('"Adiar" da parte que não sai deixa o item para amanhã, sem passar pela conversa (F3)', async () => {
+    const parte: ItemDaPilha = {
+      ...item(9),
+      chave: 'demanda:d9:travada:9',
+      tipo: 'trava',
+      pergunta: 'Esta parte não sai. Como seguimos?',
+      trava: {
+        pergunta: 'Esta parte não sai. Como seguimos?',
+        recomendacao: 'Recomendo: dividir em partes menores.',
+        acoes: [
+          { chave: 'dividir', rotulo: 'Dividir mais' },
+          { chave: 'adiar', rotulo: 'Adiar' },
+          { chave: 'descartar', rotulo: 'Descartar' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(9).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(amanhaAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[parte]}
+        guardados={[]}
+        conversas={{ [parte.chave]: 'conv-9' }}
+        inicial={parte.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Adiar' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(amanhaAcao).toHaveBeenCalledWith(parte.chave)
+    expect(responderRapidoAcao).not.toHaveBeenCalled()
   })
 
   test('"Tentar de novo com uma instrução" abre o cartão de retomar pedindo a instrução (D6)', async () => {

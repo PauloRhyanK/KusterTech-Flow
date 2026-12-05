@@ -89,7 +89,15 @@ describe('ACOES_POR_TIPO', () => {
       desenho: ['aprovar_desenho', 'ajustar_desenho'],
       decisao_da_fabrica: ['responder'],
       fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
-      trava: ['retomar', 'retomar_mais_forte', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
+      trava: [
+        'retomar',
+        'retomar_mais_forte',
+        'entregar_parcial',
+        'encerrar',
+        'aprovar_e_mergear',
+        'dividir',
+        'descartar',
+      ],
       concluir_etapa: ['concluir'],
       // O aviso da publicação não fecha por cartão: resolve-se na tela Publicação.
       publicacao: [],
@@ -897,5 +905,62 @@ describe('ações do cartão da trava v2 (D5, D6, D7)', () => {
     expect(() => efeitoDoCartao(semForte, { acao: 'retomar_mais_forte', resposta: null })).toThrow(
       ErroDeDominio,
     )
+  })
+})
+
+describe('ações do cartão "Esta parte não sai" (F3)', () => {
+  const parte = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada' }),
+    trava: {
+      pergunta: 'Esta parte não sai. Como seguimos?',
+      recomendacao: 'Recomendo: dividir em partes menores.',
+      acoes: [
+        { chave: 'dividir', rotulo: 'Dividir mais' },
+        { chave: 'adiar', rotulo: 'Adiar' },
+        { chave: 'descartar', rotulo: 'Descartar' },
+      ],
+      prUrl: null,
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+
+  it('"Dividir mais" pede o texto opcional e vira o pedido ao planejador', () => {
+    expect(cartaoDaRespostaRapida(parte(), SEM_PR, 'dividir')).toEqual({
+      faltam: ['resposta'],
+      base: { acao: 'dividir' },
+    })
+    expect(validarCartao(parte(), SEM_PR, { acao: 'dividir', resposta: '  ' })).toEqual({
+      ok: true,
+      cartao: { acao: 'dividir', resposta: null },
+    })
+    expect(efeitoDoCartao(parte(), { acao: 'dividir', resposta: 'tela antes' })).toEqual({
+      tipo: 'dividir_parte',
+      demandaId: 'd1',
+      resposta: 'tela antes',
+    })
+    expect(efeitoDoCartao(parte(), { acao: 'dividir', resposta: null })).toEqual({
+      tipo: 'dividir_parte',
+      demandaId: 'd1',
+    })
+  })
+
+  it('"Descartar" vira o descarte da parte', () => {
+    expect(cartaoDaRespostaRapida(parte(), SEM_PR, 'descartar')).toEqual({
+      cartao: { acao: 'descartar' },
+    })
+    expect(efeitoDoCartao(parte(), { acao: 'descartar' })).toEqual({
+      tipo: 'descartar_parte',
+      demandaId: 'd1',
+    })
+  })
+
+  it('dividir e descartar só valem onde o cartão os oferece; o agente legado não os propõe', () => {
+    const legado = itemDeDemanda('trava', { espera: 'travada' })
+    expect(validarCartao(legado, SEM_PR, { acao: 'dividir' }).ok).toBe(false)
+    expect(validarCartao(legado, SEM_PR, { acao: 'descartar' }).ok).toBe(false)
+    expect(() => efeitoDoCartao(legado, { acao: 'descartar' })).toThrow(ErroDeDominio)
+    expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('dividir')
+    expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('descartar')
   })
 })

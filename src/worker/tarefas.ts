@@ -1,3 +1,4 @@
+import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
 import { log } from '@/lib/log'
 import { modulosAtivos, type ModuloId } from '@/lib/modulos'
 import { sincronizarExecucoesWarren } from '@/modules/desenvolvimento/sincronizacao'
@@ -80,6 +81,10 @@ export function criarTarefasDoCiclo(d: {
         const r = await avaliarEtapasEmGates(d.obterFonte(), agora)
         if (r.mergeadas > 0)
           log.info({ tarefa: 'avaliar-gates-da-fabrica', ...r }, 'gates da Fábrica')
+        // F3: a etapa que estourou o orçamento para; o planejamento a refaz ou o dono decide
+        const estouradas = await aplicarOrcamentos(agora)
+        if (estouradas > 0)
+          log.info({ tarefa: 'avaliar-gates-da-fabrica', estouradas }, 'orçamento por etapa')
       },
     },
     {
