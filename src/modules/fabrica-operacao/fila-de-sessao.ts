@@ -27,6 +27,13 @@ const LIMITE_DAS_INSTRUCOES = 4000
 /** A etapa externa nesses estados nasce de novo com um head novo (a sessão corrigiu e pôs o rótulo). */
 const REABRE: readonly string[] = ['cancelada', 'bloqueada', 'pendente']
 
+/**
+ * A etapa externa anterior segura o PR: na fila (o avaliador cuida do head novo), já mergeada, ou parada no mesmo
+ * head que o gate julgou (um push durante a fila muda o head sem evento de entrada; reabrir apagaria o juízo).
+ */
+const seguraOPr = (e: { estado: string; headSha: string | null } | null, head: string) =>
+  e !== null && (!REABRE.includes(e.estado) || e.headSha === head)
+
 /** O comando de `verificacaoDaSessao` no config da base; `null` sem ele (ou com JSON inválido). */
 export function verificacaoDaSessao(config: string | null): string | null {
   if (config === null) return null
@@ -104,10 +111,9 @@ async function receberUm(
   const anterior = await db.etapaOperacional.findFirst({
     where: { externa: true, prUrl: pr.urlHtml },
     orderBy: { criadaEm: 'desc' },
-    select: { estado: true },
+    select: { estado: true, headSha: true },
   })
-  // na fila (o avaliador cuida do head novo) ou já mergeada: nada a receber
-  if (anterior && !REABRE.includes(anterior.estado)) return false
+  if (seguraOPr(anterior, pr.head)) return false
 
   const verificacao = verificacaoDaSessao(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
   if (verificacao === null) {
@@ -142,10 +148,11 @@ async function receberUm(
       select: {
         id: true,
         estado: true,
+        headSha: true,
         revisao: { select: { plano: { select: { demanda: true } } } },
       },
     })
-    if (ultima && !REABRE.includes(ultima.estado)) return false
+    if (seguraOPr(ultima, pr.head)) return false
     const demanda = ultima?.revisao.plano.demanda
     if (ultima && demanda && demanda.encerrada === null && demanda.entregueEm === null) {
       // a mesma etapa nasce de novo, com o head novo e sem o que a tentativa anterior deixou

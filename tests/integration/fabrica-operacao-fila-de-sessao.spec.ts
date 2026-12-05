@@ -442,6 +442,48 @@ describe('receberPrsDeSessao (F2b)', () => {
     expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(2)
   })
 
+  test('push na fila e o head novo vai ao dono: o rótulo não reabre nem comenta de novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    const H2 = 'f'.repeat(40)
+    f.pr = { ...f.pr!, head: H2, arquivos: ['prisma/schema.prisma'] }
+    await avaliarEtapasEmGates(como(f), AGORA) // grava o head novo
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: e!.id, tipo: 'verificacao', sha: H2, dados: { codigo: 0, shaBase: MAIN } },
+    })
+    await db.evidenciaDaEtapa.create({
+      data: {
+        etapaId: e!.id,
+        tipo: 'revisao',
+        sha: H2,
+        dados: { resultado: 'aprovado', achados: [] },
+      },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'bloqueada', headSha: H2 })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'bloqueada', headSha: H2 })
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(1)
+  })
+
+  test('push na fila, reprovado no head novo e rotulado de novo sem push: nada muda', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    const H2 = 'f'.repeat(40)
+    f.pr = { ...f.pr!, head: H2 }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: e!.id, tipo: 'verificacao', sha: H2, dados: { codigo: 1, saida: 'x' } },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'cancelada', headSha: H2 })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(1)
+  })
+
   test('fork, base que não é o branch padrão e projeto fora do motor v2 ficam de fora', async () => {
     const f = new FonteFalsa()
     f.rotulados = [
