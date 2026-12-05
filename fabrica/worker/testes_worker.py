@@ -329,6 +329,43 @@ class WorkerTest(unittest.TestCase):
         self.worker_com(f, gh, None, comandos).ciclo()
         self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "fora_do_escopo")
 
+    def test_mudar_changelog_e_fora_do_escopo(self):
+        self.com_config(versionamento={"arquivos": ["CHANGELOG.md"]})
+        f, comandos = FlowFalso([tarefa(instrucoes="ESCREVE_CHANGELOG", arquivos=["**"])]), []
+        self.worker_com(f, GitHubFalso(), None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "fora_do_escopo"))
+        self.assertIn("CHANGELOG.md", r["resumo"])
+
+    def test_mudar_o_campo_version_e_fora_do_escopo(self):
+        self.com_config(versionamento={"campoDoPackage": True})
+        semente = self.remoto.parent / "semente"
+        (semente / "package.json").write_text('{"name": "x", "version": "1.8.0"}\n')
+        git("add", "package.json", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pkg", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        f, comandos = FlowFalso([tarefa(instrucoes="SOBE_VERSAO", arquivos=["**"])]), []
+        self.worker_com(f, GitHubFalso(), None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["motivo"], "fora_do_escopo")
+        self.assertIn("package.json (campo version)", r["resumo"])
+
+    def test_correcao_que_desfaz_o_que_foi_recusado_vira_sem_mudancas_e_nao_erro_de_git(self):
+        self.com_config(verificacao={"imagem": "node:22"}, protegidos=["volta_*"])
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/22222222", cwd=semente)
+        (semente / "notas.txt").write_text("ok\n")
+        git("add", "notas.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        t = tarefa(instrucoes="PLANTA_VOLTA", arquivos=["**"], verificacao="pnpm test",
+                   prUrl="https://github.com/dono/repo/pull/9", correcao="corrija")
+        f, comandos = FlowFalso([t]), []
+        self.worker_com(f, GitHubFalso(), self.verificador(0), comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
+
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
         self.worker_com(f, gh, None, comandos).ciclo()
@@ -559,7 +596,8 @@ class WorkerTest(unittest.TestCase):
         w = self.worker(f)
         w.verificador = lambda repo_dir, s, comando, *, conteiner: {"sha": s, "codigo": 0, "saida": ""}
         w.ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "verificacao", "sha": sha, "codigo": 0})
+        main = git("rev-parse", "main", cwd=self.remoto)
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "verificacao", "sha": sha, "codigo": 0, "shaBase": main})
 
     def test_verificar_vermelho_leva_o_erro_sem_o_token_do_github(self):
         sha = self._branch_no_remoto()
@@ -575,7 +613,8 @@ class WorkerTest(unittest.TestCase):
         w.ciclo()
         self.assertEqual(
             f.enviados[0][1]["resultado"],
-            {"tipo": "verificacao", "sha": sha, "codigo": 1, "saida": "clone com *** ***\nERRO: grep achou nomeAntigo"},
+            {"tipo": "verificacao", "sha": sha, "codigo": 1, "shaBase": git("rev-parse", "main", cwd=self.remoto),
+             "saida": "clone com *** ***\nERRO: grep achou nomeAntigo"},
         )
 
     def test_revisar_sem_veredito_e_saida_invalida(self):

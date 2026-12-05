@@ -243,6 +243,7 @@ model RepositorioGitHub {
   consertosDePublicacao      PedidoDeConserto[]
   sistemasConectados         SistemaConectado[]
   etapasOperacionais         EtapaOperacional[]
+  itensDaFila                ItemDaFila[]
 
   @@index([projetoId])
 }
@@ -1604,6 +1605,29 @@ model RevisaoDoPlano {
   @@unique([planoId, numero])
 }
 
+/// Fila do main (F2a da esteira): um PR por vez em cada repositório, mergeado depois de verificado sobre o main
+/// atual. No máximo um `na_vez` por repositório e um aberto por etapa: índices parciais escritos à mão na
+/// migration `20261211000000_fila_do_main`.
+model ItemDaFila {
+  id            String            @id @default(uuid())
+  repositorioId String
+  prNumero      Int
+  prUrl         String
+  /// `etapa` (F2a) ou `sessao` (F2b).
+  origem        String            @default("etapa")
+  etapaId       String?
+  /// aguardando | na_vez | mergeado | devolvido | cancelado
+  estado        String            @default("aguardando")
+  headSha       String
+  motivo        String?
+  entrouEm      DateTime          @default(now())
+  atualizadoEm  DateTime          @updatedAt
+  repositorio   RepositorioGitHub @relation(fields: [repositorioId], references: [id], onDelete: Cascade)
+  etapa         EtapaOperacional? @relation(fields: [etapaId], references: [id], onDelete: Cascade)
+
+  @@index([repositorioId, estado])
+}
+
 model EtapaOperacional {
   id                 String                @id @default(uuid())
   revisaoId          String
@@ -1643,6 +1667,7 @@ model EtapaOperacional {
   repositorio        RepositorioGitHub     @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
   execucoes          ExecucaoOperacional[]
   evidencias         EvidenciaDaEtapa[]
+  itensDaFila        ItemDaFila[]
 
   @@unique([revisaoId, chave])
   @@index([estado, proximaTentativaEm])

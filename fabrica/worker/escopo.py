@@ -27,6 +27,29 @@ def protegidos_da_config(texto: str | None) -> list[str]:
     return [g for g in lista if isinstance(g, str) and g] if isinstance(lista, list) else []
 
 
+def versionamento_da_config(texto: str | None) -> tuple[list[str], bool]:
+    """`(arquivos, campoDoPackage)` de `versionamento` no `.fabrica/config.json` (F2a): são da publicação."""
+    try:
+        dados = json.loads(texto or "")
+    except ValueError:
+        return [], False
+    bloco = dados.get("versionamento") if isinstance(dados, dict) else None
+    if not isinstance(bloco, dict):
+        return [], False
+    lista = bloco.get("arquivos")
+    arquivos = [g for g in lista if isinstance(g, str) and g] if isinstance(lista, list) else []
+    return arquivos, bloco.get("campoDoPackage") is True
+
+
+def versao_do_package(texto: str | None) -> str | None:
+    try:
+        dados = json.loads(texto or "")
+    except ValueError:
+        return None
+    versao = dados.get("version") if isinstance(dados, dict) else None
+    return versao if isinstance(versao, str) else None
+
+
 def _casa_algum(caminho: str, globs) -> bool:
     return any(casa_glob(caminho, g) for g in globs)
 

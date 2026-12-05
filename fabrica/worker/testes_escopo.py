@@ -1,6 +1,6 @@
 import unittest
 
-from escopo import PROTEGIDOS_FIXOS, fora_do_escopo, protegidos_da_config
+from escopo import PROTEGIDOS_FIXOS, fora_do_escopo, protegidos_da_config, versao_do_package, versionamento_da_config
 
 
 class TestesDoEscopo(unittest.TestCase):
@@ -49,6 +49,20 @@ class TestesDoEscopo(unittest.TestCase):
 
     def test_sem_repetir_e_na_ordem(self):
         self.assertEqual(fora_do_escopo(["b", "a", "b"], ["src/**"], []), ["b", "a"])
+
+
+class TestesDaVersao(unittest.TestCase):
+    def test_versionamento_da_config(self):
+        texto = '{"versionamento": {"arquivos": ["CHANGELOG.md", "versoes/**", 3], "campoDoPackage": true}}'
+        self.assertEqual(versionamento_da_config(texto), (["CHANGELOG.md", "versoes/**"], True))
+        self.assertEqual(versionamento_da_config('{"versionamento": "x"}'), ([], False))
+        self.assertEqual(versionamento_da_config(None), ([], False))
+
+    def test_versao_do_package(self):
+        self.assertEqual(versao_do_package('{"version": "1.8.0"}'), "1.8.0")
+        self.assertIsNone(versao_do_package('{"name": "x"}'))
+        self.assertIsNone(versao_do_package("quebrado"))
+        self.assertIsNone(versao_do_package(None))
 
 
 if __name__ == "__main__":

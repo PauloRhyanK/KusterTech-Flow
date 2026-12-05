@@ -29,6 +29,7 @@ import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
 import checagem  # noqa: E402
+import vaga as vaga_  # noqa: E402
 import escopo  # noqa: E402
 import ambiente  # noqa: E402
 import planejamento  # noqa: E402
@@ -457,11 +458,15 @@ class Worker:
                 self._conta.binario, modelo, cancelar,
             )
         if finalidade == "verificar":
-            return gates_do_pr.verificar(
-                tarefa, self.workspace, url, base, cabecalho, self.verificador,
-                # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
-                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
-            )
+            try:
+                return gates_do_pr.verificar(
+                    tarefa, self.workspace, url, base, cabecalho, self.verificador,
+                    # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
+                    segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                    vaga=lambda: vaga_.vaga_de_verificacao(cancelar),
+                )
+            except vaga_.VagaCancelada:
+                return {"tipo": "cancelada"}
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
@@ -501,6 +506,12 @@ class Worker:
                 return sem_pr("sem_mudancas", saida.texto)
             config_da_base = self.workspace.ler_na_base(copia, base, ".fabrica/config.json")
             protegidos = [*escopo.PROTEGIDOS_FIXOS, *escopo.protegidos_da_config(config_da_base)]
+            # F2a: versão, CHANGELOG e notas são da publicação, nunca da etapa
+            versao_nunca, campo_da_versao = escopo.versionamento_da_config(config_da_base)
+            versao_da_base = (
+                escopo.versao_do_package(self.workspace.ler_na_base(copia, base, "package.json"))
+                if campo_da_versao else None
+            )
             checar = checagem.checagem_da_config(config_da_base, tarefa.get("verificacao") or "")
             if isinstance(checar, str):
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(checar)}
@@ -510,9 +521,11 @@ class Worker:
                 if restantes:
                     return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
                 mudados = self.workspace.arquivos_mudados(copia, base)
-                if not mudados:
+                if not mudados or not self.workspace.mudou_desde_o_head(copia):
                     return sem_pr("sem_mudancas", saida.texto)
-                problema = self._problema_antes_do_push(tarefa, copia, mudados, protegidos, checar, cabecalho)
+                problema = self._problema_antes_do_push(
+                    tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
+                )
                 if problema is None:
                     break
                 if "falha" in problema:
@@ -767,17 +780,28 @@ class Worker:
             self._custo = (self._custo or 0.0) + custo
         return saida
 
-    def _problema_antes_do_push(self, tarefa, copia, mudados, protegidos, checar, cabecalho) -> dict | None:
+    def _problema_antes_do_push(
+        self, tarefa, copia, mudados, protegidos, checar, cabecalho, nunca=(), campo_da_versao=False, versao_da_base=None,
+    ) -> dict | None:
         """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta."""
-        fora = escopo.fora_do_escopo(mudados, tarefa.get("arquivos") or [], protegidos)
+        fora = escopo.fora_do_escopo(mudados, tarefa.get("arquivos") or [], protegidos, nunca)
+        if campo_da_versao and "package.json" in mudados:
+            pacote = copia.limpa / "package.json"
+            atual = escopo.versao_do_package(pacote.read_text(errors="replace") if pacote.is_file() else None)
+            if atual != versao_da_base:
+                fora.append("package.json (campo version)")
         if fora:
             return {"motivo": "fora_do_escopo", "resumo": "\n".join(f"- {a}" for a in fora)}
         if checar is None:
             return None
-        r = checagem.rodar_checagem(
-            self.workspace, copia, self.verificador or gates_do_pr.verificacao_do_kit.verificar, checar, mudados,
-            segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
-        )
+        try:
+            r = checagem.rodar_checagem(
+                self.workspace, copia, self.verificador or gates_do_pr.verificacao_do_kit.verificar, checar, mudados,
+                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                vaga=lambda: vaga_.vaga_de_verificacao(self._cancelar_atual),
+            )
+        except vaga_.VagaCancelada:
+            return {"falha": {"tipo": "cancelada"}}
         if r.get("ok"):
             return None
         if "falha" in r:

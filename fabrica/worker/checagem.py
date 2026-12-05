@@ -3,6 +3,7 @@
 Roda no mesmo contêiner da verificação (o `verificacao` do `.fabrica/config.json` da base), sobre um commit local
 que nunca sai da máquina, com o prazo da checagem. A config vem sempre da base: o agente não afrouxa a checagem.
 """
+import contextlib
 import json
 import shlex
 
@@ -43,12 +44,14 @@ def checagem_da_config(texto_da_base: str | None, verificacao_da_etapa: str):
     return {"comando": comando, "conteiner": {**dados["verificacao"], "prazo": prazo}}
 
 
-def rodar_checagem(ws, copia, verificador, checagem: dict, mudados: list[str], segredos=()) -> dict:
+def rodar_checagem(ws, copia, verificador, checagem: dict, mudados: list[str], segredos=(), vaga=None) -> dict:
     """`{"ok": True}`, `{"ok": False, "saida"}` ou `{"falha": resultado_do_contrato}`; o commit local sempre sai."""
     comando = checagem["comando"].replace("$ARQUIVOS", " ".join(shlex.quote(m) for m in mudados))
     sha = ws.commitar_local(copia, "fabrica: checagem rápida")
     try:
-        r = verificador(str(copia.limpa), sha, comando, conteiner=checagem["conteiner"])
+        # F2a: uma verificação por vez em cada máquina; o prazo só conta depois da vaga
+        with (vaga or contextlib.nullcontext)():
+            r = verificador(str(copia.limpa), sha, comando, conteiner=checagem["conteiner"])
     finally:
         ws.desfazer_commit_local(copia)
     if r.get("interno") or r.get("imagemIndisponivel"):
