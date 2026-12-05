@@ -179,6 +179,8 @@ function tituloDaEspera(l: LinhaDeDemanda): string {
       return `${l.titulo}: o teste no navegador falhou duas vezes`
     case 'concluir_etapa':
       return `Concluir ${l.rotuloDaEtapa} de ${l.titulo}`
+    case 'triagem':
+      return `Triagem do pedido ${l.titulo}`
   }
 }
 

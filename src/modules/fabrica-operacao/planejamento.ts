@@ -88,6 +88,8 @@ import {
   depoisDaFalhaDoAtendimento,
   pegarAtendimento,
 } from './atendimento'
+import { FINALIDADE_DA_ANALISE } from './analise'
+import { aplicarDaAnalise, depoisDaFalhaDaAnalise, pegarAnalise } from './analise-service'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -284,7 +286,12 @@ async function demandasEmPlanejamento(tx: Tx) {
       motor: 'v2',
       encerrada: null,
       entregueEm: null,
-      OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }],
+      AND: [
+        { OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }] },
+        // o pedido de usuário em triagem só planeja depois da análise e do sim do dono (F4); `espera` é
+        // nula na maioria, e `not` sozinho deixaria as nulas de fora
+        { OR: [{ espera: null }, { espera: { not: 'triagem' } }] },
+      ],
     },
     orderBy: { criadaEm: 'asc' },
     select: { id: true },
@@ -662,6 +669,9 @@ export async function pegarTurno(
     if (planeja && !bloqueado('critico')) {
       const atendimento = await pegarAtendimento(tx, workerId, agora, rota)
       if (atendimento) return atendimento
+      // o pedido de usuário em triagem (F4): a análise vem antes do planejamento (e é curta)
+      const analise = await pegarAnalise(tx, workerId, agora, rota)
+      if (analise) return analise
     }
     for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
@@ -1060,10 +1070,12 @@ async function falhar(
       turno.finalidade === FINALIDADE_DO_ATENDIMENTO
         ? // cada mensagem do dono conta as falhas dela
           { finalidade: FINALIDADE_DO_ATENDIMENTO, motivo: turno.motivo }
-        : {
-            demandaId,
-            finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
-          }
+        : turno.finalidade === FINALIDADE_DA_ANALISE
+          ? { demandaId, finalidade: FINALIDADE_DA_ANALISE }
+          : {
+              demandaId,
+              finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
+            }
   }
   const recentes = await tx.turnoDePlanejamento.findMany({
     where: {
@@ -1111,6 +1123,8 @@ async function falhar(
   if (turno.finalidade === FINALIDADE_DO_ATENDIMENTO) {
     await depoisDaFalhaDoAtendimento(tx, turno, resultado, agora)
   }
+  // a análise do pedido (F4): na terceira falha a demanda vai ao Decidir sem a análise
+  if (turno.finalidade === FINALIDADE_DA_ANALISE) await depoisDaFalhaDaAnalise(tx, turno, agora)
   // o pedido de especialista também (E12)
   if (turno.finalidade === 'especialista') await devolverPedidosDeEspecialistaParados(tx, agora)
 }
@@ -1470,25 +1484,28 @@ export async function receberResultadoDoTurno(
           ? aplicarDaConversa
           : turno.finalidade === FINALIDADE_DO_ATENDIMENTO
             ? aplicarDoAtendente
-            : turno.finalidade === 'especialista'
-              ? aplicarDoEspecialista
-              : turno.finalidade === 'desenhar'
-                ? aplicarDoDesenho
-                : turno.finalidade === 'consolidar'
-                  ? aplicarDaConsolidacao
-                  : turno.finalidade === 'criticar_plano'
-                    ? aplicarDaCriticaDoPlano
-                    : turno.finalidade === 'planejar'
-                      ? aplicarDoPlanejador
-                      : turno.finalidade === 'testar'
-                        ? aplicarDoTeste
-                        : aplicarDoCritico
+            : turno.finalidade === FINALIDADE_DA_ANALISE
+              ? aplicarDaAnalise
+              : turno.finalidade === 'especialista'
+                ? aplicarDoEspecialista
+                : turno.finalidade === 'desenhar'
+                  ? aplicarDoDesenho
+                  : turno.finalidade === 'consolidar'
+                    ? aplicarDaConsolidacao
+                    : turno.finalidade === 'criticar_plano'
+                      ? aplicarDaCriticaDoPlano
+                      : turno.finalidade === 'planejar'
+                        ? aplicarDoPlanejador
+                        : turno.finalidade === 'testar'
+                          ? aplicarDoTeste
+                          : aplicarDoCritico
         // revisão do #384: o agente do Estúdio pode ter lido um segredo (código do projeto, reunião) e copiado na
         // resposta; todo texto livre sai mascarado antes de gravar (o HTML de tela e os arquivos ficam como vieram)
         // o atendente leu o repositório: a resposta dele também sai mascarada
         const saida =
           (DO_ESTUDIO as readonly string[]).includes(turno.finalidade) ||
-          turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+          turno.finalidade === FINALIDADE_DO_ATENDIMENTO ||
+          turno.finalidade === FINALIDADE_DA_ANALISE
             ? mascararTextos(r.saida)
             : r.saida
         const ok = await aplicar(tx, turno, r.modelo, saida, agora, r.arquivos)

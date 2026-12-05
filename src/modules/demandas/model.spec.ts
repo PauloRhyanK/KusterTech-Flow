@@ -21,6 +21,7 @@ import {
   duracaoDaEspera,
   inicioDaEspera,
   tempoDeEspera,
+  triar,
   type EtapaDefinida,
 } from './model'
 
@@ -345,5 +346,15 @@ describe('retomadaComDesfecho', () => {
     expect(retomadaComDesfecho('travada', null)).toBeNull()
     expect(retomadaComDesfecho('teste_falhou', desfecho)).toBeNull()
     expect(retomadaComDesfecho(null, desfecho)).toBeNull()
+  })
+})
+
+describe('triar (F4: triagem na entrada)', () => {
+  test('pedido de usuário nasce em triagem', () => {
+    expect(triar('usuario')).toBe('triagem')
+  })
+
+  test.each(['flow', 'sessao', 'glitchtip', 'fabrica'] as const)('%s segue direto', (origem) => {
+    expect(triar(origem)).toBeNull()
   })
 })

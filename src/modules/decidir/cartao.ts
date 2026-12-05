@@ -24,12 +24,17 @@ export type Acao =
   | 'descartar'
   /** A trava da demanda inteira: o texto do dono vai à conversa de planejamento. Só onde o cartão o oferece. */
   | 'explicar'
+  /** O pedido de usuário em triagem (F4): aceitar, aceitar com o texto ajustado ou recusar. */
+  | 'aceitar_pedido'
+  | 'ajustar_pedido'
+  | 'recusar_pedido'
 
 const ACOES_DE_PEDIDO = ['destino', 'guardar', 'recusar'] as const
 
 export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   pedido: ACOES_DE_PEDIDO,
   nao_classificada: ACOES_DE_PEDIDO,
+  triagem: ['aceitar_pedido', 'ajustar_pedido', 'recusar_pedido'],
   desenho: ['aprovar_desenho', 'ajustar_desenho'],
   decisao_da_fabrica: ['responder'],
   fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
@@ -141,6 +146,11 @@ export type Cartao =
   | { acao: 'descartar' }
   /** O que a Fábrica deve fazer, nas palavras do dono (obrigatório). */
   | { acao: 'explicar'; texto: string }
+  | { acao: 'aceitar_pedido' }
+  /** O texto que vira a descrição da demanda (obrigatório). */
+  | { acao: 'ajustar_pedido'; texto: string }
+  /** A resposta que vai ao usuário pelo andamento do relato (opcional; sem ela, a resposta padrão). */
+  | { acao: 'recusar_pedido'; resposta: string | null }
 
 export type EstadoDoCi = 'verde' | 'pendente' | 'vermelho' | 'ausente'
 
@@ -156,6 +166,8 @@ const LIMITE_DO_ESCOPO = 500
 const LIMITE_DA_RESPOSTA = 1000
 const LIMITE_DO_COMENTARIO = 2000
 const LIMITE_DO_AJUSTE = 500
+/** O texto ajustado vira a descrição da demanda (o limite dela). */
+export const LIMITE_DO_PEDIDO_AJUSTADO = 4000
 
 // Os limites são conferidos depois de aparar (motivo próprio); o esquema só barra o formato.
 const textoLivre = z.string().max(20_000)
@@ -189,6 +201,9 @@ export const propostaDoAgenteSchema = z.discriminatedUnion('acao', [
   z.strictObject({ acao: z.literal('dividir'), resposta: opcional }),
   z.strictObject({ acao: z.literal('descartar') }),
   z.strictObject({ acao: z.literal('explicar'), texto: textoLivre.nullish() }),
+  z.strictObject({ acao: z.literal('aceitar_pedido') }),
+  z.strictObject({ acao: z.literal('ajustar_pedido'), texto: textoLivre.nullish() }),
+  z.strictObject({ acao: z.literal('recusar_pedido'), resposta: opcional }),
 ])
 
 type Proposta = z.infer<typeof propostaDoAgenteSchema>
@@ -199,6 +214,7 @@ const NAO_VALE = 'Esta ação não vale para este item.'
 const LIMITE = 'O texto passou do limite.'
 const SEM_PR = 'O PR não pôde ser lido; abra no GitHub.'
 const SEM_EXPLICACAO = 'Escreva o que a Fábrica deve fazer.'
+export const SEM_PEDIDO_AJUSTADO = 'Escreva o texto ajustado do pedido.'
 
 class ForaDoLimite extends Error {}
 
@@ -300,6 +316,26 @@ function montar(item: ItemDaPilha, contexto: ContextoDoItem, p: Proposta): Resul
           cartao: { acao: 'explicar', texto: obrigatorioAparado(p.texto!, LIMITE_DO_COMENTARIO) },
         }
       }
+      case 'aceitar_pedido':
+        return { ok: true, cartao: { acao: 'aceitar_pedido' } }
+      case 'ajustar_pedido': {
+        if ((p.texto ?? '').trim() === '') return { ok: false, motivo: SEM_PEDIDO_AJUSTADO }
+        return {
+          ok: true,
+          cartao: {
+            acao: 'ajustar_pedido',
+            texto: obrigatorioAparado(p.texto!, LIMITE_DO_PEDIDO_AJUSTADO),
+          },
+        }
+      }
+      case 'recusar_pedido':
+        return {
+          ok: true,
+          cartao: {
+            acao: 'recusar_pedido',
+            resposta: opcionalAparado(p.resposta, LIMITE_DA_RESPOSTA),
+          },
+        }
       case 'aprovar_e_mergear':
         return cartaoDeMerge(contexto)
       default:
@@ -380,6 +416,11 @@ export function cartaoDaRespostaRapida(
   if (chave === 'dividir') return { faltam: ['resposta'], base: { acao: 'dividir' } }
   // "Explicar de novo" (trava da demanda inteira): o texto é obrigatório
   if (chave === 'explicar') return { faltam: ['texto'], base: { acao: 'explicar' } }
+  // o pedido de usuário (F4): o dono confere o texto ajustado e a resposta ao usuário antes de confirmar
+  if (chave === 'ajustar_pedido') return { faltam: ['texto'], base: { acao: 'ajustar_pedido' } }
+  if (chave === 'recusar_pedido') {
+    return { faltam: ['resposta'], base: { acao: 'recusar_pedido' } }
+  }
   const r = validarCartao(item, contexto, { acao: chave })
   if (!r.ok) throw new ErroDeDominio(r.motivo)
   return { cartao: r.cartao }
@@ -402,6 +443,9 @@ export type Efeito =
   | { tipo: 'dividir_parte'; demandaId: string; resposta?: string }
   | { tipo: 'descartar_parte'; demandaId: string }
   | { tipo: 'explicar_de_novo'; demandaId: string; texto: string }
+  /** F4: `descricao` é o texto ajustado pelo dono. */
+  | { tipo: 'aceitar_pedido'; demandaId: string; descricao?: string }
+  | { tipo: 'recusar_pedido'; demandaId: string; resposta?: string }
   | { tipo: 'responder_issue'; repositorio: string; numero: number; comentario: string }
   | {
       tipo: 'mergear_pr'
@@ -463,6 +507,16 @@ export function efeitoDoCartao(item: ItemDaPilha, cartao: Cartao): Efeito {
         return { tipo: 'descartar_parte', demandaId }
       case 'explicar':
         return { tipo: 'explicar_de_novo', demandaId, texto: cartao.texto }
+      case 'aceitar_pedido':
+        return { tipo: 'aceitar_pedido', demandaId }
+      case 'ajustar_pedido':
+        return { tipo: 'aceitar_pedido', demandaId, descricao: cartao.texto }
+      case 'recusar_pedido':
+        return {
+          tipo: 'recusar_pedido',
+          demandaId,
+          ...(cartao.resposta !== null ? { resposta: cartao.resposta } : {}),
+        }
       // Depois do merge, a retomada avisa a Fábrica, que confere o PR e segue a correção.
       case 'aprovar_e_mergear':
         return {

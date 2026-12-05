@@ -902,3 +902,31 @@ describe('retenção das mídias de relatos', () => {
     expect(anexoDeRelatoVencido(null, new Date('2030-01-01'))).toBe(false)
   })
 })
+
+describe('triagem do pedido de usuário (F4)', () => {
+  const naTriagem = est({ espera: 'triagem' })
+
+  test('bug claro: a Fábrica tira a espera e a demanda segue para o planejamento', () => {
+    const r = ok(ap(naTriagem, { tipo: 'triagem_bug_claro', dados: {} }, 'fabrica'))
+    expect(r).toMatchObject({ espera: null, esperaMotivo: null, etapaAtual: naTriagem.etapaAtual })
+    expect(ap(naTriagem, { tipo: 'triagem_bug_claro', dados: {} }, 'paulo').ok).toBe(false)
+  })
+
+  test('o dono aceita (com ou sem texto novo): a espera sai', () => {
+    expect(ok(ap(naTriagem, { tipo: 'triagem_aceita', dados: {} }, 'paulo')).espera).toBeNull()
+    expect(
+      ok(ap(naTriagem, { tipo: 'triagem_aceita', dados: { descricao: 'Exportar CSV.' } }, 'paulo'))
+        .espera,
+    ).toBeNull()
+    expect(ap(naTriagem, { tipo: 'triagem_aceita', dados: {} }, 'fabrica').ok).toBe(false)
+  })
+
+  test('fora da triagem os dois são recusados', () => {
+    const fora = est()
+    expect(ap(fora, { tipo: 'triagem_aceita', dados: {} }, 'paulo')).toEqual({
+      ok: false,
+      motivo: 'A demanda não está na triagem.',
+    })
+    expect(ap(fora, { tipo: 'triagem_bug_claro', dados: {} }, 'fabrica').ok).toBe(false)
+  })
+})

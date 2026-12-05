@@ -16,12 +16,14 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { lerRetratoMaisRecente } from '@/modules/fabrica/queries'
 import {
+  aceitarPedido,
   aprovarDesenho,
   concluirEtapaPeloPaulo,
   decidirDestino,
   encerrarDemanda,
   entregarOQueFunciona,
   pedirAjuste,
+  recusarPedido,
   retomarDemanda,
 } from '@/modules/demandas/service'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
@@ -95,6 +97,9 @@ const EVENTO_DO_EFEITO: Partial<Record<Cartao['acao'], string>> = {
   retomar_mais_forte: 'retomada',
   entregar_parcial: 'entrega_parcial',
   concluir: 'etapa_concluida_pelo_paulo',
+  aceitar_pedido: 'triagem_aceita',
+  ajustar_pedido: 'triagem_aceita',
+  recusar_pedido: 'encerrada_pelo_paulo',
 }
 
 const HORA = new Intl.DateTimeFormat('pt-BR', {
@@ -426,6 +431,16 @@ async function aplicarEfeito(
           encerramento: 'confirmada',
           depois: 'A Fábrica vai ler a sua explicação e propor uma versão nova do plano.',
         }
+      case 'aceitar_pedido':
+        await aceitarPedido(sujeito, efeito.demandaId, efeito.descricao)
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'A Fábrica começa o planejamento do pedido.',
+        }
+      case 'recusar_pedido':
+        await recusarPedido(sujeito, efeito.demandaId, efeito.resposta ?? null, new Date())
+        return { ok: true, encerramento: 'confirmada' }
       case 'responder_issue':
       case 'mergear_pr': {
         const fonte = fonteDe()

@@ -1,3 +1,5 @@
+import { RESPOSTA_PADRAO_DA_RECUSA } from '@/modules/demandas/model'
+import { inicialDaResposta } from './tela-decidir'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
@@ -729,5 +731,29 @@ describe('TelaDecidir', () => {
     expect(screen.getByText('Nada esperando por você.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Voltar ao Início' })).toHaveAttribute('href', '/')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('pedido de usuário: o que vem preenchido (revisão da F4)', () => {
+  const base = {
+    tipo: 'triagem',
+    pedido: 'curto…',
+    pedidoCompleto: 'o pedido inteiro, sem corte',
+    analiseDoPedido: { analise: 'x', falhou: false, recomendacao: 'aceitar', acoes: [] },
+    ref: { tipo: 'demanda', nivel: null },
+  } as unknown as Parameters<typeof inicialDaResposta>[0]
+
+  test('ajustar parte da descrição inteira, não da cortada', () => {
+    expect(inicialDaResposta(base, 'ajustar_pedido')).toEqual({
+      acao: 'ajustar_pedido',
+      texto: 'o pedido inteiro, sem corte',
+    })
+  })
+
+  test('recusar sem resposta proposta já mostra a padrão que o usuário vai receber', () => {
+    expect(inicialDaResposta(base, 'recusar_pedido')).toEqual({
+      acao: 'recusar_pedido',
+      resposta: RESPOSTA_PADRAO_DA_RECUSA,
+    })
   })
 })

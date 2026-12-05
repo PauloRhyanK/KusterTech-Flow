@@ -159,6 +159,10 @@ Resumo; siga o [README do worker](../../fabrica/worker/README.md).
 - **Desligar:** `systemctl --user disable --now fabrica-worker`. Uma execução em andamento é cancelada.
 - **Desfazer:** desligue, revogue o token no Flow (`worker-revogar oficina-1`), apague `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~devops/fabrica-2`, e tire `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
 
+### Triagem do pedido de usuário (F4)
+
+No motor v2, a demanda que chega de um relato de usuário nasce em `triagem` e não planeja sozinha. Um worker pega o turno `analisar_pedido` (Sonnet, só leitura do repositório) e devolve a classe: o defeito claro segue direto para o planejamento; o resto vira um item no Decidir ("Um usuário pediu isto. Seguimos?") com a análise e três botões, a recomendada primeiro: **Aceitar**, **Ajustar e aceitar** (o texto do dono vira a descrição) e **Recusar** (encerra a demanda e manda a resposta, editável, ao relato pelo andamento). Se a análise falhar três vezes, o item aparece sem recomendação, com o aviso. Demandas do dono, de sessão e do GlitchTip seguem direto, e o motor legado não muda. Os workers só pegam o turno depois do `git pull` do kit e do restart dos três. A limpeza única das demandas de teste paradas em "recebida" roda na imagem, como os [comandos na imagem](#comandos-na-imagem): `web node scripts/encerrar-demandas-de-teste.mjs` só lista; mostre a lista ao dono e só então rode de novo com `--confirmar`.
+
 ## Problemas comuns e soluções
 
 Esta seção trata da verificação e do teste no navegador da Fábrica 2.0 (worker). Os problemas da Fábrica antiga (Warren, despachante) estão em [`fabrica/README.md`](../../fabrica/README.md).

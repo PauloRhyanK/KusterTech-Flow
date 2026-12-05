@@ -1060,3 +1060,14 @@ describe('ressalva antiga', () => {
     expect(noAr(antiga(AGORA)).numero).toBe(0)
   })
 })
+
+describe('triagem_bug_claro na página da demanda (revisão da F4)', () => {
+  test('mostra a análise que fez o pedido seguir sem o dono', () => {
+    expect(textoDoEvento('triagem_bug_claro', { analise: 'O botão salvar não grava.' })).toBe(
+      'A Fábrica viu um defeito claro e seguiu para o planejamento: O botão salvar não grava.',
+    )
+    expect(textoDoEvento('triagem_bug_claro', {})).toBe(
+      'A Fábrica viu um defeito claro e seguiu para o planejamento',
+    )
+  })
+})

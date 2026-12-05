@@ -49,6 +49,9 @@ export const ROTULO_DA_ACAO: Record<Acao, string> = {
   dividir: 'Dividir mais',
   descartar: 'Descartar a parte',
   explicar: 'Explicar de novo',
+  aceitar_pedido: 'Aceitar',
+  ajustar_pedido: 'Ajustar e aceitar',
+  recusar_pedido: 'Recusar',
 }
 
 const resposta = (r: string | null, instrucao = false): Linha[] =>
@@ -163,6 +166,18 @@ export function linhasDoCartao(
       return [
         { rotulo: 'Ação', valor: 'mandar a sua explicação para o planejamento da demanda' },
         { rotulo: 'Explicação', valor: c.texto },
+      ]
+    case 'aceitar_pedido':
+      return [{ rotulo: 'Ação', valor: 'aceitar o pedido; a Fábrica começa o planejamento' }]
+    case 'ajustar_pedido':
+      return [
+        { rotulo: 'Ação', valor: 'aceitar com o texto ajustado, que vira a descrição da demanda' },
+        { rotulo: 'Texto do pedido', valor: c.texto },
+      ]
+    case 'recusar_pedido':
+      return [
+        { rotulo: 'Ação', valor: 'recusar o pedido; a demanda é encerrada' },
+        ...(c.resposta ? [{ rotulo: 'Resposta ao usuário', valor: c.resposta }] : []),
       ]
   }
 }
@@ -284,11 +299,13 @@ function camposDaAcao(acao: Acao, v: Valores): Record<string, unknown> {
     case 'retomar':
     case 'retomar_mais_forte':
     case 'dividir':
+    case 'recusar_pedido':
       return { acao, resposta: v.resposta }
     case 'ajustar_desenho':
     case 'responder':
     case 'pedir_mudanca':
     case 'explicar':
+    case 'ajustar_pedido':
       return { acao, texto: v.texto }
     default:
       return { acao }
@@ -299,7 +316,8 @@ const CAMPO =
   'w-full rounded-compacto border border-border-strong bg-surface px-3 py-2 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'
 const ROTULO = 'text-[12.5px] font-[600] text-text-secondary'
 
-const LIMITE: Record<'escopo' | 'resposta' | 'ajuste' | 'comentario', number> = {
+const LIMITE: Record<'escopo' | 'resposta' | 'ajuste' | 'comentario' | 'pedido', number> = {
+  pedido: 4000,
   escopo: 500,
   resposta: 1000,
   ajuste: 500,
@@ -463,6 +481,8 @@ export function FormularioDoCartao({
       {acao === 'dividir' && texto('resposta', 'Como dividir (opcional)', LIMITE.resposta)}
       {acao === 'ajustar_desenho' && texto('texto', 'Ajuste', LIMITE.ajuste)}
       {acao === 'explicar' && texto('texto', 'O que a Fábrica deve fazer', LIMITE.comentario)}
+      {acao === 'ajustar_pedido' && texto('texto', 'Texto do pedido ajustado', LIMITE.pedido)}
+      {acao === 'recusar_pedido' && texto('resposta', 'Resposta ao usuário', LIMITE.resposta)}
       {(acao === 'responder' || acao === 'pedir_mudanca') &&
         texto('texto', 'Comentário', LIMITE.comentario)}
       {erro && (

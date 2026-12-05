@@ -86,6 +86,7 @@ describe('ACOES_POR_TIPO', () => {
     expect(ACOES_POR_TIPO).toEqual({
       pedido: ['destino', 'guardar', 'recusar'],
       nao_classificada: ['destino', 'guardar', 'recusar'],
+      triagem: ['aceitar_pedido', 'ajustar_pedido', 'recusar_pedido'],
       desenho: ['aprovar_desenho', 'ajustar_desenho'],
       decisao_da_fabrica: ['responder'],
       fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
@@ -1010,5 +1011,76 @@ describe('"Explicar de novo" na trava da demanda inteira', () => {
     const legado = itemDeDemanda('trava', { espera: 'travada' })
     expect(validarCartao(legado, SEM_PR, { acao: 'explicar', texto: 'x' }).ok).toBe(false)
     expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('explicar')
+  })
+})
+
+describe('pedido de usuário em triagem (F4)', () => {
+  const triagem = () => ({
+    ...itemDeDemanda('triagem', { espera: 'triagem' }),
+    analiseDoPedido: {
+      analise: 'a',
+      falhou: false,
+      recomendacao: 'Recomendo aceitar o pedido como veio.',
+      acoes: [
+        { chave: 'aceitar_pedido' as const, rotulo: 'Aceitar' },
+        { chave: 'ajustar_pedido' as const, rotulo: 'Ajustar e aceitar' },
+        { chave: 'recusar_pedido' as const, rotulo: 'Recusar' },
+      ],
+      textoAjustado: null,
+      respostaAoUsuario: 'Já existe.',
+    },
+  })
+
+  it('aceitar fecha direto; ajustar pede o texto; recusar pede a resposta (editável)', () => {
+    expect(cartaoDaRespostaRapida(triagem(), SEM_PR, 'aceitar_pedido')).toEqual({
+      cartao: { acao: 'aceitar_pedido' },
+    })
+    expect(cartaoDaRespostaRapida(triagem(), SEM_PR, 'ajustar_pedido')).toEqual({
+      faltam: ['texto'],
+      base: { acao: 'ajustar_pedido' },
+    })
+    expect(cartaoDaRespostaRapida(triagem(), SEM_PR, 'recusar_pedido')).toEqual({
+      faltam: ['resposta'],
+      base: { acao: 'recusar_pedido' },
+    })
+  })
+
+  it('ajustar com texto vazio é recusado com a mensagem clara', () => {
+    for (const texto of [undefined, '', '   ']) {
+      expect(validarCartao(triagem(), SEM_PR, { acao: 'ajustar_pedido', texto })).toEqual({
+        ok: false,
+        motivo: 'Escreva o texto ajustado do pedido.',
+      })
+    }
+    expect(
+      validarCartao(triagem(), SEM_PR, { acao: 'ajustar_pedido', texto: 'a'.repeat(4001) }),
+    ).toEqual({ ok: false, motivo: LIMITE })
+  })
+
+  it('os efeitos: aceitar, aceitar com a descrição nova e recusar com a resposta', () => {
+    const item = triagem()
+    expect(efeitoDoCartao(item, { acao: 'aceitar_pedido' })).toEqual({
+      tipo: 'aceitar_pedido',
+      demandaId: 'd1',
+    })
+    expect(efeitoDoCartao(item, { acao: 'ajustar_pedido', texto: 'CSV' })).toEqual({
+      tipo: 'aceitar_pedido',
+      demandaId: 'd1',
+      descricao: 'CSV',
+    })
+    expect(efeitoDoCartao(item, { acao: 'recusar_pedido', resposta: 'Já existe.' })).toEqual({
+      tipo: 'recusar_pedido',
+      demandaId: 'd1',
+      resposta: 'Já existe.',
+    })
+    expect(efeitoDoCartao(item, { acao: 'recusar_pedido', resposta: null })).toEqual({
+      tipo: 'recusar_pedido',
+      demandaId: 'd1',
+    })
+    // as ações da triagem não valem em outro item
+    expect(validarCartao(itemDeDemanda('pedido'), SEM_PR, { acao: 'aceitar_pedido' })).toEqual({
+      ok: false,
+      motivo: NAO_VALE,
+    })
   })
 })
