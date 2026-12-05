@@ -25,6 +25,13 @@ test('o padrão deixa o orçamento ser o teto (F3)', () => {
   expect(LIMITES_PADRAO).toEqual({ maxCorrecoes: 50, maxFalhasTecnicas: 50 })
 })
 
+test('desenho e leitura ficam fora do orçamento: continuam travando na 3ª falha técnica', () => {
+  for (const tipo of ['desenho', 'leitura'] as const) {
+    const e = etapa('d', { estado: 'executando', tipo, falhasTecnicas: 2 })
+    expect(aplicarResultado(e, { tipo: 'falha_tecnica', motivo: 'rede' }).estado).toBe('bloqueada')
+  }
+})
+
 function etapa(id: string, extra: Partial<Etapa> = {}): Etapa {
   return {
     id,

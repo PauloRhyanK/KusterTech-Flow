@@ -36,6 +36,7 @@ import {
   aplicarResultado,
   etapasElegiveis,
   levaPedido,
+  TETO_SEM_ORCAMENTO,
   ehSemPrQueRefaz,
   pedidoDaTentativaSemPr,
   type Etapa,
@@ -1143,10 +1144,20 @@ async function materializar(
     })),
   )
   const reaproveitadas = new Set<string>()
-  // F3: a versão que refaz a parte estourada marca as etapas novas (o próximo estouro vai ao dono)
+  // F3: a aprovação que substitui uma parte estourada marca as etapas novas (o próximo estouro vai ao dono),
+  // venha a versão do turno do orçamento ou do ajuste do crítico que veio depois
   const doOrcamento =
-    (await tx.revisaoDoPlano.findUnique({ where: { id: revisao.id }, select: { motivo: true } }))
-      ?.motivo === 'orcamento'
+    anterior !== null &&
+    (await tx.etapaOperacional.count({
+      where: {
+        revisaoId: anterior.id,
+        estado: 'bloqueada',
+        OR: [
+          { motivo: { startsWith: MOTIVO_ORCAMENTO } },
+          { motivo: { startsWith: MOTIVO_PARTE_QUE_NAO_SAI } },
+        ],
+      },
+    })) > 0
   for (const [i, et] of revisao.etapas.entries()) {
     const id = plano[i]!.reaproveita
     if (id !== null) {
@@ -2199,7 +2210,7 @@ export async function devolverDesenho(revisaoId: string, motivo: string): Promis
       where: { id: linha.id },
       data: {
         falhasTecnicas: falhas,
-        estado: falhas >= LIMITES_PADRAO.maxFalhasTecnicas ? 'bloqueada' : 'pendente',
+        estado: falhas >= TETO_SEM_ORCAMENTO ? 'bloqueada' : 'pendente',
         motivo: `a demanda recusou o desenho: ${motivo}`.slice(0, 300),
         arquivoId: null,
       },

@@ -35,6 +35,17 @@ describe('medirExecucoes', () => {
   })
 })
 
+describe('medirExecucoes: verificação que passou não conta (revisão da F3)', () => {
+  test('reverificação verde (main andou na fila) não gasta orçamento', () => {
+    const m = medirExecucoes([
+      exec('verificar', 30, { tipo: 'verificacao', codigo: 0 }),
+      exec('verificar', 30, { tipo: 'verificacao', codigo: 0 }),
+      exec('verificar', 30, { tipo: 'verificacao', codigo: 1 }),
+    ])
+    expect(m).toEqual({ execucoes: 1, horas: 0.5 })
+  })
+})
+
 describe('decidirOrcamento', () => {
   const etapa = {
     tipo: 'implementacao' as const,

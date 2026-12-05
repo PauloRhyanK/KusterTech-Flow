@@ -71,6 +71,8 @@ beforeEach(async () => {
     ],
   })
   etapaId = (await db.etapaOperacional.findFirstOrThrow()).id
+  // o orçamento conta desde a criação da etapa; o relógio dos testes é fixo e anterior ao de verdade
+  await db.etapaOperacional.update({ where: { id: etapaId }, data: { orcamentoDesde: new Date(0) } })
 })
 
 afterAll(async () => {
@@ -223,5 +225,48 @@ describe('versão que refaz a parte estourada (F3)', () => {
     )
     const nova = await db.etapaOperacional.findFirstOrThrow({ where: { revisaoId: r.revisaoId } })
     expect(nova.replanejadaPorOrcamento).toBe(false)
+  })
+})
+
+describe('revisão da F3', () => {
+  test('execuções de antes do orçamento valer (deploy) não contam', async () => {
+    await execucoes(10)
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { orcamentoDesde: new Date(AGORA.getTime() + 1000) },
+    })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+  })
+
+  test('a marca vem da aprovação que substitui a parte estourada, mesmo numa versão sem o motivo', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: {
+        estado: 'bloqueada',
+        motivo:
+          'orçamento estourado: 8 execuções em 2.0 h; a Fábrica vai refazer o plano desta parte',
+      },
+    })
+    const r = await proporRevisao({
+      demandaId,
+      conteudo: { o: 4 },
+      etapas: [
+        {
+          chave: 'a',
+          tipo: 'implementacao',
+          papel: 'engenheiro',
+          instrucoes: 'Faça a, menor.',
+          verificacao: 'pnpm test',
+          repositorioId,
+          arquivos: ['src/a/**'],
+          dependeDe: [],
+          prioridade: 0,
+        },
+      ],
+      origem: 'dono', // versão do ajuste do crítico: sem motivo 'orcamento'
+    })
+    await aprovarRevisao(admin, { revisaoId: r.revisaoId, hash: r.hash, semCritica: true })
+    const nova = await db.etapaOperacional.findFirstOrThrow({ where: { revisaoId: r.revisaoId } })
+    expect(nova.replanejadaPorOrcamento).toBe(true)
   })
 })

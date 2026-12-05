@@ -1662,6 +1662,8 @@ model EtapaOperacional {
   modeloForcado           String?
   /// F3 da esteira: a etapa nasceu de um replanejamento por orçamento; o próximo estouro vai ao dono.
   replanejadaPorOrcamento Boolean               @default(false)
+  /// F3: o orçamento conta as execuções a partir daqui (as linhas de antes do deploy ficam com a hora do deploy).
+  orcamentoDesde          DateTime              @default(now())
   prUrl                   String?
   motivo                  String?
   proximaTentativaEm      DateTime?

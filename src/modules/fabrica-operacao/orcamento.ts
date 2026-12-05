@@ -55,6 +55,13 @@ export function medirExecucoes(execs: readonly ExecucaoMedida[]): {
     const r = e.resultado as { tipo?: unknown } | null
     if (typeof r?.tipo === 'string' && PAUSAS.has(r.tipo)) continue
     if (ehFalhaDeAmbiente(r as { tipo?: unknown; motivo?: unknown } | null)) continue
+    // verificação que passou não é tentativa gasta (a fila do main reverifica quando o main anda)
+    if (
+      e.finalidade === 'verificar' &&
+      (r as { tipo?: unknown; codigo?: unknown } | null)?.tipo === 'verificacao' &&
+      (r as { codigo?: unknown }).codigo === 0
+    )
+      continue
     execucoes++
     ms += e.encerradaEm.getTime() - e.iniciadaEm.getTime()
   }

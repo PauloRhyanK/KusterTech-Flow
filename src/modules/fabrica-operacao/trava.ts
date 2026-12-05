@@ -32,6 +32,10 @@ const DE_DECISAO: readonly RegExp[] = [
   /^desenho recusado \d+ vezes/,
 ]
 
+/** Categorias que pedem o dono (o resto é da manutenção ou a Fábrica refaz sozinha). */
+const DE_NEGOCIO: readonly CategoriaDaTrava[] = ['decisao', 'codigo', 'parte_que_nao_sai']
+export const ehTravaDeNegocio = (c: CategoriaDaTrava) => DE_NEGOCIO.includes(c)
+
 export function categoriaDaTrava(motivo: string | null, ultimo: unknown): CategoriaDaTrava {
   // o prefixo do orçamento vale mais que a última falha (a etapa parou pelo teto, não por ela)
   if (motivo?.startsWith(MOTIVO_PARTE_QUE_NAO_SAI)) return 'parte_que_nao_sai'

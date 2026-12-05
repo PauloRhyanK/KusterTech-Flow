@@ -118,12 +118,19 @@ export function iniciarExecucao(etapa: Etapa): Etapa {
   return { ...etapa, estado: 'executando', motivo: null }
 }
 
+/** Desenho e leitura ficam fora do orçamento (F3): o teto deles continua o de antes. */
+export const TETO_SEM_ORCAMENTO = 3
+
 function falhaTecnica(etapa: Etapa, motivo: string, limites: Limites): Etapa {
   const falhasTecnicas = etapa.falhasTecnicas + 1
+  const teto =
+    etapa.tipo === 'implementacao'
+      ? limites.maxFalhasTecnicas
+      : Math.min(limites.maxFalhasTecnicas, TETO_SEM_ORCAMENTO)
   return {
     ...etapa,
     falhasTecnicas,
-    estado: falhasTecnicas >= limites.maxFalhasTecnicas ? 'bloqueada' : 'pendente',
+    estado: falhasTecnicas >= teto ? 'bloqueada' : 'pendente',
     motivo,
   }
 }

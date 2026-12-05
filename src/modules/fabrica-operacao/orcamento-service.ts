@@ -18,6 +18,7 @@ export async function aplicarOrcamentos(agora: Date): Promise<number> {
       estado: true,
       motivo: true,
       replanejadaPorOrcamento: true,
+      orcamentoDesde: true,
       execucoes: {
         where: { finalidade: { in: ['executar', 'verificar'] }, encerradaEm: { not: null } },
         select: { finalidade: true, iniciadaEm: true, encerradaEm: true, resultado: true },
@@ -34,7 +35,7 @@ export async function aplicarOrcamentos(agora: Date): Promise<number> {
         replanejadaPorOrcamento: e.replanejadaPorOrcamento,
         motivo: e.motivo,
       },
-      medirExecucoes(e.execucoes),
+      medirExecucoes(e.execucoes.filter((x) => x.iniciadaEm >= e.orcamentoDesde)),
       ORCAMENTO_PADRAO,
     )
     if (decisao === null) continue

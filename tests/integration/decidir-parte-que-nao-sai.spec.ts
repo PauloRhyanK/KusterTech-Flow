@@ -214,6 +214,24 @@ describe('Decidir só com negócio (F3)', () => {
     expect(pilha.itens.some((i) => i.chave === chave)).toBe(false)
   })
 
+  test('máquina travada numa etapa não esconde a decisão de negócio da outra (revisão da F3)', async () => {
+    const { id } = await parteQueNaoSai(
+      ['exportar', 'listar'],
+      'a máquina falhou 10 vezes seguidas: prazo de 60 s estourado',
+    )
+    const listar = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'listar' } })
+    await db.etapaOperacional.update({
+      where: { id: listar.id },
+      data: { estado: 'bloqueada', motivo: 'humano: toca .env' },
+    })
+    await sincronizarDemandasV2(AGORA)
+    const d = await db.demanda.findUniqueOrThrow({ where: { id } })
+    const pilha = await obterPilha(admin, AGORA)
+    expect(
+      pilha.itens.some((i) => i.chave === chaveDaDemanda(id, d.espera as Espera, d.esperaDesde!)),
+    ).toBe(true)
+  })
+
   test('arquivo protegido (humano) continua no Decidir', async () => {
     const { chave } = await parteQueNaoSai(['exportar'], 'humano: toca .env')
     const pilha = await obterPilha(admin, AGORA)

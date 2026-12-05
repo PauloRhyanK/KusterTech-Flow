@@ -526,7 +526,8 @@ async function pacote(
         ).map((m) => m.fonteId!),
       ),
       andamento: await andamentoDaDemanda(tx, demandaId),
-      ...(decisao.tipo === 'planejar' && decisao.motivo === 'orcamento'
+      // o turno do orçamento e os ajustes que vêm depois dele (crítico, plano inválido) veem a parte estourada
+      ...(decisao.tipo === 'planejar'
         ? { etapaEstourada: await etapaEstourada(tx, demandaId) }
         : {}),
       estudio: await estudioDaDemanda(tx, d.ideiaId),
