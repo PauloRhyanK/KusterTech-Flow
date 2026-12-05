@@ -55,6 +55,76 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(sorted(arquivos), ["LEIA.md", "novo.txt"])
         self.assertEqual(git("log", "-1", "--format=%an", "fabrica/abc", cwd=self.remoto), "Fábrica KusterTech")
 
+    def test_arquivos_mudados_inclui_novo_apagado_e_renomeado(self):
+        (self.remoto.parent / "semente" / "a.txt").write_text("a\n")
+        semente = self.remoto.parent / "semente"
+        git("add", "a.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.preparar()
+        (self.agente(c) / "novo.txt").write_text("x\n")
+        (self.agente(c) / "velho.txt").unlink()
+        (self.agente(c) / "b").mkdir()
+        (self.agente(c) / "a.txt").rename(self.agente(c) / "b" / "ç d.txt")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(
+            set(self.ws.arquivos_mudados(c, "main")), {"novo.txt", "velho.txt", "a.txt", "b/ç d.txt"}
+        )
+
+    def test_commit_local_e_desfazer(self):
+        c = self.preparar()
+        antes = self.ws.head(c)
+        (self.agente(c) / "novo.txt").write_text("x\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        sha = self.ws.commitar_local(c, "teste")
+        self.assertEqual(self.ws.head(c), sha)
+        self.assertNotEqual(sha, antes)
+        self.ws.desfazer_commit_local(c)
+        self.assertEqual(self.ws.head(c), antes)
+        self.assertEqual(self.ws.arquivos_mudados(c, "main"), ["novo.txt"])
+        self.assertEqual(git("branch", "--list", "fabrica/abc", cwd=self.remoto), "")  # nada saiu da máquina
+
+    def test_branch_sem_pr_com_a_base_andando_so_lista_o_que_a_etapa_mudou(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/abc", cwd=semente)
+        (semente / "etapa.txt").write_text("e\n")
+        git("add", "etapa.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/abc", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / "base.txt").write_text("b\n")
+        git("add", "base.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.preparar()  # a branch existe (sobrou de um push sem PR); não há merge da base
+        (self.agente(c) / "etapa.txt").write_text("mudou\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.arquivos_mudados(c, "main"), ["etapa.txt"])
+
+    def test_desfazer_commit_local_mantem_o_merge_da_base(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/abc", cwd=semente)
+        (semente / "etapa.txt").write_text("e\n")
+        git("add", "etapa.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/abc", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / "base.txt").write_text("b\n")
+        git("add", "base.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+        self.ws.levar_ao_agente(c)
+        (self.agente(c) / "etapa.txt").write_text("mudou\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.ws.commitar_local(c, "checagem")
+        self.ws.desfazer_commit_local(c)
+        self.assertNotIn("base.txt", self.ws.arquivos_mudados(c, "main"))  # o que veio da base não vira mudança da etapa
+        sha = self.ws.entregar(c, "fabrica/abc", "entrega", self.url)
+        pais = git("rev-list", "--parents", "-n1", sha, cwd=self.remoto).split()
+        self.assertEqual(len(pais), 3)  # a entrega continua sendo o merge com a base
+
     def test_repositorio_aninhado_criado_pelo_agente_nao_entra(self):
         c = self.preparar()
         (self.agente(c) / "sub" / ".git").mkdir(parents=True)

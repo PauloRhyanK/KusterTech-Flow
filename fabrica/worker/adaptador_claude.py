@@ -55,6 +55,9 @@ class Saida:
     ferramentas: dict | None = None
 
 
+# F1 da esteira: a volta ao agente retoma a sessão (`sessao`) em vez de repetir o pedido inteiro
+RETOMA_SESSAO = True
+
 def montar_comando(
     claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
     isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,

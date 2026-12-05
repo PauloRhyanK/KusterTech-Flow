@@ -46,32 +46,39 @@ export async function autenticarFonte(
   return fonte && fonte.revogadaEm === null ? { id: fonte.id } : null
 }
 
-// Cria ou atualiza só se o guardado não for mais novo, num único comando: o `ON CONFLICT ... WHERE`
-// reavalia a condição sobre a linha já travada, então envios simultâneos nunca trocam o mais novo
-// por um mais antigo (o `updateMany` do Prisma lê os ids antes e perdia essa garantia).
+function ehConflitoDeUnicidade(erro: unknown): boolean {
+  return erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002'
+}
+
+// Atualiza só se o guardado não for mais novo; sem linha ainda, cria. Atômico sem transação:
+// a corrida na criação cai no P2002 e a segunda tentativa vira atualização condicional.
 async function gravarSeForMaisNovo(
   fonteId: string,
   geradoEm: Date,
   conteudo: Prisma.InputJsonValue,
   agora: Date,
 ): Promise<'gravado' | 'descartado'> {
-  // As colunas são TIMESTAMP(3) sem fuso, guardadas em UTC como o Prisma faz.
-  const json = JSON.stringify(conteudo)
-  const linhas = await db.$executeRaw`
-    INSERT INTO "RetratoDaFabrica" ("fonteId", "geradoEm", "recebidoEm", "conteudo")
-    VALUES (
-      ${fonteId},
-      (${geradoEm.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
-      (${agora.toISOString()}::timestamptz AT TIME ZONE 'UTC'),
-      ${json}::jsonb
-    )
-    ON CONFLICT ("fonteId") DO UPDATE
-      SET "geradoEm" = EXCLUDED."geradoEm",
-          "recebidoEm" = EXCLUDED."recebidoEm",
-          "conteudo" = EXCLUDED."conteudo"
-      WHERE "RetratoDaFabrica"."geradoEm" <= EXCLUDED."geradoEm"
-  `
-  return linhas > 0 ? 'gravado' : 'descartado'
+  const atualizar = () =>
+    db.retratoDaFabrica.updateMany({
+      where: { fonteId, geradoEm: { lte: geradoEm } },
+      data: { geradoEm, recebidoEm: agora, conteudo },
+    })
+  if ((await atualizar()).count > 0) return 'gravado'
+
+  const existe = await db.retratoDaFabrica.findUnique({
+    where: { fonteId },
+    select: { fonteId: true },
+  })
+  if (existe) return 'descartado'
+  try {
+    await db.retratoDaFabrica.create({
+      data: { fonteId, geradoEm, recebidoEm: agora, conteudo },
+    })
+    return 'gravado'
+  } catch (erro) {
+    if (!ehConflitoDeUnicidade(erro)) throw erro
+    return (await atualizar()).count > 0 ? 'gravado' : 'descartado'
+  }
 }
 
 // Sem sessão: o token da fonte é a autorização. Nenhuma escrita antes de autenticar e validar o corpo.

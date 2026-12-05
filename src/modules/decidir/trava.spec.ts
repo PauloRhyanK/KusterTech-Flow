@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
-import { cartaoDaTrava, oQueAconteceu } from './trava'
+import { cartaoDaTrava, cartaoDaTravaDaDemanda, oQueAconteceu } from './trava'
 
 const PR = 'https://github.com/kustertech-exemplo/alfa/pull/7'
 const base: DetalheDaTrava = {
@@ -100,6 +100,34 @@ describe('cartaoDaTrava', () => {
   })
 })
 
+describe('cartaoDaTrava: a parte que não sai (F3)', () => {
+  const parte: DetalheDaTrava = {
+    ...base,
+    categoria: 'parte_que_nao_sai',
+    motivo: 'parte que não sai: 8 execuções em 6.2 h depois de refazer o plano',
+  }
+
+  test('pergunta, recomendação e os três botões nos textos exatos', () => {
+    const c = cartaoDaTrava(parte, 't')
+    expect(c.pergunta).toBe('Esta parte não sai. Como seguimos?')
+    expect(c.recomendacao).toBe('Recomendo: dividir em partes menores.')
+    expect(c.acoes).toEqual([
+      { chave: 'dividir', rotulo: 'Dividir mais' },
+      { chave: 'adiar', rotulo: 'Adiar' },
+      { chave: 'descartar', rotulo: 'Descartar' },
+    ])
+    expect(c.ajuda).toBe(
+      'Dividir pede ao planejador para quebrar a parte (você pode escrever como). Adiar deixa a demanda esperando. Descartar cancela a parte e fecha o PR.',
+    )
+  })
+
+  test('o que aconteceu em linguagem simples, sem o prefixo do motor', () => {
+    expect(cartaoDaTrava(parte, 't').fatos.oQueAconteceu).toBe(
+      'A Fábrica tentou 8 vezes em 6,2 h, refez o plano desta parte e tentou de novo.',
+    )
+  })
+})
+
 describe('oQueAconteceu', () => {
   test.each([
     ['escalar: CI vermelho', 'CI vermelho'],
@@ -114,5 +142,57 @@ describe('oQueAconteceu', () => {
 
   test('linha longa é cortada em 240', () => {
     expect(oQueAconteceu('x'.repeat(500))).toHaveLength(240)
+  })
+})
+
+describe('cartaoDaTravaDaDemanda', () => {
+  const ENCERRAR = { chave: 'encerrar', rotulo: 'Encerrar a demanda' }
+
+  test('o plano terminou sem código: explicar de novo primeiro, ou encerrar', () => {
+    const motivo = 'O plano terminou sem nenhuma mudança de código para publicar.'
+    const c = cartaoDaTravaDaDemanda(motivo, 'Pessoas: exportar a lista')
+    expect(c).toEqual({
+      pergunta: 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+      recomendacao:
+        'Leia na conversa do planejamento o que a Fábrica concluiu. Se falta algo, explique de novo; se não, encerre.',
+      acoes: [{ chave: 'explicar', rotulo: 'Explicar de novo' }, ENCERRAR],
+      prUrl: null,
+      fatos: { oQueE: 'Pessoas: exportar a lista', oQueAconteceu: motivo, oQueJaTentei: [] },
+      tecnico: motivo,
+    })
+  })
+
+  test('o plano sem etapa de desenho: pedir a etapa, ou encerrar', () => {
+    const motivo = 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
+    const c = cartaoDaTravaDaDemanda(motivo, 't')!
+    expect(c.pergunta).toBe(
+      'O plano não tem a etapa de desenho que esta demanda precisa. Peço para incluir?',
+    )
+    expect(c.acoes).toEqual([{ chave: 'explicar', rotulo: 'Pedir a etapa de desenho' }, ENCERRAR])
+    expect(c.fatos).toEqual({ oQueE: 't', oQueAconteceu: motivo, oQueJaTentei: [] })
+    expect(c.tecnico).toBe(motivo)
+  })
+
+  test.each(['descartada', 'nao_chegou'])(
+    'a parte %s: explicar o que fazer, ou encerrar',
+    (estado) => {
+      const motivo = `A parte "exportar" está "${estado}"; o motor novo não a retoma sozinho.`
+      const c = cartaoDaTravaDaDemanda(motivo, 't')!
+      expect(c.pergunta).toBe(
+        'Uma parte desta demanda não chegou ao ar e a Fábrica não a retoma sozinha. Como seguimos?',
+      )
+      expect(c.acoes).toEqual([{ chave: 'explicar', rotulo: 'Explicar o que fazer' }, ENCERRAR])
+      expect(c.fatos.oQueAconteceu).toBe(motivo)
+      expect(c.prUrl).toBeNull()
+    },
+  )
+
+  test.each([
+    'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.',
+    'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.',
+    'A etapa "x" travou: escalar: CI vermelho',
+    'o PR do plano foi recusado',
+  ])('outro motivo fica como está: %s', (motivo) => {
+    expect(cartaoDaTravaDaDemanda(motivo, 't')).toBeNull()
   })
 })

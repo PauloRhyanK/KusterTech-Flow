@@ -28,12 +28,14 @@ import { aplicarEventoDeParte, conferirPartesDaEtapa, criarParteDeEntrada } from
 import { fecharDemandaSeNoAr, travarDemandas } from './partes-no-ar'
 import { EVENTOS_DA_RESSALVA, EVENTO_RESSALVA_EM_RESOLUCAO, ressalvaDaDemanda } from './ressalva'
 import { DESTINOS, NIVEIS, TIPOS, PREFIXO_DO_TOKEN_DE_DEMANDAS } from './contrato'
+import { LIMITE_DA_MENSAGEM as LIMITE_DA_MENSAGEM_DO_ANDAMENTO } from '@/modules/relatos/contrato'
 import {
   retomadaComDesfecho,
   LIMITE_DA_DESCRICAO,
   LIMITE_DO_TITULO,
   descricaoDaFilha,
   estadoInicial,
+  triar,
   etapasComNoAr,
   tituloDaFilha,
   validarModelo,
@@ -249,7 +251,10 @@ export async function abrirDemanda(
 
   const modelo = await modeloDoProjetoCom(tx, e.projetoId)
   const nivel = e.nivel ?? paraOFio.nivel(projeto.nivelPadraoDeDemanda)
-  const estado = estadoInicial(modelo.etapas, e.temTela, nivel)
+  const motor = projeto.motorPadrao === 'v2' ? 'v2' : 'legado'
+  const inicial = estadoInicial(modelo.etapas, e.temTela, nivel)
+  // F4: no motor v2 o pedido de usuário espera a triagem; o legado segue como sempre
+  const estado = motor === 'v2' ? { ...inicial, espera: triar(e.origem) } : inicial
 
   const demanda = await tx.demanda.create({
     data: {
@@ -272,7 +277,7 @@ export async function abrirDemanda(
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],
       // um motor por demanda, decidido na criação pelo projeto (Fábrica 2.0, M3)
-      motor: projeto.motorPadrao === 'v2' ? 'v2' : 'legado',
+      motor,
       ...colunasDoEstado(estado, null, null, agora),
     },
     select: { id: true },
@@ -638,6 +643,8 @@ function colunasDoEvento(evento: EventoAplicavel, demanda: LinhaDaDemanda, agora
         triagem: evento.dados as unknown as Prisma.InputJsonValue,
         tipo: demanda.tipo ?? doFio.tipo(evento.dados.tipo),
       }
+    case 'triagem_aceita':
+      return evento.dados.descricao ? { descricao: evento.dados.descricao } : {}
     case 'plano_criado':
       return { planoCaminho: evento.dados.plano, planoPrUrl: evento.dados.prUrl }
     case 'plano_entregue':
@@ -987,6 +994,85 @@ export async function alterarFilaDaDemanda(
 /** O Paulo desiste da demanda: ela fica encerrada como `descartada` e a Fábrica para nela. */
 export async function encerrarDemanda(sujeito: Sujeito, demandaId: string): Promise<void> {
   await decisaoDoPaulo(sujeito, demandaId, { tipo: 'encerrada_pelo_paulo', dados: {} })
+}
+
+export const FORA_DA_TRIAGEM = 'A demanda não está na triagem.'
+export const PEDIDO_AJUSTADO_VAZIO = 'Escreva o texto ajustado do pedido.'
+import { RESPOSTA_PADRAO_DA_RECUSA } from './model'
+export { RESPOSTA_PADRAO_DA_RECUSA }
+
+/**
+ * F4: o dono aceita o pedido de usuário em triagem; com `descricao` (o "Ajustar e aceitar"), o texto dele vira
+ * a descrição da demanda. A espera sai e o planejamento começa.
+ */
+export async function aceitarPedido(
+  sujeito: Sujeito,
+  demandaId: string,
+  descricao?: string,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  let texto: string | undefined
+  if (descricao !== undefined) {
+    texto = descricao.trim()
+    if (texto === '') throw new ErroDeDominio(PEDIDO_AJUSTADO_VAZIO)
+    if (texto.length > LIMITE_DA_DESCRICAO) {
+      throw new ErroDeDominio(`O texto do pedido pode ter até ${LIMITE_DA_DESCRICAO} caracteres.`)
+    }
+  }
+  await decisaoDoPaulo(sujeito, demandaId, {
+    tipo: 'triagem_aceita',
+    dados: texto !== undefined ? { descricao: texto } : {},
+  })
+}
+
+/**
+ * F4: o dono recusa o pedido de usuário em triagem. A demanda é encerrada (descartada) e, se ela veio de um
+ * relato, a resposta vai a quem pediu pelo andamento (`recusado`); tudo na mesma transação.
+ */
+export async function recusarPedido(
+  sujeito: Sujeito,
+  demandaId: string,
+  resposta: string | null,
+  agora: Date,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  const mensagem = (resposta ?? '').trim() || RESPOSTA_PADRAO_DA_RECUSA
+  if (mensagem.length > LIMITE_DA_MENSAGEM_DO_ANDAMENTO) {
+    throw new ErroDeDominio(
+      `A resposta pode ter até ${LIMITE_DA_MENSAGEM_DO_ANDAMENTO} caracteres.`,
+    )
+  }
+  await db.$transaction(async (tx) => {
+    const travada = await tx.$queryRaw<{ espera: string | null; encerrada: string | null }[]>`
+      SELECT "espera", "encerrada" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+    if (travada.length === 0) throw new ErroDeDominio(DEMANDA_NAO_ENCONTRADA)
+    if (travada[0]!.encerrada !== null || travada[0]!.espera !== 'triagem') {
+      throw new ErroDeDominio(FORA_DA_TRIAGEM)
+    }
+    const r = await registrarEventoNa(tx, {
+      demandaId,
+      idExterno: randomUUID(),
+      evento: { tipo: 'encerrada_pelo_paulo', dados: {}, ator: 'paulo' },
+      origem: 'paulo',
+      em: agora,
+      usuarioId: sujeito.usuarioId,
+    })
+    if (r.resultado === 'recusado') throw new ErroDeDominio(r.motivo)
+    // sem relato (pedido de usuário aberto por outro caminho), só encerra
+    const relatos = await tx.relato.findMany({ where: { demandaId }, select: { id: true } })
+    if (relatos.length === 0) return
+    await tx.envioDeAndamento.createMany({
+      data: relatos.map((x) => ({
+        relatoId: x.id,
+        estado: 'recusado',
+        mensagem,
+        origem: 'paulo',
+        proximaTentativaEm: agora,
+        criadoEm: agora,
+      })),
+      skipDuplicates: true,
+    })
+  })
 }
 
 const TESTE_JA_DECIDIDO = 'A demanda não espera mais a decisão do teste.'

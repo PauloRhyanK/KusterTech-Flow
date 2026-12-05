@@ -239,6 +239,31 @@ describe('buscar-relatos', () => {
     expect((await db.relato.findFirstOrThrow()).sinais).toEqual([sinal])
   })
 
+  test('F4: no motor v2 o relato abre a demanda em triagem; o relato repetido não abre outra triagem', async () => {
+    await db.projeto.update({ where: { id: projetoId }, data: { motorPadrao: 'v2' } })
+    const { id } = await criarSistema(admin, dados())
+    const sinal = {
+      tipo: 'urgencia',
+      autor: { id: 'u-2', nome: 'Bruno Reis', papel: 'Gestor' },
+      texto: 'Cliente esperando',
+      em: '2026-11-26T15:30:00.000Z',
+    }
+    const { buscar } = sistemaFalso([
+      { relatos: [relatoDeExemplo({ cursor: '2' })], cursor: '2' },
+      { relatos: [relatoDeExemplo({ cursor: '5', sinais: [sinal] })], cursor: '5' },
+    ])
+    await buscarSistema(id, agora, { buscar, chave })
+    const primeira = await db.demanda.findFirstOrThrow()
+    expect(primeira).toMatchObject({ motor: 'v2', espera: 'triagem', esperaDesde: agora })
+    await buscarSistema(id, new Date(agora.getTime() + MIN), { buscar, chave })
+    expect(await db.demanda.count()).toBe(1)
+    expect(await db.demanda.findFirstOrThrow()).toMatchObject({
+      id: primeira.id,
+      espera: 'triagem',
+      esperaDesde: agora,
+    })
+  })
+
   test('orientado que volta como segue abre a demanda nessa hora', async () => {
     const { id } = await criarSistema(admin, dados())
     const { buscar } = sistemaFalso([

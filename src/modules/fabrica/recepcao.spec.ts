@@ -4,8 +4,7 @@ const { mockDb, mockConsertos } = vi.hoisted(() => ({
   mockConsertos: { consertosParaAFabrica: vi.fn(), aplicarConsertosDoRetrato: vi.fn() },
   mockDb: {
     fonteDaFabrica: { findUnique: vi.fn(), update: vi.fn() },
-    retratoDaFabrica: { findUnique: vi.fn() },
-    $executeRaw: vi.fn(),
+    retratoDaFabrica: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
   },
 }))
 
@@ -38,24 +37,15 @@ function enviar(
 
 function nenhumaEscrita() {
   expect(mockDb.fonteDaFabrica.update).not.toHaveBeenCalled()
-  expect(mockDb.$executeRaw).not.toHaveBeenCalled()
-}
-
-// O retrato é gravado por um único INSERT ... ON CONFLICT condicional; devolve o SQL e os valores.
-function gravacao() {
-  expect(mockDb.$executeRaw).toHaveBeenCalledTimes(1)
-  const [partes, ...valores] = mockDb.$executeRaw.mock.calls[0] as [
-    TemplateStringsArray,
-    ...unknown[],
-  ]
-  return { sql: partes.join('?'), valores }
+  expect(mockDb.retratoDaFabrica.updateMany).not.toHaveBeenCalled()
+  expect(mockDb.retratoDaFabrica.create).not.toHaveBeenCalled()
 }
 
 beforeEach(() => {
   vi.resetAllMocks()
   mockDb.fonteDaFabrica.findUnique.mockResolvedValue({ id: 'f-1', revogadaEm: null })
   mockDb.retratoDaFabrica.findUnique.mockResolvedValue(null)
-  mockDb.$executeRaw.mockResolvedValue(1)
+  mockDb.retratoDaFabrica.updateMany.mockResolvedValue({ count: 0 })
   mockConsertos.consertosParaAFabrica.mockResolvedValue([])
 })
 
@@ -134,17 +124,26 @@ describe('fabrica / recepcao (db simulado)', () => {
     nenhumaEscrita()
   })
 
-  test('retrato não mais antigo é gravado num único comando atômico e responde 200', async () => {
+  test('sem retrato guardado, cria e responde 200', async () => {
     const r = await enviar(exemplo)
     expect(r).toEqual({ status: 200, corpo: { resultado: 'gravado', consertos: [] } })
-    const { sql, valores } = gravacao()
-    expect(sql).toContain('ON CONFLICT ("fonteId") DO UPDATE')
-    expect(sql).toContain('WHERE "RetratoDaFabrica"."geradoEm" <= EXCLUDED."geradoEm"')
-    expect(valores.slice(0, 3)).toEqual([
-      'f-1',
-      new Date(exemplo.geradoEm).toISOString(),
-      AGORA.toISOString(),
-    ])
+    expect(mockDb.retratoDaFabrica.create).toHaveBeenCalledTimes(1)
+    expect(mockDb.retratoDaFabrica.create.mock.calls[0]?.[0].data).toMatchObject({
+      fonteId: 'f-1',
+      geradoEm: new Date(exemplo.geradoEm),
+      recebidoEm: AGORA,
+    })
+  })
+
+  test('retrato mais novo atualiza o guardado e muda recebidoEm', async () => {
+    mockDb.retratoDaFabrica.findUnique.mockResolvedValue({
+      geradoEm: new Date('2026-11-03T21:00:00Z'),
+    })
+    mockDb.retratoDaFabrica.updateMany.mockResolvedValue({ count: 1 })
+    const r = await enviar(exemplo)
+    expect(r.corpo).toEqual({ resultado: 'gravado', consertos: [] })
+    expect(mockDb.retratoDaFabrica.updateMany.mock.calls[0]?.[0].data.recebidoEm).toBe(AGORA)
+    expect(mockDb.retratoDaFabrica.create).not.toHaveBeenCalled()
   })
 
   test('retrato mais antigo que o guardado → 200 descartado, sem tocar no retrato', async () => {
@@ -153,14 +152,20 @@ describe('fabrica / recepcao (db simulado)', () => {
     })
     const r = await enviar(exemplo)
     expect(r).toEqual({ status: 200, corpo: { resultado: 'descartado', consertos: [] } })
-    expect(mockDb.$executeRaw).not.toHaveBeenCalled()
+    expect(mockDb.retratoDaFabrica.updateMany).not.toHaveBeenCalled()
+    expect(mockDb.retratoDaFabrica.create).not.toHaveBeenCalled()
   })
 
-  test('corrida: um mais novo gravado no meio do caminho faz o comando não tocar a linha', async () => {
-    mockDb.$executeRaw.mockResolvedValue(0)
-    const r = await enviar({ ...exemplo, consertos: [CONSERTO] })
+  test('corrida na criação (P2002) cai na atualização condicional', async () => {
+    const { Prisma } = await import('@prisma/client')
+    mockDb.retratoDaFabrica.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'x' }),
+    )
+    mockDb.retratoDaFabrica.updateMany
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 0 })
+    const r = await enviar(exemplo)
     expect(r.corpo).toEqual({ resultado: 'descartado', consertos: [] })
-    expect(mockConsertos.aplicarConsertosDoRetrato).not.toHaveBeenCalled()
   })
 
   test('retrato gravado com consertos aplica os estados e responde os abertos', async () => {

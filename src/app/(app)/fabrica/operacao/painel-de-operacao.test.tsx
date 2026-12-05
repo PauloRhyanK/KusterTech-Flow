@@ -135,4 +135,43 @@ describe('PainelDeOperacao', () => {
       screen.getByText('Problema na máquina: erro no worker: OSError: No space left on device'),
     ).toBeInTheDocument()
   })
+
+  test('Saúde da Fábrica: cada linha com o título, o detalhe e quem cuida (F3)', () => {
+    const comSaude = {
+      ...painel,
+      saude: [
+        {
+          nivel: 'atencao' as const,
+          titulo: 'Esperando a máquina há 1 h 20 min',
+          detalhe: 'etapa “exportar” (CAIS v2): a máquina falhou 3 vezes seguidas',
+          quem: 'a manutenção cuida' as const,
+        },
+        {
+          nivel: 'erro' as const,
+          titulo: 'Configuração inválida',
+          detalhe: 'WhatsApp Door: checagemRapida.prazo fora da faixa',
+          quem: 'a manutenção cuida' as const,
+        },
+      ],
+    }
+    render(<PainelDeOperacao painel={comSaude} />)
+    const saude = screen.getByRole('region', { name: 'Saúde da Fábrica' })
+    const linhas = within(saude).getAllByRole('listitem')
+    expect(linhas).toHaveLength(2)
+    expect(linhas[0]).toHaveTextContent('Esperando a máquina há 1 h 20 min')
+    expect(linhas[0]).toHaveTextContent('· etapa “exportar” (CAIS v2): a máquina falhou 3 vezes')
+    expect(linhas[0]).toHaveTextContent('a manutenção cuida')
+    expect(linhas[0]).toHaveAttribute('data-nivel', 'atencao')
+    expect(linhas[1]).toHaveTextContent('Configuração inválida')
+    expect(within(saude).getByText(/Nada aqui pede decisão sua/)).toBeInTheDocument()
+  })
+
+  test('Saúde com tudo bem: só "Máquinas · tudo certo"', () => {
+    render(<PainelDeOperacao painel={painel} />)
+    const saude = screen.getByRole('region', { name: 'Saúde da Fábrica' })
+    const linhas = within(saude).getAllByRole('listitem')
+    expect(linhas).toHaveLength(1)
+    expect(linhas[0]).toHaveTextContent('Máquinas')
+    expect(linhas[0]).toHaveTextContent('tudo certo')
+  })
 })

@@ -3,6 +3,7 @@
  * Sem sessão de usuário: o token é a autorização.
  */
 import { z } from 'zod'
+import { MOTIVOS_SEM_PR } from './etapas'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { guardarArquivo } from '@/modules/demandas/service'
@@ -86,7 +87,11 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
       .max(300)
       .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/),
   }),
-  z.strictObject({ tipo: z.literal('sem_pr') }),
+  z.strictObject({
+    tipo: z.literal('sem_pr'),
+    motivo: z.enum(MOTIVOS_SEM_PR).optional(),
+    resumo: texto(1000).optional(),
+  }),
   z.strictObject({ tipo: z.literal('falha_tecnica'), motivo: texto(500) }),
   z.strictObject({
     tipo: z.literal('limite_de_uso'),
@@ -101,6 +106,8 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
     sha: SHA,
     codigo: z.number().int(),
     saida: saidaDaVerificacao.optional(),
+    /** O main usado na verificação (F2a): o PR foi verificado juntado com ele. Worker antigo não manda. */
+    shaBase: SHA.optional(),
   }),
   // etapa de desenho: o HTML vem no envio e vira arquivo da demanda antes de virar resultado
   z.strictObject({ tipo: z.literal('desenho'), html: z.string().min(1).max(LIMITE_DO_DESENHO) }),

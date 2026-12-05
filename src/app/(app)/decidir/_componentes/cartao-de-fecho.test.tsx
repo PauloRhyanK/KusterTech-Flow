@@ -183,6 +183,93 @@ describe('CartaoDeFecho', () => {
     expect(screen.queryByText(/Retomar/)).toBeNull()
   })
 
+  test('parte que não sai (F3): dividir pede o texto opcional; a confirmação diz o que acontece', () => {
+    const onSalvar = vi.fn(async () => ({}))
+    const { unmount } = render(
+      <FormularioDoCartao
+        tipoDoItem="trava"
+        espera="travada"
+        inicial={{ acao: 'dividir' }}
+        foco="resposta"
+        onSalvar={onSalvar}
+        onCancelar={vi.fn()}
+      />,
+    )
+    const texto = screen.getByRole('textbox', { name: 'Como dividir (opcional)' })
+    expect(texto).toHaveFocus()
+    // as outras ações do cartão da parte não aparecem como troca (nem o mais forte)
+    expect(screen.queryByRole('option', { name: 'Descartar a parte' })).toBeNull()
+    fireEvent.change(texto, { target: { value: 'primeiro a tela' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar o cartão' }))
+    expect(onSalvar).toHaveBeenCalledWith({ acao: 'dividir', resposta: 'primeiro a tela' })
+    unmount()
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'dividir', resposta: 'primeiro a tela' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(linha('Ação: pedir ao planejador para dividir a parte em partes menores')),
+    ).toBeInTheDocument()
+    expect(screen.getByText(linha('Como dividir: primeiro a tela'))).toBeInTheDocument()
+  })
+
+  test('explicar de novo pede o texto; a confirmação diz que vai ao planejamento', () => {
+    const onSalvar = vi.fn(async () => ({}))
+    const { unmount } = render(
+      <FormularioDoCartao
+        tipoDoItem="trava"
+        espera="travada"
+        inicial={{ acao: 'explicar' }}
+        foco="texto"
+        onSalvar={onSalvar}
+        onCancelar={vi.fn()}
+      />,
+    )
+    const texto = screen.getByRole('textbox', { name: 'O que a Fábrica deve fazer' })
+    expect(texto).toHaveFocus()
+    fireEvent.change(texto, { target: { value: 'falta a tela de lista' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar o cartão' }))
+    expect(onSalvar).toHaveBeenCalledWith({ acao: 'explicar', texto: 'falta a tela de lista' })
+    unmount()
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'explicar', texto: 'falta a tela de lista' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(linha('Ação: mandar a sua explicação para o planejamento da demanda')),
+    ).toBeInTheDocument()
+    expect(screen.getByText(linha('Explicação: falta a tela de lista'))).toBeInTheDocument()
+  })
+
+  test('parte que não sai (F3): descartar diz que a parte é cancelada e o PR fechado', () => {
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'descartar' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(linha('Ação: descartar a parte'))).toBeInTheDocument()
+    expect(
+      screen.getByText(linha('Depois: a parte é cancelada e o PR dela é fechado')),
+    ).toBeInTheDocument()
+  })
+
   test('FormularioDoCartao de destino envia os campos do cartão; o campo que falta vem em foco', () => {
     const onSalvar = vi.fn(async () => ({}))
     render(
@@ -244,5 +331,83 @@ describe('cartão na trava de publicação', () => {
     )
     expect(screen.getByRole('option', { name: 'Publicar mesmo assim' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Encerrar sem publicar' })).toBeInTheDocument()
+  })
+})
+
+describe('pedido de usuário em triagem (F4)', () => {
+  test('recusar: a resposta ao usuário vem preenchida e é editável antes de confirmar', () => {
+    const onSalvar = vi.fn(async () => ({}))
+    const { unmount } = render(
+      <FormularioDoCartao
+        tipoDoItem="triagem"
+        espera="triagem"
+        inicial={{ acao: 'recusar_pedido', resposta: 'Isso já existe em Relatórios.' }}
+        foco="resposta"
+        onSalvar={onSalvar}
+        onCancelar={vi.fn()}
+      />,
+    )
+    const resposta = screen.getByRole('textbox', { name: 'Resposta ao usuário' })
+    expect(resposta).toHaveValue('Isso já existe em Relatórios.')
+    expect(resposta).toHaveFocus()
+    fireEvent.change(resposta, { target: { value: 'Já existe: abra Relatórios > Exportar.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar o cartão' }))
+    expect(onSalvar).toHaveBeenCalledWith({
+      acao: 'recusar_pedido',
+      resposta: 'Já existe: abra Relatórios > Exportar.',
+    })
+    unmount()
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'recusar_pedido', resposta: 'Já existe.' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(linha('Ação: recusar o pedido; a demanda é encerrada')),
+    ).toBeInTheDocument()
+    expect(screen.getByText(linha('Resposta ao usuário: Já existe.'))).toBeInTheDocument()
+  })
+
+  test('ajustar e aceitar: o texto ajustado vem preenchido e vira a descrição', () => {
+    const onSalvar = vi.fn(async () => ({}))
+    const { unmount } = render(
+      <FormularioDoCartao
+        tipoDoItem="triagem"
+        espera="triagem"
+        inicial={{ acao: 'ajustar_pedido', texto: 'Exportar a lista em CSV.' }}
+        foco="texto"
+        onSalvar={onSalvar}
+        onCancelar={vi.fn()}
+      />,
+    )
+    const texto = screen.getByRole('textbox', { name: 'Texto do pedido ajustado' })
+    expect(texto).toHaveValue('Exportar a lista em CSV.')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar o cartão' }))
+    expect(onSalvar).toHaveBeenCalledWith({
+      acao: 'ajustar_pedido',
+      texto: 'Exportar a lista em CSV.',
+    })
+    unmount()
+    render(
+      <CartaoDeFecho
+        cartao={cartao({ acao: 'ajustar_pedido', texto: 'Exportar em CSV.' })}
+        erro={null}
+        pendente={false}
+        podeAgir
+        onConfirmar={vi.fn()}
+        onAjustar={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(
+        linha('Ação: aceitar com o texto ajustado, que vira a descrição da demanda'),
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(linha('Texto do pedido: Exportar em CSV.'))).toBeInTheDocument()
   })
 })

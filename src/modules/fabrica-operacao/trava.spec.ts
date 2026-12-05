@@ -49,6 +49,19 @@ describe('categoriaDaTrava', () => {
   test('sem motivo é código', () => {
     expect(categoriaDaTrava(null, null)).toBe('codigo')
   })
+
+  test('orçamento (F3): o primeiro estouro a Fábrica refaz; o segundo é a parte que não sai', () => {
+    const config = { tipo: 'erro_de_configuracao', motivo: 'x' }
+    expect(
+      categoriaDaTrava(
+        'orçamento estourado: 8 execuções em 6.2 h; a Fábrica vai refazer o plano desta parte',
+        config,
+      ),
+    ).toBe('orcamento')
+    expect(
+      categoriaDaTrava('parte que não sai: 9 execuções em 7.0 h depois de refazer o plano', config),
+    ).toBe('parte_que_nao_sai')
+  })
 })
 
 describe('recortarMotivo', () => {
@@ -73,6 +86,11 @@ describe('resumoDaTentativa', () => {
   test.each([
     ['executar', { tipo: 'pr_aberto', prUrl: PR }, 'Abri o PR'],
     ['executar', { tipo: 'sem_pr' }, 'Terminei sem abrir PR'],
+    [
+      'executar',
+      { tipo: 'sem_pr', motivo: 'checagem_vermelha', resumo: 'erro' },
+      'Terminei sem abrir PR: a checagem rápida ficou vermelha',
+    ],
     ['executar', tecnica('erro no worker: KeyError\nlinha 2'), 'Falhou: erro no worker: KeyError'],
     [
       'executar',

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Esteira F3 — Saúde da Fábrica e "parte que não sai"</title>
+<style>
+  :root {
+    --background:#0b1120; --surface:#121a2c; --surface-subtle:#0f1728; --surface-elevated:#1a2338;
+    --text-primary:#e8efff; --text-secondary:#a7b4c9; --text-tertiary:#7e8da6; --border:#26334a;
+    --border-strong:#34445f; --action-primary:#2d6be4; --cor-sucesso:#72d9a2; --cor-atencao:#f2b85b;
+    --cor-erro:#ff8585; --cor-informacao:#78a4ff; --cor-execucao:#b49ae8; --radius:12px;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--background); color:var(--text-primary);
+         font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif }
+  main { max-width:980px; margin:0 auto; padding:32px 24px 64px }
+  h1 { font-size:22px; margin:0 0 4px }
+  .sub { color:var(--text-secondary); margin:0 0 28px }
+  .rotulo { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-tertiary); margin:28px 0 10px }
+  .tela { border:1px solid var(--border); border-radius:16px; padding:20px; background:var(--surface-subtle) }
+  .tela-titulo { font-size:13px; color:var(--text-tertiary); margin-bottom:14px }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:16px 18px }
+  .heroi { display:flex; gap:14px; align-items:center }
+  .heroi .icone { width:44px; height:44px; border-radius:10px; display:grid; place-items:center; font-size:20px;
+                  background:color-mix(in srgb,var(--cor-sucesso) 22%,transparent); color:var(--cor-sucesso) }
+  .heroi h2 { margin:0; font-size:19px } .heroi p { margin:2px 0 0; color:var(--text-secondary) }
+  .saude { display:grid; gap:8px }
+  .linha { display:grid; grid-template-columns:10px 1fr auto; gap:12px; align-items:center;
+           background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:11px 14px }
+  .ponto { width:10px; height:10px; border-radius:50% }
+  .ok { background:var(--cor-sucesso) } .at { background:var(--cor-atencao) } .er { background:var(--cor-erro) }
+  .linha b { font-weight:600 } .linha span { color:var(--text-secondary) }
+  .quem { font-size:12px; color:var(--text-tertiary); white-space:nowrap }
+  .tag { font-size:12px; padding:2px 8px; border-radius:999px; background:color-mix(in srgb,var(--cor-informacao) 22%,transparent); color:var(--cor-informacao) }
+  .decidir { display:grid; grid-template-columns:220px 1fr; gap:14px }
+  .lista .item { padding:10px 12px; border-radius:10px; border:1px solid var(--border); margin-bottom:8px; color:var(--text-secondary); font-size:14px }
+  .lista .item.ativo { border-color:var(--text-primary); color:var(--text-primary) }
+  .meta { font-size:13px; color:var(--text-tertiary); margin-bottom:6px }
+  .card h3 { margin:0 0 10px; font-size:18px }
+  .bloco { background:var(--surface-subtle); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:12px }
+  .bloco small { display:block; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-tertiary); margin-bottom:4px }
+  .pergunta { border-color:color-mix(in srgb,var(--cor-atencao) 55%,transparent); background:color-mix(in srgb,var(--cor-atencao) 10%,var(--surface)) }
+  .pergunta b { color:var(--text-primary) }
+  .rec { color:var(--cor-sucesso); font-size:13px; margin-top:6px }
+  .botoes { display:flex; gap:8px; flex-wrap:wrap; margin-top:4px }
+  .b { padding:9px 14px; border-radius:10px; border:1px solid var(--border-strong); background:var(--surface-elevated); color:var(--text-primary); font-size:14px }
+  .b.p { background:var(--action-primary); border-color:var(--action-primary) }
+  .nota { color:var(--text-secondary); font-size:14px; margin:10px 0 0 }
+  .nota li { margin:4px 0 }
+  @media (max-width:720px) { .decidir { grid-template-columns:1fr } .lista { display:none } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Esteira F3 — desenho para aprovar</h1>
+  <p class="sub">Duas mudanças de tela: a seção Saúde na aba Operação da Fábrica, e um cartão novo no Decidir.</p>
+
+  <div class="rotulo">1 · Fábrica → Operação, com a seção Saúde</div>
+  <div class="tela">
+    <div class="tela-titulo">/fabrica/operacao — o topo passa a contar só o que precisa de você</div>
+    <div class="card heroi">
+      <div class="icone">✓</div>
+      <div><h2>Tudo andando</h2><p>Nada precisa de você agora. 2 demandas em curso, 3 no ar hoje.</p></div>
+    </div>
+
+    <div class="rotulo">Saúde da Fábrica</div>
+    <div class="saude">
+      <div class="linha"><div class="ponto ok"></div>
+        <div><b>Máquinas</b> <span>· 3 workers ativos, 1 verificação por vez</span></div><div class="quem">tudo certo</div></div>
+      <div class="linha"><div class="ponto at"></div>
+        <div><b>Esperando a máquina há 1 h 20 min</b> <span>· etapa “exportar pessoas” (CAIS v2): a verificação estourou o tempo 3 vezes</span></div>
+        <div class="quem">a manutenção cuida</div></div>
+      <div class="linha"><div class="ponto er"></div>
+        <div><b>Configuração inválida</b> <span>· WhatsApp Door: <code>checagemRapida.prazo</code> fora da faixa</span></div>
+        <div class="quem">a manutenção cuida</div></div>
+      <div class="linha"><div class="ponto at"></div>
+        <div><b>Merge por fora da fila</b> <span>· Flow.ia: 1 PR entrou no main sem passar pela fila hoje</span></div>
+        <div class="quem">só aviso</div></div>
+    </div>
+    <p class="nota">Cada linha diz o que é, onde, e quem cuida. Nada aqui pede decisão sua. Linhas verdes somem quando há problema em outra linha; com tudo bem, fica só “Máquinas · tudo certo”.</p>
+
+    <div class="rotulo">Travou (só negócio)</div>
+    <div class="card"><span class="tag">Decidir</span>&nbsp; Só aparecem aqui as partes que pedem escolha sua — como o cartão abaixo. Falha de máquina e de configuração vão para a Saúde.</div>
+  </div>
+
+  <div class="rotulo">2 · Decidir → cartão novo “Esta parte não sai”</div>
+  <div class="tela">
+    <div class="tela-titulo">/decidir — aparece só depois que a Fábrica já refez a parte uma vez sozinha</div>
+    <div class="decidir">
+      <div class="lista">
+        <div class="item">Chat, eu queria subir uma planilha…</div>
+        <div class="item ativo">Exportar pessoas sem responsável</div>
+      </div>
+      <div class="card">
+        <div class="meta">CAIS v2 · Parte que não sai · há 10 min</div>
+        <h3>Exportar pessoas sem responsável</h3>
+        <div class="bloco"><small>O que aconteceu</small>
+          A Fábrica tentou 8 vezes, refez o plano desta parte e tentou de novo. O teste de exportação continua falhando: o arquivo sai sem as pessoas marcadas como “não contatar”.</div>
+        <div class="bloco pergunta"><small>O que preciso de você</small>
+          <b>Esta parte não sai. Como seguimos?</b>
+          <div class="rec">Recomendo: dividir — primeiro a lista na tela, depois a exportação.</div>
+        </div>
+        <div class="botoes">
+          <span class="b p">Dividir mais</span><span class="b">Adiar</span><span class="b">Descartar</span>
+        </div>
+        <p class="nota">Dividir pede ao planejador para quebrar a parte (você pode escrever como). Adiar deixa a demanda esperando. Descartar cancela a parte e fecha o PR.</p>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

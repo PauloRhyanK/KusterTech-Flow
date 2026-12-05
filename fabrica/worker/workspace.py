@@ -339,13 +339,64 @@ class Workspace:
         self._trazer_do_agente(copia)
         return self._git_limpa(copia, "status", "--porcelain", "--untracked-files=all") != ""
 
-    def entregar(self, copia: Copia, branch: str, mensagem: str, url: str, cabecalho: str | None = None) -> str:
-        """Commit e push do que já foi trazido por `tem_mudancas` (a cópia limpa é só do worker)."""
+    def arquivos_mudados(self, copia: Copia, base: str) -> list[str]:
+        """Os caminhos que o PR muda: o que a entrega levaria (`add -A`) contra a ponta da base; o que veio do
+        merge da base não conta e renomear lista o antigo e o novo. Chame depois de `tem_mudancas`."""
+        self._git_limpa(copia, "add", "-A")  # a entrega faz o mesmo; o merge em andamento continua
+        # -z deixa o caminho cru (acento e espaço sem aspas)
+        # com o merge da base em andamento, a ponta da base; sem ele, o ponto em que a branch saiu da base (a base
+        # pode ter andado depois de um push sem PR, e o que ela trouxe não é desta etapa)
+        if (copia.gitdir / "MERGE_HEAD").is_file():
+            contra = f"refs/heads/{base}"
+        else:
+            contra = self._git_limpa(copia, "merge-base", "HEAD", f"refs/heads/{base}")
+        saida = self._git_limpa(copia, "diff", "--cached", "--name-only", "-z", "--no-renames", contra)
+        return [c for c in saida.split("\0") if c]
+
+    def sha_da_base(self, copia: Copia, base: str) -> str:
+        return self._git_limpa(copia, "rev-parse", f"refs/heads/{base}")
+
+    def contem(self, copia: Copia, sha: str) -> bool:
+        """O HEAD da cópia já contém `sha` (a base não traria nada)."""
+        p = subprocess.run(
+            ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "merge-base", "--is-ancestor", sha, "HEAD"],
+            cwd=copia.limpa, capture_output=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+        )
+        return p.returncode == 0
+
+    def mudou_desde_o_head(self, copia: Copia) -> bool:
+        """O índice (depois do `add -A` de `arquivos_mudados`) difere do HEAD: há o que commitar. Uma correção em
+        que o agente desfez tudo o que mudou não tem, mesmo com o PR mudando arquivos contra a base."""
+        p = subprocess.run(
+            ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+             "diff", "--cached", "--quiet", "HEAD"],
+            cwd=copia.limpa, capture_output=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+        )
+        return p.returncode != 0 or (copia.gitdir / "MERGE_HEAD").is_file()
+
+    def commitar_local(self, copia: Copia, mensagem: str) -> str:
+        """Commit do que já foi trazido por `tem_mudancas`, sem push (a cópia limpa é só do worker)."""
         self._git_limpa(copia, "add", "-A")
         nome, email = AUTOR
         self._git_limpa(copia, "-c", f"user.name={nome}", "-c", f"user.email={email}", "commit", "-q", "--no-verify", "-m", mensagem)
-        sha = self._git_limpa(copia, "rev-parse", "HEAD")
+        return self._git_limpa(copia, "rev-parse", "HEAD")
+
+    def desfazer_commit_local(self, copia: Copia) -> None:
+        """Tira o último commit local; os arquivos ficam como estavam (a checagem rápida roda sobre ele). Se ele
+        fechava o merge da base, o merge volta a ficar em andamento: a entrega continua sendo o merge."""
+        pais = self._git_limpa(copia, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+        self._git_limpa(copia, "reset", "-q", "--soft", "HEAD~1")
+        if len(pais) > 1:
+            # o git recusa `update-ref` em pseudo-ref; o MERGE_HEAD é só um arquivo no gitdir da worktree
+            (copia.gitdir / "MERGE_HEAD").write_text(pais[1] + "\n")
+
+    def enviar(self, copia: Copia, branch: str, url: str, cabecalho: str | None = None) -> None:
         self._git_limpa(copia, "push", "-q", "--no-verify", url, f"HEAD:refs/heads/{branch}", cabecalho=cabecalho)
+
+    def entregar(self, copia: Copia, branch: str, mensagem: str, url: str, cabecalho: str | None = None) -> str:
+        """Commit e push do que já foi trazido por `tem_mudancas`."""
+        sha = self.commitar_local(copia, mensagem)
+        self.enviar(copia, branch, url, cabecalho)
         return sha
 
     def limpar(self, copia: Copia) -> None:

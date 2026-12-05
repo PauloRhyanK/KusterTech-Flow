@@ -126,6 +126,10 @@
     "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate",
     "prazo": 3600
   },
+  "checagemRapida": {
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS",
+    "prazo": 900
+  },
   "qa": {
     "imagem": "node:22-bookworm",
     "memoria": "4g",

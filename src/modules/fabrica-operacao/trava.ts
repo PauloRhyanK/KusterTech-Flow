@@ -3,12 +3,20 @@
  * (guardando o fim), as últimas tentativas em português curto e o PR. Funções puras; o contrato limita tudo.
  */
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
+import { ROTULO_SEM_PR, type MotivoSemPr } from './etapas'
 import {
   classificarFalha,
   contaParaOTetoDoTeste,
   ehMotivoDeConfiguracao,
   type CategoriaDaFalha,
 } from './falhas'
+import { MOTIVO_ORCAMENTO, MOTIVO_PARTE_QUE_NAO_SAI } from './orcamento'
+
+/**
+ * A categoria da trava: a da falha, mais as do orçamento (F3). `orcamento` é o primeiro estouro, que a Fábrica
+ * refaz sozinha (não vai ao Decidir); `parte_que_nao_sai` é o segundo, que o dono decide.
+ */
+export type CategoriaDaTrava = CategoriaDaFalha | 'parte_que_nao_sai' | 'orcamento'
 
 /** Travas que pedem uma decisão do dono (não é o código nem a máquina). */
 const DE_DECISAO: readonly RegExp[] = [
@@ -24,7 +32,14 @@ const DE_DECISAO: readonly RegExp[] = [
   /^desenho recusado \d+ vezes/,
 ]
 
-export function categoriaDaTrava(motivo: string | null, ultimo: unknown): CategoriaDaFalha {
+/** Categorias que pedem o dono (o resto é da manutenção ou a Fábrica refaz sozinha). */
+const DE_NEGOCIO: readonly CategoriaDaTrava[] = ['decisao', 'codigo', 'parte_que_nao_sai']
+export const ehTravaDeNegocio = (c: CategoriaDaTrava) => DE_NEGOCIO.includes(c)
+
+export function categoriaDaTrava(motivo: string | null, ultimo: unknown): CategoriaDaTrava {
+  // o prefixo do orçamento vale mais que a última falha (a etapa parou pelo teto, não por ela)
+  if (motivo?.startsWith(MOTIVO_PARTE_QUE_NAO_SAI)) return 'parte_que_nao_sai'
+  if (motivo?.startsWith(MOTIVO_ORCAMENTO)) return 'orcamento'
   if (classificarFalha(ultimo as { tipo?: unknown } | null) === 'configuracao')
     return 'configuracao'
   const m = motivo ?? ''
@@ -60,8 +75,10 @@ function resumo(finalidade: string, r: Record<string, unknown> | null): string {
   switch (r.tipo) {
     case 'pr_aberto':
       return 'Abri o PR'
-    case 'sem_pr':
-      return 'Terminei sem abrir PR'
+    case 'sem_pr': {
+      const rotulo = ROTULO_SEM_PR[r.motivo as MotivoSemPr] as string | undefined
+      return rotulo ? `Terminei sem abrir PR: ${rotulo}` : 'Terminei sem abrir PR'
+    }
     case 'falha_tecnica':
       return `Falhou: ${motivo}`
     case 'saida_invalida':

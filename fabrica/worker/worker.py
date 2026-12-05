@@ -28,6 +28,9 @@ import estudio  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
+import checagem  # noqa: E402
+import vaga as vaga_  # noqa: E402
+import escopo  # noqa: E402
 import ambiente  # noqa: E402
 import planejamento  # noqa: E402
 import qa  # noqa: E402
@@ -43,6 +46,10 @@ REGRAS_DE_ESCRITA = (
     "de terminar e corrija o que falhar."
 )
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
+REGRA_DA_VERSAO = "Não mude número de versão, CHANGELOG nem a pasta versoes/: isso é da publicação."
+# F1 da esteira: o agente corrige o que o escopo e a checagem rápida apontam até 2 vezes na mesma execução
+MAX_VOLTAS = 2
+LIMITE_DO_RESUMO = 1000
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 # turnos do Estúdio que rodam pelo `estudio.turno` e o campo da tarefa onde vem o pacote de cada um
 CAMPO_DO_PACOTE = {
@@ -116,7 +123,43 @@ def montar_pedido(tarefa: dict, conflitos: list[str] | None = None) -> str:
     telas = _telas(tarefa)
     if telas:
         partes.append(_pedido_das_telas(telas))
+    if tipo == "implementacao":
+        if (tarefa.get("verificacao") or "").strip():
+            partes.append(f"A Fábrica confere a entrega com: `{tarefa['verificacao'].strip()}`. Rode antes de terminar.")
+        if tarefa.get("arquivos"):
+            partes.append(
+                "Mude só estes arquivos (globs) e os testes ao lado deles; o resto volta para você desfazer:\n"
+                + "\n".join(f"- {a}" for a in tarefa["arquivos"])
+            )
+        partes.append(REGRA_DA_VERSAO)
     return "\n\n".join([*partes, regras])
+
+
+def sem_pr(motivo: str, resumo: str | None = None) -> dict:
+    """O `sem_pr` do contrato com o motivo; o resumo é o fim do texto (o agente ou a checagem dizem ali o porquê)."""
+    resultado = {"tipo": "sem_pr", "motivo": motivo}
+    texto = (resumo or "").strip()
+    if texto:
+        resultado["resumo"] = _motivo(texto[-LIMITE_DO_RESUMO:], LIMITE_DO_RESUMO)
+    return resultado
+
+
+def pedido_da_volta(problema: dict) -> str:
+    if problema["motivo"] == "fora_do_escopo":
+        return (
+            "Você mudou arquivos fora desta etapa. Desfaça a mudança nestes arquivos e não mexa neles:\n"
+            + problema["resumo"]
+        )
+    return (
+        "A checagem rápida da Fábrica falhou. Corrija sem sair dos arquivos da etapa e rode a checagem antes de "
+        "terminar. Fim da saída:\n" + problema["resumo"]
+    )
+
+
+def pedido_seguinte(tarefa: dict, conflitos: list[str], problema: dict, retoma: bool) -> str:
+    """Retomando a sessão, o agente já tem o pedido: vai só a volta. Sem retomar, o pedido inteiro e a volta."""
+    volta = pedido_da_volta(problema)
+    return volta if retoma else montar_pedido(tarefa, conflitos) + "\n\n" + volta
 
 
 def _desistiu(motivo: str) -> dict:
@@ -415,11 +458,15 @@ class Worker:
                 self._conta.binario, modelo, cancelar,
             )
         if finalidade == "verificar":
-            return gates_do_pr.verificar(
-                tarefa, self.workspace, url, base, cabecalho, self.verificador,
-                # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
-                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
-            )
+            try:
+                return gates_do_pr.verificar(
+                    tarefa, self.workspace, url, base, cabecalho, self.verificador,
+                    # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
+                    segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                    vaga=lambda: vaga_.vaga_de_verificacao(cancelar),
+                )
+            except vaga_.VagaCancelada:
+                return {"tipo": "cancelada"}
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
@@ -453,11 +500,52 @@ class Worker:
                 return falha
             if desenho:
                 return self._ler_desenho(copia)
-            if not implementacao or not self.workspace.tem_mudancas(copia):
-                return {"tipo": "sem_pr"}
-            restantes = self.workspace.conflitos_restantes(copia, conflitos)
-            if restantes:
-                return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
+            if not implementacao:
+                return sem_pr("nao_implementacao", saida.texto)
+            if not self.workspace.tem_mudancas(copia):
+                return sem_pr("sem_mudancas", saida.texto)
+            config_da_base = self.workspace.ler_na_base(copia, base, ".fabrica/config.json")
+            protegidos = [*escopo.PROTEGIDOS_FIXOS, *escopo.protegidos_da_config(config_da_base)]
+            # F2a: versão, CHANGELOG e notas são da publicação, nunca da etapa
+            versao_nunca, campo_da_versao = escopo.versionamento_da_config(config_da_base)
+            versao_da_base = (
+                escopo.versao_do_package(self.workspace.ler_na_base(copia, base, "package.json"))
+                if campo_da_versao else None
+            )
+            checar = checagem.checagem_da_config(config_da_base, tarefa.get("verificacao") or "")
+            if isinstance(checar, str):
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(checar)}
+            volta = 0
+            while True:
+                restantes = self.workspace.conflitos_restantes(copia, conflitos)
+                if restantes:
+                    return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
+                mudados = self.workspace.arquivos_mudados(copia, base)
+                if not mudados or not self.workspace.mudou_desde_o_head(copia):
+                    return sem_pr("sem_mudancas", saida.texto)
+                problema = self._problema_antes_do_push(
+                    tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
+                )
+                if problema is None:
+                    break
+                if "falha" in problema:
+                    return problema["falha"]
+                if volta == MAX_VOLTAS:
+                    return sem_pr(problema["motivo"], problema["resumo"])
+                volta += 1
+                retoma = bool(getattr(adaptador, "RETOMA_SESSAO", False) and saida.sessao)
+                comando = adaptador.montar_comando(
+                    self._conta.binario, pedido_seguinte(tarefa, conflitos, problema, retoma), modelo, "escrita",
+                    sessao=saida.sessao if retoma else None,
+                )
+                saida = self._rodar_agente(comando, copia, cancelar, adaptador)
+                falha = gates_do_pr.resultado_de_falha(saida)
+                if falha is not None:
+                    if "motivo" in falha:
+                        falha["motivo"] = _motivo(falha["motivo"])
+                    return falha
+                if not self.workspace.tem_mudancas(copia):
+                    return sem_pr("sem_mudancas", saida.texto)
             if cancelar.is_set():  # a reserva deixou de ser nossa: outro worker reconcilia
                 return {"tipo": "cancelada"}
             self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
@@ -627,7 +715,7 @@ class Worker:
         self.workspace.tem_mudancas(copia)
         arquivo = copia.limpa / ARQUIVO_DO_DESENHO
         if arquivo.is_symlink() or not arquivo.is_file():
-            return {"tipo": "sem_pr"}
+            return sem_pr("desenho_sem_arquivo")
         grande = {"tipo": "saida_invalida", "motivo": "o desenho está vazio ou passou do tamanho aceito"}
         tamanho = arquivo.stat().st_size  # antes de ler: o agente não decide quanto o worker carrega
         if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
@@ -691,6 +779,34 @@ class Worker:
         if isinstance(custo, (int, float)) and not isinstance(custo, bool) and custo >= 0:
             self._custo = (self._custo or 0.0) + custo
         return saida
+
+    def _problema_antes_do_push(
+        self, tarefa, copia, mudados, protegidos, checar, cabecalho, nunca=(), campo_da_versao=False, versao_da_base=None,
+    ) -> dict | None:
+        """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta."""
+        fora = escopo.fora_do_escopo(mudados, tarefa.get("arquivos") or [], protegidos, nunca)
+        if campo_da_versao and "package.json" in mudados:
+            pacote = copia.limpa / "package.json"
+            atual = escopo.versao_do_package(pacote.read_text(errors="replace") if pacote.is_file() else None)
+            if atual != versao_da_base:
+                fora.append("package.json (campo version)")
+        if fora:
+            return {"motivo": "fora_do_escopo", "resumo": "\n".join(f"- {a}" for a in fora)}
+        if checar is None:
+            return None
+        try:
+            r = checagem.rodar_checagem(
+                self.workspace, copia, self.verificador or gates_do_pr.verificacao_do_kit.verificar, checar, mudados,
+                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                vaga=lambda: vaga_.vaga_de_verificacao(self._cancelar_atual),
+            )
+        except vaga_.VagaCancelada:
+            return {"falha": {"tipo": "cancelada"}}
+        if r.get("ok"):
+            return None
+        if "falha" in r:
+            return {"falha": r["falha"]}
+        return {"motivo": "checagem_vermelha", "resumo": r["saida"]}
 
     def _abrir_pr(self, tarefa: dict, branch: str, base: str) -> str:
         return self.github.abrir_pr(

@@ -189,3 +189,16 @@ describe('resolvidos sozinhos (D9)', () => {
     )
   })
 })
+
+describe('motivos da F1 da esteira', () => {
+  test('checagem vermelha e fora do escopo são do código; o tempo esgotado da checagem é da máquina', () => {
+    expect(classificarFalha({ tipo: 'sem_pr', motivo: 'checagem_vermelha' })).toBe('codigo')
+    expect(classificarFalha({ tipo: 'sem_pr', motivo: 'fora_do_escopo' })).toBe('codigo')
+    expect(
+      classificarFalha({
+        tipo: 'falha_tecnica',
+        motivo: 'a checagem rápida estourou o tempo (código 124)',
+      }),
+    ).toBe('ambiente')
+  })
+})

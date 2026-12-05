@@ -32,6 +32,7 @@ const foto = (mais: Partial<FotoDoPlanejamento> = {}): FotoDoPlanejamento => ({
   falhasSeguidas: 0,
   ultimoAvisoEm: null,
   donoNaoLido: false,
+  etapaEstourada: false,
   ...mais,
 })
 
@@ -523,5 +524,25 @@ describe('o que a filha nunca libera sozinha (revisão do #381)', () => {
     expect(globLargo('src/agenda/**')).toBe(false)
     expect(sensivelDeclarado('src/agenda/**', tudo)).toBe(true)
     expect(sensivelDeclarado('prisma/migrations/**', tudo)).toBe(true)
+  })
+})
+
+describe('replanejar a parte que estourou o orçamento (F3)', () => {
+  test('plano aprovado com etapa estourada pede um turno de planejamento com o motivo orcamento', () => {
+    expect(proximoTurno(foto({ revisao: revisao('aprovada'), etapaEstourada: true }), T0)).toEqual({
+      tipo: 'planejar',
+      motivo: 'orcamento',
+      podePerguntar: true,
+    })
+  })
+
+  test('sem etapa estourada, plano aprovado não pede turno', () => {
+    expect(proximoTurno(foto({ revisao: revisao('aprovada') }), T0)).toBeNull()
+  })
+
+  test('versão nova esperando o dono: não replaneja de novo', () => {
+    expect(
+      proximoTurno(foto({ revisao: revisao('criticada', 'aprovado'), etapaEstourada: true }), T0),
+    ).toBeNull()
   })
 })

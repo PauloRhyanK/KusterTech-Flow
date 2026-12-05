@@ -19,16 +19,35 @@ export type Acao =
   | 'entregar_parcial'
   | 'encerrar'
   | 'concluir'
+  /** A parte que não sai (F3): pedir ao planejador que a divida, ou descartá-la. Só onde o cartão os oferece. */
+  | 'dividir'
+  | 'descartar'
+  /** A trava da demanda inteira: o texto do dono vai à conversa de planejamento. Só onde o cartão o oferece. */
+  | 'explicar'
+  /** O pedido de usuário em triagem (F4): aceitar, aceitar com o texto ajustado ou recusar. */
+  | 'aceitar_pedido'
+  | 'ajustar_pedido'
+  | 'recusar_pedido'
 
 const ACOES_DE_PEDIDO = ['destino', 'guardar', 'recusar'] as const
 
 export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   pedido: ACOES_DE_PEDIDO,
   nao_classificada: ACOES_DE_PEDIDO,
+  triagem: ['aceitar_pedido', 'ajustar_pedido', 'recusar_pedido'],
   desenho: ['aprovar_desenho', 'ajustar_desenho'],
   decisao_da_fabrica: ['responder'],
   fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
-  trava: ['retomar', 'retomar_mais_forte', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
+  trava: [
+    'retomar',
+    'retomar_mais_forte',
+    'entregar_parcial',
+    'encerrar',
+    'aprovar_e_mergear',
+    'dividir',
+    'descartar',
+    'explicar',
+  ],
   concluir_etapa: ['concluir'],
   publicacao: [],
   planejamento: [],
@@ -54,15 +73,25 @@ export function cabeNoDesfecho(acao: Acao, desfecho: Desfecho | null): boolean {
   return desfecho === null || acao === 'encerrar'
 }
 
-/** O modelo mais forte só vale quando o cartão da trava v2 o oferece (há um degrau acima). */
-const ofereceOMaisForte = (item: ItemDaPilha) =>
-  item.trava?.acoes.some((a) => a.chave === 'retomar_mais_forte') ?? false
+/**
+ * Ações que só existem como botão do cartão da trava v2: o modelo mais forte (há um degrau acima) e as da
+ * parte que não sai (F3).
+ */
+export const SO_NO_CARTAO_DA_TRAVA: readonly Acao[] = [
+  'retomar_mais_forte',
+  'dividir',
+  'descartar',
+  'explicar',
+]
+
+const oCartaoOferece = (item: ItemDaPilha, acao: Acao) =>
+  item.trava?.acoes.some((a) => a.chave === acao) ?? false
 
 /** A ação vale para o item: está no tipo dele e cabe na espera e no desfecho da demanda. */
 function valeNoItem(item: ItemDaPilha, acao: Acao): boolean {
   return (
     ACOES_POR_TIPO[item.tipo].includes(acao) &&
-    (acao !== 'retomar_mais_forte' || ofereceOMaisForte(item)) &&
+    (!SO_NO_CARTAO_DA_TRAVA.includes(acao) || oCartaoOferece(item, acao)) &&
     cabeNaEspera(acao, esperaDo(item)) &&
     cabeNoDesfecho(acao, desfechoDo(item))
   )
@@ -80,8 +109,8 @@ export function acoesDoItem(
 ): Acao[] {
   return ACOES_POR_TIPO[tipo].filter(
     (a) =>
-      // o mais forte é um botão do cartão da trava v2, nunca uma proposta do agente legado
-      a !== 'retomar_mais_forte' &&
+      // os botões do cartão da trava v2 nunca são uma proposta do agente legado
+      !SO_NO_CARTAO_DA_TRAVA.includes(a) &&
       (a !== 'aprovar_e_mergear' || contexto.pr !== null) &&
       cabeNaEspera(a, espera) &&
       cabeNoDesfecho(a, desfecho),
@@ -112,6 +141,16 @@ export type Cartao =
   | { acao: 'entregar_parcial' }
   | { acao: 'encerrar'; desfecho?: Desfecho }
   | { acao: 'concluir'; etapa: string }
+  /** `resposta`: como dividir, nas palavras do dono (opcional). */
+  | { acao: 'dividir'; resposta: string | null }
+  | { acao: 'descartar' }
+  /** O que a Fábrica deve fazer, nas palavras do dono (obrigatório). */
+  | { acao: 'explicar'; texto: string }
+  | { acao: 'aceitar_pedido' }
+  /** O texto que vira a descrição da demanda (obrigatório). */
+  | { acao: 'ajustar_pedido'; texto: string }
+  /** A resposta que vai ao usuário pelo andamento do relato (opcional; sem ela, a resposta padrão). */
+  | { acao: 'recusar_pedido'; resposta: string | null }
 
 export type EstadoDoCi = 'verde' | 'pendente' | 'vermelho' | 'ausente'
 
@@ -127,6 +166,8 @@ const LIMITE_DO_ESCOPO = 500
 const LIMITE_DA_RESPOSTA = 1000
 const LIMITE_DO_COMENTARIO = 2000
 const LIMITE_DO_AJUSTE = 500
+/** O texto ajustado vira a descrição da demanda (o limite dela). */
+export const LIMITE_DO_PEDIDO_AJUSTADO = 4000
 
 // Os limites são conferidos depois de aparar (motivo próprio); o esquema só barra o formato.
 const textoLivre = z.string().max(20_000)
@@ -157,6 +198,12 @@ export const propostaDoAgenteSchema = z.discriminatedUnion('acao', [
   z.strictObject({ acao: z.literal('entregar_parcial') }),
   z.strictObject({ acao: z.literal('encerrar') }),
   z.strictObject({ acao: z.literal('concluir') }),
+  z.strictObject({ acao: z.literal('dividir'), resposta: opcional }),
+  z.strictObject({ acao: z.literal('descartar') }),
+  z.strictObject({ acao: z.literal('explicar'), texto: textoLivre.nullish() }),
+  z.strictObject({ acao: z.literal('aceitar_pedido') }),
+  z.strictObject({ acao: z.literal('ajustar_pedido'), texto: textoLivre.nullish() }),
+  z.strictObject({ acao: z.literal('recusar_pedido'), resposta: opcional }),
 ])
 
 type Proposta = z.infer<typeof propostaDoAgenteSchema>
@@ -166,6 +213,8 @@ const FORMATO = 'O cartão não tem o formato esperado.'
 const NAO_VALE = 'Esta ação não vale para este item.'
 const LIMITE = 'O texto passou do limite.'
 const SEM_PR = 'O PR não pôde ser lido; abra no GitHub.'
+const SEM_EXPLICACAO = 'Escreva o que a Fábrica deve fazer.'
+export const SEM_PEDIDO_AJUSTADO = 'Escreva o texto ajustado do pedido.'
 
 class ForaDoLimite extends Error {}
 
@@ -253,6 +302,40 @@ function montar(item: ItemDaPilha, contexto: ContextoDoItem, p: Proposta): Resul
         }
       case 'concluir':
         return { ok: true, cartao: { acao: 'concluir', etapa: ref.etapaAtual } }
+      case 'dividir':
+        return {
+          ok: true,
+          cartao: { acao: 'dividir', resposta: opcionalAparado(p.resposta, LIMITE_DA_RESPOSTA) },
+        }
+      case 'descartar':
+        return { ok: true, cartao: { acao: 'descartar' } }
+      case 'explicar': {
+        if ((p.texto ?? '').trim() === '') return { ok: false, motivo: SEM_EXPLICACAO }
+        return {
+          ok: true,
+          cartao: { acao: 'explicar', texto: obrigatorioAparado(p.texto!, LIMITE_DO_COMENTARIO) },
+        }
+      }
+      case 'aceitar_pedido':
+        return { ok: true, cartao: { acao: 'aceitar_pedido' } }
+      case 'ajustar_pedido': {
+        if ((p.texto ?? '').trim() === '') return { ok: false, motivo: SEM_PEDIDO_AJUSTADO }
+        return {
+          ok: true,
+          cartao: {
+            acao: 'ajustar_pedido',
+            texto: obrigatorioAparado(p.texto!, LIMITE_DO_PEDIDO_AJUSTADO),
+          },
+        }
+      }
+      case 'recusar_pedido':
+        return {
+          ok: true,
+          cartao: {
+            acao: 'recusar_pedido',
+            resposta: opcionalAparado(p.resposta, LIMITE_DA_RESPOSTA),
+          },
+        }
       case 'aprovar_e_mergear':
         return cartaoDeMerge(contexto)
       default:
@@ -329,6 +412,15 @@ export function cartaoDaRespostaRapida(
   if (chave === 'pedir_mudanca') return { faltam: ['texto'], base: { acao: 'pedir_mudanca' } }
   // a instrução da retomada (D6): o cartão de retomar, com o foco no texto
   if (chave === 'retomar_com_instrucao') return { faltam: ['resposta'], base: { acao: 'retomar' } }
+  // "Dividir mais" (F3): o dono pode escrever como dividir (o texto é opcional)
+  if (chave === 'dividir') return { faltam: ['resposta'], base: { acao: 'dividir' } }
+  // "Explicar de novo" (trava da demanda inteira): o texto é obrigatório
+  if (chave === 'explicar') return { faltam: ['texto'], base: { acao: 'explicar' } }
+  // o pedido de usuário (F4): o dono confere o texto ajustado e a resposta ao usuário antes de confirmar
+  if (chave === 'ajustar_pedido') return { faltam: ['texto'], base: { acao: 'ajustar_pedido' } }
+  if (chave === 'recusar_pedido') {
+    return { faltam: ['resposta'], base: { acao: 'recusar_pedido' } }
+  }
   const r = validarCartao(item, contexto, { acao: chave })
   if (!r.ok) throw new ErroDeDominio(r.motivo)
   return { cartao: r.cartao }
@@ -348,6 +440,12 @@ export type Efeito =
   | { tipo: 'retomar'; demandaId: string; resposta?: string; maisForte?: true }
   | { tipo: 'entregar_parcial'; demandaId: string }
   | { tipo: 'concluir_etapa'; demandaId: string; chave: string }
+  | { tipo: 'dividir_parte'; demandaId: string; resposta?: string }
+  | { tipo: 'descartar_parte'; demandaId: string }
+  | { tipo: 'explicar_de_novo'; demandaId: string; texto: string }
+  /** F4: `descricao` é o texto ajustado pelo dono. */
+  | { tipo: 'aceitar_pedido'; demandaId: string; descricao?: string }
+  | { tipo: 'recusar_pedido'; demandaId: string; resposta?: string }
   | { tipo: 'responder_issue'; repositorio: string; numero: number; comentario: string }
   | {
       tipo: 'mergear_pr'
@@ -399,6 +497,26 @@ export function efeitoDoCartao(item: ItemDaPilha, cartao: Cartao): Efeito {
         return { tipo: 'entregar_parcial', demandaId }
       case 'concluir':
         return { tipo: 'concluir_etapa', demandaId, chave: cartao.etapa }
+      case 'dividir':
+        return {
+          tipo: 'dividir_parte',
+          demandaId,
+          ...(cartao.resposta !== null ? { resposta: cartao.resposta } : {}),
+        }
+      case 'descartar':
+        return { tipo: 'descartar_parte', demandaId }
+      case 'explicar':
+        return { tipo: 'explicar_de_novo', demandaId, texto: cartao.texto }
+      case 'aceitar_pedido':
+        return { tipo: 'aceitar_pedido', demandaId }
+      case 'ajustar_pedido':
+        return { tipo: 'aceitar_pedido', demandaId, descricao: cartao.texto }
+      case 'recusar_pedido':
+        return {
+          tipo: 'recusar_pedido',
+          demandaId,
+          ...(cartao.resposta !== null ? { resposta: cartao.resposta } : {}),
+        }
       // Depois do merge, a retomada avisa a Fábrica, que confere o PR e segue a correção.
       case 'aprovar_e_mergear':
         return {

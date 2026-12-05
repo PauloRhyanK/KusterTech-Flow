@@ -284,6 +284,45 @@ describe('receberResultado', () => {
     expect(await estadoDa('a')).toBe('executando')
   })
 
+  test('sem_pr com checagem vermelha: guarda o porquê e a próxima execução o recebe com os arquivos', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ arquivos: ['src/a/**'], correcao: null })
+    const resultado = {
+      tipo: 'sem_pr' as const,
+      motivo: 'checagem_vermelha' as const,
+      resumo: 'src/a/x.ts: erro de tipo',
+    }
+    expect(
+      await receberResultado(
+        w1,
+        { idExterno: 'r1', execucaoId: t!.execucaoId, geracao: 1, resultado },
+        AGORA,
+      ),
+    ).toBe('aplicado')
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'pendente', falhasTecnicas: 1 })
+    expect(e.motivo).toBe('a checagem rápida ficou vermelha: src/a/x.ts: erro de tipo')
+    expect(e.pedidoDeCorrecao).toContain('A última tentativa não chegou ao PR')
+    const ex = await db.execucaoOperacional.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(ex.resultado).toMatchObject(resultado)
+    const segunda = await pegarTarefa(w1, depois(120 * MIN))
+    expect(segunda).toMatchObject({ etapaChave: 'a', arquivos: ['src/a/**'] })
+    expect(segunda!.correcao).toContain('src/a/x.ts: erro de tipo')
+  })
+
+  test('sem_pr sem motivo (worker antigo) não deixa pedido', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    await receberResultado(
+      w1,
+      { idExterno: 'r1', execucaoId: t!.execucaoId, geracao: 1, resultado: { tipo: 'sem_pr' } },
+      AGORA,
+    )
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ motivo: 'execução terminou sem PR', pedidoDeCorrecao: null })
+  })
+
   test('outro worker não pode enviar resultado da execução', async () => {
     await plano([etapa('a')])
     const t = await pegarTarefa(w1, AGORA)
@@ -359,6 +398,22 @@ describe('recepção HTTP do worker', () => {
     [
       'campo a mais',
       { idExterno: 'x', geracao: 1, resultado: { tipo: 'sem_pr', x: 1 } },
+      'application/json',
+      422,
+    ],
+    [
+      'shaBase inválido',
+      {
+        idExterno: 'x',
+        geracao: 1,
+        resultado: { tipo: 'verificacao', sha: 'a'.repeat(40), codigo: 0, shaBase: 'curto' },
+      },
+      'application/json',
+      422,
+    ],
+    [
+      'motivo do sem_pr fora da lista',
+      { idExterno: 'x', geracao: 1, resultado: { tipo: 'sem_pr', motivo: 'outro' } },
       'application/json',
       422,
     ],
@@ -522,6 +577,17 @@ describe('gates do PR', () => {
 
   const enviar = (t: { execucaoId: string }, resultado: never, id = 'g1', quando = AGORA) =>
     receberResultado(w1, { idExterno: id, execucaoId: t.execucaoId, geracao: 1, resultado }, quando)
+
+  test('a verificação guarda o main usado (shaBase)', async () => {
+    const id = await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    const base = 'c'.repeat(40)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 0, shaBase: base } as never)
+    const ev = await db.evidenciaDaEtapa.findFirstOrThrow({
+      where: { etapaId: id, tipo: 'verificacao' },
+    })
+    expect(ev.dados).toEqual({ codigo: 0, shaBase: base })
+  })
 
   test('sem head não oferece gate', async () => {
     await emGates(null)

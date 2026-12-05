@@ -6,8 +6,20 @@ import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import { modeloMaisForte } from '@/modules/fabrica-operacao/contas'
 
 export interface AcaoDaTrava {
-  /** `retomar_com_instrucao` abre o cartão de retomar pedindo a instrução (D6); o mais forte grava o modelo (D7). */
-  chave: 'retomar' | 'retomar_com_instrucao' | 'retomar_mais_forte' | 'encerrar'
+  /**
+   * `retomar_com_instrucao` abre o cartão de retomar pedindo a instrução (D6); o mais forte grava o modelo (D7).
+   * `dividir`, `adiar` e `descartar` são da parte que não sai (F3): adiar é o "Deixar para amanhã" do item.
+   * `explicar` é da trava da demanda inteira: o texto do dono vai à conversa de planejamento.
+   */
+  chave:
+    | 'retomar'
+    | 'retomar_com_instrucao'
+    | 'retomar_mais_forte'
+    | 'encerrar'
+    | 'dividir'
+    | 'adiar'
+    | 'descartar'
+    | 'explicar'
   rotulo: string
 }
 
@@ -15,6 +27,8 @@ export interface CartaoDaTrava {
   pergunta: string
   recomendacao: string | null
   acoes: AcaoDaTrava[]
+  /** O que cada botão faz, em uma linha (só onde os botões não se explicam sozinhos). */
+  ajuda?: string
   prUrl: string | null
   fatos: { oQueE: string; oQueAconteceu: string; oQueJaTentei: string[] }
   tecnico: string
@@ -43,6 +57,15 @@ export function oQueAconteceu(motivo: string): string {
   return linha.length > 240 ? `${linha.slice(0, 239)}…` : linha
 }
 
+const PARTE_QUE_NAO_SAI = /^parte que não sai: (\d+) execuções em (\d+(?:\.\d+)?) h/
+
+/** O segundo estouro do orçamento em linguagem simples (sem o prefixo do motor). */
+function oQueAconteceuNaParte(motivo: string): string {
+  const m = PARTE_QUE_NAO_SAI.exec(motivo.trim())
+  if (!m) return oQueAconteceu(motivo)
+  return `A Fábrica tentou ${m[1]} vezes em ${m[2]!.replace('.', ',')} h, refez o plano desta parte e tentou de novo.`
+}
+
 function ondeAjustar(motivo: string): string {
   if (/chave|orçamento/i.test(motivo)) return 'a conta e a chave de API em Fábrica › Cotas'
   if (/contêiner|comando inválido|manifest|pull access|repository does not exist/i.test(motivo)) {
@@ -63,6 +86,20 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
   }
   const comum = { prUrl: d.prUrl, fatos, tecnico: d.motivo }
   switch (d.categoria) {
+    case 'parte_que_nao_sai':
+      return {
+        ...comum,
+        fatos: { ...fatos, oQueAconteceu: oQueAconteceuNaParte(d.motivo) },
+        pergunta: 'Esta parte não sai. Como seguimos?',
+        recomendacao: 'Recomendo: dividir em partes menores.',
+        acoes: [
+          { chave: 'dividir', rotulo: 'Dividir mais' },
+          { chave: 'adiar', rotulo: 'Adiar' },
+          { chave: 'descartar', rotulo: 'Descartar' },
+        ],
+        ajuda:
+          'Dividir pede ao planejador para quebrar a parte (você pode escrever como). Adiar deixa a demanda esperando. Descartar cancela a parte e fecha o PR.',
+      }
     case 'configuracao':
       return {
         ...comum,
@@ -119,5 +156,48 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
         acoes: [instrucao, ENCERRAR],
       }
     }
+  }
+}
+
+/** A trava da demanda inteira (sem etapa), pelo motivo que o motor v2 grava: a pergunta e os botões. */
+const TRAVAS_DA_DEMANDA: readonly {
+  motivo: RegExp
+  pergunta: string
+  recomendacao: string | null
+  explicar: string
+}[] = [
+  {
+    motivo: /^O plano terminou sem nenhuma mudança de código para publicar\.$/,
+    pergunta: 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+    recomendacao:
+      'Leia na conversa do planejamento o que a Fábrica concluiu. Se falta algo, explique de novo; se não, encerre.',
+    explicar: 'Explicar de novo',
+  },
+  {
+    motivo: /^O plano não tem etapa de desenho; esta demanda precisa do dono\.$/,
+    pergunta: 'O plano não tem a etapa de desenho que esta demanda precisa. Peço para incluir?',
+    recomendacao: null,
+    explicar: 'Pedir a etapa de desenho',
+  },
+  {
+    motivo: /^A parte "[^"]*" está "(descartada|nao_chegou)"/,
+    pergunta:
+      'Uma parte desta demanda não chegou ao ar e a Fábrica não a retoma sozinha. Como seguimos?',
+    recomendacao: null,
+    explicar: 'Explicar o que fazer',
+  },
+]
+
+export function cartaoDaTravaDaDemanda(motivo: string, titulo: string): CartaoDaTrava | null {
+  const t = motivo.trim()
+  const caso = TRAVAS_DA_DEMANDA.find((c) => c.motivo.test(t))
+  if (!caso) return null
+  return {
+    pergunta: caso.pergunta,
+    recomendacao: caso.recomendacao,
+    acoes: [{ chave: 'explicar', rotulo: caso.explicar }, ENCERRAR],
+    prUrl: null,
+    fatos: { oQueE: titulo, oQueAconteceu: t, oQueJaTentei: [] },
+    tecnico: t,
   }
 }

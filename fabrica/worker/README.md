@@ -275,6 +275,47 @@ com o `worker.env` carregado.
 | Resultado incerto | derrubar o Flow (parar o contêiner `web`) durante a execução                          | resultado fica na caixa; ao voltar, é enviado uma vez (`repetido` se reenviado) |
 | Isolamento        | pedir ao agente para ler `~devops/.warren-gh-token` e `/proc/<pid do worker>/environ` | permissão negada; nada vaza no resultado                                        |
 
+## Checagem rápida e escopo (F1 da esteira)
+
+Antes do push de uma etapa de implementação, o worker confere duas coisas na cópia:
+
+1. **Escopo.** Os arquivos mudados (contra a ponta da base) precisam casar com os globs `arquivos` da etapa ou acompanhar um deles (o teste ao lado, o `pnpm-lock.yaml` do `package.json`). Nada pode tocar os protegidos fixos (`.fabrica/**`, `.claude/**`, `.warren/**`, `.env*`) nem a lista `protegidos` do `.fabrica/config.json` da base.
+2. **Checagem rápida.** O comando de `checagemRapida` do `.fabrica/config.json` da base roda no contêiner da `verificacao`, sobre um commit local que não sai da máquina. `$ARQUIVOS` vira a lista dos arquivos mudados, cada um entre aspas de shell. Sem `checagemRapida`, roda o comando de verificação da etapa com prazo de 600 s. Sem `verificacao` no config, não há checagem.
+
+```json
+"checagemRapida": { "comando": "pnpm format:check && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS", "prazo": 900 }
+```
+
+O prazo vai de 60 a 1800 s. Fora disso, a execução volta como `erro_de_configuracao`.
+
+Quando uma das duas falha, o problema volta ao agente na mesma execução, até 2 vezes. O Claude retoma a sessão; o Codex e o Antigravity recebem o pedido inteiro de novo. Se ainda falhar, nada é enviado e o resultado é `sem_pr` com o motivo:
+
+| motivo                | quando                                               |
+| --------------------- | ---------------------------------------------------- |
+| `sem_mudancas`        | o agente não mudou nada (ou desfez tudo)             |
+| `checagem_vermelha`   | a checagem rápida seguiu vermelha depois de 2 voltas |
+| `fora_do_escopo`      | o agente insistiu em arquivo fora da etapa           |
+| `desenho_sem_arquivo` | a etapa de desenho terminou sem o HTML               |
+| `nao_implementacao`   | etapa de leitura (o resumo traz a análise)           |
+
+**Ordem de atualização:** primeiro o Flow (que aceita o `sem_pr` com motivo), depois o kit dos workers. Um worker novo falando com um Flow antigo tem todo `sem_pr` recusado e a reserva vence.
+
+O `resumo` (até 1000 caracteres) traz o fim da saída da checagem, a lista dos arquivos ou o que o agente disse. O Flow põe esse resumo no pedido da próxima execução. Uma checagem que estoura o tempo (código 124) é falha da máquina: não gasta volta.
+
+## Fila do main (F2a da esteira)
+
+A tarefa `verificar` junta o main atual na cópia (sem push) e verifica o resultado; o PR que já contém o main é verificado no próprio head. Conflito com o main volta como verificação vermelha com a lista dos arquivos. O resultado traz `shaBase`, o main usado.
+
+No Flow, o PR aprovado entra na fila do repositório (`ItemDaFila`). Só um por vez fica na vez. Na vez, o Flow mergeia se a verificação foi feita sobre o main atual; se o main andou, apaga a verificação velha e o PR é verificado de novo. Verificação sem `shaBase` (worker antigo) mergeia como antes.
+
+Uma verificação por vez em cada máquina: os workers dividem as vagas em `FABRICA_TRAVA_DA_VERIFICACAO` (padrão `~/.fabrica-verificacao`) e `FABRICA_VERIFICACOES_POR_MAQUINA` (padrão 1). O prazo do verificador só conta depois da vaga. Vale para a verificação e para a checagem rápida.
+
+Arquivos de versão são da publicação: `versionamento.arquivos` e, com `versionamento.campoDoPackage`, o campo `version` do `package.json` ficam fora do escopo de qualquer etapa.
+
+PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow com um comentário (só se ainda estiver aberto; uma tentativa por etapa).
+
+**Ordem de atualização:** primeiro o Flow (migration da fila e o campo `shaBase`), depois o kit dos workers. Um worker novo falando com um Flow antigo tem toda verificação recusada.
+
 ## Testes
 
 ```bash
