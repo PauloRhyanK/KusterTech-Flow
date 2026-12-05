@@ -10,6 +10,7 @@ import {
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import {
+  COMENTARIO_CONFIG_INVALIDA,
   COMENTARIO_DE_ENTRADA,
   COMENTARIO_SEM_VERIFICACAO,
   receberPrsDeSessao,
@@ -111,6 +112,7 @@ class FonteFalsa {
       base: 'main',
       urlHtml: PR_URL,
       doProprioRepositorio: true,
+      rascunho: false,
       ...extra,
     }
   }
@@ -400,6 +402,27 @@ describe('receberPrsDeSessao (F2b)', () => {
       'Este repositório não tem `verificacaoDaSessao` em .fabrica/config.json; o PR não entra na fila.',
     )
     expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('config da base com JSON inválido: comenta o motivo certo e tira o rótulo', async () => {
+    const f = new FonteFalsa()
+    f.config = '{ "verificacaoDaSessao": '
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_CONFIG_INVALIDA }])
+    expect(COMENTARIO_CONFIG_INVALIDA).toBe(
+      'O .fabrica/config.json do repositório está inválido; o PR não entra na fila.',
+    )
+    expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('PR em rascunho fica de fora, sem comentário e com o rótulo', async () => {
+    const f = new FonteFalsa()
+    f.rotulados = [f.comRotulo({ rascunho: true })]
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([])
+    expect(f.rotulosRemovidos).toEqual([])
   })
 
   test('push novo enquanto está na fila: a mesma etapa, os gates rodam de novo no head novo', async () => {

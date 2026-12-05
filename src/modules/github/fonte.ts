@@ -98,6 +98,8 @@ export interface PrComRotulo {
   urlHtml: string
   /** O head está no próprio repositório (não é fork): a Fábrica consegue buscar a branch. */
   doProprioRepositorio: boolean
+  /** PR em rascunho: a fila espera ele sair do rascunho. */
+  rascunho: boolean
 }
 
 export interface ComentarioDaFonte {
@@ -305,6 +307,7 @@ const esquemaPrComRotulo = z.object({
   number: z.number().int().positive(),
   title: z.string(),
   body: z.string().nullish(),
+  draft: z.boolean().nullish(),
   html_url: z.string().min(1),
   head: z.object({
     sha: z.string().min(1),
@@ -326,6 +329,7 @@ export function mapearPrComRotulo(bruto: unknown): PrComRotulo {
     urlHtml: p.html_url,
     doProprioRepositorio:
       (p.head.repo?.full_name ?? '').toLowerCase() === p.base.repo.full_name.toLowerCase(),
+    rascunho: p.draft === true,
   }
 }
 

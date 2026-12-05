@@ -893,6 +893,7 @@ describe('fila das sessões (F2b): rótulo, comentário e selo', () => {
       [`GET ${R}/pulls/9`]: {
         corpo: pull(9, {
           body: null,
+          draft: true,
           head: { sha: HEAD, ref: 'feat/fork', repo: { full_name: 'outro/portal' } },
         }),
       },
@@ -907,6 +908,7 @@ describe('fila das sessões (F2b): rótulo, comentário e selo', () => {
         base: 'main',
         urlHtml: 'https://github.com/kustertech-exemplo/portal/pull/7',
         doProprioRepositorio: true,
+        rascunho: false,
       },
       {
         numero: 9,
@@ -917,6 +919,7 @@ describe('fila das sessões (F2b): rótulo, comentário e selo', () => {
         base: 'main',
         urlHtml: 'https://github.com/kustertech-exemplo/portal/pull/9',
         doProprioRepositorio: false,
+        rascunho: true,
       },
     ])
     const lista = chamadas.find((c) => c.url.pathname === `${R}/issues`)!

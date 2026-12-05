@@ -21,6 +21,8 @@ export const COMENTARIO_DE_ENTRADA =
   'Entrou na fila da Fábrica: verificação, revisão e merge pela fila.'
 export const COMENTARIO_SEM_VERIFICACAO =
   'Este repositório não tem `verificacaoDaSessao` em .fabrica/config.json; o PR não entra na fila.'
+export const COMENTARIO_CONFIG_INVALIDA =
+  'O .fabrica/config.json do repositório está inválido; o PR não entra na fila.'
 
 const CONFIG_DA_FABRICA = '.fabrica/config.json'
 const LIMITE_DAS_INSTRUCOES = 4000
@@ -34,16 +36,24 @@ const REABRE: readonly string[] = ['cancelada', 'bloqueada', 'pendente']
 const seguraOPr = (e: { estado: string; headSha: string | null } | null, head: string) =>
   e !== null && (!REABRE.includes(e.estado) || e.headSha === head)
 
-/** O comando de `verificacaoDaSessao` no config da base; `null` sem ele (ou com JSON inválido). */
-export function verificacaoDaSessao(config: string | null): string | null {
-  if (config === null) return null
+/** O comando de `verificacaoDaSessao` no config da base, ou o comentário de por que o PR não entra. */
+export function verificacaoDaSessao(
+  config: string | null,
+): { comando: string } | { recusa: string } {
+  if (config === null) return { recusa: COMENTARIO_SEM_VERIFICACAO }
+  let lido: unknown
   try {
-    const valor = (JSON.parse(config) as { verificacaoDaSessao?: unknown } | null)
-      ?.verificacaoDaSessao
-    return typeof valor === 'string' && valor.trim() !== '' ? valor.trim() : null
+    lido = JSON.parse(config)
   } catch {
-    return null
+    return { recusa: COMENTARIO_CONFIG_INVALIDA }
   }
+  if (typeof lido !== 'object' || lido === null || Array.isArray(lido)) {
+    return { recusa: COMENTARIO_CONFIG_INVALIDA }
+  }
+  const valor = (lido as { verificacaoDaSessao?: unknown }).verificacaoDaSessao
+  return typeof valor === 'string' && valor.trim() !== ''
+    ? { comando: valor.trim() }
+    : { recusa: COMENTARIO_SEM_VERIFICACAO }
 }
 
 /** O pedido que a revisão recebe: o título e a descrição do PR. */
@@ -71,7 +81,8 @@ export async function receberPrsDeSessao(
   for (const repo of repositorios) {
     try {
       const prs = (await fonte.listarPrsComRotulo(repo, ROTULO_DA_FILA)).filter(
-        (pr) => pr.doProprioRepositorio, // de fork, a Fábrica não busca a branch
+        // de fork, a Fábrica não busca a branch; o rascunho espera (o rótulo fica)
+        (pr) => pr.doProprioRepositorio && !pr.rascunho,
       )
       if (prs.length === 0) continue
       const padrao = await fonte.lerCabecaDoBranchPadrao(repo)
@@ -115,8 +126,8 @@ async function receberUm(
   })
   if (seguraOPr(anterior, pr.head)) return false
 
-  const verificacao = verificacaoDaSessao(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
-  if (verificacao === null) {
+  const lida = verificacaoDaSessao(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
+  if ('recusa' in lida) {
     // uma tentativa só por head: o evento vem antes, e uma falha no GitHub não repete o comentário
     const { count } = await db.eventoOperacional.createMany({
       data: [evento(idExterno, repo.id, 'sessao_sem_verificacao', pr, agora)],
@@ -124,7 +135,7 @@ async function receberUm(
     })
     if (count === 0) return false
     try {
-      await fonte.comentarNoPr(repo, pr.numero, COMENTARIO_SEM_VERIFICACAO)
+      await fonte.comentarNoPr(repo, pr.numero, lida.recusa)
       await fonte.removerRotulo(repo, pr.numero, ROTULO_DA_FILA)
     } catch (erro) {
       log.warn(
@@ -135,6 +146,7 @@ async function receberUm(
     return false
   }
 
+  const verificacao = lida.comando
   const entrou = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sessao-na-fila:${repo.nomeCompleto}#${pr.numero}`}))`
     const { count } = await tx.eventoOperacional.createMany({
