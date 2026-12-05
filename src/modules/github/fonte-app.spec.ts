@@ -935,6 +935,20 @@ describe('fila das sessões (F2b): rótulo, comentário e selo', () => {
     }
   })
 
+  test('gravarStatus: POST statuses no sha com state, context e description', async () => {
+    const { fonte, chamadas } = criar({
+      [TOKEN_PATH]: tokenRota(),
+      [`POST ${R}/statuses/${HEAD}`]: { status: 201, corpo: { id: 1 } },
+    })
+    await fonte.gravarStatus(repo, HEAD, 'success', 'fabrica/fila', 'Mergeado pela fila da Fábrica')
+    const post = chamadas.find((c) => c.metodo === 'POST' && c.url.pathname.includes('statuses'))!
+    expect(JSON.parse(post.corpo!)).toEqual({
+      state: 'success',
+      context: 'fabrica/fila',
+      description: 'Mergeado pela fila da Fábrica',
+    })
+  })
+
   test('comentarNoPr: POST comments com o corpo, sem fechar', async () => {
     const { fonte, chamadas } = criar({
       [TOKEN_PATH]: tokenRota(),

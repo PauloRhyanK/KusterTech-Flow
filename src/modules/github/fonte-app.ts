@@ -709,6 +709,17 @@ export function criarFonteApp(
       )
     },
 
+    async gravarStatus(repo, sha, estado, contexto, descricao) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      await chamar(
+        'POST',
+        `${apiUrl}${caminhoDoRepo(repo)}/statuses/${encodeURIComponent(sha)}`,
+        token,
+        undefined,
+        { state: estado, context: contexto, description: descricao },
+      )
+    },
+
     async comentarNoPr(repo, numero, corpo) {
       const token = await tokenDaInstalacao(repo.instalacaoId)
       await chamar(

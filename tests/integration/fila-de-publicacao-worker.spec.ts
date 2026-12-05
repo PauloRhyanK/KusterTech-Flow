@@ -117,6 +117,7 @@ function criarFonteFalsa() {
     listarPrsComRotulo: naoUsado,
     removerRotulo: naoUsado,
     comentarNoPr: naoUsado,
+    gravarStatus: naoUsado,
     async listarChecks(repo, s) {
       registrar('listarChecks', [repo.nomeCompleto, s])
       return checks.get(s) ?? []

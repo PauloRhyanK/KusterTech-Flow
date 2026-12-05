@@ -186,6 +186,14 @@ export interface FonteGitHub {
   removerRotulo(repo: RefRepositorio, numero: number, rotulo: string): Promise<void>
   /** F2b: comenta no PR, sem fechar. */
   comentarNoPr(repo: RefRepositorio, numero: number, corpo: string): Promise<void>
+  /** F2b: grava um status no commit (o selo `fabrica/fila` antes do merge pela fila). */
+  gravarStatus(
+    repo: RefRepositorio,
+    sha: string,
+    estado: 'success' | 'pending' | 'failure' | 'error',
+    contexto: string,
+    descricao: string,
+  ): Promise<void>
 }
 
 const data = z.string().transform((s, ctx) => {

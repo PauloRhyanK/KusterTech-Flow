@@ -60,6 +60,7 @@ function fonteComFalha(falha: () => Error | null): FonteGitHub {
     listarPrsComRotulo: guardar(base.listarPrsComRotulo),
     removerRotulo: guardar(base.removerRotulo),
     comentarNoPr: guardar(base.comentarNoPr),
+    gravarStatus: guardar(base.gravarStatus),
   }
 }
 

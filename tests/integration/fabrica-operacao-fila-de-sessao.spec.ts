@@ -65,7 +65,23 @@ class FonteFalsa {
     this.fechados.push({ numero, comentario })
     return { comentado: true as const, fechada: true }
   }
+  /** A ordem das escritas no GitHub (o selo vem antes do merge). */
+  ordem: string[] = []
+  selos: { sha: string; estado: string; contexto: string; descricao: string }[] = []
+  seloFalha = false
+  async gravarStatus(
+    _ref: unknown,
+    sha: string,
+    estado: string,
+    contexto: string,
+    descricao: string,
+  ) {
+    if (this.seloFalha) throw new Error('sem permissão de status')
+    this.ordem.push('selo')
+    this.selos.push({ sha, estado, contexto, descricao })
+  }
   async mergearPullRequest(_ref: unknown, numero: number, head: string) {
+    this.ordem.push('merge')
     this.merges.push({ numero, head })
     return this.merge
   }
@@ -356,6 +372,15 @@ describe('receberPrsDeSessao (F2b)', () => {
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(f.merges).toEqual([{ numero: 12, head: SHA }])
     expect((await ler(e!.id)).estado).toBe('mergeada')
+    expect(f.selos).toEqual([
+      {
+        sha: SHA,
+        estado: 'success',
+        contexto: 'fabrica/fila',
+        descricao: 'Mergeado pela fila da Fábrica',
+      },
+    ])
+    expect(f.ordem).toEqual(['selo', 'merge'])
   })
 
   test('repositório sem verificacaoDaSessao: comenta e tira o rótulo, uma vez só', async () => {
@@ -430,5 +455,70 @@ describe('receberPrsDeSessao (F2b)', () => {
     await receberPrsDeSessao(como(f), AGORA)
     expect(await externas()).toHaveLength(0)
     expect(f.comentarios).toEqual([])
+  })
+})
+
+describe('selo e saída da fila (F2b)', () => {
+  test('a etapa da Fábrica também recebe o selo antes do merge', async () => {
+    const f = new FonteFalsa()
+    const e = await demandaComEtapa('Comum')
+    await db.etapaOperacional.update({
+      where: { id: e.id },
+      data: { estado: 'aguardando_gates', prUrl: PR_URL, headSha: SHA },
+    })
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.ordem).toEqual(['selo', 'merge'])
+    expect(f.selos[0]).toMatchObject({ sha: SHA, contexto: 'fabrica/fila' })
+  })
+
+  test('falha ao gravar o selo não impede o merge', async () => {
+    const f = new FonteFalsa()
+    f.seloFalha = true
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect((await ler(e.id)).estado).toBe('mergeada')
+  })
+
+  test('externa reprovada recebe o comentário com os motivos e perde o rótulo, uma vez', async () => {
+    const f = new FonteFalsa()
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', {
+      resultado: 'correcoes',
+      achados: [{ arquivo: 'src/a.ts', motivo: 'falta teste' }],
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const depois = await ler(e.id)
+    expect(depois.estado).toBe('cancelada')
+    const motivos = depois.motivo!.replace(/^PR de sessão reprovado: /, '')
+    expect(f.comentarios).toEqual([
+      { numero: 12, corpo: `Saiu da fila: ${motivos}. Corrija e ponha o rótulo fila de novo.` },
+    ])
+    expect(motivos).toMatch(/falta teste/)
+    expect(f.rotulosRemovidos).toEqual([12])
+    expect(f.fechados).toEqual([])
+  })
+
+  test('reprovada de novo depois de voltar com head novo: comenta de novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const NOVO = 'e'.repeat(40)
+    f.pr = { ...f.pr!, head: NOVO }
+    await receberPrsDeSessao(como(f), AGORA)
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: e!.id, tipo: 'verificacao', sha: NOVO, dados: { codigo: 1, saida: 'x' } },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.comentarios.filter((c) => c.corpo.startsWith('Saiu da fila: '))).toHaveLength(2)
+    expect(f.rotulosRemovidos).toEqual([12, 12])
   })
 })

@@ -153,6 +153,7 @@ export type EscritaDaFonte =
       numero: number
     }
   | { tipo: 'disparar'; repositorio: string; workflow: string; commit: string }
+  | { tipo: 'status'; repositorio: string; sha: string }
 
 export interface ExecucaoRegistrada {
   id: bigint
@@ -257,6 +258,10 @@ export function criarFonteFixtures(relogio: () => Date = () => new Date()): Font
       dados(repo)
       rotulos.get(`${repo.nomeCompleto}#${numero}`)?.delete(rotulo)
       escritas.push({ tipo: 'remover_rotulo', repositorio: repo.nomeCompleto, numero })
+    },
+    async gravarStatus(repo, sha) {
+      dados(repo)
+      escritas.push({ tipo: 'status', repositorio: repo.nomeCompleto, sha })
     },
     async comentarNoPr(repo, numero, corpo) {
       dados(repo)

@@ -10,6 +10,7 @@ import { estadoDoCi } from '@/modules/decidir/cartao'
 import type { FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
 import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
+  PREFIXO_DA_EXTERNA_REPROVADA,
   aplicarConflitoComABase,
   aplicarDecisaoDeGate,
   confirmarMerge,
@@ -18,6 +19,7 @@ import {
   type TipoDaEtapa,
 } from './etapas'
 import { decidirGates } from './gates-da-etapa'
+import { ROTULO_DA_FILA } from './fila-de-sessao'
 import { decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
@@ -280,6 +282,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       await sairDaFila(item.id, naVez === 'devolver' ? 'devolvido' : 'cancelado', naVez)
     return false
   }
+  await gravarSelo(fonte, ref, pr.head, l.id)
   const merge = await fonte.mergearPullRequest(ref, numero, pr.head)
   if (merge.resultado === 'mergeado') {
     const auditoria =
@@ -293,6 +296,30 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+export const SELO_DA_FILA = {
+  estado: 'success',
+  contexto: 'fabrica/fila',
+  descricao: 'Mergeado pela fila da Fábrica',
+} as const
+
+/**
+ * F2b: o status `fabrica/fila` no head, logo antes do merge (o ruleset do repositório o exige). Uma falha não
+ * impede o merge: sem ruleset ele passa; com ruleset o GitHub recusa e o item volta na próxima rodada.
+ */
+async function gravarSelo(fonte: FonteGitHub, ref: RefRepositorio, sha: string, etapaId: string) {
+  try {
+    await fonte.gravarStatus(
+      ref,
+      sha,
+      SELO_DA_FILA.estado,
+      SELO_DA_FILA.contexto,
+      SELO_DA_FILA.descricao,
+    )
+  } catch (erro) {
+    log.warn({ etapaId, erro: resumirErroParaLog(erro) }, 'gates: falha ao gravar o selo da fila')
+  }
 }
 
 /** Começo da saída da verificação quando o PR tem conflito com o main (`fabrica/worker/gates_do_pr.py`). */
@@ -494,6 +521,12 @@ export async function avaliarEtapasEmGates(
       log.warn({ etapaId: l.id, erro: resumirErroParaLog(erro) }, 'gates: falha ao avaliar a etapa')
     }
   }
+  // F2b: o PR de sessão reprovado nesta rodada já sai com o comentário (antes de a sessão pôr o rótulo de novo)
+  try {
+    await tirarDaFilaOsReprovados(fonte, agora)
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao tirar da fila os PRs de sessão')
+  }
   return { avaliadas: etapas.length, mergeadas }
 }
 
@@ -561,5 +594,63 @@ async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
       ],
       skipDuplicates: true,
     })
+  }
+}
+
+/** O comentário no PR de sessão reprovado. */
+export const comentarioDaSaida = (motivos: string) =>
+  `Saiu da fila: ${motivos}. Corrija e ponha o rótulo fila de novo.`
+
+/**
+ * F2b: o PR de sessão reprovado (etapa externa cancelada pelos gates) recebe o comentário com os motivos e perde
+ * o rótulo `fila`, uma vez por head (evento `pr_saiu_da_fila:<etapa>:<head>`). O PR fica aberto: é da sessão.
+ */
+async function tirarDaFilaOsReprovados(fonte: FonteGitHub, agora: Date): Promise<void> {
+  const reprovadas = await db.etapaOperacional.findMany({
+    where: {
+      externa: true,
+      estado: 'cancelada',
+      prUrl: { not: null },
+      motivo: { startsWith: PREFIXO_DA_EXTERNA_REPROVADA },
+    },
+    select: {
+      id: true,
+      motivo: true,
+      prUrl: true,
+      headSha: true,
+      repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
+    },
+  })
+  for (const e of reprovadas) {
+    const casa = PR.exec(e.prUrl ?? '')
+    if (!casa) continue
+    const idExterno = `pr_saiu_da_fila:${e.id}:${e.headSha ?? 'sem-head'}`
+    // uma tentativa só: o evento vem antes, e uma falha no GitHub não repete o comentário a cada ciclo
+    const { count } = await db.eventoOperacional.createMany({
+      data: [
+        {
+          idExterno,
+          entidade: 'etapa',
+          entidadeId: e.id,
+          tipo: 'pr_saiu_da_fila',
+          origem: 'flow',
+          dados: { prUrl: e.prUrl, motivo: e.motivo } as Prisma.InputJsonValue,
+          em: agora,
+        },
+      ],
+      skipDuplicates: true,
+    })
+    if (count === 0) continue
+    const numero = Number(casa[2])
+    const motivos = (e.motivo ?? '').slice(PREFIXO_DA_EXTERNA_REPROVADA.length)
+    try {
+      await fonte.comentarNoPr(e.repositorio, numero, comentarioDaSaida(motivos))
+      await fonte.removerRotulo(e.repositorio, numero, ROTULO_DA_FILA)
+    } catch (erro) {
+      log.warn(
+        { etapaId: e.id, erro: resumirErroParaLog(erro) },
+        'gates: falha ao tirar da fila o PR de sessão',
+      )
+    }
   }
 }

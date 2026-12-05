@@ -386,9 +386,11 @@ describe('fonte de fixtures: Decidir', () => {
     await f.comentarNoPr(portal!, 412, 'oi')
     await f.removerRotulo(portal!, 412, 'fila')
     expect(await f.listarPrsComRotulo(portal!, 'fila')).toEqual([])
-    expect(f.escritas.slice(-2)).toEqual([
+    await f.gravarStatus(portal!, 'a'.repeat(40), 'success', 'fabrica/fila', 'Mergeado')
+    expect(f.escritas.slice(-3)).toEqual([
       { tipo: 'comentar', repositorio: 'kustertech-exemplo/portal', numero: 412 },
       { tipo: 'remover_rotulo', repositorio: 'kustertech-exemplo/portal', numero: 412 },
+      { tipo: 'status', repositorio: 'kustertech-exemplo/portal', sha: 'a'.repeat(40) },
     ])
   })
 })
