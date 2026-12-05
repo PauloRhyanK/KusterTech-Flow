@@ -204,17 +204,23 @@ export async function consolidarNaDemanda(
   const demanda = await conferirDemanda(db)
   const antes = await fotoDaConsolidacao(db, ideiaId, demanda.projetoId, agora)
   if (!antes.pode.ok) throw new ErroDeDominio(antes.pode.motivo)
-  // a resposta do dono no planejamento da demanda (revalida a demanda sob a trava do planejamento)
-  await responderNoPlanejamento(s, demandaId, { texto: antes.descricao }, agora)
 
+  // uma transação só: a resposta na demanda e a ideia consolidada confirmam ou desfazem juntas, e o segundo
+  // clique (ou envio simultâneo) espera a trava e encontra a ideia já consolidada, sem gravar outra resposta
   await db.$transaction(async (tx) => {
+    // ordem das travas: TRAVA_DO_PLANEJAMENTO → TRAVA_DA_IDEIA → linha da ideia → linha do plano mestre
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await travarIdeia(tx, ideiaId)
-    await conferirDemanda(tx)
     const atual = await tx.ideia.findUniqueOrThrow({
       where: { id: ideiaId },
       select: { estado: true },
     })
     if (atual.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
+    const naTrava = await conferirDemanda(tx)
+    const foto = await fotoDaConsolidacao(tx, ideiaId, naTrava.projetoId, agora)
+    if (!foto.pode.ok) throw new ErroDeDominio(foto.pode.motivo)
+    // a resposta do dono no planejamento da demanda, na mesma transação (já com a trava do planejamento)
+    await responderNoPlanejamento(s, demandaId, { texto: foto.descricao }, agora, tx)
     await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
     await tx.planoMestre.updateMany({
       where: { ideiaId, estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] } },

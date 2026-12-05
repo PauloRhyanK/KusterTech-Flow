@@ -9,6 +9,7 @@ import {
   criarIdeia,
 } from '@/modules/estudio/service'
 import { consolidarNaDemanda } from '@/modules/estudio/plano-mestre-service'
+import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import { limparBanco } from './banco-de-teste'
 import { cifraDeTeste } from './chave-de-teste'
 
@@ -447,6 +448,58 @@ describe('consolidar na demanda de origem', () => {
     const t = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: turno.id } })
     expect(t.encerradoEm).not.toBeNull()
     expect(t.resultado).toMatchObject({ tipo: 'obsoleto' })
+  })
+
+  test('consolidar repetido não grava uma segunda resposta na demanda', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+
+    await consolidarNaDemanda(admin, ideiaId, AGORA)
+    await expect(consolidarNaDemanda(admin, ideiaId, min(1))).rejects.toThrow(
+      'Esta ideia já virou demanda.',
+    )
+
+    expect(await db.mensagemDoPlanejamento.count({ where: { demandaId } })).toBe(1)
+  })
+
+  test('dois envios simultâneos gravam uma resposta só', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+    const antes = await db.demanda.count()
+
+    const r = await Promise.allSettled([
+      consolidarNaDemanda(admin, ideiaId, AGORA),
+      consolidarNaDemanda(admin, ideiaId, AGORA),
+    ])
+
+    expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1)
+    const recusa = r.find((x) => x.status === 'rejected') as PromiseRejectedResult
+    expect(String(recusa.reason)).toContain('Esta ideia já virou demanda.')
+    expect(await db.mensagemDoPlanejamento.count({ where: { demandaId } })).toBe(1)
+    expect(await db.demanda.count()).toBe(antes)
+  })
+
+  test('demanda encerrada entre a conferência e a trava: nada gravado, ideia segue em conversa', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const demandaId = await demandaDeOrigem()
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+    // outra conexão segura a trava do planejamento e entrega a demanda enquanto o envio espera
+    let envio!: Promise<unknown>
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+      envio = consolidarNaDemanda(admin, ideiaId, AGORA)
+      envio.catch(() => undefined)
+      await new Promise((ok) => setTimeout(ok, 300))
+      await tx.demanda.update({ where: { id: demandaId }, data: { entregueEm: AGORA } })
+    })
+
+    await expect(envio).rejects.toThrow('A demanda já foi entregue ou encerrada.')
+    expect(await db.mensagemDoPlanejamento.count({ where: { demandaId } })).toBe(0)
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).not.toBe(
+      'consolidada',
+    )
   })
 
   test('recusa demanda encerrada e ideia sem demanda de origem', async () => {
