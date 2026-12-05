@@ -26,6 +26,8 @@ export type Espera =
   | 'concluir_etapa'
   | 'travada'
   | 'teste_falhou'
+  /** F4: o pedido de um usuário espera a análise da Fábrica e o sim do dono antes do planejamento. */
+  | 'triagem'
 
 /**
  * A trava da etapa "Testada" num projeto que ainda não tem teste no navegador (ambiente de teste
@@ -242,6 +244,14 @@ export function esperaAoEntrar(
   if (etapa.marco === 'desenho' && espera && temVersao) return 'aprovar_desenho'
   if (etapa.marco === null && etapa.quemConclui === 'paulo') return 'concluir_etapa'
   return null
+}
+
+/**
+ * A espera com que uma demanda do motor v2 nasce (F4, decisão E2): o pedido de um usuário passa pela
+ * triagem (análise da Fábrica e sim do dono); o que vem do dono, do GlitchTip ou da Fábrica segue direto.
+ */
+export function triar(origem: Origem): Espera | null {
+  return origem === 'usuario' ? 'triagem' : null
 }
 
 export function estadoInicial(

@@ -34,6 +34,7 @@ import {
   LIMITE_DO_TITULO,
   descricaoDaFilha,
   estadoInicial,
+  triar,
   etapasComNoAr,
   tituloDaFilha,
   validarModelo,
@@ -249,7 +250,10 @@ export async function abrirDemanda(
 
   const modelo = await modeloDoProjetoCom(tx, e.projetoId)
   const nivel = e.nivel ?? paraOFio.nivel(projeto.nivelPadraoDeDemanda)
-  const estado = estadoInicial(modelo.etapas, e.temTela, nivel)
+  const motor = projeto.motorPadrao === 'v2' ? 'v2' : 'legado'
+  const inicial = estadoInicial(modelo.etapas, e.temTela, nivel)
+  // F4: no motor v2 o pedido de usuário espera a triagem; o legado segue como sempre
+  const estado = motor === 'v2' ? { ...inicial, espera: triar(e.origem) } : inicial
 
   const demanda = await tx.demanda.create({
     data: {
@@ -272,7 +276,7 @@ export async function abrirDemanda(
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],
       // um motor por demanda, decidido na criação pelo projeto (Fábrica 2.0, M3)
-      motor: projeto.motorPadrao === 'v2' ? 'v2' : 'legado',
+      motor,
       ...colunasDoEstado(estado, null, null, agora),
     },
     select: { id: true },

@@ -360,7 +360,7 @@ const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
 const CHAVE_DE_DEMANDA =
-  /^demanda:[^:\s]+:(decidir_destino|planejar_comigo|aprovar_desenho|concluir_etapa|travada|teste_falhou):\d+$/
+  /^demanda:[^:\s]+:(decidir_destino|planejar_comigo|aprovar_desenho|concluir_etapa|travada|teste_falhou|triagem):\d+$/
 
 export function chaveValida(chave: string): boolean {
   if (chave.startsWith('issue:')) return URL_DE_ISSUE.test(chave.slice('issue:'.length))
@@ -417,6 +417,8 @@ export function tipoDaDemanda(d: DemandaEsperando): TipoDeItem | null {
     case 'decidir_destino':
       return d.triagem !== null && d.tipo !== null ? 'pedido' : 'nao_classificada'
     case 'planejar_comigo':
+    // a triagem só vira item depois da análise da Fábrica (F4)
+    case 'triagem':
       return null
   }
 }

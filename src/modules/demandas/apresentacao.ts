@@ -156,6 +156,7 @@ export const TEXTO_DA_ESPERA: Record<Exclude<Espera, 'concluir_etapa'>, string> 
   decidir_destino: 'Decidir destino',
   travada: 'Travada',
   teste_falhou: 'Teste falhou',
+  triagem: 'Triagem do pedido',
 }
 
 const TEXTO_DO_MARCO: Record<Marco, string> = {
@@ -967,6 +968,12 @@ export function faixaDaEspera(d: DemandaEmEspera, agora: Date): FaixaDaEspera | 
         ...(pergunta ? { responder: true as const } : {}),
       }
     }
+    case 'triagem':
+      return {
+        titulo: 'Pedido de usuário em triagem',
+        contexto: 'A Fábrica analisa o pedido; a decisão de seguir ou não aparece no Decidir.',
+        acoes: [],
+      }
     case 'teste_falhou':
       return {
         titulo: 'O teste no navegador falhou duas vezes',

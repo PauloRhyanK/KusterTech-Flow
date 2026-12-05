@@ -284,7 +284,12 @@ async function demandasEmPlanejamento(tx: Tx) {
       motor: 'v2',
       encerrada: null,
       entregueEm: null,
-      OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }],
+      AND: [
+        { OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }] },
+        // o pedido de usuário em triagem só planeja depois da análise e do sim do dono (F4); `espera` é
+        // nula na maioria, e `not` sozinho deixaria as nulas de fora
+        { OR: [{ espera: null }, { espera: { not: 'triagem' } }] },
+      ],
     },
     orderBy: { criadaEm: 'asc' },
     select: { id: true },

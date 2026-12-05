@@ -273,6 +273,7 @@ describe('montarPilha', () => {
 describe('chaves', () => {
   it('chaveValida aceita só os dois formatos', () => {
     expect(chaveValida(chaveDaDemanda('d1', 'travada', new Date(1000)))).toBe(true)
+    expect(chaveValida(chaveDaDemanda('d1', 'triagem', new Date(1000)))).toBe(true)
     expect(chaveValida(chaveDaIssue('https://github.com/a/b/issues/3'))).toBe(true)
     expect(chaveValida('issue:https://github.com/a/b/pull/1')).toBe(false)
     expect(chaveValida('demanda:x')).toBe(false)
