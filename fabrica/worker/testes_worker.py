@@ -350,6 +350,22 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(r["motivo"], "fora_do_escopo")
         self.assertIn("package.json (campo version)", r["resumo"])
 
+    def test_correcao_que_desfaz_o_que_foi_recusado_vira_sem_mudancas_e_nao_erro_de_git(self):
+        self.com_config(verificacao={"imagem": "node:22"}, protegidos=["volta_*"])
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/22222222", cwd=semente)
+        (semente / "notas.txt").write_text("ok\n")
+        git("add", "notas.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        t = tarefa(instrucoes="PLANTA_VOLTA", arquivos=["**"], verificacao="pnpm test",
+                   prUrl="https://github.com/dono/repo/pull/9", correcao="corrija")
+        f, comandos = FlowFalso([t]), []
+        self.worker_com(f, GitHubFalso(), self.verificador(0), comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
+
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
         self.worker_com(f, gh, None, comandos).ciclo()

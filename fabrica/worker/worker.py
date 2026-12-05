@@ -521,7 +521,7 @@ class Worker:
                 if restantes:
                     return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
                 mudados = self.workspace.arquivos_mudados(copia, base)
-                if not mudados:
+                if not mudados or not self.workspace.mudou_desde_o_head(copia):
                     return sem_pr("sem_mudancas", saida.texto)
                 problema = self._problema_antes_do_push(
                     tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
