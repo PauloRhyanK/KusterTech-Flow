@@ -586,7 +586,7 @@ export interface Consolidacao {
 }
 
 /** O que a consolidação confere e o que a descrição da demanda leva, lidos com a mesma conexão. */
-async function fotoDaConsolidacao(
+export async function fotoDaConsolidacao(
   tx: Tx | typeof db,
   ideiaId: string,
   projetoId: string,

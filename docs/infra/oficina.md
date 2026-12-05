@@ -136,6 +136,8 @@ journalctl --user -u fabrica-worker -n 100
 
 No Flow, a aba **Fábrica → Operação** mostra o andamento. Ela depende do módulo `fabrica-operacao` (abaixo).
 
+A Fábrica mergeia um PR por vez em cada repositório, sempre verificado sobre o main atual. A Fábrica só abre PR que passou na checagem rápida e que mexe só nos arquivos da etapa. Quando não passa, o agente corrige na hora, até 2 vezes. Se ainda assim não der, nada vai para o GitHub e a execução registra o motivo (ver `fabrica/worker/README.md`, seção "Checagem rápida e escopo").
+
 Quando uma demanda do motor novo trava porque uma etapa bloqueou, o botão "Tentar de novo" na página da demanda manda a etapa de volta. No próximo ciclo, o worker do Flow (não o fabrica-worker da oficina) volta a etapa para a fila e zera as falhas técnicas dela; as correções continuam contando. Se a etapa bloquear de novo, a demanda trava outra vez.
 
 ### Ligar o módulo no Flow
@@ -156,6 +158,10 @@ Resumo; siga o [README do worker](../../fabrica/worker/README.md).
 - **Ligar:** `systemctl --user enable --now fabrica-worker`.
 - **Desligar:** `systemctl --user disable --now fabrica-worker`. Uma execução em andamento é cancelada.
 - **Desfazer:** desligue, revogue o token no Flow (`worker-revogar oficina-1`), apague `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~devops/fabrica-2`, e tire `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
+
+### Triagem do pedido de usuário (F4)
+
+No motor v2, a demanda que chega de um relato de usuário nasce em `triagem` e não planeja sozinha. Um worker pega o turno `analisar_pedido` (Sonnet, só leitura do repositório) e devolve a classe: o defeito claro segue direto para o planejamento; o resto vira um item no Decidir ("Um usuário pediu isto. Seguimos?") com a análise e três botões, a recomendada primeiro: **Aceitar**, **Ajustar e aceitar** (o texto do dono vira a descrição) e **Recusar** (encerra a demanda e manda a resposta, editável, ao relato pelo andamento). Se a análise falhar três vezes, o item aparece sem recomendação, com o aviso. Demandas do dono, de sessão e do GlitchTip seguem direto, e o motor legado não muda. Os workers só pegam o turno depois do `git pull` do kit e do restart dos três. A limpeza única das demandas de teste paradas em "recebida" roda na imagem, como os [comandos na imagem](#comandos-na-imagem): `web node scripts/encerrar-demandas-de-teste.mjs` só lista; mostre a lista ao dono e só então rode de novo com `--confirmar`.
 
 ## Problemas comuns e soluções
 

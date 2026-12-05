@@ -38,9 +38,46 @@ export interface Etapa {
   motivo: string | null
 }
 
+/** Por que a execução terminou sem PR (F1 da esteira); o worker antigo não manda e vale `sem_mudancas`. */
+export const MOTIVOS_SEM_PR = [
+  'sem_mudancas',
+  'checagem_vermelha',
+  'fora_do_escopo',
+  'desenho_sem_arquivo',
+  'nao_implementacao',
+] as const
+export type MotivoSemPr = (typeof MOTIVOS_SEM_PR)[number]
+
+export const ROTULO_SEM_PR: Record<MotivoSemPr, string> = {
+  sem_mudancas: 'o agente não mudou nada',
+  checagem_vermelha: 'a checagem rápida ficou vermelha',
+  fora_do_escopo: 'o agente mexeu em arquivos fora da etapa',
+  desenho_sem_arquivo: 'o desenho não foi escrito',
+  nao_implementacao: 'etapa sem código',
+}
+
+/** Começo do pedido que a tentativa sem PR deixa para a próxima execução (o `levaPedido` reconhece). */
+export const PREFIXO_SEM_PR = 'A última tentativa não chegou ao PR'
+const LIMITE_DO_PEDIDO = 4000
+
+/** O pedido da próxima execução com o porquê da tentativa que não chegou ao PR; guarda o fim (o erro). */
+export function pedidoDaTentativaSemPr(
+  anterior: string | null,
+  motivo: MotivoSemPr,
+  resumo: string | null,
+): string {
+  const novo = `${PREFIXO_SEM_PR} (${ROTULO_SEM_PR[motivo]}):\n${resumo ?? ''}`.trimEnd()
+  const texto = anterior ? `${anterior}\n\n${novo}` : novo
+  return texto.length <= LIMITE_DO_PEDIDO ? texto : texto.slice(texto.length - LIMITE_DO_PEDIDO)
+}
+
+/** Motivos em que nada foi enviado: a etapa refaz com o pedido, mesmo com PR aberto. */
+export const ehSemPrQueRefaz = (motivo: MotivoSemPr | undefined) =>
+  motivo === 'checagem_vermelha' || motivo === 'fora_do_escopo'
+
 export type ResultadoDaExecucao =
   | { tipo: 'pr_aberto'; prUrl: string }
-  | { tipo: 'sem_pr' }
+  | { tipo: 'sem_pr'; motivo?: MotivoSemPr; resumo?: string }
   | { tipo: 'falha_tecnica'; motivo: string }
   | { tipo: 'limite_de_uso'; retornoEm: string | null }
   | { tipo: 'erro_de_configuracao'; motivo: string }
@@ -55,7 +92,8 @@ export interface Limites {
   maxFalhasTecnicas: number
 }
 
-export const LIMITES_PADRAO: Readonly<Limites> = { maxCorrecoes: 2, maxFalhasTecnicas: 3 }
+/** F3 da esteira: viram contadores; o teto real é o orçamento por etapa (`orcamento.ts`). */
+export const LIMITES_PADRAO: Readonly<Limites> = { maxCorrecoes: 50, maxFalhasTecnicas: 50 }
 
 const PRONTAS: readonly EstadoDaEtapa[] = ['mergeada', 'concluida']
 
@@ -80,12 +118,19 @@ export function iniciarExecucao(etapa: Etapa): Etapa {
   return { ...etapa, estado: 'executando', motivo: null }
 }
 
+/** Desenho e leitura ficam fora do orçamento (F3): o teto deles continua o de antes. */
+export const TETO_SEM_ORCAMENTO = 3
+
 function falhaTecnica(etapa: Etapa, motivo: string, limites: Limites): Etapa {
   const falhasTecnicas = etapa.falhasTecnicas + 1
+  const teto =
+    etapa.tipo === 'implementacao'
+      ? limites.maxFalhasTecnicas
+      : Math.min(limites.maxFalhasTecnicas, TETO_SEM_ORCAMENTO)
   return {
     ...etapa,
     falhasTecnicas,
-    estado: falhasTecnicas >= limites.maxFalhasTecnicas ? 'bloqueada' : 'pendente',
+    estado: falhasTecnicas >= teto ? 'bloqueada' : 'pendente',
     motivo,
   }
 }
@@ -152,6 +197,12 @@ function aplicarResultadoDaExecucao(etapa: Etapa, r: ResultadoDaExecucao, limite
       return { ...etapa, estado: 'aguardando_gates', prUrl: r.prUrl, motivo: null }
     case 'sem_pr': {
       if (etapa.tipo === 'leitura') return { ...etapa, estado: 'concluida', motivo: null }
+      if (ehSemPrQueRefaz(r.motivo)) {
+        // nada foi enviado: o PR (se houver) ficou como estava; a etapa refaz com o pedido da tentativa
+        const resumo = (r.resumo ?? '').trim().slice(0, 300)
+        const rotulo = ROTULO_SEM_PR[r.motivo!]
+        return falhaTecnica(etapa, resumo ? `${rotulo}: ${resumo}` : rotulo, limites)
+      }
       if (etapa.prUrl !== null) {
         // a correção não mudou nada: o PR volta aos gates (o avaliador segue o head atual do GitHub). Se a
         // reprovação foi da verificação, o serviço apaga a vermelha e ela roda de novo; se foi da revisão, o
@@ -254,7 +305,8 @@ export function levaPedido(
     e.correcoes > 0 ||
     e.prUrl !== null ||
     e.tipo === 'desenho' ||
-    (e.pedidoDeCorrecao?.startsWith(PREFIXO_DA_INSTRUCAO) ?? false)
+    (e.pedidoDeCorrecao?.startsWith(PREFIXO_DA_INSTRUCAO) ?? false) ||
+    (e.pedidoDeCorrecao?.includes(PREFIXO_SEM_PR) ?? false)
   )
 }
 

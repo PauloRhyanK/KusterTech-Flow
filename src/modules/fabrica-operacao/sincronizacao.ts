@@ -7,6 +7,7 @@
 import type { EventoAplicavel } from '@/modules/demandas/transicoes'
 import { fecharDemandaSeNoAr } from '@/modules/demandas/partes-no-ar'
 import { db } from '@/lib/db'
+import { categoriaDaTrava, ehTravaDeNegocio } from './trava'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
 import { proporAprendizadoDaEntrega } from '@/modules/conhecimento/service'
@@ -46,6 +47,7 @@ async function fotografar(demandaId: string): Promise<{
       etapaAtual: true,
       etapas: true,
       espera: true,
+      esperaMotivo: true,
       encerrada: true,
       tipo: true,
       criadaPorId: true,
@@ -164,7 +166,12 @@ async function fotografar(demandaId: string): Promise<{
     select: { idExterno: true },
   })
   // a primeira etapa bloqueada leva as execuções: os fatos da trava para o Decidir (D3)
-  const bloqueada = revisao?.etapas.find((e) => e.estado === 'bloqueada') ?? null
+  // a trava de negócio vem antes da de manutenção: uma máquina travada não esconde uma decisão do dono
+  const bloqueadas = revisao?.etapas.filter((e) => e.estado === 'bloqueada') ?? []
+  const bloqueada =
+    bloqueadas.find((e) => ehTravaDeNegocio(categoriaDaTrava(e.motivo, null))) ??
+    bloqueadas[0] ??
+    null
   const travaDaEtapa = bloqueada
     ? {
         chave: bloqueada.chave,
@@ -261,6 +268,7 @@ async function fotografar(demandaId: string): Promise<{
     foto: {
       marco,
       espera: d.espera,
+      esperaMotivo: d.esperaMotivo,
       encerrada: d.encerrada !== null,
       tipo: d.tipo?.toLowerCase() ?? null,
       revisao: revisao

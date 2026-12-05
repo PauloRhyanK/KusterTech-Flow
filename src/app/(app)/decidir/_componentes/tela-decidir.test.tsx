@@ -1,8 +1,11 @@
+import { RESPOSTA_PADRAO_DA_RECUSA } from '@/modules/demandas/model'
+import { inicialDaResposta } from './tela-decidir'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import {
   abrirItemAcao,
+  amanhaAcao,
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
@@ -530,6 +533,48 @@ describe('TelaDecidir', () => {
     fetchMock.mockImplementation(async () => new Response(JSON.stringify(corpo()), { status: 200 }))
   })
 
+  test('"Adiar" da parte que não sai deixa o item para amanhã, sem passar pela conversa (F3)', async () => {
+    const parte: ItemDaPilha = {
+      ...item(9),
+      chave: 'demanda:d9:travada:9',
+      tipo: 'trava',
+      pergunta: 'Esta parte não sai. Como seguimos?',
+      trava: {
+        pergunta: 'Esta parte não sai. Como seguimos?',
+        recomendacao: 'Recomendo: dividir em partes menores.',
+        acoes: [
+          { chave: 'dividir', rotulo: 'Dividir mais' },
+          { chave: 'adiar', rotulo: 'Adiar' },
+          { chave: 'descartar', rotulo: 'Descartar' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(9).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(amanhaAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[parte]}
+        guardados={[]}
+        conversas={{ [parte.chave]: 'conv-9' }}
+        inicial={parte.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Adiar' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(amanhaAcao).toHaveBeenCalledWith(parte.chave)
+    expect(responderRapidoAcao).not.toHaveBeenCalled()
+  })
+
   test('"Tentar de novo com uma instrução" abre o cartão de retomar pedindo a instrução (D6)', async () => {
     const trava: ItemDaPilha = {
       ...item(8),
@@ -567,6 +612,54 @@ describe('TelaDecidir', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(screen.getByLabelText('Instrução para o agente (opcional)')).toBeInTheDocument()
+  })
+
+  test('a trava da demanda inteira mostra a pergunta e "Explicar de novo" pede o texto', async () => {
+    const pergunta = 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?'
+    const trava: ItemDaPilha = {
+      ...item(7),
+      chave: 'demanda:d7:travada:7',
+      tipo: 'trava',
+      pergunta,
+      fatos: [],
+      trava: {
+        pergunta,
+        recomendacao: 'Leia na conversa do planejamento o que a Fábrica concluiu.',
+        acoes: [
+          { chave: 'explicar', rotulo: 'Explicar de novo' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: {
+          oQueE: 'a',
+          oQueAconteceu: 'O plano terminou sem nenhuma mudança de código para publicar.',
+          oQueJaTentei: [],
+        },
+        tecnico: 'O plano terminou sem nenhuma mudança de código para publicar.',
+      },
+      ref: { ...item(7).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(responderRapidoAcao).mockResolvedValueOnce({ faltam: ['texto'] })
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-7' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getAllByText(pergunta).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Explicar de novo' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('explicar')
+    expect(screen.getByLabelText('O que a Fábrica deve fazer')).toBeInTheDocument()
   })
 
   test('o botão que o atendente sugere na trava com cartão chama a ação (D8)', async () => {
@@ -638,5 +731,29 @@ describe('TelaDecidir', () => {
     expect(screen.getByText('Nada esperando por você.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Voltar ao Início' })).toHaveAttribute('href', '/')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('pedido de usuário: o que vem preenchido (revisão da F4)', () => {
+  const base = {
+    tipo: 'triagem',
+    pedido: 'curto…',
+    pedidoCompleto: 'o pedido inteiro, sem corte',
+    analiseDoPedido: { analise: 'x', falhou: false, recomendacao: 'aceitar', acoes: [] },
+    ref: { tipo: 'demanda', nivel: null },
+  } as unknown as Parameters<typeof inicialDaResposta>[0]
+
+  test('ajustar parte da descrição inteira, não da cortada', () => {
+    expect(inicialDaResposta(base, 'ajustar_pedido')).toEqual({
+      acao: 'ajustar_pedido',
+      texto: 'o pedido inteiro, sem corte',
+    })
+  })
+
+  test('recusar sem resposta proposta já mostra a padrão que o usuário vai receber', () => {
+    expect(inicialDaResposta(base, 'recusar_pedido')).toEqual({
+      acao: 'recusar_pedido',
+      resposta: RESPOSTA_PADRAO_DA_RECUSA,
+    })
   })
 })

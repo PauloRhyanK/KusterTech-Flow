@@ -31,6 +31,9 @@ def entrada(pedido: str) -> str:
     return PREFIXO_DO_PEDIDO + pedido
 
 
+# F1 da esteira: a volta ao agente retoma a sessão (`sessao`) em vez de repetir o pedido inteiro
+RETOMA_SESSAO = False
+
 def montar_comando(binario: str, pedido: str, modelo: str, modo: str, sessao: str | None = None,
                    rede: bool = True, pela_entrada: bool = False) -> list[str]:
     """`sessao` é ignorada: cada execução do Codex começa do zero (a correção leva o motivo no pedido).

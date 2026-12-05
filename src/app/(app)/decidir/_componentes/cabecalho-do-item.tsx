@@ -127,8 +127,12 @@ export function CabecalhoDoItem({
   desabilitado?: boolean
 }) {
   const trava = item.trava
+  // o pedido de usuário (F4) tem botões no mesmo padrão da trava: a recomendada primeiro, como principal
+  const analise = item.analiseDoPedido
+  const botoes = trava ?? analise
   const publicacao = item.ref.tipo === 'publicacao'
-  const mostraPedido = item.tipo === 'pedido' || item.tipo === 'nao_classificada'
+  const mostraPedido =
+    item.tipo === 'pedido' || item.tipo === 'nao_classificada' || item.tipo === 'triagem'
   return (
     <header className="space-y-3.5 border-b border-border bg-surface p-4 md:p-6">
       <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-text-secondary">
@@ -196,12 +200,12 @@ export function CabecalhoDoItem({
           <p className="break-words text-base font-[650] leading-snug text-text-primary">
             {pergunta || item.pergunta || item.titulo}
           </p>
-          {trava?.recomendacao && (
-            <p className="mt-1.5 break-words text-sm text-text-secondary">{trava.recomendacao}</p>
+          {botoes?.recomendacao && (
+            <p className="mt-1.5 break-words text-sm text-text-secondary">{botoes.recomendacao}</p>
           )}
-          {trava && (
+          {botoes && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              {trava.acoes.map((a, i) => (
+              {botoes.acoes.map((a, i) => (
                 <Button
                   key={a.chave}
                   type="button"
@@ -214,17 +218,36 @@ export function CabecalhoDoItem({
                   {a.rotulo}
                 </Button>
               ))}
-              {trava.prUrl && (
+              {trava?.prUrl && (
                 <a href={trava.prUrl} target="_blank" rel="noopener noreferrer" className={LINK}>
                   Ver o PR ↗
                 </a>
               )}
             </div>
           )}
+          {trava?.ajuda && (
+            <p className="mt-2 break-words text-[12.5px] text-text-secondary">{trava.ajuda}</p>
+          )}
         </div>
       </section>
 
       {trava && <FatosDaTrava trava={trava} />}
+
+      {analise && (
+        <section
+          aria-label="Análise da Fábrica"
+          className="space-y-1 rounded-padrao border border-border bg-surface px-4 py-3"
+        >
+          <p className={SUBTITULO}>ANÁLISE DA FÁBRICA</p>
+          {analise.falhou ? (
+            <p className="break-words text-sm font-[550] text-atencao">{analise.aviso}</p>
+          ) : (
+            <p className="whitespace-pre-line break-words text-sm leading-relaxed text-text-primary">
+              {analise.analise}
+            </p>
+          )}
+        </section>
+      )}
 
       {trava && (
         <details className="rounded-padrao border border-border bg-surface px-4 py-2.5 text-sm text-text-secondary">

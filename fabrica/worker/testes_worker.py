@@ -244,13 +244,175 @@ class WorkerTest(unittest.TestCase):
     def test_implementacao_sem_mudanca_e_sem_pr(self):
         f, gh = FlowFalso([tarefa(instrucoes="nada a fazer")]), GitHubFalso()
         self.worker(f, gh).ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "sem_mudancas"))
+        self.assertTrue(r["resumo"].startswith("pronto"))  # o que o agente disse vai junto
         self.assertEqual(gh.abertos, [])
+
+    # ---- F1 da esteira: escopo e checagem rápida antes do push
+
+    def com_config(self, **config):
+        semente = self.remoto.parent / "semente"
+        (semente / ".fabrica").mkdir(exist_ok=True)
+        (semente / ".fabrica" / "config.json").write_text(json.dumps(config))
+        git("add", ".fabrica/config.json", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "config", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+
+    def worker_com(self, f, gh, verificador, comandos):
+        w = worker.Worker(f, self.caixa, gh, workspace.Workspace(self.config.raiz), self.config, verificador=verificador)
+        original = w.rodar
+        w.rodar = lambda cmd, *a, **kw: (comandos.append(cmd), original(cmd, *a, **kw))[1]
+        return w
+
+    @staticmethod
+    def verificador(*codigos):
+        chamadas = []
+
+        def v(repo_dir, sha, comando, *, conteiner):
+            chamadas.append({"comando": comando, "prazo": conteiner["prazo"]})
+            codigo = codigos[min(len(chamadas), len(codigos)) - 1]
+            return {"sha": sha, "codigo": codigo, "saida": "" if codigo == 0 else f"erro de tipo {len(chamadas)}"}
+
+        v.chamadas = chamadas
+        return v
+
+    def test_pedido_traz_verificacao_arquivos_e_regra_da_versao(self):
+        p = worker.montar_pedido(tarefa(verificacao="pnpm test", arquivos=["src/**"]))
+        self.assertIn("pnpm test", p)
+        self.assertIn("src/**", p)
+        self.assertIn("Não mude número de versão, CHANGELOG nem a pasta versoes/: isso é da publicação.", p)
+        self.assertNotIn("versoes/", worker.montar_pedido(tarefa(tipoDaEtapa="leitura")))
+
+    def test_checagem_vermelha_volta_ao_agente_e_depois_entrega(self):
+        self.com_config(verificacao={"imagem": "node:22"}, checagemRapida={"comando": "checa $ARQUIVOS", "prazo": 300})
+        f, gh, comandos = FlowFalso([tarefa()]), GitHubFalso(), []
+        v = self.verificador(1, 0)
+        self.worker_com(f, gh, v, comandos).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(len(comandos), 2)
+        self.assertIn("--resume", comandos[1])
+        self.assertEqual(comandos[1][comandos[1].index("--resume") + 1], "sessao-falsa-1")
+        pedido = comandos[1][comandos[1].index("-p") + 1]
+        self.assertIn("erro de tipo 1", pedido)
+        self.assertEqual(v.chamadas[0], {"comando": "checa feito.txt", "prazo": 300})
+
+    def test_tres_vermelhas_terminam_sem_pr_e_sem_push(self):
+        self.com_config(verificacao={"imagem": "node:22"})
+        f, gh, comandos = FlowFalso([tarefa(verificacao="pnpm test")]), GitHubFalso(), []
+        v = self.verificador(1)
+        self.worker_com(f, gh, v, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "checagem_vermelha"))
+        self.assertIn("erro de tipo 3", r["resumo"])
+        self.assertLessEqual(len(r["resumo"]), 1000)
+        self.assertEqual(len(comandos), 3)
+        self.assertEqual(v.chamadas[0], {"comando": "pnpm test", "prazo": 600})
+        self.assertEqual(gh.abertos, [])
+        self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
+
+    def test_fora_do_escopo_volta_e_depois_sem_pr(self):
+        self.com_config(verificacao={"imagem": "node:22"})
+        f, gh, comandos = FlowFalso([tarefa(instrucoes="PLANTA_FORA", arquivos=["src/**"])]), GitHubFalso(), []
+        v = self.verificador(0)
+        self.worker_com(f, gh, v, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "fora_do_escopo"))
+        self.assertIn("fora.txt", r["resumo"])
+        self.assertEqual(len(comandos), 3)
+        self.assertEqual(v.chamadas, [])  # a checagem nem roda com arquivo fora
+        self.assertEqual(gh.abertos, [])
+
+    def test_protegido_da_config_da_base_vale_mesmo_sem_arquivos(self):
+        self.com_config(protegidos=["fora.txt"])
+        f, gh, comandos = FlowFalso([tarefa(instrucoes="PLANTA_FORA")]), GitHubFalso(), []
+        self.worker_com(f, gh, None, comandos).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "fora_do_escopo")
+
+    def test_mudar_changelog_e_fora_do_escopo(self):
+        self.com_config(versionamento={"arquivos": ["CHANGELOG.md"]})
+        f, comandos = FlowFalso([tarefa(instrucoes="ESCREVE_CHANGELOG", arquivos=["**"])]), []
+        self.worker_com(f, GitHubFalso(), None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "fora_do_escopo"))
+        self.assertIn("CHANGELOG.md", r["resumo"])
+
+    def test_mudar_o_campo_version_e_fora_do_escopo(self):
+        self.com_config(versionamento={"campoDoPackage": True})
+        semente = self.remoto.parent / "semente"
+        (semente / "package.json").write_text('{"name": "x", "version": "1.8.0"}\n')
+        git("add", "package.json", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pkg", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        f, comandos = FlowFalso([tarefa(instrucoes="SOBE_VERSAO", arquivos=["**"])]), []
+        self.worker_com(f, GitHubFalso(), None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["motivo"], "fora_do_escopo")
+        self.assertIn("package.json (campo version)", r["resumo"])
+
+    def test_correcao_que_desfaz_o_que_foi_recusado_vira_sem_mudancas_e_nao_erro_de_git(self):
+        self.com_config(verificacao={"imagem": "node:22"}, protegidos=["volta_*"])
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/22222222", cwd=semente)
+        (semente / "notas.txt").write_text("ok\n")
+        git("add", "notas.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        t = tarefa(instrucoes="PLANTA_VOLTA", arquivos=["**"], verificacao="pnpm test",
+                   prUrl="https://github.com/dono/repo/pull/9", correcao="corrija")
+        f, comandos = FlowFalso([t]), []
+        self.worker_com(f, GitHubFalso(), self.verificador(0), comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
+
+    def test_agente_desfaz_tudo_vira_sem_mudancas(self):
+        f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
+        self.worker_com(f, gh, None, comandos).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "sem_mudancas"))
+        self.assertEqual(len(comandos), 2)
+
+    def test_sem_config_nao_ha_checagem_e_entrega_como_antes(self):
+        f, gh, comandos = FlowFalso([tarefa()]), GitHubFalso(), []
+        v = self.verificador(1)
+        self.worker_com(f, gh, v, comandos).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(v.chamadas, [])
+
+    def test_checagem_invalida_e_erro_de_configuracao(self):
+        self.com_config(verificacao={"imagem": "node:22"}, checagemRapida={"comando": "x", "prazo": 9999})
+        f = FlowFalso([tarefa()])
+        self.worker_com(f, GitHubFalso(), self.verificador(0), []).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "erro_de_configuracao")
+        self.assertIn("checagemRapida.prazo", r["motivo"])
+
+    def test_checagem_tempo_esgotado_e_falha_tecnica_sem_nova_volta(self):
+        self.com_config(verificacao={"imagem": "node:22"})
+        f, comandos = FlowFalso([tarefa(verificacao="pnpm test")]), []
+        self.worker_com(f, GitHubFalso(), self.verificador(124), comandos).ciclo()
+        self.assertEqual(
+            f.enviados[0][1]["resultado"],
+            {"tipo": "falha_tecnica", "motivo": "a checagem rápida estourou o tempo (código 124)"},
+        )
+        self.assertEqual(len(comandos), 1)
+
+    def test_pedido_seguinte_sem_retomar_repete_o_pedido(self):
+        import adaptador_codex
+        self.assertFalse(adaptador_codex.RETOMA_SESSAO)
+        self.assertTrue(adaptador_claude.RETOMA_SESSAO)
+        t = tarefa(instrucoes="Faça X.")
+        volta = {"motivo": "checagem_vermelha", "resumo": "erro Y"}
+        p = worker.pedido_seguinte(t, [], volta, retoma=False)
+        self.assertTrue(p.startswith("Faça X."))
+        self.assertIn("erro Y", p)
+        self.assertNotIn("Faça X.", worker.pedido_seguinte(t, [], volta, retoma=True))
 
     def test_leitura_nunca_entrega(self):
         f, gh = FlowFalso([tarefa(tipoDaEtapa="leitura", papel="revisor", instrucoes="ESCREVE")]), GitHubFalso()
         self.worker(f, gh).ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+        self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "nao_implementacao")
         self.assertEqual(gh.abertos, [])
         self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
 
@@ -434,7 +596,8 @@ class WorkerTest(unittest.TestCase):
         w = self.worker(f)
         w.verificador = lambda repo_dir, s, comando, *, conteiner: {"sha": s, "codigo": 0, "saida": ""}
         w.ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "verificacao", "sha": sha, "codigo": 0})
+        main = git("rev-parse", "main", cwd=self.remoto)
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "verificacao", "sha": sha, "codigo": 0, "shaBase": main})
 
     def test_verificar_vermelho_leva_o_erro_sem_o_token_do_github(self):
         sha = self._branch_no_remoto()
@@ -450,7 +613,8 @@ class WorkerTest(unittest.TestCase):
         w.ciclo()
         self.assertEqual(
             f.enviados[0][1]["resultado"],
-            {"tipo": "verificacao", "sha": sha, "codigo": 1, "saida": "clone com *** ***\nERRO: grep achou nomeAntigo"},
+            {"tipo": "verificacao", "sha": sha, "codigo": 1, "shaBase": git("rev-parse", "main", cwd=self.remoto),
+             "saida": "clone com *** ***\nERRO: grep achou nomeAntigo"},
         )
 
     def test_revisar_sem_veredito_e_saida_invalida(self):
@@ -471,7 +635,7 @@ class WorkerTest(unittest.TestCase):
     def test_desenho_sem_arquivo_e_sem_pr(self):
         f = FlowFalso([tarefa(tipoDaEtapa="desenho", instrucoes="nada")])
         self.worker(f).ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr", "motivo": "desenho_sem_arquivo"})
 
     def test_ajuste_do_desenho_vai_no_pedido(self):
         p = worker.montar_pedido(tarefa(tipoDaEtapa="desenho", instrucoes="Desenhe.", correcao="Botão maior"))
@@ -482,7 +646,7 @@ class WorkerTest(unittest.TestCase):
     def test_modelo_da_regra_vai_ao_claude_e_modelo_desconhecido_e_recusado(self):
         f = FlowFalso([tarefa(modelo="opus", instrucoes="nada")])
         self.worker(f).ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+        self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "sem_mudancas")
         f = FlowFalso([tarefa(modelo="gpt-qualquer", instrucoes="nada")])
         self.worker(f).ciclo()
         r = f.enviados[0][1]["resultado"]
@@ -568,7 +732,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(comando[:6], ["sudo", "-n", "-u", "fabrica", "/usr/local/sbin/fabrica-agente", "rodar"])
         self.assertEqual(cwd, "/")
         self.assertEqual(len(mortes), 2)  # antes de rodar e no fim
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "sem_pr"})
+        self.assertEqual(f.enviados[0][1]["resultado"]["motivo"], "sem_mudancas")
 
     def test_pedido_leva_as_regras_de_entrega(self):
         p = worker.montar_pedido(tarefa(instrucoes="Faça o rodapé."))

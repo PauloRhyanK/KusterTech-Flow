@@ -36,6 +36,21 @@ if "QUEBRA" in pedido:
     sys.exit(3)
 if "ESCREVE" in pedido:
     pathlib.Path("feito.txt").write_text("ok\n")
+if "ESCREVE_CHANGELOG" in pedido:
+    pathlib.Path("CHANGELOG.md").write_text("- 1.8.1\n")
+if "SOBE_VERSAO" in pedido:
+    pathlib.Path("package.json").write_text('{"name": "x", "version": "1.8.1"}\n')
+if "PLANTA_VOLTA" in pedido:
+    pathlib.Path("volta_fora.txt").write_text("fora\n")
+if "Desfaça a mudança" in pedido:
+    for linha in pedido.splitlines():  # desfaz só os arquivos `volta_*` que a volta listou
+        nome = linha[2:].strip() if linha.startswith("- ") else ""
+        if nome.startswith("volta_") and pathlib.Path(nome).exists():
+            pathlib.Path(nome).unlink()
+if "PLANTA_FORA" in pedido:
+    pathlib.Path("fora.txt").write_text("fora\n")
+if "Desfaça a mudança" in pedido and pathlib.Path("feito.txt").exists():
+    pathlib.Path("feito.txt").unlink()  # a volta do escopo: desfaz só o feito.txt (o fora.txt fica)
 if "VE_TELAS" in pedido:
     # o que o executor achou em .fabrica-telas/; e mexe numa tela (nada disso pode ir ao commit)
     pasta = pathlib.Path(".fabrica-telas")
@@ -51,6 +66,12 @@ if "_FABRICA_PLANEJAMENTO.json" in pedido:
     pacote = json.loads(pathlib.Path("_FABRICA_PLANEJAMENTO.json").read_text())
     if "crítico independente" in pedido:
         resposta = {"veredito": "aprovado", "achados": []}
+    elif "analista de pedidos da Fábrica" in pedido:
+        resposta = {
+            "classe": "pedido",
+            "analise": f"O usuário pede: {pacote['titulo']}.",
+            "recomendacao": "aceitar",
+        }
     elif "atendente da Fábrica" in pedido:
         resposta = {
             "mensagem": f"Sobre {pacote['item']['titulo']}: nada foi para o ar.",

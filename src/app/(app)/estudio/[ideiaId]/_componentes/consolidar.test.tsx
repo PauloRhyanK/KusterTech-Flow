@@ -28,6 +28,7 @@ const AGENDA = {
 }
 
 const COM_PROJETO: DadosDaConsolidacao = {
+  demandaId: null,
   tituloPadrao: 'Agenda online da Clínica Exemplo',
   temTela: null,
   projetoDaIdeia: { id: PORTAL.id, nome: PORTAL.nome },
@@ -35,6 +36,7 @@ const COM_PROJETO: DadosDaConsolidacao = {
   telas: null,
 }
 const SEM_PROJETO: DadosDaConsolidacao = {
+  demandaId: null,
   tituloPadrao: 'Agenda online da Clínica Exemplo',
   temTela: null,
   projetoDaIdeia: null,
@@ -49,6 +51,19 @@ beforeEach(() => {
 })
 
 describe('Consolidar', () => {
+  test('ideia que nasceu de uma demanda: a folha não pede projeto, repositório nem tela', async () => {
+    const dados = { ...SEM_PROJETO, demandaId: 'd-1', projetos: [PORTAL, AGENDA] }
+    render(<Consolidar ideiaId={ID} motivo={null} dados={dados} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+    expect(screen.queryByLabelText('Projeto')).toBeNull()
+    expect(screen.queryByLabelText('Repositório')).toBeNull()
+    expect(screen.queryByLabelText('Título da demanda')).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar' }))
+    await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
+    expect(enviado().get('ideiaId')).toBe(ID)
+  })
+
   test('abre a folha "Consolidar plano" com o título da ideia, "Tem tela?" e a nota do plano', async () => {
     render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} />)
     await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))

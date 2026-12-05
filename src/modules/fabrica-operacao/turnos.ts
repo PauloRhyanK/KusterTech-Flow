@@ -30,6 +30,8 @@ export interface FotoDoPlanejamento {
   } | null
   /** Há mensagem do dono que nenhum turno do planejador leu ainda (chegou depois do pacote dele). */
   donoNaoLido: boolean
+  /** F3: o plano aprovado tem uma etapa bloqueada por orçamento estourado (a Fábrica refaz a parte). */
+  etapaEstourada: boolean
   /** Perguntas que a Fábrica já fez nesta conversa. */
   perguntasFeitas: number
   /** A última revisão do plano. */
@@ -52,7 +54,7 @@ export interface FotoDoPlanejamento {
 export type DecisaoDoTurno =
   | {
       tipo: 'planejar'
-      motivo: 'inicio' | 'resposta' | 'plano_invalido' | 'ajuste_do_critico'
+      motivo: 'inicio' | 'resposta' | 'plano_invalido' | 'ajuste_do_critico' | 'orcamento'
       podePerguntar: boolean
     }
   | { tipo: 'criticar'; revisaoId: string }
@@ -89,6 +91,9 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
     case 'validada':
       if (f.revisao.critica === null) return { tipo: 'criticar', revisaoId: f.revisao.id }
       return esgotou ? avisar(AVISO_DO_CRITICO) : planejar('ajuste_do_critico')
+    case 'aprovada':
+      // F3: a parte que estourou o orçamento é refeita uma vez pela Fábrica, sem o dono
+      return f.etapaEstourada ? planejar('orcamento') : null
     default:
       return null
   }

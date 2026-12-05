@@ -4,6 +4,7 @@
  * execuções). A decisão de quem fala é `turnos.ts`; o plano é gravado e aprovado pelas mesmas funções de
  * `service.ts` (validação, versão exata, mudança material).
  */
+import { MOTIVO_ORCAMENTO } from './orcamento'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import type { Andamento } from './mudanca'
@@ -87,6 +88,8 @@ import {
   depoisDaFalhaDoAtendimento,
   pegarAtendimento,
 } from './atendimento'
+import { FINALIDADE_DA_ANALISE } from './analise'
+import { aplicarDaAnalise, depoisDaFalhaDaAnalise, pegarAnalise } from './analise-service'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -163,6 +166,11 @@ export interface PacoteDoTurno {
   reunioes: ReuniaoNoPacote[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
+  /**
+   * F3: turno com o motivo `orcamento`: a parte que estourou e o que deu errado nas últimas tentativas. O
+   * planejador refaz ou divide só ela; o resto do plano fica.
+   */
+  etapaEstourada?: EtapaEstourada
   /**
    * Demanda consolidada no Estúdio (E6): as decisões que o dono aprovou na conversa, as pendências que
    * ficaram abertas (nenhuma bloqueia) e os materiais da ideia. `null` para as demais demandas.
@@ -278,7 +286,12 @@ async function demandasEmPlanejamento(tx: Tx) {
       motor: 'v2',
       encerrada: null,
       entregueEm: null,
-      OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }],
+      AND: [
+        { OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }] },
+        // o pedido de usuário em triagem só planeja depois da análise e do sim do dono (F4); `espera` é
+        // nula na maioria, e `not` sozinho deixaria as nulas de fora
+        { OR: [{ espera: null }, { espera: { not: 'triagem' } }] },
+      ],
     },
     orderBy: { criadaEm: 'asc' },
     select: { id: true },
@@ -358,6 +371,16 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
   const ultimo = turnos[0]
   const revisao = d.planoOperacional?.revisoes[0] ?? null
   const critica = (revisao?.critica as { veredito?: unknown } | null)?.veredito
+  // F3: etapa do plano aprovado bloqueada por orçamento estourado (a Fábrica refaz a parte)
+  const etapaEstourada =
+    revisao?.estado === 'aprovada' &&
+    (await tx.etapaOperacional.count({
+      where: {
+        revisaoId: revisao.id,
+        estado: 'bloqueada',
+        motivo: { startsWith: MOTIVO_ORCAMENTO },
+      },
+    })) > 0
   return {
     nivel: nivelDe(d.nivel),
     encerrada: d.encerrada !== null || d.entregueEm !== null,
@@ -369,6 +392,7 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
         }
       : null,
     donoNaoLido,
+    etapaEstourada,
     perguntasFeitas,
     revisao: revisao
       ? {
@@ -509,9 +533,70 @@ async function pacote(
         ).map((m) => m.fonteId!),
       ),
       andamento: await andamentoDaDemanda(tx, demandaId),
+      // o turno do orçamento e os ajustes que vêm depois dele (crítico, plano inválido) veem a parte estourada
+      ...(decisao.tipo === 'planejar'
+        ? { etapaEstourada: await etapaEstourada(tx, demandaId) }
+        : {}),
       estudio: await estudioDaDemanda(tx, d.ideiaId),
       ...(d.planoMestreId !== null ? { planoMestre: await planoMestreDaFilha(tx, d) } : {}),
     },
+  }
+}
+
+export type EtapaEstourada = {
+  chave: string
+  instrucoes: string
+  arquivos: string[]
+  motivo: string | null
+  /** Os porquês das últimas tentativas (motivo, fim da verificação, achados da revisão), cada um cortado. */
+  tentativas: string[]
+}
+
+const TENTATIVAS_NO_PACOTE = 6
+const CORTE_DA_TENTATIVA = 500
+
+async function etapaEstourada(tx: Tx, demandaId: string): Promise<EtapaEstourada | undefined> {
+  const e = await tx.etapaOperacional.findFirst({
+    where: {
+      revisao: { plano: { demandaId }, estado: 'aprovada' },
+      estado: 'bloqueada',
+      motivo: { startsWith: MOTIVO_ORCAMENTO },
+    },
+    select: {
+      chave: true,
+      instrucoes: true,
+      arquivos: true,
+      motivo: true,
+      execucoes: {
+        where: { encerradaEm: { not: null } },
+        orderBy: { iniciadaEm: 'desc' },
+        take: TENTATIVAS_NO_PACOTE,
+        select: { finalidade: true, resultado: true },
+      },
+    },
+  })
+  if (!e) return undefined
+  const tentativas = e.execucoes.map((x) => {
+    const r = (x.resultado ?? {}) as {
+      motivo?: unknown
+      saida?: unknown
+      resumo?: unknown
+      veredito?: { achados?: { motivo?: unknown }[] }
+    }
+    const partes = [
+      r.motivo,
+      r.resumo,
+      r.saida,
+      ...(r.veredito?.achados ?? []).map((a) => a.motivo),
+    ].filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+    return `${x.finalidade}: ${partes.join(' | ') || 'sem detalhe'}`.slice(0, CORTE_DA_TENTATIVA)
+  })
+  return {
+    chave: e.chave,
+    instrucoes: e.instrucoes,
+    arquivos: e.arquivos,
+    motivo: e.motivo,
+    tentativas,
   }
 }
 
@@ -584,6 +669,9 @@ export async function pegarTurno(
     if (planeja && !bloqueado('critico')) {
       const atendimento = await pegarAtendimento(tx, workerId, agora, rota)
       if (atendimento) return atendimento
+      // o pedido de usuário em triagem (F4): a análise vem antes do planejamento (e é curta)
+      const analise = await pegarAnalise(tx, workerId, agora, rota)
+      if (analise) return analise
     }
     for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
@@ -982,10 +1070,12 @@ async function falhar(
       turno.finalidade === FINALIDADE_DO_ATENDIMENTO
         ? // cada mensagem do dono conta as falhas dela
           { finalidade: FINALIDADE_DO_ATENDIMENTO, motivo: turno.motivo }
-        : {
-            demandaId,
-            finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
-          }
+        : turno.finalidade === FINALIDADE_DA_ANALISE
+          ? { demandaId, finalidade: FINALIDADE_DA_ANALISE }
+          : {
+              demandaId,
+              finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
+            }
   }
   const recentes = await tx.turnoDePlanejamento.findMany({
     where: {
@@ -1033,6 +1123,8 @@ async function falhar(
   if (turno.finalidade === FINALIDADE_DO_ATENDIMENTO) {
     await depoisDaFalhaDoAtendimento(tx, turno, resultado, agora)
   }
+  // a análise do pedido (F4): na terceira falha a demanda vai ao Decidir sem a análise
+  if (turno.finalidade === FINALIDADE_DA_ANALISE) await depoisDaFalhaDaAnalise(tx, turno, agora)
   // o pedido de especialista também (E12)
   if (turno.finalidade === 'especialista') await devolverPedidosDeEspecialistaParados(tx, agora)
 }
@@ -1085,6 +1177,7 @@ async function aplicarDoPlanejador(
       origem: 'planejador',
       modeloPlanejador: modelo,
       conhecimentoConsultado: consultados,
+      ...(turno.motivo === 'orcamento' ? { motivo: 'orcamento' } : {}),
     },
     agora,
   )
@@ -1391,25 +1484,28 @@ export async function receberResultadoDoTurno(
           ? aplicarDaConversa
           : turno.finalidade === FINALIDADE_DO_ATENDIMENTO
             ? aplicarDoAtendente
-            : turno.finalidade === 'especialista'
-              ? aplicarDoEspecialista
-              : turno.finalidade === 'desenhar'
-                ? aplicarDoDesenho
-                : turno.finalidade === 'consolidar'
-                  ? aplicarDaConsolidacao
-                  : turno.finalidade === 'criticar_plano'
-                    ? aplicarDaCriticaDoPlano
-                    : turno.finalidade === 'planejar'
-                      ? aplicarDoPlanejador
-                      : turno.finalidade === 'testar'
-                        ? aplicarDoTeste
-                        : aplicarDoCritico
+            : turno.finalidade === FINALIDADE_DA_ANALISE
+              ? aplicarDaAnalise
+              : turno.finalidade === 'especialista'
+                ? aplicarDoEspecialista
+                : turno.finalidade === 'desenhar'
+                  ? aplicarDoDesenho
+                  : turno.finalidade === 'consolidar'
+                    ? aplicarDaConsolidacao
+                    : turno.finalidade === 'criticar_plano'
+                      ? aplicarDaCriticaDoPlano
+                      : turno.finalidade === 'planejar'
+                        ? aplicarDoPlanejador
+                        : turno.finalidade === 'testar'
+                          ? aplicarDoTeste
+                          : aplicarDoCritico
         // revisão do #384: o agente do Estúdio pode ter lido um segredo (código do projeto, reunião) e copiado na
         // resposta; todo texto livre sai mascarado antes de gravar (o HTML de tela e os arquivos ficam como vieram)
         // o atendente leu o repositório: a resposta dele também sai mascarada
         const saida =
           (DO_ESTUDIO as readonly string[]).includes(turno.finalidade) ||
-          turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+          turno.finalidade === FINALIDADE_DO_ATENDIMENTO ||
+          turno.finalidade === FINALIDADE_DA_ANALISE
             ? mascararTextos(r.saida)
             : r.saida
         const ok = await aplicar(tx, turno, r.modelo, saida, agora, r.arquivos)
@@ -1474,11 +1570,16 @@ export async function receberResultadoDoTurno(
 /** A mensagem do dono quando ele só anexou a reunião (a mesma no Estúdio, E16). */
 export { textoDoAnexo }
 
+/**
+ * `naTransacao`: grava dentro da transação de quem chama (que já tem a TRAVA_DO_PLANEJAMENTO, a primeira da
+ * ordem das travas), para a resposta e o resto da escrita confirmarem ou desfazerem juntos.
+ */
 export async function responderNoPlanejamento(
   sujeito: Sujeito,
   demandaId: string,
   entrada: unknown,
   agora: Date = new Date(),
+  naTransacao?: Prisma.TransactionClient,
 ): Promise<{ mensagemId: string }> {
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const lida = respostaDoDonoSchema.safeParse(entrada)
@@ -1487,15 +1588,14 @@ export async function responderNoPlanejamento(
   // a reunião anexada (K2): do projeto da demanda, visível para quem anexa e já transcrita
   let anexo: { titulo: string; data: Date } | null = null
   if (fonteId !== null) {
-    const projeto = await db.demanda.findUnique({
+    const projeto = await (naTransacao ?? db).demanda.findUnique({
       where: { id: demandaId },
       select: { projetoId: true },
     })
     if (!projeto) throw new ErroDeDominio('Demanda não encontrada.')
     anexo = await reuniaoParaAnexar(sujeito, projeto.projetoId, fonteId)
   }
-  return db.$transaction(async (tx) => {
-    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+  const gravar = async (tx: Prisma.TransactionClient) => {
     const d = await tx.demanda.findUnique({
       where: { id: demandaId },
       select: { motor: true, encerrada: true, entregueEm: true },
@@ -1534,5 +1634,10 @@ export async function responderNoPlanejamento(
       select: { id: true },
     })
     return { mensagemId: m.id }
+  }
+  if (naTransacao) return gravar(naTransacao)
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    return gravar(tx)
   })
 }

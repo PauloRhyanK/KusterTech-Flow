@@ -60,6 +60,66 @@ class Base(unittest.TestCase):
 
 
 class VerificarTest(Base):
+    def main_anda(self, nome="base.txt", conteudo="b\n"):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / nome).write_text(conteudo)
+        git("add", nome, cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "main andou", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        return git("rev-parse", "HEAD", cwd=semente)
+
+    def test_verifica_o_pr_juntado_com_o_main_e_devolve_o_sha_base(self):
+        main = self.main_anda()
+        visto = {}
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            visto["sha"] = sha
+            visto["arquivos"] = git("ls-tree", "-r", "--name-only", sha, cwd=repo_dir).split()
+            return {"sha": sha, "codigo": 0}
+
+        r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador)
+        self.assertNotEqual(visto["sha"], self.sha)
+        self.assertIn("base.txt", visto["arquivos"])
+        self.assertIn("novo.ts", visto["arquivos"])
+        self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0, "shaBase": main})
+
+    def test_verificador_roda_dentro_da_vaga(self):
+        import contextlib
+        eventos = []
+
+        @contextlib.contextmanager
+        def vaga():
+            eventos.append("entra")
+            yield 0
+            eventos.append("sai")
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            eventos.append("verifica")
+            return {"sha": sha, "codigo": 0}
+
+        gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador, vaga=vaga)
+        self.assertEqual(eventos, ["entra", "verifica", "sai"])
+
+    def test_pr_que_ja_contem_o_main_verifica_o_proprio_head(self):
+        visto = {}
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            visto["sha"] = sha
+            return {"sha": sha, "codigo": 0}
+
+        r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador)
+        main = git("rev-parse", "main", cwd=self.remoto)
+        self.assertEqual(visto["sha"], self.sha)
+        self.assertEqual(r["shaBase"], main)
+
+    def test_conflito_com_o_main_e_vermelho_com_os_arquivos(self):
+        self.main_anda("novo.ts", "export const x = 2\n")
+        r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: 1 / 0)
+        self.assertEqual((r["tipo"], r["sha"], r["codigo"]), ("verificacao", self.sha, 1))
+        self.assertIn("conflito com o main", r["saida"])
+        self.assertIn("novo.ts", r["saida"])
+
     def test_roda_o_comando_no_sha_com_a_config_do_proprio_commit(self):
         chamadas = []
 
@@ -68,7 +128,8 @@ class VerificarTest(Base):
             return {"sha": sha, "codigo": 0, "saida": "ok"}
 
         r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador)
-        self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0})
+        main = git("rev-parse", "main", cwd=self.remoto)
+        self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0, "shaBase": main})
         self.assertEqual(chamadas, [(self.sha, "pnpm test", {"imagem": "node:22"}, True)])
 
     def test_prazo_maior_da_base_vale_para_o_pr_aberto_antes(self):

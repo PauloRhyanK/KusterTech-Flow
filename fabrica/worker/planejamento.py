@@ -1,5 +1,5 @@
 """Turnos de planejamento do worker: o planejador pergunta ou propõe o plano; o crítico confere; o atendente
-responde ao dono no Decidir (D8).
+responde ao dono no Decidir (D8); o analista lê o pedido de um usuário e recomenda ao dono (F4).
 
 Os dois rodam numa cópia só para leitura do repositório da demanda (na branch padrão), sem credencial e sem
 entregar nada. O pacote do Flow vai num arquivo dentro do pacote do agente; a resposta é o JSON do último
@@ -20,9 +20,15 @@ FIM = "FABRICA_RESPOSTA_FIM"
 LIMITE_DA_SAIDA = 60_000
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 # `atender` (D8): o atendente do Decidir roda como o planejador, com o pacote do atendimento
-PAPEL = {"planejar": "planejador", "criticar": "critico", "atender": "atendente"}
-PROMPT = {"planejar": "planejar.md", "criticar": "criticar.md", "atender": "atender.md"}
-CAMPO_DO_PACOTE = {"atender": "atendimento"}
+# `analisar_pedido` (F4): o analista lê o pedido de um usuário e recomenda ao dono (só leitura, como o crítico)
+PAPEL = {"planejar": "planejador", "criticar": "critico", "atender": "atendente", "analisar_pedido": "analista"}
+PROMPT = {
+    "planejar": "planejar.md",
+    "criticar": "criticar.md",
+    "atender": "atender.md",
+    "analisar_pedido": "analisar_pedido.md",
+}
+CAMPO_DO_PACOTE = {"atender": "atendimento", "analisar_pedido": "analise"}
 
 
 def montar_pedido(tarefa: dict) -> str:

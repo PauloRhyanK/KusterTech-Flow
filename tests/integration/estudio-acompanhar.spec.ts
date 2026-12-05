@@ -1,4 +1,4 @@
-/** Acompanhamento da demanda no Estúdio: permissão, demanda inexistente, etapa, verificação e evidências. Dados fictícios. */
+/** Acompanhamento da demanda no Estúdio: permissão, demanda inexistente, etapa, verificação (só da versão aprovada mais recente do plano) e evidências. Dados fictícios. */
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -9,6 +9,7 @@ import { limparBanco } from './banco-de-teste'
 import { criarDemandaV2, levarAteODono } from './cenario-de-planejamento'
 
 const AGORA = new Date('2026-12-01T15:00:00.000Z')
+const depois = (s: number) => new Date(AGORA.getTime() + s * 1000)
 
 let admin: Sujeito
 let demandaId: string
@@ -17,8 +18,8 @@ let repositorioId: string
 beforeEach(async () => {
   await limparBanco()
   const usuario = await criarUsuario({
-    email: 'admin-acompanhamento@local.test',
-    nome: 'Admin Acompanhamento',
+    email: 'admin-acompanhar@local.test',
+    nome: 'Admin Acompanhar',
     senha: 'senha-super-segura-123',
     papeis: [{ papel: 'ADMIN', clienteId: null }],
   })
@@ -27,7 +28,7 @@ beforeEach(async () => {
   repositorioId = (
     await db.repositorioGitHub.create({
       data: {
-        githubId: BigInt(9201),
+        githubId: BigInt(9202),
         instalacaoId: BigInt(1),
         nomeCompleto: 'exemplo/flow',
         urlHtml: 'https://github.com/exemplo/flow',
@@ -44,6 +45,21 @@ beforeEach(async () => {
 afterAll(async () => {
   await db.$disconnect()
 })
+
+async function verificar(etapaId: string, codigo: number, em: Date) {
+  await db.execucaoOperacional.create({
+    data: {
+      etapaId,
+      tentativa: 1,
+      papel: 'engenheiro',
+      finalidade: 'verificar',
+      sha: 'c'.repeat(40),
+      resultado: { tipo: 'verificacao', codigo, saida: `saida ${codigo}` },
+      iniciadaEm: em,
+      encerradaEm: em,
+    },
+  })
+}
 
 describe('obterAcompanhamento', () => {
   test('exige desenvolvimento.ler', async () => {
@@ -129,5 +145,50 @@ describe('obterAcompanhamento', () => {
       ['revisao', 'ok'],
       ['verificacao', 'ok'],
     ])
+  })
+})
+
+describe('obterAcompanhamento com mais de uma versão aprovada do plano', () => {
+  test('ignora a verificação de etapas de uma versão antiga do plano', async () => {
+    await levarAteODono(admin, repositorioId, 'aprovar')
+    const antiga = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    await aprovarRevisao(admin, { revisaoId: antiga.id, hash: antiga.hash }, AGORA)
+    const etapaAntiga = await db.etapaOperacional.findFirstOrThrow({
+      where: { revisaoId: antiga.id, chave: 'custos' },
+    })
+
+    const nova = await db.revisaoDoPlano.create({
+      data: {
+        planoId: antiga.planoId,
+        numero: antiga.numero + 1,
+        conteudo: antiga.conteudo as never,
+        hash: 'f'.repeat(64),
+        estado: 'aprovada',
+        aprovadaEm: depois(1),
+      },
+    })
+    const etapaNova = await db.etapaOperacional.create({
+      data: {
+        revisaoId: nova.id,
+        chave: 'nova',
+        tipo: 'implementacao',
+        papel: 'engenheiro',
+        repositorioId,
+        arquivos: [],
+        dependeDe: [],
+        estado: 'aguardando_gates',
+      },
+    })
+
+    // só a versão antiga tem verificação: nada a mostrar
+    await verificar(etapaAntiga.id, 1, depois(10))
+    let r = await obterAcompanhamento(admin, demandaId)
+    expect(r?.etapas.map((e) => e.chave)).toEqual(['nova'])
+    expect(r?.verificacao).toBeNull()
+
+    // a verificação da versão atual aparece, mesmo sendo anterior à da versão antiga
+    await verificar(etapaNova.id, 0, depois(5))
+    r = await obterAcompanhamento(admin, demandaId)
+    expect(r?.verificacao).toMatchObject({ etapa: 'nova', situacao: 'ok', codigo: 0 })
   })
 })

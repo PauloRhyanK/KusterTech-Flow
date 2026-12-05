@@ -14,7 +14,9 @@ import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecim
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
-import { cartaoDaTrava, type CartaoDaTrava } from './trava'
+import { cartaoDaTrava, cartaoDaTravaDaDemanda, type CartaoDaTrava } from './trava'
+import { cartaoDaTriagem, type CartaoDaTriagem } from './triagem'
+import type { AnaliseGravada } from '@/modules/fabrica-operacao/analise'
 
 export type TipoDeItem =
   | 'trava'
@@ -23,6 +25,8 @@ export type TipoDeItem =
   | 'desenho'
   | 'nao_classificada'
   | 'pedido'
+  /** F4: o pedido de um usuário, com a análise da Fábrica (aceitar, ajustar ou recusar). */
+  | 'triagem'
   | 'concluir_etapa'
   | 'publicacao'
   | 'planejamento'
@@ -38,6 +42,7 @@ export const ORDEM_DOS_ITENS: readonly TipoDeItem[] = [
   'conflito',
   'desenho',
   'nao_classificada',
+  'triagem',
   'pedido',
   'reuniao',
   'concluir_etapa',
@@ -72,6 +77,8 @@ export interface DemandaEsperando {
     destino: string
     plano?: PlanoDaTriagem | null
   } | null
+  /** F4: a análise do pedido de usuário (`Demanda.analiseDoPedido`, lida); `null` antes dela. */
+  analiseDoPedido?: AnaliseGravada | null
 }
 
 export interface DecisaoDoRetrato {
@@ -184,6 +191,10 @@ export interface ItemDaPilha {
   }
   /** O cartão por regra da trava do motor v2 (D4): pergunta, recomendação, ações e fatos. */
   trava?: CartaoDaTrava
+  /** F4: a análise da Fábrica, a recomendação e as três respostas do pedido de usuário. */
+  analiseDoPedido?: CartaoDaTriagem
+  /** F4: a descrição inteira do pedido (o `pedido` do cartão é cortado); o "Ajustar e aceitar" parte dela. */
+  pedidoCompleto?: string | null
   ref: RefDoItem
 }
 
@@ -194,6 +205,7 @@ export const PERGUNTAS: Record<TipoDeItem, string> = {
   desenho: 'O desenho está bom para seguir?',
   nao_classificada: 'Que tipo de demanda é esta, e para onde vai?',
   pedido: 'Fazemos isso agora, depois, ou não fazemos?',
+  triagem: 'Um usuário pediu isto. Seguimos?',
   concluir_etapa: 'Posso marcar esta etapa como concluída?',
   publicacao: 'Confira o que aconteceu na tela Publicação.',
   planejamento: 'A Fábrica espera você na conversa de planejamento.',
@@ -212,6 +224,8 @@ const RESPOSTAS_DE_PEDIDO = [
 export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rotulo: string }[]> = {
   pedido: RESPOSTAS_DE_PEDIDO,
   nao_classificada: RESPOSTAS_DE_PEDIDO,
+  // a ordem do item vem da recomendação (`analiseDoPedido.acoes`)
+  triagem: cartaoDaTriagem({ falhou: true }).acoes,
   desenho: [
     { chave: 'aprovar_desenho', rotulo: 'Aprovar' },
     { chave: 'ajustar_desenho', rotulo: 'Pedir ajuste' },
@@ -249,13 +263,15 @@ const SO_NO_TESTE_QUE_FALHOU = ['entregar_parcial']
 
 /** As respostas rápidas do item: "Entregar o que funciona" só na espera `teste_falhou`. */
 export function respostasDoItem(
-  item: Pick<ItemDaPilha, 'tipo' | 'ref' | 'trava'>,
+  item: Pick<ItemDaPilha, 'tipo' | 'ref' | 'trava' | 'analiseDoPedido'>,
 ): readonly { chave: string; rotulo: string }[] {
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.desfecho) {
     return [{ chave: 'encerrar', rotulo: `Encerrar como ${rotuloDoDesfecho(item.ref.desfecho)}` }]
   }
   // a trava v2 com cartão: as respostas são os botões dele (o rótulo na conversa é o do botão)
   if (item.trava) return item.trava.acoes
+  // o pedido de usuário (F4): a recomendada primeiro
+  if (item.analiseDoPedido) return item.analiseDoPedido.acoes
   // conferir as telas é na página da demanda (o "Tentar de novo" só travaria de novo)
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.conferirTelas) return []
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.travaDePublicacao) {
@@ -360,7 +376,7 @@ const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
 const CHAVE_DE_DEMANDA =
-  /^demanda:[^:\s]+:(decidir_destino|planejar_comigo|aprovar_desenho|concluir_etapa|travada|teste_falhou):\d+$/
+  /^demanda:[^:\s]+:(decidir_destino|planejar_comigo|aprovar_desenho|concluir_etapa|travada|teste_falhou|triagem):\d+$/
 
 export function chaveValida(chave: string): boolean {
   if (chave.startsWith('issue:')) return URL_DE_ISSUE.test(chave.slice('issue:'.length))
@@ -418,6 +434,9 @@ export function tipoDaDemanda(d: DemandaEsperando): TipoDeItem | null {
       return d.triagem !== null && d.tipo !== null ? 'pedido' : 'nao_classificada'
     case 'planejar_comigo':
       return null
+    // a triagem só vira item depois da análise da Fábrica (ou da desistência dela) (F4)
+    case 'triagem':
+      return d.analiseDoPedido ? 'triagem' : null
   }
 }
 
@@ -497,8 +516,24 @@ const ROTULO_DO_TAMANHO: Record<string, string> = {
   grande: 'grande',
 }
 
+/**
+ * Decidir só com negócio (F3): a trava da máquina ou da configuração é da manutenção (aparece na Saúde da
+ * Fábrica), e o primeiro estouro do orçamento a Fábrica refaz sozinha. Nenhuma delas vira item.
+ */
+const CATEGORIAS_DA_MANUTENCAO: readonly string[] = ['ambiente', 'configuracao', 'orcamento']
+
+export function travaDaManutencao(d: DemandaEsperando): boolean {
+  return (
+    d.espera === 'travada' &&
+    !!d.detalheDaTrava &&
+    // o teste no navegador esgotado ainda não tem linha na Saúde: fica no Decidir
+    d.detalheDaTrava.tipoDaEtapa !== 'teste' &&
+    CATEGORIAS_DA_MANUTENCAO.includes(d.detalheDaTrava.categoria)
+  )
+}
+
 function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): ItemDaPilha {
-  const fatos =
+  const triagem =
     d.triagem !== null
       ? [
           { rotulo: 'Tamanho', valor: ROTULO_DO_TAMANHO[d.triagem.tamanho] ?? d.triagem.tamanho },
@@ -509,20 +544,24 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
   const travaDePublicacao = d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo)
   const conferirTelas = d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS
   // as travas com botões próprios (desfecho, publicação, conferir telas) ficam como estão
-  const trava =
-    d.espera === 'travada' &&
-    d.detalheDaTrava &&
-    !d.desfecho &&
-    !travaDePublicacao &&
-    !conferirTelas
-      ? cartaoDaTrava(d.detalheDaTrava, d.titulo)
+  const comCartao = d.espera === 'travada' && !d.desfecho && !travaDePublicacao && !conferirTelas
+  // a trava da demanda inteira (sem etapa) tem o cartão dela; os fatos da triagem velha não dizem nada ali
+  const daDemanda =
+    comCartao && !d.detalheDaTrava
+      ? (cartaoDaTravaDaDemanda(d.esperaMotivo ?? '', d.titulo) ?? undefined)
       : undefined
+  const trava =
+    comCartao && d.detalheDaTrava ? cartaoDaTrava(d.detalheDaTrava, d.titulo) : daDemanda
+  const fatos = daDemanda ? [] : triagem
+  const analiseDoPedido =
+    tipo === 'triagem' && d.analiseDoPedido ? cartaoDaTriagem(d.analiseDoPedido) : undefined
   return {
     chave: chaveDaDemanda(d.id, d.espera, d.esperaDesde),
     tipo,
     titulo: d.titulo,
     pergunta: trava?.pergunta ?? PERGUNTAS[tipo],
     ...(trava ? { trava } : {}),
+    ...(analiseDoPedido ? { analiseDoPedido, pedidoCompleto: d.descricao } : {}),
     projeto: d.projeto,
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,
@@ -721,7 +760,7 @@ export function montarPilha(e: {
   const todos: ItemDaPilha[] = []
   for (const d of e.demandas) {
     const tipo = tipoDaDemanda(d)
-    if (tipo !== null) todos.push(itemDaDemanda(d, tipo, e.agora))
+    if (tipo !== null && !travaDaManutencao(d)) todos.push(itemDaDemanda(d, tipo, e.agora))
   }
   const vistas = new Set<string>()
   for (const d of e.decisoes) {

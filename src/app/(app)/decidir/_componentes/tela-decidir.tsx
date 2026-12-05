@@ -1,5 +1,6 @@
 'use client'
 
+import { RESPOSTA_PADRAO_DA_RECUSA } from '@/modules/demandas/model'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
@@ -10,6 +11,7 @@ import { respostasDoItem, type ItemDaPilha } from '@/modules/decidir/model'
 import {
   abrirItemAcao,
   ajustarCartaoAcao,
+  amanhaAcao,
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
@@ -37,6 +39,7 @@ const RESPONDER_COM_MENSAGEM: RespostaDoFlow = {
   rotulo: 'Responder com a minha mensagem',
 }
 const DESTINOS = ['urgente', 'lote_da_noite', 'fila_de_agentes']
+const ADIAR = 'adiar'
 
 function respostasDoFlow(item: ItemDaPilha): readonly RespostaDoFlow[] {
   // na trava com cartão (D4), são os botões do cartão: o botão que o atendente sugere (D8) chama a ação
@@ -44,7 +47,7 @@ function respostasDoFlow(item: ItemDaPilha): readonly RespostaDoFlow[] {
 }
 
 /** O cartão a montar quando a resposta rápida ainda precisa de um campo (`faltam`). */
-function inicialDaResposta(item: ItemDaPilha, chave: string): InicialDoCartao {
+export function inicialDaResposta(item: ItemDaPilha, chave: string): InicialDoCartao {
   if (DESTINOS.includes(chave)) {
     return {
       acao: 'destino',
@@ -55,6 +58,20 @@ function inicialDaResposta(item: ItemDaPilha, chave: string): InicialDoCartao {
   if (chave === RESPONDER_COM_MENSAGEM.chave) return { acao: 'responder' }
   // "Tentar de novo com uma instrução" (D6): o cartão de retomar, com o texto para o agente
   if (chave === 'retomar_com_instrucao') return { acao: 'retomar' }
+  // o pedido de usuário (F4): o texto e a resposta propostos pela Fábrica vêm preenchidos, para o dono editar
+  if (chave === 'ajustar_pedido') {
+    return {
+      acao: chave,
+      texto: item.analiseDoPedido?.textoAjustado ?? item.pedidoCompleto ?? item.pedido ?? null,
+    }
+  }
+  if (chave === 'recusar_pedido') {
+    // sem resposta proposta, o campo já mostra a padrão que o usuário vai receber
+    return {
+      acao: chave,
+      resposta: item.analiseDoPedido?.respostaAoUsuario ?? RESPOSTA_PADRAO_DA_RECUSA,
+    }
+  }
   return { acao: chave as InicialDoCartao['acao'] }
 }
 
@@ -510,6 +527,13 @@ function ItemAberto({
     setPendente(true)
     setErro(null)
     try {
+      // "Adiar" da parte que não sai (F3) é o "Deixar para amanhã" do item
+      if (chave === ADIAR) {
+        const r = await amanhaAcao(item.chave)
+        if (r.erro) setErro(r.erro)
+        else aposSair(null)
+        return
+      }
       const r = await responderRapidoAcao(conversaId, crypto.randomUUID(), chave)
       if (r.erro) setErro(r.erro)
       else if (r.faltam && r.faltam.length > 0) {

@@ -141,15 +141,6 @@ function Cartao({ d, meio }: { d: DemandaNaTela; meio: boolean }) {
       </h3>
       {espera ? <Selo>{d.espera}</Selo> : null}
       <Liberacao d={d} />
-      {d.andamento?.acompanhar ? (
-        <Link
-          href={d.andamento.acompanhar}
-          className="self-start text-xs font-semibold text-text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-        >
-          Acompanhar no Estúdio
-          <span className="sr-only">: {d.titulo}</span>
-        </Link>
-      ) : null}
       {espera ? null : (
         <>
           <span className="inline-flex items-center self-start rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs text-text-secondary">
@@ -271,20 +262,12 @@ export function PlanoMestre({ tela }: { tela: PlanoMestreNaTela }) {
         <LinhaDeEstado icone={<Zap aria-hidden="true" className={ICONE} />}>
           É pequeno: vai como uma demanda só.
           {tela.umaDemanda.demandaId ? (
-            <span className="ml-auto flex flex-wrap items-center gap-2">
-              <Link
-                href={`/estudio/demandas/${tela.umaDemanda.demandaId}`}
-                className={cn(BOTAO, BOTAO_PEQUENO)}
-              >
-                Acompanhar
-              </Link>
-              <Link
-                href={`/demandas/${tela.umaDemanda.demandaId}`}
-                className={cn(BOTAO, BOTAO_PEQUENO)}
-              >
-                Abrir a demanda
-              </Link>
-            </span>
+            <Link
+              href={`/demandas/${tela.umaDemanda.demandaId}`}
+              className={cn(BOTAO, BOTAO_PEQUENO, 'ml-auto')}
+            >
+              Abrir a demanda
+            </Link>
           ) : null}
         </LinhaDeEstado>
       ) : null}

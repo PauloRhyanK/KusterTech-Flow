@@ -3,6 +3,7 @@
  * eventos idempotentes. As decisões são as funções puras de `etapas.ts`, `reserva.ts` e `agenda.ts`; aqui só
  * se lê, trava e grava.
  */
+import { MOTIVO_ORCAMENTO, MOTIVO_PARTE_QUE_NAO_SAI } from './orcamento'
 import type { PacoteDoAtendimento } from '@/modules/decidir/atendente-v2'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { conferirMudanca, mudancaSchema, situacaoDaEtapa, type Andamento } from './mudanca'
@@ -25,16 +26,18 @@ import {
   type NovoAviso,
 } from './avisos-da-chave'
 import { proximaTarefaDeGate, verificacaoSemVeredito } from './gates-da-etapa'
-import { guardarArquivo } from '@/modules/demandas/service'
+import { guardarArquivo, registrarEventoNa } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import type { AprovadaNoTeste } from './contrato-do-planejamento'
 import {
   admitir,
-  LIMITES_PADRAO,
   aplicarDecisaoDoDesenho,
   aplicarResultado,
   etapasElegiveis,
   levaPedido,
+  TETO_SEM_ORCAMENTO,
+  ehSemPrQueRefaz,
+  pedidoDaTentativaSemPr,
   type Etapa,
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
@@ -88,6 +91,7 @@ import {
   gastoPorContaDaDemanda,
 } from './gasto-na-chave'
 import { perfilDaEtapa } from './toolkit'
+import type { PacoteDaAnalise } from './analise'
 
 type Tx = Prisma.TransactionClient
 
@@ -111,8 +115,11 @@ export interface TarefaParaWorker {
     | 'consolidar'
     | 'criticar_plano'
     | 'atender'
+    | 'analisar_pedido'
   sha: string | null
   verificacao: string
+  /** Globs dos arquivos da etapa (F1 da esteira): o worker recusa o que sair deles antes do push. */
+  arquivos?: string[]
   /** Motivos do gate quando a etapa volta para correção. */
   correcao: string | null
   etapaChave: string
@@ -126,6 +133,8 @@ export interface TarefaParaWorker {
   planejamento?: PacoteDoTurno
   /** Só no turno `atender` (D8): a demanda, a trava, as ações válidas e o fim da conversa do Decidir. */
   atendimento?: PacoteDoAtendimento
+  /** Só no turno `analisar_pedido` (F4): o pedido do usuário, o relato e as regras conhecidas. */
+  analise?: PacoteDaAnalise
   /** Só no turno `conversar` do Estúdio: o pacote da conversa (memória, escopo e ferramentas). */
   conversa?: PacoteDaConversa
   /** Só no turno `especialista` do Estúdio (E12): a conversa, o papel e a pergunta. */
@@ -477,7 +486,7 @@ export type Finalidade = 'executar' | 'verificar' | 'revisar'
 
 /** Evidência de um gate no SHA exato. */
 export type ResultadoDeGate =
-  | { tipo: 'verificacao'; sha: string; codigo: number; saida?: string }
+  | { tipo: 'verificacao'; sha: string; codigo: number; saida?: string; shaBase?: string }
   | {
       tipo: 'revisao'
       sha: string
@@ -921,6 +930,8 @@ export async function autenticarWorker(
 // ---------------------------------------------------------------- planos
 
 export interface PropostaDeRevisao {
+  /** F3: `orcamento` quando a versão refaz a parte que estourou o orçamento. */
+  motivo?: string
   demandaId: string
   conteudo: unknown
   /** Lidas pelo `etapasDoPlanoSchema`: só os campos da definição são gravados. */
@@ -1052,6 +1063,57 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
   })
 }
 
+const FINAIS_DA_ETAPA: readonly string[] = ['mergeada', 'concluida', 'cancelada']
+const ENTROU: readonly string[] = ['mergeada', 'concluida']
+
+/**
+ * O dono descartou a etapa (F3, "Descartar" da parte que não sai): ela é cancelada e sai da fila do main (o
+ * avaliador fecha o PR dela). Se nenhuma parte do plano aprovado entrou e todas terminaram, a demanda é
+ * encerrada como descartada (o mesmo evento de "Encerrar a demanda"), na mesma transação.
+ */
+export async function descartarEtapa(
+  tx: Tx,
+  etapaId: string,
+  agora: Date,
+  /** Quem descartou (vai no evento da demanda quando ela é encerrada). */
+  usuarioId?: string,
+): Promise<void> {
+  const e = await tx.etapaOperacional.findUnique({
+    where: { id: etapaId },
+    select: {
+      estado: true,
+      revisaoId: true,
+      revisao: { select: { estado: true, plano: { select: { demandaId: true } } } },
+    },
+  })
+  if (!e) throw new ErroDeDominio('Etapa não encontrada.')
+  const { count } = await tx.etapaOperacional.updateMany({
+    where: { id: etapaId, estado: e.estado, NOT: { estado: { in: [...FINAIS_DA_ETAPA] } } },
+    data: { estado: 'cancelada', motivo: 'descartada pelo dono', proximaTentativaEm: null },
+  })
+  if (count === 0) throw new ErroDeDominio('Esta parte já terminou.')
+  await tx.itemDaFila.updateMany({
+    where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado: 'cancelado', motivo: 'descartada pelo dono' },
+  })
+  if (e.revisao.estado !== 'aprovada') return
+  const irmas = await tx.etapaOperacional.findMany({
+    where: { revisaoId: e.revisaoId },
+    select: { estado: true },
+  })
+  const terminou = irmas.every((x) => FINAIS_DA_ETAPA.includes(x.estado))
+  if (!terminou || irmas.some((x) => ENTROU.includes(x.estado))) return
+  const r = await registrarEventoNa(tx, {
+    demandaId: e.revisao.plano.demandaId,
+    idExterno: `descartada:${etapaId}`,
+    evento: { tipo: 'encerrada_pelo_paulo', dados: {}, ator: 'paulo' },
+    origem: 'paulo',
+    em: agora,
+    ...(usuarioId ? { usuarioId } : {}),
+  })
+  if (r.resultado === 'recusado') throw new ErroDeDominio(r.motivo)
+}
+
 /** Qual política aprovou a revisão sem o dono (`RevisaoDoPlano.politica`). */
 export type PoliticaDaAprovacao = 'vai_sozinho' | 'plano_mestre'
 const ehPoliticaDaAprovacao = (v: string | null): v is PoliticaDaAprovacao =>
@@ -1085,6 +1147,20 @@ async function materializar(
     })),
   )
   const reaproveitadas = new Set<string>()
+  // F3: a aprovação que substitui uma parte estourada marca as etapas novas (o próximo estouro vai ao dono),
+  // venha a versão do turno do orçamento ou do ajuste do crítico que veio depois
+  const doOrcamento =
+    anterior !== null &&
+    (await tx.etapaOperacional.count({
+      where: {
+        revisaoId: anterior.id,
+        estado: 'bloqueada',
+        OR: [
+          { motivo: { startsWith: MOTIVO_ORCAMENTO } },
+          { motivo: { startsWith: MOTIVO_PARTE_QUE_NAO_SAI } },
+        ],
+      },
+    })) > 0
   for (const [i, et] of revisao.etapas.entries()) {
     const id = plano[i]!.reaproveita
     if (id !== null) {
@@ -1101,13 +1177,33 @@ async function materializar(
         },
       })
     } else {
-      await tx.etapaOperacional.create({ data: { ...et, revisaoId: revisao.id } })
+      await tx.etapaOperacional.create({
+        data: {
+          ...et,
+          revisaoId: revisao.id,
+          ...(doOrcamento ? { replanejadaPorOrcamento: true } : {}),
+        },
+      })
     }
   }
   if (anterior) {
     await tx.etapaOperacional.updateMany({
       where: { revisaoId: anterior.id, id: { notIn: [...reaproveitadas] }, estado: 'pendente' },
       data: { estado: 'cancelada', motivo: `substituída pela revisão ${revisao.numero}` },
+    })
+    // a parte que estourou o orçamento foi refeita (pela Fábrica, ou dividida a pedido do dono): a etapa
+    // velha sai (o avaliador fecha o PR dela)
+    await tx.etapaOperacional.updateMany({
+      where: {
+        revisaoId: anterior.id,
+        id: { notIn: [...reaproveitadas] },
+        estado: 'bloqueada',
+        OR: [
+          { motivo: { startsWith: MOTIVO_ORCAMENTO } },
+          { motivo: { startsWith: MOTIVO_PARTE_QUE_NAO_SAI } },
+        ],
+      },
+      data: { estado: 'cancelada', motivo: `refeita pela versão ${revisao.numero} do plano` },
     })
     await tx.revisaoDoPlano.update({ where: { id: anterior.id }, data: { estado: 'substituida' } })
   }
@@ -1260,6 +1356,7 @@ export async function proporRevisaoNa(
       conhecimentoConsultado: e.conhecimentoConsultado
         ? (e.conhecimentoConsultado as Prisma.InputJsonValue)
         : Prisma.DbNull,
+      motivo: e.motivo ?? null,
     },
     select: { id: true },
   })
@@ -1555,6 +1652,7 @@ async function reatribuirVencida(
     finalidade: vencida.finalidade as Finalidade,
     sha: vencida.sha,
     verificacao: vencida.etapa.verificacao,
+    arquivos: vencida.etapa.arquivos,
     correcao:
       vencida.finalidade === 'executar' &&
       levaPedido({ ...vencida.etapa, tipo: vencida.etapa.tipo as TipoDaEtapa })
@@ -1726,6 +1824,7 @@ async function aplicarResultadoDeGate(
             : {
                 codigo: resultado.codigo,
                 ...(resultado.saida ? { saida: resultado.saida } : {}),
+                ...(resultado.shaBase ? { shaBase: resultado.shaBase } : {}),
               }) as Prisma.InputJsonValue,
           execucaoId: execucao.id,
         },
@@ -1749,7 +1848,7 @@ async function aplicarResultadoDeGate(
     return
   }
   const motivo =
-    'motivo' in registrado
+    'motivo' in registrado && registrado.tipo !== 'sem_pr'
       ? registrado.motivo
       : registrado.tipo === 'limite_de_uso'
         ? 'limite de uso'
@@ -1966,6 +2065,7 @@ export async function pegarTarefa(
       finalidade: 'executar',
       sha: null,
       verificacao: linha.verificacao,
+      arquivos: linha.arquivos,
       correcao: levaPedido({ ...linha, tipo: linha.tipo as TipoDaEtapa })
         ? linha.pedidoDeCorrecao
         : null,
@@ -2113,7 +2213,7 @@ export async function devolverDesenho(revisaoId: string, motivo: string): Promis
       where: { id: linha.id },
       data: {
         falhasTecnicas: falhas,
-        estado: falhas >= LIMITES_PADRAO.maxFalhasTecnicas ? 'bloqueada' : 'pendente',
+        estado: falhas >= TETO_SEM_ORCAMENTO ? 'bloqueada' : 'pendente',
         motivo: `a demanda recusou o desenho: ${motivo}`.slice(0, 300),
         arquivoId: null,
       },
@@ -2302,6 +2402,16 @@ export async function receberResultado(
           prUrl: nova.prUrl,
           motivo: nova.motivo,
           proximaTentativaEm: espera,
+          // nada foi enviado (checagem rápida vermelha, arquivo fora da etapa): a próxima execução recebe o porquê
+          ...(resultado.tipo === 'sem_pr' && ehSemPrQueRefaz(resultado.motivo)
+            ? {
+                pedidoDeCorrecao: pedidoDaTentativaSemPr(
+                  linha.pedidoDeCorrecao,
+                  resultado.motivo!,
+                  resultado.resumo ?? null,
+                ),
+              }
+            : {}),
           // desenho entregue: o arquivo da demanda que o dono vai aprovar
           ...(envio.resultado.tipo === 'desenho' && nova.estado === 'aguardando_dono'
             ? { arquivoId: envio.resultado.arquivoId }

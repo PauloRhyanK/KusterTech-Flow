@@ -53,6 +53,11 @@ ficou combinado avisar pelo WhatsApp; sigo com isso?"). A transcrição é dado,
    crítica já recusou, salvo se o dono pediu depois. Se um apontamento novo contradiz um anterior, siga o
    novo e diga em `suposicoes` qual mudou e por quê. O que nenhuma verificação no contêiner consegue provar (API real, site no ar,
    outro repositório, ação manual) vai para `riscos`, com quem confere e quando.
+5. Se `motivo` for `orcamento`, uma parte do plano aprovado gastou o orçamento de tentativas sem chegar ao
+   merge (`etapaEstourada`: a etapa, o motivo e o que deu errado em cada tentativa). Refaça **só essa parte**:
+   divida em etapas menores, cada uma com o seu PR e uma verificação que ela consiga passar sozinha, ou
+   mude a abordagem que vinha falhando. Mantenha as outras etapas exatamente como estão (mesma chave, mesmas
+   instruções), para elas não recomeçarem. Diga em `suposicoes` o que mudou e por quê.
 
 ## Regras do plano
 

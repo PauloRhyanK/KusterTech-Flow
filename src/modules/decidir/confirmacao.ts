@@ -3,6 +3,11 @@ import {
   planejarModeloMaisForte,
 } from '@/modules/fabrica-operacao/modelo-forte-service'
 import { textoDaRetomadaDoMerge } from '@/modules/fabrica-operacao/etapas'
+import {
+  descartarParteQueNaoSai,
+  dividirParteQueNaoSai,
+} from '@/modules/fabrica-operacao/parte-que-nao-sai'
+import { responderNoPlanejamento } from '@/modules/fabrica-operacao/planejamento'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -11,12 +16,14 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { lerRetratoMaisRecente } from '@/modules/fabrica/queries'
 import {
+  aceitarPedido,
   aprovarDesenho,
   concluirEtapaPeloPaulo,
   decidirDestino,
   encerrarDemanda,
   entregarOQueFunciona,
   pedirAjuste,
+  recusarPedido,
   retomarDemanda,
 } from '@/modules/demandas/service'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
@@ -90,6 +97,9 @@ const EVENTO_DO_EFEITO: Partial<Record<Cartao['acao'], string>> = {
   retomar_mais_forte: 'retomada',
   entregar_parcial: 'entrega_parcial',
   concluir: 'etapa_concluida_pelo_paulo',
+  aceitar_pedido: 'triagem_aceita',
+  ajustar_pedido: 'triagem_aceita',
+  recusar_pedido: 'encerrada_pelo_paulo',
 }
 
 const HORA = new Intl.DateTimeFormat('pt-BR', {
@@ -397,6 +407,39 @@ async function aplicarEfeito(
       }
       case 'concluir_etapa':
         await concluirEtapaPeloPaulo(sujeito, efeito.demandaId, efeito.chave)
+        return { ok: true, encerramento: 'confirmada' }
+      case 'dividir_parte':
+        await dividirParteQueNaoSai(sujeito, efeito.demandaId, efeito.resposta, new Date())
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'O planejador vai propor a parte dividida em uma versão nova do plano.',
+        }
+      case 'descartar_parte':
+        await descartarParteQueNaoSai(sujeito, efeito.demandaId, new Date())
+        return { ok: true, encerramento: 'confirmada' }
+      case 'explicar_de_novo':
+        // a mensagem do dono na conversa de planejamento: o planejador propõe uma versão nova do plano
+        await responderNoPlanejamento(
+          sujeito,
+          efeito.demandaId,
+          { texto: efeito.texto },
+          new Date(),
+        )
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'A Fábrica vai ler a sua explicação e propor uma versão nova do plano.',
+        }
+      case 'aceitar_pedido':
+        await aceitarPedido(sujeito, efeito.demandaId, efeito.descricao)
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'A Fábrica começa o planejamento do pedido.',
+        }
+      case 'recusar_pedido':
+        await recusarPedido(sujeito, efeito.demandaId, efeito.resposta ?? null, new Date())
         return { ok: true, encerramento: 'confirmada' }
       case 'responder_issue':
       case 'mergear_pr': {

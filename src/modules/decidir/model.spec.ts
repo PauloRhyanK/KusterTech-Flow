@@ -273,6 +273,7 @@ describe('montarPilha', () => {
 describe('chaves', () => {
   it('chaveValida aceita só os dois formatos', () => {
     expect(chaveValida(chaveDaDemanda('d1', 'travada', new Date(1000)))).toBe(true)
+    expect(chaveValida(chaveDaDemanda('d1', 'triagem', new Date(1000)))).toBe(true)
     expect(chaveValida(chaveDaIssue('https://github.com/a/b/issues/3'))).toBe(true)
     expect(chaveValida('issue:https://github.com/a/b/pull/1')).toBe(false)
     expect(chaveValida('demanda:x')).toBe(false)
@@ -572,6 +573,53 @@ describe('cartão da trava (D4)', () => {
     expect(item({ desfecho: { resultado: 'duplicada', de: null } }).trava).toBeUndefined()
     expect(item({ esperaMotivo: MOTIVO_CONFERIR_TELAS }).trava).toBeUndefined()
     expect(item({ espera: 'teste_falhou' }).trava).toBeUndefined()
+  })
+
+  it('a trava da demanda inteira (sem detalhe) ganha o cartão claro, sem os fatos da triagem', () => {
+    const i = item({
+      detalheDaTrava: null,
+      esperaMotivo: 'O plano terminou sem nenhuma mudança de código para publicar.',
+    })
+    expect(i.pergunta).toBe(
+      'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+    )
+    expect(i.trava?.acoes.map((a) => a.chave)).toEqual(['explicar', 'encerrar'])
+    expect(i.fatos).toEqual([])
+    // um motivo sem cartão fica como estava: pergunta genérica e os fatos da triagem
+    const outro = item({ detalheDaTrava: null, esperaMotivo: 'o PR do plano foi recusado' })
+    expect(outro.trava).toBeUndefined()
+    expect(outro.pergunta).toBe('Qual caminho seguimos?')
+    expect(outro.fatos.map((f) => f.rotulo)).toEqual(['Tamanho', 'Mexe em'])
+  })
+
+  it('Decidir só com negócio (F3): ambiente, configuração e orçamento não viram item', () => {
+    const com = (categoria: string) =>
+      pilha({
+        demandas: [
+          demanda({
+            espera: 'travada',
+            esperaMotivo: 'x',
+            detalheDaTrava: { ...detalheDaTrava, categoria } as never,
+          }),
+        ],
+      }).itens
+    expect(com('ambiente')).toEqual([])
+    expect(com('configuracao')).toEqual([])
+    expect(com('orcamento')).toEqual([])
+    expect(com('decisao')).toHaveLength(1)
+    expect(com('codigo')).toHaveLength(1)
+    expect(com('parte_que_nao_sai')).toHaveLength(1)
+    // o teste no navegador esgotado não tem linha na Saúde: continua no Decidir
+    const teste = pilha({
+      demandas: [
+        demanda({
+          espera: 'travada',
+          esperaMotivo: 'x',
+          detalheDaTrava: { ...detalheDaTrava, categoria: 'ambiente', tipoDaEtapa: 'teste' },
+        }),
+      ],
+    }).itens
+    expect(teste).toHaveLength(1)
   })
 })
 
@@ -909,5 +957,62 @@ describe('reuniões na pilha (K2)', () => {
       chave: 'conflito:r1',
       pergunta: 'Qual das duas vale daqui para frente?',
     })
+  })
+})
+
+describe('item da triagem (F4)', () => {
+  const agora = new Date('2026-11-21T13:00:00Z')
+  const pilhaDe = (d: DemandaEsperando) =>
+    montarPilha({ demandas: [d], decisoes: [], marcas: [], agora, nomeDoProjeto: () => null })
+
+  it('antes da análise o pedido não aparece', () => {
+    expect(
+      pilhaDe(demanda({ espera: 'triagem', origem: 'usuario', analiseDoPedido: null })).itens,
+    ).toEqual([])
+  })
+
+  it('com a análise: a pergunta, o pedido, a análise e os botões com a recomendada primeiro', () => {
+    const [item] = pilhaDe(
+      demanda({
+        espera: 'triagem',
+        origem: 'usuario',
+        tipo: null,
+        triagem: null,
+        descricao: 'Quero exportar a lista.',
+        analiseDoPedido: {
+          classe: 'pedido',
+          analise: 'Pede exportar em CSV.',
+          recomendacao: 'ajustar',
+          textoAjustado: 'Exportar a lista em CSV.',
+        },
+      }),
+    ).itens
+    expect(item).toMatchObject({
+      tipo: 'triagem',
+      pergunta: 'Um usuário pediu isto. Seguimos?',
+      pedido: 'Quero exportar a lista.',
+      analiseDoPedido: {
+        analise: 'Pede exportar em CSV.',
+        textoAjustado: 'Exportar a lista em CSV.',
+      },
+    })
+    expect(item!.chave).toBe(chaveDaDemanda('d1', 'triagem', new Date('2026-11-21T12:00:00Z')))
+    expect(respostasDoItem(item!).map((r) => r.rotulo)).toEqual([
+      'Ajustar e aceitar',
+      'Aceitar',
+      'Recusar',
+    ])
+  })
+
+  it('a análise que falhou: o item vem sem recomendação', () => {
+    const [item] = pilhaDe(
+      demanda({ espera: 'triagem', origem: 'usuario', analiseDoPedido: { falhou: true } }),
+    ).itens
+    expect(item!.analiseDoPedido).toMatchObject({ falhou: true, recomendacao: null })
+    expect(respostasDoItem(item!).map((r) => r.chave)).toEqual([
+      'aceitar_pedido',
+      'ajustar_pedido',
+      'recusar_pedido',
+    ])
   })
 })
