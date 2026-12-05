@@ -1601,6 +1601,8 @@ model RevisaoDoPlano {
   etapas                 EtapaOperacional[]
   /// Itens de conhecimento (id e versão) que o pacote do planejador trouxe para esta versão (K1).
   conhecimentoConsultado Json?
+  /// F3 da esteira: por que esta versão nasceu (`orcamento` quando a Fábrica refez a parte que estourou).
+  motivo                 String?
 
   @@unique([planoId, numero])
 }
@@ -1629,45 +1631,47 @@ model ItemDaFila {
 }
 
 model EtapaOperacional {
-  id                 String                @id @default(uuid())
-  revisaoId          String
-  chave              String
+  id                      String                @id @default(uuid())
+  revisaoId               String
+  chave                   String
   /// `implementacao` (no máximo um PR) ou `leitura` (nunca PR).
-  tipo               String
+  tipo                    String
   /// Papel de quem executa (engenheiro, revisor, qa…).
-  papel              String
+  papel                   String
   /// O que o agente deve fazer (brief enxuto, em português).
-  instrucoes         String                @default("")
+  instrucoes              String                @default("")
   /// Comando de verificação no contêiner limpo (obrigatório em implementação).
-  verificacao        String                @default("")
+  verificacao             String                @default("")
   /// Motivos do último gate que pediu correção; vão ao executor na próxima execução.
-  pedidoDeCorrecao   String?
+  pedidoDeCorrecao        String?
   /// Etapa de desenho: o arquivo (DESENHO) da demanda com o HTML entregue pela última execução.
-  arquivoId          String?
+  arquivoId               String?
   /// Head do PR na última avaliação dos gates.
-  headSha            String?
-  repositorioId      String
-  arquivos           String[]
+  headSha                 String?
+  repositorioId           String
+  arquivos                String[]
   /// Chaves de outras etapas da mesma revisão.
-  dependeDe          String[]
-  prioridade         Int                   @default(0)
-  estado             String                @default("pendente")
-  falhasTecnicas     Int                   @default(0)
+  dependeDe               String[]
+  prioridade              Int                   @default(0)
+  estado                  String                @default("pendente")
+  falhasTecnicas          Int                   @default(0)
   /// Falhas de ambiente seguidas (disco, Docker, rede, demora): só medem a espera, nunca travam a etapa.
-  falhasDeAmbiente   Int                   @default(0)
-  correcoes          Int                   @default(0)
+  falhasDeAmbiente        Int                   @default(0)
+  correcoes               Int                   @default(0)
   /// `executor:modelo` que o dono forçou ao retomar ("Tentar com o modelo mais forte"); vale antes do da demanda.
-  modeloForcado      String?
-  prUrl              String?
-  motivo             String?
-  proximaTentativaEm DateTime?
-  criadaEm           DateTime              @default(now())
-  atualizadaEm       DateTime              @updatedAt
-  revisao            RevisaoDoPlano        @relation(fields: [revisaoId], references: [id], onDelete: Cascade)
-  repositorio        RepositorioGitHub     @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
-  execucoes          ExecucaoOperacional[]
-  evidencias         EvidenciaDaEtapa[]
-  itensDaFila        ItemDaFila[]
+  modeloForcado           String?
+  /// F3 da esteira: a etapa nasceu de um replanejamento por orçamento; o próximo estouro vai ao dono.
+  replanejadaPorOrcamento Boolean               @default(false)
+  prUrl                   String?
+  motivo                  String?
+  proximaTentativaEm      DateTime?
+  criadaEm                DateTime              @default(now())
+  atualizadaEm            DateTime              @updatedAt
+  revisao                 RevisaoDoPlano        @relation(fields: [revisaoId], references: [id], onDelete: Cascade)
+  repositorio             RepositorioGitHub     @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
+  execucoes               ExecucaoOperacional[]
+  evidencias              EvidenciaDaEtapa[]
+  itensDaFila             ItemDaFila[]
 
   @@unique([revisaoId, chave])
   @@index([estado, proximaTentativaEm])

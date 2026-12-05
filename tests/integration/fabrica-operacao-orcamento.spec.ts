@@ -1,0 +1,227 @@
+import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
+import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
+import {
+  aprovarRevisao,
+  proporRevisao,
+  registrarPlanoAprovado,
+} from '@/modules/fabrica-operacao/service'
+import { criarUsuario } from '@/modules/usuarios/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-12-05T15:00:00.000Z')
+let etapaId: string
+let repositorioId: string
+let demandaId: string
+let admin: Sujeito
+
+beforeEach(async () => {
+  await limparBanco()
+  const u = await criarUsuario({
+    email: 'admin-orcamento@local.test',
+    nome: 'Admin Orçamento',
+    senha: 'senha-super-segura-123',
+    papeis: [{ papel: 'ADMIN', clienteId: null }],
+  })
+  admin = { usuarioId: u.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  const projeto = await db.projeto.create({ data: { nome: 'Flow', nomeNormalizado: 'flow' } })
+  const repo = await db.repositorioGitHub.create({
+    data: {
+      githubId: BigInt(9301),
+      instalacaoId: BigInt(1),
+      nomeCompleto: 'exemplo/flow',
+      urlHtml: 'https://github.com/exemplo/flow',
+      privado: false,
+      projetoId: projeto.id,
+      vinculadoEm: AGORA,
+      catalogadoEm: AGORA,
+    } as never,
+  })
+  repositorioId = repo.id
+  const demanda = await db.demanda.create({
+    data: {
+      projetoId: projeto.id,
+      repositorioId: repo.id,
+      titulo: 'Orçamento',
+      nivel: 'VAI_SOZINHO',
+      temTela: false,
+      origem: 'FLOW',
+      etapas: MODELO_PADRAO as never,
+      etapaAtual: 'recebida',
+    } as never,
+  })
+  demandaId = demanda.id
+  await registrarPlanoAprovado(admin, {
+    demandaId: demanda.id,
+    conteudo: { o: 1 },
+    etapas: [
+      {
+        chave: 'a',
+        tipo: 'implementacao',
+        papel: 'engenheiro',
+        instrucoes: 'Faça a.',
+        verificacao: 'pnpm test',
+        repositorioId: repo.id,
+        arquivos: ['src/**'],
+        dependeDe: [],
+        prioridade: 0,
+      },
+    ],
+  })
+  etapaId = (await db.etapaOperacional.findFirstOrThrow()).id
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+async function execucoes(
+  n: number,
+  resultado: object = { tipo: 'falha_tecnica', motivo: 'teste vermelho' },
+) {
+  const base = await db.execucaoOperacional.count({ where: { etapaId } })
+  for (let i = 0; i < n; i++) {
+    await db.execucaoOperacional.create({
+      data: {
+        etapaId,
+        tentativa: base + i + 1,
+        papel: 'engenheiro',
+        finalidade: i % 2 === 0 ? 'executar' : 'verificar',
+        iniciadaEm: new Date(AGORA.getTime() - 60_000),
+        encerradaEm: AGORA,
+        resultado,
+      },
+    })
+  }
+}
+
+const etapa = () => db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })
+
+describe('aplicarOrcamentos (F3)', () => {
+  test('7 execuções não bloqueiam; 8 bloqueiam com o primeiro motivo', async () => {
+    await execucoes(7)
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    await execucoes(1)
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    const e = await etapa()
+    expect(e.estado).toBe('bloqueada')
+    expect(e.motivo).toMatch(/^orçamento estourado: 8 execuções/)
+    expect(await aplicarOrcamentos(AGORA)).toBe(0) // não repete
+  })
+
+  test('etapa já refeita recebe o segundo motivo', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { replanejadaPorOrcamento: true },
+    })
+    await execucoes(8)
+    await aplicarOrcamentos(AGORA)
+    expect((await etapa()).motivo).toMatch(/^parte que não sai: 8 execuções/)
+  })
+
+  test('falha de ambiente não conta', async () => {
+    await execucoes(10, {
+      tipo: 'falha_tecnica',
+      motivo: 'a verificação estourou o tempo (código 124)',
+    })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+  })
+
+  test('a etapa que estoura sai da fila do main', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: {
+        estado: 'aguardando_gates',
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        headSha: 'a'.repeat(40),
+      },
+    })
+    const item = await db.itemDaFila.create({
+      data: {
+        repositorioId,
+        prNumero: 7,
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        etapaId,
+        headSha: 'a'.repeat(40),
+        estado: 'na_vez',
+      },
+    })
+    await execucoes(8)
+    await aplicarOrcamentos(AGORA)
+    expect((await db.itemDaFila.findUniqueOrThrow({ where: { id: item.id } })).estado).toBe(
+      'cancelado',
+    )
+  })
+})
+
+describe('versão que refaz a parte estourada (F3)', () => {
+  test('a etapa velha é cancelada e as novas nascem marcadas', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: {
+        estado: 'bloqueada',
+        motivo:
+          'orçamento estourado: 8 execuções em 2.0 h; a Fábrica vai refazer o plano desta parte',
+      },
+    })
+    const etapa = (chave: string) => ({
+      chave,
+      tipo: 'implementacao',
+      papel: 'engenheiro',
+      instrucoes: `Faça ${chave}.`,
+      verificacao: 'pnpm test',
+      repositorioId,
+      arquivos: [`src/${chave}/**`],
+      dependeDe: [],
+      prioridade: 0,
+    })
+    const r = await proporRevisao({
+      demandaId,
+      conteudo: { o: 2 },
+      etapas: [etapa('a1'), etapa('a2')],
+      origem: 'dono',
+      motivo: 'orcamento',
+    })
+    await aprovarRevisao(admin, { revisaoId: r.revisaoId, hash: r.hash, semCritica: true })
+    const velha = await db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })
+    expect(velha).toMatchObject({ estado: 'cancelada', motivo: 'refeita pela versão 2 do plano' })
+    const novas = await db.etapaOperacional.findMany({ where: { revisaoId: r.revisaoId } })
+    expect(novas.map((n) => [n.chave, n.replanejadaPorOrcamento]).sort()).toEqual([
+      ['a1', true],
+      ['a2', true],
+    ])
+  })
+
+  test('versão comum não marca nem cancela etapa bloqueada por outro motivo', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', motivo: 'humano: toca .env' },
+    })
+    const r = await proporRevisao({
+      demandaId,
+      conteudo: { o: 3 },
+      etapas: [
+        {
+          chave: 'b',
+          tipo: 'implementacao',
+          papel: 'engenheiro',
+          instrucoes: 'Faça b.',
+          verificacao: 'pnpm test',
+          repositorioId,
+          arquivos: ['src/b/**'],
+          dependeDe: [],
+          prioridade: 0,
+        },
+      ],
+      origem: 'dono',
+    })
+    await aprovarRevisao(admin, { revisaoId: r.revisaoId, hash: r.hash, semCritica: true })
+    expect((await db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })).estado).toBe(
+      'bloqueada',
+    )
+    const nova = await db.etapaOperacional.findFirstOrThrow({ where: { revisaoId: r.revisaoId } })
+    expect(nova.replanejadaPorOrcamento).toBe(false)
+  })
+})
