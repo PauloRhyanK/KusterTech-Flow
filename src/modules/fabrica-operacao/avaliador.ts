@@ -18,6 +18,7 @@ import {
   type TipoDaEtapa,
 } from './etapas'
 import { decidirGates } from './gates-da-etapa'
+import { decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
@@ -240,17 +241,127 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     )
     return false
   }
+  // F2a: o PR aprovado entra na fila do main; só o da vez de cada repositório mergeia, e só sobre o main
+  // que a verificação usou (o main andou: a verificação velha sai e o PR é verificado de novo)
+  const item = await entrarNaFila(l.id, l.repositorioId, numero, l.prUrl!, pr.head)
+  if (item.estado !== 'na_vez') return false
+  const main = await fonte.lerCabecaDoBranchPadrao(ref)
+  const naVez = decidirNaVez({
+    headDoPr: pr.head,
+    headDoItem: item.headSha,
+    estadoDoPr: pr.estado,
+    mainAtual: main.sha,
+    verificacao: doHead('verificacao') as { codigo: number; shaBase?: string } | null,
+  })
+  if (naVez === 'reverificar') {
+    await db.evidenciaDaEtapa.deleteMany({
+      where: { etapaId: l.id, tipo: 'verificacao', sha: pr.head },
+    })
+    return false
+  }
+  if (naVez !== 'mergear') {
+    if (naVez !== 'aguardar')
+      await sairDaFila(item.id, naVez === 'devolver' ? 'devolvido' : 'cancelado', naVez)
+    return false
+  }
   const merge = await fonte.mergearPullRequest(ref, numero, pr.head)
   if (merge.resultado === 'mergeado') {
     const auditoria =
       r.sensiveisDeclarados.length > 0 ? { sensiveisDeclarados: r.sensiveisDeclarados } : {}
+    await sairDaFila(item.id, 'mergeado', null)
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
   }
   if (merge.motivo === 'nao_mergeavel') {
     // a base andou: o agente atualiza o branch e resolve (o worker junta a base antes de rodá-lo)
+    await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
     await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+const TRAVA_DA_FILA = Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('fabrica-fila-do-main'))`
+
+/** Põe o PR da etapa na fila (um item aberto por etapa) e promove o da vez do repositório. */
+async function entrarNaFila(
+  etapaId: string,
+  repositorioId: string,
+  prNumero: number,
+  prUrl: string,
+  headSha: string,
+): Promise<{ id: string; estado: string; headSha: string }> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_FILA)
+    const aberto = await tx.itemDaFila.findFirst({
+      where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+    })
+    if (aberto && aberto.headSha !== headSha) {
+      await tx.itemDaFila.update({
+        where: { id: aberto.id },
+        data: { estado: 'cancelado', motivo: 'head mudou' },
+      })
+    }
+    if (!aberto || aberto.headSha !== headSha) {
+      await tx.itemDaFila.create({ data: { repositorioId, prNumero, prUrl, etapaId, headSha } })
+    }
+    await promoverNaFila(tx, repositorioId)
+    return tx.itemDaFila.findFirstOrThrow({
+      where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+      select: { id: true, estado: true, headSha: true },
+    })
+  })
+}
+
+async function promoverNaFila(tx: Prisma.TransactionClient, repositorioId: string) {
+  const itens = await tx.itemDaFila.findMany({
+    where: { repositorioId, estado: { in: ['aguardando', 'na_vez'] } },
+    select: { id: true, repositorioId: true, estado: true, entrouEm: true },
+  })
+  const ids = promover(itens)
+  if (ids.length > 0) {
+    await tx.itemDaFila.updateMany({ where: { id: { in: ids } }, data: { estado: 'na_vez' } })
+  }
+}
+
+async function sairDaFila(
+  id: string,
+  estado: 'mergeado' | 'devolvido' | 'cancelado',
+  motivo: string | null,
+) {
+  await db.itemDaFila.updateMany({
+    where: { id, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado, motivo },
+  })
+}
+
+/**
+ * Item aberto cuja etapa saiu dos gates (correção, trava, merge por fora) ou mudou de head não segura a fila
+ * do repositório: sai como cancelado, e o próximo da fila é promovido.
+ */
+export async function limparFila(): Promise<number> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_FILA)
+    const abertos = await tx.itemDaFila.findMany({
+      where: { estado: { in: ['aguardando', 'na_vez'] }, origem: 'etapa' },
+      select: {
+        id: true,
+        repositorioId: true,
+        headSha: true,
+        etapa: { select: { estado: true, headSha: true } },
+      },
+    })
+    const velhos = abertos.filter(
+      (i) => !i.etapa || i.etapa.estado !== 'aguardando_gates' || i.etapa.headSha !== i.headSha,
+    )
+    if (velhos.length === 0) return 0
+    await tx.itemDaFila.updateMany({
+      where: { id: { in: velhos.map((i) => i.id) } },
+      data: { estado: 'cancelado', motivo: 'a etapa saiu dos gates' },
+    })
+    for (const repositorioId of new Set(velhos.map((i) => i.repositorioId))) {
+      await promoverNaFila(tx, repositorioId)
+    }
+    return velhos.length
+  })
 }
 
 /**
@@ -312,6 +423,7 @@ export async function avaliarEtapasEmGates(
   agora: Date,
 ): Promise<{ avaliadas: number; mergeadas: number }> {
   if (fonte === null) return { avaliadas: 0, mergeadas: 0 }
+  await limparFila()
   const etapas = await db.etapaOperacional.findMany({
     where: { estado: 'aguardando_gates', prUrl: { not: null } },
     orderBy: { atualizadaEm: 'asc' },
