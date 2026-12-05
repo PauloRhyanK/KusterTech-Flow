@@ -1570,11 +1570,16 @@ export async function receberResultadoDoTurno(
 /** A mensagem do dono quando ele só anexou a reunião (a mesma no Estúdio, E16). */
 export { textoDoAnexo }
 
+/**
+ * `naTransacao`: grava dentro da transação de quem chama (que já tem a TRAVA_DO_PLANEJAMENTO, a primeira da
+ * ordem das travas), para a resposta e o resto da escrita confirmarem ou desfazerem juntos.
+ */
 export async function responderNoPlanejamento(
   sujeito: Sujeito,
   demandaId: string,
   entrada: unknown,
   agora: Date = new Date(),
+  naTransacao?: Prisma.TransactionClient,
 ): Promise<{ mensagemId: string }> {
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const lida = respostaDoDonoSchema.safeParse(entrada)
@@ -1583,15 +1588,14 @@ export async function responderNoPlanejamento(
   // a reunião anexada (K2): do projeto da demanda, visível para quem anexa e já transcrita
   let anexo: { titulo: string; data: Date } | null = null
   if (fonteId !== null) {
-    const projeto = await db.demanda.findUnique({
+    const projeto = await (naTransacao ?? db).demanda.findUnique({
       where: { id: demandaId },
       select: { projetoId: true },
     })
     if (!projeto) throw new ErroDeDominio('Demanda não encontrada.')
     anexo = await reuniaoParaAnexar(sujeito, projeto.projetoId, fonteId)
   }
-  return db.$transaction(async (tx) => {
-    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+  const gravar = async (tx: Prisma.TransactionClient) => {
     const d = await tx.demanda.findUnique({
       where: { id: demandaId },
       select: { motor: true, encerrada: true, entregueEm: true },
@@ -1630,5 +1634,10 @@ export async function responderNoPlanejamento(
       select: { id: true },
     })
     return { mensagemId: m.id }
+  }
+  if (naTransacao) return gravar(naTransacao)
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    return gravar(tx)
   })
 }
