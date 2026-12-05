@@ -344,7 +344,13 @@ class Workspace:
         merge da base não conta e renomear lista o antigo e o novo. Chame depois de `tem_mudancas`."""
         self._git_limpa(copia, "add", "-A")  # a entrega faz o mesmo; o merge em andamento continua
         # -z deixa o caminho cru (acento e espaço sem aspas)
-        saida = self._git_limpa(copia, "diff", "--cached", "--name-only", "-z", "--no-renames", f"refs/heads/{base}")
+        # com o merge da base em andamento, a ponta da base; sem ele, o ponto em que a branch saiu da base (a base
+        # pode ter andado depois de um push sem PR, e o que ela trouxe não é desta etapa)
+        if (copia.gitdir / "MERGE_HEAD").is_file():
+            contra = f"refs/heads/{base}"
+        else:
+            contra = self._git_limpa(copia, "merge-base", "HEAD", f"refs/heads/{base}")
+        saida = self._git_limpa(copia, "diff", "--cached", "--name-only", "-z", "--no-renames", contra)
         return [c for c in saida.split("\0") if c]
 
     def commitar_local(self, copia: Copia, mensagem: str) -> str:

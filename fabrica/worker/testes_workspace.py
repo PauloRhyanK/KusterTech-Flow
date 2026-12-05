@@ -84,6 +84,23 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.ws.arquivos_mudados(c, "main"), ["novo.txt"])
         self.assertEqual(git("branch", "--list", "fabrica/abc", cwd=self.remoto), "")  # nada saiu da máquina
 
+    def test_branch_sem_pr_com_a_base_andando_so_lista_o_que_a_etapa_mudou(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/abc", cwd=semente)
+        (semente / "etapa.txt").write_text("e\n")
+        git("add", "etapa.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/abc", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / "base.txt").write_text("b\n")
+        git("add", "base.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.preparar()  # a branch existe (sobrou de um push sem PR); não há merge da base
+        (self.agente(c) / "etapa.txt").write_text("mudou\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.arquivos_mudados(c, "main"), ["etapa.txt"])
+
     def test_desfazer_commit_local_mantem_o_merge_da_base(self):
         semente = self.remoto.parent / "semente"
         git("checkout", "-qb", "fabrica/abc", cwd=semente)

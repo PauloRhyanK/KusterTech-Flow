@@ -298,6 +298,8 @@ Quando uma das duas falha, o problema volta ao agente na mesma execução, até 
 | `desenho_sem_arquivo` | a etapa de desenho terminou sem o HTML               |
 | `nao_implementacao`   | etapa de leitura (o resumo traz a análise)           |
 
+**Ordem de atualização:** primeiro o Flow (que aceita o `sem_pr` com motivo), depois o kit dos workers. Um worker novo falando com um Flow antigo tem todo `sem_pr` recusado e a reserva vence.
+
 O `resumo` (até 1000 caracteres) traz o fim da saída da checagem, a lista dos arquivos ou o que o agente disse. O Flow põe esse resumo no pedido da próxima execução. Uma checagem que estoura o tempo (código 124) é falha da máquina: não gasta volta.
 
 ## Testes
