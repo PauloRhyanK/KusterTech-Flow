@@ -54,3 +54,13 @@ export function decidirNaVez(e: EntradaNaVez): DecisaoNaVez {
   if (e.verificacao.shaBase === undefined) return 'mergear'
   return e.verificacao.shaBase === e.mainAtual ? 'mergear' : 'reverificar'
 }
+
+/**
+ * F2b: o status que a App grava no head logo antes de todo merge seu (pela fila ou pelo dono no Decidir); o ruleset
+ * do main exige esse status.
+ */
+export const SELO_DA_FILA = {
+  estado: 'success',
+  contexto: 'fabrica/fila',
+  descricao: 'Mergeado pela fila da Fábrica',
+} as const

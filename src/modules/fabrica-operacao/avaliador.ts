@@ -20,7 +20,7 @@ import {
 } from './etapas'
 import { decidirGates } from './gates-da-etapa'
 import { ROTULO_DA_FILA } from './fila-de-sessao'
-import { decidirNaVez, promover } from './fila-do-main'
+import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
@@ -297,12 +297,6 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
 }
-
-export const SELO_DA_FILA = {
-  estado: 'success',
-  contexto: 'fabrica/fila',
-  descricao: 'Mergeado pela fila da Fábrica',
-} as const
 
 /**
  * F2b: o status `fabrica/fila` no head, logo antes do merge (o ruleset do repositório o exige). Uma falha não
