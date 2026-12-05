@@ -109,6 +109,23 @@ class TestesDaExecucao(unittest.TestCase):
         _, r = self.rodar(Verificador({"codigo": 2, "interno": True, "saida": "docker"}))
         self.assertTrue(r["falha"]["motivo"].startswith("verificador: "))
 
+    def test_verificador_roda_dentro_da_vaga(self):
+        import contextlib
+        eventos = []
+
+        @contextlib.contextmanager
+        def vaga():
+            eventos.append("entra")
+            yield 0
+            eventos.append("sai")
+
+        def verificador(*a, **k):
+            eventos.append("verifica")
+            return {"codigo": 0}
+
+        checagem.rodar_checagem(WsFalso(), Copia(), verificador, {"comando": "x", "conteiner": CONTEINER}, [], vaga=vaga)
+        self.assertEqual(eventos, ["entra", "verifica", "sai"])
+
     def test_excecao_ainda_desfaz_commit(self):
         def explode(*a, **k):
             raise RuntimeError("x")

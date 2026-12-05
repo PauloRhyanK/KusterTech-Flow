@@ -84,6 +84,23 @@ class VerificarTest(Base):
         self.assertIn("novo.ts", visto["arquivos"])
         self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0, "shaBase": main})
 
+    def test_verificador_roda_dentro_da_vaga(self):
+        import contextlib
+        eventos = []
+
+        @contextlib.contextmanager
+        def vaga():
+            eventos.append("entra")
+            yield 0
+            eventos.append("sai")
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            eventos.append("verifica")
+            return {"sha": sha, "codigo": 0}
+
+        gates.verificar(self.tarefa(), self.ws, self.url, "main", None, verificador, vaga=vaga)
+        self.assertEqual(eventos, ["entra", "verifica", "sai"])
+
     def test_pr_que_ja_contem_o_main_verifica_o_proprio_head(self):
         visto = {}
 

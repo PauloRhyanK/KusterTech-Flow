@@ -29,6 +29,7 @@ import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
 import checagem  # noqa: E402
+import vaga as vaga_  # noqa: E402
 import escopo  # noqa: E402
 import ambiente  # noqa: E402
 import planejamento  # noqa: E402
@@ -457,11 +458,15 @@ class Worker:
                 self._conta.binario, modelo, cancelar,
             )
         if finalidade == "verificar":
-            return gates_do_pr.verificar(
-                tarefa, self.workspace, url, base, cabecalho, self.verificador,
-                # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
-                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
-            )
+            try:
+                return gates_do_pr.verificar(
+                    tarefa, self.workspace, url, base, cabecalho, self.verificador,
+                    # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
+                    segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                    vaga=lambda: vaga_.vaga_de_verificacao(cancelar),
+                )
+            except vaga_.VagaCancelada:
+                return {"tipo": "cancelada"}
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
@@ -774,10 +779,14 @@ class Worker:
             return {"motivo": "fora_do_escopo", "resumo": "\n".join(f"- {a}" for a in fora)}
         if checar is None:
             return None
-        r = checagem.rodar_checagem(
-            self.workspace, copia, self.verificador or gates_do_pr.verificacao_do_kit.verificar, checar, mudados,
-            segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
-        )
+        try:
+            r = checagem.rodar_checagem(
+                self.workspace, copia, self.verificador or gates_do_pr.verificacao_do_kit.verificar, checar, mudados,
+                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                vaga=lambda: vaga_.vaga_de_verificacao(self._cancelar_atual),
+            )
+        except vaga_.VagaCancelada:
+            return {"falha": {"tipo": "cancelada"}}
         if r.get("ok"):
             return None
         if "falha" in r:

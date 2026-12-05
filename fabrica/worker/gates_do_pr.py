@@ -3,6 +3,7 @@
 As duas trabalham no SHA exato pedido pelo Flow e nunca entregam nada. A revisão recebe só os requisitos
 da etapa e o diff, nunca a justificativa de quem executou.
 """
+import contextlib
 import json
 import os
 import pathlib
@@ -103,7 +104,7 @@ HEAD_MUDOU = {"tipo": "cancelada"}
 
 
 def verificar(
-    tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo=_ler_config, segredos=()
+    tarefa, ws, url, base, cabecalho, verificador=None, config_do_repo=_ler_config, segredos=(), vaga=None
 ) -> dict:
     verificador = verificador or verificacao_do_kit.verificar
     copia = ws.preparar(url, tarefa["repo"], _branch(tarefa), base, tarefa["execucaoId"], cabecalho)
@@ -128,7 +129,9 @@ def verificar(
                 }
             alvo = ws.commitar_local(copia, "fabrica: verificação sobre o main")
         # o `preparo` da config (instalar dependências) é aplicado pelo verificador do kit
-        r = verificador(str(copia.limpa), alvo, tarefa["verificacao"], conteiner=conteiner)
+        # F2a: uma verificação por vez em cada máquina; o prazo só conta depois da vaga
+        with (vaga or contextlib.nullcontext)():
+            r = verificador(str(copia.limpa), alvo, tarefa["verificacao"], conteiner=conteiner)
         if r.get("interno") or r.get("imagemIndisponivel"):
             # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código
             return {"tipo": "falha_tecnica", "motivo": f"verificador: {str(r.get('saida') or '')[:300]}".strip()}
