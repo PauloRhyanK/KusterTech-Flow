@@ -15,10 +15,13 @@ vi.mock('@/modules/fabrica-operacao/recepcao', async (original) => ({
   })),
 }))
 
+// importados no topo (os vi.mock acima são içados): carregar a rota e o service leva segundos
+// sob a suíte inteira e, dentro do teste, estourava o limite de 5s
+import { LIMITE_DO_DESENHO } from '@/modules/fabrica-operacao/service'
+import { POST } from './route'
+
 describe('rota do resultado do worker', () => {
   test('lê o corpo inteiro de um desenho grande (o limite por tipo fica na recepção)', async () => {
-    const { POST } = await import('./route')
-    const { LIMITE_DO_DESENHO } = await import('@/modules/fabrica-operacao/service')
     const corpo = JSON.stringify({ html: 'a'.repeat(LIMITE_DO_DESENHO) })
     // pela rede o corpo chega em pedaços, não num bloco só
     const bytes = new TextEncoder().encode(corpo)
