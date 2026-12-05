@@ -57,6 +57,13 @@ function inicialDaResposta(item: ItemDaPilha, chave: string): InicialDoCartao {
   if (chave === RESPONDER_COM_MENSAGEM.chave) return { acao: 'responder' }
   // "Tentar de novo com uma instrução" (D6): o cartão de retomar, com o texto para o agente
   if (chave === 'retomar_com_instrucao') return { acao: 'retomar' }
+  // o pedido de usuário (F4): o texto e a resposta propostos pela Fábrica vêm preenchidos, para o dono editar
+  if (chave === 'ajustar_pedido') {
+    return { acao: chave, texto: item.analiseDoPedido?.textoAjustado ?? item.pedido ?? null }
+  }
+  if (chave === 'recusar_pedido') {
+    return { acao: chave, resposta: item.analiseDoPedido?.respostaAoUsuario ?? null }
+  }
   return { acao: chave as InicialDoCartao['acao'] }
 }
 

@@ -1,3 +1,4 @@
+import { lerAnaliseGravada } from '@/modules/fabrica-operacao/analise'
 import { autorizar, exigirPermissao, ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
@@ -66,6 +67,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       etapas: true,
       descricao: true,
       triagem: true,
+      analiseDoPedido: true,
       projeto: { select: { nome: true } },
       repositorio: { select: { nomeCompleto: true } },
       _count: { select: { arquivos: { where: { tipo: 'ANEXO', apagadoEm: null } } } },
@@ -130,6 +132,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
             plano: triagem.data.plano ?? null,
           }
         : null,
+      analiseDoPedido: lerAnaliseGravada(d.analiseDoPedido),
     }
   })
 }

@@ -959,3 +959,60 @@ describe('reuniões na pilha (K2)', () => {
     })
   })
 })
+
+describe('item da triagem (F4)', () => {
+  const agora = new Date('2026-11-21T13:00:00Z')
+  const pilhaDe = (d: DemandaEsperando) =>
+    montarPilha({ demandas: [d], decisoes: [], marcas: [], agora, nomeDoProjeto: () => null })
+
+  it('antes da análise o pedido não aparece', () => {
+    expect(
+      pilhaDe(demanda({ espera: 'triagem', origem: 'usuario', analiseDoPedido: null })).itens,
+    ).toEqual([])
+  })
+
+  it('com a análise: a pergunta, o pedido, a análise e os botões com a recomendada primeiro', () => {
+    const [item] = pilhaDe(
+      demanda({
+        espera: 'triagem',
+        origem: 'usuario',
+        tipo: null,
+        triagem: null,
+        descricao: 'Quero exportar a lista.',
+        analiseDoPedido: {
+          classe: 'pedido',
+          analise: 'Pede exportar em CSV.',
+          recomendacao: 'ajustar',
+          textoAjustado: 'Exportar a lista em CSV.',
+        },
+      }),
+    ).itens
+    expect(item).toMatchObject({
+      tipo: 'triagem',
+      pergunta: 'Um usuário pediu isto. Seguimos?',
+      pedido: 'Quero exportar a lista.',
+      analiseDoPedido: {
+        analise: 'Pede exportar em CSV.',
+        textoAjustado: 'Exportar a lista em CSV.',
+      },
+    })
+    expect(item!.chave).toBe(chaveDaDemanda('d1', 'triagem', new Date('2026-11-21T12:00:00Z')))
+    expect(respostasDoItem(item!).map((r) => r.rotulo)).toEqual([
+      'Ajustar e aceitar',
+      'Aceitar',
+      'Recusar',
+    ])
+  })
+
+  it('a análise que falhou: o item vem sem recomendação', () => {
+    const [item] = pilhaDe(
+      demanda({ espera: 'triagem', origem: 'usuario', analiseDoPedido: { falhou: true } }),
+    ).itens
+    expect(item!.analiseDoPedido).toMatchObject({ falhou: true, recomendacao: null })
+    expect(respostasDoItem(item!).map((r) => r.chave)).toEqual([
+      'aceitar_pedido',
+      'ajustar_pedido',
+      'recusar_pedido',
+    ])
+  })
+})

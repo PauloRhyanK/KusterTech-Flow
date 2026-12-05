@@ -1,6 +1,12 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
+import { randomUUID } from 'node:crypto'
 import { db } from '@/lib/db'
+import { confirmarCartao } from '@/modules/decidir/confirmacao'
+import { obterPilha } from '@/modules/decidir/queries'
+import { abrirItem, ajustarCartao, responderRapido } from '@/modules/decidir/service'
+import { RESPOSTA_PADRAO_DA_RECUSA } from '@/modules/demandas/service'
+import { criarFonteFixtures } from '@/modules/github/fonte-fixtures'
 import { abrirDemanda } from '@/modules/demandas/service'
 import type { Origem } from '@/modules/demandas/model'
 import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
@@ -205,5 +211,163 @@ describe('turno analisar_pedido (F4)', () => {
     expect(d.espera).toBe('triagem')
     expect(d.analiseDoPedido).toMatchObject({ falhou: true })
     expect(await pegarTurno(w1, agora)).toBeNull()
+  })
+})
+
+/** Um pedido de usuário analisado como `pedido`, com a recomendação dada; com `relato`, ligado a um relato. */
+async function pedidoAnalisado(saida: object, comRelato = true) {
+  const id = await abrir('usuario', 'v2', 'Quero baixar a lista de pessoas.')
+  let relatoId: string | null = null
+  if (comRelato) {
+    const sistema = await db.sistemaConectado.create({
+      data: { nome: 'Sistema', url: 'https://s.exemplo.com/v1', ...projetos.v2 },
+    })
+    relatoId = (
+      await db.relato.create({
+        data: {
+          sistemaId: sistema.id,
+          idExterno: randomUUID(),
+          resultado: 'SEGUE',
+          canal: 'SISTEMA',
+          em: AGORA,
+          autorIdExterno: 'u-1',
+          autorNome: 'Ana',
+          autorPapel: 'Assessora',
+          texto: 'Quero baixar a lista de pessoas.',
+          demandaId: id,
+        },
+      })
+    ).id
+  }
+  const t = await pegarTurno(w1, AGORA)
+  expect(t?.analise?.relato).toEqual(
+    comRelato ? { texto: 'Quero baixar a lista de pessoas.', anexos: [] } : null,
+  )
+  expect(JSON.stringify(t?.analise)).not.toContain('Ana')
+  expect(await responder(t!.execucaoId, analise({ classe: 'pedido', ...saida }))).toBe('aplicado')
+  const item = (await obterPilha(admin, AGORA)).itens.find(
+    (i) => i.ref.tipo === 'demanda' && i.ref.demandaId === id,
+  )!
+  return { id, relatoId, item }
+}
+
+async function confirmar(chave: string, campos: unknown) {
+  const { conversaId } = await abrirItem(admin, chave, AGORA, { fonte: () => criarFonteFixtures() })
+  const { cartaoId } = await ajustarCartao(admin, { conversaId, campos }, AGORA)
+  return confirmarCartao(admin, cartaoId, AGORA, { fonte: criarFonteFixtures() })
+}
+
+describe('o pedido de usuário no Decidir (F4)', () => {
+  test('o item traz a pergunta, a análise e os botões com a recomendada primeiro', async () => {
+    const { item } = await pedidoAnalisado({
+      analise: 'Pede exportar a lista.',
+      recomendacao: 'recusar',
+      respostaAoUsuario: 'Já existe em Relatórios.',
+    })
+    expect(item).toMatchObject({
+      tipo: 'triagem',
+      pergunta: 'Um usuário pediu isto. Seguimos?',
+      pedido: 'Quero baixar a lista de pessoas.',
+      analiseDoPedido: {
+        analise: 'Pede exportar a lista.',
+        recomendacao: 'Recomendo recusar o pedido.',
+      },
+    })
+    expect(item.analiseDoPedido!.acoes.map((a) => a.rotulo)).toEqual([
+      'Recusar',
+      'Aceitar',
+      'Ajustar e aceitar',
+    ])
+  })
+
+  test('aceitar: a espera sai e o planejamento começa', async () => {
+    const { id, item } = await pedidoAnalisado({ analise: 'Claro.', recomendacao: 'aceitar' })
+    expect(await confirmar(item.chave, { acao: 'aceitar_pedido' })).toMatchObject({
+      resultado: 'confirmado',
+    })
+    expect((await demanda(id)).espera).toBeNull()
+    expect(
+      await db.eventoDaDemanda.count({ where: { demandaId: id, tipo: 'triagem_aceita' } }),
+    ).toBe(1)
+    expect(await pegarTurno(w1, AGORA)).toMatchObject({ finalidade: 'planejar' })
+  })
+
+  test('ajustar: o texto vira a descrição; vazio é recusado com a mensagem clara', async () => {
+    const { id, item } = await pedidoAnalisado({
+      analise: 'Vago.',
+      recomendacao: 'ajustar',
+      textoAjustado: 'Exportar a lista de pessoas em CSV.',
+    })
+    const { conversaId } = await abrirItem(admin, item.chave, AGORA, {
+      fonte: () => criarFonteFixtures(),
+    })
+    expect(
+      await responderRapido(
+        admin,
+        { conversaId, id: randomUUID(), chave: 'ajustar_pedido' },
+        AGORA,
+      ),
+    ).toMatchObject({ faltam: ['texto'] })
+    await expect(
+      ajustarCartao(admin, { conversaId, campos: { acao: 'ajustar_pedido', texto: '   ' } }, AGORA),
+    ).rejects.toThrow('Escreva o texto ajustado do pedido.')
+    expect(
+      await confirmar(item.chave, { acao: 'ajustar_pedido', texto: '  Exportar em CSV.  ' }),
+    ).toMatchObject({ resultado: 'confirmado' })
+    expect(await demanda(id)).toMatchObject({ espera: null, descricao: 'Exportar em CSV.' })
+  })
+
+  test('recusar: encerra a demanda e manda a resposta (editada pelo dono) ao relato', async () => {
+    const { id, relatoId, item } = await pedidoAnalisado({
+      analise: 'Já existe.',
+      recomendacao: 'recusar',
+      respostaAoUsuario: 'Já existe em Relatórios.',
+    })
+    expect(
+      await confirmar(item.chave, {
+        acao: 'recusar_pedido',
+        resposta: 'Já existe: Relatórios > Exportar.',
+      }),
+    ).toMatchObject({ resultado: 'confirmado' })
+    expect(await demanda(id)).toMatchObject({ encerrada: 'descartada', espera: null })
+    expect(await db.envioDeAndamento.findMany({ where: { relatoId: relatoId! } })).toEqual([
+      expect.objectContaining({
+        estado: 'recusado',
+        mensagem: 'Já existe: Relatórios > Exportar.',
+        origem: 'paulo',
+        situacao: 'PENDENTE',
+      }),
+    ])
+    expect(await pegarTurno(w1, AGORA)).toBeNull()
+  })
+
+  test('recusar sem resposta escrita usa a resposta padrão', async () => {
+    const { relatoId, item } = await pedidoAnalisado({ analise: 'a', recomendacao: 'aceitar' })
+    await confirmar(item.chave, { acao: 'recusar_pedido', resposta: '' })
+    expect(
+      (await db.envioDeAndamento.findFirstOrThrow({ where: { relatoId: relatoId! } })).mensagem,
+    ).toBe(RESPOSTA_PADRAO_DA_RECUSA)
+  })
+
+  test('recusar uma demanda sem relato ligado só encerra, sem envio e sem quebrar', async () => {
+    const { id, item } = await pedidoAnalisado(
+      { analise: 'a', recomendacao: 'recusar', respostaAoUsuario: 'Não.' },
+      false,
+    )
+    expect(await confirmar(item.chave, { acao: 'recusar_pedido', resposta: 'Não.' })).toMatchObject(
+      { resultado: 'confirmado' },
+    )
+    expect((await demanda(id)).encerrada).toBe('descartada')
+    expect(await db.envioDeAndamento.count()).toBe(0)
+  })
+
+  test('a análise que falhou: o item aparece sem recomendação, com o aviso', async () => {
+    const id = await abrir('usuario')
+    await db.demanda.update({ where: { id }, data: { analiseDoPedido: { falhou: true } } })
+    const item = (await obterPilha(admin, AGORA)).itens.find(
+      (i) => i.ref.tipo === 'demanda' && i.ref.demandaId === id,
+    )
+    expect(item?.analiseDoPedido).toMatchObject({ falhou: true, recomendacao: null })
+    expect(item?.analiseDoPedido?.aviso).toMatch(/A análise falhou/)
   })
 })

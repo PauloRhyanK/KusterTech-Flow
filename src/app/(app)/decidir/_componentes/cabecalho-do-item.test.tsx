@@ -223,3 +223,66 @@ describe('CabecalhoDoItem', () => {
     })
   })
 })
+
+describe('pedido de usuário em triagem (F4)', () => {
+  const TRIAGEM: ItemDaPilha = {
+    ...PEDIDO,
+    chave: 'demanda:d1:triagem:1',
+    tipo: 'triagem',
+    titulo: 'Exportar a lista',
+    pergunta: 'Um usuário pediu isto. Seguimos?',
+    fatos: [],
+    pedido: 'Quero baixar a lista de pessoas.',
+    analiseDoPedido: {
+      analise: 'Pede exportar a lista em CSV; não muda regra.',
+      falhou: false,
+      recomendacao: 'Recomendo recusar o pedido.',
+      acoes: [
+        { chave: 'recusar_pedido', rotulo: 'Recusar' },
+        { chave: 'aceitar_pedido', rotulo: 'Aceitar' },
+        { chave: 'ajustar_pedido', rotulo: 'Ajustar e aceitar' },
+      ],
+      textoAjustado: null,
+      respostaAoUsuario: 'Já existe.',
+    },
+    ref: { ...(PEDIDO.ref as Extract<ItemDaPilha['ref'], { tipo: 'demanda' }>), espera: 'triagem' },
+  }
+
+  test('a pergunta, o pedido, a análise e os botões com a recomendada primeiro (principal)', () => {
+    const onAcao = vi.fn()
+    render(<CabecalhoDoItem item={TRIAGEM} onAcao={onAcao} />)
+    const destaque = screen.getByRole('region', { name: 'O que preciso de você' })
+    expect(within(destaque).getByText('Um usuário pediu isto. Seguimos?')).toBeInTheDocument()
+    expect(within(destaque).getByText('Recomendo recusar o pedido.')).toBeInTheDocument()
+    const botoes = within(destaque).getAllByRole('button')
+    expect(botoes.map((b) => b.textContent)).toEqual(['Recusar', 'Aceitar', 'Ajustar e aceitar'])
+    fireEvent.click(botoes[0]!)
+    expect(onAcao).toHaveBeenCalledWith('recusar_pedido')
+    expect(screen.getByRole('region', { name: 'O que foi pedido' })).toHaveTextContent(
+      'Quero baixar a lista de pessoas.',
+    )
+    expect(screen.getByRole('region', { name: 'Análise da Fábrica' })).toHaveTextContent(
+      'Pede exportar a lista em CSV; não muda regra.',
+    )
+  })
+
+  test('a análise que falhou: o aviso no lugar da análise', () => {
+    render(
+      <CabecalhoDoItem
+        item={{
+          ...TRIAGEM,
+          analiseDoPedido: {
+            ...TRIAGEM.analiseDoPedido!,
+            analise: null,
+            falhou: true,
+            aviso: 'A análise falhou: decida sem a recomendação.',
+            recomendacao: null,
+          },
+        }}
+      />,
+    )
+    expect(screen.getByRole('region', { name: 'Análise da Fábrica' })).toHaveTextContent(
+      'A análise falhou: decida sem a recomendação.',
+    )
+  })
+})
