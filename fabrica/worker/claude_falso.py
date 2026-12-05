@@ -40,6 +40,13 @@ if "ESCREVE_CHANGELOG" in pedido:
     pathlib.Path("CHANGELOG.md").write_text("- 1.8.1\n")
 if "SOBE_VERSAO" in pedido:
     pathlib.Path("package.json").write_text('{"name": "x", "version": "1.8.1"}\n')
+if "PLANTA_VOLTA" in pedido:
+    pathlib.Path("volta_fora.txt").write_text("fora\n")
+if "Desfaça a mudança" in pedido:
+    for linha in pedido.splitlines():  # desfaz só os arquivos `volta_*` que a volta listou
+        nome = linha[2:].strip() if linha.startswith("- ") else ""
+        if nome.startswith("volta_") and pathlib.Path(nome).exists():
+            pathlib.Path(nome).unlink()
 if "PLANTA_FORA" in pedido:
     pathlib.Path("fora.txt").write_text("fora\n")
 if "Desfaça a mudança" in pedido and pathlib.Path("feito.txt").exists():

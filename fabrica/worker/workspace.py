@@ -364,6 +364,16 @@ class Workspace:
         )
         return p.returncode == 0
 
+    def mudou_desde_o_head(self, copia: Copia) -> bool:
+        """O índice (depois do `add -A` de `arquivos_mudados`) difere do HEAD: há o que commitar. Uma correção em
+        que o agente desfez tudo o que mudou não tem, mesmo com o PR mudando arquivos contra a base."""
+        p = subprocess.run(
+            ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+             "diff", "--cached", "--quiet", "HEAD"],
+            cwd=copia.limpa, capture_output=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+        )
+        return p.returncode != 0 or (copia.gitdir / "MERGE_HEAD").is_file()
+
     def commitar_local(self, copia: Copia, mensagem: str) -> str:
         """Commit do que já foi trazido por `tem_mudancas`, sem push (a cópia limpa é só do worker)."""
         self._git_limpa(copia, "add", "-A")
