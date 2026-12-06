@@ -134,6 +134,10 @@
     "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS",
     "prazo": 900
   },
+  "rodadaDaNoite": {
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration",
+    "prazo": 7200
+  },
   "qa": {
     "imagem": "node:22-bookworm",
     "memoria": "4g",
