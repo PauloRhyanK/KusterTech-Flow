@@ -34,18 +34,34 @@ BEGIN
   END LOOP;
 END $$`
 
+/** O Postgres recusou por permissão (42501): o banco de teste não é de superusuário. */
+function semPermissao(erro: unknown): boolean {
+  const texto = `${String(erro)} ${JSON.stringify(erro, Object.getOwnPropertyNames(erro ?? {}))}`
+  return /42501|permission denied|must be superuser/i.test(texto)
+}
+
+let avisouDoCaminhoLento = false
+
 /** Limpa todas as tabelas e reaplica o que as migrations semeiam (modelo de etapas e contas de execução). */
 export async function limparBanco(): Promise<void> {
   try {
     await db.$executeRawUnsafe(ESVAZIAR)
-  } catch {
-    // banco de teste sem superusuário (não pode desligar as chaves estrangeiras): o caminho antigo
+  } catch (erro) {
+    // só a falta de permissão cai no caminho antigo; qualquer outro erro da limpeza aparece
+    if (!semPermissao(erro)) throw erro
+    if (!avisouDoCaminhoLento) {
+      avisouDoCaminhoLento = true
+      console.warn(
+        'banco de teste sem superusuário: a limpeza usa o TRUNCATE (lento). Use um usuário superusuário no DATABASE_URL_TEST.',
+      )
+    }
     await truncarTudo()
   }
   await semearModeloPadrao()
 }
 
-async function truncarTudo(): Promise<void> {
+/** O caminho antigo, para o banco de teste sem superusuário. */
+export async function truncarTudo(): Promise<void> {
   const tabelas = await db.$queryRaw<LinhaTabela[]>`
     SELECT table_name
     FROM information_schema.tables
