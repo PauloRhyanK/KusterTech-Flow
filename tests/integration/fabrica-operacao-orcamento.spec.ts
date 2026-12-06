@@ -161,6 +161,114 @@ describe('aplicarOrcamentos (F3)', () => {
   })
 })
 
+describe('trava de código: a Fábrica refaz a parte antes de chamar o dono', () => {
+  const bloquear = (motivo: string, extra: object = {}) =>
+    db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', motivo, ...extra },
+    })
+  const motivoAtual = async () =>
+    (await db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })).motivo
+
+  test('a trava de código ganha o motivo do orçamento e guarda o motivo original', async () => {
+    await bloquear('a correção não mudou nada no PR')
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    const motivo = await motivoAtual()
+    expect(motivo).toMatch(/^orçamento estourado:/)
+    expect(motivo).toContain('a correção não mudou nada no PR')
+    // idempotente: no ciclo seguinte não mexe de novo
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe(motivo)
+  })
+
+  test('a parte já refeita vai ao dono com o motivo que tem', async () => {
+    await bloquear('verificação falhou 3 vezes: exit 1', { replanejadaPorOrcamento: true })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('verificação falhou 3 vezes: exit 1')
+  })
+
+  test('demanda encerrada fica como está', async () => {
+    await bloquear('a correção não mudou nada no PR')
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('a correção não mudou nada no PR')
+  })
+
+  test('etapa de revisão que não é a aprovada fica como está', async () => {
+    await bloquear('a correção não mudou nada no PR')
+    await db.revisaoDoPlano.updateMany({ data: { estado: 'substituida' } })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('a correção não mudou nada no PR')
+  })
+
+  test('trava de configuração vista pelo resultado da última execução fica como está', async () => {
+    await bloquear('falhou 3 vezes')
+    await execucoes(1, { tipo: 'erro_de_configuracao', motivo: 'sem conta para rodar' })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('falhou 3 vezes')
+  })
+
+  test('duas travas de código no mesmo plano: uma por vez, a mais antiga primeiro', async () => {
+    const primeira = await etapa()
+    const segunda = await db.etapaOperacional.create({
+      data: {
+        revisaoId: primeira.revisaoId,
+        chave: 'b',
+        tipo: 'implementacao',
+        papel: 'engenheiro',
+        instrucoes: 'Faça b.',
+        verificacao: 'pnpm test',
+        repositorioId,
+        arquivos: ['docs/**'],
+        dependeDe: [],
+        estado: 'bloqueada',
+        motivo: 'revisão falhou 3 vezes: sem veredito',
+      },
+    })
+    await bloquear('a correção não mudou nada no PR')
+    // a segunda bloqueou antes
+    await db.etapaOperacional.update({
+      where: { id: segunda.id },
+      data: { atualizadaEm: new Date(Date.now() - 60_000) },
+    })
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    const motivoDaSegunda = async () =>
+      (await db.etapaOperacional.findUniqueOrThrow({ where: { id: segunda.id } })).motivo
+    expect(await motivoDaSegunda()).toMatch(/^orçamento estourado:/)
+    expect(await motivoAtual()).toBe('a correção não mudou nada no PR')
+    // enquanto a primeira parte não é refeita, a outra espera a vez
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('a correção não mudou nada no PR')
+    // refeita a primeira (a aprovação cancela a etapa velha), a outra entra
+    await db.etapaOperacional.update({ where: { id: segunda.id }, data: { estado: 'cancelada' } })
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    expect(await motivoAtual()).toMatch(/^orçamento estourado:/)
+  })
+
+  test('o PR de sessão (etapa externa) travado por código fica como está: o agente nunca roda nele', async () => {
+    await bloquear('verificação falhou 3 vezes: exit 1', { externa: true })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('verificação falhou 3 vezes: exit 1')
+  })
+
+  test('motivo longo com emoji na borda do corte não quebra o evento', async () => {
+    await bloquear(`${'a'.repeat(599)}😀 fim`)
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    expect(await motivoAtual()).toMatch(/^orçamento estourado:/)
+  })
+
+  test.each([
+    'toca arquivos protegidos: .env',
+    'a máquina falhou 10 vezes seguidas na verificação: a verificação estourou o tempo (código 124)',
+    'parte que não sai: 8 execuções em 1.0 h depois de refazer o plano',
+    'orçamento da chave esgotado',
+  ])('decisão, máquina e configuração ficam como estão: %s', async (motivo) => {
+    await bloquear(motivo)
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe(motivo)
+  })
+})
+
 describe('versão que refaz a parte estourada (F3)', () => {
   test('a etapa velha é cancelada e as novas nascem marcadas', async () => {
     await db.etapaOperacional.update({
