@@ -20,7 +20,7 @@ function Svg({ tamanho, children }: { tamanho: number; children: ReactNode }) {
   )
 }
 
-const ICONES: Record<Icone | 'alerta' | 'cadeado' | 'ok' | 'maquina', ReactNode> = {
+const ICONES: Record<Icone | 'alerta' | 'cadeado' | 'ok' | 'maquina' | 'portatil', ReactNode> = {
   alerta: (
     <>
       <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
@@ -51,6 +51,12 @@ const ICONES: Record<Icone | 'alerta' | 'cadeado' | 'ok' | 'maquina', ReactNode>
     <>
       <rect x="3" y="4" width="18" height="12" rx="2" />
       <path d="M8 20h8M12 16v4" />
+    </>
+  ),
+  portatil: (
+    <>
+      <rect x="5" y="5" width="14" height="10" rx="1.5" />
+      <path d="M2.5 19h19" />
     </>
   ),
 }
@@ -258,43 +264,74 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
         </section>
       )}
 
-      {painel.maquinas.length > 0 && (
+      {painel.aparelhos.length > 0 && (
         <section>
-          <Rotulo>Máquinas</Rotulo>
+          <Rotulo>Aparelhos</Rotulo>
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {painel.maquinas.map((m) => (
+            {painel.aparelhos.map((a) => (
               <li
-                key={m.nome}
-                className="flex items-center gap-3.5 rounded-2xl border border-border bg-surface px-4 py-4"
+                key={a.nome}
+                data-estado={a.estado}
+                className="rounded-2xl border border-border bg-surface px-4 py-4"
               >
-                <div className="relative grid size-11 flex-none place-items-center rounded-xl bg-surface-elevated text-text-secondary">
-                  <Svg tamanho={22}>{ICONES.maquina}</Svg>
-                  <i className="op-luz" data-estado={m.estado} aria-hidden />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-medium text-text-primary">{m.nome}</p>
-                  <p className="truncate text-sm text-text-secondary">{m.texto}</p>
-                  {m.troca && (
-                    <span className="mt-1 inline-block rounded-full border border-atencao/50 px-2 py-0.5 text-[11px] text-atencao">
-                      {m.troca}
+                <div className="flex items-center gap-3.5">
+                  <div className="grid size-11 flex-none place-items-center rounded-xl bg-surface-elevated text-text-secondary">
+                    <Svg tamanho={22}>{a.portatil ? ICONES.portatil : ICONES.maquina}</Svg>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-text-primary">{a.nome}</p>
+                    <p
+                      className={`text-sm ${a.estado === 'dormindo' ? 'text-atencao' : 'text-text-secondary'}`}
+                    >
+                      {a.resumo}
+                    </p>
+                  </div>
+                  {a.portatil && a.estado !== 'dormindo' && (
+                    <span className="flex-none rounded-full border border-border px-2 py-0.5 text-[11px] text-text-tertiary">
+                      portátil
                     </span>
                   )}
-                  {m.problema && (
-                    <p className="text-xs text-erro" title="A Fábrica tenta de novo sozinha">
-                      Problema na máquina: {m.problema}
-                    </p>
-                  )}
-                  {m.toolkit && (
-                    <p
-                      className="text-xs text-atencao"
-                      title="Esses perfis não recebem tarefa aqui"
-                    >
-                      {m.toolkit.startsWith('nenhum perfil')
-                        ? m.toolkit
-                        : `Falta no toolkit: ${m.toolkit}`}
-                    </p>
-                  )}
                 </div>
+                <ul className="mt-3">
+                  {a.workers.map((m) => (
+                    <li key={m.nome} className="border-t border-border py-2 text-sm">
+                      <div className="flex items-center gap-2.5">
+                        <i className="op-ponto" data-estado={m.estado} aria-hidden />
+                        {m.nome !== a.nome && (
+                          <span className="flex-none text-text-secondary">{m.nome}</span>
+                        )}
+                        <span
+                          title={m.texto}
+                          className={`min-w-0 truncate ${
+                            m.estado === 'fora_do_ar' ? 'text-text-tertiary' : 'text-text-primary'
+                          }`}
+                        >
+                          {m.texto}
+                        </span>
+                      </div>
+                      {m.troca && (
+                        <span className="mt-1 inline-block rounded-full border border-atencao/50 px-2 py-0.5 text-[11px] text-atencao">
+                          {m.troca}
+                        </span>
+                      )}
+                      {m.problema && (
+                        <p className="text-xs text-erro" title="A Fábrica tenta de novo sozinha">
+                          Problema na máquina: {m.problema}
+                        </p>
+                      )}
+                      {m.toolkit && (
+                        <p
+                          className="text-xs text-atencao"
+                          title="Esses perfis não recebem tarefa aqui"
+                        >
+                          {m.toolkit.startsWith('nenhum perfil')
+                            ? m.toolkit
+                            : `Falta no toolkit: ${m.toolkit}`}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

@@ -215,6 +215,8 @@ export async function pedirTarefa(
   toolkit: string | null = null,
   /** `X-Fabrica-Contas` (P3): contas com login conferido neste worker; sem ele, só a principal. */
   contas: string | null = null,
+  /** `X-Fabrica-Isolamento`: `caixa` quando o agente roda em contêiner (o login do aparelho serve a vários workers). */
+  isolamento: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
@@ -229,7 +231,7 @@ export async function pedirTarefa(
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
-    await registrarContas(worker.id, contas, agora)
+    await registrarContas(worker.id, contas, agora, isolamento)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     // `estudio`: o worker roda o turno de conversa do Estúdio; ele vem antes de tudo (o dono está na
     // conversa), mas nada em execução é interrompido (decisão 4)

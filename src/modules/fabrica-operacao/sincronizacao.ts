@@ -493,7 +493,7 @@ export async function conferirVersoesAutomaticas(
 
 /**
  * "Tentar de novo" do dono vale para as etapas: as que bloquearam antes da última retomada voltam a
- * pendente com as falhas técnicas e as correções zeradas (uma nova chance inteira). Bloqueio depois dela trava.
+ * pendente com as falhas técnicas, as correções e o orçamento zerados (uma nova chance inteira). Bloqueio depois dela trava.
  */
 async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   const retomada = await db.eventoDaDemanda.findFirst({
@@ -530,6 +530,9 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
         falhasTecnicas: 0,
         falhasDeAmbiente: 0,
         correcoes: 0,
+        // a chance é inteira: o orçamento recomeça aqui, senão a etapa que já gastou o dela bloqueia de novo
+        // no ciclo seguinte e a retomada do dono não vale nada
+        orcamentoDesde: retomada.em,
         motivo: null,
         proximaTentativaEm: null,
         // sem instrução nova, a instrução antiga não vai de novo (o pedido de um gate fica)

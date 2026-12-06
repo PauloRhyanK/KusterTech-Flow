@@ -190,6 +190,21 @@ export function FormularioNovaDemanda({
       ? (projetos.find((p) => p.id === inicial.projetoId)?.id ?? '')
       : (projetos[0]?.id ?? ''),
   )
+  const [repositorioId, setRepositorioId] = useState('')
+  const [erroDoRepositorio, setErroDoRepositorio] = useState(false)
+  // Como o modelo: o React 19 limpa o formulário no fim de cada ação (também no aviso local) e o DOM
+  // volta à primeira opção habilitada; devolve o valor do estado a cada renderização.
+  const campoDoRepositorio = useRef<HTMLSelectElement>(null)
+  const campoDoProjeto = useRef<HTMLSelectElement>(null)
+  const restaurarRepositorioEProjeto = () => {
+    const projetoDom = campoDoProjeto.current
+    if (projetoDom && projetoDom.value !== projetoId) projetoDom.value = projetoId
+    const repositorioDom = campoDoRepositorio.current
+    if (repositorioDom && repositorioDom.value !== repositorioId) {
+      repositorioDom.value = repositorioId
+    }
+  }
+  useEffect(restaurarRepositorioEProjeto)
   const [nivelEscolhido, setNivelEscolhido] = useState<string | null>(null)
   const [temTela, setTemTela] = useState('sim')
   const [planejamentoPesado, setPlanejamentoPesado] = useState(false)
@@ -243,6 +258,12 @@ export function FormularioNovaDemanda({
 
   // Os anexos vivem no estado (para listar e remover); entram no envio aqui.
   const enviar = (form: FormData) => {
+    const repositorios = projetos.find((p) => p.id === projetoId)?.repositorios ?? []
+    if (repositorios.length > 1 && !repositorioId) {
+      setErroDoRepositorio(true)
+      return
+    }
+    setErroDoRepositorio(false)
     form.delete('anexos')
     for (const a of anexos) form.append('anexos', a)
     criar(form)
@@ -255,6 +276,8 @@ export function FormularioNovaDemanda({
   return (
     <form
       action={enviar}
+      // o reset do formulário muda os valores depois do evento: devolve em seguida (também sem nova renderização)
+      onReset={() => queueMicrotask(restaurarRepositorioEProjeto)}
       className="max-w-[620px] space-y-5 rounded-padrao border border-border bg-surface p-6"
     >
       <MensagensDeEstado estado={estado} />
@@ -267,10 +290,13 @@ export function FormularioNovaDemanda({
         <select
           id="nova-demanda-projeto"
           name="projetoId"
+          ref={campoDoProjeto}
           required
           value={projetoId}
           onChange={(e) => {
             setProjetoId(e.target.value)
+            setRepositorioId('')
+            setErroDoRepositorio(false)
             setNivelEscolhido(null)
           }}
           className={CLASSE_CAMPO}
@@ -293,21 +319,33 @@ export function FormularioNovaDemanda({
           <label htmlFor="nova-demanda-repositorio" className={CLASSE_ROTULO}>
             Repositório
           </label>
-          {/* `key` recomeça no primeiro repositório ao trocar de projeto. */}
           <select
-            key={projeto.id}
             id="nova-demanda-repositorio"
             name="repositorioId"
-            required
-            defaultValue={projeto.repositorios[0]!.id}
+            ref={campoDoRepositorio}
+            value={repositorioId}
+            onChange={(e) => {
+              setRepositorioId(e.target.value)
+              setErroDoRepositorio(false)
+            }}
+            aria-invalid={erroDoRepositorio || undefined}
+            aria-describedby={erroDoRepositorio ? 'nova-demanda-repositorio-erro' : undefined}
             className={CLASSE_CAMPO}
           >
+            <option value="" disabled>
+              Escolha o repositório
+            </option>
             {projeto.repositorios.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.nomeCompleto}
               </option>
             ))}
           </select>
+          {erroDoRepositorio && (
+            <p id="nova-demanda-repositorio-erro" className="text-xs text-erro">
+              Escolha o repositório
+            </p>
+          )}
         </div>
       )}
 
@@ -438,6 +476,8 @@ export function FormularioNovaDemanda({
           difícil.
         </p>
       </div>
+
+      {estado.erro && <p className="text-sm text-erro">{estado.erro}</p>}
 
       <Button type="submit" aria-busy={criando} disabled={criando}>
         Criar demanda
