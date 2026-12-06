@@ -572,6 +572,93 @@ describe('sincronizarDemandasV2', () => {
     expect((await db.demanda.findUniqueOrThrow({ where: { id } })).encerrada).toBe('descartada')
   })
 
+  test('descartar o código quando só sobrou leitura concluída: a demanda é encerrada, não fica travada', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const rodape = await db.etapaOperacional.findFirstOrThrow()
+    await db.etapaOperacional.update({ where: { id: rodape.id }, data: { estado: 'bloqueada' } })
+    await db.etapaOperacional.create({
+      data: {
+        revisaoId: rodape.revisaoId,
+        chave: 'ler',
+        tipo: 'leitura',
+        papel: 'engenheiro',
+        instrucoes: 'Leia.',
+        verificacao: '',
+        repositorioId,
+        arquivos: [],
+        dependeDe: [],
+        estado: 'concluida',
+      },
+    })
+    await db.$transaction((tx) => descartarEtapa(tx, rodape.id, AGORA, admin.usuarioId))
+    expect((await db.demanda.findUniqueOrThrow({ where: { id } })).encerrada).toBe('descartada')
+  })
+
+  test('versão nova do plano que repete a chave descartada não ressuscita a parte', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const rodape = await db.etapaOperacional.findFirstOrThrow()
+    const definicao = (chave: string, arquivos: string[]) => ({
+      chave,
+      tipo: 'implementacao' as const,
+      papel: 'engenheiro',
+      instrucoes: `Faça ${chave}.`,
+      verificacao: 'pnpm test',
+      repositorioId,
+      arquivos,
+      dependeDe: [],
+      prioridade: 0,
+    })
+    const quebrada = await db.etapaOperacional.create({
+      data: {
+        ...definicao('quebrada', ['src/quebrada/**']),
+        revisaoId: rodape.revisaoId,
+        estado: 'bloqueada',
+      },
+    })
+    await db.etapaOperacional.update({
+      where: { id: rodape.id },
+      data: { estado: 'mergeada', prUrl: PR },
+    })
+    await db.$transaction((tx) => descartarEtapa(tx, quebrada.id, AGORA, admin.usuarioId))
+
+    // um ajuste do plano que ainda lista a parte descartada e acrescenta outra
+    await registrarPlanoAprovado(admin, {
+      demandaId: id,
+      conteudo: { objetivo: 'y', triagem: { risco: 'baixo', mexeEm: 'rodapé' } },
+      etapas: [
+        {
+          chave: rodape.chave,
+          tipo: 'implementacao',
+          papel: rodape.papel,
+          instrucoes: rodape.instrucoes,
+          verificacao: rodape.verificacao,
+          repositorioId,
+          arquivos: rodape.arquivos,
+          dependeDe: [],
+          prioridade: 0,
+        },
+        definicao('quebrada', ['src/quebrada/**']),
+        definicao('extra', ['src/extra/**']),
+      ],
+    })
+    const etapas = await db.etapaOperacional.findMany({
+      where: { revisao: { estado: 'aprovada' } },
+      orderBy: { chave: 'asc' },
+      select: { chave: true, estado: true, motivo: true, id: true },
+    })
+    expect(etapas.map((e) => [e.chave, e.estado])).toEqual([
+      ['extra', 'pendente'],
+      ['quebrada', 'cancelada'],
+      [rodape.chave, 'mergeada'],
+    ])
+    expect(etapas.find((e) => e.chave === 'quebrada')).toMatchObject({
+      id: quebrada.id,
+      motivo: 'descartada pelo dono',
+    })
+  })
+
   test('versão ilegível não é gravada', async () => {
     const lixo = (async () => new Response('<html>', { status: 200 })) as unknown as typeof fetch
     expect(await conferirVersoesAutomaticas(AGORA, lixo)).toBe(0)

@@ -43,6 +43,7 @@ import {
   type ResultadoDaExecucao,
   type TipoDaEtapa,
   MOTIVO_DEPENDIA_DA_DESCARTADA,
+  ehEtapaDescartada,
   MOTIVO_DESCARTADA_PELO_DONO,
 } from './etapas'
 import {
@@ -1138,6 +1139,7 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
         select: {
           id: true,
           estado: true,
+          motivo: true,
           chave: true,
           tipo: true,
           papel: true,
@@ -1154,12 +1156,12 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
 }
 
 const FINAIS_DA_ETAPA: readonly string[] = ['mergeada', 'concluida', 'cancelada']
-const ENTROU: readonly string[] = ['mergeada', 'concluida']
+const SEM_COMECAR: readonly string[] = ['pendente', 'bloqueada']
 
 /**
  * O dono descartou a etapa (F3, "Descartar" da parte que não sai): ela é cancelada e sai da fila do main (o
- * avaliador fecha o PR dela). Se nenhuma parte do plano aprovado entrou e todas terminaram, a demanda é
- * encerrada como descartada (o mesmo evento de "Encerrar a demanda"), na mesma transação.
+ * avaliador fecha o PR dela), e quem dependia dela e ainda não começou sai junto. Se todas terminaram e nenhum
+ * código do plano aprovado entrou, a demanda é encerrada como descartada (o mesmo evento de "Encerrar a demanda"), na mesma transação.
  */
 export async function descartarEtapa(
   tx: Tx,
@@ -1195,7 +1197,8 @@ export async function descartarEtapa(
   for (let mudou = true; mudou;) {
     mudou = false
     for (const x of daRevisao) {
-      if (descartadas.has(x.chave) || FINAIS_DA_ETAPA.includes(x.estado)) continue
+      // só quem ainda não começou: a etapa em execução ou nos gates (possível depois de um replanejamento) segue
+      if (descartadas.has(x.chave) || !SEM_COMECAR.includes(x.estado)) continue
       if (!x.dependeDe.some((d) => descartadas.has(d))) continue
       descartadas.add(x.chave)
       mudou = true
@@ -1205,7 +1208,7 @@ export async function descartarEtapa(
   if (dependentes.length > 0) {
     const ids = dependentes.map((x) => x.id)
     await tx.etapaOperacional.updateMany({
-      where: { id: { in: ids }, NOT: { estado: { in: [...FINAIS_DA_ETAPA] } } },
+      where: { id: { in: ids }, estado: { in: [...SEM_COMECAR] } },
       data: {
         estado: 'cancelada',
         motivo: MOTIVO_DEPENDIA_DA_DESCARTADA,
@@ -1223,7 +1226,9 @@ export async function descartarEtapa(
     select: { estado: true },
   })
   const terminou = irmas.every((x) => FINAIS_DA_ETAPA.includes(x.estado))
-  if (!terminou || irmas.some((x) => ENTROU.includes(x.estado))) return
+  // só código mergeado segura a demanda aberta: com leitura ou desenho concluídos e o código descartado, não
+  // sobra nada para publicar, e a demanda ficaria travada com o motivo da etapa que já saiu
+  if (!terminou || irmas.some((x) => x.estado === 'mergeada')) return
   const r = await registrarEventoNa(tx, {
     demandaId: e.revisao.plano.demandaId,
     idExterno: `descartada:${etapaId}`,
@@ -1268,6 +1273,11 @@ async function materializar(
     })),
   )
   const reaproveitadas = new Set<string>()
+  // a parte que o dono descartou continua descartada numa versão nova que repete a chave (ajuste do plano que
+  // não é sobre ela): a mesma linha passa adiante, cancelada. Para refazê-la, o plano usa outra chave.
+  const descartadas = new Map(
+    (anterior?.etapas ?? []).filter(ehEtapaDescartada).map((e) => [e.chave, e.id]),
+  )
   // F3: a aprovação que substitui uma parte estourada marca as etapas novas (o próximo estouro vai ao dono),
   // venha a versão do turno do orçamento ou do ajuste do crítico que veio depois
   const doOrcamento =
@@ -1296,6 +1306,13 @@ async function materializar(
           dependeDe: et.dependeDe,
           arquivos: et.arquivos,
         },
+      })
+    } else if (descartadas.has(et.chave)) {
+      const descartada = descartadas.get(et.chave)!
+      reaproveitadas.add(descartada)
+      await tx.etapaOperacional.update({
+        where: { id: descartada },
+        data: { revisaoId: revisao.id },
       })
     } else {
       await tx.etapaOperacional.create({
