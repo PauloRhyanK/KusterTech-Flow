@@ -18,6 +18,11 @@ describe('classificarFalha', () => {
     'erro no worker: ErroDeGit: git fetch falhou (código 128)',
     'erro no worker: ErroDeGit: git merge da base falhou (código 128)',
     'erro no worker: ErroDoGitHub: GET /repos/dono/repo: URLError',
+    'erro no worker: ErroDoGitHub: GET /repos/dono/repo: TimeoutError',
+    'erro no worker: ErroDoGitHub: POST /repos/dono/repo/pulls: ConnectionResetError',
+    'erro no worker: ErroDoGitHub: GET /repos/dono/repo: RemoteDisconnected',
+    'erro no worker: ErroDoGitHub: GET /repos/dono/repo: HTTP 502',
+    'erro no worker: ErroDoGitHub: GET /repos/dono/repo: HTTP 503',
     'Failed to authenticate: OAuth session expired and could not be refreshed',
     'erro no worker: ErroDeGit: git merge passou de 120 s',
     'erro no worker: TimeoutExpired: Command timed out',
@@ -203,5 +208,17 @@ describe('motivos da F1 da esteira', () => {
         motivo: 'a checagem rápida estourou o tempo (código 124)',
       }),
     ).toBe('ambiente')
+  })
+})
+
+describe('rede e login: o que continua sendo do código (revisão do #419)', () => {
+  test.each([
+    'erro no worker: ErroDoGitHub: GET /repos/dono/repo: HTTP 401',
+    'erro no worker: ErroDoGitHub: POST /repos/dono/repo/pulls: HTTP 403',
+    'erro no worker: ErroDoGitHub: POST /repos/dono/repo/pulls: HTTP 422',
+    'o navegador falhou: Failed to authenticate: usuário ou senha inválidos',
+    'o navegador falhou: OAuth session expired',
+  ])('%s', (motivo) => {
+    expect(classificarFalha(tecnica(motivo))).toBe('codigo')
   })
 })
