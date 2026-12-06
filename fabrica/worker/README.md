@@ -318,6 +318,10 @@ PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow
 
 **Ordem de atualização:** primeiro o Flow (migration da fila e o campo `shaBase`), depois o kit dos workers. Um worker novo falando com um Flow antigo tem toda verificação recusada.
 
+## Cache de pacotes da verificação
+
+A checagem rápida e a verificação montam `~/.fabrica-cache/<dono__repo>` (ou `FABRICA_PASTA_DO_CACHE`) em `/cache` no contêiner, com `npm_config_cache`, `npm_config_store_dir` (pnpm), `PIP_CACHE_DIR`, `COREPACK_HOME` e `YARN_CACHE_FOLDER` apontando para lá. Os workers da máquina dividem o cache de cada repositório; os gerenciadores conferem a integridade pelo lockfile. Para esvaziar, apague a pasta do repositório.
+
 ## Testes
 
 ```bash

@@ -82,6 +82,42 @@ describe('FormularioNovaDemanda', () => {
     expect((criar.mock.calls[0]![1] as FormData).get('repositorioId')).toBe('r-3')
   })
 
+  test('o select de repositório continua vazio depois do aviso local, mesmo reenviando', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    expect(criar).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Repositório')).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'kustertech-exemplo/beta-api' })).not.toHaveProperty(
+      'selected',
+      true,
+    )
+  })
+
+  test('o select de repositório mantém o valor escolhido depois de a ação voltar com erro', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    criar.mockResolvedValueOnce({ erro: 'Falhou ao criar.' })
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.selectOptions(screen.getByLabelText('Repositório'), 'r-3')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    await screen.findAllByText('Falhou ao criar.')
+    expect(screen.getByLabelText('Repositório')).toHaveValue('r-3')
+    expect(screen.queryByText('Escolha o repositório', { selector: 'p' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await waitFor(() => expect(criar).toHaveBeenCalledTimes(2))
+    expect((criar.mock.calls[1]![1] as FormData).get('repositorioId')).toBe('r-3')
+  })
+
   test('trocar de projeto limpa o repositório escolhido', async () => {
     const outros = [...PROJETOS, { ...PROJETOS[1]!, id: 'p-gama', nome: 'Projeto Gama' }]
     render(<FormularioNovaDemanda projetos={outros} />)

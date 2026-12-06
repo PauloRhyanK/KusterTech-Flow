@@ -41,6 +41,16 @@ PREFIXO_ROTULO_ID = "fabrica.verif.id="
 # F2b: o worker que chama a verificação grava aqui a raiz dele; na partida ele remove só o que tem o rótulo dele
 VARIAVEL_DONO = "FABRICA_DONO_DA_VERIFICACAO"
 PREFIXO_ROTULO_DONO = "fabrica.dono="
+# Cache de pacotes por repositório (npm, pnpm, pip, corepack, yarn): o worker grava aqui a pasta do repositório; sem ela,
+# cada verificação baixa todas as dependências do zero. Os gerenciadores conferem a integridade pelo lockfile.
+VARIAVEL_CACHE = "FABRICA_CACHE_DA_VERIFICACAO"
+ENV_DO_CACHE = (
+    "npm_config_cache=/cache/npm",
+    "npm_config_store_dir=/cache/pnpm-store",
+    "PIP_CACHE_DIR=/cache/pip",
+    "COREPACK_HOME=/cache/corepack",
+    "YARN_CACHE_FOLDER=/cache/yarn",
+)
 HOSTS_NEUTRALIZADOS = ("host.docker.internal:127.0.0.1", "gateway.docker.internal:127.0.0.1")
 LIMITE_AVISOS = 1000
 TIMEOUT_DOCKER_S = 120
@@ -335,6 +345,17 @@ def _env_flags(env: dict) -> list[str]:
     return flags
 
 
+def _cache() -> list[str]:
+    """O volume e as variáveis do cache de pacotes, quando o worker indicou uma pasta que existe."""
+    pasta = os.environ.get(VARIAVEL_CACHE, "").strip()
+    if not pasta or not os.path.isdir(pasta):
+        return []
+    flags = ["-v", "%s:/cache" % pasta]
+    for par in ENV_DO_CACHE:
+        flags += ["-e", par]
+    return flags
+
+
 def _usuario() -> str:
     """`uid:gid` do despachante: os arquivos gravados em /w ficam com o dono dele."""
     return "%d:%d" % (os.getuid(), os.getgid())
@@ -522,6 +543,7 @@ def verificar(
                 + ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
                 + ["--pids-limit", str(config["pids"]), "--memory", config["memoria"], "--cpus", config["cpus"]]
                 + ["--tmpfs", "/tmp:rw,exec", "-e", "CI=1", "-e", "HOME=/tmp/home", "-e", "LANG=C.UTF-8", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"]
+                + _cache()
                 + _env_flags(config["env"])
                 + ["-v", "%s:/w" % src, "-w", "/w", config["imagem"], config["shell"], "-lc"]
                 + ['mkdir -p "$HOME" && ' + (config["preparo"] + " || exit $?\n" if config["preparo"] else "") + comando]
