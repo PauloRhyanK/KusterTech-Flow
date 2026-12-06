@@ -39,6 +39,8 @@ import {
   vaiParaPacote,
 } from './anexo'
 import type { NaoEntrou } from '@/modules/estudio/pacote'
+import type { DemandaNoPainel } from '@/modules/estudio/painel-queries'
+import { EmAndamento } from './em-andamento'
 
 export interface IdeiaDaCentral {
   id: string
@@ -125,7 +127,13 @@ function origemDaIdeia(i: IdeiaDaCentral): string {
   return `${origem} · ${i.projeto ?? 'sem projeto ainda'}`
 }
 
-export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
+export function Central({
+  ideias,
+  emAndamento = [],
+}: {
+  ideias: IdeiaDaCentral[]
+  emAndamento?: DemandaNoPainel[]
+}) {
   const [estado, acao, enviando] = useActionState<EstadoDaCentral, FormData>(criarIdeiaAction, {})
   const [origem, setOrigem] = useState<Origem>('ideia')
   const caixa = useRef<HTMLTextAreaElement>(null)
@@ -362,6 +370,8 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
           </ul>
         )}
       </section>
+
+      <EmAndamento demandas={emAndamento} />
     </div>
   )
 }

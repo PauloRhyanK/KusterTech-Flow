@@ -350,3 +350,33 @@ describe('Central do Estúdio', () => {
     expect(screen.queryByText('foto.png')).toBeNull()
   })
 })
+
+describe('Em andamento na Central', () => {
+  test('vem depois de Conversas, vazio por padrão', () => {
+    render(<Central ideias={IDEIAS} />)
+    const conversas = screen.getByRole('region', { name: 'Conversas' })
+    const andamento = screen.getByRole('region', { name: 'Em andamento' })
+    expect(conversas.compareDocumentPosition(andamento)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(within(andamento).getByText('Nada em andamento.')).toBeInTheDocument()
+  })
+
+  test('repassa as demandas recebidas', () => {
+    render(
+      <Central
+        ideias={IDEIAS}
+        emAndamento={[
+          {
+            id: 'd-9',
+            titulo: 'Demanda Exemplo',
+            projeto: 'Portal Exemplo',
+            situacao: { texto: 'Trabalhando', tom: 'execucao' },
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByRole('link', { name: /Demanda Exemplo/ })).toHaveAttribute(
+      'href',
+      '/estudio/demandas/d-9',
+    )
+  })
+})
