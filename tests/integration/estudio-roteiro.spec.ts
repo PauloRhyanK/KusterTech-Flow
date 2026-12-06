@@ -20,18 +20,37 @@ import {
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
 
+const chaves = vi.hoisted(() => ({ estudioLigado: true, leitorRestrito: false }))
+
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
   return {
     ...real,
     moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
-      id === 'fabrica-operacao' || id === 'estudio' ? true : real.moduloAtivo(id),
+      id === 'estudio'
+        ? chaves.estudioLigado
+        : id === 'fabrica-operacao'
+          ? true
+          : real.moduloAtivo(id),
+  }
+})
+
+vi.mock('@/modules/conhecimento/leitor', async (original) => {
+  const real = await original<typeof import('@/modules/conhecimento/leitor')>()
+  return {
+    ...real,
+    escopoDoLeitor: (...args: Parameters<typeof real.escopoDoLeitor>) =>
+      chaves.leitorRestrito
+        ? Promise.resolve({ global: false as const, clientes: [], projetos: [] })
+        : real.escopoDoLeitor(...args),
   }
 })
 
 let a: Ambiente
 
 beforeEach(async () => {
+  chaves.estudioLigado = true
+  chaves.leitorRestrito = false
   a = await prepararAmbiente('admin-roteiro@local.test')
   await db.usuarioPapel.create({ data: { usuarioId: a.admin.usuarioId, papel: 'ADMIN' } })
 })
@@ -518,6 +537,27 @@ describe('o dono aprova o roteiro', () => {
       /esperando/i,
     )
     expect(await db.etapaDoRoteiro.count({ where: { roteiroId: roteiro.id } })).toBe(2)
+  })
+
+  test('módulo do Estúdio desligado → recusado', async () => {
+    const { roteiro, revisao } = await esperandoODono()
+    chaves.estudioLigado = false
+    await expect(aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)).rejects.toThrow(
+      'Ideia não encontrada.',
+    )
+    expect(await db.etapaDoRoteiro.count()).toBe(0)
+  })
+
+  test('ideia fora do escopo do leitor → recusado', async () => {
+    const { roteiro, revisao } = await esperandoODono()
+    chaves.leitorRestrito = true
+    await expect(aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)).rejects.toThrow(
+      'Ideia não encontrada.',
+    )
+    expect(await db.etapaDoRoteiro.count()).toBe(0)
+    expect((await db.roteiro.findUniqueOrThrow({ where: { id: roteiro.id } })).estado).toBe(
+      'aguardando_dono',
+    )
   })
 
   test('versão antiga → recusado, sem etapas', async () => {

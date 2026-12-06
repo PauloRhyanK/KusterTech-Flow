@@ -306,12 +306,23 @@ export async function aprovarRoteiro(
   revisaoId: string,
   agora: Date = new Date(),
 ): Promise<void> {
-  exigirPermissao(await sujeitoDoUsuario(usuarioId), 'configuracoes.gerenciar')
+  const sujeito = await sujeitoDoUsuario(usuarioId)
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  if (!moduloAtivo('estudio')) throw new ErroDeDominio('Ideia não encontrada.')
   const achado = await db.roteiro.findUnique({
     where: { id: roteiroId },
     select: { ideiaId: true },
   })
-  if (!achado) throw new ErroDeDominio('Roteiro não encontrado.')
+  const ideia = achado
+    ? await db.ideia.findUnique({
+        where: { id: achado.ideiaId },
+        select: { id: true, clienteId: true, projetoId: true },
+      })
+    : null
+  const leitor = await escopoDoLeitor(sujeito, 'desenvolvimento.ler')
+  if (!achado || !ideia || !podeVerIdeia(ideia, leitor)) {
+    throw new ErroDeDominio('Ideia não encontrada.')
+  }
   const ideiaId = achado.ideiaId
   await db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
