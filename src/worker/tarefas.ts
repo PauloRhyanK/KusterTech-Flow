@@ -1,5 +1,6 @@
 import { cancelarEtapasDeDemandasEncerradas } from '@/modules/fabrica-operacao/service'
 import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
+import { voltarTravasDeAmbiente } from '@/modules/fabrica-operacao/ambiente-service'
 import { log } from '@/lib/log'
 import { modulosAtivos, type ModuloId } from '@/lib/modulos'
 import { sincronizarExecucoesWarren } from '@/modules/desenvolvimento/sincronizacao'
@@ -99,6 +100,10 @@ export function criarTarefasDoCiclo(d: {
         const estouradas = await aplicarOrcamentos(agora)
         if (estouradas > 0)
           log.info({ tarefa: 'avaliar-gates-da-fabrica', estouradas }, 'orçamento por etapa')
+        // a trava da máquina não tem quem a retome: volta sozinha depois de um tempo, ou vai ao dono
+        const ambiente = await voltarTravasDeAmbiente(agora)
+        if (ambiente.voltaram + ambiente.aoDono > 0)
+          log.info({ tarefa: 'avaliar-gates-da-fabrica', ...ambiente }, 'travas da máquina')
       },
     },
     {
