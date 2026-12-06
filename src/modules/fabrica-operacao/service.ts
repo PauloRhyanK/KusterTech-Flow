@@ -54,7 +54,7 @@ import {
   validarPlano,
   type DefinicaoDaEtapa,
 } from './plano'
-import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
+import { DURACAO_DA_RESERVA_MS, classificarEnvio, folgaDaReserva } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
 import type {
   PacoteDaConversa,
@@ -63,7 +63,7 @@ import type {
 } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import { PREFIXO_DO_TOKEN_DO_APARELHO, PREFIXO_DO_TOKEN_DO_WORKER, lerCredencial } from './tokens'
-import { lerContasDeclaradas, MODELOS } from './contas'
+import { contasDeCadaWorker, lerContasDeclaradas, MODELOS } from './contas'
 import { vagasLivres } from './vagas'
 import {
   contextoDaChave,
@@ -218,16 +218,22 @@ function contasDoRegistro(registro: unknown): string[] {
     : ['fabrica']
 }
 
-/** Guarda as contas com login conferido que o worker declarou neste pedido (P3). */
+/**
+ * Guarda as contas com login conferido que o worker declarou neste pedido (P3). `isolamento` (`X-Fabrica-Isolamento`):
+ * `caixa` é o agente em contêiner, com o login do aparelho servindo a todos os workers dele.
+ */
 export async function registrarContas(
   workerId: string,
   cabecalho: string | null,
   agora: Date,
+  isolamento: string | null = null,
 ): Promise<void> {
   const contas = cabecalho === null ? null : [...lerContasDeclaradas(cabecalho)]
   await db.workerDaFabrica.update({
     where: { id: workerId },
-    data: { contas: { contas, em: agora.toISOString() } },
+    data: {
+      contas: { contas, em: agora.toISOString(), compartilha: isolamento?.trim() === 'caixa' },
+    },
   })
 }
 
@@ -264,19 +270,19 @@ export async function contextoDeContas(
   agora: Date,
 ): Promise<ContextoDeContas> {
   const [linhas, vivos] = await Promise.all([contasLigadas(tx), workersVivos(tx, workerId, agora)])
-  const declaradas = new Set<string>()
-  // cada conta é de um worker só (o auxiliar mata os processos do usuário do agente): numa declaração
-  // repetida, fica com o worker mais antigo; o worker antigo sem cabeçalho não disputa (vale `fabrica`)
-  const dona = new Map<string, string>()
-  let doWorker: string[] = []
-  for (const w of vivos) {
-    const lista = contasDoRegistro(w.contas)
-    const explicita = Array.isArray((w.contas as { contas?: unknown } | null)?.contas)
-    if (explicita) for (const c of lista) if (!dona.has(c)) dona.set(c, w.id)
-    if (w.id === workerId) doWorker = lista
-    lista.forEach((c) => declaradas.add(c))
-  }
-  const minhas = new Set(doWorker.filter((c) => (dona.get(c) ?? workerId) === workerId))
+  // cada conta de usuário Unix é de um worker só; o login da caixa serve a todos os workers do aparelho
+  const registros = vivos.map((w) => {
+    const registro = w.contas as { contas?: unknown; compartilha?: unknown } | null
+    const explicita = Array.isArray(registro?.contas)
+    return {
+      id: w.id,
+      contas: contasDoRegistro(w.contas),
+      explicita,
+      compartilha: explicita && registro?.compartilha === true,
+    }
+  })
+  const declaradas = new Set(registros.flatMap((r) => r.contas))
+  const minhas = contasDeCadaWorker(registros).get(workerId) ?? new Set<string>()
   const todas = linhas.filter((l) => declaradas.has(l.chave))
   return { todas, doWorker: minhas, ligadas: new Set(linhas.map((l) => l.chave)) }
 }
@@ -1663,7 +1669,11 @@ async function reatribuirVencida(
   const vencida = await tx.execucaoOperacional.findFirst({
     where: {
       encerradaEm: null,
-      reservaExpiraEm: { lte: agora },
+      // o portátil que dormiu tem 15 min para voltar antes de a tarefa passar adiante
+      OR: [
+        { reservaExpiraEm: { lte: new Date(agora.getTime() - folgaDaReserva(true)) } },
+        { reservaExpiraEm: { lte: agora }, NOT: { worker: { aparelho: { portatil: true } } } },
+      ],
       ...(semPerfil.length > 0 ? { finalidade: { notIn: semPerfil } } : {}),
     },
     orderBy: { reservaExpiraEm: 'asc' },
@@ -2174,20 +2184,28 @@ export async function pegarTarefa(
   })
 }
 
-/** Heartbeat: renova só a reserva viva do mesmo worker e da mesma geração. */
+/**
+ * Heartbeat: renova só a reserva viva do mesmo worker e da mesma geração. O worker de aparelho portátil que voltou
+ * dentro da espera (o Mac reaberto) retoma a reserva vencida, se ninguém a pegou (a geração é a mesma).
+ */
 export async function sinalizar(
   workerId: string,
   execucaoId: string,
   geracao: number,
   agora: Date,
 ): Promise<'renovado' | 'obsoleto'> {
+  const worker = await db.workerDaFabrica.findUnique({
+    where: { id: workerId },
+    select: { aparelho: { select: { portatil: true } } },
+  })
+  const folga = folgaDaReserva(worker?.aparelho?.portatil === true)
   const { count } = await db.execucaoOperacional.updateMany({
     where: {
       id: execucaoId,
       workerId,
       geracao,
       encerradaEm: null,
-      reservaExpiraEm: { gt: agora },
+      reservaExpiraEm: { gt: new Date(agora.getTime() - folga) },
     },
     data: { reservaExpiraEm: expiracao(agora) },
   })
