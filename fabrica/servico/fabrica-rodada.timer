@@ -1,0 +1,11 @@
+# Dispara a rodada da noite às 22h (hora da máquina). Ver "Rodada da noite" em fabrica/worker/README.md.
+[Unit]
+Description=Rodada da noite da Fábrica, às 22h
+
+[Timer]
+OnCalendar=*-*-* 22:00:00
+# máquina desligada às 22h: roda ao ligar
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -229,6 +229,17 @@ class ClienteFlow:
             raise ResultadoRecusado(f"POST resultado do conserto: HTTP {status}")
         raise FlowIndisponivel(f"POST resultado do conserto: HTTP {status}")
 
+    # ------------------------------------------------------------ rodada da noite
+
+    def enviar_rodada(self, envio: dict) -> dict:
+        """`{repo, sha, codigo, comando, saida}` da suíte inteira sobre o main. Devolve `{resultado, demandaId}`."""
+        status, r = self._chamar("POST", "/api/fabrica/operacao/rodadas", envio)
+        if status == 200 and isinstance(r, dict):
+            return r
+        if 400 <= status < 500 and status not in TRANSITORIOS:
+            raise ResultadoRecusado(f"POST rodada da noite: HTTP {status}")
+        raise FlowIndisponivel(f"POST rodada da noite: HTTP {status}")
+
     # ------------------------------------------------------------ conhecimento (K2)
 
     def pegar_tarefa_de_conhecimento(self, tipos: list[str]) -> dict | None:

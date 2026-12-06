@@ -428,3 +428,28 @@ entram só eles e o MCP do navegador da config do próprio worker:
 # JSON {"mcpServers": {"navegador": {...}}}, arquivo do worker (nunca do repositório); sem ele, só a busca
 FABRICA_MCP_DO_NAVEGADOR_ARQUIVO=/home/devops/fabrica-2/mcp-navegador.json
 ```
+
+## Rodada da noite
+
+No meio do dia, o gate de cada PR roda só o que mudou. A suíte inteira roda uma vez por noite, sobre o `main`, e o que escapou vira demanda de defeito sozinho.
+
+- `fabrica-rodada.timer` dispara `rodada_da_noite.py` às 22h (hora da máquina).
+- Para cada repositório de `FABRICA_RODADA_REPOS`, o roteiro pega o head do `main`, lê `rodadaDaNoite` do `.fabrica/config.json` dele e roda o comando no contêiner da `verificacao`, com o prazo da rodada (de 60 a 7200 s; padrão 3600).
+- A rodada usa a mesma vaga de verificação dos workers: espera a vez, não disputa a máquina.
+- O resultado vai ao Flow (`POST /api/fabrica/operacao/rodadas`, com o token do worker). Vermelha abre uma demanda de defeito "vai sozinho" com o commit, o comando e o fim da saída; se a demanda da rodada anterior do mesmo repositório ainda está aberta, não abre outra. Verde só fica registrada.
+- Falha da máquina (Docker, imagem, rede) não vira demanda: o roteiro sai com erro e aparece em `systemctl --user status fabrica-rodada`.
+- Repositório sem `rodadaDaNoite` na config fica fora.
+
+```json
+"rodadaDaNoite": { "comando": "pnpm test && pnpm test:integration", "prazo": 7200 }
+```
+
+Instalar na oficina (uma vez):
+
+```bash
+cp ~/fabrica-2/kit/fabrica/servico/fabrica-rodada.{service,timer} ~/.config/systemd/user/
+echo 'FABRICA_RODADA_REPOS=dono/repo,dono/outro' > ~/fabrica-2/rodada.env
+systemctl --user daemon-reload && systemctl --user enable --now fabrica-rodada.timer
+```
+
+Rodar agora, sem esperar as 22h: `systemctl --user start fabrica-rodada` e acompanhar com `journalctl --user -u fabrica-rodada -f`.
