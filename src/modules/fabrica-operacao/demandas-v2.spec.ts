@@ -707,3 +707,38 @@ describe('telas aprovadas no Estúdio (E10)', () => {
     })
   })
 })
+
+describe('trava da máquina que vai ao dono', () => {
+  const DA_MAQUINA =
+    'a máquina falhou 10 vezes seguidas na verificação: a verificação estourou o tempo'
+  const AO_DONO =
+    'precisa do dono: a máquina continua falhando depois de 3 voltas automáticas (a verificação estourou o tempo)'
+  const travada = (motivoDaEtapa: string, esperaMotivo: string) =>
+    foto({
+      marco: 'planejada',
+      espera: 'travada',
+      esperaMotivo,
+      ultimaTrava: 'travada:rev1:1',
+      travasEmitidas: 1,
+      etapas: [
+        { chave: 'a', estado: 'bloqueada', prUrl: null, motivo: motivoDaEtapa, tentativas: 3 },
+      ],
+    })
+
+  test('a mesma etapa com o mesmo motivo não trava de novo', () => {
+    expect(proximoPasso(travada(DA_MAQUINA, `A etapa "a" travou: ${DA_MAQUINA}`))).toBeNull()
+  })
+
+  test('quando a trava da máquina vai ao dono, a trava é emitida de novo com o motivo novo', () => {
+    const passo = proximoPasso(travada(AO_DONO, `A etapa "a" travou: ${DA_MAQUINA}`))
+    expect(passo).toMatchObject({
+      tipo: 'evento',
+      chave: 'travada:rev1:2',
+      evento: { tipo: 'travada' },
+    })
+  })
+
+  test('já emitida com o motivo do dono: não repete', () => {
+    expect(proximoPasso(travada(AO_DONO, `A etapa "a" travou: ${AO_DONO}`))).toBeNull()
+  })
+})
