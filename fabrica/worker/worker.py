@@ -885,6 +885,11 @@ def main() -> int:
         agentes = {chave: workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente") for chave in contas}
     claude = contas[config_.conta_padrao(contas)].binario
     padrao = agentes[config_.conta_padrao(contas)]
+    # na caixa o Claude está dentro da imagem do agente: é lá que a conferência do toolkit o procura
+    claude_do_toolkit = (
+        ["docker", "run", "--rm", "--entrypoint", claude, config.imagem_do_agente]
+        if config.isolamento == "caixa" else claude
+    )
     w = Worker(
         flow_.ClienteFlow(
             config.flow_url, config.token_do_worker, vaga=config.vaga,
@@ -894,7 +899,7 @@ def main() -> int:
         github_.GitHub(config.token_do_github),
         workspace_.Workspace(config.raiz, padrao),
         config,
-        toolkit=toolkit_.Conferencia(claude),
+        toolkit=toolkit_.Conferencia(claude_do_toolkit),
         agentes=agentes,
     )
 
