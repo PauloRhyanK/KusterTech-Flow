@@ -8,7 +8,13 @@ import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
-import { cortarTexto, detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
+import {
+  cortarTexto,
+  detalheDaEtapa,
+  detalheDoTeste,
+  recortarMotivo,
+  type EtapaTravada,
+} from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -370,6 +376,18 @@ function passoDasTelasDoEstudio(
   }
 }
 
+/**
+ * O motivo que a trava grava: acima de `max`, a primeira linha (até 300, onde está a etapa) e o final do
+ * resto (onde está o erro), unidos por '…'.
+ */
+export function motivoParaGravar(texto: string, max = 4000): string {
+  if (texto.length <= max) return texto
+  const comeco = cortarTexto(texto.split('\n', 1)[0]!, 300)
+  // uma unidade fica reservada para o '…', que recortarMotivo só põe quando corta
+  const fim = recortarMotivo(texto.slice(comeco.length), max - comeco.length - 1)
+  return `${comeco}${fim.startsWith('…') ? '' : '…'}${fim}`
+}
+
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
@@ -381,7 +399,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       evento: {
         tipo: 'travada',
         dados: {
-          motivo: cortarTexto(motivo, 300),
+          motivo: motivoParaGravar(motivo),
           // F2b: a trava do PR de sessão cita o PR (o Decidir oferece aprovar e mergear)
           url: detalhe?.externa ? detalhe.prUrl : null,
           ...(detalhe ? { detalhe } : {}),

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
+import { motivoParaGravar, proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
 
 const SHA1 = 'a'.repeat(40)
 const SHA2 = 'b'.repeat(40)
@@ -753,5 +753,47 @@ describe('etapa travada sem motivo', () => {
     expect(JSON.stringify(passo)).toContain(
       'A etapa \\"a\\" travou: ela está no estado \\"bloqueada\\" e não informou o motivo',
     )
+  })
+})
+
+describe('motivo longo da trava', () => {
+  test('até o máximo, devolve igual', () => {
+    expect(motivoParaGravar('a'.repeat(4000))).toBe('a'.repeat(4000))
+  })
+
+  test('acima, guarda a primeira linha e o final do resto', () => {
+    const gravado = motivoParaGravar(`começo\n${'a'.repeat(100)}FIM`, 20)
+    expect(gravado).toBe('começo…aaaaaaaaaFIM')
+  })
+
+  test('não parte emoji em nenhuma das pontas', () => {
+    for (const texto of ['😀'.repeat(400), `x${'😀'.repeat(400)}`])
+      for (const max of [500, 501])
+        expect(motivoParaGravar(texto, max)).not.toMatch(/\p{Surrogate}/u)
+  })
+
+  test('a trava gravada tem o começo e o fim, e a etapa é reconhecida', () => {
+    const etapas = [
+      {
+        chave: 'x',
+        estado: 'bloqueada' as const,
+        prUrl: null,
+        motivo: `escalar: ${'a'.repeat(5000)}FIM`,
+        tentativas: 1,
+      },
+    ]
+    const passo = proximoPasso(foto({ etapas }))
+    if (passo?.tipo !== 'evento' || passo.evento.tipo !== 'travada') throw new Error('sem trava')
+    const motivo = String(passo.evento.dados.motivo)
+    expect(motivo.startsWith('A etapa "x" travou: escalar:')).toBe(true)
+    expect(motivo.endsWith('FIM')).toBe(true)
+    expect(motivo.length).toBeLessThanOrEqual(4000)
+    // já travada na mesma etapa: reconhecida no texto gravado, não emite outra trava
+    expect(proximoPasso(foto({ etapas, espera: 'travada', esperaMotivo: motivo }))).toBeNull()
+    // e a troca de etapa é percebida a partir do texto gravado
+    const outra = [{ ...etapas[0]!, chave: 'y' }]
+    expect(
+      proximoPasso(foto({ etapas: outra, espera: 'travada', esperaMotivo: motivo })),
+    ).not.toBeNull()
   })
 })
