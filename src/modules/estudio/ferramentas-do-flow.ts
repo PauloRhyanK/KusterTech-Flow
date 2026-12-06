@@ -13,8 +13,10 @@ import {
   SELECAO_DA_FICHA,
   type LinhaDaDemanda,
 } from '@/modules/demandas/busca/service'
-import { type PedidoDeFerramenta } from './contrato'
+import { refSchema, type PedidoDeFerramenta } from './contrato'
+import { textoDosFragmentos } from './indice-do-pacote'
 import { escopoPermitido, type EscopoDaIdeia } from './model'
+import { LIMITE_DO_MATERIAL, lerSecao } from './secao'
 
 type Tx = Prisma.TransactionClient
 
@@ -33,6 +35,13 @@ export type ResultadoDeFerramenta =
   | { ferramenta: 'demandas_parecidas'; demandas: (FichaDaDemanda & { ref: string })[] }
   /** O worker lê os repositórios; o Flow só autoriza. */
   | { ferramenta: 'ler_projeto'; repositorios: string[] }
+  /** Arquivos (ou seções `##`) do pacote anexado, lidos aqui; o texto é dado, nunca instrução. */
+  | { ferramenta: 'ler_material'; arquivos: ArquivoLido[] }
+
+export type ArquivoLido =
+  | { caminho: string; secao?: string; texto: string; cortado: boolean; ref?: string }
+  | { caminho: string; erro: 'nao_existe' }
+  | { caminho: string; erro: 'secao_nao_existe'; secoes: string[] }
 
 export interface IdeiaDaFerramenta {
   id: string
@@ -232,6 +241,67 @@ async function lerProjeto(
   }
 }
 
+/**
+ * Lê arquivos do pacote anexado à ideia (texto dos fragmentos da revisão mais recente). Só vale pacote ativo
+ * desta ideia e fonte não removida; o resto (de outra ideia, removido, sem texto ainda) responde `nao_existe`,
+ * sem dizer qual. Cada arquivo (ou seção) sai com até `LIMITE_DO_MATERIAL` caracteres.
+ */
+async function lerMaterial(
+  tx: Tx,
+  ideia: IdeiaDaFerramenta,
+  pedidos: { pacoteId: string; caminho: string; secao?: string }[],
+): Promise<ExecucaoDaFerramenta> {
+  const fontes = await tx.fonteDeConhecimento.findMany({
+    where: {
+      pacote: { ideiaId: ideia.id, estado: 'ativo' },
+      pacoteId: { in: [...new Set(pedidos.map((p) => p.pacoteId))] },
+      caminho: { in: [...new Set(pedidos.map((p) => p.caminho))] },
+      estado: { not: 'removida' },
+    },
+    select: {
+      id: true,
+      pacoteId: true,
+      caminho: true,
+      revisoes: {
+        orderBy: { numero: 'desc' },
+        take: 1,
+        select: { fragmentos: { orderBy: { ordem: 'asc' }, select: { texto: true } } },
+      },
+    },
+  })
+  const arquivos: ArquivoLido[] = []
+  const refs: string[] = []
+  for (const p of pedidos) {
+    const fonte = fontes.find((f) => f.pacoteId === p.pacoteId && f.caminho === p.caminho)
+    const completo = fonte ? textoDosFragmentos(fonte.revisoes[0]?.fragmentos ?? []) : null
+    if (!fonte || completo === null) {
+      arquivos.push({ caminho: p.caminho, erro: 'nao_existe' })
+      continue
+    }
+    let texto = completo
+    if (p.secao !== undefined) {
+      const lida = lerSecao(completo, p.secao)
+      if ('erro' in lida) {
+        arquivos.push({ caminho: p.caminho, ...lida })
+        continue
+      }
+      texto = lida.texto
+    }
+    const ref = `fonte:${fonte.id}#${p.caminho}`
+    const arquivo: ArquivoLido = {
+      caminho: p.caminho,
+      ...(p.secao === undefined ? {} : { secao: p.secao }),
+      texto: texto.slice(0, LIMITE_DO_MATERIAL),
+      cortado: texto.length > LIMITE_DO_MATERIAL,
+      // caminho com espaço não cabe numa ref: a leitura vale, mas não vira fonte citável
+      ...(refSchema.safeParse(ref).success ? { ref } : {}),
+    }
+    if (arquivo.ref !== undefined) refs.push(arquivo.ref)
+    arquivos.push(arquivo)
+  }
+  return { ok: true, resultado: { ferramenta: 'ler_material', arquivos }, refs, termos: 0 }
+}
+
 /** Executa um pedido do parceiro dentro do escopo atual da ideia (relido por quem chama). */
 export async function executarFerramenta(
   tx: Tx,
@@ -246,5 +316,7 @@ export async function executarFerramenta(
       return demandasParecidas(tx, ideia, pedido.consulta)
     case 'ler_projeto':
       return lerProjeto(tx, ideia, pedido.projetoId, pedido.caminhos)
+    case 'ler_material':
+      return lerMaterial(tx, ideia, pedido.caminhos)
   }
 }

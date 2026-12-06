@@ -115,6 +115,16 @@
       "verificar": null
     },
     {
+      "nome": "ler-material",
+      "origem": "Flow, chamado pelo worker",
+      "perfis": ["parceiro", "especialista"],
+      "modoPadrao": "auto",
+      "custo": "segundos",
+      "permissoes": "o worker consulta o Flow, que lê só os pacotes ativos da ideia; o agente não tem credencial",
+      "opcional": true,
+      "verificar": null
+    },
+    {
       "nome": "diagramas-e-telas",
       "origem": "worker: pasta saida/ do agente",
       "perfis": ["parceiro"],

@@ -13,7 +13,10 @@ import { PLANO_EM_CURSO } from '@/modules/inicio/model'
 import { detalheDaTravaSchema, triagemSchema } from '@/modules/demandas/contrato'
 import { contarResolvidosSozinhos, inicioDoDiaEmSaoPaulo } from '@/modules/fabrica-operacao/falhas'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
-import { filhasSegurasEsperandoODono } from '@/modules/estudio/liberacao'
+import {
+  etapasParadasEsperandoODono,
+  filhasSegurasEsperandoODono,
+} from '@/modules/estudio/liberacao'
 import {
   reunioesParaODecidir,
   type ConflitoDeReunioes,
@@ -36,6 +39,7 @@ import {
   chaveValida,
   montarPilha,
   type AvisoDaPublicacaoNaPilha,
+  type EtapaParadaNaPilha,
   type DecisaoDoRetrato,
   type DemandaEsperando,
   type ItemDaPilha,
@@ -209,6 +213,20 @@ export async function planejamentosNaPilha(
 }
 
 /**
+ * As etapas paradas dos roteiros do Estúdio (spec 3.5), com o módulo ativo. `null` quando a leitura falhou: a
+ * pilha segue sem elas.
+ */
+export async function etapasNaPilha(): Promise<EtapaParadaNaPilha[] | null> {
+  if (!moduloAtivo('estudio')) return []
+  try {
+    return await etapasParadasEsperandoODono()
+  } catch (erro) {
+    log.error({ erro: resumirErroParaLog(erro) }, 'decidir: etapas paradas não lidas')
+    return null
+  }
+}
+
+/**
  * O que saiu das reuniões (K2) e espera o dono: decisões e regras por reunião e os conflitos entre reuniões. Só
  * com o módulo do conhecimento e para quem lê o conhecimento; falha de leitura não derruba a pilha.
  */
@@ -261,6 +279,7 @@ export async function localizarItem(
   const planejamentos = chave.startsWith('planejamento:')
     ? ((await planejamentosNaPilha(agora)) ?? [])
     : []
+  const etapas = chave.startsWith('etapa:') ? ((await etapasNaPilha()) ?? []) : []
   const nomes = await nomesDosProjetos([...new Set(decisoes.map((d) => d.repo))])
   // Só a marca de encerrada tira o item; ela já foi conferida acima.
   const { itens, ocultos } = montarPilha({
@@ -268,6 +287,7 @@ export async function localizarItem(
     decisoes,
     publicacoes,
     planejamentos,
+    etapas,
     marcas: [],
     agora,
     nomeDoProjeto: (repo) => nomes.get(repo.toLowerCase()) ?? null,
@@ -329,17 +349,26 @@ export async function resolvidosSozinhosHoje(agora: Date): Promise<number> {
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
-  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }, sozinhos] =
-    await Promise.all([
-      demandasEsperando(),
-      obterRetratoMaisRecente(sujeito),
-      publicacoesNaPilha(agora),
-      planejamentosNaPilha(agora),
-      reunioesNaPilha(sujeito),
-      resolvidosSozinhosHoje(agora),
-    ])
+  const [
+    demandas,
+    recebido,
+    lidas,
+    planejamentosLidos,
+    { reunioes, conflitos },
+    sozinhos,
+    etapasLidas,
+  ] = await Promise.all([
+    demandasEsperando(),
+    obterRetratoMaisRecente(sujeito),
+    publicacoesNaPilha(agora),
+    planejamentosNaPilha(agora),
+    reunioesNaPilha(sujeito),
+    resolvidosSozinhosHoje(agora),
+    etapasNaPilha(),
+  ])
   const publicacoes = lidas ?? []
   const planejamentos = planejamentosLidos ?? []
+  const etapas = etapasLidas ?? []
   const decisoes = decisoesDoRetrato(recebido?.retrato ?? null)
   const nomes = await nomesDosProjetos([...new Set(decisoes.map((d) => d.repo))])
   const nomeDoProjeto = (repo: string) => nomes.get(repo.toLowerCase()) ?? null
@@ -352,6 +381,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     planejamentos,
     reunioes,
     conflitos,
+    etapas,
     marcas: [],
     agora,
     nomeDoProjeto,
@@ -381,6 +411,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     planejamentos,
     reunioes,
     conflitos,
+    etapas,
     marcas: linhas.map((c) => ({
       chave: c.chave,
       encerrada: c.encerradaEm !== null,

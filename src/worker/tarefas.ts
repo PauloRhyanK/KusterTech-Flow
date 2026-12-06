@@ -16,6 +16,7 @@ import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/d
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
 import { INTERVALO_DA_SINCRONIA_MS, sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { clienteDoop, doopConfigurado, type ClienteDoop } from '@/modules/estudio/doop'
+import { abrirEtapasAprovadas } from '@/modules/estudio/etapa-automatica'
 import { INTERVALO_DA_LIBERACAO_MS, liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import { receberPrsDeSessao } from '@/modules/fabrica-operacao/fila-de-sessao'
@@ -363,6 +364,14 @@ export function criarTarefasDoCiclo(d: {
               const r = await liberarDemandasDosPlanos(agora)
               if (r.liberadas + r.umas > 0) {
                 log.info({ tarefa: 'liberar-demandas-do-plano', ...r }, 'filhas do plano liberadas')
+              }
+              // o plano de etapa do roteiro aprovado pelo crítico abre as filhas sozinho (pacotes grandes)
+              const etapas = await abrirEtapasAprovadas(agora)
+              if (etapas > 0) {
+                log.info(
+                  { tarefa: 'liberar-demandas-do-plano', etapas },
+                  'etapas do roteiro abertas',
+                )
               }
             },
           },

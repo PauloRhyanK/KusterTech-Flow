@@ -52,6 +52,7 @@ export const ACOES_POR_TIPO: Record<TipoDeItem, readonly Acao[]> = {
   concluir_etapa: ['concluir'],
   publicacao: [],
   planejamento: [],
+  etapa_parada: [],
   reuniao: [],
   conflito: [],
 }

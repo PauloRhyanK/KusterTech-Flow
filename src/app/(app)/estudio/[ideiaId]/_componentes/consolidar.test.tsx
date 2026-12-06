@@ -99,6 +99,27 @@ describe('Consolidar', () => {
     )
   })
 
+  test('com o roteiro aprovado, nada de consolidar: o link do roteiro em andamento (C1)', () => {
+    render(
+      <Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} planoMestre roteiro="aprovado" />,
+    )
+    expect(screen.queryByRole('button', { name: 'Consolidar plano' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Plano mestre' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Roteiro em andamento' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/aprovar`,
+    )
+  })
+
+  test('com o roteiro concluído, o link diz que concluiu', () => {
+    render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} roteiro="concluido" />)
+    expect(screen.queryByRole('button', { name: 'Consolidar plano' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Roteiro concluído' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/aprovar`,
+    )
+  })
+
   test('"Tem tela?" vem preenchido com o que o dono disse no formulário', async () => {
     render(<Consolidar ideiaId={ID} motivo={null} dados={{ ...COM_PROJETO, temTela: false }} />)
     await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
