@@ -571,4 +571,17 @@ describe('aparelhos', () => {
     expect(p.maquinas[1]).toMatchObject({ estado: 'sem_sinal', texto: 'Sem sinal há 12 min' })
     expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 1 sem sinal' })
   })
+
+  test('um worker do portátil parado com o outro vivo não é o aparelho dormindo', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(5) }),
+          w('mac-2', { aparelho: mac }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 0 trabalhando' })
+  })
 })

@@ -991,20 +991,22 @@ export async function autenticarWorker(
   if (!aparelho || aparelho.revogadoEm !== null) return null
   const nome = `${aparelho.nome}-${credencial.vaga}`
   const select = { id: true, revogadoEm: true, pausado: true, aparelhoId: true } as const
-  const w =
-    (await db.workerDaFabrica.findUnique({ where: { nome }, select })) ??
-    (await db.workerDaFabrica.upsert({
-      where: { nome },
-      update: {},
+  const criar = () =>
+    db.workerDaFabrica.create({
       // o worker do aparelho não tem token próprio: o hash é de um valor que ninguém conhece
-      create: {
+      data: {
         nome,
         tokenHash: hashDoTokenDaFabrica(randomBytes(32).toString('base64url')),
         criadoPorId: aparelho.criadoPorId,
         aparelhoId: aparelho.id,
       },
       select,
-    }))
+    })
+  const w =
+    (await db.workerDaFabrica.findUnique({ where: { nome }, select })) ??
+    // dois primeiros pedidos da mesma vaga ao mesmo tempo: quem perde lê o que o outro criou
+    (await criar().catch(() => db.workerDaFabrica.findUnique({ where: { nome }, select })))
+  if (w === null) return null
   // um worker de token próprio com o mesmo nome não é deste aparelho
   return w.aparelhoId === aparelho.id && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
 }
@@ -1673,6 +1675,8 @@ async function reatribuirVencida(
       OR: [
         { reservaExpiraEm: { lte: new Date(agora.getTime() - folgaDaReserva(true)) } },
         { reservaExpiraEm: { lte: agora }, NOT: { worker: { aparelho: { portatil: true } } } },
+        // o próprio portátil que reiniciou (perdeu a execução em curso) a recebe de volta sem esperar
+        { reservaExpiraEm: { lte: agora }, workerId },
       ],
       ...(semPerfil.length > 0 ? { finalidade: { notIn: semPerfil } } : {}),
     },

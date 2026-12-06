@@ -304,7 +304,8 @@ function agruparPorAparelho(
       .filter((d): d is Date => d !== null)
       .sort((a, b) => b.getTime() - a.getTime())
     const total = plural(workers.length, 'worker', 'workers')
-    if (conta('dormindo') > 0) {
+    // dormindo é o aparelho inteiro sem sinal; um worker caído com o outro vivo não é tampa fechada
+    if (conta('dormindo') > 0 && conta('ocupada') + conta('livre') === 0) {
       const ate = new Date(sinais[0]!.getTime() + ESPERA_DO_PORTATIL_MS)
       return {
         nome,

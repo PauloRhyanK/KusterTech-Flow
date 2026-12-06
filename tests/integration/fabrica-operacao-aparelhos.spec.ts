@@ -185,6 +185,15 @@ describe('portátil que dorme (espera de 15 min)', () => {
     expect(await sinalizar(mac, t.execucaoId, t.geracao, depois(17))).toBe('obsoleto')
   })
 
+  test('o Mac que reiniciou recebe a própria tarefa de volta sem esperar os 15 min', async () => {
+    const { token } = await criarAparelho(admin, 'mac', true)
+    await plano([etapa('a')])
+    const t = tarefaDe(await pedirTarefa(`Bearer ${token}.1`, AGORA))!
+
+    const deVolta = tarefaDe(await pedirTarefa(`Bearer ${token}.1`, depois(5)))
+    expect(deVolta).toMatchObject({ execucaoId: t.execucaoId, tipo: 'reconciliar' })
+  })
+
   test('aparelho fixo continua com 2 min: sem folga no sinal nem na reatribuição', async () => {
     const { token } = await criarAparelho(admin, 'vps', false)
     const outro = (await criarWorker(admin, 'oficina-1')).id
