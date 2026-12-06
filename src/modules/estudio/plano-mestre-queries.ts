@@ -140,7 +140,11 @@ export const MONTANDO = 'O parceiro está montando o plano…'
 
 export interface DemandaNaTela extends DemandaNoPlano {
   /** Depois de aprovado: o estado vivo da filha e o link para ela (Task 24). */
-  andamento: { tipo: AndamentoDaFilha['tipo']; rotulo: string; href: string } | null
+  andamento: {
+    tipo: AndamentoDaFilha['tipo']
+    rotulo: string
+    href: string
+  } | null
 }
 
 export interface PlanoMestreNaTela {
@@ -238,7 +242,13 @@ export async function obterPlanoMestre(
       const f = porOrdem.get(d.numero)
       return {
         ...d,
-        andamento: f ? { tipo: f.andamento.tipo, rotulo: f.andamento.rotulo, href: f.href } : null,
+        andamento: f
+          ? {
+              tipo: f.andamento.tipo,
+              rotulo: f.andamento.rotulo,
+              href: f.href,
+            }
+          : null,
       }
     })
     leva = resumoDoPlanoMestre(conteudo, {

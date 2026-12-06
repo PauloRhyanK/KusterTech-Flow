@@ -139,6 +139,24 @@ test('action com título vazio → erro "Informe o que você quer."; com 4 anexo
   expect(criada.arquivos).toHaveLength(1)
 })
 
+test('projeto com 2 repositórios e repositorioId vazio devolve erro e não cria demanda', async () => {
+  await db.repositorioGitHub.create({
+    data: {
+      githubId: BigInt(8302),
+      instalacaoId: BigInt(900003),
+      nomeCompleto: 'kustertech-exemplo/alfa-web',
+      urlHtml: 'https://github.com/kustertech-exemplo/alfa-web',
+      privado: false,
+      projetoId,
+      vinculadoEm: AGORA,
+      catalogadoEm: AGORA,
+    },
+  })
+  const r = await criarDemandaAction({}, formulario({ ...BASE, projetoId, repositorioId: '' }))
+  expect(r).toEqual({ erro: 'Escolha o repositório da demanda.' })
+  expect(await db.demanda.count()).toBe(0)
+})
+
 test('sem sessão a action manda para /entrar', async () => {
   obterSessaoMock.mockResolvedValue(null)
   await expect(

@@ -1,6 +1,8 @@
 // Operação da Fábrica 2.0 pela linha de comando (enquanto não há tela): workers e planos aprovados.
 //   worker-criar <nome> --email <admin>        mostra o token uma única vez (guarde num arquivo 0600)
 //   worker-revogar <nome> --email <admin>
+//   aparelho-criar <nome> [--portatil] --email <admin>   token do aparelho, mostrado uma única vez
+//   aparelho-revogar <nome> --email <admin>              revoga o aparelho e os workers dele
 //   plano <arquivo.json> --email <admin>       { demandaId, conteudo, etapas[] } já aprovado pelo dono
 //   conhecimento-importar <arquivo.json> --email <admin>   lista de itens do catálogo (cria ou atualiza)
 //   conhecimento-listar <projeto|todos> --email <admin>     id, camada, situação, versão e título
@@ -17,7 +19,8 @@ import { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 
 const USO =
-  'Uso: fabrica-operacao worker-criar <nome> | worker-revogar <nome> | plano <arquivo.json> | ' +
+  'Uso: fabrica-operacao worker-criar <nome> | worker-revogar <nome> | aparelho-criar <nome> [--portatil] | ' +
+  'aparelho-revogar <nome> | plano <arquivo.json> | ' +
   'conhecimento-importar <arquivo.json> | conhecimento-listar <projeto|todos> | ' +
   'conhecimento-confirmar <id> | conhecimento-desatualizar <id> | conhecimento-enviar <arquivo> | ' +
   'conhecimento-reprocessar <fonteId> | qa-usuario-criar <email> --email <admin>'
@@ -38,6 +41,7 @@ async function principal(): Promise<void> {
       titulo: { type: 'string' },
       consentimento: { type: 'string' },
       etapa: { type: 'string' },
+      portatil: { type: 'boolean' },
     },
   })
   const [comando, argumento] = positionals
@@ -75,6 +79,13 @@ async function principal(): Promise<void> {
       if (!w) throw new Error(`Worker "${argumento}" não existe.`)
       await servico.revogarWorker(sujeito, w.id)
       console.error(`Worker "${argumento}" revogado.`)
+    } else if (comando === 'aparelho-criar') {
+      const { token } = await servico.criarAparelho(sujeito, argumento, values.portatil === true)
+      process.stdout.write(`${token}\n`)
+      console.error(`Aparelho "${argumento}" criado. O token não será mostrado de novo.`)
+    } else if (comando === 'aparelho-revogar') {
+      await servico.revogarAparelho(sujeito, argumento)
+      console.error(`Aparelho "${argumento}" e os workers dele foram revogados.`)
     } else if (comando === 'plano') {
       const dados = JSON.parse(readFileSync(argumento, 'utf8'))
       const { revisaoId } = await servico.registrarPlanoAprovado(sujeito, dados)

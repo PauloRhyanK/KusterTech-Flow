@@ -812,6 +812,22 @@ class TestesVerificarComFalso(unittest.TestCase):
                 argv,
             )
 
+    def test_cache_de_pacotes_montado_quando_a_variavel_existe(self):
+        pasta = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"FABRICA_CACHE_DA_VERIFICACAO": pasta}):
+            _, fake = self.verificar(conteiner={"imagem": IMAGEM})
+        argv = fake.argv("principal")
+        self.assertIn("%s:/cache" % pasta, argv)
+        for env in ("npm_config_cache=/cache/npm", "npm_config_store_dir=/cache/pnpm-store",
+                    "PIP_CACHE_DIR=/cache/pip", "COREPACK_HOME=/cache/corepack", "YARN_CACHE_FOLDER=/cache/yarn"):
+            self.assertIn(env, argv)
+
+    def test_sem_a_variavel_ou_com_pasta_que_nao_existe_nao_ha_cache(self):
+        for valor in ("", "/nao/existe/fabrica-cache"):
+            with mock.patch.dict(os.environ, {"FABRICA_CACHE_DA_VERIFICACAO": valor}):
+                _, fake = self.verificar(conteiner={"imagem": IMAGEM})
+            self.assertFalse(any(a.endswith(":/cache") for a in fake.argv("principal")))
+
     def test_sem_a_variavel_nao_ha_rotulo_do_dono(self):
         with mock.patch.dict(os.environ, {"FABRICA_DONO_DA_VERIFICACAO": ""}):
             self.assertEqual(verificacao._rotulos(ID), ROTULOS)
