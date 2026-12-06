@@ -131,16 +131,10 @@ async function demandasDoRoteiro(tx: Tx, roteiroId: string): Promise<DemandaDaEt
       planoMestre: { select: { etapa: { select: { chave: true } } } },
     },
   })
-  const semIrAoAr = lidas.filter((d) => d.encerrada !== null && d.encerrada !== 'no_ar')
-  const ultimos =
-    semIrAoAr.length === 0
-      ? []
-      : await tx.eventoDaDemanda.groupBy({
-          by: ['demandaId'],
-          where: { demandaId: { in: semIrAoAr.map((d) => d.id) } },
-          _max: { em: true },
-        })
-  const encerradaEm = new Map(ultimos.map((u) => [u.demandaId, u._max.em]))
+  const encerradaEm = await quandoEncerraram(
+    tx,
+    lidas.filter((d) => d.encerrada !== null && d.encerrada !== 'no_ar').map((d) => d.id),
+  )
   return lidas.flatMap((d) =>
     d.planoMestre?.etapa
       ? [
@@ -186,12 +180,22 @@ export async function retomarNaTransacao(
   agora: Date,
 ): Promise<void> {
   const plano = etapa.planoMestre
-  const emExecucao = plano?.estado === 'aprovado'
+  const semBase = etapa.motivoDaParada === 'base_nao_foi_ao_ar'
+  // sem nenhuma demanda que ainda conte (todas encerradas sem ir ao ar, deixadas para trás agora), a etapa em
+  // execução nunca chegaria ao ar: o plano aprovado sai de cena e a etapa é replanejada (Ruling 24a)
+  const replanejar =
+    semBase &&
+    plano?.estado === 'aprovado' &&
+    (await tx.demanda.count({
+      where: { planoMestreId: plano.id, OR: [{ encerrada: null }, { encerrada: 'no_ar' }] },
+    })) === 0
+  const emExecucao = plano?.estado === 'aprovado' && !replanejar
   if (plano && !emExecucao && plano.estado !== 'cancelado') {
     await tx.revisaoDoPlanoMestre.updateMany({
       where: { planoMestreId: plano.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
       data: { estado: 'substituida' },
     })
+    // a linha do plano é a mesma (um plano por etapa): a aprovação anterior fica na revisão `aprovada`
     await tx.planoMestre.update({
       where: { id: plano.id },
       data: {
@@ -199,6 +203,10 @@ export async function retomarNaTransacao(
         rodadasSemODono: 0,
         pedidoDoDono: null,
         ultimoAvisoEm: agora,
+        aprovadoPorId: null,
+        aprovadoEm: null,
+        revisaoAprovadaId: null,
+        aprovadoAutomaticamente: false,
       },
     })
   }
@@ -211,9 +219,51 @@ export async function retomarNaTransacao(
       motivoDaParada: null,
       tentativasDeAbrir: 0,
       // o dono seguiu sem a demanda encerrada (Ruling 21): as encerradas até agora deixam de contar
-      ...(etapa.motivoDaParada === 'base_nao_foi_ao_ar' ? { retomadaEm: agora } : {}),
+      ...(semBase ? { retomadaEm: agora } : {}),
     },
   })
+}
+
+/**
+ * Quando cada demanda encerrada sem ir ao ar se encerrou (o último evento dela: um evento depois do encerramento só
+ * a faz contar de novo, nunca a esconde).
+ */
+export async function quandoEncerraram(
+  tx: Pick<Tx, 'eventoDaDemanda'>,
+  ids: readonly string[],
+): Promise<Map<string, Date | null>> {
+  if (ids.length === 0) return new Map()
+  const ultimos = await tx.eventoDaDemanda.groupBy({
+    by: ['demandaId'],
+    where: { demandaId: { in: [...ids] } },
+    _max: { em: true },
+  })
+  return new Map(ultimos.map((u) => [u.demandaId, u._max.em]))
+}
+
+/**
+ * As filhas de um plano de etapa que o dono deixou para trás ao retomá-la (Ruling 21/24): encerradas sem ir ao ar
+ * até `retomadaEm`. Fora de plano de etapa, ou sem retomada: nenhuma.
+ */
+export async function filhasDescontadas(
+  tx: Pick<Tx, 'eventoDaDemanda' | 'planoMestre'>,
+  planoMestreId: string,
+  filhas: readonly { id: string; encerrada: string | null }[],
+): Promise<Set<string>> {
+  const plano = await tx.planoMestre.findUnique({
+    where: { id: planoMestreId },
+    select: { etapa: { select: { retomadaEm: true } } },
+  })
+  const retomadaEm = plano?.etapa?.retomadaEm
+  if (!retomadaEm) return new Set()
+  const mortas = filhas.filter((f) => f.encerrada !== null && f.encerrada !== 'no_ar')
+  const quando = await quandoEncerraram(
+    tx,
+    mortas.map((f) => f.id),
+  )
+  return new Set(
+    mortas.filter((f) => (quando.get(f.id) ?? retomadaEm) <= retomadaEm).map((f) => f.id),
+  )
 }
 
 /** A última revisão do plano (da etapa) com os achados do crítico e as decisões já gravadas. */

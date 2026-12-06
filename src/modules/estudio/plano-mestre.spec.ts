@@ -885,6 +885,29 @@ describe('liberacoes', () => {
   ]
   const nenhuma = new Set<string>()
 
+  it('dependência que o dono deixou para trás (descontada) conta como cumprida (Ruling 24)', () => {
+    const filhas = [
+      filha({ id: 'f1', ordem: 1, liberadaEm: t(0), encerrada: 'descartada' }),
+      filha({ id: 'f2', ordem: 2, dependeDe: ['f1'] }),
+      filha({ id: 'f3', ordem: 3, dependeDe: ['f1', 'f2'] }),
+    ]
+    // sem o desconto, nada libera (a anterior morreu)
+    expect(liberacoes(filhas, nenhuma)).toEqual([])
+    expect(liberacoes(filhas, nenhuma, new Set(['f1']))).toEqual([
+      { id: 'f2', dependencias: [], pendencias: [], seguiuSem: ['f1'] },
+    ])
+    // a f3 ainda espera a f2 ir ao ar; com ela no ar, libera citando as duas coisas
+    const f2NoAr = filhas.map((f) => (f.id === 'f2' ? { ...f, liberadaEm: t(1), noArEm: t(5) } : f))
+    expect(liberacoes(f2NoAr, nenhuma, new Set(['f1']))).toEqual([
+      {
+        id: 'f3',
+        dependencias: [{ demandaId: 'f2', noArEm: t(5) }],
+        pendencias: [],
+        seguiuSem: ['f1'],
+      },
+    ])
+  })
+
   it('d1 no ar libera d2 e d3', () => {
     const r = liberacoes(prototipoNaFoto({ f1: { noArEm: t(5) } }), new Set([PENDENCIA]))
     expect(r).toEqual([

@@ -762,28 +762,38 @@ export interface Liberacao {
   id: string
   dependencias: { demandaId: string; noArEm: Date }[]
   pendencias: string[]
+  /** Dependências encerradas sem ir ao ar que o dono deixou para trás ao retomar a etapa (Ruling 24). */
+  seguiuSem?: string[]
 }
 
 /**
  * Liberação condicionada (decisão 10, D77): a filha ainda não liberada e não encerrada é liberada quando cada
  * dependência está no ar (`noArEm`) e nenhuma pendência que ela aguarda está aberta. De mão única: quem já foi
- * liberada nunca volta, e quem chama só grava as que esta regra devolve.
+ * liberada nunca volta, e quem chama só grava as que esta regra devolve. `descontadas`: as filhas encerradas sem ir
+ * ao ar que o dono deixou para trás ao retomar a etapa do roteiro (Ruling 24); como dependência, contam cumpridas.
  */
 export function liberacoes(
   filhas: readonly FilhaNaFoto[],
   pendenciasAbertas: ReadonlySet<string>,
+  descontadas: ReadonlySet<string> = new Set(),
 ): Liberacao[] {
   const porId = new Map(filhas.map((f) => [f.id, f]))
   const r: Liberacao[] = []
   for (const f of [...filhas].sort((a, b) => a.ordem - b.ordem)) {
     if (f.liberadaEm !== null || f.encerrada !== null) continue
     const deps = f.dependeDe.map((id) => porId.get(id))
-    if (deps.some((d) => d === undefined || d.noArEm === null)) continue
+    const cumprida = (d: FilhaNaFoto | undefined) =>
+      d !== undefined && (d.noArEm !== null || descontadas.has(d.id))
+    if (!deps.every(cumprida)) continue
     if (f.aguardaDecisao.some((p) => pendenciasAbertas.has(p))) continue
+    const seguiuSem = deps.filter((d) => d!.noArEm === null).map((d) => d!.id)
     r.push({
       id: f.id,
-      dependencias: deps.map((d) => ({ demandaId: d!.id, noArEm: d!.noArEm! })),
+      dependencias: deps
+        .filter((d) => d!.noArEm !== null)
+        .map((d) => ({ demandaId: d!.id, noArEm: d!.noArEm! })),
       pendencias: [...f.aguardaDecisao],
+      ...(seguiuSem.length > 0 ? { seguiuSem } : {}),
     })
   }
   return r

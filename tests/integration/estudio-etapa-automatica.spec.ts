@@ -797,6 +797,89 @@ describe('retomarEtapa', () => {
     expect(t!.detalhamento!.etapa.chave).toBe('e2')
   })
 
+  test('base_nao_foi_ao_ar sem nenhuma demanda que conte: Retomar replaneja a etapa (Ruling 24a)', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    const t = await pedir(min(3))
+    const uma = { tipo: 'uma', resumo: 'É pequena.', criterios: ['A agenda abre.'] }
+    expect(await responder(t!, uma, min(3))).toBe('aplicado')
+    expect(await abrirEtapasAprovadas(min(4))).toBe(1)
+    const { e1 } = await etapasDo(roteiroId)
+    const [unica] = await db.demanda.findMany({ where: { planoMestre: { etapaId: e1!.id } } })
+    await encerrar(unica!.id, min(5))
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'parada',
+      motivoDaParada: 'base_nao_foi_ao_ar',
+    })
+    expect(await cartoesDeEtapa(min(5))).toHaveLength(1)
+
+    await retomarEtapa(a.admin.usuarioId, e1!.id, min(6))
+    // nada da etapa conta mais: em vez de em_execucao (que nunca chegaria ao ar), ela é replanejada
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'detalhando',
+      detalhandoDesde: min(6),
+      tentativasDeAbrir: 0,
+      retomadaEm: min(6),
+      motivoDaParada: null,
+    })
+    expect(await db.planoMestre.findUniqueOrThrow({ where: { etapaId: e1!.id } })).toMatchObject({
+      estado: 'consolidando',
+      rodadasSemODono: 0,
+      aprovadoEm: null,
+      revisaoAprovadaId: null,
+      aprovadoAutomaticamente: false,
+    })
+    expect(await cartoesDeEtapa(min(6))).toEqual([])
+    const t2 = await pedir(min(7))
+    expect(t2?.finalidade).toBe('detalhar_etapa')
+    expect(t2!.detalhamento!.etapa.chave).toBe('e1')
+    // o plano novo segue o caminho de sempre e abre demandas novas; a perdida não conta
+    expect(await responder(t2!, plano(), min(7))).toBe('aplicado')
+    const k = await pedir(min(8))
+    expect(k?.finalidade).toBe('criticar_plano')
+    expect(await responder(k!, APROVADO, min(8))).toBe('aplicado')
+    expect(await abrirEtapasAprovadas(min(9))).toBe(1)
+    expect((await etapasDo(roteiroId)).e1!.estado).toBe('em_execucao')
+    expect(await db.demanda.count({ where: { ideiaId, encerrada: null } })).toBe(2)
+  })
+
+  test('base_nao_foi_ao_ar com a filha 2 segura pela 1: Retomar a libera e a etapa vai ao ar com ela (Ruling 24b)', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    await abrirEtapasAprovadas(min(5))
+    const { e1 } = await etapasDo(roteiroId)
+    const filhas = await db.demanda.findMany({
+      where: { planoMestre: { etapaId: e1!.id } },
+      orderBy: { ordemNoPlano: 'asc' },
+    })
+    expect(filhas[1]!.liberadaEm).toBeNull()
+    await encerrar(filhas[0]!.id, min(9))
+    // parada, a 2 continua segura (nada libera sozinho antes do dono)
+    await liberarDemandasDosPlanos(min(9))
+    expect(
+      (await db.demanda.findUniqueOrThrow({ where: { id: filhas[1]!.id } })).liberadaEm,
+    ).toBeNull()
+
+    await retomarEtapa(a.admin.usuarioId, e1!.id, min(10))
+    expect((await etapasDo(roteiroId)).e1!.estado).toBe('em_execucao')
+    // o mesmo caminho da liberação, no ciclo seguinte: a dependência deixada para trás conta cumprida
+    expect(await liberarDemandasDosPlanos(min(11))).toMatchObject({ liberadas: 1 })
+    const liberada = await db.demanda.findUniqueOrThrow({ where: { id: filhas[1]!.id } })
+    expect(liberada.liberadaEm).toEqual(min(11))
+    expect(liberada.liberacao).toMatchObject({ seguiuSem: [filhas[0]!.id] })
+    const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
+    expect(avisos.some((m) => m.texto === 'A demanda 2 foi liberada: você seguiu sem a 1.')).toBe(
+      true,
+    )
+
+    await prontaParaIrAoAr(filhas[1]!.id)
+    expect(await db.$transaction((tx) => fecharDemandaSeNoAr(tx, filhas[1]!.id, min(12)))).toBe(
+      true,
+    )
+    const depois = await etapasDo(roteiroId)
+    expect(depois.e1!.estado).toBe('no_ar')
+    expect(depois.e2!.estado).toBe('detalhando')
+  })
+
   test('base_nao_foi_ao_ar: uma encerrada depois da retomada para a etapa de novo', async () => {
     const { roteiroId } = await roteiroAprovado()
     await detalharECriticar(3)

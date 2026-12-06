@@ -19,7 +19,7 @@ import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/quer
 import { respostaDaConsolidacaoSchema } from './contrato'
 import { nivelDaTela } from './model'
 import { liberacoes, seguradaPor, type FilhaNaFoto, type Liberacao } from './plano-mestre'
-import { importantesAbertos } from './etapas-do-roteiro'
+import { filhasDescontadas, importantesAbertos } from './etapas-do-roteiro'
 import { textoDaParada } from './roteiro'
 import { consolidarNaTransacao, TRAVA_DA_IDEIA } from './service'
 
@@ -36,7 +36,17 @@ const lista = (ns: readonly number[]) =>
         .join(', ')} e a ${ns.at(-1)}`
 
 /** "A demanda 2 foi liberada: a 1 está no ar." / "…: a 2 e a 3 estão no ar." / "…: o que ela esperava foi respondido." */
-export function mensagemDaLiberacao(ordem: number, anteriores: readonly number[]): string {
+export function mensagemDaLiberacao(
+  ordem: number,
+  anteriores: readonly number[],
+  seguiuSem: readonly number[] = [],
+): string {
+  if (seguiuSem.length > 0) {
+    const sem = `você seguiu sem ${lista([...seguiuSem].sort((a, b) => a - b))}`
+    if (anteriores.length === 0) return `A demanda ${ordem} foi liberada: ${sem}.`
+    const verbo = anteriores.length === 1 ? 'está' : 'estão'
+    return `A demanda ${ordem} foi liberada: ${lista([...anteriores].sort((a, b) => a - b))} ${verbo} no ar e ${sem}.`
+  }
   if (anteriores.length === 0) {
     return `A demanda ${ordem} foi liberada: o que ela esperava foi respondido.`
   }
@@ -93,7 +103,12 @@ async function liberarDoPlano(
     const filhas = (
       await tx.demanda.findMany({ where: { planoMestreId }, select: SELECAO_DA_FILHA })
     ).map(naFoto)
-    const r = liberacoes(filhas, await pendenciasAbertas(tx, ideiaId))
+    // filha de etapa retomada: as anteriores que o dono deixou para trás contam cumpridas (Ruling 24)
+    const r = liberacoes(
+      filhas,
+      await pendenciasAbertas(tx, ideiaId),
+      await filhasDescontadas(tx, planoMestreId, filhas),
+    )
     const ordem = new Map(filhas.map((f) => [f.id, f.ordem]))
     let gravadas = 0
     for (const l of r) if (await gravarLiberacao(tx, ideiaId, l, ordem, agora)) gravadas++
@@ -124,6 +139,7 @@ async function gravarLiberacao(
           noArEm: d.noArEm.toISOString(),
         })),
         pendencias: l.pendencias,
+        ...(l.seguiuSem ? { seguiuSem: l.seguiuSem } : {}),
       },
     },
   })
@@ -135,6 +151,7 @@ async function gravarLiberacao(
       texto: mensagemDaLiberacao(
         ordem.get(l.id) ?? 0,
         l.dependencias.map((d) => ordem.get(d.demandaId) ?? 0),
+        (l.seguiuSem ?? []).map((id) => ordem.get(id) ?? 0),
       ),
       criadaEm: agora,
     },
