@@ -5,6 +5,7 @@ import { lerTextoComLimite } from '@/modules/demandas/recepcao-fabrica'
 import {
   LIMITE_DO_CORPO_DA_RODADA,
   receberRodadaDaNoite,
+  rodadasVermelhas,
 } from '@/modules/fabrica-operacao/rodada-service'
 
 export const dynamic = 'force-dynamic'
@@ -21,5 +22,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     },
     new Date(),
   )
+  return NextResponse.json(corpo, { status })
+}
+
+/** As rodadas que ficaram vermelhas: o worker roda de novo as que já receberam commit novo. */
+export async function GET(request: Request): Promise<NextResponse> {
+  if (!moduloAtivo('fabrica-operacao')) return respostaDeApiNaoEncontrada()
+  const { status, corpo } = await rodadasVermelhas(request.headers.get('authorization'))
   return NextResponse.json(corpo, { status })
 }

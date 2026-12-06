@@ -396,3 +396,60 @@ export async function consultarPedidoDePublicacao(
     return { status: 500, corpo: { erro: 'Falha ao consultar o pedido.' } }
   }
 }
+
+/**
+ * Lote da noite: o teste completo da rodada passou no `commit`. Se há pedido esperando na fila do repositório, o
+ * pedido desse commit vira o teto do lote (`testadoNaRodada`): a fila publica ele e só o que ele contém. Sem
+ * publicação configurada, sem nada esperando ou com o commit já no ar, não há lote a liberar (`null`).
+ */
+export async function registrarLoteTestado(
+  tx: Prisma.TransactionClient,
+  repositorioId: string,
+  commit: string,
+  agora: Date,
+): Promise<string | null> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${repositorioId}))`
+  const config = await tx.configuracaoDePublicacao.findUnique({
+    where: { repositorioId },
+    select: { urlDaVersao: true, versaoNoAr: true, baseRedefinidaEm: true },
+  })
+  if (!config) return null
+  const esperando = await tx.pedidoDePublicacao.findMany({
+    where: { repositorioId, estado: { in: ['NA_FILA', 'VERIFICANDO'] }, atendidoPorId: null },
+    select: { id: true, commit: true },
+  })
+  if (esperando.length === 0) return null
+  const doCommit = esperando.find((p) => p.commit === commit)
+  if (doCommit) {
+    await tx.pedidoDePublicacao.update({
+      where: { id: doCommit.id },
+      data: { testadoNaRodada: true },
+    })
+    return doCommit.id
+  }
+  const ultimo = config.urlDaVersao
+    ? null
+    : await tx.pedidoDePublicacao.findFirst({
+        where: filtroDoNoAr(repositorioId, config.baseRedefinidaEm),
+        orderBy: ORDEM_DO_NO_AR,
+        select: { commit: true },
+      })
+  const noAr = noArParaAvaliar({
+    urlDaVersao: config.urlDaVersao,
+    versaoNoAr: config.versaoNoAr,
+    ultimoPublicado: ultimo?.commit ?? null,
+  })
+  if (noAr === commit) return null
+  const criado = await tx.pedidoDePublicacao.create({
+    data: {
+      repositorioId,
+      commit,
+      modo: 'LOTE',
+      descricao: 'Lote da noite: o teste completo passou neste commit',
+      testadoNaRodada: true,
+      criadoEm: agora,
+    },
+    select: { id: true },
+  })
+  return criado.id
+}

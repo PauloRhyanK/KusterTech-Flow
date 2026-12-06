@@ -676,6 +676,58 @@ describe('processarFilaDePublicacao', () => {
     expect((await pedido(c)).estado).toBe('NA_FILA')
   })
 
+  test('lote da noite: o pedido da Fábrica (de usuário, em lote) espera; "publicar agora" continua furando', async () => {
+    const daFabrica = await pedir(portalId, M2, { modo: 'LOTE', usuario: true })
+    await ciclo()
+    expect(f.disparos).toHaveLength(0)
+    expect((await pedido(daFabrica)).estado).toBe('NA_FILA')
+
+    await pedir(portalId, M3, { usuario: true, criadoEm: minutos(1) })
+    const r = await ciclo(minutos(2))
+    expect(r.disparados).toBe(1)
+    expect(f.disparos.map((d) => d.entradas.commit)).toEqual([M3])
+  })
+
+  test('lote da noite: com a rodada no repositório, o relógio das 22h não publica; o pedido testado publica o commit dele e só o que ele contém', async () => {
+    const a = await pedir(portalId, M2, { modo: 'LOTE', usuario: true })
+    const depois = await pedir(portalId, M4, { modo: 'LOTE', usuario: true })
+    // a rodada da noite rodou e ficou vermelha: o repositório está no lote testado
+    await db.eventoOperacional.create({
+      data: {
+        idExterno: 'rodada:teste:vermelha',
+        entidade: 'repositorio',
+        entidadeId: portalId,
+        tipo: 'rodada_vermelha',
+        origem: 'worker',
+        dados: {},
+        em: AGORA,
+      },
+    })
+    const hora = new Date('2026-11-20T01:00:00.000Z') // 22:00 em São Paulo
+    await ciclo(new Date(hora.getTime() + 60_000))
+    expect(f.disparos).toHaveLength(0)
+
+    // o conserto entrou e a rodada passou no M3, de madrugada
+    const madrugada = new Date(hora.getTime() + 4 * 3_600_000)
+    const testado = (
+      await db.pedidoDePublicacao.create({
+        data: {
+          repositorioId: portalId,
+          commit: M3,
+          modo: 'LOTE',
+          testadoNaRodada: true,
+          criadoEm: madrugada,
+        },
+      })
+    ).id
+    const r = await ciclo(new Date(madrugada.getTime() + 60_000))
+    expect(r.disparados).toBe(1)
+    expect(f.disparos.map((d) => d.entradas.commit)).toEqual([M3])
+    expect((await pedido(a)).atendidoPorId).toBe(testado)
+    // o que entrou depois do commit testado fica para a próxima rodada
+    expect(await pedido(depois)).toMatchObject({ estado: 'NA_FILA', atendidoPorId: null })
+  })
+
   test('pausado ou pausa geral → nada dispara, mas pedidos continuam entrando e sendo pré-verificados', async () => {
     await publicar(portalId, PORTAL, M2, AGORA)
     await db.configuracaoDePublicacao.update({
@@ -927,7 +979,8 @@ describe('versão no ar conferida', () => {
     const chegada = await registrarChegada(
       portalId,
       { usuarioId },
-      { commit: M3, modo: 'lote' },
+      // imediato: o pedido de usuário em lote passou a esperar o lote (lote da noite)
+      { commit: M3, modo: 'imediato' },
       null,
       { modoPadrao: 'IMEDIATO', baseRedefinidaEm: null },
       minutos(4),

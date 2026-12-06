@@ -47,6 +47,10 @@ class GitHub:
     def branch_padrao(self, repo: str) -> str:
         return self._chamar("GET", f"/repos/{repo}")["default_branch"]
 
+    def sha_da_branch(self, repo: str, branch: str) -> str:
+        """O commit na ponta da branch."""
+        return self._chamar("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")["commit"]["sha"]
+
     def branch_existe(self, repo: str, branch: str) -> bool:
         caminho = f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}"
         return self._chamar("GET", caminho, aceita_404=True) is not None

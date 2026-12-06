@@ -965,6 +965,9 @@ model PedidoDePublicacao {
   disparoTentadoEm DateTime?
   checks           ResumoDeChecks?
   loteEm           DateTime?
+  /// Lote da noite: o commit deste pedido passou no teste completo da rodada. A fila publica este pedido e só o
+  /// que o commit dele contém; o que entrou depois espera a próxima rodada.
+  testadoNaRodada  Boolean                    @default(false)
   criadoEm         DateTime                   @default(now())
   verificandoDesde DateTime?
   iniciadoEm       DateTime?

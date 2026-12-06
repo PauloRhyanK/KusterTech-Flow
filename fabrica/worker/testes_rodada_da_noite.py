@@ -201,6 +201,45 @@ class RodadaTest(Base):
         self.assertEqual(linhas[0]["situacao"], "erro")
 
 
+class SoAsVermelhasTest(unittest.TestCase):
+    class GitHub:
+        def __init__(self, cabecas):
+            self.cabecas = cabecas
+
+        def branch_padrao(self, repo):
+            return "main"
+
+        def sha_da_branch(self, repo, branch):
+            if self.cabecas[repo] is None:
+                raise RuntimeError("github fora do ar")
+            return self.cabecas[repo]
+
+    class Cliente:
+        def __init__(self, vermelhas):
+            self.vermelhas = vermelhas
+
+        def rodadas_vermelhas(self):
+            return self.vermelhas
+
+    def test_so_roda_a_vermelha_que_ja_recebeu_commit_novo(self):
+        cliente = self.Cliente([
+            {"repo": "Dono/Parado", "sha": "a" * 40}, {"repo": "dono/andou", "sha": "a" * 40},
+            {"repo": "dono/fora-da-lista", "sha": "a" * 40},
+        ])
+        github = self.GitHub({"dono/parado": "a" * 40, "dono/andou": "b" * 40, "dono/verde": "c" * 40})
+        escolhidos = rodada.so_as_vermelhas(["dono/parado", "dono/andou", "dono/verde"], cliente, github, lambda _: None)
+        self.assertEqual(escolhidos, ["dono/andou"])
+
+    def test_sem_conseguir_ler_o_main_roda_mesmo_assim(self):
+        cliente = self.Cliente([{"repo": "dono/x", "sha": "a" * 40}])
+        linhas = []
+        self.assertEqual(rodada.so_as_vermelhas(["dono/x"], cliente, self.GitHub({"dono/x": None}), linhas.append), ["dono/x"])
+        self.assertIn("sem_ler_o_main", linhas[0])
+
+    def test_nenhuma_vermelha_nao_roda_nada(self):
+        self.assertEqual(rodada.so_as_vermelhas(["dono/x"], self.Cliente([]), self.GitHub({}), lambda _: None), [])
+
+
 class ConfigTest(unittest.TestCase):
     def test_config_valida(self):
         self.assertEqual(

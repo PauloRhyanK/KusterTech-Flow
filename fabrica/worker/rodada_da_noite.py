@@ -7,6 +7,7 @@ de verificação dos workers (não disputa a máquina com eles).
 
 Repositórios: `FABRICA_RODADA_REPOS` (separados por vírgula). O que não tem `rodadaDaNoite` na config é pulado.
 """
+import fcntl
 import json
 import os
 import pathlib
@@ -119,6 +120,24 @@ def rodar_repo(repo: str, ws, github, cliente, url: str, cabecalho, verificador,
         ws.limpar(copia)
 
 
+def so_as_vermelhas(repos: list[str], cliente, github, registrar=print) -> list[str]:
+    """Modo `--vermelhas` (a cada meia hora): dos repositórios da rodada, os que ficaram vermelhos e já receberam
+    commit novo no main. Quando o conserto entra, o lote sai sem esperar a noite seguinte."""
+    vermelhas = {v["repo"].lower(): v.get("sha") for v in cliente.rodadas_vermelhas()}
+    escolhidos = []
+    for repo in repos:
+        if repo.lower() not in vermelhas:
+            continue
+        try:
+            cabeca = github.sha_da_branch(repo, github.branch_padrao(repo))
+        except Exception as erro:  # noqa: BLE001 - na dúvida, roda
+            registrar(json.dumps({"repo": repo, "situacao": "sem_ler_o_main", "motivo": type(erro).__name__}))
+            cabeca = None
+        if cabeca is None or cabeca != vermelhas[repo.lower()]:
+            escolhidos.append(repo)
+    return escolhidos
+
+
 def rodar(repos, ws, github, cliente, config, verificador=None, vaga=None, registrar=print) -> int:
     """Um repositório não derruba os outros. Devolve o código de saída: 1 se algum não pôde ser rodado ou enviado."""
     verificador = verificador or gates_do_pr.verificacao_do_kit.verificar
@@ -148,9 +167,21 @@ def main() -> int:
     # pasta própria: não divide espelho nem cópias com o worker que está rodando
     raiz = pathlib.Path(os.environ.get("FABRICA_RODADA_RAIZ") or (config.raiz / "rodada")).expanduser()
     raiz.mkdir(parents=True, exist_ok=True)
+    # uma rodada por vez na máquina: a das 22h e a das vermelhas não rodam a mesma suíte juntas
+    trava = open(raiz / "rodada.lock", "w")  # noqa: SIM115 - fica aberta até o processo sair
+    try:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("outra rodada em andamento: nada a fazer")
+        return 0
     ws = workspace_.Workspace(raiz, workspace_.AgenteLocal(raiz / "agente"))
     cliente = flow_.ClienteFlow(config.flow_url, config.token_do_worker, vaga=config.vaga)
-    return rodar(repos, ws, github_.GitHub(config.token_do_github), cliente, config)
+    github = github_.GitHub(config.token_do_github)
+    if "--vermelhas" in sys.argv[1:]:
+        repos = so_as_vermelhas(repos, cliente, github)
+        if not repos:
+            return 0
+    return rodar(repos, ws, github, cliente, config)
 
 
 if __name__ == "__main__":

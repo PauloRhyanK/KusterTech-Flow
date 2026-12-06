@@ -1,0 +1,11 @@
+# A cada meia hora: quando o conserto de um lote vermelho entra no main, o teste completo roda de novo e o lote sai
+# sem esperar a noite seguinte. Não acumula: a próxima só dispara depois que a anterior termina.
+[Unit]
+Description=Rodada da Fábrica: repete as vermelhas, a cada meia hora
+
+[Timer]
+OnCalendar=*:07,37
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -165,6 +165,8 @@ export interface PedidoNaFila {
   consertoId: string | null
   estado: 'na_fila' | 'verificando'
   criadoEm: Date
+  /** O commit deste pedido passou no teste completo da rodada da noite: é o teto do lote. */
+  testado?: boolean
 }
 
 export interface EntradaDaEscolha {
@@ -178,12 +180,21 @@ export interface EntradaDaEscolha {
   horaDoLote: string
   ultimoLoteEm: Date | null
   agora: Date
+  /** O repositório está na rodada da noite: o lote só sai com o pedido testado, nunca pelo relógio. */
+  loteEsperaTeste?: boolean
 }
 
 export type Escolha =
   | { tipo: 'nada' }
   | { tipo: 'continuar'; id: string }
-  | { tipo: 'publicar'; ids: string[]; obrigatorioId: string | null; lote: Date | null }
+  | {
+      tipo: 'publicar'
+      ids: string[]
+      obrigatorioId: string | null
+      lote: Date | null
+      /** Lote testado: publica este pedido e só o que o commit dele contém; o resto fica na fila. */
+      tetoId?: string
+    }
 
 export function escolherProximo(e: EntradaDaEscolha): Escolha {
   const nada: Escolha = { tipo: 'nada' }
@@ -207,8 +218,22 @@ export function escolherProximo(e: EntradaDaEscolha): Escolha {
     return { tipo: 'publicar', ids: ids(fila), obrigatorioId: doConserto.id, lote: null }
   }
 
+  // Lote da noite: o teste completo passou neste commit. Sai a qualquer hora (a rodada pode terminar depois da
+  // meia-noite) e publica só o que ele contém.
+  const testado = e.automatico ? fila.filter((p) => p.testado === true).at(-1) : undefined
+  if (testado) {
+    return {
+      tipo: 'publicar',
+      ids: ids(fila),
+      obrigatorioId: null,
+      lote: e.agora,
+      tetoId: testado.id,
+    }
+  }
+
   if (
     e.automatico &&
+    e.loteEsperaTeste !== true &&
     fila.some((p) => p.modo === 'lote') &&
     loteVencido(e.horaDoLote, e.ultimoLoteEm, e.agora)
   ) {
@@ -219,7 +244,9 @@ export function escolherProximo(e: EntradaDaEscolha): Escolha {
       lote: instanteDoLote(e.agora, e.horaDoLote),
     }
   }
-  if (fila.some((p) => p.origem === 'usuario')) {
+  // "Publicar agora" e "Mudar para imediato": o pedido de usuário imediato publica a fila na hora. O pedido de
+  // usuário em modo lote (o que a Fábrica cria em nome de quem aprovou o plano) espera o lote como os outros.
+  if (fila.some((p) => p.origem === 'usuario' && p.modo === 'imediato')) {
     return { tipo: 'publicar', ids: ids(fila), obrigatorioId: null, lote: null }
   }
   if (e.automatico) {
@@ -313,6 +340,20 @@ export function escolherCandidato(
     candidatoId,
     atendidos: outros.filter((id) => contem(candidatoId, id)),
     restantes: outros.filter((id) => !contem(candidatoId, id)),
+  }
+}
+
+/** Lote testado: o candidato é o teto (o commit que passou no teste completo) e só entra o que ele contém. */
+export function escolherAbaixoDoTeto(
+  ids: readonly string[],
+  contem: (a: string, b: string) => boolean,
+  tetoId: string,
+): { candidatoId: string; atendidos: string[]; restantes: string[] } {
+  const outros = ids.filter((id) => id !== tetoId)
+  return {
+    candidatoId: tetoId,
+    atendidos: outros.filter((id) => contem(tetoId, id)),
+    restantes: outros.filter((id) => !contem(tetoId, id)),
   }
 }
 
