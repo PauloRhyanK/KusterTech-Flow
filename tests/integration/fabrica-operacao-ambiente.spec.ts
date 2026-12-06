@@ -145,11 +145,45 @@ describe('a trava da máquina volta sozinha', () => {
     expect(await voltarTravasDeAmbiente(AGORA)).toEqual({ voltaram: 0, aoDono: 0 })
   })
 
-  test('o PR de sessão sem como voltar ao gate não é devolvido ao agente', async () => {
+  test('o PR de sessão sem como voltar ao gate vai ao dono, nunca ao agente', async () => {
     await bloquear('a máquina falhou 10 vezes seguidas: prazo estourado', DUAS_HORAS_E_POUCO, {
       externa: true,
     })
-    expect(await voltarTravasDeAmbiente(AGORA)).toEqual({ voltaram: 0, aoDono: 0 })
-    expect((await etapa()).estado).toBe('bloqueada')
+    expect(await voltarTravasDeAmbiente(AGORA)).toEqual({ voltaram: 0, aoDono: 1 })
+    const e = await etapa()
+    expect(e.estado).toBe('bloqueada')
+    expect(e.motivo).toMatch(/^precisa do dono: a máquina continua falhando/)
+  })
+
+  test('a retomada do dono recomeça a conta das voltas', async () => {
+    for (let i = 0; i < 3; i++) {
+      await bloquear(NO_GATE, DUAS_HORAS_E_POUCO)
+      await voltarTravasDeAmbiente(AGORA)
+    }
+    // o dono retomou depois das três voltas
+    await db.eventoDaDemanda.create({
+      data: {
+        idExterno: 'retomada-de-teste',
+        demandaId,
+        tipo: 'retomada',
+        origem: 'flow',
+        dados: {},
+        em: new Date(AGORA.getTime() + 1000),
+      },
+    })
+    const depois = new Date(AGORA.getTime() + 3 * 60 * 60_000)
+    await bloquear(NO_GATE, 0)
+    expect(await voltarTravasDeAmbiente(depois)).toEqual({ voltaram: 1, aoDono: 0 })
+  })
+
+  test('ir ao dono não mexe na hora do bloqueio (a retomada dele continua valendo)', async () => {
+    for (let i = 0; i < 3; i++) {
+      await bloquear(NO_GATE, DUAS_HORAS_E_POUCO)
+      await voltarTravasDeAmbiente(AGORA)
+    }
+    await bloquear(NO_GATE, DUAS_HORAS_E_POUCO)
+    const antes = (await etapa()).atualizadaEm
+    expect(await voltarTravasDeAmbiente(AGORA)).toEqual({ voltaram: 0, aoDono: 1 })
+    expect((await etapa()).atualizadaEm).toEqual(antes)
   })
 })

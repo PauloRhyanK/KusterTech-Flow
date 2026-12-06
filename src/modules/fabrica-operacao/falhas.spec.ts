@@ -264,6 +264,34 @@ describe('voltaDaTravaDeAmbiente', () => {
     )
     expect((r as { motivo: string }).motivo).toContain('a verificação estourou o tempo')
   })
+  test('PR de sessão sem como voltar ao gate vai ao dono na hora', () => {
+    expect(
+      voltaDaTravaDeAmbiente(
+        { motivo: NA_EXECUCAO, temPr: false, bloqueadaEm: velha, externa: true },
+        0,
+        AGORA,
+      ),
+    ).toMatchObject({ tipo: 'dono' })
+    expect(
+      voltaDaTravaDeAmbiente(
+        { motivo: NO_GATE, temPr: true, bloqueadaEm: velha, externa: true },
+        0,
+        AGORA,
+      ),
+    ).toEqual({ tipo: 'voltar', estado: 'aguardando_gates' })
+  })
+  test('o motivo original é cortado sem partir um emoji', () => {
+    const r = voltaDaTravaDeAmbiente(
+      {
+        motivo: `a máquina falhou 10 vezes seguidas: ${'a'.repeat(299)}😀😀`,
+        temPr: false,
+        bloqueadaEm: velha,
+      },
+      MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE,
+      AGORA,
+    ) as { motivo: string }
+    expect(r.motivo).toContain(`${'a'.repeat(299)}😀)`)
+  })
   test.each([
     'a correção não mudou nada no PR',
     'reconciliação falhou 5 vezes: conferir sessão, commits e PR',

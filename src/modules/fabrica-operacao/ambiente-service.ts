@@ -25,26 +25,33 @@ export async function voltarTravasDeAmbiente(
       prUrl: true,
       headSha: true,
       atualizadaEm: true,
+      revisao: { select: { plano: { select: { demandaId: true } } } },
     },
   })
   let voltaram = 0
   let aoDono = 0
   for (const e of travadas) {
+    // "Tentar de novo" do dono recomeça a conta: só valem as voltas depois da última retomada
+    const retomada = await db.eventoDaDemanda.findFirst({
+      where: { demandaId: e.revisao.plano.demandaId, tipo: 'retomada' },
+      orderBy: { seq: 'desc' },
+      select: { em: true },
+    })
+    const desde = retomada?.em ?? new Date(0)
     const voltas = await db.eventoOperacional.count({
-      where: { entidade: 'etapa', entidadeId: e.id, tipo: TIPO_DA_VOLTA },
+      where: { entidade: 'etapa', entidadeId: e.id, tipo: TIPO_DA_VOLTA, em: { gt: desde } },
     })
     const decisao = voltaDaTravaDeAmbiente(
       {
         motivo: e.motivo,
         temPr: e.prUrl !== null && e.headSha !== null,
         bloqueadaEm: e.atualizadaEm,
+        externa: e.externa,
       },
       voltas,
       agora,
     )
     if (decisao === null) continue
-    // o PR de sessão nunca volta ao agente: sem como voltar ao gate, fica para o dono
-    if (decisao.tipo === 'voltar' && e.externa && decisao.estado === 'pendente') continue
     const feito = await db.$transaction(async (tx) => {
       // só se nada mudou desde a leitura (a retomada do dono roda em outro ciclo)
       const { count } = await tx.etapaOperacional.updateMany({
@@ -58,7 +65,8 @@ export async function voltarTravasDeAmbiente(
                 // uma tentativa por volta: a próxima falha da máquina bloqueia de novo, sem dez rodadas seguidas
                 falhasDeAmbiente: MAX_FALHAS_DE_AMBIENTE - 1,
               }
-            : { motivo: decisao.motivo },
+            : // sem mexer em `atualizadaEm`: a retomada do dono vale para o que bloqueou antes dela
+              { motivo: decisao.motivo, atualizadaEm: e.atualizadaEm },
       })
       if (count === 0) return false
       await tx.eventoOperacional.createMany({
@@ -66,8 +74,8 @@ export async function voltarTravasDeAmbiente(
           {
             idExterno:
               decisao.tipo === 'voltar'
-                ? `ambiente:${e.id}:volta:${voltas + 1}`
-                : `ambiente:${e.id}:dono`,
+                ? `ambiente:${e.id}:volta:${desde.getTime()}:${voltas + 1}`
+                : `ambiente:${e.id}:dono:${desde.getTime()}`,
             entidade: 'etapa',
             entidadeId: e.id,
             tipo: decisao.tipo === 'voltar' ? TIPO_DA_VOLTA : 'trava_de_ambiente_ao_dono',

@@ -97,7 +97,7 @@ export type VoltaDaTravaDeAmbiente =
  * voltas sem sair do lugar, vai ao dono com um motivo de decisão. `null`: não é trava da máquina ou ainda é cedo.
  */
 export function voltaDaTravaDeAmbiente(
-  e: { motivo: string | null; temPr: boolean; bloqueadaEm: Date },
+  e: { motivo: string | null; temPr: boolean; bloqueadaEm: Date; externa?: boolean },
   voltasFeitas: number,
   agora: Date,
 ): VoltaDaTravaDeAmbiente | null {
@@ -106,14 +106,25 @@ export function voltaDaTravaDeAmbiente(
   if (agora.getTime() - e.bloqueadaEm.getTime() < ESPERA_DA_TRAVA_DE_AMBIENTE_MIN * 60_000)
     return null
   if (voltasFeitas >= MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE) {
-    const original = (e.motivo ?? '').slice(achado[0].length, achado[0].length + 300)
+    // por letra, não por unidade: meio emoji no fim faria o jsonb do evento da trava recusar o texto
+    const original = Array.from((e.motivo ?? '').slice(achado[0].length))
+      .slice(0, 300)
+      .join('')
     return {
       tipo: 'dono',
       motivo: `${MARCA_DA_MAQUINA_AO_DONO} depois de ${voltasFeitas} voltas automáticas (${original})`,
     }
   }
   // falhou no gate com o PR aberto: volta ao gate; senão, a execução recomeça
-  return { tipo: 'voltar', estado: achado[1] && e.temPr ? 'aguardando_gates' : 'pendente' }
+  const estado = achado[1] && e.temPr ? 'aguardando_gates' : 'pendente'
+  // o PR de sessão nunca volta ao agente: sem como voltar ao gate, é o dono que resolve
+  if (e.externa && estado === 'pendente') {
+    return {
+      tipo: 'dono',
+      motivo: `${MARCA_DA_MAQUINA_AO_DONO} e este PR de sessão não tem como voltar à verificação sozinho`,
+    }
+  }
+  return { tipo: 'voltar', estado }
 }
 
 /** Turno `testar` encerrado: só a falha que não é de ambiente gasta uma das tentativas do teste. */
