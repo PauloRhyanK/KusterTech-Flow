@@ -196,9 +196,7 @@ describe('tipo demanda', () => {
     expect(t('planejar_comigo').titulo).toBe('Planejar Tela de funil de vendas com você')
     expect(t('decidir_destino').titulo).toBe('Decidir o destino de Tela de funil de vendas')
     expect(t('travada').titulo).toBe('Tela de funil de vendas travou')
-    expect(t('teste_falhou').titulo).toBe(
-      'Tela de funil de vendas: o teste no navegador falhou duas vezes',
-    )
+    expect(t('teste_falhou').titulo).toBe('Tela de funil de vendas: o teste no navegador reprovou')
     expect(t('concluir_etapa').titulo).toBe('Concluir Desenho de Tela de funil de vendas')
     expect(t('travada').contexto).toBe('Projeto A · porque sim')
   })
