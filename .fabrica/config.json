@@ -127,6 +127,9 @@
     "prazo": 3600
   },
   "verificacaoDaSessao": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+  "verificacaoDoPr": {
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS && INTEGRACAO=$(printf '%s\\n' $ARQUIVOS | grep -E '^tests/integration/.+[.]spec[.]ts$' || true) && { [ -z \"$INTEGRACAO\" ] || pnpm vitest run --config vitest.integration.config.ts $INTEGRACAO; }"
+  },
   "checagemRapida": {
     "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS",
     "prazo": 900

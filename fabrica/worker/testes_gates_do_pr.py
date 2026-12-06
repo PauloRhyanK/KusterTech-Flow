@@ -132,6 +132,80 @@ class VerificarTest(Base):
         self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0, "shaBase": main})
         self.assertEqual(chamadas, [(self.sha, "pnpm test", {"imagem": "node:22"}, True)])
 
+    def config_na_base(self, config: dict):
+        """Grava o `.fabrica/config.json` no main (a config que vale para o gate é a da base)."""
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / ".fabrica" / "config.json").write_text(json.dumps(config))
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "config", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+
+    def comando_rodado(self, tarefa=None):
+        comandos = []
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            comandos.append(comando)
+            return {"sha": sha, "codigo": 0, "saida": "ok"}
+
+        gates.verificar(tarefa or self.tarefa(), self.ws, self.url, "main", None, verificador)
+        return comandos[0]
+
+    def test_verificacao_do_pr_da_base_troca_o_comando_da_etapa_e_recebe_os_arquivos_do_pr(self):
+        self.config_na_base({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "pnpm lint && pnpm vitest related --run $ARQUIVOS"},
+        })
+        self.assertEqual(self.comando_rodado(), "pnpm lint && pnpm vitest related --run novo.ts")
+
+    def test_verificacao_do_pr_vale_tambem_para_o_pr_de_sessao(self):
+        self.config_na_base({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "pnpm vitest related --run $ARQUIVOS"},
+        })
+        tarefa = self.tarefa(verificacao="pnpm format:check && pnpm test", branch="fabrica/22222222")
+        self.assertEqual(self.comando_rodado(tarefa), "pnpm vitest related --run novo.ts")
+
+    def test_arquivo_com_espaco_vai_entre_aspas_e_o_apagado_fica_de_fora(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "fabrica/22222222", cwd=semente)
+        (semente / "com espaco.ts").write_text("export const y = 2\n")
+        git("rm", "-q", "LEIA.md", cwd=semente)
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "mais", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        self.sha = git("rev-parse", "HEAD", cwd=semente)
+        self.config_na_base({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "x $ARQUIVOS"},
+        })
+        self.assertEqual(self.comando_rodado(), "x 'com espaco.ts' novo.ts")
+
+    def test_sem_verificacao_do_pr_na_base_vale_o_comando_da_etapa(self):
+        self.assertEqual(self.comando_rodado(), "pnpm test")
+
+    def test_verificacao_do_pr_so_no_commit_do_pr_nao_vale(self):
+        """O agente não afrouxa a própria verificação: a chave tem de estar na base."""
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "fabrica/22222222", cwd=semente)
+        (semente / ".fabrica" / "config.json").write_text(json.dumps({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "true"},
+        }))
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "afrouxa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        self.sha = git("rev-parse", "HEAD", cwd=semente)
+        self.assertEqual(self.comando_rodado(), "pnpm test")
+
+    def test_verificacao_do_pr_invalida_e_erro_de_configuracao(self):
+        for invalida in ("pnpm test", {"comando": ""}, {"comando": 3}, {}):
+            with self.subTest(invalida=invalida):
+                self.config_na_base({"verificacao": {"imagem": "node:22"}, "verificacaoDoPr": invalida})
+                r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"codigo": 0})
+                self.assertEqual(r["tipo"], "erro_de_configuracao")
+                self.assertIn("verificacaoDoPr", r["motivo"])
+
     def test_prazo_maior_da_base_vale_para_o_pr_aberto_antes(self):
         # o PR foi aberto antes de a base dar mais tempo à verificação: não pode estourar com o prazo velho
         semente = pathlib.Path(tempfile.mkdtemp()) / "s"

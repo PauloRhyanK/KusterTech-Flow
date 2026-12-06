@@ -329,6 +329,20 @@ Antes do push de uma etapa de implementação, o worker confere duas coisas na c
 
 O prazo vai de 60 a 1800 s. Fora disso, a execução volta como `erro_de_configuracao`.
 
+### Verificação enxuta do PR (`verificacaoDoPr`)
+
+A verificação do gate roda a cada head novo do PR, e de novo quando o main anda. Rodar a suíte inteira ali custava de 10 minutos a 1 hora por volta. Com `verificacaoDoPr` no `.fabrica/config.json` **da base**, o gate roda esse comando no lugar do comando da etapa (e no lugar do `verificacaoDaSessao`, no PR de sessão). `$ARQUIVOS` vira a lista dos arquivos que o PR muda e que existem depois de juntar o main, cada um entre aspas de shell.
+
+```json
+"verificacaoDoPr": { "comando": "pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS" }
+```
+
+- Sem a chave, vale o comando da etapa, como antes.
+- A chave só vale se estiver na base: o PR não afrouxa a própria verificação.
+- Chave inválida volta como `erro_de_configuracao`.
+- O contêiner, o `preparo`, os serviços e o prazo são os da `verificacao`.
+- A suíte inteira não roda mais em cada PR: fica para a rodada geral da noite.
+
 Quando uma das duas falha, o problema volta ao agente na mesma execução, até 2 vezes. O Claude retoma a sessão; o Codex e o Antigravity recebem o pedido inteiro de novo. Se ainda falhar, nada é enviado e o resultado é `sem_pr` com o motivo:
 
 | motivo                | quando                                               |
