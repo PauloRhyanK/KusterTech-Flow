@@ -62,15 +62,49 @@ describe('proximoPasso', () => {
     ).toBeNull()
   })
 
-  test('entregue sem ninguém para assinar a publicação: trava com motivo, não some', () => {
+  test('entregue sem ninguém para assinar a publicação (PR de sessão, plano pela política): pede a publicação, não trava', () => {
     const p = proximoPasso(
       foto({
         marco: 'entregue',
-        semResponsavel: true,
         parte: { ...foto().parte, estado: 'FEITA', commitAlvo: SHA1 },
       }),
     )
+    expect(p).toEqual({ tipo: 'publicar', commit: SHA1, parte: 'kustertech-flow' })
+  })
+
+  test('parte que ficou "não chegou" só porque ninguém pediu a publicação: o pedido sai agora, sem travar', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        parte: { ...foto().parte, estado: 'NAO_CHEGOU', pedidoId: null, commitAlvo: SHA1 },
+      }),
+    )
+    expect(p).toEqual({ tipo: 'publicar', commit: SHA1, parte: 'kustertech-flow' })
+  })
+
+  test('parte que não chegou depois de publicada (com pedido) continua pedindo o dono', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        parte: { ...foto().parte, estado: 'NAO_CHEGOU', pedidoId: 'p1', commitAlvo: SHA1 },
+      }),
+    )
     expect(p).toMatchObject({ tipo: 'evento', evento: { tipo: 'travada' } })
+  })
+
+  test('quem já estava travada por "ninguém responde pela publicação" é destravada e segue', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        espera: 'travada',
+        esperaMotivo:
+          'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.',
+        ultimaTrava: 'travada:rev1:1',
+        travasEmitidas: 1,
+        parte: { ...foto().parte, estado: 'FEITA', commitAlvo: SHA1 },
+      }),
+    )
+    expect(p).toMatchObject({ tipo: 'evento', evento: { tipo: 'destravada' } })
   })
 
   test('replanejando (revisão nova esperando o dono): nada, nem com tudo pronto', () => {

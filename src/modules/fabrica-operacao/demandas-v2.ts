@@ -81,8 +81,6 @@ export interface FotoDaDemandaV2 {
   travasEmitidas: number
   /** Há uma revisão nova do plano esperando validação, crítica ou o dono: a demanda espera. */
   replanejando?: boolean
-  /** Ninguém para assinar o pedido de publicação (aprovado pela política e demanda sem autor). */
-  semResponsavel?: boolean
   /** A etapa de desenho do plano (a primeira), quando há. */
   desenho?: {
     estado: EstadoDaEtapa
@@ -257,6 +255,14 @@ interface Problema {
   detalhe?: DetalheDaTrava
 }
 
+/** Parte entregue que virou "não chegou" sem nunca ter tido pedido de publicação (passou do prazo esperando). */
+const nuncaPedida = (f: FotoDaDemandaV2, p: ParteNaFoto) =>
+  f.marco === 'entregue' &&
+  p.estado === 'NAO_CHEGOU' &&
+  p.chegaAoAr === 'PUBLICACAO' &&
+  p.pedidoId === null &&
+  p.commitAlvo !== null
+
 function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
   // a etapa que a foto escolheu (a trava de negócio vem antes da de manutenção); senão, a primeira
   const bloqueada =
@@ -281,20 +287,11 @@ function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
     const falhas = f.teste.falhas ?? []
     return falhas.length > 0 ? { motivo, detalhe: detalheDoTeste(falhas) } : motivo
   }
-  if (
-    f.semResponsavel === true &&
-    f.marco === 'entregue' &&
-    partesDa(f).some(
-      (p) =>
-        p.chegaAoAr === 'PUBLICACAO' &&
-        p.pedidoId === null &&
-        p.estado === 'FEITA' &&
-        p.semPublicacao !== true,
-    )
-  ) {
-    return 'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.'
-  }
-  const perdida = partesDa(f).find((p) => p.estado === 'DESCARTADA' || p.estado === 'NAO_CHEGOU')
+  // a parte que ficou "não chegou" só porque ninguém pediu a publicação (nunca teve pedido) não está perdida: o
+  // passo `publicar` faz o pedido agora
+  const perdida = partesDa(f).find(
+    (p) => p.estado === 'DESCARTADA' || (p.estado === 'NAO_CHEGOU' && !nuncaPedida(f, p)),
+  )
   if (perdida) {
     return `A parte "${perdida.chave}" está "${perdida.estado.toLowerCase()}"; o motor novo não a retoma sozinho.`
   }
@@ -539,7 +536,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
         (p) =>
           p.chegaAoAr === 'PUBLICACAO' &&
           p.pedidoId === null &&
-          (p.estado === 'FEITA' || p.estado === 'PUBLICANDO'),
+          (p.estado === 'FEITA' || p.estado === 'PUBLICANDO' || nuncaPedida(f, p)),
       )
       const proxima = semPedido.find((p) => p.commitAlvo)
       if (proxima) return { tipo: 'publicar', commit: proxima.commitAlvo!, parte: proxima.chave }

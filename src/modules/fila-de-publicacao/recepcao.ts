@@ -75,8 +75,12 @@ type Chegada =
   | { tipo: 'dispensado'; id: string; motivo: string; atendidoPor: string | null }
   | { tipo: 'recusado'; id: string; motivo: string }
 
-/** Quem pediu: uma fonte (token) ou uma pessoa ("Publicar agora"). */
-export type OrigemDoPedido = { fonteId: string } | { usuarioId: string }
+/**
+ * Quem pede: uma fonte (token), um usuário, ou o próprio Flow (`sistema`), quando a Fábrica entrega uma demanda
+ * sem responsável (PR de sessão com plano aprovado pela política). O pedido do sistema não tem usuário nem fonte e
+ * segue o modo padrão do repositório, como o de uma fonte.
+ */
+export type OrigemDoPedido = { fonteId: string } | { usuarioId: string } | { sistema: true }
 
 // A trava por repositório torna "classificar e inserir" atômico: dois pedidos do mesmo commit
 // ao mesmo tempo viram um aceito e um dispensado.
@@ -134,7 +138,7 @@ export async function registrarChegada(
       descricao: pedido.descricao ?? null,
       demandaId,
       parteId,
-      ...origem,
+      ...('sistema' in origem ? {} : origem),
     } satisfies Partial<Prisma.PedidoDePublicacaoUncheckedCreateInput>
 
     if (decisao.resultado === 'aceito') {
@@ -225,6 +229,19 @@ async function ligarParte(
         ...(atual.commitAlvo === null && pedido.commit ? { commitAlvo: pedido.commit } : {}),
       },
     })
+    // a parte saiu do "não chegou" (o pedido foi feito agora): sem outra parte nesse estado, a demanda sai do
+    // grupo "Não chegou" em vez de ficar lá enquanto espera a publicação
+    if (atual.estado === 'NAO_CHEGOU') {
+      const restam = await tx.parteDaDemanda.count({
+        where: { demandaId: parte.demandaId, estado: 'NAO_CHEGOU' },
+      })
+      if (restam === 0) {
+        await tx.demanda.updateMany({
+          where: { id: parte.demandaId },
+          data: { naoChegouDesde: null },
+        })
+      }
+    }
   } else {
     return
   }
