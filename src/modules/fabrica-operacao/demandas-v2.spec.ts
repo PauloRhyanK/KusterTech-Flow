@@ -341,6 +341,27 @@ describe('proximoPasso', () => {
     })
   })
 
+  test('etapa bloqueada sem motivo cita a etapa e o estado; o fim da saída longa fica', () => {
+    const sem = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas: [{ chave: 'a', estado: 'bloqueada', prUrl: null, motivo: null, tentativas: 1 }],
+      }),
+    )
+    expect(sem).toMatchObject({
+      evento: { dados: { motivo: 'A etapa "a" travou: etapa "a" bloqueada, sem motivo gravado' } },
+    })
+    const longo = 'x'.repeat(500) + 'ERRO-FINAL'
+    const com = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas: [{ chave: 'a', estado: 'bloqueada', prUrl: null, motivo: longo, tentativas: 1 }],
+      }),
+    ) as unknown as { evento: { dados: { motivo: string } } }
+    expect(com.evento.dados.motivo.endsWith('ERRO-FINAL')).toBe(true)
+    expect(com.evento.dados.motivo.length).toBeLessThanOrEqual(1000)
+  })
+
   test('etapa bloqueada trava a demanda para o dono; ao destravar, volta', () => {
     const bloqueada = {
       etapas: [

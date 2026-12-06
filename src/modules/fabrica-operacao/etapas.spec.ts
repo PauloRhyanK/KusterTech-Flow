@@ -229,6 +229,16 @@ describe('aplicarDecisaoDeGate', () => {
     ).toMatchObject({ estado: 'bloqueada', motivo: 'toca arquivos protegidos: a' })
   })
 
+  test('motivo vazio de gate vira o nome do gate', () => {
+    expect(aplicarDecisaoDeGate(emGates(), 'humano', [])).toMatchObject({
+      estado: 'bloqueada',
+      motivo: 'gate: humano',
+    })
+    expect(
+      aplicarDecisaoDeGate(emGates({ correcoes: LIMITES_PADRAO.maxCorrecoes }), 'corrigir', []),
+    ).toMatchObject({ motivo: 'escalar: gate: corrigir' })
+  })
+
   test('aguardar não muda nada', () => {
     const e = emGates()
     expect(aplicarDecisaoDeGate(e, 'aguardar', ['CI pendente'])).toBe(e)

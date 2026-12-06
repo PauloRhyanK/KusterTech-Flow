@@ -347,6 +347,49 @@ function textoDoDesfecho(d: Desfecho): string {
   )
 }
 
+const EXPLICACOES_DA_TRAVA: readonly {
+  quando: RegExp
+  frase: string
+  proximoPasso: string
+}[] = [
+  {
+    quando: /escalar:/i,
+    frase: 'A Fábrica esgotou as correções permitidas desta etapa e não conseguiu resolver.',
+    proximoPasso:
+      'Leia o motivo abaixo e escolha: Retomar para tentar de novo, ou Encerrar a demanda.',
+  },
+  {
+    quando: /resultado incerto|reconciliar antes de repetir/i,
+    frase: 'A Fábrica não consegue confirmar se a execução anterior terminou ou deu certo.',
+    proximoPasso: 'Retome: ela confere o que ficou no GitHub antes de repetir o trabalho.',
+  },
+  {
+    quando: /execução terminou sem PR/i,
+    frase: 'O agente terminou a execução sem abrir um PR, então não há código para conferir.',
+    proximoPasso: 'Retome para o agente tentar de novo; se repetir, revise o pedido da etapa.',
+  },
+  {
+    quando: /reconciliação falhou/i,
+    frase: 'A Fábrica não conseguiu conferir o estado da etapa no GitHub (a reconciliação falhou).',
+    proximoPasso: 'Confira se o GitHub e o servidor estão no ar e retome.',
+  },
+  {
+    quando: /erro_de_configuracao/i,
+    frase: 'A execução parou por um erro de configuração do projeto ou da máquina.',
+    proximoPasso: 'Corrija a configuração citada no motivo (acesso, chave, variável) e retome.',
+  },
+]
+
+/** Um motivo técnico conhecido da trava, dito em uma frase e no próximo passo; desconhecido dá `null`. */
+export function explicarTrava(
+  motivo: string | null | undefined,
+): { frase: string; proximoPasso: string } | null {
+  const m = (motivo ?? '').trim()
+  if (m === '') return null
+  const achada = EXPLICACOES_DA_TRAVA.find((e) => e.quando.test(m))
+  return achada ? { frase: achada.frase, proximoPasso: achada.proximoPasso } : null
+}
+
 /**
  * O texto da trava no Decidir; no teste que falhou, diz o que cada botão faz; com desfecho, o que o
  * orquestrador concluiu.
@@ -366,6 +409,10 @@ export function textoDaTrava(
   }
   if (ehTravaDePublicacao(limpo)) {
     return `${motivoDaRessalva(limpo)}\n\n${BOTOES_DA_TRAVA_DE_PUBLICACAO}`
+  }
+  const explicacao = explicarTrava(limpo)
+  if (explicacao) {
+    return `${explicacao.frase}\n\nPróximo passo: ${explicacao.proximoPasso}\n\nMotivo técnico: ${limpo}`
   }
   return limpo || 'A demanda está travada e espera você.'
 }

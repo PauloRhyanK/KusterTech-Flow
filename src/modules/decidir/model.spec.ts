@@ -12,6 +12,7 @@ import {
   chaveDaPublicacao,
   chaveDaEtapaParada,
   chaveValida,
+  explicarTrava,
   montarPilha,
   numeroDoPrDaTrava,
   travaDeCorrecao,
@@ -457,6 +458,35 @@ describe('motivosDaIssue', () => {
     })
     const [longo] = motivosDaIssue(corpo('- ' + 'x'.repeat(300))).motivos
     expect(longo).toBe('x'.repeat(199) + '…')
+  })
+})
+
+describe('explicarTrava', () => {
+  it.each([
+    ['escalar: CI vermelho', /correç/i],
+    ['A etapa "a" travou: escalar: x', /correç/i],
+    ['resultado incerto', /incert|não sei|confirm/i],
+    ['execução terminou sem PR', /sem (abrir )?(um )?PR/i],
+    ['reconciliação falhou 3 vezes: boom', /reconcilia/i],
+    ['erro_de_configuracao: token', /configura/i],
+  ])('traduz %s numa frase e num próximo passo', (motivo, frase) => {
+    const e = explicarTrava(motivo)
+    expect(e).not.toBeNull()
+    expect(e!.frase).toMatch(frase)
+    expect(e!.proximoPasso.length).toBeGreaterThan(10)
+  })
+
+  it('motivo desconhecido ou vazio não tem explicação', () => {
+    expect(explicarTrava('algo novo')).toBeNull()
+    expect(explicarTrava(null)).toBeNull()
+    expect(explicarTrava('  ')).toBeNull()
+  })
+
+  it('textoDaTrava usa a explicação e mantém o motivo técnico', () => {
+    const t = textoDaTrava('travada', 'escalar: CI vermelho')
+    expect(t).toContain(explicarTrava('escalar: CI vermelho')!.frase)
+    expect(t).toContain(explicarTrava('escalar: CI vermelho')!.proximoPasso)
+    expect(t).toContain('escalar: CI vermelho')
   })
 })
 

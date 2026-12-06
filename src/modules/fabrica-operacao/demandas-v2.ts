@@ -7,7 +7,7 @@ import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
-import { cortarTexto, detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
+import { detalheDaEtapa, detalheDoTeste, recortarMotivo, type EtapaTravada } from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -256,7 +256,7 @@ function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
     f.etapas.find((e) => e.estado === 'bloqueada' && e.chave === f.travaDaEtapa?.chave) ??
     f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada) {
-    const motivo = `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
+    const motivo = `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo?.trim() || `etapa "${bloqueada.chave}" ${bloqueada.estado}, sem motivo gravado`}`
     const trava = f.travaDaEtapa?.chave === bloqueada.chave ? f.travaDaEtapa : null
     return trava ? { motivo, detalhe: detalheDaEtapa(trava) } : motivo
   }
@@ -378,7 +378,8 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       evento: {
         tipo: 'travada',
         dados: {
-          motivo: cortarTexto(motivo, 300),
+          // a saída de comando traz o erro no fim: guarda o final, não o começo
+          motivo: recortarMotivo(motivo, 1000),
           // F2b: a trava do PR de sessão cita o PR (o Decidir oferece aprovar e mergear)
           url: detalhe?.externa ? detalhe.prUrl : null,
           ...(detalhe ? { detalhe } : {}),
