@@ -16,6 +16,9 @@ describe('classificarFalha', () => {
   test.each([
     'erro no worker: OSError: [Errno 28] No space left on device',
     'erro no worker: ErroDeGit: git fetch falhou (código 128)',
+    'erro no worker: ErroDeGit: git merge da base falhou (código 128)',
+    'erro no worker: ErroDoGitHub: GET /repos/dono/repo: URLError',
+    'Failed to authenticate: OAuth session expired and could not be refreshed',
     'erro no worker: ErroDeGit: git merge passou de 120 s',
     'erro no worker: TimeoutExpired: Command timed out',
     'erro no worker: interrompido',

@@ -12,6 +12,13 @@ const DE_AMBIENTE: readonly RegExp[] = [
   /^erro no worker: (interrompido|OSError|TimeoutExpired|ConnectionError|ConnectionResetError|URLError|BrokenPipeError)\b/,
   /^erro no worker: ErroDeGit: git (fetch|clone|worktree)\b/,
   /^erro no worker: ErroDeGit: .*passou de \d+ s/,
+  // juntar o main sem nenhum arquivo em conflito é o git da máquina (trava, disco, espelho); conflito de verdade
+  // volta ao agente pelo caminho normal e nunca chega aqui
+  /^erro no worker: ErroDeGit: git merge da base falhou/,
+  // o GitHub fora do ar ou a rede da oficina
+  /^erro no worker: ErroDoGitHub: .*(URLError|timed out|Temporary failure|HTTP 5\d\d)/,
+  // o login da conta venceu: nada a corrigir no código; a máquina aparece com problema na tela da Fábrica
+  /Failed to authenticate|OAuth session expired/,
   /ENOSPC|No space left/,
   /^o docker não respondeu a tempo/,
   /^não consegui exportar o commit/,
