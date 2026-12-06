@@ -15,6 +15,7 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { parteDoTeste } from './teste'
+import { ehEtapaDescartada } from './etapas'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
 import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
@@ -287,15 +288,18 @@ async function fotografar(demandaId: string): Promise<{
             aprovadaPelaPolitica: revisao.aprovadaPelaPolitica,
           }
         : null,
-      etapas: (revisao?.etapas ?? []).map((e) => ({
-        chave: e.chave,
-        estado: e.estado as EstadoDaEtapa,
-        prUrl: e.prUrl,
-        motivo: e.motivo,
-        tentativas: e._count.execucoes,
-        repositorio: e.repositorio.nomeCompleto,
-        tipo: e.tipo,
-      })),
+      // a parte que o dono descartou (e quem dependia dela) saiu do plano: a demanda segue com as outras
+      etapas: (revisao?.etapas ?? [])
+        .filter((e) => !ehEtapaDescartada(e))
+        .map((e) => ({
+          chave: e.chave,
+          estado: e.estado as EstadoDaEtapa,
+          prUrl: e.prUrl,
+          motivo: e.motivo,
+          tentativas: e._count.execucoes,
+          repositorio: e.repositorio.nomeCompleto,
+          tipo: e.tipo,
+        })),
       partes: d.partes.map((p) => ({
         chave: p.chave,
         repositorio: p.repositorio.nomeCompleto,

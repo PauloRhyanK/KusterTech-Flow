@@ -42,6 +42,8 @@ import {
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
   type TipoDaEtapa,
+  MOTIVO_DEPENDIA_DA_DESCARTADA,
+  MOTIVO_DESCARTADA_PELO_DONO,
 } from './etapas'
 import {
   REVISOES_PENDENTES,
@@ -1177,13 +1179,44 @@ export async function descartarEtapa(
   if (!e) throw new ErroDeDominio('Etapa não encontrada.')
   const { count } = await tx.etapaOperacional.updateMany({
     where: { id: etapaId, estado: e.estado, NOT: { estado: { in: [...FINAIS_DA_ETAPA] } } },
-    data: { estado: 'cancelada', motivo: 'descartada pelo dono', proximaTentativaEm: null },
+    data: { estado: 'cancelada', motivo: MOTIVO_DESCARTADA_PELO_DONO, proximaTentativaEm: null },
   })
   if (count === 0) throw new ErroDeDominio('Esta parte já terminou.')
   await tx.itemDaFila.updateMany({
     where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
-    data: { estado: 'cancelado', motivo: 'descartada pelo dono' },
+    data: { estado: 'cancelado', motivo: MOTIVO_DESCARTADA_PELO_DONO },
   })
+  // quem dependia dela nunca ficaria elegível (a dependência precisa entrar): sai junto, em cascata
+  const daRevisao = await tx.etapaOperacional.findMany({
+    where: { revisaoId: e.revisaoId },
+    select: { id: true, chave: true, estado: true, dependeDe: true },
+  })
+  const descartadas = new Set([daRevisao.find((x) => x.id === etapaId)!.chave])
+  for (let mudou = true; mudou;) {
+    mudou = false
+    for (const x of daRevisao) {
+      if (descartadas.has(x.chave) || FINAIS_DA_ETAPA.includes(x.estado)) continue
+      if (!x.dependeDe.some((d) => descartadas.has(d))) continue
+      descartadas.add(x.chave)
+      mudou = true
+    }
+  }
+  const dependentes = daRevisao.filter((x) => x.id !== etapaId && descartadas.has(x.chave))
+  if (dependentes.length > 0) {
+    const ids = dependentes.map((x) => x.id)
+    await tx.etapaOperacional.updateMany({
+      where: { id: { in: ids }, NOT: { estado: { in: [...FINAIS_DA_ETAPA] } } },
+      data: {
+        estado: 'cancelada',
+        motivo: MOTIVO_DEPENDIA_DA_DESCARTADA,
+        proximaTentativaEm: null,
+      },
+    })
+    await tx.itemDaFila.updateMany({
+      where: { etapaId: { in: ids }, estado: { in: ['aguardando', 'na_vez'] } },
+      data: { estado: 'cancelado', motivo: MOTIVO_DEPENDIA_DA_DESCARTADA },
+    })
+  }
   if (e.revisao.estado !== 'aprovada') return
   const irmas = await tx.etapaOperacional.findMany({
     where: { revisaoId: e.revisaoId },
