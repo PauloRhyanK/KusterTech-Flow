@@ -48,6 +48,17 @@ export interface IdeiaDaCentral {
   linha: string
   /** "há 10 min". */
   ha: string
+  /** A demanda a que a conversa está ligada (título para mostrar). */
+  demanda?: { id: string; titulo: string } | null
+}
+
+export interface DemandaEmAndamentoNaCentral {
+  id: string
+  titulo: string
+  projeto: string
+  situacao: { texto: string; tom: TomDeEstado }
+  /** "há 10 min". */
+  ha: string
 }
 
 const COMECOS: readonly { origem: Origem; rotulo: string; descricao: string; icone: LucideIcon }[] =
@@ -119,7 +130,13 @@ function origemDaIdeia(i: IdeiaDaCentral): string {
   return `${origem} · ${i.projeto ?? 'sem projeto ainda'}`
 }
 
-export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
+export function Central({
+  ideias,
+  demandas = [],
+}: {
+  ideias: IdeiaDaCentral[]
+  demandas?: DemandaEmAndamentoNaCentral[]
+}) {
   const [estado, acao, enviando] = useActionState<EstadoDaCentral, FormData>(criarIdeiaAction, {})
   const [origem, setOrigem] = useState<Origem>('ideia')
   const caixa = useRef<HTMLTextAreaElement>(null)
@@ -293,45 +310,83 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         </Link>
       </div>
 
-      <section aria-labelledby="estudio-continuar" className="mt-[22px]">
-        <h2 id="estudio-continuar" className="text-base font-semibold text-text-primary">
-          Continuar
-        </h2>
-        {ideias.length === 0 ? (
-          <EstadoVazio
-            tipo="nenhum-registro"
-            titulo="Nenhuma ideia ainda."
-            descricao="Comece pela caixa acima."
-            className="mt-3"
-          />
-        ) : (
-          <ul className="mt-3 grid gap-2">
-            {ideias.map((i) => (
-              <li key={i.id}>
-                <Link
-                  href={
-                    i.estado === 'rascunho' ? `/estudio/nova?ideia=${i.id}` : `/estudio/${i.id}`
-                  }
-                  className="grid grid-cols-1 items-center gap-x-3.5 gap-y-1 rounded-padrao border border-border bg-surface px-3.5 py-3 transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring sm:grid-cols-[minmax(0,1fr)_auto]"
-                >
-                  <span className="min-w-0 truncate font-semibold text-text-primary">
-                    {i.titulo}
-                  </span>
-                  <span className="flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-text-secondary sm:col-start-1">
-                    <span>{origemDaIdeia(i)}</span>
-                    <span>{i.linha}</span>
-                    <span>{i.ha}</span>
-                  </span>
-                  <span className="flex items-center gap-2 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:flex-col sm:items-end sm:gap-1">
-                    <BadgeDeEstado tom={i.selo.tom}>{i.selo.texto}</BadgeDeEstado>
-                    <span className="text-xs text-text-tertiary">{i.parceiro}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <div className="mt-[22px] grid gap-6 lg:grid-cols-2">
+        <section aria-labelledby="estudio-continuar" className="min-w-0">
+          <h2 id="estudio-continuar" className="text-base font-semibold text-text-primary">
+            Continuar
+          </h2>
+          {ideias.length === 0 ? (
+            <EstadoVazio
+              tipo="nenhum-registro"
+              titulo="Nenhuma ideia ainda."
+              descricao="Comece pela caixa acima."
+              className="mt-3"
+            />
+          ) : (
+            <ul className="mt-3 grid gap-2">
+              {ideias.map((i) => (
+                <li key={i.id}>
+                  <Link
+                    href={
+                      i.estado === 'rascunho' ? `/estudio/nova?ideia=${i.id}` : `/estudio/${i.id}`
+                    }
+                    className="grid grid-cols-1 items-center gap-x-3.5 gap-y-1 rounded-padrao border border-border bg-surface px-3.5 py-3 transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring sm:grid-cols-[minmax(0,1fr)_auto]"
+                  >
+                    <span className="min-w-0 truncate font-semibold text-text-primary">
+                      {i.titulo}
+                    </span>
+                    <span className="flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-text-secondary sm:col-start-1">
+                      <span>{origemDaIdeia(i)}</span>
+                      {i.demanda ? <span>Demanda: {i.demanda.titulo}</span> : null}
+                      <span>{i.linha}</span>
+                      <span>{i.ha}</span>
+                    </span>
+                    <span className="flex items-center gap-2 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:flex-col sm:items-end sm:gap-1">
+                      <BadgeDeEstado tom={i.selo.tom}>{i.selo.texto}</BadgeDeEstado>
+                      <span className="text-xs text-text-tertiary">{i.parceiro}</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section aria-labelledby="estudio-andamento" className="min-w-0">
+          <h2 id="estudio-andamento" className="text-base font-semibold text-text-primary">
+            Em andamento
+          </h2>
+          {demandas.length === 0 ? (
+            <EstadoVazio
+              tipo="nenhum-registro"
+              titulo="Nenhuma demanda em andamento."
+              descricao="Quando uma conversa virar demanda, ela aparece aqui."
+              className="mt-3"
+            />
+          ) : (
+            <ul className="mt-3 grid gap-2">
+              {demandas.map((d) => (
+                <li key={d.id}>
+                  <Link
+                    href={`/estudio/demandas/${d.id}`}
+                    className="grid grid-cols-1 items-center gap-x-3.5 gap-y-1 rounded-padrao border border-border bg-surface px-3.5 py-3 transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring sm:grid-cols-[minmax(0,1fr)_auto]"
+                  >
+                    <span className="min-w-0 truncate font-semibold text-text-primary">
+                      {d.titulo}
+                    </span>
+                    <span className="flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-text-secondary sm:col-start-1">
+                      <span>{d.projeto}</span>
+                      <span>{d.ha}</span>
+                    </span>
+                    <span className="sm:col-start-2 sm:row-span-2 sm:row-start-1">
+                      <BadgeDeEstado tom={d.situacao.tom}>{d.situacao.texto}</BadgeDeEstado>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

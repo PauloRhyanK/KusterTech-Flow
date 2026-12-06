@@ -46,6 +46,7 @@ import {
   resumoDaIdeia,
   ROTULO_DA_ORIGEM,
   rotuloDoParceiro,
+  situacaoNoPainel,
   vezDoTurnoDoEstudio,
   type AprovacaoVisual,
   type Autonomia,
@@ -69,6 +70,8 @@ export interface IdeiaNaCentral {
   parceiro: string
   resumo: ReturnType<typeof resumoDaIdeia>
   atualizadaEm: Date
+  /** Título da demanda a que a conversa está ligada (a ideia nasceu dela ou virou ela); `null` sem ligação. */
+  demanda: { id: string; titulo: string } | null
 }
 
 const MAX_NA_CENTRAL = 30
@@ -91,6 +94,52 @@ export function ideiasDoLeitor(leitor: EscopoDoLeitor): Prisma.IdeiaWhereInput {
       { clienteId: null, projetoId: { in: leitor.projetos } },
     ],
   }
+}
+
+export interface DemandaEmAndamento {
+  id: string
+  titulo: string
+  projeto: string
+  situacao: ReturnType<typeof situacaoNoPainel>
+  atualizadaEm: Date
+}
+
+/**
+ * Demandas da Fábrica 2.0 abertas e não entregues no escopo do leitor, a mais recente primeiro (até 30).
+ * Escopo: projeto de um cliente do leitor (global: todas).
+ */
+export async function listarDemandasEmAndamento(s: Sujeito): Promise<DemandaEmAndamento[]> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  if (!leitor.global && leitor.projetos.length === 0) return []
+  const linhas = await db.demanda.findMany({
+    where: {
+      motor: 'v2',
+      encerrada: null,
+      entregueEm: null,
+      noArEm: null,
+      ...(leitor.global ? {} : { projetoId: { in: leitor.projetos } }),
+    },
+    orderBy: [{ atualizadaEm: 'desc' }, { id: 'asc' }],
+    take: MAX_NA_CENTRAL,
+    select: {
+      id: true,
+      titulo: true,
+      espera: true,
+      etapaAtual: true,
+      encerrada: true,
+      entregueEm: true,
+      atualizadaEm: true,
+      projeto: { select: { nome: true } },
+    },
+  })
+  return linhas.map((d) => ({
+    id: d.id,
+    titulo: d.titulo,
+    projeto: d.projeto.nome,
+    situacao: situacaoNoPainel(d),
+    atualizadaEm: d.atualizadaEm,
+  }))
 }
 
 /** Ideias não arquivadas, a mais recente primeiro (até 30), com o selo e a linha da Central. */
@@ -117,6 +166,8 @@ export async function listarIdeias(
       clienteId: true,
       projetoId: true,
       projeto: { select: { nome: true } },
+      demandaDeOrigem: { select: { id: true, titulo: true } },
+      demandas: { orderBy: { criadaEm: 'desc' }, take: 1, select: { id: true, titulo: true } },
       mensagens: {
         orderBy: { seq: 'desc' },
         take: 1,
@@ -160,6 +211,7 @@ export async function listarIdeias(
       projeto: i.projeto?.nome ?? null,
       parceiro: i.parceiro,
       atualizadaEm: i.atualizadaEm,
+      demanda: i.demandaDeOrigem ?? i.demandas[0] ?? null,
       resumo: resumoDaIdeia(
         {
           estado: estadoDe(i.estado),

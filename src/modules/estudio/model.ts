@@ -579,3 +579,24 @@ export function siteParaAbrir(
   }
   return null
 }
+
+// ---------------------------------------------------------------- painel "Em andamento"
+
+/** A situação de uma demanda v2 na Central: o que o dono vê no selo. Só encerrada/entregue vencem a espera. */
+export function situacaoNoPainel(d: {
+  espera: string | null
+  etapaAtual: string
+  encerrada: string | null
+  entregueEm: Date | null
+}): { texto: string; tom: TomDeEstado } {
+  if (d.entregueEm !== null || d.encerrada === 'entregue' || d.encerrada === 'no_ar') {
+    return { texto: 'Entregue', tom: 'sucesso' }
+  }
+  if (d.encerrada !== null) return { texto: 'Encerrada', tom: 'neutro' }
+  if (d.espera === 'travada' || d.espera === 'teste_falhou') {
+    return { texto: 'Travada', tom: 'erro' }
+  }
+  if (d.espera !== null) return { texto: 'Espera você', tom: 'atencao' }
+  if (d.etapaAtual === 'recebida') return { texto: 'Na fila', tom: 'informacao' }
+  return { texto: 'Fábrica trabalhando', tom: 'execucao' }
+}

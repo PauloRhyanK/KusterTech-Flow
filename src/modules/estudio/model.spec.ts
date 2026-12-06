@@ -25,6 +25,7 @@ import {
   textoDaIdeiaDaDemanda,
   projetoServeAoEscopo,
   resumoDaIdeia,
+  situacaoNoPainel,
   vezDoDesenho,
   vezDoTurnoDoEstudio,
   type EscopoDaIdeia,
@@ -868,5 +869,48 @@ describe('podeLevarAoEstudio', () => {
     ['entregue', { entregueEm: new Date() }],
   ])('não vale para demanda %s', (_n, mudanca) => {
     expect(podeLevarAoEstudio({ ...base, ...mudanca })).toBe(false)
+  })
+})
+
+describe('situacaoNoPainel', () => {
+  const base = { espera: null, etapaAtual: 'desenvolvida', encerrada: null, entregueEm: null }
+
+  it('trava e teste que falhou pedem o dono, em erro', () => {
+    expect(situacaoNoPainel({ ...base, espera: 'travada' })).toEqual({
+      texto: 'Travada',
+      tom: 'erro',
+    })
+    expect(situacaoNoPainel({ ...base, espera: 'teste_falhou' })).toEqual({
+      texto: 'Travada',
+      tom: 'erro',
+    })
+  })
+
+  it('qualquer outra espera é "Espera você"', () => {
+    for (const espera of ['aprovar_desenho', 'planejar_comigo', 'triagem', 'concluir_etapa']) {
+      expect(situacaoNoPainel({ ...base, espera })).toEqual({
+        texto: 'Espera você',
+        tom: 'atencao',
+      })
+    }
+  })
+
+  it('sem espera, a Fábrica trabalha; recém-recebida fica na fila', () => {
+    expect(situacaoNoPainel(base)).toEqual({ texto: 'Fábrica trabalhando', tom: 'execucao' })
+    expect(situacaoNoPainel({ ...base, etapaAtual: 'recebida' })).toEqual({
+      texto: 'Na fila',
+      tom: 'informacao',
+    })
+  })
+
+  it('entregue ou encerrada vence a espera', () => {
+    expect(situacaoNoPainel({ ...base, espera: 'travada', entregueEm: new Date() })).toEqual({
+      texto: 'Entregue',
+      tom: 'sucesso',
+    })
+    expect(situacaoNoPainel({ ...base, encerrada: 'descartada' })).toEqual({
+      texto: 'Encerrada',
+      tom: 'neutro',
+    })
   })
 })
