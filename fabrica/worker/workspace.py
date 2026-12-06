@@ -229,17 +229,21 @@ class AgenteEmCaixa(AgenteIsolado):
         self.rotulo = f"fabrica.agente={pathlib.Path(raiz)}"
         self.volume = f"fabrica-agente-{hashlib.sha256(str(pathlib.Path(raiz)).encode()).hexdigest()[:12]}"
 
-    def _prefixo(self) -> list[str]:
+    def _prefixo(self, executor: bool = False) -> list[str]:
+        # só a caixa do executor leva o rótulo: o `matar` não derruba um `conferir` que roda fora da trava do agente
         return [
             self.docker, "run", "--rm", "-i", "--init",
             "--user", self.usuario,
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--pids-limit", "1024",
-            "--label", self.rotulo,
+            *(["--label", self.rotulo] if executor else []),
             "-v", f"{self.volume}:{fabrica_agente.base_do_usuario(self.usuario)}",
             "-v", f"{self.casa}:/home/{self.usuario}",
             self.imagem, self.auxiliar,
         ]
+
+    def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
+        return [*self._prefixo(executor=True), "rodar", execucao_id, *comando], "/"
 
     def matar(self) -> None:
         """Derruba as caixas deste worker (o `matar` do auxiliar só alcançaria a caixa nova em que ele roda)."""

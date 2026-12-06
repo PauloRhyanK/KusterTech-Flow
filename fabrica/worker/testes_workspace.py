@@ -346,6 +346,9 @@ class AgenteEmCaixaTest(unittest.TestCase):
         self.assertEqual(cwd, "/")
         self.assertEqual(comando[-4:], ["rodar", "11111111-1111-4111-8111-111111111111", "/opt/claude/claude-2", "-p"])
         self.assertEqual(comando[:2], ["docker", "run"])
+        # só a caixa do executor leva o rótulo que o `matar` procura
+        self.assertEqual(comando[comando.index("--label") + 1], "fabrica.agente=/raiz/w2")
+        self.assertNotIn("--label", self.agente._prefixo())
 
     def test_workers_diferentes_tem_volume_e_rotulo_proprios_e_a_mesma_pasta_de_login(self):
         outro = workspace.AgenteEmCaixa("fabrica-reserva", "/casa/contas", "fabrica-agente", "/raiz/w1", vaga=1)
