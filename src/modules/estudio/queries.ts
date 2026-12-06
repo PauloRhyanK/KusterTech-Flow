@@ -26,6 +26,7 @@ import {
   type PapelNaFolha,
 } from './especialistas'
 import { achadosDaRevisao, rotuloDaPendenciaNoPlano, type ClasseDoAchado } from './plano-mestre'
+import { lerCobertura, resumoDaCobertura } from './cobertura'
 import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
 import type { GastoDaIdeia } from './gasto'
 import {
@@ -282,6 +283,13 @@ export interface RegistroNoPainel {
   fonte?: FonteCitada | null
 }
 
+/** A linha da cobertura do turno; sem nada a dizer (ou turno antigo), nada aparece. */
+function coberturaNaMensagem(v: unknown): Pick<MensagemNaConversa, 'cobertura'> {
+  const c = lerCobertura(v)
+  const resumo = c ? resumoDaCobertura(c) : null
+  return resumo && resumo.texto !== '' ? { cobertura: resumo } : {}
+}
+
 export interface MensagemNaConversa {
   id: string
   autor: 'dono' | 'parceiro' | 'sistema' | 'especialista' | 'critico'
@@ -305,6 +313,8 @@ export interface MensagemNaConversa {
   citacoes?: Record<string, FonteCitada>
   /** Pacote de especificação anexado (zip ou vários arquivos): o que entrou e o que ficou de fora. */
   pacote?: { titulo: string; total: number; caminhos: string[]; naoEntraram: NaoEntrou[] }
+  /** O que o agente viu neste turno (pacotes grandes): a linha discreta sob a resposta; `aviso` só quando algo ficou sem cobertura. */
+  cobertura?: { texto: string; tom: 'neutro' | 'aviso' }
   /** Crítico da conversa (E15b): os achados, que a tela agrupa em bloqueadores, importantes e sugestões. */
   achados?: { classe: ClasseDoAchado; titulo: string; detalhe: string }[]
 }
@@ -503,7 +513,14 @@ export async function obterConversa(
     db.materialDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
     db.turnoDePlanejamento.findMany({
       where: { ideiaId, finalidade: { in: ['conversar', 'especialista'] } },
-      select: { id: true, modelo: true, conta: true, contaPrevista: true, resultado: true },
+      select: {
+        id: true,
+        modelo: true,
+        conta: true,
+        contaPrevista: true,
+        resultado: true,
+        cobertura: true,
+      },
     }),
     fotografar(db, ideia),
     db.pedidoDeEspecialista.findMany({
@@ -671,6 +688,7 @@ export async function obterConversa(
         : {}),
       pergunta: autor === 'parceiro' ? perguntaDe(m.pergunta) : null,
       aberta: m.id === ultimaPergunta?.id && !respondida,
+      ...(autor === 'parceiro' || papel !== null ? coberturaNaMensagem(doTurno?.cobertura) : {}),
       ...(papel === 'critico'
         ? { achados: achadosDoCritico(doTurno ? objeto(doTurno.resultado).achados : undefined) }
         : {}),

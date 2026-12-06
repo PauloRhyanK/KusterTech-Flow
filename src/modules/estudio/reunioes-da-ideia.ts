@@ -20,7 +20,7 @@ import {
   type TrechoParaOuvir,
 } from '@/modules/conhecimento/reunioes'
 import type { FonteEntregue } from './contrato'
-import { montarIndice, textoDosFragmentos, type PacoteNoTurno } from './indice-do-pacote'
+import { montarIndicesDoTurno, textoDosFragmentos, type PacoteNoTurno } from './indice-do-pacote'
 import { ehAudioCurto, escopoPermitido, lerEscopo, podeVerIdeia, type EscopoDaIdeia } from './model'
 import { TRAVA_DA_IDEIA } from './service'
 
@@ -417,9 +417,12 @@ export async function fontesCitadasNaIdeia(
 /**
  * Os pacotes ativos da ideia como o turno os leva: o índice de todos os arquivos (fontes não removidas) e o
  * README da raiz inteiro. O texto vem dos fragmentos da revisão mais recente; sem fragmentos (PDF esperando o
- * K2) o arquivo fica "processando".
+ * K2) o arquivo fica "processando". O teto do índice vale para o turno inteiro (`agrupado` diz se algum virou pastas).
  */
-export async function pacotesDaIdeia(tx: Tx, ideiaId: string): Promise<PacoteNoTurno[]> {
+export async function pacotesDaIdeia(
+  tx: Tx,
+  ideiaId: string,
+): Promise<{ pacotes: PacoteNoTurno[]; agrupado: boolean }> {
   const pacotes = await tx.pacoteDaIdeia.findMany({
     where: { ideiaId, estado: 'ativo' },
     orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
@@ -442,17 +445,14 @@ export async function pacotesDaIdeia(tx: Tx, ideiaId: string): Promise<PacoteNoT
       },
     },
   })
-  return pacotes.map(
-    (p) =>
-      montarIndice({
-        id: p.id,
-        titulo: p.titulo,
-        arquivos: p.fontes.map((f) => {
-          return {
-            caminho: f.caminho!,
-            texto: textoDosFragmentos(f.revisoes[0]?.fragmentos ?? []),
-          }
-        }),
-      }).pacote,
+  return montarIndicesDoTurno(
+    pacotes.map((p) => ({
+      id: p.id,
+      titulo: p.titulo,
+      arquivos: p.fontes.map((f) => ({
+        caminho: f.caminho!,
+        texto: textoDosFragmentos(f.revisoes[0]?.fragmentos ?? []),
+      })),
+    })),
   )
 }

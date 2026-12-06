@@ -620,3 +620,36 @@ describe('pacote na conversa', () => {
     expect(screen.getByText(/logo\.png · tipo não aceito/)).toBeVisible()
   })
 })
+
+describe('cobertura do turno', () => {
+  const comCobertura = (cobertura: { texto: string; tom: 'neutro' | 'aviso' }): TelaDaConversa => ({
+    ...TELA,
+    mensagens: [{ ...TELA.mensagens[1]!, texto: 'Resposta do turno.', cobertura }],
+  })
+
+  test('a linha aparece abaixo da resposta do turno', () => {
+    render(
+      <Conversa
+        tela={comCobertura({ texto: 'Leu 4 arquivos; os outros 33 pelo índice', tom: 'neutro' })}
+      />,
+    )
+    const linha = screen.getByText('Leu 4 arquivos; os outros 33 pelo índice')
+    const resposta = screen.getByText('Resposta do turno.')
+    expect(resposta.compareDocumentPosition(linha) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(linha).toHaveAttribute('data-tom', 'neutro')
+  })
+
+  test('o aviso usa o tom de aviso do kit', () => {
+    render(
+      <Conversa tela={comCobertura({ texto: 'Não achei: 11-MILESTONES/M9.md', tom: 'aviso' })} />,
+    )
+    const linha = screen.getByText('Não achei: 11-MILESTONES/M9.md')
+    expect(linha).toHaveAttribute('data-tom', 'aviso')
+    expect(linha.className).toContain('text-atencao')
+  })
+
+  test('sem cobertura, nenhuma linha', () => {
+    render(<Conversa tela={TELA} />)
+    expect(screen.queryByTestId('cobertura-do-turno')).toBeNull()
+  })
+})

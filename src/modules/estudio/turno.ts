@@ -50,6 +50,7 @@ import {
   type Papel,
 } from './especialistas'
 import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
+import { coberturaDoTurno, type Cobertura } from './cobertura'
 import type { PacoteNoTurno } from './indice-do-pacote'
 import {
   fontesEntregues,
@@ -460,7 +461,12 @@ async function montarPacote(
   ideia: LinhaDaIdeia,
   motivo: 'mensagem' | 'continuar',
   lida: FotoLida,
-): Promise<{ pacote: PacoteDaConversa; ateSeq: bigint | null; ferramentas: FerramentasDoTurno }> {
+): Promise<{
+  pacote: PacoteDaConversa
+  ateSeq: bigint | null
+  ferramentas: FerramentasDoTurno
+  cobertura: Cobertura
+}> {
   const escopo = lerEscopo(ideia.escopo)
   const [painel, recentes, clientes, projetos, cliente, projeto, canvas] = await Promise.all([
     lerPainel(tx, ideia.id),
@@ -543,7 +549,23 @@ async function montarPacote(
       : null
   const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
   const { reunioes, deFora: reunioesDeFora } = await reunioesDaIdeia(tx, ideia.id)
-  const pacotes = await pacotesDaIdeia(tx, ideia.id)
+  const { pacotes, agrupado } = await pacotesDaIdeia(tx, ideia.id)
+  const telasDoPacote = canvas ? await telasNoPacote(tx, canvas.telas) : null
+  const cobertura = coberturaDoTurno({
+    pacotes,
+    agrupado,
+    reunioes: reunioes.map((r) => ({
+      titulo: r.titulo,
+      cortada: r.cortada,
+      trechos: r.trechos.length,
+    })),
+    deFora: reunioesDeFora,
+    telasSemHtml: (telasDoPacote ?? []).filter((t) => t.html === '' && t.htmlCortado).length,
+    mensagensForaDaJanela: Math.max(
+      0,
+      (await tx.mensagemDaIdeia.count({ where: { ideiaId: ideia.id } })) - recentes.length,
+    ),
+  })
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
       {
@@ -564,6 +586,7 @@ async function montarPacote(
   return {
     ateSeq,
     ferramentas,
+    cobertura,
     pacote: {
       ideia: {
         titulo: ideia.titulo,
@@ -592,7 +615,7 @@ async function montarPacote(
       ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
-      canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
+      canvas: telasDoPacote ? { telas: telasDoPacote } : null,
       reunioes,
       reunioesDeFora,
       pacotes,
@@ -1157,9 +1180,17 @@ async function montarPacoteDoEspecialista(
   ideia: LinhaDaIdeia,
   pedido: PedidoDeEspecialistaLido & { papel: Papel },
   lida: FotoLida,
-): Promise<{ pacote: PacoteDoEspecialista; ferramentas: FerramentasDoTurno }> {
+): Promise<{
+  pacote: PacoteDoEspecialista
+  ferramentas: FerramentasDoTurno
+  cobertura: Cobertura
+}> {
   // as ferramentas manuais pedidas pelo dono são para o parceiro; o especialista fica com as automáticas
-  const { pacote: base, ferramentas } = await montarPacote(tx, ideia, 'mensagem', {
+  const {
+    pacote: base,
+    ferramentas,
+    cobertura,
+  } = await montarPacote(tx, ideia, 'mensagem', {
     ...lida,
     pedidasPeloDono: [],
   })
@@ -1168,6 +1199,7 @@ async function montarPacoteDoEspecialista(
   const web = pedido.papel !== 'auditoria' && ferramentas.web
   return {
     ferramentas: { liberadas, web, chamadas: [], fontes: ferramentas.fontes },
+    cobertura,
     pacote: {
       ideia: base.ideia,
       papel: pedido.papel,
@@ -1431,6 +1463,7 @@ export async function pegarTurnoDaConversa(
                 podePerguntar: false,
                 // o pedido vai junto: as falhas contam por pedido
                 ferramentas: json({ ...ferramentas, pedidoId: pedido.id }),
+                cobertura: json(montado.cobertura),
                 modelo: escolha.modelo,
                 conta: escolha.conta,
                 contaPrevista: rotada.contaPrevista,
@@ -1512,6 +1545,7 @@ export async function pegarTurnoDaConversa(
           podePerguntar: true,
           ateSeq,
           ferramentas: json(ferramentas),
+          cobertura: json(montado.cobertura),
           modelo: escolha.modelo,
           conta: escolha.conta,
           contaPrevista: rotada.contaPrevista,

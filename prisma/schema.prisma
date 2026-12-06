@@ -1996,6 +1996,8 @@ model TurnoDePlanejamento {
   ideiaId         String?
   /// Ferramentas que o Flow executou para o parceiro neste turno (Estúdio).
   ferramentas     Json?
+  /// O que o agente viu neste turno (pacotes grandes): lidos inteiros, só pelo índice, pedidos, de fora.
+  cobertura       Json?
   /// Turno `consolidar` (E13a): a base do painel quando o turno foi pego; a revisão nasce sobre ela.
   baseDoPainel    Json?
   /// Turno `testar` (E20): as comparações visuais que a tarefa pediu ([{ indice, telaId, versaoId, motivo? }],

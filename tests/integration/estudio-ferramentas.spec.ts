@@ -451,6 +451,29 @@ describe('ferramenta ler_material', () => {
     ])
   })
 
+  test('a cobertura do turno nasce com o índice e registra o que o agente pediu', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/a.md', texto: '# A\numa' },
+      { caminho: 'cais/b.md', texto: 'b' },
+    ])
+    const t = await turno()
+    const antes = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t.execucaoId } })
+    expect(antes.cobertura).toMatchObject({ peloIndice: 2, lidos: [], naoLidos: [] })
+    await usar(t.execucaoId, {
+      ferramenta: 'ler_material',
+      caminhos: [
+        { pacoteId, caminho: 'cais/a.md' },
+        { pacoteId, caminho: 'cais/nao-tem.md' },
+      ],
+    })
+    const depois = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t.execucaoId } })
+    expect(depois.cobertura).toMatchObject({
+      lidos: ['cais/a.md'],
+      naoLidos: ['cais/nao-tem.md'],
+    })
+  })
+
   test('sem pacote ativo na ideia a ferramenta não está liberada', async () => {
     await ideia()
     const r = await usar((await turno()).execucaoId, pedido(randomUUID(), 'cais/a.md'))

@@ -45,6 +45,7 @@ import {
   type MotivoDaConsolidacao,
   type VezDoPlanoMestre,
 } from './plano-mestre'
+import { coberturaDoTurno, type Cobertura } from './cobertura'
 import type { PacoteNoTurno } from './indice-do-pacote'
 import {
   fontesEntregues,
@@ -325,7 +326,8 @@ async function partesDoPacote(tx: Tx, ideia: LinhaDaIdeia, plano: LinhaDoPlano) 
   }
   const lerProjeto = escopo.projetos.includes(plano.projetoId)
   const reunioes = await reunioesDaIdeia(tx, ideia.id)
-  const pacotes = await pacotesDaIdeia(tx, ideia.id)
+  const { pacotes, agrupado } = await pacotesDaIdeia(tx, ideia.id)
+  const totalDeMensagens = await tx.mensagemDaIdeia.count({ where: { ideiaId: ideia.id } })
   const padrao =
     projeto.repositorios.find((r) => r.id === plano.repositorioId) ?? projeto.repositorios[0]
   return {
@@ -360,6 +362,8 @@ async function partesDoPacote(tx: Tx, ideia: LinhaDaIdeia, plano: LinhaDoPlano) 
     repositorio: lerProjeto ? (padrao?.nomeCompleto ?? null) : null,
     reunioes,
     pacotes,
+    agrupado,
+    mensagensForaDaJanela: Math.max(0, totalDeMensagens - mensagens.length),
   }
 }
 
@@ -391,10 +395,22 @@ async function montarPacoteDaConsolidacao(
   ideia: LinhaDaIdeia,
   plano: LinhaDoPlano,
   motivo: MotivoDaConsolidacao,
-): Promise<PacoteDaConsolidacao> {
+): Promise<{ pacote: PacoteDaConsolidacao; cobertura: Cobertura }> {
   const partes = await partesDoPacote(tx, ideia, plano)
   const ultima = partes.revisoes.at(-1)
-  return {
+  const cobertura = coberturaDoTurno({
+    pacotes: partes.pacotes,
+    agrupado: partes.agrupado,
+    reunioes: partes.reunioes.reunioes.map((r) => ({
+      titulo: r.titulo,
+      cortada: r.cortada,
+      trechos: r.trechos.length,
+    })),
+    deFora: partes.reunioes.deFora,
+    telasSemHtml: 0,
+    mensagensForaDaJanela: partes.mensagensForaDaJanela,
+  })
+  const pacote: PacoteDaConsolidacao = {
     ideia: partes.ideia,
     motivo,
     painel: partes.painel,
@@ -421,6 +437,7 @@ async function montarPacoteDaConsolidacao(
     reunioesDeFora: partes.reunioes.deFora,
     pacotes: partes.pacotes,
   }
+  return { pacote, cobertura }
 }
 
 async function montarPacoteDaCritica(
@@ -499,8 +516,8 @@ export async function turnoDoPlanoMestre(
   // consolidar segue o parceiro (E22); web e navegador só com o Claude no P3
   const pacote =
     rotada.escolha.executor === 'claude'
-      ? montado
-      : { ...montado, ferramentas: { ...montado.ferramentas, web: false } }
+      ? montado.pacote
+      : { ...montado.pacote, ferramentas: { ...montado.pacote.ferramentas, web: false } }
   // a base do painel que o parceiro leu: a revisão nasce sobre ela (o que o dono aprovar depois a desatualiza)
   const { base } = await painelDoPlano(tx, ideia.id, plano)
   const turno = await tx.turnoDePlanejamento.create({
@@ -515,6 +532,7 @@ export async function turnoDoPlanoMestre(
         chamadas: [],
         fontes: fontesEntregues(pacote.reunioes),
       }),
+      cobertura: json(montado.cobertura),
       modelo: rotada.escolha.modelo,
       conta: rotada.escolha.conta,
       contaPrevista: rotada.contaPrevista,

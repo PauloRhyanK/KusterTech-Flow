@@ -172,7 +172,7 @@ describe('anexarPacote', () => {
     await db.$transaction(async (tx) => {
       // as fontes do pacote saem das vagas de reuniões; o índice do pacote as cobre
       expect(await reunioesDaIdeia(tx, ideiaId)).toEqual({ reunioes: [], deFora: [] })
-      expect((await pacotesDaIdeia(tx, ideiaId))[0]?.indice).toHaveLength(3)
+      expect((await pacotesDaIdeia(tx, ideiaId)).pacotes[0]?.indice).toHaveLength(3)
     })
     await removerPacote(admin, r.pacoteId, AGORA)
     expect(
@@ -184,7 +184,7 @@ describe('anexarPacote', () => {
       'removido',
     )
     await db.$transaction(async (tx) => {
-      expect(await pacotesDaIdeia(tx, ideiaId)).toEqual([])
+      expect(await pacotesDaIdeia(tx, ideiaId)).toEqual({ pacotes: [], agrupado: false })
     })
   })
 })

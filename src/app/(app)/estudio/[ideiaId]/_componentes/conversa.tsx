@@ -254,6 +254,18 @@ function Mensagem({
             {m.texto}
           </div>
         ) : null}
+        {m.cobertura ? (
+          <p
+            data-testid="cobertura-do-turno"
+            data-tom={m.cobertura.tom}
+            className={cn(
+              'mt-1.5 text-xs',
+              m.cobertura.tom === 'aviso' ? 'text-atencao' : 'text-text-secondary',
+            )}
+          >
+            {m.cobertura.texto}
+          </p>
+        ) : null}
         {desenhos ? (
           <CartoesDeDesenho ideiaId={ideiaId} desenhos={desenhos} canvas={canvas} />
         ) : null}

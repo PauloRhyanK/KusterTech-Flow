@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { montarIndice, tituloDoArquivo } from './indice-do-pacote'
+import { montarIndice, montarIndicesDoTurno, tituloDoArquivo } from './indice-do-pacote'
 
 const pacote = (arquivos: { caminho: string; texto: string | null }[]) => ({
   id: 'p1',
@@ -97,5 +97,44 @@ describe('montarIndice', () => {
   test('o teto é um parâmetro', () => {
     const { agrupado } = montarIndice(pacote([{ caminho: 'a/b.md', texto: 'x' }]), 10)
     expect(agrupado).toBe(true)
+  })
+
+  test('pastas ainda acima do teto agrupam só pelo primeiro nível', () => {
+    const arquivos = Array.from({ length: 400 }, (_, i) => ({
+      caminho: `n${i % 40}/sub-pasta-bem-comprida-${i % 97}/arquivo-${i}.md`,
+      texto: 'x',
+    }))
+    const { pacote: p, agrupado } = montarIndice(pacote(arquivos), 1_500)
+    expect(agrupado).toBe(true)
+    expect(p.pastas).toHaveLength(40)
+    expect(p.pastas!.every((x) => !x.pasta.includes('/'))).toBe(true)
+    expect(p.pastas!.reduce((n, x) => n + x.arquivos, 0)).toBe(400)
+  })
+})
+
+describe('montarIndicesDoTurno', () => {
+  const grande = (id: string, n: number) => ({
+    id,
+    titulo: id,
+    arquivos: Array.from({ length: n }, (_, i) => ({
+      caminho: `pasta/documento-${i}.md`,
+      texto: `# T${i}`,
+    })),
+  })
+
+  test('o teto vale para o turno inteiro: o segundo pacote usa o que sobrou', () => {
+    const um = montarIndice(grande('a', 60), 100_000).pacote
+    const tamanho = JSON.stringify(um.indice).length
+    const r = montarIndicesDoTurno([grande('a', 60), grande('b', 60)], tamanho + 100)
+    expect(r.pacotes[0]!.indice).not.toBeNull()
+    expect(r.pacotes[1]!.indice).toBeNull()
+    expect(r.pacotes[1]!.pastas).toEqual([{ pasta: 'pasta', arquivos: 60 }])
+    expect(r.agrupado).toBe(true)
+  })
+
+  test('cabendo tudo, nada agrupa', () => {
+    const r = montarIndicesDoTurno([grande('a', 3), grande('b', 3)], 12_000)
+    expect(r.agrupado).toBe(false)
+    expect(r.pacotes.every((p) => p.indice !== null)).toBe(true)
   })
 })

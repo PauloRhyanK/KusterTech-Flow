@@ -74,13 +74,47 @@ export function montarIndice(
   if (JSON.stringify(indice).length <= teto) {
     return { pacote: { ...base, indice, pastas: null }, agrupado: false }
   }
+  const pastas = agruparPorPasta(pacote.arquivos, pastaDe)
+  // ainda acima do teto: só o primeiro nível de cada pasta
+  const final =
+    JSON.stringify(pastas).length <= teto
+      ? pastas
+      : agruparPorPasta(pacote.arquivos, (c) => (c.includes('/') ? c.split('/')[0]! : ''))
+  return { pacote: { ...base, indice: null, pastas: final }, agrupado: true }
+}
+
+function agruparPorPasta(
+  arquivos: Arquivo[],
+  pastaDoCaminho: (caminho: string) => string,
+): { pasta: string; arquivos: number }[] {
   const porPasta = new Map<string, number>()
-  for (const a of pacote.arquivos) {
-    const p = pastaDe(a.caminho)
+  for (const a of arquivos) {
+    const p = pastaDoCaminho(a.caminho)
     porPasta.set(p, (porPasta.get(p) ?? 0) + 1)
   }
-  const pastas = [...porPasta]
+  return [...porPasta]
     .map(([pasta, arquivos]) => ({ pasta, arquivos }))
     .sort((a, b) => a.pasta.localeCompare(b.pasta))
-  return { pacote: { ...base, indice: null, pastas }, agrupado: true }
+}
+
+const tamanhoDoIndice = (p: PacoteNoTurno): number => JSON.stringify(p.indice ?? p.pastas).length
+
+/**
+ * Os índices de todos os pacotes ativos do turno: o teto de caracteres vale para o turno inteiro, não por pacote.
+ * Cada pacote usa o que sobrou do anterior; `agrupado` quando algum virou lista de pastas.
+ */
+export function montarIndicesDoTurno(
+  pacotes: { id: string; titulo: string; arquivos: Arquivo[] }[],
+  teto = TETO_DO_INDICE,
+): { pacotes: PacoteNoTurno[]; agrupado: boolean } {
+  let resta = teto
+  let agrupado = false
+  const saida: PacoteNoTurno[] = []
+  for (const p of pacotes) {
+    const m = montarIndice(p, Math.max(resta, 0))
+    resta -= tamanhoDoIndice(m.pacote)
+    agrupado = agrupado || m.agrupado
+    saida.push(m.pacote)
+  }
+  return { pacotes: saida, agrupado }
 }
