@@ -1081,7 +1081,7 @@ export async function recusarPedido(
 const TESTE_JA_DECIDIDO = 'A demanda não espera mais a decisão do teste.'
 
 /**
- * O teste falhou duas vezes e o Paulo entrega o que funciona: a demanda segue o caminho do teste
+ * O teste reprovou e o Paulo entrega o que funciona: a demanda segue o caminho do teste
  * que passa (a testada é concluída e a Fábrica faz a entrega) e o que faltou vira uma demanda nova
  * no mesmo projeto e repositório, aberta como qualquer demanda da tela. Tudo numa transação, com a
  * linha da demanda travada: o segundo clique encontra a demanda fora de `teste_falhou` e é recusado
