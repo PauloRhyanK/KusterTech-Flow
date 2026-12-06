@@ -174,4 +174,41 @@ describe('PainelDeOperacao', () => {
     expect(linhas[0]).toHaveTextContent('Máquinas')
     expect(linhas[0]).toHaveTextContent('tudo certo')
   })
+
+  test('um cartão por aparelho, com os workers dentro; o Mac de tampa fechada aparece dormindo', () => {
+    render(
+      <PainelDeOperacao
+        painel={montarPainel(
+          {
+            demandas: [],
+            maquinas: [
+              {
+                nome: 'mac-1',
+                ultimoSinalEm: min(-5),
+                tarefa: 'filtro · Busca',
+                aparelho: { nome: 'mac', portatil: true },
+              },
+              {
+                nome: 'oficina-1',
+                ultimoSinalEm: AGORA,
+                tarefa: null,
+                aparelho: { nome: 'oficina', portatil: false },
+              },
+            ],
+            noArHoje: [],
+          },
+          AGORA,
+        )}
+      />,
+    )
+    expect(screen.getByText('Aparelhos')).toBeInTheDocument()
+    const mac = screen.getByText('mac').closest('li')!
+    expect(mac).toHaveAttribute('data-estado', 'dormindo')
+    expect(within(mac).getByText(/^Dormindo · espera até \d\d:\d\d$/)).toBeInTheDocument()
+    expect(within(mac).getByText('Parou em · filtro · Busca')).toBeInTheDocument()
+    expect(within(mac).getByText('dormindo')).toBeInTheDocument()
+    const oficina = screen.getByText('oficina').closest('li')!
+    expect(within(oficina).getByText('oficina-1')).toBeInTheDocument()
+    expect(within(oficina).getByText('1 worker · 0 trabalhando')).toBeInTheDocument()
+  })
 })
