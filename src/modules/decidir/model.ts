@@ -311,7 +311,7 @@ export function respostasDoItem(
 }
 
 const BOTOES_DO_TESTE_QUE_FALHOU =
-  'Retomar: um agente corrige o que falhou e o teste roda de novo.\n' +
+  'Retomar: o teste roda outra vez no mesmo código (serve quando a falha foi passageira).\n' +
   'Entregar o que funciona: a demanda segue para a entrega como está, e o que faltou vira uma demanda nova.\n' +
   'Encerrar a demanda: ela fecha como está, sem correção.'
 

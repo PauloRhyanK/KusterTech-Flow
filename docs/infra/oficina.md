@@ -204,13 +204,10 @@ Na página da demanda, o botão se chama "Tentar de novo". O cartão da tela Dec
 
 **Reprovação (`falhou`)**
 
-- Depois da primeira, a demanda fica parada em `desenvolvida`. Nenhum teste novo roda.
-- A conversa é recusada. "Tentar de novo" também é recusado ("A demanda não está parada.").
-- A única ação conhecida é "Encerrar demanda" e abrir outra.
-- Isso parece defeito do motor e pede uma demanda própria.
-- Não há caminho conhecido para a demanda voltar a `testada`.
-- Pela regra do código, a segunda reprovação (`LIMITE_DE_FALHAS_DO_TESTE = 2`) pararia a demanda em `teste_falhou`, com "O teste no navegador falhou duas vezes". Não conte que ela venha sozinha.
-- Nesse caso, "Tentar de novo" fica na faixa da página da demanda e não zera a contagem. "Entregar o que funciona" fica no cartão da tela Decidir. Para encerrar, use o cartão ou "Encerrar demanda" na página.
+- A demanda fica na etapa `testada`, esperando o dono (`teste_falhou`), com o resumo do teste. Vale desde a primeira reprovação.
+- "Tentar de novo" roda o teste outra vez no mesmo código: serve quando a falha foi passageira. Ele não conserta nada.
+- "Entregar o que funciona" segue para a entrega como está e abre uma demanda com o que faltou. "Encerrar" fecha como está.
+- A Fábrica ainda não cria sozinha a etapa de conserto depois de uma reprovação: quando o defeito é real, entregue o que funciona ou abra a demanda do conserto.
 
 **Falhas técnicas**
 
@@ -265,7 +262,7 @@ Nos dois últimos casos, corrija a causa. Se mudou o `worker.env`, reinicie o wo
    - Causa: a captura não sai. Uma captura acima de 4 MB é descartada em silêncio. Um `passou` sem captura de computador e de celular é recusado pelo Flow e vira `saida_invalida`.
    - O que fazer: veja qual dos dois caminhos é.
      - Falha técnica (`saida_invalida`, `a resposta do agente não está no formato pedido`): a nova tentativa é automática e conta para o limite de três.
-     - Reprovação (`falhou`, com a lista de problemas, como `não deu para capturar a tela` ou `faltaram capturas`): o teste não se repete e a demanda fica parada em `desenvolvida`, como descrito acima. A regra das duas reprovações só valeria se ela voltasse a `testada`.
+     - Reprovação (`falhou`, com a lista de problemas, como `não deu para capturar a tela` ou `faltaram capturas`): a demanda espera o dono na etapa `testada`, como descrito acima.
 
 ## Limpeza diária
 

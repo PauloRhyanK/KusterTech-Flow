@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import sys
 import threading
 
@@ -100,6 +101,29 @@ def _prazo_valido(prazo) -> bool:
     return isinstance(prazo, int) and not isinstance(prazo, bool) and 60 <= prazo <= 7200
 
 
+MAX_ARQUIVOS_NO_COMANDO = 400
+
+
+def comando_do_pr(texto_da_base: str | None, mudados: list[str]):
+    """A verificação enxuta do PR: `verificacaoDoPr.comando` da config **da base** (o agente não afrouxa a própria
+    verificação), com `$ARQUIVOS` trocado pelos arquivos que o PR muda. None sem a chave (vale o comando da etapa);
+    str com o motivo se a chave está lá e é inválida. A suíte inteira fica para o lote da noite."""
+    try:
+        dados = json.loads(texto_da_base or "")
+    except ValueError:
+        return None
+    if not isinstance(dados, dict) or "verificacaoDoPr" not in dados:
+        return None
+    # PR enorme: a lista não cabe num argumento do shell (128 KB no Linux); vale o comando da etapa
+    if len(mudados) > MAX_ARQUIVOS_NO_COMANDO:
+        return None
+    bloco = dados["verificacaoDoPr"]
+    comando = bloco.get("comando") if isinstance(bloco, dict) else None
+    if not isinstance(comando, str) or not comando.strip():
+        return {"erro": "verificacaoDoPr inválida em .fabrica/config.json (esperado: {\"comando\": \"...\"})"}
+    return {"comando": comando.replace("$ARQUIVOS", " ".join(shlex.quote(m) for m in mudados))}
+
+
 # um push durante o gate não é falha: a tarefa perdeu o sentido e o Flow oferece o SHA novo
 HEAD_MUDOU = {"tipo": "cancelada"}
 
@@ -112,12 +136,14 @@ def verificar(
     try:
         if ws.head(copia) != tarefa["sha"]:
             return HEAD_MUDOU
-        if any(a == PASTA_DAS_TELAS or a.startswith(PASTA_DAS_TELAS + "/") for a in ws.arquivos_do_diff(copia, base)):
+        mudados = ws.arquivos_do_diff(copia, base)
+        if any(a == PASTA_DAS_TELAS or a.startswith(PASTA_DAS_TELAS + "/") for a in mudados):
             return {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": 1, "saida": TELAS_NO_PR}
         conteiner = config_do_repo(copia.limpa).get("verificacao")
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}
-        conteiner = _com_o_prazo_da_base(conteiner, ws.ler_na_base(copia, base, ".fabrica/config.json"))
+        config_da_base = ws.ler_na_base(copia, base, ".fabrica/config.json")
+        conteiner = _com_o_prazo_da_base(conteiner, config_da_base)
         # F2a da esteira: verifica o PR juntado com o main atual (sem push); o `shaBase` diz qual main foi usado
         sha_base = ws.sha_da_base(copia, base)
         alvo = tarefa["sha"]
@@ -131,8 +157,13 @@ def verificar(
             alvo = ws.commitar_local(copia, "fabrica: verificação sobre o main")
         # o `preparo` da config (instalar dependências) é aplicado pelo verificador do kit
         # F2a: uma verificação por vez em cada máquina; o prazo só conta depois da vaga
+        # só os arquivos que existem no que vai ser verificado: o apagado não tem teste para rodar
+        do_pr = comando_do_pr(config_da_base, sorted(a for a in mudados if (copia.limpa / a).is_file()))
+        if do_pr is not None and "erro" in do_pr:
+            return {"tipo": "erro_de_configuracao", "motivo": do_pr["erro"]}
+        comando = do_pr["comando"] if do_pr else tarefa["verificacao"]
         with (vaga or contextlib.nullcontext)():
-            r = verificador(str(copia.limpa), alvo, tarefa["verificacao"], conteiner=conteiner)
+            r = verificador(str(copia.limpa), alvo, comando, conteiner=conteiner)
         if r.get("interno") or r.get("imagemIndisponivel"):
             # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código
             return {"tipo": "falha_tecnica", "motivo": f"verificador: {str(r.get('saida') or '')[:300]}".strip()}

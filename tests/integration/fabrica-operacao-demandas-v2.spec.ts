@@ -486,6 +486,30 @@ describe('sincronizarDemandasV2', () => {
     expect(etapa.orcamentoDesde.getTime()).toBeGreaterThan(antes.getTime())
   })
 
+  test('a trava da máquina que vai ao dono: a demanda trava de novo com o motivo novo (vira item do Decidir)', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const daMaquina = 'a máquina falhou 10 vezes seguidas na verificação: estourou o tempo'
+    await db.etapaOperacional.updateMany({ data: { estado: 'bloqueada', motivo: daMaquina } })
+    const motivo = async () =>
+      (await db.demanda.findUniqueOrThrow({ where: { id } })).esperaMotivo ?? ''
+    await sincronizarDemandasV2(AGORA)
+    expect(await motivo()).toContain(daMaquina)
+    const travas = () => db.eventoDaDemanda.count({ where: { demandaId: id, tipo: 'travada' } })
+    expect(await travas()).toBe(1)
+
+    const aoDono =
+      'precisa do dono: a máquina continua falhando depois de 3 voltas automáticas (estourou o tempo)'
+    await db.etapaOperacional.updateMany({ data: { motivo: aoDono } })
+    await sincronizarDemandasV2(AGORA)
+    expect(await demanda(id)).toMatchObject({ espera: 'travada' })
+    expect(await motivo()).toContain(aoDono)
+    expect(await travas()).toBe(2)
+    // e não repete
+    await sincronizarDemandasV2(AGORA)
+    expect(await travas()).toBe(2)
+  })
+
   test('versão ilegível não é gravada', async () => {
     const lixo = (async () => new Response('<html>', { status: 200 })) as unknown as typeof fetch
     expect(await conferirVersoesAutomaticas(AGORA, lixo)).toBe(0)

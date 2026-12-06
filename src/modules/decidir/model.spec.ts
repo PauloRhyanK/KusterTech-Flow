@@ -493,7 +493,7 @@ describe('explicarTrava', () => {
 describe('textoDaTrava', () => {
   it('teste que falhou explica o que cada botão faz, depois do resumo do teste', () => {
     expect(textoDaTrava('teste_falhou', 'Quase tudo funciona.\n')).toBe(
-      'Quase tudo funciona.\n\nRetomar: um agente corrige o que falhou e o teste roda de novo.\n' +
+      'Quase tudo funciona.\n\nRetomar: o teste roda outra vez no mesmo código (serve quando a falha foi passageira).\n' +
         'Entregar o que funciona: a demanda segue para a entrega como está, e o que faltou vira uma demanda nova.\n' +
         'Encerrar a demanda: ela fecha como está, sem correção.',
     )

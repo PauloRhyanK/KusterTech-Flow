@@ -1,7 +1,6 @@
 import type { z } from 'zod'
 import type { eventoDaFabricaSchema, eventoDaFabricaV2Schema } from './contrato'
 import {
-  LIMITE_DE_FALHAS_DO_TESTE,
   LIMITE_DE_RECUSAS_DO_DESENHO,
   concluirEtapaAtual,
   esperaOPaulo,
@@ -45,7 +44,7 @@ export type EventoAplicavel =
   | { tipo: 'concluida_so_com_desenho'; dados: Record<string, never> }
   /** A última parte chegou ao ar (regra da seção 4); só o Flow, e só na etapa "No ar". */
   | { tipo: 'no_ar'; dados: Record<string, never> }
-  /** O teste falhou duas vezes e o Paulo entrega o que funciona; `filha` é a demanda do que faltou. */
+  /** O teste reprovou e o Paulo entrega o que funciona; `filha` é a demanda do que faltou. */
   | { tipo: 'entrega_parcial'; dados: { filha: string } }
   /** O Paulo conferiu as telas (projeto sem teste no navegador): a testada é concluída. */
   | { tipo: 'telas_conferidas'; dados: Record<string, never> }
@@ -324,25 +323,14 @@ export function aplicarEvento(
         if (!completo) return recusa('O teste precisa de capturas de desktop e celular.')
         return concluir(estado)
       }
-      const falhas = estado.falhasDoTeste + 1
-      const posicao = ctx.etapas.findIndex((e) => e.marco === 'desenvolvida')
-      if (falhas >= LIMITE_DE_FALHAS_DO_TESTE || posicao < 0) {
-        return aceita({
-          ...estado,
-          falhasDoTeste: falhas,
-          espera: 'teste_falhou',
-          esperaMotivo: d.resumo,
-        })
-      }
-      const volta = ctx.etapas[posicao]!
-      const ordem = ctx.etapas.map((e) => e.chave)
+      // a reprovação vai ao dono na hora (tentar de novo, entregar o que funciona ou encerrar). Antes, a primeira
+      // devolvia a demanda ao desenvolvimento para o kit antigo consertar; no motor atual ninguém cria a etapa de
+      // conserto, e a demanda ficava parada em silêncio.
       return aceita({
         ...estado,
-        falhasDoTeste: falhas,
-        etapaAtual: volta.chave,
-        concluidas: estado.concluidas.filter((c) => ordem.indexOf(c) < posicao),
-        espera: null,
-        esperaMotivo: null,
+        falhasDoTeste: estado.falhasDoTeste + 1,
+        espera: 'teste_falhou',
+        esperaMotivo: d.resumo,
       })
     }
     case 'retomada':

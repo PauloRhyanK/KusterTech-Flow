@@ -132,6 +132,107 @@ class VerificarTest(Base):
         self.assertEqual(r, {"tipo": "verificacao", "sha": self.sha, "codigo": 0, "shaBase": main})
         self.assertEqual(chamadas, [(self.sha, "pnpm test", {"imagem": "node:22"}, True)])
 
+    def config_na_base(self, config: dict):
+        """Grava o `.fabrica/config.json` no main (a config que vale para o gate é a da base)."""
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / ".fabrica" / "config.json").write_text(json.dumps(config))
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "config", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+
+    def comando_rodado(self, tarefa=None):
+        comandos = []
+
+        def verificador(repo_dir, sha, comando, *, conteiner):
+            comandos.append(comando)
+            return {"sha": sha, "codigo": 0, "saida": "ok"}
+
+        gates.verificar(tarefa or self.tarefa(), self.ws, self.url, "main", None, verificador)
+        return comandos[0]
+
+    def test_verificacao_do_pr_da_base_troca_o_comando_da_etapa_e_recebe_os_arquivos_do_pr(self):
+        self.config_na_base({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "pnpm lint && pnpm vitest related --run $ARQUIVOS"},
+        })
+        self.assertEqual(self.comando_rodado(), "pnpm lint && pnpm vitest related --run novo.ts")
+
+    def test_verificacao_do_pr_vale_tambem_para_o_pr_de_sessao(self):
+        self.config_na_base({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "pnpm vitest related --run $ARQUIVOS"},
+        })
+        tarefa = self.tarefa(verificacao="pnpm format:check && pnpm test", branch="fabrica/22222222")
+        self.assertEqual(self.comando_rodado(tarefa), "pnpm vitest related --run novo.ts")
+
+    def test_arquivo_com_espaco_vai_entre_aspas_e_o_apagado_fica_de_fora(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "fabrica/22222222", cwd=semente)
+        (semente / "com espaco.ts").write_text("export const y = 2\n")
+        git("rm", "-q", "LEIA.md", cwd=semente)
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "mais", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        self.sha = git("rev-parse", "HEAD", cwd=semente)
+        self.config_na_base({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "x $ARQUIVOS"},
+        })
+        self.assertEqual(self.comando_rodado(), "x 'com espaco.ts' novo.ts")
+
+    def test_arquivo_com_acento_entra_na_lista(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "fabrica/22222222", cwd=semente)
+        (semente / "ação.ts").write_text("export const z = 3\n")
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "acento", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        self.sha = git("rev-parse", "HEAD", cwd=semente)
+        self.config_na_base({"verificacao": {"imagem": "node:22"}, "verificacaoDoPr": {"comando": "x $ARQUIVOS"}})
+        self.assertEqual(self.comando_rodado(), "x 'ação.ts' novo.ts")
+
+    def test_pr_que_so_apaga_arquivo_roda_o_comando_sem_arquivos(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "fabrica/22222222", cwd=semente)
+        git("rm", "-q", "novo.ts", "LEIA.md", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "apaga", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        self.sha = git("rev-parse", "HEAD", cwd=semente)
+        self.config_na_base({"verificacao": {"imagem": "node:22"}, "verificacaoDoPr": {"comando": "x $ARQUIVOS fim"}})
+        self.assertEqual(self.comando_rodado(), "x  fim")
+
+    def test_pr_enorme_cai_no_comando_da_etapa(self):
+        texto = json.dumps({"verificacao": {}, "verificacaoDoPr": {"comando": "x $ARQUIVOS"}})
+        muitos = [f"a{i}.ts" for i in range(gates.MAX_ARQUIVOS_NO_COMANDO + 1)]
+        self.assertIsNone(gates.comando_do_pr(texto, muitos))
+        self.assertEqual(gates.comando_do_pr(texto, muitos[:2]), {"comando": "x a0.ts a1.ts"})
+
+    def test_sem_verificacao_do_pr_na_base_vale_o_comando_da_etapa(self):
+        self.assertEqual(self.comando_rodado(), "pnpm test")
+
+    def test_verificacao_do_pr_so_no_commit_do_pr_nao_vale(self):
+        """O agente não afrouxa a própria verificação: a chave tem de estar na base."""
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-q", "fabrica/22222222", cwd=semente)
+        (semente / ".fabrica" / "config.json").write_text(json.dumps({
+            "verificacao": {"imagem": "node:22"},
+            "verificacaoDoPr": {"comando": "true"},
+        }))
+        git("add", "-A", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "afrouxa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/22222222", cwd=semente)
+        self.sha = git("rev-parse", "HEAD", cwd=semente)
+        self.assertEqual(self.comando_rodado(), "pnpm test")
+
+    def test_verificacao_do_pr_invalida_e_erro_de_configuracao(self):
+        for invalida in ("pnpm test", {"comando": ""}, {"comando": 3}, {}, None):
+            with self.subTest(invalida=invalida):
+                self.config_na_base({"verificacao": {"imagem": "node:22"}, "verificacaoDoPr": invalida})
+                r = gates.verificar(self.tarefa(), self.ws, self.url, "main", None, lambda *a, **k: {"codigo": 0})
+                self.assertEqual(r["tipo"], "erro_de_configuracao")
+                self.assertIn("verificacaoDoPr", r["motivo"])
+
     def test_prazo_maior_da_base_vale_para_o_pr_aberto_antes(self):
         # o PR foi aberto antes de a base dar mais tempo à verificação: não pode estourar com o prazo velho
         semente = pathlib.Path(tempfile.mkdtemp()) / "s"
@@ -314,3 +415,55 @@ class RevisarTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComandoDoFlowTest(unittest.TestCase):
+    """O `verificacaoDoPr` do próprio Flow, rodado de verdade no bash com o `pnpm` trocado por um eco."""
+
+    def rodar(self, arquivos):
+        raiz = pathlib.Path(__file__).resolve().parents[2]
+        config = json.loads((raiz / ".fabrica" / "config.json").read_text())
+        texto = json.dumps({"verificacaoDoPr": config["verificacaoDoPr"]})
+        comando = gates.comando_do_pr(texto, arquivos)["comando"]
+        pasta = tempfile.mkdtemp()
+        r = subprocess.run(
+            ["bash", "-c", 'pnpm() { printf "PNPM"; printf " [%s]" "$@"; echo; }; ' + comando],
+            capture_output=True, text=True, cwd=pasta,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(list(pathlib.Path(pasta).iterdir()), [], "o comando não pode criar arquivo")
+        return r.stdout.splitlines()
+
+    def test_mudanca_comum_roda_so_os_testes_ligados(self):
+        linhas = self.rodar(["src/a.ts", "tests/integration/x.spec.ts"])
+        self.assertEqual(linhas[:3], ["PNPM [format:check]", "PNPM [lint]", "PNPM [typecheck]"])
+        self.assertEqual(
+            linhas[3], "PNPM [vitest] [related] [--run] [--passWithNoTests] [./src/a.ts] [./tests/integration/x.spec.ts]"
+        )
+        self.assertEqual(
+            linhas[4],
+            "PNPM [vitest] [related] [--config] [vitest.integration.config.ts] [--run] [--passWithNoTests] "
+            "[./src/a.ts] [./tests/integration/x.spec.ts]",
+        )
+        self.assertEqual(len(linhas), 5)
+
+    def test_banco_dependencias_e_auxiliares_da_integracao_rodam_a_integracao_inteira(self):
+        for arquivo in (
+            "prisma/schema.prisma", "prisma/migrations/1/migration.sql", "pnpm-lock.yaml",
+            "vitest.integration.config.ts", "tests/integration/banco-de-teste.ts", "tests/integration/setup.ts",
+        ):
+            with self.subTest(arquivo=arquivo):
+                self.assertEqual(self.rodar(["src/a.ts", arquivo])[-1], "PNPM [test:integration]")
+
+    def test_sem_arquivos_nao_passa_nome_vazio(self):
+        linhas = self.rodar([])
+        self.assertEqual(linhas[3], "PNPM [vitest] [related] [--run] [--passWithNoTests]")
+        self.assertEqual(len(linhas), 5)
+
+    def test_nome_hostil_vira_um_argumento_so_e_nunca_opcao_nem_comando(self):
+        hostis = ["--config=mal.ts", "a b;touch pwn.ts", "$(touch pwn2).ts", "tests/integration/x -t nada.spec.ts", "[id].ts"]
+        linhas = self.rodar(hostis)
+        esperado = "".join(f" [./{h}]" for h in hostis)
+        self.assertEqual(linhas[3], "PNPM [vitest] [related] [--run] [--passWithNoTests]" + esperado)
+        self.assertTrue(linhas[4].endswith(esperado))
+
