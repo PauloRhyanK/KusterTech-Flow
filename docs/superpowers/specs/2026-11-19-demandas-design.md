@@ -135,7 +135,7 @@ Módulo `demandas`.
 | Triagem falha | a demanda vai para "decisão do Paulo" com o motivo |
 | Desenho recusado três vezes | a demanda passa a "planejar comigo" |
 | Trava no desenvolvimento | o caminho de hoje (orquestrador, depois o Paulo), com a demanda marcada "Travada" |
-| Teste no navegador falha | volta ao desenvolvimento uma vez; na segunda falha, espera o Paulo |
+| Teste no navegador falha | espera o Paulo já na primeira reprovação, na etapa testada: tentar de novo, entregar o que funciona ou encerrar. (Mudou em 06/12/2026, no conserto das paradas em silêncio da Fábrica que o Paulo autorizou, PR #430: a regra anterior, "volta ao desenvolvimento uma vez; na segunda falha, espera o Paulo", deixava a demanda parada em silêncio no motor atual, que não cria a etapa de conserto.) |
 | Arquivo acima do limite | recusado com mensagem; a etapa não é concluída sem a evidência |
 
 ## 10. Testes
