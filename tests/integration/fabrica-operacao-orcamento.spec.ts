@@ -161,6 +161,44 @@ describe('aplicarOrcamentos (F3)', () => {
   })
 })
 
+describe('trava de código: a Fábrica refaz a parte antes de chamar o dono', () => {
+  const bloquear = (motivo: string, extra: object = {}) =>
+    db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', motivo, ...extra },
+    })
+  const motivoAtual = async () =>
+    (await db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })).motivo
+
+  test('a trava de código ganha o motivo do orçamento e guarda o motivo original', async () => {
+    await bloquear('a correção não mudou nada no PR')
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    const motivo = await motivoAtual()
+    expect(motivo).toMatch(/^orçamento estourado:/)
+    expect(motivo).toContain('a correção não mudou nada no PR')
+    // idempotente: no ciclo seguinte não mexe de novo
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe(motivo)
+  })
+
+  test('a parte já refeita vai ao dono com o motivo que tem', async () => {
+    await bloquear('verificação falhou 3 vezes: exit 1', { replanejadaPorOrcamento: true })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('verificação falhou 3 vezes: exit 1')
+  })
+
+  test.each([
+    'toca arquivos protegidos: .env',
+    'a máquina falhou 10 vezes seguidas na verificação: a verificação estourou o tempo (código 124)',
+    'parte que não sai: 8 execuções em 1.0 h depois de refazer o plano',
+    'orçamento da chave esgotado',
+  ])('decisão, máquina e configuração ficam como estão: %s', async (motivo) => {
+    await bloquear(motivo)
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe(motivo)
+  })
+})
+
 describe('versão que refaz a parte estourada (F3)', () => {
   test('a etapa velha é cancelada e as novas nascem marcadas', async () => {
     await db.etapaOperacional.update({
