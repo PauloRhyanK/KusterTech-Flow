@@ -79,6 +79,13 @@ export function criarTarefasDoCiclo(d: {
       nome: 'avaliar-gates-da-fabrica',
       modulo: 'fabrica-operacao',
       async executar(agora) {
+        // demanda encerrada não recebe mais trabalho: as etapas abertas dela saem antes de qualquer merge
+        const canceladas = await cancelarEtapasDeDemandasEncerradas()
+        if (canceladas > 0)
+          log.info(
+            { tarefa: 'avaliar-gates-da-fabrica', canceladas },
+            'etapas de demanda encerrada',
+          )
         // F2b: PR de sessão com o rótulo `fila` entra na mesma fila que os da Fábrica
         const sessoes = await receberPrsDeSessao(d.obterFonte(), agora)
         if (sessoes.entraram > 0)
@@ -88,13 +95,6 @@ export function criarTarefasDoCiclo(d: {
         if (r.mergeadas > 0)
           log.info({ tarefa: 'avaliar-gates-da-fabrica', ...r }, 'gates da Fábrica')
         // F3: a etapa que estourou o orçamento para; o planejamento a refaz ou o dono decide
-        // demanda encerrada não recebe mais trabalho: as etapas abertas dela saem
-        const canceladas = await cancelarEtapasDeDemandasEncerradas()
-        if (canceladas > 0)
-          log.info(
-            { tarefa: 'avaliar-gates-da-fabrica', canceladas },
-            'etapas de demanda encerrada',
-          )
         const estouradas = await aplicarOrcamentos(agora)
         if (estouradas > 0)
           log.info({ tarefa: 'avaliar-gates-da-fabrica', estouradas }, 'orçamento por etapa')

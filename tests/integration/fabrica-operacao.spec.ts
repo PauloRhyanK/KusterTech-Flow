@@ -928,6 +928,36 @@ describe('demanda encerrada para as etapas', () => {
     expect(await estadoDa('a')).toBe('executando')
   })
 
+  test('gate de demanda encerrada não é oferecido e o item da fila sai', async () => {
+    await plano([etapa('a')])
+    const linha = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    await db.etapaOperacional.update({
+      where: { id: linha.id },
+      data: {
+        estado: 'aguardando_gates',
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        headSha: 'a'.repeat(40),
+      },
+    })
+    const item = await db.itemDaFila.create({
+      data: {
+        repositorioId: linha.repositorioId,
+        prNumero: 7,
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        etapaId: linha.id,
+        headSha: 'a'.repeat(40),
+        estado: 'na_vez',
+      },
+    })
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    await cancelarEtapasDeDemandasEncerradas()
+    expect(await db.itemDaFila.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({
+      estado: 'cancelado',
+      motivo: 'demanda encerrada',
+    })
+  })
+
   test('demanda aberta não é tocada', async () => {
     await plano([etapa('a')])
     expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
