@@ -46,6 +46,8 @@ export interface IdeiaDaCentral {
   origem: string
   estado: EstadoDaIdeia
   projeto: string | null
+  /** Título da demanda ligada à ideia, se houver. */
+  demandaTitulo?: string | null
   /** Já no rótulo da tela ("Claude · Opus"). */
   parceiro: string
   selo: { texto: string; tom: TomDeEstado }
@@ -316,9 +318,9 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         </Link>
       </div>
 
-      <section aria-labelledby="estudio-continuar" className="mt-[22px]">
-        <h2 id="estudio-continuar" className="text-base font-semibold text-text-primary">
-          Continuar
+      <section aria-labelledby="estudio-conversas" className="mt-[22px]">
+        <h2 id="estudio-conversas" className="text-base font-semibold text-text-primary">
+          Conversas
         </h2>
         {ideias.length === 0 ? (
           <EstadoVazio
@@ -342,6 +344,11 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
                   </span>
                   <span className="flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-text-secondary sm:col-start-1">
                     <span>{origemDaIdeia(i)}</span>
+                    {i.demandaTitulo ? (
+                      <span className="max-w-[28ch] truncate" title={i.demandaTitulo}>
+                        {i.demandaTitulo}
+                      </span>
+                    ) : null}
                     <span>{i.linha}</span>
                     <span>{i.ha}</span>
                   </span>
