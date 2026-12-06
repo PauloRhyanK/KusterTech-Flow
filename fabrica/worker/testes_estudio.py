@@ -1174,6 +1174,7 @@ class ConsolidarNoWorkerTest(unittest.TestCase):
         self.assertIn("`arquivosFora`", p)
         self.assertIn("`materiais`", p)
         self.assertIn("`criteriosDeSaida`", p)
+        self.assertIn("pasta terminada em `/`", p)
 
     def test_pior_caso_valido_do_plano_mestre_passa_e_cabe_no_corpo_do_flow(self):
         u = lambda i: f"00000000-0000-4000-8000-{i:012d}"  # noqa: E731

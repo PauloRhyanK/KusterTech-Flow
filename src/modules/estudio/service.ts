@@ -11,6 +11,7 @@ import { lerArquivo } from '@/modules/demandas/arquivos'
 import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
+import { cancelarRoteiroAberto } from './roteiro-service'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
@@ -773,6 +774,7 @@ export async function consolidarNaTransacao(
     },
     data: { estado: 'cancelado' },
   })
+  await cancelarRoteiroAberto(tx, ideiaId)
   const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
   if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
   // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência

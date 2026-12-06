@@ -39,6 +39,7 @@ import {
   TRAVA_DA_IDEIA,
   type Consolidacao,
 } from './service'
+import { cancelarRoteiroAberto } from './roteiro-service'
 import { painelDoPlano } from './turno-plano-mestre'
 
 type Tx = Prisma.TransactionClient
@@ -142,6 +143,8 @@ export async function pedirConsolidacao(
     }
     const telas = versoesEscolhidas(await telasParaConsolidar(tx, ideiaId), escolhidas)
     if (!telas.ok) throw new ErroDeDominio(telas.motivo)
+    // o pedido novo começa do zero: o roteiro antigo (ainda não aprovado) não é retomado
+    await cancelarRoteiroAberto(tx, ideiaId)
     const dados = {
       estado: 'consolidando',
       projetoId,
@@ -230,6 +233,7 @@ export async function consolidarNaDemanda(
       },
       data: { estado: 'cancelado' },
     })
+    await cancelarRoteiroAberto(tx, ideiaId)
     await tx.turnoDePlanejamento.updateMany({
       where: { ideiaId, encerradoEm: null },
       data: {
@@ -281,6 +285,7 @@ export async function cancelarConsolidacao(
     }
     if (plano.estado === 'cancelado') return
     await tx.planoMestre.update({ where: { id: plano.id }, data: { estado: 'cancelado' } })
+    await cancelarRoteiroAberto(tx, ideiaId)
     await tx.turnoDePlanejamento.updateMany({
       where: { ideiaId, finalidade: 'consolidar', encerradoEm: null },
       data: {

@@ -74,7 +74,8 @@ Regras do roteiro:
    quando ele já os tiver.
 2. `materiais`: os `caminho` do índice de `pacotes` que a etapa usa (até 40). **Todo arquivo do índice vai nos
    `materiais` de alguma etapa ou em `arquivosFora`**, com o `motivo` de ficar fora; caminho que não está no
-   índice é erro.
+   índice é erro. Uma pasta terminada em `/` (por exemplo `marcos/m1/`) vale por todos os arquivos dela, útil
+   quando o índice vem agrupado em `pastas`.
 3. `criteriosDeSaida`: de 1 a 8 por etapa, verificáveis ("a recepção vê os horários do dia"), nunca vagos.
 4. `dependeDe`: só quando a etapa precisa da outra **no ar** para começar. Sem ciclo, e pelo menos uma etapa
    começa sem depender de ninguém.

@@ -67,18 +67,24 @@ export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): stri
   }
   if (temCiclo(r.etapas)) problemas.push('As dependências entre as etapas formam um ciclo.')
 
-  const indice = new Set(ctx.indice)
+  // um caminho terminado em `/` é uma pasta: cobre todo arquivo debaixo dela (pacote grande chega agrupado por
+  // pasta e `materiais` vai até 40); pasta sem arquivo no índice é erro, como caminho desconhecido
   const cobertos = new Set<string>()
+  const cobrir = (caminho: string): boolean => {
+    const achados = caminho.endsWith('/')
+      ? ctx.indice.filter((c) => c.startsWith(caminho))
+      : ctx.indice.filter((c) => c === caminho)
+    for (const c of achados) cobertos.add(c)
+    return achados.length > 0
+  }
   for (const e of r.etapas) {
     for (const m of e.materiais) {
-      if (!indice.has(m)) problemas.push(`A etapa ${e.chave} cita ${m}, que não está no índice.`)
-      cobertos.add(m)
+      if (!cobrir(m)) problemas.push(`A etapa ${e.chave} cita ${m}, que não está no índice.`)
     }
   }
   for (const f of r.arquivosFora) {
-    if (!indice.has(f.caminho))
+    if (!cobrir(f.caminho))
       problemas.push(`${f.caminho} está em arquivos fora, mas não está no índice.`)
-    cobertos.add(f.caminho)
   }
   const sem = ctx.indice.filter((c) => !cobertos.has(c))
   if (sem.length > 0) {

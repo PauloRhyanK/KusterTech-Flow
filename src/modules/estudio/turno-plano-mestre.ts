@@ -72,7 +72,7 @@ import {
   aplicarCriticaDoRoteiro,
   aplicarRoteiro,
   avisarDoRoteiro,
-  cancelarRoteiroEmPlanejamento,
+  cancelarRoteiroAberto,
   roteiroEmPlanejamento,
 } from './roteiro-service'
 
@@ -177,7 +177,7 @@ export async function vezDaIdeiaNoPlano(
   const roteiro = await tx.roteiro.findUnique({ where: { ideiaId } })
   if (roteiro !== null && roteiroEmPlanejamento(roteiro.estado)) {
     if (plano.estado === 'cancelado') return null
-    const vez = await vezDoRoteiro(tx, roteiro, turnoEmCurso, agora)
+    const vez = await vezDoRoteiro(tx, roteiro, plano.pedidoDoDono !== null, turnoEmCurso, agora)
     return vez ? { plano, vez, roteiro } : null
   }
   if (plano.estado !== 'consolidando' && plano.estado !== 'em_critica') return null
@@ -217,12 +217,13 @@ export async function vezDaIdeiaNoPlano(
 /**
  * A vez do roteiro em planejamento, pela mesma regra do plano mestre: há sempre uma revisão (o roteiro nasce de
  * uma resposta do `consolidar`), então ela decide: inválida, o parceiro refaz até 3 seguidas; válida sem crítica, a
- * vez é do crítico; com bloqueador, o parceiro refaz até a 3ª rodada. O pedido do dono sobre o roteiro é da tela
- * de aprovação.
+ * vez é do crítico; com bloqueador, o parceiro refaz até a 3ª rodada. O pedido do dono guardado no plano vai ao
+ * próximo `consolidar` do roteiro (`pedido_do_dono`), que o atende.
  */
 async function vezDoRoteiro(
   tx: Tx,
   roteiro: Roteiro,
+  pedidoDoDono: boolean,
   turnoEmCurso: boolean,
   agora: Date,
 ): Promise<VezDoPlanoMestre | null> {
@@ -247,7 +248,7 @@ async function vezDoRoteiro(
       revisao: ultima
         ? { id: ultima.id, estado: ultima.estado, critica: vereditoGuardado(ultima.critica) }
         : null,
-      pedidoDoDono: false,
+      pedidoDoDono,
       invalidasSeguidas: invalidasSeguidas(revisoes, roteiro.ultimoAvisoEm),
       rodadasSemODono: roteiro.rodadasSemODono,
       ...(await turnosDoPlano(tx, roteiro.ideiaId, roteiro.ultimoAvisoEm)),
@@ -540,7 +541,7 @@ async function montarPacoteDaConsolidacao(
       : null,
     historico: historicoDasVersoes(revisoes, (ultima?.numero ?? 0) + 1),
     decisoesSobreAchados: await decisoesDoPlano(tx, plano.id),
-    pedidoDoDono: roteiro ? null : plano.pedidoDoDono,
+    pedidoDoDono: plano.pedidoDoDono,
     ferramentas: ferramentasDoPacote(ideia, partes.pacotes.length > 0),
     limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
     repositorio: partes.repositorio,
@@ -886,7 +887,8 @@ export async function aplicarDaConsolidacao(
   const lido = respostaDaConsolidacaoSchema.safeParse(semPedidosDeFerramenta(saida))
   if (!lido.success) return false
   if (lido.data.tipo === 'roteiro') {
-    // o roteiro toma o lugar das revisões do plano: as em aberto saem de cena e o plano fica em crítica
+    // o roteiro toma o lugar das revisões do plano: as em aberto saem de cena e o plano fica em crítica; o pedido
+    // do dono foi ao pacote deste turno e está atendido (como no plano mestre)
     await tx.revisaoDoPlanoMestre.updateMany({
       where: { planoMestreId: plano.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
       data: { estado: 'substituida' },
@@ -900,7 +902,7 @@ export async function aplicarDaConsolidacao(
     return true
   }
   // o parceiro trocou o roteiro por um plano mestre (ou uma demanda): o roteiro sai de cena
-  await cancelarRoteiroEmPlanejamento(tx, ideiaId)
+  await cancelarRoteiroAberto(tx, ideiaId)
   const r = lido.data
   const { ctx, base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
   // a base de quando o turno foi pego (o que o parceiro viu); mudou no meio, a revisão nasce desatualizada

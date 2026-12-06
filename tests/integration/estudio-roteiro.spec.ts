@@ -6,7 +6,7 @@ import {
   AVISO_DAS_INVALIDAS,
   AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
 } from '@/modules/estudio/plano-mestre'
-import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import { cancelarConsolidacao, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import { candidatasAoTurno } from '@/modules/estudio/turno'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -313,6 +313,105 @@ describe('consolidar devolve roteiro', () => {
   })
 })
 
+const PLANO_MESTRE = (repositorioId: string) => ({
+  tipo: 'plano_mestre',
+  resumo: 'Cabe em duas demandas.',
+  demandas: [
+    {
+      chave: 'd1',
+      titulo: 'Agenda',
+      objetivo: 'Agenda online.',
+      criterios: ['Horário marcado some da lista.'],
+      dependeDe: [],
+      telas: [],
+      repositorioId,
+      aguarda: [],
+      toca: { dados: 'escrita', autorizacao: false, dependencias: false, infra: false },
+      foraDoEscopo: [],
+    },
+    {
+      chave: 'd2',
+      titulo: 'Painel da recepção',
+      objetivo: 'Painel.',
+      criterios: ['Recepção vê os horários do dia.'],
+      dependeDe: ['d1'],
+      telas: [],
+      repositorioId,
+      aguarda: [],
+      toca: { dados: 'so_leitura', autorizacao: false, dependencias: false, infra: false },
+      foraDoEscopo: [],
+    },
+  ],
+})
+
+describe('roteiro aberto sai de cena', () => {
+  test('cancelar a consolidação cancela o roteiro em crítica; pedir de novo começa do zero', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await cancelarConsolidacao(a.admin, ideiaId, min(1))
+    expect((await roteiroDa(ideiaId)).estado).toBe('cancelado')
+
+    await pedirConsolidacao(
+      a.admin,
+      ideiaId,
+      { projetoId: null, repositorioId: a.repositorioId, temTela: false, telas: [] },
+      min(2),
+    )
+    const t = await pedir(min(3))
+    expect(t?.finalidade).toBe('consolidar')
+    expect(t!.consolidacao!.motivo).toBe('inicio')
+    expect(t!.consolidacao!.revisao).toBeNull()
+  })
+
+  test('cancelar a consolidação cancela também o roteiro que espera o dono', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await criticar(APROVADO, min(1))
+    expect((await roteiroDa(ideiaId)).estado).toBe('aguardando_dono')
+    await cancelarConsolidacao(a.admin, ideiaId, min(2))
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.estado).toBe('cancelado')
+    expect(roteiro.revisoes.map((r) => r.estado)).toEqual(['substituida'])
+  })
+
+  test('plano_mestre com o roteiro esperando o dono cancela o roteiro (nunca dois esperando o dono)', async () => {
+    const { ideiaId, planoMestreId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await criticar(APROVADO, min(1))
+    await db.planoMestre.update({
+      where: { id: planoMestreId },
+      data: { pedidoDoDono: 'Cabe em duas demandas, sem etapas.' },
+    })
+    const t = await pedir(min(2))
+    expect(t?.consolidacao?.motivo).toBe('pedido_do_dono')
+    expect(await responder(t!, PLANO_MESTRE(a.repositorioId), min(2))).toBe('aplicado')
+    expect((await roteiroDa(ideiaId)).estado).toBe('cancelado')
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'em_critica',
+    )
+  })
+
+  test('o pedido do dono feito com o roteiro em crítica vai ao próximo turno do roteiro', async () => {
+    const { ideiaId, planoMestreId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await db.planoMestre.update({
+      where: { id: planoMestreId },
+      data: { pedidoDoDono: 'Junte e1 e e2.' },
+    })
+    const t = await pedir(min(1))
+    expect(t?.finalidade).toBe('consolidar')
+    expect(t!.consolidacao!.motivo).toBe('pedido_do_dono')
+    expect(t!.consolidacao!.pedidoDoDono).toBe('Junte e1 e e2.')
+    expect(await responder(t!, ROTEIRO, min(1))).toBe('aplicado')
+    // atendido pelo turno que o recebeu
+    expect(
+      (await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).pedidoDoDono,
+    ).toBeNull()
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.revisoes.at(-1)).toMatchObject({ numero: 2, motivo: 'pedido_do_dono' })
+  })
+})
+
 describe('regressão: plano_mestre e uma seguem como hoje', () => {
   test('uma: plano uma_demanda, sem roteiro', async () => {
     const { ideiaId, planoMestreId } = await ideiaConsolidando()
@@ -326,36 +425,7 @@ describe('regressão: plano_mestre e uma seguem como hoje', () => {
   test('plano_mestre depois de um roteiro: o roteiro é cancelado e o plano vai ao crítico', async () => {
     const { ideiaId, planoMestreId } = await ideiaConsolidando()
     await consolidar(SEM_O_M2, AGORA)
-    const plano = {
-      tipo: 'plano_mestre',
-      resumo: 'Cabe em duas demandas.',
-      demandas: [
-        {
-          chave: 'd1',
-          titulo: 'Agenda',
-          objetivo: 'Agenda online.',
-          criterios: ['Horário marcado some da lista.'],
-          dependeDe: [],
-          telas: [],
-          repositorioId: a.repositorioId,
-          aguarda: [],
-          toca: { dados: 'escrita', autorizacao: false, dependencias: false, infra: false },
-          foraDoEscopo: [],
-        },
-        {
-          chave: 'd2',
-          titulo: 'Painel da recepção',
-          objetivo: 'Painel.',
-          criterios: ['Recepção vê os horários do dia.'],
-          dependeDe: ['d1'],
-          telas: [],
-          repositorioId: a.repositorioId,
-          aguarda: [],
-          toca: { dados: 'so_leitura', autorizacao: false, dependencias: false, infra: false },
-          foraDoEscopo: [],
-        },
-      ],
-    }
+    const plano = PLANO_MESTRE(a.repositorioId)
     await consolidar(plano, min(1))
     expect((await roteiroDa(ideiaId)).estado).toBe('cancelado')
     expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(

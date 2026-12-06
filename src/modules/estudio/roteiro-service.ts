@@ -142,10 +142,19 @@ export async function aplicarRoteiro(
   })
 }
 
-/** O `consolidar` trocou o roteiro por um plano mestre (ou uma demanda): o roteiro em planejamento sai de cena. */
-export async function cancelarRoteiroEmPlanejamento(tx: Tx, ideiaId: string): Promise<void> {
+/** Roteiro que ainda não foi aprovado: se fecha sozinho ou espera o dono. */
+export const roteiroAberto = (estado: string) =>
+  roteiroEmPlanejamento(estado) || estado === 'aguardando_dono'
+
+/**
+ * O roteiro ainda não aprovado sai de cena: o `consolidar` trocou por um plano mestre (ou uma demanda), o dono
+ * cancelou a consolidação, pediu de novo ou a ideia foi consolidada. Nunca duas coisas esperando o dono; um pedido
+ * novo começa do zero. Quem chama já travou a linha do plano (a do roteiro vem depois).
+ */
+export async function cancelarRoteiroAberto(tx: Tx, ideiaId: string): Promise<void> {
+  await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
   const roteiro = await tx.roteiro.findUnique({ where: { ideiaId } })
-  if (!roteiro || !roteiroEmPlanejamento(roteiro.estado)) return
+  if (!roteiro || !roteiroAberto(roteiro.estado)) return
   await tx.revisaoDoRoteiro.updateMany({
     where: { roteiroId: roteiro.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
     data: { estado: 'substituida' },

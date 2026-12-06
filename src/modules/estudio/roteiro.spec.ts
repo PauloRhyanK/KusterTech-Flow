@@ -111,6 +111,32 @@ describe('validarRoteiro', () => {
     expect(p).toMatch(/x\.md.*não está no índice/)
     expect(p).toMatch(/sem etapa nem arquivos fora: a\.md/)
   })
+  it('pasta terminada em / cobre todo arquivo debaixo dela (materiais e arquivos fora)', () => {
+    const r = roteiro(
+      [etapa('e1', { materiais: ['marcos/m1/', 'README.md'] }), etapa('e2', { dependeDe: ['e1'] })],
+      [{ caminho: 'rascunhos/', motivo: 'versões antigas' }],
+    )
+    const indice = [
+      'README.md',
+      'marcos/m1/a.md',
+      'marcos/m1/sub/b.md',
+      'rascunhos/x.md',
+      'rascunhos/y.md',
+    ]
+    expect(validarRoteiro(r, { ...ctx, indice })).toEqual([])
+    // o prefixo é de pasta: marcos/m1/ não cobre marcos/m10/
+    const p = validarRoteiro(r, { ...ctx, indice: [...indice, 'marcos/m10/c.md'] }).join(' ')
+    expect(p).toMatch(/sem etapa nem arquivos fora: marcos\/m10\/c\.md/)
+  })
+  it('pasta que não tem arquivo no índice é erro, como caminho desconhecido', () => {
+    const r = roteiro(
+      [etapa('e1', { materiais: ['a.md', 'nada/'] }), etapa('e2', { dependeDe: ['e1'] })],
+      [{ caminho: 'sumiu/', motivo: 'x' }],
+    )
+    const p = validarRoteiro(r, { ...ctx, indice: ['a.md'] }).join(' ')
+    expect(p).toMatch(/e1 cita nada\/, que não está no índice/)
+    expect(p).toMatch(/sumiu\/ está em arquivos fora, mas não está no índice/)
+  })
   it('acusa tela não aprovada e tela em duas etapas', () => {
     const r = roteiro([etapa('e1', { telas: [T1, T2] }), etapa('e2', { telas: [T2] })])
     const p = validarRoteiro(r, { ...ctx, telasAprovadas: [T2] }).join(' ')
