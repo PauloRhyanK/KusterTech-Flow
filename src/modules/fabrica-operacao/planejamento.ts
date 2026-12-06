@@ -1367,7 +1367,7 @@ async function aplicarDoCritico(
 
 /**
  * O teste no navegador terminou: vira o evento `teste` da demanda (passou com capturas de computador e
- * celular conclui "testada"; falhou volta para "desenvolvida" pela regra do Flow). Evento recusado (por
+ * celular conclui "testada"; falhou fica na "testada" esperando o dono, pela regra do Flow). Evento recusado (por
  * exemplo, sem as duas capturas) conta como falha do turno.
  */
 async function aplicarDoTeste(

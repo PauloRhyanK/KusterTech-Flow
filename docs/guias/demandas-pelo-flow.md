@@ -113,7 +113,7 @@ Na dúvida, não mande `nivel`: o padrão do projeto foi escolhido pelo Paulo.
 | Planejada | `planejada` | a Fábrica transforma a demanda em plano; em "planejar comigo", espera a sessão de planejamento com o Paulo |
 | Desenho aprovado | `desenho` | só com tela: o agente de UX gera o desenho em HTML autocontido; o Paulo aprova ou pede ajuste (três recusas viram "planejar comigo") |
 | Desenvolvida | `desenvolvida` | as raias e os gates de sempre, com PRs no repositório |
-| Testada no navegador | `testada` | só com tela: um agente percorre a tela pronta e manda capturas de desktop e celular; uma falha volta ao desenvolvimento, a segunda espera o Paulo |
+| Testada no navegador | `testada` | só com tela: um agente percorre a tela pronta e manda capturas de desktop e celular; a reprovação espera o Paulo (tentar de novo, entregar o que funciona ou encerrar) |
 | Entregue | `entregue` | PR mergeado e pedido de publicação na fila, ligado à demanda |
 
 O projeto pode usar outro modelo de etapas (com nomes e etapas a mais). Leia sempre `etapa.nome` e `espera` da resposta, sem supor a lista fixa acima.
@@ -149,7 +149,7 @@ O que cada `espera.tipo` quer dizer (em todos, quem age é o Paulo, não a sess�
 | `aprovar_desenho` | o desenho está pronto e espera a aprovação ou um pedido de ajuste; com `desenho` `null`, o desenho é o `artefato` do Claude entregue com o plano |
 | `concluir_etapa` | uma etapa do modelo do projeto que só o Paulo conclui |
 | `travada` | a Fábrica travou (`motivo` explica); o caminho de destravar é dela e do Paulo |
-| `teste_falhou` | o teste no navegador falhou duas vezes; o Paulo decide |
+| `teste_falhou` | o teste no navegador reprovou; o Paulo decide |
 
 **Consulte no máximo uma vez por minuto**, e só enquanto a sessão precisar do resultado. Uma demanda leva de horas a dias; não fique num laço esperando. Pare de consultar quando `encerrada` não for `null`, qualquer que seja o valor: uma demanda `descartada` não volta a andar, e a sessão não reabre nem entrega plano para ela (o `POST` do plano responde `409` "A demanda já foi encerrada."). Se o pedido ainda fizer sentido, fale com o Paulo antes de abrir outra demanda, com uma `chave` nova. Para mostrar ao Paulo, o link é `FLOW_URL` + `url`.
 
