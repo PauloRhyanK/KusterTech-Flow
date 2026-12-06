@@ -4,8 +4,7 @@ Description=Rodada da noite da Fábrica, às 22h
 
 [Timer]
 OnCalendar=*-*-* 22:00:00
-# máquina desligada às 22h: roda ao ligar
-Persistent=true
+# sem Persistent: máquina desligada às 22h pula a noite, em vez de rodar a suíte no meio do dia
 
 [Install]
 WantedBy=timers.target

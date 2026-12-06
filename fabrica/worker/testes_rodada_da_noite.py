@@ -122,6 +122,46 @@ class RodadaTest(Base):
         self.assertTrue(saida.endswith("FAIL token *** e *** fim"), saida[-60:])
         self.assertEqual(linhas[0], {**linhas[0], "situacao": "vermelha", "codigo": 1, "demandaId": "d1"})
 
+    def test_vermelha_roda_de_novo_antes_de_mandar_e_a_que_passa_na_segunda_fica_verde(self):
+        self.repo("dono/flow", CONFIG)
+        codigos = [1, 0]
+        codigo, linhas, cliente = self.rodar(
+            ["dono/flow"], lambda *a, **k: {"codigo": codigos.pop(0), "saida": "teste instável"}
+        )
+        self.assertEqual(codigo, 0)
+        self.assertEqual(codigos, [])
+        self.assertEqual(cliente.envios[0]["codigo"], 0)
+        self.assertEqual((linhas[0]["situacao"], linhas[0]["instavel"]), ("verde", True))
+
+    def test_vermelha_duas_vezes_e_mandada_uma_vez(self):
+        self.repo("dono/flow", CONFIG)
+        vezes = []
+
+        def verificador(*a, **k):
+            vezes.append(1)
+            return {"codigo": 124, "saida": "tempo esgotado"}
+
+        _, linhas, cliente = self.rodar(["dono/flow"], verificador)
+        self.assertEqual(len(vezes), 2)
+        self.assertEqual([e["codigo"] for e in cliente.envios], [124])
+        self.assertNotIn("instavel", linhas[0])
+
+    def test_conteiner_que_nao_subiu_ou_foi_morto_e_falha_da_maquina(self):
+        self.repo("dono/flow", CONFIG)
+        for morto in (125, 137):
+            with self.subTest(codigo=morto):
+                codigo, linhas, cliente = self.rodar(["dono/flow"], lambda *a, **k: {"codigo": morto, "saida": "Killed"})
+                self.assertEqual(codigo, 1)
+                self.assertEqual(linhas[0]["situacao"], "falha_da_maquina")
+                self.assertEqual(cliente.envios, [])
+
+    def test_saida_cheia_de_emoji_cabe_no_limite_do_flow(self):
+        self.repo("dono/flow", CONFIG)
+        _, _, cliente = self.rodar(["dono/flow"], lambda *a, **k: {"codigo": 1, "saida": "😀" * 20000})
+        saida = cliente.envios[0]["saida"]
+        self.assertLessEqual(len(saida.encode("utf-16-le")) // 2, rodada.LIMITE_DA_SAIDA)
+        self.assertGreater(len(saida), rodada.LIMITE_DA_SAIDA // 2 - 10)
+
     def test_repositorio_sem_rodada_na_config_e_pulado_sem_rodar_nada(self):
         self.repo("dono/sem", {"verificacao": {"imagem": "node:22"}})
         self.repo("dono/nada", None)

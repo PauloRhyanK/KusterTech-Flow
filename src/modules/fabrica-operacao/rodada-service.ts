@@ -5,7 +5,12 @@ import { abrirDemanda } from '@/modules/demandas/service'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { lerCorpo } from './recepcao'
-import { descricaoDaRodada, rodadaSchema, tituloDaRodada } from './rodada'
+import {
+  DIAS_SEM_REABRIR_A_DESCARTADA,
+  descricaoDaRodada,
+  rodadaSchema,
+  tituloDaRodada,
+} from './rodada'
 import { autenticarWorker } from './service'
 
 type Saida<S extends number> = { status: S; corpo: object }
@@ -22,10 +27,17 @@ const idDoEvento = (repositorioId: string, sha: string) => `rodada:${repositorio
 export async function receberRodadaDaNoite(
   e: EntradaDaRecepcao,
   agora: Date,
-): Promise<Saida<200 | 401 | 404 | 413 | 415 | 422 | 500>> {
+): Promise<Saida<200 | 401 | 403 | 404 | 413 | 415 | 422 | 500>> {
   try {
-    if ((await autenticarWorker(e.authorization)) === null) {
-      return { status: 401, corpo: { erro: 'Não autorizado.' } }
+    const worker = await autenticarWorker(e.authorization)
+    if (worker === null) return { status: 401, corpo: { erro: 'Não autorizado.' } }
+    // o aparelho portátil (o Mac que dorme) não roda a rodada nem abre demanda por ela
+    const doWorker = await db.workerDaFabrica.findUnique({
+      where: { id: worker.id },
+      select: { aparelho: { select: { portatil: true } } },
+    })
+    if (doWorker?.aparelho?.portatil === true) {
+      return { status: 403, corpo: { erro: 'A rodada da noite não roda em aparelho portátil.' } }
     }
     const lido = await lerCorpo(e, rodadaSchema, LIMITE_DO_CORPO_DA_RODADA)
     if ('erro' in lido) return lido.erro
@@ -37,10 +49,19 @@ export async function receberRodadaDaNoite(
         projetoId: { not: null },
         projeto: { is: { arquivadoEm: null } },
       },
-      select: { id: true, projetoId: true, nomeCompleto: true },
+      select: {
+        id: true,
+        projetoId: true,
+        nomeCompleto: true,
+        projeto: { select: { motorPadrao: true } },
+      },
     })
     if (!repositorio?.projetoId) {
       return { status: 404, corpo: { erro: 'Repositório não encontrado.' } }
+    }
+    // no motor antigo ninguém pegaria a demanda, e ela aberta seguraria as rodadas seguintes para sempre
+    if (repositorio.projeto?.motorPadrao !== 'v2') {
+      return { status: 422, corpo: { erro: 'O projeto deste repositório não usa a Fábrica.' } }
     }
     const projetoId = repositorio.projetoId
     const idExterno = idDoEvento(repositorio.id, r.sha)
@@ -67,15 +88,22 @@ export async function receberRodadaDaNoite(
           select: { dados: true },
         })
         const daUltima = (ultima?.dados as { demandaId?: unknown } | null)?.demandaId
-        const aberta =
+        const anteriorDaRodada =
           typeof daUltima === 'string'
-            ? await tx.demanda.findFirst({
-                where: { id: daUltima, encerrada: null },
-                select: { id: true },
+            ? await tx.demanda.findUnique({
+                where: { id: daUltima },
+                select: { id: true, encerrada: true, atualizadaEm: true },
               })
             : null
+        // aberta: o conserto já está a caminho. Descartada há pouco: o dono disse que não quer este conserto agora
+        const segura =
+          anteriorDaRodada !== null &&
+          (anteriorDaRodada.encerrada === null ||
+            (anteriorDaRodada.encerrada === 'descartada' &&
+              agora.getTime() - anteriorDaRodada.atualizadaEm.getTime() <
+                DIAS_SEM_REABRIR_A_DESCARTADA * 86_400_000))
         demandaId =
-          aberta?.id ??
+          (segura ? anteriorDaRodada.id : null) ??
           (
             await abrirDemanda(
               tx,

@@ -27,6 +27,8 @@ PRAZO_MINIMO = 60
 PRAZO_MAXIMO = 7200
 # o limite do Flow para a saída da rodada (12 mil letras), com folga para o JSON
 LIMITE_DA_SAIDA = 10_000
+# 125: o `docker run` não subiu o contêiner; 137: o contêiner foi morto (memória)
+CODIGOS_DA_MAQUINA = (125, 137)
 _CORES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -64,7 +66,12 @@ def _fim_da_saida(saida, segredos) -> str | None:
     texto = gates_do_pr._CONTROLE.sub("", _CORES.sub("", saida))
     for segredo in sorted((s for s in segredos if isinstance(s, str) and len(s) >= 8), key=len, reverse=True):
         texto = texto.replace(segredo, "***")
-    return texto.strip()[-LIMITE_DA_SAIDA:].strip() or None
+    texto = texto.strip()[-LIMITE_DA_SAIDA:]
+    # o Flow conta em UTF-16: um emoji vale 2
+    while gates_do_pr._unidades_utf16(texto) > LIMITE_DA_SAIDA:
+        # cada letra tirada vale 1 ou 2 unidades: tira a metade do excesso por volta, para não cortar demais
+        texto = texto[max(1, (gates_do_pr._unidades_utf16(texto) - LIMITE_DA_SAIDA + 1) // 2):]
+    return texto.strip() or None
 
 
 def rodar_repo(repo: str, ws, github, cliente, url: str, cabecalho, verificador, vaga, segredos=()) -> dict:
@@ -79,11 +86,23 @@ def rodar_repo(repo: str, ws, github, cliente, url: str, cabecalho, verificador,
             return {"repo": repo, "situacao": "fora_da_rodada"}
         if isinstance(rodada, str):
             return {"repo": repo, "situacao": "config_invalida", "motivo": rodada}
-        with vaga():
-            r = verificador(str(copia.limpa), sha, rodada["comando"], conteiner=rodada["conteiner"])
-        if r.get("interno") or r.get("imagemIndisponivel"):
-            # falha do próprio verificador (docker, imagem, export): não diz nada sobre o código, não vira demanda
-            return {"repo": repo, "situacao": "falha_da_maquina", "motivo": str(r.get("saida") or "")[:300]}
+        instavel = False
+        for tentativa in (1, 2):
+            with vaga():
+                r = verificador(str(copia.limpa), sha, rodada["comando"], conteiner=rodada["conteiner"])
+            if r.get("interno") or r.get("imagemIndisponivel") or int(r["codigo"]) in CODIGOS_DA_MAQUINA:
+                # falha do verificador ou do contêiner (docker, imagem, export, memória): não diz nada sobre o
+                # código, não vira demanda
+                return {
+                    "repo": repo, "situacao": "falha_da_maquina",
+                    "motivo": f"código {r.get('codigo')}: {str(r.get('saida') or '')[-300:]}",
+                }
+            if int(r["codigo"]) == 0:
+                break
+            # vermelha: roda mais uma vez antes de abrir demanda (teste instável, máquina carregada)
+            instavel = tentativa == 1
+        else:
+            instavel = False
         codigo = int(r["codigo"])
         envio = {"repo": repo, "sha": sha, "codigo": codigo, "comando": rodada["comando"][:2000]}
         fim = _fim_da_saida(r.get("saida"), segredos) if codigo != 0 else None
@@ -93,6 +112,8 @@ def rodar_repo(repo: str, ws, github, cliente, url: str, cabecalho, verificador,
         return {
             "repo": repo, "situacao": "verde" if codigo == 0 else "vermelha", "sha": sha, "codigo": codigo,
             "demandaId": resposta.get("demandaId"),
+            # passou só na segunda vez: fica no registro para quem for atrás de teste instável
+            **({"instavel": True} if instavel else {}),
         }
     finally:
         ws.limpar(copia)

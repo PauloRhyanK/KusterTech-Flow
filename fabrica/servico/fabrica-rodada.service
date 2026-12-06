@@ -9,6 +9,5 @@ Type=oneshot
 EnvironmentFile=%h/fabrica-2/worker.env
 EnvironmentFile=-%h/fabrica-2/rodada.env
 ExecStart=/usr/bin/python3 -I -B %h/fabrica-2/kit/fabrica/worker/rodada_da_noite.py
-# várias suítes em fila, cada uma com o prazo da própria config
-TimeoutStartSec=6h
-Nice=10
+# várias suítes em fila, cada uma com o prazo da própria config (e uma segunda vez quando fica vermelha)
+TimeoutStartSec=12h

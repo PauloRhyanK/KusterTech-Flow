@@ -437,7 +437,12 @@ No meio do dia, o gate de cada PR roda só o que mudou. A suíte inteira roda um
 - Para cada repositório de `FABRICA_RODADA_REPOS`, o roteiro pega o head do `main`, lê `rodadaDaNoite` do `.fabrica/config.json` dele e roda o comando no contêiner da `verificacao`, com o prazo da rodada (de 60 a 7200 s; padrão 3600).
 - A rodada usa a mesma vaga de verificação dos workers: espera a vez, não disputa a máquina.
 - O resultado vai ao Flow (`POST /api/fabrica/operacao/rodadas`, com o token do worker). Vermelha abre uma demanda de defeito "vai sozinho" com o commit, o comando e o fim da saída; se a demanda da rodada anterior do mesmo repositório ainda está aberta, não abre outra. Verde só fica registrada.
-- Falha da máquina (Docker, imagem, rede) não vira demanda: o roteiro sai com erro e aparece em `systemctl --user status fabrica-rodada`.
+- Suíte vermelha roda mais uma vez antes de virar demanda: a que passa na segunda fica verde, com `instavel` no registro.
+- A saída do comando vai na demanda cercada e marcada como log: quem conserta lê como evidência, não como pedido.
+- Falha da máquina (Docker, imagem, rede, contêiner morto por memória) não vira demanda: o roteiro sai com erro e aparece em `systemctl --user status fabrica-rodada`.
+- Aparelho portátil não manda rodada (o Flow recusa), nem projeto fora da Fábrica.
+- Demanda da rodada descartada pelo dono: a rodada não abre outra do mesmo repositório por 7 dias.
+- A rodada ocupa uma vaga de verificação enquanto roda. Com uma vaga só na máquina, os PRs esperam: use `FABRICA_VERIFICACOES_POR_MAQUINA=2` ou mais.
 - Repositório sem `rodadaDaNoite` na config fica fora.
 
 ```json
