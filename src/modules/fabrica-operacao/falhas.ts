@@ -78,6 +78,44 @@ export const ehFalhaDeAmbiente = (r: { tipo?: unknown; motivo?: unknown } | null
  */
 export const MAX_FALHAS_DE_AMBIENTE = 10
 
+/** Depois de quanto tempo a etapa travada pela máquina volta a tentar sozinha. */
+export const ESPERA_DA_TRAVA_DE_AMBIENTE_MIN = 120
+/** Voltas automáticas antes de chamar o dono: a máquina não se recuperou ou o erro só parece de ambiente. */
+export const MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE = 3
+
+/** Começo do motivo da trava da máquina que foi ao dono (`precisa do dono` é categoria de decisão). */
+export const MARCA_DA_MAQUINA_AO_DONO = 'precisa do dono: a máquina continua falhando'
+
+const TRAVA_DE_AMBIENTE = /^a máquina falhou \d+ vezes seguidas( na (verificação|revisão))?: /
+
+export type VoltaDaTravaDeAmbiente =
+  { tipo: 'voltar'; estado: 'pendente' | 'aguardando_gates' } | { tipo: 'dono'; motivo: string }
+
+/**
+ * A trava da máquina não aparece no Decidir (é da manutenção) e ninguém a retomava: a etapa ficava parada em
+ * silêncio. Passado o tempo de espera, ela volta sozinha para onde estava (o gate ou a execução); depois de algumas
+ * voltas sem sair do lugar, vai ao dono com um motivo de decisão. `null`: não é trava da máquina ou ainda é cedo.
+ */
+export function voltaDaTravaDeAmbiente(
+  e: { motivo: string | null; temPr: boolean; bloqueadaEm: Date },
+  voltasFeitas: number,
+  agora: Date,
+): VoltaDaTravaDeAmbiente | null {
+  const achado = TRAVA_DE_AMBIENTE.exec(e.motivo ?? '')
+  if (!achado) return null
+  if (agora.getTime() - e.bloqueadaEm.getTime() < ESPERA_DA_TRAVA_DE_AMBIENTE_MIN * 60_000)
+    return null
+  if (voltasFeitas >= MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE) {
+    const original = (e.motivo ?? '').slice(achado[0].length, achado[0].length + 300)
+    return {
+      tipo: 'dono',
+      motivo: `${MARCA_DA_MAQUINA_AO_DONO} depois de ${voltasFeitas} voltas automáticas (${original})`,
+    }
+  }
+  // falhou no gate com o PR aberto: volta ao gate; senão, a execução recomeça
+  return { tipo: 'voltar', estado: achado[1] && e.temPr ? 'aguardando_gates' : 'pendente' }
+}
+
 /** Turno `testar` encerrado: só a falha que não é de ambiente gasta uma das tentativas do teste. */
 export function contaParaOTetoDoTeste(t: { falhou: boolean; resultado: unknown }): boolean {
   return t.falhou && !ehFalhaDeAmbiente(t.resultado as { tipo?: unknown } | null)

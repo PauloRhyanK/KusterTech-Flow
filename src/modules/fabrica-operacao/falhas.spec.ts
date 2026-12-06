@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
+  ESPERA_DA_TRAVA_DE_AMBIENTE_MIN,
   MAX_FALHAS_DE_AMBIENTE,
+  MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE,
+  voltaDaTravaDeAmbiente,
   classificarFalha,
   contaParaOTetoDoTeste,
   contarResolvidosSozinhos,
@@ -220,5 +223,53 @@ describe('rede e login: o que continua sendo do código (revisão do #419)', () 
     'o navegador falhou: OAuth session expired',
   ])('%s', (motivo) => {
     expect(classificarFalha(tecnica(motivo))).toBe('codigo')
+  })
+})
+
+describe('voltaDaTravaDeAmbiente', () => {
+  const AGORA = new Date('2026-12-06T12:00:00.000Z')
+  const ha = (min: number) => new Date(AGORA.getTime() - min * 60_000)
+  const NO_GATE =
+    'a máquina falhou 10 vezes seguidas na verificação: a verificação estourou o tempo (código 124)'
+  const NA_EXECUCAO = 'a máquina falhou 10 vezes seguidas: prazo de 3600 s estourado'
+  const velha = ha(ESPERA_DA_TRAVA_DE_AMBIENTE_MIN + 1)
+
+  test('antes do tempo de espera não faz nada', () => {
+    expect(
+      voltaDaTravaDeAmbiente({ motivo: NO_GATE, temPr: true, bloqueadaEm: ha(30) }, 0, AGORA),
+    ).toBeNull()
+  })
+  test('trava do gate com PR volta ao gate', () => {
+    expect(
+      voltaDaTravaDeAmbiente({ motivo: NO_GATE, temPr: true, bloqueadaEm: velha }, 0, AGORA),
+    ).toEqual({ tipo: 'voltar', estado: 'aguardando_gates' })
+  })
+  test('trava do gate sem PR e trava da execução recomeçam a execução', () => {
+    expect(
+      voltaDaTravaDeAmbiente({ motivo: NO_GATE, temPr: false, bloqueadaEm: velha }, 1, AGORA),
+    ).toEqual({ tipo: 'voltar', estado: 'pendente' })
+    expect(
+      voltaDaTravaDeAmbiente({ motivo: NA_EXECUCAO, temPr: true, bloqueadaEm: velha }, 2, AGORA),
+    ).toEqual({ tipo: 'voltar', estado: 'pendente' })
+  })
+  test('depois das voltas automáticas vai ao dono com motivo de decisão', () => {
+    const r = voltaDaTravaDeAmbiente(
+      { motivo: NO_GATE, temPr: true, bloqueadaEm: velha },
+      MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE,
+      AGORA,
+    )
+    expect(r).toMatchObject({ tipo: 'dono' })
+    expect((r as { motivo: string }).motivo).toMatch(
+      /^precisa do dono: a máquina continua falhando/,
+    )
+    expect((r as { motivo: string }).motivo).toContain('a verificação estourou o tempo')
+  })
+  test.each([
+    'a correção não mudou nada no PR',
+    'reconciliação falhou 5 vezes: conferir sessão, commits e PR',
+    'precisa do dono: a máquina continua falhando depois de 3 voltas automáticas (x)',
+    null,
+  ])('outras travas ficam como estão: %s', (motivo) => {
+    expect(voltaDaTravaDeAmbiente({ motivo, temPr: true, bloqueadaEm: velha }, 0, AGORA)).toBeNull()
   })
 })
