@@ -502,6 +502,24 @@ describe('o dono aprova o roteiro', () => {
     expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
   })
 
+  test('plano mestre já aprovado fica como está', async () => {
+    const { planoMestreId, roteiro, revisao } = await esperandoODono()
+    await db.planoMestre.update({ where: { id: planoMestreId }, data: { estado: 'aprovado' } })
+    await aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'aprovado',
+    )
+  })
+
+  test('segunda aprovação da mesma revisão → recusada, sem etapas duplicadas', async () => {
+    const { roteiro, revisao } = await esperandoODono()
+    await aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)
+    await expect(aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)).rejects.toThrow(
+      /esperando/i,
+    )
+    expect(await db.etapaDoRoteiro.count({ where: { roteiroId: roteiro.id } })).toBe(2)
+  })
+
   test('versão antiga → recusado, sem etapas', async () => {
     const { ideiaId, roteiro, revisao } = await esperandoODono()
     await db.revisaoDoRoteiro.create({

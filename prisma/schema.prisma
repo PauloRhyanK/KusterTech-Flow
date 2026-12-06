@@ -2524,7 +2524,7 @@ model RevisaoDoRoteiro {
   numero           Int
   conteudo         Json
   critica          Json?
-  /// invalida | validada | criticada | substituida
+  /// invalida | validada | criticada | aprovada | substituida
   estado           String
   /// O que `validarRoteiro` apontou (nulo = válida).
   problemas        Json?

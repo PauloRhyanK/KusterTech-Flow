@@ -10,6 +10,8 @@ import { Prisma, type Roteiro, type TurnoDePlanejamento } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { converterPapelDoBanco } from '@/lib/auth/papel'
 import { db } from '@/lib/db'
+import { moduloAtivo } from '@/lib/modulos'
+import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { ErroDeDominio } from '@/lib/erros'
 import { respostaDoCriticoSchema } from '@/modules/fabrica-operacao/contrato-do-planejamento'
 import { vereditoDaCritica } from '@/modules/fabrica-operacao/turnos'
@@ -22,6 +24,7 @@ import {
   placar,
   type MotivoDaConsolidacao,
 } from './plano-mestre'
+import { podeVerIdeia } from './model'
 import { planoMestreDaIdeia } from './plano-mestre-leitura'
 import { validarRoteiro } from './roteiro'
 import { TRAVA_DA_IDEIA } from './service'
@@ -354,7 +357,7 @@ export async function aprovarRoteiro(
     })
     // o plano mestre da ideia não segue: o roteiro vale no lugar dele
     await tx.planoMestre.updateMany({
-      where: { ideiaId, etapaId: null },
+      where: { ideiaId, etapaId: null, estado: { in: ['consolidando', 'em_critica'] } },
       data: { estado: 'cancelado' },
     })
     await avisar(tx, ideiaId, `Roteiro aprovado: ${etapas.length} etapas.`, agora)
