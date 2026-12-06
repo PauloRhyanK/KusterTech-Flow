@@ -4,9 +4,11 @@
  * demanda, um plano mestre ou a crítica). Quem aplica segura a TRAVA_DO_PLANEJAMENTO e **nunca** abre demanda: a
  * `uma` demanda é aberta fora dela (tarefa do E14b). O crítico roda no outro modelo Claude de quem planejou
  * (`modeloDoCriticoDoPlano`); sem conta para ele, espera e avisa, nunca troca de modelo.
- * Ordem das travas: planejamento → ideia → linha da ideia → linha do plano mestre.
+ * O roteiro de etapas (pacotes grandes) passa pelos mesmos turnos: o `consolidar` pode responder `roteiro`
+ * (`aplicarRoteiro`) e, enquanto o roteiro se fecha, a vez e o crítico são dele (`roteiro-service.ts`).
+ * Ordem das travas: planejamento → ideia → linha da ideia → linha do plano mestre → linha do roteiro.
  */
-import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
+import { Prisma, type Roteiro, type TurnoDePlanejamento } from '@prisma/client'
 import { rotuloDoModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import {
   historicoDasVersoes,
@@ -19,7 +21,11 @@ import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import { expiracao } from '@/modules/fabrica-operacao/turnos-reserva'
 import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
 import { telasParaConsolidar } from './canvas-consolidacao'
-import { respostaDaConsolidacaoSchema, type PlanoMestreProposto } from './contrato'
+import {
+  respostaDaConsolidacaoSchema,
+  type PlanoMestreProposto,
+  type RoteiroProposto,
+} from './contrato'
 import { modeloDoCriticoDoPlano } from './especialistas'
 import { ferramentasLiberadas, modosDasFerramentas } from './ferramentas'
 import { ehOrigem, lerEscopo, type NomeDaFerramenta } from './model'
@@ -62,6 +68,13 @@ import {
   type PacoteDaConversa,
 } from './turno'
 import { planoMestreDaIdeia } from './plano-mestre-leitura'
+import {
+  aplicarCriticaDoRoteiro,
+  aplicarRoteiro,
+  avisarDoRoteiro,
+  cancelarRoteiroEmPlanejamento,
+  roteiroEmPlanejamento,
+} from './roteiro-service'
 
 type Tx = Prisma.TransactionClient
 type LinhaDaIdeia = Prisma.IdeiaGetPayload<object>
@@ -117,7 +130,10 @@ export interface DecisaoNoPacote {
  */
 export interface PacoteDaCritica {
   ideia: PacoteDaConversa['ideia']
-  plano: { numero: number; conteudo: PlanoMestreProposto }
+  /** A versão do plano mestre que ele confere; `null` quando confere um roteiro. */
+  plano: { numero: number; conteudo: PlanoMestreProposto } | null
+  /** A versão do roteiro de etapas que ele confere (pacotes grandes); `null` quando confere um plano mestre. */
+  roteiro: { numero: number; conteudo: RoteiroProposto } | null
   painel: PacoteDaConsolidacao['painel']
   telas: PacoteDaConsolidacao['telas']
   projeto: PacoteDaConsolidacao['projeto']
@@ -129,6 +145,8 @@ export interface PacoteDaCritica {
   /** Reuniões anexadas e fontes da ideia já transcritas (E16), as mesmas do `consolidar`: dado. */
   reunioes: ReuniaoNoPacote[]
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados (índice e README), os mesmos do `consolidar`: a cobertura do roteiro confere com eles. */
+  pacotes: PacoteNoTurno[]
 }
 
 const json = (v: unknown) => v as Prisma.InputJsonValue
@@ -151,17 +169,103 @@ export async function vezDaIdeiaNoPlano(
   ideiaId: string,
   turnoEmCurso: boolean,
   agora: Date,
-): Promise<{ plano: LinhaDoPlano; vez: VezDoPlanoMestre } | null> {
+): Promise<{ plano: LinhaDoPlano; vez: VezDoPlanoMestre; roteiro: Roteiro | null } | null> {
   const plano = await planoMestreDaIdeia(tx, ideiaId)
   if (!plano || !ehEstadoDoPlanoMestre(plano.estado)) return null
+  // o roteiro de etapas (pacotes grandes) toma o lugar das revisões do plano enquanto se fecha: a vez é dele; esperando
+  // o dono, as revisões do plano já saíram de cena (`substituida`) e a vez do plano é nula
+  const roteiro = await tx.roteiro.findUnique({ where: { ideiaId } })
+  if (roteiro !== null && roteiroEmPlanejamento(roteiro.estado)) {
+    if (plano.estado === 'cancelado') return null
+    const vez = await vezDoRoteiro(tx, roteiro, turnoEmCurso, agora)
+    return vez ? { plano, vez, roteiro } : null
+  }
   if (plano.estado !== 'consolidando' && plano.estado !== 'em_critica') return null
+  const turnos = await turnosDoPlano(tx, ideiaId, plano.ultimoAvisoEm)
+  const revisoes = await tx.revisaoDoPlanoMestre.findMany({
+    where: { planoMestreId: plano.id },
+    orderBy: { numero: 'desc' },
+    take: 10,
+    select: {
+      id: true,
+      estado: true,
+      motivo: true,
+      criadaEm: true,
+      problemas: true,
+      critica: true,
+    },
+  })
+  const ultima = revisoes[0]
+  const vez = vezDoPlanoMestre(
+    {
+      estado: plano.estado,
+      turnoEmCurso,
+      revisao: ultima
+        ? { id: ultima.id, estado: ultima.estado, critica: vereditoGuardado(ultima.critica) }
+        : null,
+      pedidoDoDono: plano.pedidoDoDono !== null,
+      invalidasSeguidas: invalidasSeguidas(revisoes, plano.ultimoAvisoEm),
+      rodadasSemODono: plano.rodadasSemODono,
+      ...turnos,
+      ultimoAvisoEm: plano.ultimoAvisoEm,
+    },
+    agora,
+  )
+  return vez ? { plano, vez, roteiro: null } : null
+}
+
+/**
+ * A vez do roteiro em planejamento, pela mesma regra do plano mestre: há sempre uma revisão (o roteiro nasce de
+ * uma resposta do `consolidar`), então ela decide: inválida, o parceiro refaz até 3 seguidas; válida sem crítica, a
+ * vez é do crítico; com bloqueador, o parceiro refaz até a 3ª rodada. O pedido do dono sobre o roteiro é da tela
+ * de aprovação.
+ */
+async function vezDoRoteiro(
+  tx: Tx,
+  roteiro: Roteiro,
+  turnoEmCurso: boolean,
+  agora: Date,
+): Promise<VezDoPlanoMestre | null> {
+  const revisoes = await tx.revisaoDoRoteiro.findMany({
+    where: { roteiroId: roteiro.id },
+    orderBy: { numero: 'desc' },
+    take: 10,
+    select: {
+      id: true,
+      estado: true,
+      motivo: true,
+      criadaEm: true,
+      problemas: true,
+      critica: true,
+    },
+  })
+  const ultima = revisoes[0]
+  return vezDoPlanoMestre(
+    {
+      estado: ultima ? 'em_critica' : 'consolidando',
+      turnoEmCurso,
+      revisao: ultima
+        ? { id: ultima.id, estado: ultima.estado, critica: vereditoGuardado(ultima.critica) }
+        : null,
+      pedidoDoDono: false,
+      invalidasSeguidas: invalidasSeguidas(revisoes, roteiro.ultimoAvisoEm),
+      rodadasSemODono: roteiro.rodadasSemODono,
+      ...(await turnosDoPlano(tx, roteiro.ideiaId, roteiro.ultimoAvisoEm)),
+      ultimoAvisoEm: roteiro.ultimoAvisoEm,
+    },
+    agora,
+  )
+}
+
+/** O último turno do plano (o parceiro que consolida e o crítico) e as falhas seguidas desde o último marco. */
+async function turnosDoPlano(tx: Tx, ideiaId: string, ultimoAvisoEm: Date | null) {
   const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
     where: { ideiaId, autor: 'dono' },
     orderBy: { seq: 'desc' },
     select: { criadaEm: true },
   })
   // as falhas e as inválidas contam de novo depois do último aviso (ou da última fala do dono)
-  const marcos = [ultimaDoDono?.criadaEm, plano.ultimoAvisoEm].filter((d): d is Date => !!d)
+  const marcos = [ultimaDoDono?.criadaEm, ultimoAvisoEm].filter((d): d is Date => !!d)
   const desde = new Date(Math.max(0, ...marcos.map((d) => d.getTime())))
   // os turnos do plano (o parceiro que consolida e o crítico): o recuo e as falhas seguidas são deles
   const turnos = await tx.turnoDePlanejamento.findMany({
@@ -181,51 +285,32 @@ export async function vezDaIdeiaNoPlano(
       resultado: true,
     },
   })
-  // o fim da cota não conta como falha do agente (a mesma regra da conversa e do especialista)
-  const falhasSeguidas = falhasSemACota(turnos.filter((t) => t.iniciadoEm > desde))
-  const revisoes = await tx.revisaoDoPlanoMestre.findMany({
-    where: { planoMestreId: plano.id },
-    orderBy: { numero: 'desc' },
-    take: 10,
-    select: {
-      id: true,
-      estado: true,
-      motivo: true,
-      criadaEm: true,
-      problemas: true,
-      critica: true,
-    },
-  })
-  // inválidas seguidas desta rodada (a anterior vira `substituida`; `problemas` diz que foi inválida): param na
-  // que abriu a rodada (pedido do dono) ou no último aviso
-  let invalidasSeguidas = 0
+  const t = turnos[0]
+  return {
+    ultimoTurno: t
+      ? { falhou: t.falhou, em: t.encerradoEm!, tentarDepoisDe: t.tentarDepoisDe }
+      : null,
+    // o fim da cota não conta como falha do agente (a mesma regra da conversa e do especialista)
+    falhasSeguidas: falhasSemACota(turnos.filter((x) => x.iniciadoEm > desde)),
+    falhouOCritico: t?.finalidade === 'criticar_plano',
+  }
+}
+
+/**
+ * Inválidas seguidas desta rodada (a anterior vira `substituida`; `problemas` diz que foi inválida): param na que
+ * abriu a rodada (início ou pedido do dono) ou no último aviso. Revisões da mais nova para a mais antiga.
+ */
+function invalidasSeguidas(
+  revisoes: readonly { problemas: unknown; criadaEm: Date; motivo: string }[],
+  ultimoAvisoEm: Date | null,
+): number {
+  let n = 0
   for (const r of revisoes) {
-    if (r.problemas === null || r.criadaEm <= (plano.ultimoAvisoEm ?? new Date(0))) break
-    invalidasSeguidas++
+    if (r.problemas === null || r.criadaEm <= (ultimoAvisoEm ?? new Date(0))) break
+    n++
     if (r.motivo === 'inicio' || r.motivo === 'pedido_do_dono') break
   }
-  const ultima = revisoes[0]
-  const t = turnos[0]
-  const vez = vezDoPlanoMestre(
-    {
-      estado: plano.estado,
-      turnoEmCurso,
-      revisao: ultima
-        ? { id: ultima.id, estado: ultima.estado, critica: vereditoGuardado(ultima.critica) }
-        : null,
-      pedidoDoDono: plano.pedidoDoDono !== null,
-      invalidasSeguidas,
-      rodadasSemODono: plano.rodadasSemODono,
-      ultimoTurno: t
-        ? { falhou: t.falhou, em: t.encerradoEm!, tentarDepoisDe: t.tentarDepoisDe }
-        : null,
-      falhasSeguidas,
-      ultimoAvisoEm: plano.ultimoAvisoEm,
-      falhouOCritico: t?.finalidade === 'criticar_plano',
-    },
-    agora,
-  )
-  return vez ? { plano, vez } : null
+  return n
 }
 
 /** O aviso único do plano mestre: mensagem de sistema e o plano esperando o dono. */
@@ -391,15 +476,9 @@ async function decisoesDoPlano(tx: Tx, planoMestreId: string): Promise<DecisaoNo
   }))
 }
 
-async function montarPacoteDaConsolidacao(
-  tx: Tx,
-  ideia: LinhaDaIdeia,
-  plano: LinhaDoPlano,
-  motivo: MotivoDaConsolidacao,
-): Promise<{ pacote: PacoteDaConsolidacao; cobertura: Cobertura }> {
-  const partes = await partesDoPacote(tx, ideia, plano)
-  const ultima = partes.revisoes.at(-1)
-  const cobertura = coberturaDoTurno({
+/** O que o turno levou e o que ficou de fora (pacotes agrupados, reuniões cortadas, conversa fora da janela). */
+function coberturaDasPartes(partes: Awaited<ReturnType<typeof partesDoPacote>>): Cobertura {
+  return coberturaDoTurno({
     pacotes: partes.pacotes,
     agrupado: partes.agrupado,
     reunioes: partes.reunioes.reunioes.map((r) => ({
@@ -411,6 +490,37 @@ async function montarPacoteDaConsolidacao(
     telasSemHtml: 0,
     mensagensForaDaJanela: partes.mensagensForaDaJanela,
   })
+}
+
+/** As revisões do roteiro em ordem (o `consolidar` refaz sobre a última; o crítico lê o histórico). */
+function revisoesDoRoteiro(tx: Tx, roteiroId: string) {
+  return tx.revisaoDoRoteiro.findMany({
+    where: { roteiroId },
+    orderBy: { numero: 'asc' },
+    select: {
+      id: true,
+      numero: true,
+      estado: true,
+      conteudo: true,
+      problemas: true,
+      critica: true,
+      rodada: true,
+    },
+  })
+}
+
+async function montarPacoteDaConsolidacao(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  plano: LinhaDoPlano,
+  motivo: MotivoDaConsolidacao,
+  roteiro: Roteiro | null,
+): Promise<{ pacote: PacoteDaConsolidacao; cobertura: Cobertura }> {
+  const partes = await partesDoPacote(tx, ideia, plano)
+  // com o roteiro em planejamento, o parceiro refaz sobre a última versão dele
+  const revisoes = roteiro ? await revisoesDoRoteiro(tx, roteiro.id) : partes.revisoes
+  const ultima = revisoes.at(-1)
+  const cobertura = coberturaDasPartes(partes)
   const pacote: PacoteDaConsolidacao = {
     ideia: partes.ideia,
     motivo,
@@ -428,9 +538,9 @@ async function montarPacoteDaConsolidacao(
           critica: ultima.critica,
         }
       : null,
-    historico: historicoDasVersoes(partes.revisoes, (ultima?.numero ?? 0) + 1),
+    historico: historicoDasVersoes(revisoes, (ultima?.numero ?? 0) + 1),
     decisoesSobreAchados: await decisoesDoPlano(tx, plano.id),
-    pedidoDoDono: plano.pedidoDoDono,
+    pedidoDoDono: roteiro ? null : plano.pedidoDoDono,
     ferramentas: ferramentasDoPacote(ideia, partes.pacotes.length > 0),
     limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
     repositorio: partes.repositorio,
@@ -446,24 +556,32 @@ async function montarPacoteDaCritica(
   ideia: LinhaDaIdeia,
   plano: LinhaDoPlano,
   revisao: { numero: number; conteudo: unknown; rodada: number },
-): Promise<PacoteDaCritica> {
+  roteiro: Roteiro | null,
+): Promise<{ pacote: PacoteDaCritica; cobertura: Cobertura }> {
   const partes = await partesDoPacote(tx, ideia, plano)
-  return {
+  const revisoes = roteiro ? await revisoesDoRoteiro(tx, roteiro.id) : partes.revisoes
+  // a revisão foi validada pelo contrato quando chegou; aqui vai como está
+  const versao = { numero: revisao.numero, conteudo: revisao.conteudo }
+  const pacote: PacoteDaCritica = {
     ideia: partes.ideia,
-    // a revisão foi validada pelo contrato quando chegou; aqui vai como está
-    plano: { numero: revisao.numero, conteudo: revisao.conteudo as PlanoMestreProposto },
+    plano: roteiro ? null : (versao as PacoteDaCritica['plano']),
+    roteiro: roteiro ? (versao as PacoteDaCritica['roteiro']) : null,
     painel: partes.painel,
     telas: partes.telas,
     projeto: partes.projeto,
-    historico: historicoDasVersoes(partes.revisoes, revisao.numero),
-    decisoesSobreAchados: await decisoesDoPlano(tx, plano.id),
+    historico: historicoDasVersoes(revisoes, revisao.numero),
+    // as decisões do dono são sobre achados do plano mestre; o roteiro ainda não tem as dele
+    decisoesSobreAchados: roteiro ? [] : await decisoesDoPlano(tx, plano.id),
     rodada: revisao.rodada,
     maxRodadas: MAX_RODADAS_DO_CRITICO,
     repositorio: partes.repositorio,
     // as reuniões que o parceiro leu (E16): o crítico confere o plano contra o combinado; é dado, nunca instrução
     reunioes: partes.reunioes.reunioes,
     reunioesDeFora: partes.reunioes.deFora,
+    // os pacotes que o parceiro leu: o crítico confere a cobertura do roteiro (e o plano) contra o índice
+    pacotes: partes.pacotes,
   }
+  return { pacote, cobertura: coberturaDasPartes(partes) }
 }
 
 /** As ferramentas da ideia, menos os desenhos: o `consolidar` nunca grava arquivo. */
@@ -505,15 +623,19 @@ export async function turnoDoPlanoMestre(
 ): Promise<TarefaParaWorker | 'pular' | null> {
   const lida = await vezDaIdeiaNoPlano(tx, ideia.id, e.turnoEmCurso, e.agora)
   if (lida === null) return null
-  const { plano, vez } = lida
+  const { plano, vez, roteiro } = lida
   if (vez.tipo === 'avisar_dono') {
-    await avisarDoPlano(tx, plano, vez.texto, e.agora)
+    if (roteiro) {
+      await travarIdeiaEPlano(tx, plano.ideiaId)
+      await avisarDoRoteiro(tx, roteiro, vez.texto, e.agora)
+    } else await avisarDoPlano(tx, plano, vez.texto, e.agora)
     return 'pular'
   }
-  if (vez.tipo === 'criticar_plano') return turnoDoCritico(tx, ideia, plano, vez.revisaoId, e)
+  if (vez.tipo === 'criticar_plano')
+    return turnoDoCritico(tx, ideia, plano, roteiro, vez.revisaoId, e)
   const rotada = await e.escolherConta(ideia)
   if (rotada === null) return 'pular'
-  const montado = await montarPacoteDaConsolidacao(tx, ideia, plano, vez.motivo)
+  const montado = await montarPacoteDaConsolidacao(tx, ideia, plano, vez.motivo, roteiro)
   // consolidar segue o parceiro (E22); web e navegador só com o Claude no P3
   const pacote =
     rotada.escolha.executor === 'claude'
@@ -577,6 +699,7 @@ async function turnoDoCritico(
   tx: Tx,
   ideia: LinhaDaIdeia,
   plano: LinhaDoPlano,
+  roteiro: Roteiro | null,
   revisaoId: string,
   e: {
     workerId: string
@@ -588,8 +711,13 @@ async function turnoDoCritico(
     ) => Promise<RotadaComChave | null>
   },
 ): Promise<TarefaParaWorker | 'pular' | null> {
-  const revisao = await tx.revisaoDoPlanoMestre.findUnique({ where: { id: revisaoId } })
-  if (revisao?.planoMestreId !== plano.id || revisao.estado !== 'validada') return null
+  // a revisão que ele confere: a do roteiro em planejamento ou a do plano mestre
+  const revisao = roteiro
+    ? await tx.revisaoDoRoteiro.findUnique({ where: { id: revisaoId } })
+    : await tx.revisaoDoPlanoMestre.findUnique({ where: { id: revisaoId } })
+  if (!revisao || revisao.estado !== 'validada') return null
+  const dono = 'roteiroId' in revisao ? revisao.roteiroId : revisao.planoMestreId
+  if (dono !== (roteiro ? roteiro.id : plano.id)) return null
   // o executor de quem planejou vem da conta do turno da revisão (um `gpt-6.2-sol` curto é do Codex)
   const doPlanejador = revisao.turnoId
     ? await tx.turnoDePlanejamento.findUnique({
@@ -608,13 +736,14 @@ async function turnoDoCritico(
   const modelo = modeloDoCriticoDoPlano(ideia.parceiro, revisao.modeloPlanejador, executor)
   const rotada = await e.escolherConta(ideia, modelo, avisoDoCriticoSemModelo(modelo))
   if (rotada === null) return 'pular'
-  const pacote = await montarPacoteDaCritica(tx, ideia, plano, revisao)
+  const { pacote, cobertura } = await montarPacoteDaCritica(tx, ideia, plano, revisao, roteiro)
   const turno = await tx.turnoDePlanejamento.create({
     data: {
       ideiaId: ideia.id,
       finalidade: 'criticar_plano',
       revisaoId: revisao.id,
-      motivo: `rodada_${revisao.rodada}`,
+      motivo: `${roteiro ? 'roteiro_' : ''}rodada_${revisao.rodada}`,
+      cobertura: json(cobertura),
       podePerguntar: false,
       // o crítico só lê: nem ferramentas do Flow, nem web; guarda as reuniões que leu (E16), como os outros turnos
       ferramentas: json({
@@ -659,11 +788,12 @@ async function turnoDoCritico(
 
 // ---------------------------------------------------------------- aplicar
 
-/** Ideia → linha da ideia (`FOR NO KEY UPDATE`) → linha do plano mestre (`FOR UPDATE`). */
+/** Ideia → linha da ideia (`FOR NO KEY UPDATE`) → linha do plano mestre → linha do roteiro (`FOR UPDATE`). */
 async function travarIdeiaEPlano(tx: Tx, ideiaId: string): Promise<void> {
   await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
   await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
   await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+  await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
 }
 
 /** O painel de agora como o plano o vê: contexto da conferência e base da revisão. */
@@ -716,7 +846,9 @@ const ehMotivo = (v: string): v is MotivoDaConsolidacao =>
  * consolidação (cancelado, aprovado) ou ideia fora da conversa: obsoleto, nada gravado. `uma`: revisão validada e
  * o plano `uma_demanda` (com pendência que bloqueia, o plano espera o dono); a demanda **não** abre aqui.
  * `plano_mestre`: revisão N+1 com a base do painel de agora, conferida por `validarPlanoMestre`; a anterior vira
- * `substituida` e o plano fica `em_critica`.
+ * `substituida` e o plano fica `em_critica`. `roteiro` (pacotes grandes): `aplicarRoteiro` grava a versão do
+ * roteiro e o plano fica `em_critica` enquanto o roteiro se fecha; `uma` ou `plano_mestre` com um roteiro em
+ * planejamento cancelam o roteiro.
  */
 export async function aplicarDaConsolidacao(
   tx: Tx,
@@ -730,10 +862,17 @@ export async function aplicarDaConsolidacao(
   await travarIdeiaEPlano(tx, ideiaId)
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
   const plano = await planoMestreDaIdeia(tx, ideiaId)
+  const roteiro = await tx.roteiro.findUnique({ where: { ideiaId }, select: { estado: true } })
+  // o roteiro em planejamento segue a consolidação mesmo com o plano parado; o roteiro aprovado não muda por um turno
+  const comRoteiro = roteiro !== null && roteiroEmPlanejamento(roteiro.estado)
   if (
     ideia?.estado !== 'explorando' ||
     !plano ||
-    (plano.estado !== 'consolidando' && plano.estado !== 'em_critica')
+    roteiro?.estado === 'aprovado' ||
+    roteiro?.estado === 'concluido' ||
+    (comRoteiro
+      ? plano.estado === 'cancelado'
+      : plano.estado !== 'consolidando' && plano.estado !== 'em_critica')
   ) {
     await tx.turnoDePlanejamento.update({
       where: { id: turno.id },
@@ -746,8 +885,22 @@ export async function aplicarDaConsolidacao(
   // os pedidos de ferramenta já foram executados pelo worker (como na conversa): não fazem parte do plano
   const lido = respostaDaConsolidacaoSchema.safeParse(semPedidosDeFerramenta(saida))
   if (!lido.success) return false
-  // o roteiro ainda não tem fluxo próprio aqui (vem em tarefa seguinte): por ora é saída recusada
-  if (lido.data.tipo === 'roteiro') return false
+  if (lido.data.tipo === 'roteiro') {
+    // o roteiro toma o lugar das revisões do plano: as em aberto saem de cena e o plano fica em crítica
+    await tx.revisaoDoPlanoMestre.updateMany({
+      where: { planoMestreId: plano.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
+      data: { estado: 'substituida' },
+    })
+    await tx.planoMestre.update({
+      where: { id: plano.id },
+      data: { estado: 'em_critica', pedidoDoDono: null },
+    })
+    await aplicarRoteiro(tx, turno.id, lido.data, { modelo, agora })
+    await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+    return true
+  }
+  // o parceiro trocou o roteiro por um plano mestre (ou uma demanda): o roteiro sai de cena
+  await cancelarRoteiroEmPlanejamento(tx, ideiaId)
   const r = lido.data
   const { ctx, base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
   // a base de quando o turno foi pego (o que o parceiro viu); mudou no meio, a revisão nasce desatualizada
@@ -828,6 +981,12 @@ export async function aplicarDaCriticaDoPlano(
   if (turno.ideiaId === null || turno.revisaoId === null) return false
   const ideiaId = turno.ideiaId
   await travarIdeiaEPlano(tx, ideiaId)
+  // o crítico conferiu uma versão do roteiro de etapas: a aplicação é dele
+  const doRoteiro = await tx.revisaoDoRoteiro.findUnique({
+    where: { id: turno.revisaoId },
+    select: { id: true },
+  })
+  if (doRoteiro !== null) return aplicarCriticaDoRoteiro(tx, turno, modelo, saida, agora)
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
   const plano = await planoMestreDaIdeia(tx, ideiaId)
   const revisao = await tx.revisaoDoPlanoMestre.findUnique({ where: { id: turno.revisaoId } })

@@ -2508,6 +2508,8 @@ model Roteiro {
   aprovadoPorId   String?
   aprovadoEm      DateTime?
   rodadasSemODono Int                @default(0)
+  /// Último "espera você" do roteiro, para avisar uma vez.
+  ultimoAvisoEm   DateTime?
   criadoEm        DateTime           @default(now())
   atualizadoEm    DateTime           @updatedAt
   ideia           Ideia              @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
@@ -2517,14 +2519,24 @@ model Roteiro {
 
 /// Cada versão do roteiro com a crítica (espelha `RevisaoDoPlanoMestre`).
 model RevisaoDoRoteiro {
-  id        String   @id @default(uuid())
-  roteiroId String
-  numero    Int
-  conteudo  Json
-  critica   Json?
-  estado    String
-  criadaEm  DateTime @default(now())
-  roteiro   Roteiro  @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
+  id               String   @id @default(uuid())
+  roteiroId        String
+  numero           Int
+  conteudo         Json
+  critica          Json?
+  /// invalida | validada | criticada | substituida
+  estado           String
+  /// O que `validarRoteiro` apontou (nulo = válida).
+  problemas        Json?
+  /// Rodada do crítico desta versão (1, 2, 3…), contada desde o último pedido do dono.
+  rodada           Int      @default(1)
+  /// inicio | ajuste_do_critico | pedido_do_dono | plano_invalido
+  motivo           String   @default("inicio")
+  modeloPlanejador String?
+  modeloCritico    String?
+  turnoId          String?  @unique
+  criadaEm         DateTime @default(now())
+  roteiro          Roteiro  @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
 
   @@unique([roteiroId, numero])
 }

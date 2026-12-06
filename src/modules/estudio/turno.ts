@@ -773,6 +773,13 @@ export async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           WHERE pm."ideiaId" = i."id" AND pm."etapaId" IS NULL
             AND pm."estado" IN ('consolidando', 'em_critica')
         )
+        -- roteiro de etapas se fechando (consolidar refaz ou o crítico confere), com o plano da ideia de pé
+        OR EXISTS (
+          SELECT 1 FROM "Roteiro" ro
+          JOIN "PlanoMestre" pm ON pm."ideiaId" = ro."ideiaId" AND pm."etapaId" IS NULL
+          WHERE ro."ideiaId" = i."id" AND ro."estado" IN ('consolidando', 'criticando')
+            AND pm."estado" <> 'cancelado'
+        )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (
           SELECT 1 FROM "PedidoNaTela" p

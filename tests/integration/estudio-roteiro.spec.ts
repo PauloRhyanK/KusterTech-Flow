@@ -1,0 +1,371 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { db } from '@/lib/db'
+import type { RoteiroProposto } from '@/modules/estudio/contrato'
+import {
+  AVISO_DAS_INVALIDAS,
+  AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
+} from '@/modules/estudio/plano-mestre'
+import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import { candidatasAoTurno } from '@/modules/estudio/turno'
+import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
+import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
+import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
+import {
+  AGORA,
+  ideiaEmConversa,
+  min,
+  prepararAmbiente,
+  type Ambiente,
+} from './estudio-plano-mestre-cenario'
+
+vi.mock('@/lib/modulos', async (original) => {
+  const real = await original<typeof import('@/lib/modulos')>()
+  return {
+    ...real,
+    moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
+      id === 'fabrica-operacao' || id === 'estudio' ? true : real.moduloAtivo(id),
+  }
+})
+
+let a: Ambiente
+
+beforeEach(async () => {
+  a = await prepararAmbiente('admin-roteiro@local.test')
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+async function pedir(agora: Date = AGORA): Promise<TarefaParaWorker | null> {
+  const r = await pedirTarefa(`Bearer ${a.token}`, agora, 'planejamento,estudio')
+  expect(r.status).toBe(200)
+  return (r.corpo as { tarefa: TarefaParaWorker | null }).tarefa
+}
+
+const responder = (t: TarefaParaWorker, saida: unknown, agora: Date = AGORA) =>
+  receberResultadoDoTurno(
+    a.workerId,
+    {
+      idExterno: randomUUID(),
+      turnoId: t.execucaoId,
+      geracao: 1,
+      resultado: { tipo: 'turno', modelo: t.modelo ?? 'opus', saida },
+    },
+    agora,
+  )
+
+const ARQUIVOS = ['README.md', 'marcos/m1-agenda.md', 'marcos/m2-recepcao.md']
+
+async function anexarPacote(ideiaId: string): Promise<string> {
+  const pacote = await db.pacoteDaIdeia.create({
+    data: {
+      ideiaId,
+      titulo: 'agenda.zip',
+      criadoPorId: a.admin.usuarioId,
+      naoEntraram: [],
+      estado: 'ativo',
+    },
+  })
+  for (const [i, caminho] of ARQUIVOS.entries()) {
+    await db.fonteDeConhecimento.create({
+      data: {
+        titulo: caminho,
+        tipo: 'documento',
+        ideiaId,
+        pacoteId: pacote.id,
+        caminho,
+        estado: 'disponivel',
+        criadaEm: min(-30 + i),
+        criadaPorId: a.admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: `h-${randomUUID()}`,
+            tamanho: 20,
+            mime: 'text/markdown',
+            caminho: null,
+            fragmentos: { create: [{ ordem: 0, texto: `# ${caminho}\ntexto` }] },
+          },
+        },
+      },
+    })
+  }
+  return pacote.id
+}
+
+async function ideiaConsolidando() {
+  const ideiaId = await ideiaEmConversa(a)
+  await anexarPacote(ideiaId)
+  const { planoMestreId } = await pedirConsolidacao(
+    a.admin,
+    ideiaId,
+    { projetoId: null, repositorioId: a.repositorioId, temTela: false, telas: [] },
+    min(-1),
+  )
+  return { ideiaId, planoMestreId }
+}
+
+const etapa = (chave: string, titulo: string, materiais: string[], dependeDe: string[] = []) => ({
+  chave,
+  titulo,
+  objetivo: `Entregar ${titulo.toLowerCase()}.`,
+  materiais,
+  telas: [],
+  dependeDe,
+  criteriosDeSaida: [`${titulo} no ar com os testes verdes.`],
+  aguarda: [],
+  foraDoEscopo: [],
+})
+
+const ROTEIRO: RoteiroProposto = {
+  tipo: 'roteiro',
+  resumo: 'O material já vem em dois marcos.',
+  etapas: [
+    etapa('e1', 'Base da agenda', ['README.md', 'marcos/m1-agenda.md']),
+    etapa('e2', 'Painel da recepção', ['marcos/m2-recepcao.md'], ['e1']),
+  ],
+  arquivosFora: [],
+}
+
+/** Roteiro que esquece o segundo marco: nem etapa, nem arquivos fora. */
+const SEM_O_M2: RoteiroProposto = {
+  ...ROTEIRO,
+  etapas: [
+    etapa('e1', 'Base da agenda', ['README.md', 'marcos/m1-agenda.md']),
+    etapa('e2', 'Painel da recepção', [], ['e1']),
+  ],
+}
+
+const APROVADO = {
+  veredito: 'aprovado',
+  resumo: 'Divisão boa.',
+  achados: [{ gravidade: 'baixa', texto: 'Novo: Nomear melhor a e2.' }],
+}
+const BLOQUEADOR = {
+  veredito: 'ajustar',
+  resumo: '',
+  achados: [{ gravidade: 'alta', texto: 'Novo: A e1 passa de 8 demandas. Divida em duas.' }],
+}
+
+async function consolidar(saida: unknown, agora: Date) {
+  const t = await pedir(agora)
+  expect(t?.finalidade).toBe('consolidar')
+  expect(await responder(t!, saida, agora)).toBe('aplicado')
+  return t!
+}
+
+async function criticar(saida: unknown, agora: Date) {
+  const t = await pedir(agora)
+  expect(t?.finalidade).toBe('criticar_plano')
+  expect(await responder(t!, saida, agora)).toBe('aplicado')
+  return t!
+}
+
+/** Os turnos do plano: sem eles, a ideia só conversa (a fala do dono ainda não lida). */
+const PLANO = ['consolidar', 'criticar_plano']
+
+const roteiroDa = (ideiaId: string) =>
+  db.roteiro.findUniqueOrThrow({
+    where: { ideiaId },
+    include: { revisoes: { orderBy: { numero: 'asc' } } },
+  })
+
+const mensagensDoSistema = async (ideiaId: string) =>
+  (
+    await db.mensagemDaIdeia.findMany({
+      where: { ideiaId, autor: 'sistema' },
+      orderBy: { seq: 'asc' },
+    })
+  ).map((m) => m.texto)
+
+describe('consolidar devolve roteiro', () => {
+  test('consolidar com resposta roteiro cria Roteiro + revisão 1 em criticando', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    const t = await consolidar(ROTEIRO, AGORA)
+    expect(t.consolidacao!.pacotes[0]!.indice!.map((e) => e.caminho).sort()).toEqual(
+      [...ARQUIVOS].sort(),
+    )
+
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.estado).toBe('criticando')
+    expect(roteiro.revisoes).toHaveLength(1)
+    expect(roteiro.revisoes[0]).toMatchObject({ numero: 1, estado: 'validada', critica: null })
+    expect(roteiro.revisoes[0]!.conteudo).toMatchObject({ tipo: 'roteiro', resumo: ROTEIRO.resumo })
+    // o plano mestre da ideia não ganha revisão: o roteiro vale no lugar dele
+    expect(await db.revisaoDoPlanoMestre.count()).toBe(0)
+    expect(await mensagensDoSistema(ideiaId)).toContain(
+      'Montei o roteiro (versão 1): 2 etapas. O crítico vai conferir.',
+    )
+
+    // a vez seguinte é do crítico, com o roteiro e o índice do pacote; a cobertura do turno fica gravada
+    const c = await pedir(min(1))
+    expect(c?.finalidade).toBe('criticar_plano')
+    const p = c!.criticaDoPlano!
+    expect(p.plano).toBeNull()
+    expect(p.roteiro).toMatchObject({ numero: 1, conteudo: { tipo: 'roteiro' } })
+    expect(p.pacotes[0]!.indice!.map((e) => e.caminho).sort()).toEqual([...ARQUIVOS].sort())
+    expect(p.rodada).toBe(1)
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: c!.execucaoId } })
+    expect(turno.revisaoId).toBe(roteiro.revisoes[0]!.id)
+    expect(turno.cobertura).not.toBeNull()
+  })
+
+  test('roteiro que deixa arquivo sem etapa volta ao consolidar com o problema', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(SEM_O_M2, AGORA)
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.estado).toBe('consolidando')
+    expect(roteiro.revisoes[0]!.estado).toBe('invalida')
+    const problemas = roteiro.revisoes[0]!.problemas as string[]
+    expect(problemas.some((p) => /sem etapa/.test(p) && p.includes('marcos/m2-recepcao.md'))).toBe(
+      true,
+    )
+
+    // o consolidar refaz com a versão anterior e os problemas
+    const t = await pedir(min(1))
+    expect(t?.finalidade).toBe('consolidar')
+    expect(t!.consolidacao!.motivo).toBe('plano_invalido')
+    expect(t!.consolidacao!.revisao).toMatchObject({
+      numero: 1,
+      conteudo: { tipo: 'roteiro' },
+      problemas,
+    })
+    expect(await responder(t!, ROTEIRO, min(1))).toBe('aplicado')
+    const depois = await roteiroDa(ideiaId)
+    expect(depois.estado).toBe('criticando')
+    expect(depois.revisoes.map((r) => r.estado)).toEqual(['substituida', 'validada'])
+  })
+
+  test('três roteiros inválidos seguidos avisam o dono e o roteiro espera por ele', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(SEM_O_M2, AGORA)
+    await consolidar(SEM_O_M2, min(1))
+    await consolidar(SEM_O_M2, min(2))
+    expect((await pedir(min(3)))?.finalidade ?? null).toBe(null)
+    expect((await roteiroDa(ideiaId)).estado).toBe('aguardando_dono')
+    expect(await mensagensDoSistema(ideiaId)).toContain(AVISO_DAS_INVALIDAS)
+    expect(PLANO).not.toContain((await pedir(min(4)))?.finalidade)
+  })
+
+  test('crítico aprova → aguardando_dono', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await criticar(APROVADO, min(1))
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.estado).toBe('aguardando_dono')
+    expect(roteiro.rodadasSemODono).toBe(1)
+    expect(roteiro.revisoes[0]!.estado).toBe('criticada')
+    expect(roteiro.revisoes[0]!.critica).toMatchObject({ veredito: 'aprovado' })
+    // nada sozinho até o dono aprovar
+    expect(PLANO).not.toContain((await pedir(min(2)))?.finalidade)
+  })
+
+  test('3 rodadas sem aprovar → aguardando_dono com os achados', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await criticar(BLOQUEADOR, min(1))
+    expect((await roteiroDa(ideiaId)).estado).toBe('consolidando')
+
+    const refaz = await pedir(min(2))
+    expect(refaz?.consolidacao?.motivo).toBe('ajuste_do_critico')
+    expect(refaz!.consolidacao!.revisao!.critica).toMatchObject({ veredito: 'ajustar' })
+    expect(await responder(refaz!, ROTEIRO, min(2))).toBe('aplicado')
+    const c2 = await criticar(BLOQUEADOR, min(3))
+    expect(c2.criticaDoPlano!.rodada).toBe(2)
+    expect(c2.criticaDoPlano!.historico.at(-1)?.critica).toMatchObject({ veredito: 'ajustar' })
+    await consolidar(ROTEIRO, min(4))
+    await criticar(BLOQUEADOR, min(5))
+
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.estado).toBe('aguardando_dono')
+    expect(roteiro.rodadasSemODono).toBe(3)
+    expect(roteiro.revisoes.at(-1)!.critica).toMatchObject({
+      achados: [{ gravidade: 'alta', texto: BLOQUEADOR.achados[0]!.texto }],
+    })
+    expect(await mensagensDoSistema(ideiaId)).toContain(AVISO_DO_BLOQUEADOR_NA_TERCEIRA)
+    expect(PLANO).not.toContain((await pedir(min(6)))?.finalidade)
+  })
+
+  test('roteiro no crítico faz a ideia ter a vez mesmo com o plano parado', async () => {
+    const { ideiaId, planoMestreId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    // a fala do dono já foi lida e o plano da ideia não está em consolidação: só o roteiro acorda a ideia
+    const maior = await db.mensagemDaIdeia.aggregate({ where: { ideiaId }, _max: { seq: true } })
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId,
+        finalidade: 'conversar',
+        ateSeq: maior._max.seq,
+        falhou: false,
+        iniciadoEm: min(-5),
+        encerradoEm: min(-4),
+        resultado: { tipo: 'turno', continuar: false },
+      },
+    })
+    await db.planoMestre.update({
+      where: { id: planoMestreId },
+      data: { estado: 'espera_o_dono' },
+    })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).toContain(ideiaId)
+    expect((await pedir(min(1)))?.finalidade).toBe('criticar_plano')
+  })
+})
+
+describe('regressão: plano_mestre e uma seguem como hoje', () => {
+  test('uma: plano uma_demanda, sem roteiro', async () => {
+    const { ideiaId, planoMestreId } = await ideiaConsolidando()
+    await consolidar({ tipo: 'uma', resumo: 'Pequeno.', criterios: ['Agenda no ar.'] }, AGORA)
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'uma_demanda',
+    )
+    expect(await db.roteiro.findUnique({ where: { ideiaId } })).toBeNull()
+  })
+
+  test('plano_mestre depois de um roteiro: o roteiro é cancelado e o plano vai ao crítico', async () => {
+    const { ideiaId, planoMestreId } = await ideiaConsolidando()
+    await consolidar(SEM_O_M2, AGORA)
+    const plano = {
+      tipo: 'plano_mestre',
+      resumo: 'Cabe em duas demandas.',
+      demandas: [
+        {
+          chave: 'd1',
+          titulo: 'Agenda',
+          objetivo: 'Agenda online.',
+          criterios: ['Horário marcado some da lista.'],
+          dependeDe: [],
+          telas: [],
+          repositorioId: a.repositorioId,
+          aguarda: [],
+          toca: { dados: 'escrita', autorizacao: false, dependencias: false, infra: false },
+          foraDoEscopo: [],
+        },
+        {
+          chave: 'd2',
+          titulo: 'Painel da recepção',
+          objetivo: 'Painel.',
+          criterios: ['Recepção vê os horários do dia.'],
+          dependeDe: ['d1'],
+          telas: [],
+          repositorioId: a.repositorioId,
+          aguarda: [],
+          toca: { dados: 'so_leitura', autorizacao: false, dependencias: false, infra: false },
+          foraDoEscopo: [],
+        },
+      ],
+    }
+    await consolidar(plano, min(1))
+    expect((await roteiroDa(ideiaId)).estado).toBe('cancelado')
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'em_critica',
+    )
+    const revisao = await db.revisaoDoPlanoMestre.findFirstOrThrow({ where: { planoMestreId } })
+    expect(revisao.estado).toBe('validada')
+    const c = await pedir(min(2))
+    expect(c?.finalidade).toBe('criticar_plano')
+    expect(c!.criticaDoPlano!.plano?.numero).toBe(revisao.numero)
+    expect(c!.criticaDoPlano!.roteiro).toBeNull()
+  })
+})

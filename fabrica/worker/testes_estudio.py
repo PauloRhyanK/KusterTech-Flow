@@ -673,6 +673,15 @@ class CriticarPlanoNoWorkerTest(unittest.TestCase):
         for g in ("`alta`", "`media`", "`baixa`"):
             self.assertIn(g, p)
 
+    def test_prompt_do_critico_do_plano_tem_a_secao_do_roteiro(self):
+        p = estudio.PROMPTS["criticar_plano"].read_text(encoding="utf-8")
+        self.assertIn("`roteiro`", p)
+        self.assertIn("`pacotes`", p)
+        self.assertIn("## Roteiro de etapas", p)
+        self.assertIn("`arquivosFora`", p)
+        self.assertIn("`criteriosDeSaida`", p)
+        self.assertIn("8 demandas", p)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -1155,6 +1164,16 @@ class ConsolidarNoWorkerTest(unittest.TestCase):
         # E16: reuniões anexadas vêm como dado
         self.assertIn("`reunioes`", p)
         self.assertIn("`reunioesDeFora`", p)
+
+    def test_prompt_do_consolidar_explica_o_roteiro_de_etapas(self):
+        p = estudio.PROMPTS["consolidar"].read_text(encoding="utf-8")
+        self.assertIn('"tipo": "roteiro"', p)
+        self.assertIn("8 demandas pequenas", p)
+        self.assertIn("marcos", p)
+        self.assertIn("não escreva demandas", p)
+        self.assertIn("`arquivosFora`", p)
+        self.assertIn("`materiais`", p)
+        self.assertIn("`criteriosDeSaida`", p)
 
     def test_pior_caso_valido_do_plano_mestre_passa_e_cabe_no_corpo_do_flow(self):
         u = lambda i: f"00000000-0000-4000-8000-{i:012d}"  # noqa: E731
