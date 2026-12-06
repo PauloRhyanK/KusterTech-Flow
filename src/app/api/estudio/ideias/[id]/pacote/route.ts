@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
-import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
+import { autorizar, ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { mesmaOrigem } from '@/lib/mesma-origem'
@@ -11,7 +11,7 @@ import {
   LIMITES_DO_PACOTE,
   type LeituraDoPacote,
 } from '@/modules/estudio/pacote'
-import { anexarPacote } from '@/modules/estudio/pacote-service'
+import { anexarPacote, ideiaAceitaPacoteDe } from '@/modules/estudio/pacote-service'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,11 +47,22 @@ export async function POST(
   const sessao = await obterSessao()
   if (!sessao) return resposta(401, { erro: 'Sessão necessária.' })
   if (!mesmaOrigem(request.headers)) return resposta(403, { erro: 'Origem recusada.' })
+  // a permissão e o acesso à ideia antes de ler o corpo: ninguém sem eles faz o servidor descompactar nada (I3)
+  if (!autorizar(sessao.sujeito, 'configuracoes.gerenciar')) {
+    return resposta(403, { erro: 'Sem permissão.' })
+  }
   const { id } = await contexto.params
-  if (!UUID.test(id)) return resposta(404, { erro: 'Ideia não encontrada.' })
+  if (!UUID.test(id) || !(await ideiaAceitaPacoteDe(sessao.sujeito, id))) {
+    return resposta(404, { erro: 'Ideia não encontrada.' })
+  }
   const tipo = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
   if (tipo !== 'multipart/form-data') return resposta(415, { erro: 'Envie um zip ou arquivos.' })
-  const declarado = Number(request.headers.get('content-length') ?? '0')
+  // sem o tamanho (envio em pedaços), o teto do corpo não vale: recusa antes de ler
+  const tamanho = request.headers.get('content-length')
+  if (tamanho === null || !/^\d+$/.test(tamanho)) {
+    return resposta(411, { erro: 'Envie o tamanho do arquivo.' })
+  }
+  const declarado = Number(tamanho)
   if (declarado > LIMITES_DO_PACOTE.bytesTotais + FOLGA_DO_CORPO) {
     return resposta(413, { motivo: 'grande_demais' })
   }

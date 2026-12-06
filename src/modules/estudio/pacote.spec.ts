@@ -7,6 +7,37 @@ const pdf = () => strToU8('%PDF-1.4\nconteudo')
 const zip = (arquivos: Record<string, Uint8Array>) => zipSync(arquivos, { level: 0 })
 const MIB = 1024 * 1024
 
+/** Muda o tamanho descompactado declarado de cada entrada (diretório central e cabeçalho local): o zip mente. */
+function declarar(zipado: Uint8Array, tamanho: (nome: string) => number): Uint8Array {
+  const z = zipado.slice()
+  const v = new DataView(z.buffer)
+  let eocd = z.length - 22
+  while (v.getUint32(eocd, true) !== 0x06054b50) eocd--
+  let pos = v.getUint32(eocd + 16, true)
+  for (let n = 0; n < v.getUint16(eocd + 10, true); n++) {
+    const tamNome = v.getUint16(pos + 28, true)
+    const nome = new TextDecoder().decode(z.subarray(pos + 46, pos + 46 + tamNome))
+    const local = v.getUint32(pos + 42, true)
+    v.setUint32(pos + 24, tamanho(nome), true)
+    v.setUint32(local + 22, tamanho(nome), true)
+    pos += 46 + tamNome + v.getUint16(pos + 30, true) + v.getUint16(pos + 32, true)
+  }
+  return z
+}
+
+/** Bytes que não se comprimem (determinísticos). */
+function aleatorios(n: number): Uint8Array {
+  const b = new Uint8Array(n)
+  let x = 2463534242
+  for (let i = 0; i < n; i++) {
+    x ^= x << 13
+    x ^= x >>> 17
+    x ^= x << 5
+    b[i] = x & 0xff
+  }
+  return b
+}
+
 describe('lerZip', () => {
   it('aceita md, txt, csv e pdf com bytes corretos', () => {
     const entrada = { 'a.md': t('# a'), 'pasta/b.txt': t('b'), 'c.csv': t('x,y'), 'd.pdf': pdf() }
@@ -105,6 +136,33 @@ describe('lerZip', () => {
     expect(lerZip(zip(cheio))).toEqual({ ok: false, motivo: 'grande_demais' })
   })
 
+  it('tamanho declarado menor que o comprimido é zip_invalido, sem descompactar (I3)', () => {
+    const guardado = declarar(zip({ 'a.md': t('# a'), 'b.txt': aleatorios(200_000) }), () => 100)
+    expect(lerZip(guardado)).toEqual({ ok: false, motivo: 'zip_invalido' })
+    // deflate de 50 MiB de zeros declarado com 100 bytes: recusa na hora, sem gastar CPU descompactando
+    const bomba = declarar(zipSync({ 'z.txt': new Uint8Array(50 * MIB) }, { level: 9 }), () => 100)
+    const inicio = performance.now()
+    expect(lerZip(bomba)).toEqual({ ok: false, motivo: 'zip_invalido' })
+    expect(performance.now() - inicio).toBeLessThan(250)
+  })
+
+  it('razão impossível para deflate (declarado grande demais para o comprimido) é zip_invalido', () => {
+    const z = declarar(zipSync({ 'a.md': t('# a curto') }, { level: 9 }), () => 5 * MIB)
+    expect(lerZip(z)).toEqual({ ok: false, motivo: 'zip_invalido' })
+  })
+
+  it('o tamanho verdadeiro (deflate comprime de verdade) passa', () => {
+    const r = lerZip(zipSync({ 'a.md': strToU8('# a\n' + 'linha repetida\n'.repeat(5000)) }))
+    expect(r).toMatchObject({ ok: true, naoEntraram: [] })
+  })
+
+  it('tira o ./ do começo do caminho em vez de recusar', () => {
+    const r = lerZip(zip({ './a.md': t('# a'), './docs/b.md': t('# b') }))
+    if (!r.ok) throw new Error('esperava ok')
+    expect(r.arquivos.map((a) => a.caminho)).toEqual(['a.md', 'docs/b.md'])
+    expect(r.naoEntraram).toEqual([])
+  })
+
   it('zip corrompido é zip_invalido', () => {
     expect(lerZip(t('isto não é um zip'))).toEqual({ ok: false, motivo: 'zip_invalido' })
     const bom = zip({ 'a.md': t('a') })
@@ -143,6 +201,11 @@ describe('lerZip', () => {
 })
 
 describe('lerArquivosSoltos', () => {
+  it('tira o ./ do começo do nome', () => {
+    const r = lerArquivosSoltos([{ nome: './docs/a.md', bytes: t('# a') }])
+    expect(r).toMatchObject({ ok: true, arquivos: [{ caminho: 'docs/a.md' }] })
+  })
+
   it('aplica as mesmas regras com o nome como caminho', () => {
     const r = lerArquivosSoltos([
       { nome: 'a.md', bytes: t('a') },

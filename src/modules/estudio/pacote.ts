@@ -39,6 +39,20 @@ function caminhoInvalido(caminho: string): boolean {
   return caminho.split('/').some((p) => p === '' || p === '.' || p === '..')
 }
 
+/** `./docs/a.md` é `docs/a.md` (zips feitos com `zip -r pacote.zip ./`). */
+const semPontoBarra = (caminho: string) => caminho.replace(/^(?:\.\/)+/, '')
+
+/**
+ * O tamanho declarado de uma entrada é possível para o que está comprimido? Deflate quase não expande (o guardado
+ * tem o mesmo tamanho), e não comprime mais que ~1032:1. Um zip que mente no tamanho faria a descompactação gastar
+ * CPU à toa (ou devolver menos que o arquivo): recusado antes de descompactar.
+ */
+export function tamanhoPossivel(comprimido: number, declarado: number): boolean {
+  if (comprimido > declarado * 1.01 + 1024) return false
+  if (declarado > 0 && comprimido === 0) return false
+  return comprimido === 0 || declarado / comprimido <= 1100
+}
+
 const ehIgnorado = (caminho: string) =>
   caminho.split('/').some((p) => p === '__MACOSX' || p.startsWith('.'))
 
@@ -135,18 +149,25 @@ function linksDoZip(zip: Uint8Array): Set<string> {
 export function lerZip(zip: Uint8Array): LeituraDoPacote {
   // 1ª passada: só lê o diretório (nada é descompactado) para conferir nomes e tamanhos declarados
   const entradas: Entrada[] = []
+  let mente = false
   try {
     const links = linksDoZip(zip)
     unzipSync(zip, {
       filter: (f) => {
-        if (!f.name.endsWith('/'))
-          entradas.push({ caminho: f.name, tamanho: f.originalSize, link: links.has(f.name) })
+        if (f.name.endsWith('/')) return false
+        if (!tamanhoPossivel(f.size, f.originalSize)) mente = true
+        entradas.push({
+          caminho: semPontoBarra(f.name),
+          tamanho: f.originalSize,
+          link: links.has(f.name),
+        })
         return false
       },
     })
   } catch {
     return { ok: false, motivo: 'zip_invalido' }
   }
+  if (mente) return { ok: false, motivo: 'zip_invalido' }
   const recusa = recusaDoPacote(entradas)
   if (recusa) return { ok: false, motivo: recusa }
 
@@ -168,9 +189,15 @@ export function lerZip(zip: Uint8Array): LeituraDoPacote {
         return false
       },
     })
+    let total = 0
     for (const [nome, idx] of aceitos) {
       const b = extraidos[nome]
-      if (b) bytesPorIndice.set(idx, b)
+      if (!b) continue
+      // o descompactado tem de bater com o declarado (que já passou pelos limites)
+      if (b.length !== entradas[idx]!.tamanho) return { ok: false, motivo: 'zip_invalido' }
+      total += b.length
+      if (total > LIMITES_DO_PACOTE.bytesTotais) return { ok: false, motivo: 'grande_demais' }
+      bytesPorIndice.set(idx, b)
     }
   } catch {
     return { ok: false, motivo: 'zip_invalido' }
@@ -182,7 +209,7 @@ export function lerArquivosSoltos(
   arquivos: { nome: string; bytes: Uint8Array }[],
 ): LeituraDoPacote {
   const entradas: Entrada[] = arquivos.map((a) => ({
-    caminho: a.nome,
+    caminho: semPontoBarra(a.nome),
     tamanho: a.bytes.length,
     link: false,
   }))

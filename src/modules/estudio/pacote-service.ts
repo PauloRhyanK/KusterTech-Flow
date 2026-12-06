@@ -30,6 +30,19 @@ const textoDoAviso = (titulo: string, n: number) =>
 /** O fluxo de texto/PDF das fontes só conhece o que o `MIMES_DA_FONTE` lista; CSV é lido como texto simples. */
 const mimeDaFonte = (a: ArquivoDoPacote) => (a.mime === 'text/csv' ? 'text/plain' : a.mime)
 
+/**
+ * A rota confere antes de ler o corpo (I3): quem não administra o Flow (403) ou não vê a ideia (404) não faz o
+ * servidor descompactar nada. `anexarPacote` confere tudo de novo.
+ */
+export async function ideiaAceitaPacoteDe(s: Sujeito, ideiaId: string): Promise<boolean> {
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { clienteId: true, projetoId: true },
+  })
+  return ideia !== null && podeVerIdeia(ideia, leitor)
+}
+
 export async function anexarPacote(
   s: Sujeito,
   ideiaId: string,

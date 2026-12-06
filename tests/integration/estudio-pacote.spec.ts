@@ -73,15 +73,30 @@ function leitura(zip: Uint8Array) {
   return r
 }
 
-const requisicao = (id: string, form: FormData, origem = 'http://flow.local') =>
-  POST(
+/** O corpo multipart serializado, com `content-length` (como o navegador manda). */
+async function requisicao(
+  id: string,
+  form: FormData | null,
+  origem = 'http://flow.local',
+  corpo?: { bytes: Uint8Array; tipo: string; semTamanho?: boolean },
+) {
+  const serializado = form ? new Response(form) : null
+  const bytes = corpo?.bytes ?? new Uint8Array(await serializado!.arrayBuffer())
+  const tipo = corpo?.tipo ?? serializado!.headers.get('content-type')!
+  return POST(
     new Request(`http://flow.local/api/estudio/ideias/${id}/pacote`, {
       method: 'POST',
-      headers: { origin: origem, host: 'flow.local' },
-      body: form,
+      headers: {
+        origin: origem,
+        host: 'flow.local',
+        'content-type': tipo,
+        ...(corpo?.semTamanho ? {} : { 'content-length': String(bytes.length) }),
+      },
+      body: bytes as BlobPart,
     }),
     { params: Promise.resolve({ id }) },
   )
+}
 
 describe('anexarPacote', () => {
   test('zip com 3 md cria 1 pacote, 3 fontes com caminho e fragmentos, e 1 mensagem do dono', async () => {
@@ -235,6 +250,36 @@ describe('POST /api/estudio/ideias/[id]/pacote', () => {
       motivo: 'vazio',
       naoEntraram: [{ caminho: 'foto.png', motivo: 'tipo_nao_aceito' }],
     })
+    expect(await db.pacoteDaIdeia.count()).toBe(0)
+  })
+
+  test('sem configuracoes.gerenciar: 403 antes de ler o corpo (I3)', async () => {
+    sessao.atual = {
+      sujeito: { usuarioId: admin.usuarioId, papeis: [{ papel: 'LEITOR', clienteId: null }] },
+    }
+    // corpo que não é multipart de verdade: se fosse lido antes, seria 400
+    const lixo = { bytes: enc.encode('não é multipart'), tipo: 'multipart/form-data; boundary=x' }
+    const res = await requisicao(ideiaId, null, undefined, lixo)
+    expect(res.status).toBe(403)
+    expect(await db.pacoteDaIdeia.count()).toBe(0)
+  })
+
+  test('ideia fora do escopo do leitor (ou inexistente): 404 antes de ler o corpo', async () => {
+    const lixo = { bytes: enc.encode('não é multipart'), tipo: 'multipart/form-data; boundary=x' }
+    const outra = '00000000-0000-4000-8000-000000000000'
+    expect((await requisicao(outra, null, undefined, lixo)).status).toBe(404)
+    // com acesso, o mesmo corpo chega à leitura e falha lá
+    expect((await requisicao(ideiaId, null, undefined, lixo)).status).toBe(400)
+  })
+
+  test('sem content-length: 411, nada lido (I3)', async () => {
+    const serializado = new Response(formComZip('a.zip', 'application/zip', zipDeTres()))
+    const res = await requisicao(ideiaId, null, undefined, {
+      bytes: new Uint8Array(await serializado.arrayBuffer()),
+      tipo: serializado.headers.get('content-type')!,
+      semTamanho: true,
+    })
+    expect(res.status).toBe(411)
     expect(await db.pacoteDaIdeia.count()).toBe(0)
   })
 
