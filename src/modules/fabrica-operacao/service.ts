@@ -25,7 +25,7 @@ import {
   type AvisoDaChave,
   type NovoAviso,
 } from './avisos-da-chave'
-import { proximaTarefaDeGate, verificacaoSemVeredito } from './gates-da-etapa'
+import { proximaTarefaDeGate, revisaoSoDeDefeitos, verificacaoSemVeredito } from './gates-da-etapa'
 import { guardarArquivo, registrarEventoNa } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import type { AprovadaNoTeste } from './contrato-do-planejamento'
@@ -121,6 +121,8 @@ export interface TarefaParaWorker {
     | 'atender'
     | 'analisar_pedido'
   sha: string | null
+  /** Só na tarefa `revisar`: a partir da terceira rodada, a revisão só reprova por defeito. */
+  soDefeitos?: boolean
   verificacao: string
   /** Globs dos arquivos da etapa (F1 da esteira): o worker recusa o que sair deles antes do push. */
   arquivos?: string[]
@@ -1829,12 +1831,31 @@ async function reatribuirVencida(
     repo: vencida.etapa.repositorio.nomeCompleto,
     prUrl: vencida.etapa.prUrl,
     ...(vencida.etapa.branch ? { branch: vencida.etapa.branch } : {}),
+    // a revisão que volta por reserva vencida leva o mesmo limite de rodadas
+    ...(vencida.finalidade === 'revisar'
+      ? { soDefeitos: await revisaoSoBarraDefeito(tx, vencida.etapaId) }
+      : {}),
     expiraEm: atualizada.reservaExpiraEm!.toISOString(),
     modelo: atualizada.modelo,
     // reconciliar só lê o GitHub, não roda o agente: nenhuma conta (pode ser de outro worker)
     conta: vencida.finalidade === 'executar' ? null : atualizada.conta,
     executor: vencida.finalidade === 'executar' ? null : (atualizada.executor as Executor | null),
   }
+}
+
+/**
+ * A tarefa `revisar` leva `soDefeitos`: quantas revisões desta etapa já pediram correções (em qualquer head, e
+ * atravessando a retomada do dono e o reenvio do PR de sessão: o custo dessas rodadas já foi pago).
+ */
+async function revisaoSoBarraDefeito(tx: Tx, etapaId: string): Promise<boolean> {
+  const rodadasComCorrecoes = await tx.execucaoOperacional.count({
+    where: {
+      etapaId,
+      finalidade: 'revisar',
+      resultado: { path: ['veredito', 'resultado'], equals: 'correcoes' },
+    },
+  })
+  return revisaoSoDeDefeitos(rodadasComCorrecoes)
 }
 
 async function oferecerGate(
@@ -1898,6 +1919,7 @@ async function oferecerGate(
     const { escolha } = rotada
     const contaAnterior = fila ? await contaAtualDaDemanda(tx, demanda.id) : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
+    const soDefeitos = finalidade === 'revisar' ? await revisaoSoBarraDefeito(tx, etapa.id) : null
     const execucao = await tx.execucaoOperacional.create({
       data: {
         etapaId: etapa.id,
@@ -1934,6 +1956,7 @@ async function oferecerGate(
       repo: etapa.repositorio.nomeCompleto,
       prUrl: etapa.prUrl,
       ...(etapa.branch ? { branch: etapa.branch } : {}),
+      ...(soDefeitos === null ? {} : { soDefeitos }),
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
       conta: escolha.conta,

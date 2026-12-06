@@ -3,6 +3,7 @@ import {
   PROTEGIDOS_DA_ETAPA,
   decidirGates,
   proximaTarefaDeGate,
+  revisaoSoDeDefeitos,
   verificacaoSemVeredito,
 } from './gates-da-etapa'
 
@@ -209,5 +210,11 @@ describe('verificacaoSemVeredito', () => {
   test('verde ou vermelha de verdade têm veredito', () => {
     expect(verificacaoSemVeredito({ codigo: 0 })).toBeNull()
     expect(verificacaoSemVeredito({ codigo: 1, saida: 'FAIL' })).toBeNull()
+  })
+})
+
+describe('revisaoSoDeDefeitos', () => {
+  test('as duas primeiras rodadas pedem o que quiserem; a terceira só defeito', () => {
+    expect([0, 1, 2, 3, 6].map(revisaoSoDeDefeitos)).toEqual([false, false, true, true, true])
   })
 })

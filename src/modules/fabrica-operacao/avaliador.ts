@@ -288,6 +288,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     const auditoria =
       r.sensiveisDeclarados.length > 0 ? { sensiveisDeclarados: r.sensiveisDeclarados } : {}
     await sairDaFila(item.id, 'mergeado', null)
+    await comentarObservacoesDaRevisao(fonte, ref, numero, l.id, pr.head)
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
   }
   if (merge.motivo === 'nao_mergeavel') {
@@ -296,6 +297,48 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+/** O comentário com as observações de uma revisão que aprovou (a partir da terceira rodada, melhoria não reprova). */
+export function comentarioDasObservacoes(achados: unknown): string | null {
+  if (!Array.isArray(achados)) return null
+  const linhas = achados
+    .map((a) => {
+      const x = (typeof a === 'object' && a !== null ? a : {}) as Record<string, unknown>
+      const motivo =
+        typeof x.motivo === 'string' ? x.motivo.trim().replace(/^Observação:\s*/i, '') : ''
+      const arquivo = typeof x.arquivo === 'string' ? x.arquivo.trim() : ''
+      return motivo === '' ? null : `- ${arquivo ? `\`${arquivo}\`: ` : ''}${motivo}`
+    })
+    .filter((l): l is string => l !== null)
+  if (linhas.length === 0) return null
+  const texto = `A revisão aprovou este PR e deixou observações que não seguraram o merge:\n\n${linhas.join('\n')}`
+  return texto.slice(0, 6000)
+}
+
+/** Depois do merge: as observações do revisor ficam no PR. Uma falha aqui não muda nada do merge. */
+async function comentarObservacoesDaRevisao(
+  fonte: FonteGitHub,
+  ref: RefRepositorio,
+  numero: number,
+  etapaId: string,
+  sha: string,
+) {
+  try {
+    const revisao = await db.evidenciaDaEtapa.findUnique({
+      where: { etapaId_tipo_sha: { etapaId, tipo: 'revisao', sha } },
+      select: { dados: true },
+    })
+    const dados = revisao?.dados as { resultado?: unknown; achados?: unknown } | null | undefined
+    if (dados?.resultado !== 'aprovado') return
+    const comentario = comentarioDasObservacoes(dados.achados)
+    if (comentario !== null) await fonte.comentarNoPr(ref, numero, comentario)
+  } catch (erro) {
+    log.warn(
+      { etapaId, erro: resumirErroParaLog(erro) },
+      'gates: falha ao comentar as observações da revisão',
+    )
+  }
 }
 
 /**
