@@ -1840,6 +1840,9 @@ model FonteDeConhecimento {
   demandaId               String?
   /// Áudio ou documento anexado a uma ideia do Estúdio.
   ideiaId                 String?
+  /// Pacote de especificação da ideia (Estúdio): uma fonte por arquivo, com o caminho dentro do pacote.
+  pacoteId                String?
+  caminho                 String?
   duracaoSeg              Int?
   dataDoDocumento         DateTime?
   /// interna, confidencial, restrita.
@@ -1857,11 +1860,13 @@ model FonteDeConhecimento {
   cliente                 Cliente?                 @relation(fields: [clienteId], references: [id], onDelete: Cascade)
   projeto                 Projeto?                 @relation(fields: [projetoId], references: [id], onDelete: Cascade)
   ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  pacote                  PacoteDaIdeia?           @relation(fields: [pacoteId], references: [id], onDelete: Cascade)
   revisoes                RevisaoDaFonte[]
   relacoes                RelacaoDeConhecimento[]
   mensagensDoPlanejamento MensagemDoPlanejamento[]
   mensagensDaIdeia        MensagemDaIdeia[]
 
+  @@unique([pacoteId, caminho])
   @@index([projetoId, estado])
   @@index([ideiaId])
 }
@@ -2127,6 +2132,7 @@ model Ideia {
   criadaPor               Usuario?               @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
   demandaDeOrigem         Demanda?               @relation("IdeiaDaDemanda", fields: [demandaId], references: [id], onDelete: SetNull)
   mensagens               MensagemDaIdeia[]
+  pacotes                 PacoteDaIdeia[]
   pedidosDeEspecialista   PedidoDeEspecialista[]
   registros               RegistroDaIdeia[]
   materiais               MaterialDaIdeia[]
@@ -2348,12 +2354,35 @@ model MensagemDaIdeia {
   papel              String?
   /// Reunião K2 do projeto anexada pelo dono (E16); a fonte apagada de vez solta a mensagem.
   reuniaoId          String?
+  /// Pacote de especificação anexado pelo dono ("Anexei o pacote ...").
+  pacoteId           String?
   criadaEm           DateTime             @default(now())
   ideia              Ideia                @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  pacote             PacoteDaIdeia?       @relation(fields: [pacoteId], references: [id], onDelete: SetNull)
   reuniao            FonteDeConhecimento? @relation(fields: [reuniaoId], references: [id], onDelete: SetNull)
 
   @@index([ideiaId, seq])
   @@index([reuniaoId])
+  @@index([pacoteId])
+}
+
+/// Pacote de especificação de uma ideia do Estúdio (zip ou vários arquivos): cada arquivo é uma fonte.
+model PacoteDaIdeia {
+  id          String                @id @default(uuid())
+  ideiaId     String
+  /// Nome do zip ou "N arquivos".
+  titulo      String
+  criadoPorId String
+  criadoEm    DateTime              @default(now())
+  /// NaoEntrou[]: { caminho, motivo }.
+  naoEntraram Json
+  /// ativo, removido.
+  estado      String                @default("ativo")
+  ideia       Ideia                 @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  fontes      FonteDeConhecimento[]
+  mensagens   MensagemDaIdeia[]
+
+  @@index([ideiaId])
 }
 
 /// Pedido de especialista na conversa (E12): o dono pede pelo chip; o parceiro pode pedir na resposta.

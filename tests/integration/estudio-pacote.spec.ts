@@ -1,0 +1,246 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zipSync } from 'fflate'
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { POST } from '@/app/api/estudio/ideias/[id]/pacote/route'
+import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { reunioesDaIdeia } from '@/modules/estudio/reunioes-da-ideia'
+import { lerZip } from '@/modules/estudio/pacote'
+import { anexarPacote, removerPacote } from '@/modules/estudio/pacote-service'
+import { criarIdeia } from '@/modules/estudio/service'
+import { limparBanco } from './banco-de-teste'
+
+const sessao = vi.hoisted(() => ({ atual: null as { sujeito: Sujeito } | null }))
+vi.mock('@/lib/auth/sessao', () => ({ obterSessao: async () => sessao.atual }))
+vi.mock('@/lib/modulos', async (original) => {
+  const real = await original<typeof import('@/lib/modulos')>()
+  return {
+    ...real,
+    moduloAtivo: (id: Parameters<typeof real.moduloAtivo>[0]) =>
+      id === 'estudio' ? true : real.moduloAtivo(id),
+  }
+})
+
+const AGORA = new Date('2026-12-05T15:00:00.000Z')
+const anterior = process.env.FLOW_ARQUIVOS_DIR
+const enc = new TextEncoder()
+let dir: string
+let admin: Sujeito
+let ideiaId: string
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'flow-estudio-pacote-'))
+  process.env.FLOW_ARQUIVOS_DIR = dir
+  await limparBanco()
+  const usuario = await db.usuario.create({
+    data: { email: 'admin-estudio-pacote@local.test', nome: 'Paulo', senhaHash: 'x' },
+  })
+  admin = { usuarioId: usuario.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  sessao.atual = { sujeito: admin }
+  ideiaId = (
+    await criarIdeia(
+      admin,
+      { origem: 'ideia', texto: 'Agenda online', clienteId: null, projetoId: null },
+      AGORA,
+    )
+  ).ideiaId
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+afterAll(async () => {
+  if (anterior === undefined) delete process.env.FLOW_ARQUIVOS_DIR
+  else process.env.FLOW_ARQUIVOS_DIR = anterior
+  await db.$disconnect()
+})
+
+const PDF = enc.encode('%PDF-1.4 falso')
+const zipDeTres = () =>
+  zipSync({
+    '00-INDEX.md': enc.encode('# Índice\nO pacote do CAIS.'),
+    '11-MILESTONES/M2.md': enc.encode('# M2\nA recepção confirma cada horário.'),
+    '11-MILESTONES/dados.txt': enc.encode('um texto simples do pacote'),
+  })
+
+function leitura(zip: Uint8Array) {
+  const r = lerZip(zip)
+  if (!r.ok) throw new Error('zip de teste inválido')
+  return r
+}
+
+const requisicao = (id: string, form: FormData, origem = 'http://flow.local') =>
+  POST(
+    new Request(`http://flow.local/api/estudio/ideias/${id}/pacote`, {
+      method: 'POST',
+      headers: { origin: origem, host: 'flow.local' },
+      body: form,
+    }),
+    { params: Promise.resolve({ id }) },
+  )
+
+describe('anexarPacote', () => {
+  test('zip com 3 md cria 1 pacote, 3 fontes com caminho e fragmentos, e 1 mensagem do dono', async () => {
+    const r = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(zipDeTres()) },
+      AGORA,
+    )
+    expect(r).toMatchObject({ fontes: 3, naoEntraram: [] })
+    expect(await db.pacoteDaIdeia.count()).toBe(1)
+    const fontes = await db.fonteDeConhecimento.findMany({
+      where: { pacoteId: r.pacoteId },
+      orderBy: { caminho: 'asc' },
+    })
+    expect(fontes.map((f) => [f.caminho, f.ideiaId, f.estado])).toEqual([
+      ['00-INDEX.md', ideiaId, 'disponivel'],
+      ['11-MILESTONES/M2.md', ideiaId, 'disponivel'],
+      ['11-MILESTONES/dados.txt', ideiaId, 'disponivel'],
+    ])
+    expect(
+      await db.fragmento.count({ where: { revisao: { fonte: { pacoteId: r.pacoteId } } } }),
+    ).toBe(3)
+    expect(await db.tarefaDeConhecimento.count()).toBe(0)
+    const mensagens = await db.mensagemDaIdeia.findMany({
+      where: { ideiaId, pacoteId: { not: null } },
+    })
+    expect(mensagens.map((m) => [m.texto, m.pacoteId])).toEqual([
+      ['Anexei o pacote CAIS-V2 (3 arquivos).', r.pacoteId],
+    ])
+  })
+
+  test('pdf do pacote fica aguardando o K2: fonte criada, sem fragmentos', async () => {
+    const r = await anexarPacote(
+      admin,
+      ideiaId,
+      {
+        titulo: 'misto',
+        leitura: leitura(zipSync({ 'a.md': enc.encode('# a'), 'contrato.pdf': PDF })),
+      },
+      AGORA,
+    )
+    const pdf = await db.fonteDeConhecimento.findFirstOrThrow({
+      where: { pacoteId: r.pacoteId, caminho: 'contrato.pdf' },
+    })
+    expect(pdf).toMatchObject({ tipo: 'pdf', estado: 'aguardando_processamento' })
+    expect(await db.fragmento.count({ where: { revisao: { fonteId: pdf.id } } })).toBe(0)
+    expect(await db.tarefaDeConhecimento.count({ where: { revisao: { fonteId: pdf.id } } })).toBe(0)
+  })
+
+  test('mesmo zip enviado duas vezes cria dois pacotes', async () => {
+    const zip = zipDeTres()
+    const a = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(zip) },
+      AGORA,
+    )
+    const b = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(zip) },
+      AGORA,
+    )
+    expect(a.pacoteId).not.toBe(b.pacoteId)
+    expect(await db.pacoteDaIdeia.count()).toBe(2)
+    expect(await db.fonteDeConhecimento.count({ where: { ideiaId } })).toBe(6)
+  })
+
+  test('sem permissão de editar a ideia → recusado, nada criado', async () => {
+    const leitor: Sujeito = {
+      usuarioId: admin.usuarioId,
+      papeis: [{ papel: 'LEITOR', clienteId: null }],
+    }
+    await expect(
+      anexarPacote(leitor, ideiaId, { titulo: 'x', leitura: leitura(zipDeTres()) }, AGORA),
+    ).rejects.toBeInstanceOf(ErroDeAutorizacao)
+    expect(await db.pacoteDaIdeia.count()).toBe(0)
+  })
+
+  test('removerPacote marca as fontes removidas e a ideia não as lê mais', async () => {
+    const r = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(zipDeTres()) },
+      AGORA,
+    )
+    await db.$transaction(async (tx) => {
+      expect((await reunioesDaIdeia(tx, ideiaId)).reunioes.length).toBeGreaterThan(0)
+    })
+    await removerPacote(admin, r.pacoteId, AGORA)
+    expect(
+      (await db.fonteDeConhecimento.findMany({ where: { pacoteId: r.pacoteId } })).map(
+        (f) => f.estado,
+      ),
+    ).toEqual(['removida', 'removida', 'removida'])
+    expect((await db.pacoteDaIdeia.findUniqueOrThrow({ where: { id: r.pacoteId } })).estado).toBe(
+      'removido',
+    )
+    await db.$transaction(async (tx) => {
+      expect(await reunioesDaIdeia(tx, ideiaId)).toEqual({ reunioes: [], deFora: [] })
+    })
+  })
+})
+
+describe('POST /api/estudio/ideias/[id]/pacote', () => {
+  const formComZip = (nome: string, tipo: string, zip: Uint8Array) => {
+    const f = new FormData()
+    f.append('arquivos', new File([zip as BlobPart], nome, { type: tipo }))
+    return f
+  }
+
+  test('zip válido: 201 com pacoteId, fontes e o que não entrou', async () => {
+    const zip = zipSync({ 'a.md': enc.encode('# a'), 'foto.png': enc.encode('x') })
+    const res = await requisicao(ideiaId, formComZip('CAIS-V2.zip', 'application/zip', zip))
+    expect(res.status).toBe(201)
+    expect(await res.json()).toMatchObject({
+      fontes: 1,
+      naoEntraram: [{ caminho: 'foto.png', motivo: 'tipo_nao_aceito' }],
+    })
+    expect((await db.pacoteDaIdeia.findFirstOrThrow()).titulo).toBe('CAIS-V2')
+  })
+
+  test('vários arquivos soltos: título "N arquivos"', async () => {
+    const f = new FormData()
+    f.append('arquivos', new File(['# a'], 'docs/a.md', { type: 'text/markdown' }))
+    f.append('arquivos', new File(['b'], 'b.txt', { type: 'text/plain' }))
+    const res = await requisicao(ideiaId, f)
+    expect(res.status).toBe(201)
+    expect((await db.pacoteDaIdeia.findFirstOrThrow()).titulo).toBe('2 arquivos')
+  })
+
+  test('zip com tipo errado: 415; zip corrompido: 422 zip_invalido', async () => {
+    const errado = await requisicao(ideiaId, formComZip('a.zip', 'image/png', zipDeTres()))
+    expect(errado.status).toBe(415)
+    const ruim = await requisicao(
+      ideiaId,
+      formComZip('a.zip', 'application/zip', enc.encode('não é zip')),
+    )
+    expect(ruim.status).toBe(422)
+    expect(await ruim.json()).toEqual({ motivo: 'zip_invalido' })
+  })
+
+  test('tudo recusado: 422 vazio com a lista e nada criado', async () => {
+    const zip = zipSync({ 'foto.png': enc.encode('x') })
+    const res = await requisicao(ideiaId, formComZip('a.zip', 'application/zip', zip))
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({
+      motivo: 'vazio',
+      naoEntraram: [{ caminho: 'foto.png', motivo: 'tipo_nao_aceito' }],
+    })
+    expect(await db.pacoteDaIdeia.count()).toBe(0)
+  })
+
+  test('sem sessão 401, outra origem 403', async () => {
+    const f = formComZip('a.zip', 'application/zip', zipDeTres())
+    expect((await requisicao(ideiaId, f, 'http://outro.site')).status).toBe(403)
+    sessao.atual = null
+    expect(
+      (await requisicao(ideiaId, formComZip('a.zip', 'application/zip', zipDeTres()))).status,
+    ).toBe(401)
+  })
+})
