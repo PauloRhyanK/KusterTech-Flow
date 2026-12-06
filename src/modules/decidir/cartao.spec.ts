@@ -241,7 +241,7 @@ describe('trava com o PR da correção', () => {
     })
   })
 
-  it('no PR da demanda, fora do permitido é só o caminho protegido da Fábrica', () => {
+  it('no PR da demanda, fora do permitido é só a credencial (06/12/2026)', () => {
     expect(
       arquivosForaDoPermitido(
         [
@@ -249,12 +249,14 @@ describe('trava com o PR da correção', () => {
           '.fabrica/config.json',
           '.claude/x.md',
           '.warren/y',
+          '.env',
+          'apps/web/.env.local',
           'front/a.ts',
           '.github/ci.yml',
         ],
         null,
       ),
-    ).toEqual(['.fabrica/config.json', '.claude/x.md', '.warren/y'])
+    ).toEqual(['.env', 'apps/web/.env.local'])
   })
 
   it('avaliarMerge da demanda aceita CI ausente e cobra o protegido não dito', () => {
@@ -272,8 +274,11 @@ describe('trava com o PR da correção', () => {
     }
     expect(avaliarMerge(base)).toEqual({ ok: true, jaMergeado: false })
     expect(
+      avaliarMerge({ ...base, pr: { ...base.pr, arquivos: ['front/a.ts', '.env.local'] } }),
+    ).toEqual({ ok: false, motivo: 'O PR mexe em .env.local e o cartão não disse.' })
+    expect(
       avaliarMerge({ ...base, pr: { ...base.pr, arquivos: ['front/a.ts', '.claude/x.md'] } }),
-    ).toEqual({ ok: false, motivo: 'O PR mexe em .claude/x.md e o cartão não disse.' })
+    ).toEqual({ ok: true, jaMergeado: false })
   })
 })
 
@@ -826,8 +831,10 @@ describe('casaGlob (como globs.casa_glob da Fábrica)', () => {
 describe('protegidos do repositório no PR da trava', () => {
   it('arquivosForaDoPermitido soma os fixos da Fábrica e os da config do repositório', () => {
     expect(
-      arquivosForaDoPermitido(['front/a.ts', 'infra/deploy.sh', '.claude/x.md'], null, ['infra/']),
-    ).toEqual(['infra/deploy.sh', '.claude/x.md'])
+      arquivosForaDoPermitido(['front/a.ts', 'infra/deploy.sh', '.env', '.claude/x.md'], null, [
+        'infra/',
+      ]),
+    ).toEqual(['infra/deploy.sh', '.env'])
   })
 
   it('avaliarMerge cobra o protegido da config que o cartão não disse', () => {

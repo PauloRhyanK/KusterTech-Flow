@@ -603,8 +603,11 @@ function permitido(caminho: string, plano: string | null): boolean {
   return PREFIXOS_PERMITIDOS.some((p) => caminho.startsWith(p))
 }
 
-/** Os caminhos que a Fábrica nunca mergeia sozinha (`despachante.PROTEGIDOS_FIXOS`). */
-export const PROTEGIDOS_DA_FABRICA = ['.fabrica/', '.claude/', '.warren/'] as const
+/**
+ * Os caminhos que a Fábrica nunca mergeia sozinha (`despachante.PROTEGIDOS_FIXOS`, `PROTEGIDOS_NO_MERGE` no
+ * gate da etapa): só credencial, desde 06/12/2026. Os `protegidos` da config do repositório somam a estes.
+ */
+export const PROTEGIDOS_DA_FABRICA = ['.env*', '**/.env*'] as const
 
 /** O caminho da config da Fábrica no repositório (`CAMINHO_CONFIG_DO_REPO` no kit). */
 export const CONFIG_DA_FABRICA = '.fabrica/config.json'
@@ -673,7 +676,7 @@ export function arquivosForaDoPermitido(
   const plano = feature === null ? null : caminhoDoPlano(feature)
   const fora = (a: string) =>
     feature === null
-      ? PROTEGIDOS_DA_FABRICA.some((p) => a.startsWith(p)) ||
+      ? PROTEGIDOS_DA_FABRICA.some((g) => casaGlob(a, g)) ||
         protegidosDoRepo.some((g) => casaGlob(a, g))
       : !permitido(a, plano)
   const lista: string[] = []
