@@ -492,7 +492,12 @@ export async function avaliarEtapasEmGates(
     log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao fechar PRs órfãos')
   }
   const etapas = await db.etapaOperacional.findMany({
-    where: { estado: 'aguardando_gates', prUrl: { not: null } },
+    // demanda encerrada não mergeia mais nada (o ciclo cancela a etapa e fecha o PR)
+    where: {
+      estado: 'aguardando_gates',
+      prUrl: { not: null },
+      revisao: { plano: { demanda: { encerrada: null } } },
+    },
     orderBy: { atualizadaEm: 'asc' },
     include: {
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },

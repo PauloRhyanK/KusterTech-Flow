@@ -1540,7 +1540,11 @@ async function etapasVigentes(tx: Tx): Promise<LinhaDaEtapa[]> {
     // plano com revisão esperando validação, crítica ou o dono não admite nada (mudança material, AC02)
     where: {
       aprovadaEm: { not: null },
-      plano: { revisoes: { none: { estado: { in: [...REVISOES_PENDENTES] } } } },
+      // demanda encerrada (descartada, entregue) não recebe mais trabalho
+      plano: {
+        revisoes: { none: { estado: { in: [...REVISOES_PENDENTES] } } },
+        demanda: { encerrada: null },
+      },
     },
     orderBy: [{ planoId: 'asc' }, { numero: 'desc' }],
     distinct: ['planoId'],
@@ -1692,6 +1696,7 @@ async function oferecerGate(
       headSha: { not: null },
       OR: [{ proximaTentativaEm: null }, { proximaTentativaEm: { lte: agora } }],
       execucoes: { none: { encerradaEm: null } },
+      revisao: { plano: { demanda: { encerrada: null } } },
     },
     orderBy: { atualizadaEm: 'asc' },
     include: {
@@ -2446,4 +2451,32 @@ export async function receberResultado(
     if (ehUnicoRepetido(erro)) return (await jaRecebido(db)) ?? 'conflito'
     throw erro
   }
+}
+
+/**
+ * Etapas abertas de demanda encerrada (descartada, recusada, encerrada pelo dono) saem: senão o worker gasta horas
+ * em trabalho descartado. A que está executando sai no ciclo depois de a execução terminar. O avaliador fecha o PR.
+ */
+export async function cancelarEtapasDeDemandasEncerradas(): Promise<number> {
+  const alvo = await db.etapaOperacional.findMany({
+    where: {
+      estado: { in: ['pendente', 'aguardando_gates', 'bloqueada'] },
+      execucoes: { none: { encerradaEm: null } },
+      revisao: { plano: { demanda: { encerrada: { not: null } } } },
+    },
+    select: { id: true },
+  })
+  if (alvo.length === 0) return 0
+  const ids = alvo.map((e) => e.id)
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.etapaOperacional.updateMany({
+      where: { id: { in: ids }, estado: { in: ['pendente', 'aguardando_gates', 'bloqueada'] } },
+      data: { estado: 'cancelada', motivo: 'demanda encerrada', proximaTentativaEm: null },
+    })
+    await tx.itemDaFila.updateMany({
+      where: { etapaId: { in: ids }, estado: { in: ['aguardando', 'na_vez'] } },
+      data: { estado: 'cancelado', motivo: 'demanda encerrada' },
+    })
+    return count
+  })
 }
