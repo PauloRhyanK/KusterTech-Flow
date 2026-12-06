@@ -38,9 +38,9 @@ demanda. O login das contas de IA é feito uma vez por aparelho e todos os worke
 Tabela nova `AparelhoDaFabrica`: `nome` (único), `portatil` (boolean), `tokenHash` (opcional), `criadoPorId`,
 `criadoEm`, `revogadoEm`. `WorkerDaFabrica` ganha `aparelhoId` (opcional).
 
-- **Token do aparelho** (`fa_…`): um por aparelho. O worker manda o token e o cabeçalho `X-Fabrica-Vaga: <1..8>`. O
-  Flow acha o aparelho pelo token e usa (criando na primeira vez) o worker `<aparelho>-<vaga>`. Daí para a frente
-  tudo segue igual: a reserva, a geração e a tela continuam por worker.
+- **Token do aparelho** (`fa_…`): um por aparelho. Cada worker manda `Bearer fa_<segredo>.<vaga>` (vaga de 1 a 8). O
+  Flow acha o aparelho pelo segredo e usa (criando na primeira vez) o worker `<aparelho>-<vaga>`. Daí para a frente
+  tudo segue igual: a reserva, a geração e a tela continuam por worker. Nenhuma rota muda.
 - Os workers de hoje (`oficina-1..3`) mantêm os tokens `fw_`. A migration cria o aparelho `oficina` (fixo, sem
   token) e liga os três a ele. Nada é reiniciado na oficina.
 - Script: `fabrica-operacao aparelho-criar <nome> [--portatil]` (mostra o token uma vez) e `aparelho-revogar`.
@@ -67,7 +67,7 @@ continua `usuario` (a oficina não muda).
   `fabrica-reserva`, `fabrica-codex`, `fabrica-agy`). A pasta é a "casa real" do agente dentro da caixa.
 - `fabrica/aparelho/entrar <chave> <executor>` abre a caixa com essa pasta e roda o login do executor (o dono cola o
   código no navegador). Feito uma vez, vale para todos os workers do aparelho.
-- O worker declara `X-Fabrica-Isolamento: caixa`. O Flow guarda isso junto das contas declaradas. Em
+- O worker declara `X-Fabrica-Isolamento: caixa` ao pedir tarefa. O Flow guarda isso junto das contas declaradas. Em
   `contextoDeContas`, conta declarada por worker de caixa vale para **todos** os workers de caixa que a declararam;
   entre os workers de usuário Unix continua a regra do mais antigo.
 - O roteamento, as cotas e a fila de contas não mudam (A3).
@@ -86,10 +86,10 @@ Constante `ESPERA_DO_PORTATIL_MS = 15 min`, contada do último sinal. Só vale p
   congelados e continuam.
 - **Reatribuição:** `reatribuirVencida` só pega execução de worker portátil depois dos 15 min. De aparelho fixo,
   continua em 2 min.
-- **Depois da espera, e para qualquer aparelho:** se o `reconciliar` não acha nada entregue, o worker responde
-  `aparelho_saiu` (novo) em vez de `falha_tecnica`. O Flow devolve a etapa à fila sem contar falha, sem gastar
-  orçamento e sem bloquear. Teto de 3 saídas seguidas na mesma etapa; na 4ª vale a regra de falha da máquina de hoje
-  (a do PR #419).
+- **Depois da espera:** vale o que já existe. Outro worker recebe o `reconciliar`; sem nada entregue, o motivo
+  "reconciliação: nada entregue" já é falha da máquina (`falhas.ts`): a etapa volta à fila sem contar falha de
+  código, sem gastar orçamento e sem ir ao Decidir (teto de segurança de 10 seguidas, o de hoje).
+- Os turnos de planejamento, crítica e teste têm reserva própria e seguem com 2 min: são curtos e repetir é seguro.
 - **No Mac:** o worker roda sob `caffeinate -is` (ligado na tomada, não dorme sozinho; fechar a tampa dorme). Se,
   ao acordar, o executor falhar por rede, o resultado é falha da máquina (PR #419), nunca de código.
 - **Não muda nesta rodada:** a reserva vencida continua sendo tratada quando algum worker pede tarefa. Com mais
@@ -123,18 +123,18 @@ continuam só na oficina.
 ## Ordem de entrega
 
 1. **PR do Flow** (`src/**`, `prisma/**`, `scripts/**`): aparelho e token, contas compartilhadas, espera do
-   portátil, `aparelho_saiu`, tela. Um worker antigo segue funcionando sem nenhuma mudança.
+   portátil, tela. Um worker antigo segue funcionando sem nenhuma mudança.
 2. **PR do kit** (`fabrica/**`, sensível: vai ao dono no Decidir): caixa, cabeçalhos, `subir`/`entrar`/`parar`,
-   README. Só depois do PR 1 no ar (um worker novo com Flow antigo teria o `aparelho_saiu` recusado).
+   README. Só depois do PR 1 no ar (o Flow antigo não aceita o token do aparelho).
 3. **Aceite no Mac**, com o OK do dono para criar o aparelho em produção.
 
 ## Testes
 
 - Regras puras com teste antes: espera do portátil (`reserva.ts`), contas compartilhadas, estados do aparelho
-  (`painel.ts`), contagem de `aparelho_saiu`.
+  (`painel.ts`), leitura do token do aparelho.
 - Integração: token do aparelho com vaga, sinal depois de 10 min (aceito) e de 16 min (obsoleto), reatribuição
   antes e depois dos 15 min, dois workers de caixa com a mesma conta recebendo tarefa.
-- Worker (unittest): `AgenteEmCaixa` monta o `docker run` certo; `aparelho_saiu` no `reconciliar`; cabeçalhos.
+- Worker (unittest): `AgenteEmCaixa` monta o `docker run` certo; token com a vaga; cabeçalho do isolamento.
 - Tela conferida no navegador (D74).
 
 ## Pronto quando
