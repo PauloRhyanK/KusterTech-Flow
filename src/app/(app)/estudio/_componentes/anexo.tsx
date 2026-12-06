@@ -2,16 +2,19 @@
 
 import { X } from 'lucide-react'
 import { minutos } from '@/lib/ui/gravador-de-audio'
+import type { NaoEntrou } from '@/modules/estudio/pacote'
 
 /** O que espera para ir à ideia: uma gravação do Estúdio ou um arquivo escolhido. */
 export type Anexo =
   | { tipo: 'gravacao'; blob: Blob; mime: string; duracaoSeg: number }
   | { tipo: 'arquivo'; arquivo: File; mime: string; duracaoSeg: number | null }
+  /** Um `.zip` ou vários arquivos num só envio: viram um pacote da ideia. */
+  | { tipo: 'pacote'; arquivos: File[] }
 
 export const IMAGEM_RECUSADA =
   'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.'
 export const ACEITOS =
-  'audio/*,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/markdown,.md,.txt'
+  'audio/*,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/markdown,text/csv,application/zip,.md,.txt,.csv,.zip'
 
 const POR_EXTENSAO: Record<string, string> = {
   md: 'text/markdown',
@@ -32,6 +35,10 @@ export function mimeDoArquivo(f: File): string {
   if (f.type) return f.type
   return POR_EXTENSAO[f.name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
 }
+
+/** Um `.zip` ou 2+ arquivos formam um pacote; um só arquivo segue a rota de arquivo único. */
+export const vaiParaPacote = (arquivos: readonly File[]): boolean =>
+  arquivos.length > 1 || (arquivos[0]?.name.toLowerCase().endsWith('.zip') ?? false)
 
 export const ehGravacao = (mime: string) => mime.startsWith('audio/') || mime.startsWith('video/')
 
@@ -77,6 +84,7 @@ export async function enviarAnexo(
   consentimento: string,
   agora: Date = new Date(),
 ): Promise<string | null> {
+  if (anexo.tipo === 'pacote') return (await enviarPacote(ideiaId, anexo.arquivos)).erro
   const gravadoNoEstudio = anexo.tipo === 'gravacao'
   const meta = {
     nome: anexo.tipo === 'gravacao' ? nomeDaGravacao(agora) : anexo.arquivo.name.slice(0, 200),
@@ -102,6 +110,62 @@ export async function enviarAnexo(
   }
 }
 
+const MOTIVO_DO_QUE_NAO_ENTROU: Record<NaoEntrou['motivo'], string> = {
+  tipo_nao_aceito: 'tipo não aceito',
+  caminho_invalido: 'caminho inválido',
+  grande_demais: 'grande demais',
+}
+
+const MENSAGEM_DA_RECUSA: Record<string, string> = {
+  arquivos_demais: 'O pacote tem arquivos demais (o limite é 200).',
+  grande_demais: 'O pacote é grande demais (o limite é 50 MB).',
+  zip_invalido: 'Não consegui abrir esse zip.',
+  vazio: 'Nenhum arquivo do pacote pôde entrar.',
+}
+const FALHA_DO_ENVIO = 'Não foi possível enviar o arquivo. Tente de novo.'
+
+/** Envia um zip ou vários arquivos como pacote; devolve a mensagem de erro (ou null) e o que não entrou. */
+export async function enviarPacote(
+  ideiaId: string,
+  arquivos: readonly File[],
+): Promise<{ erro: string | null; naoEntraram: NaoEntrou[] }> {
+  const form = new FormData()
+  for (const a of arquivos) form.append('arquivos', a, a.name)
+  try {
+    const r = await fetch(`/api/estudio/ideias/${ideiaId}/pacote`, { method: 'POST', body: form })
+    const corpo = (await r.json().catch(() => null)) as {
+      erro?: string
+      motivo?: string
+      naoEntraram?: NaoEntrou[]
+    } | null
+    const naoEntraram = corpo?.naoEntraram ?? []
+    if (r.ok) return { erro: null, naoEntraram }
+    return {
+      erro: corpo?.erro ?? MENSAGEM_DA_RECUSA[corpo?.motivo ?? ''] ?? FALHA_DO_ENVIO,
+      naoEntraram,
+    }
+  } catch {
+    return { erro: FALHA_DO_ENVIO, naoEntraram: [] }
+  }
+}
+
+/** O que ficou de fora do pacote, com o motivo em português; nada quando tudo entrou. */
+export function ListaDoQueNaoEntrou({ naoEntraram }: { naoEntraram: readonly NaoEntrou[] }) {
+  if (naoEntraram.length === 0) return null
+  return (
+    <ul className="mt-1 grid gap-0.5 text-xs text-text-secondary">
+      {naoEntraram.map((n) => (
+        <li key={`${n.caminho}:${n.motivo}`} className="break-all">
+          {n.caminho} · {MOTIVO_DO_QUE_NAO_ENTROU[n.motivo]}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const rotuloDoPacote = (arquivos: readonly File[]) =>
+  arquivos.length === 1 ? arquivos[0]!.name : `${arquivos.length} arquivos`
+
 /** O anexo que espera o envio: nome ou duração, quem autorizou (arquivo de áudio/vídeo) e tirar. */
 export function AnexoPendente({
   anexo,
@@ -121,7 +185,11 @@ export function AnexoPendente({
     <div className="flex flex-wrap items-center gap-2 px-1.5 py-1">
       <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-2.5 py-1 text-xs text-text-secondary">
         <span className="truncate">
-          {anexo.tipo === 'gravacao' ? `Áudio ${minutos(anexo.duracaoSeg)}` : anexo.arquivo.name}
+          {anexo.tipo === 'gravacao'
+            ? `Áudio ${minutos(anexo.duracaoSeg)}`
+            : anexo.tipo === 'pacote'
+              ? rotuloDoPacote(anexo.arquivos)
+              : anexo.arquivo.name}
         </span>
         <button
           type="button"

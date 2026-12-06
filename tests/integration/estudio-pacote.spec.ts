@@ -8,6 +8,7 @@ import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { reunioesDaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { lerZip } from '@/modules/estudio/pacote'
+import { obterConversa } from '@/modules/estudio/queries'
 import { anexarPacote, removerPacote } from '@/modules/estudio/pacote-service'
 import { criarIdeia } from '@/modules/estudio/service'
 import { limparBanco } from './banco-de-teste'
@@ -242,5 +243,30 @@ describe('POST /api/estudio/ideias/[id]/pacote', () => {
     expect(
       (await requisicao(ideiaId, formComZip('a.zip', 'application/zip', zipDeTres()))).status,
     ).toBe(401)
+  })
+})
+
+describe('pacote na conversa', () => {
+  test('a mensagem do pacote traz o título, os caminhos e o que não entrou', async () => {
+    const zip = zipSync({
+      'b.md': enc.encode('# b'),
+      'a/a.md': enc.encode('# a'),
+      'logo.png': enc.encode('x'),
+    })
+    const r = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(zip) },
+      AGORA,
+    )
+    const tela = await obterConversa(admin, ideiaId, AGORA)
+    const m = tela!.mensagens.find((x) => x.pacote)
+    expect(m?.pacote).toEqual({
+      titulo: 'CAIS-V2',
+      total: 2,
+      caminhos: ['a/a.md', 'b.md'],
+      naoEntraram: [{ caminho: 'logo.png', motivo: 'tipo_nao_aceito' }],
+    })
+    expect(r.fontes).toBe(2)
   })
 })

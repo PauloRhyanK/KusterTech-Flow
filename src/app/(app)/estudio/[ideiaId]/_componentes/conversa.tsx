@@ -3,8 +3,9 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useActionState, useEffect, useState } from 'react'
-import { BookOpen, Mic, PanelRight, Scale, Shield } from 'lucide-react'
+import { BookOpen, FolderArchive, Mic, PanelRight, Scale, Shield } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
+import { ListaDoQueNaoEntrou } from '@/app/(app)/estudio/_componentes/anexo'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { cn } from '@/lib/utils'
@@ -115,6 +116,32 @@ function AchadosDoCritico({ achados }: { achados: NonNullable<MensagemNaConversa
   )
 }
 
+/** "N arquivos" do pacote que o dono anexou; abre a lista de caminhos e do que ficou de fora. */
+function PacoteAnexado({ pacote }: { pacote: NonNullable<MensagemNaConversa['pacote']> }) {
+  return (
+    <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
+      <summary className="cursor-pointer text-text-secondary">
+        <FolderArchive aria-hidden="true" className="mr-1 inline size-3.5" />
+        {pacote.titulo} · {plural(pacote.total, 'arquivo', 'arquivos')}
+        {pacote.naoEntraram.length > 0 ? ` · ${pacote.naoEntraram.length} não entraram` : ''}
+      </summary>
+      <ul className="mt-2 grid gap-0.5 text-text-primary">
+        {pacote.caminhos.map((c) => (
+          <li key={c} className="break-all">
+            {c}
+          </li>
+        ))}
+      </ul>
+      {pacote.naoEntraram.length > 0 ? (
+        <div className="mt-2 text-text-secondary">
+          Não entraram:
+          <ListaDoQueNaoEntrou naoEntraram={pacote.naoEntraram} />
+        </div>
+      ) : null}
+    </details>
+  )
+}
+
 function Mensagem({
   ideiaId,
   m,
@@ -189,6 +216,7 @@ function Mensagem({
                 : 'sem transcrição'}
           </p>
         ) : null}
+        {m.pacote ? <PacoteAnexado pacote={m.pacote} /> : null}
         {consultas.length > 0 ? (
           <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
             <summary className="cursor-pointer text-text-secondary">

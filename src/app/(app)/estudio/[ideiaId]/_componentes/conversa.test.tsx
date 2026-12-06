@@ -593,3 +593,30 @@ describe('crítico na conversa (E15b)', () => {
     erro.mockRestore()
   })
 })
+
+describe('pacote na conversa', () => {
+  test('a mensagem do pacote mostra "N arquivos" e abre a lista de caminhos e do que não entrou', async () => {
+    const tela: TelaDaConversa = {
+      ...TELA,
+      mensagens: [
+        {
+          ...TELA.mensagens[0]!,
+          id: 'mp',
+          texto: 'Anexei o pacote CAIS-V2 (2 arquivos).',
+          pacote: {
+            titulo: 'CAIS-V2',
+            total: 2,
+            caminhos: ['00-INDEX.md', '11-MILESTONES/M2.md'],
+            naoEntraram: [{ caminho: 'logo.png', motivo: 'tipo_nao_aceito' }],
+          },
+        },
+      ],
+    }
+    render(<Conversa tela={tela} />)
+    const resumo = screen.getByText(/CAIS-V2 · 2 arquivos/)
+    expect(resumo).toHaveTextContent('1 não entraram')
+    await userEvent.click(resumo)
+    expect(screen.getByText('11-MILESTONES/M2.md')).toBeVisible()
+    expect(screen.getByText(/logo\.png · tipo não aceito/)).toBeVisible()
+  })
+})

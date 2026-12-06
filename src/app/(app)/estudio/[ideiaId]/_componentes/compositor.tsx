@@ -24,15 +24,19 @@ import {
   AnexoPendente,
   ehGravacao,
   enviarAnexo,
+  enviarPacote,
   IMAGEM_RECUSADA,
   lerDuracao,
+  ListaDoQueNaoEntrou,
   mimeDoArquivo,
+  vaiParaPacote,
   type Anexo,
 } from '@/app/(app)/estudio/_componentes/anexo'
 import { SeletorDeReuniao, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { GravadorDeAudio } from '@/lib/ui/gravador-de-audio'
 import { cn } from '@/lib/utils'
 import type { ModoDaFerramenta, NomeDaFerramenta } from '@/modules/estudio/model'
+import type { NaoEntrou } from '@/modules/estudio/pacote'
 import type { TelaDaConversa } from '@/modules/estudio/queries'
 import { ChamarEspecialista } from './folha-do-especialista'
 
@@ -264,6 +268,7 @@ export function Compositor({
   const [consentimento, setConsentimento] = useState('')
   const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
+  const [foraDoPacote, setForaDoPacote] = useState<NaoEntrou[]>([])
   // depois de um envio que deu certo, os chips voltam a desmarcados
   if (estado.enviadoEm !== enviadoVisto) {
     setEnviadoVisto(estado.enviadoEm)
@@ -278,8 +283,16 @@ export function Compositor({
       return
     }
     setErroDoAnexo(null)
+    setForaDoPacote([])
     setEnviandoAnexo(true)
-    const falha = await enviarAnexo(ideiaId, a, consentimento)
+    let falha: string | null
+    if (a.tipo === 'pacote') {
+      const r = await enviarPacote(ideiaId, a.arquivos)
+      falha = r.erro
+      setForaDoPacote(r.naoEntraram)
+    } else {
+      falha = await enviarAnexo(ideiaId, a, consentimento)
+    }
     setEnviandoAnexo(false)
     if (falha !== null) {
       setErroDoAnexo(falha)
@@ -290,9 +303,15 @@ export function Compositor({
     router.refresh()
   }
 
-  const escolherArquivo = async (f: File | undefined) => {
+  const escolherArquivos = async (fs: File[]) => {
+    const f = fs[0]
     if (!f) return
     setErroDoAnexo(null)
+    setForaDoPacote([])
+    if (vaiParaPacote(fs)) {
+      setAnexo({ tipo: 'pacote', arquivos: fs })
+      return
+    }
     const mime = mimeDoArquivo(f)
     if (mime.startsWith('image/')) {
       setErroDoAnexo(IMAGEM_RECUSADA)
@@ -367,7 +386,11 @@ export function Compositor({
               onClick={() => void enviar(anexo)}
               className="ml-auto mr-1.5 rounded-compacto bg-action-primary px-3 py-1.5 text-xs font-semibold text-action-foreground transition-colors hover:bg-action-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60"
             >
-              {enviandoAnexo ? 'Enviando…' : 'Enviar arquivo'}
+              {enviandoAnexo
+                ? 'Enviando…'
+                : anexo.tipo === 'pacote'
+                  ? 'Enviar pacote'
+                  : 'Enviar arquivo'}
             </button>
           </div>
         ) : null}
@@ -376,11 +399,12 @@ export function Compositor({
             ref={seletor}
             type="file"
             accept={ACEITOS}
+            multiple
             aria-label="Arquivo para anexar"
             className="sr-only"
             tabIndex={-1}
             onChange={(e) => {
-              void escolherArquivo(e.target.files?.[0])
+              void escolherArquivos([...(e.target.files ?? [])])
               e.target.value = ''
             }}
           />
@@ -425,6 +449,12 @@ export function Compositor({
           <p role="alert" className="mt-1.5 text-sm text-erro">
             {erroDoAnexo ?? estado.erro}
           </p>
+        ) : null}
+        {foraDoPacote.length > 0 ? (
+          <div role="status" className="mt-1.5 text-xs text-text-secondary">
+            Não entraram:
+            <ListaDoQueNaoEntrou naoEntraram={foraDoPacote} />
+          </div>
         ) : null}
         {enviandoAnexo && anexo === null ? (
           <p role="status" className="mt-1.5 text-xs text-text-secondary">
