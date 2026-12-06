@@ -12,6 +12,15 @@ const DE_AMBIENTE: readonly RegExp[] = [
   /^erro no worker: (interrompido|OSError|TimeoutExpired|ConnectionError|ConnectionResetError|URLError|BrokenPipeError)\b/,
   /^erro no worker: ErroDeGit: git (fetch|clone|worktree)\b/,
   /^erro no worker: ErroDeGit: .*passou de \d+ s/,
+  // juntar o main sem nenhum arquivo em conflito é o git da máquina (trava, disco, espelho); conflito de verdade
+  // volta ao agente pelo caminho normal e nunca chega aqui
+  /^erro no worker: ErroDeGit: git merge da base falhou/,
+  // o GitHub fora do ar ou a rede da oficina: o worker grava o nome da exceção de rede ou o HTTP 5xx
+  // (`fabrica/worker/github.py`); 401, 403 e 422 são do token ou do pedido e seguem como código
+  /^erro no worker: ErroDoGitHub: .*: (URLError|TimeoutError|ConnectionError|ConnectionResetError|ConnectionRefusedError|RemoteDisconnected|IncompleteRead|SSLError|OSError|HTTP 5\d\d)$/,
+  // o login da conta do agente venceu: nada a corrigir no código. Ancorado no começo: o mesmo texto dentro de
+  // "o navegador falhou: …" é o site testado e continua contando para o limite do teste
+  /^(Failed to authenticate|OAuth session expired)/,
   /ENOSPC|No space left/,
   /^o docker não respondeu a tempo/,
   /^não consegui exportar o commit/,
