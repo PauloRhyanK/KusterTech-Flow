@@ -8,7 +8,13 @@ import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
-import { detalheDaEtapa, detalheDoTeste, recortarMotivo, type EtapaTravada } from './trava'
+import {
+  cortarTexto,
+  detalheDaEtapa,
+  detalheDoTeste,
+  recortarMotivo,
+  type EtapaTravada,
+} from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -251,6 +257,19 @@ interface Problema {
   detalhe?: DetalheDaTrava
 }
 
+/**
+ * Corta o motivo da trava em `max` guardando o começo (o prefixo `A etapa "x" travou:` e o marcador como
+ * `escalar:`, que o Decidir e a troca de trava reconhecem) e o fim (onde a saída de comando traz o erro).
+ */
+export function recortarTrava(motivo: string, max: number): string {
+  if (motivo.length <= max) return motivo
+  const prefixo = /^A etapa "[^"]+" travou: /.exec(motivo)?.[0] ?? ''
+  const corpo = motivo.slice(prefixo.length)
+  const inicio = cortarTexto(corpo, 60)
+  const sobra = max - prefixo.length - inicio.length - 3
+  return `${prefixo}${inicio} …${recortarMotivo(corpo, sobra).slice(1)}`
+}
+
 function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
   // a etapa que a foto escolheu (a trava de negócio vem antes da de manutenção); senão, a primeira
   const bloqueada =
@@ -380,7 +399,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
         tipo: 'travada',
         dados: {
           // a saída de comando traz o erro no fim: guarda o final, não o começo (o texto inteiro vai no detalhe)
-          motivo: recortarMotivo(motivo, 300),
+          motivo: recortarTrava(motivo, 300),
           // F2b: a trava do PR de sessão cita o PR (o Decidir oferece aprovar e mergear)
           url: detalhe?.externa ? detalhe.prUrl : null,
           ...(detalhe ? { detalhe } : {}),

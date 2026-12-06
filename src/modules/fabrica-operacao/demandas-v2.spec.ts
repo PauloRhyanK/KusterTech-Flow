@@ -360,6 +360,57 @@ describe('proximoPasso', () => {
     ) as unknown as { evento: { dados: { motivo: string } } }
     expect(com.evento.dados.motivo.endsWith('ERRO-FINAL')).toBe(true)
     expect(com.evento.dados.motivo.length).toBeLessThanOrEqual(300)
+    expect(com.evento.dados.motivo.startsWith('A etapa "a" travou: ')).toBe(true)
+    const escalar = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas: [
+          {
+            chave: 'a',
+            estado: 'bloqueada',
+            prUrl: null,
+            motivo: 'escalar: ' + 'y'.repeat(500),
+            tentativas: 1,
+          },
+        ],
+      }),
+    ) as unknown as { evento: { dados: { motivo: string } } }
+    expect(escalar.evento.dados.motivo).toContain('travou: escalar:')
+  })
+
+  test('trava com motivo longo é trocada quando outra etapa trava', () => {
+    const etapa = (chave: string, motivo: string) => ({
+      chave,
+      estado: 'bloqueada' as const,
+      prUrl: null,
+      motivo,
+      tentativas: 1,
+    })
+    const gravado = (
+      proximoPasso(
+        foto({ marco: 'desenvolvida', etapas: [etapa('a', 'x'.repeat(600))] }),
+      ) as unknown as { evento: { dados: { motivo: string } } }
+    ).evento.dados.motivo
+    const outra = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas: [etapa('b', 'z'.repeat(600))],
+        espera: 'travada',
+        esperaMotivo: gravado,
+        ultimaTrava: 'travada:rev1:1',
+      }),
+    )
+    expect(outra).toMatchObject({ evento: { tipo: 'travada' } })
+    const mesma = proximoPasso(
+      foto({
+        marco: 'desenvolvida',
+        etapas: [etapa('a', 'x'.repeat(600))],
+        espera: 'travada',
+        esperaMotivo: gravado,
+        ultimaTrava: 'travada:rev1:1',
+      }),
+    )
+    expect(mesma).toBeNull()
   })
 
   test('etapa bloqueada trava a demanda para o dono; ao destravar, volta', () => {
