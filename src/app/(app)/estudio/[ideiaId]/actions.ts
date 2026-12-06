@@ -27,6 +27,7 @@ import {
   pedirEspecialista,
 } from '@/modules/estudio/especialista-service'
 import { PAPEIS_DO_CHIP } from '@/modules/estudio/especialistas'
+import { retomarEtapa } from '@/modules/estudio/roteiro-service'
 import { anexarReuniaoNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { resumirErroParaLog } from '@/modules/github/model'
 
@@ -318,4 +319,31 @@ export async function consolidarAction(
   revalidatePath(`/estudio/${ideiaId}`)
   revalidatePath('/estudio')
   redirect(`/estudio/${ideiaId}/plano`)
+}
+
+const retomarSchema = z.object({
+  ideiaId: z.uuid({ error: 'Ideia inválida.' }),
+  etapaId: z.uuid({ error: 'Etapa inválida.' }),
+})
+
+/** "Retomar" da faixa do roteiro: a etapa parada volta a andar (o service confere permissão e estado). */
+export async function retomarEtapaAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = retomarSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    etapaId: form.get('etapaId'),
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
+  try {
+    await retomarEtapa(sessao.sujeito.usuarioId, lido.data.etapaId)
+  } catch (erro) {
+    return traduzirErro(erro, 'retomar a etapa')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  revalidatePath('/estudio')
+  revalidatePath('/decidir')
+  return { enviadoEm: Date.now() }
 }

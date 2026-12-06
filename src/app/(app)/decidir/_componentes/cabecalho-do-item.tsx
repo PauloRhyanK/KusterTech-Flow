@@ -162,6 +162,18 @@ export function CabecalhoDoItem({
         </section>
       )}
 
+      {item.ref.tipo === 'etapa' && item.planejamento?.contexto && (
+        <section
+          aria-label="Por que parou"
+          className="space-y-1 rounded-padrao border border-border bg-surface-subtle px-4 py-3"
+        >
+          <p className={SUBTITULO}>{item.planejamento.rotulo ?? 'POR QUE PAROU'}</p>
+          <p className="whitespace-pre-line break-words text-sm leading-relaxed text-text-primary">
+            {item.planejamento.contexto}
+          </p>
+        </section>
+      )}
+
       {item.ref.tipo === 'planejamento' && item.planejamento?.contexto && (
         <section
           aria-label={

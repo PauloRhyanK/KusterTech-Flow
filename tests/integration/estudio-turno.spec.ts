@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { arquivarIdeia, configurarIdeia, criarIdeia } from '@/modules/estudio/service'
-import type { PacoteDaConversa } from '@/modules/estudio/turno'
+import { candidatasAoTurno, type PacoteDaConversa } from '@/modules/estudio/turno'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { obterDesempenho } from '@/modules/fabrica-operacao/queries-do-desempenho'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -231,6 +231,45 @@ describe('turno conversar na fila', () => {
   })
 })
 
+describe('plano mestre de etapa não acorda a ideia', () => {
+  test('só o plano sem etapa em consolidando faz a ideia ter a vez; o de etapa, não', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t1 = await pedir()
+    await responder(t1!, { mensagem: 'Oi.' })
+    expect(await pedir(min(1))).toBeNull()
+
+    const roteiro = await db.roteiro.create({ data: { ideiaId, estado: 'aprovado' } })
+    const etapa = await db.etapaDoRoteiro.create({
+      data: {
+        roteiroId: roteiro.id,
+        chave: 'e1',
+        titulo: 'Etapa 1',
+        objetivo: 'Objetivo',
+        criteriosDeSaida: [],
+        foraDoEscopo: [],
+      },
+    })
+    const plano = await db.planoMestre.create({
+      data: {
+        ideiaId,
+        projetoId: agenda,
+        titulo: 'Plano',
+        estado: 'consolidando',
+        etapaId: etapa.id,
+      },
+    })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+    expect(await pedir(min(2))).toBeNull()
+
+    await db.planoMestre.update({ where: { id: plano.id }, data: { etapaId: null } })
+    // com o roteiro aprovado, nem o plano da ideia volta (C1)
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+    await db.roteiro.update({ where: { id: roteiro.id }, data: { estado: 'cancelado' } })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).toContain(ideiaId)
+    expect((await pedir(min(3)))?.finalidade).toBe('consolidar')
+  })
+})
+
 describe('pacote da conversa', () => {
   test('leva decisões aprovadas, pendências abertas, materiais, as últimas 30 mensagens e o escopo com nomes', async () => {
     const ideiaId = await ideiaEmConversa({
@@ -383,6 +422,115 @@ describe('pacote da conversa', () => {
     await responder(t1!, { mensagem: 'Oi.' })
     await audio(ideiaId, 'aberta', min(1))
     expect(await pedir(min(2))).toBeNull()
+  })
+})
+
+describe('pacote anexado no turno', () => {
+  async function anexarPacote(
+    ideiaId: string,
+    arquivos: { caminho: string; texto: string | null; tipo?: string }[],
+    estado = 'ativo',
+  ): Promise<string> {
+    const pacote = await db.pacoteDaIdeia.create({
+      data: {
+        ideiaId,
+        titulo: 'cais.zip',
+        criadoPorId: admin.usuarioId,
+        naoEntraram: [],
+        estado,
+      },
+    })
+    for (const [i, a] of arquivos.entries()) {
+      await db.fonteDeConhecimento.create({
+        data: {
+          titulo: a.caminho,
+          tipo: a.tipo ?? 'documento',
+          ideiaId,
+          pacoteId: pacote.id,
+          caminho: a.caminho,
+          estado: 'disponivel',
+          criadaEm: min(i),
+          criadaPorId: admin.usuarioId,
+          revisoes: {
+            create: {
+              numero: 1,
+              hash: `h-${randomUUID()}`,
+              tamanho: a.texto?.length ?? 0,
+              mime: 'text/markdown',
+              caminho: null,
+              fragmentos: a.texto === null ? undefined : { create: [{ ordem: 0, texto: a.texto }] },
+            },
+          },
+        },
+      })
+    }
+    return pacote.id
+  }
+
+  test('o turno da conversa leva pacotes[] com 37 entradas e o README inteiro', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const arquivos = Array.from({ length: 36 }, (_, i) => ({
+      caminho: `cais/doc-${i}.md`,
+      texto: `# Documento ${i}\ncorpo`,
+    }))
+    arquivos.push({ caminho: 'cais/00-README.md', texto: '# Ordem\nleia primeiro' })
+    const pacoteId = await anexarPacote(ideiaId, arquivos)
+    const p = conversa(await pedir())
+    expect(p.pacotes).toHaveLength(1)
+    expect(p.pacotes[0]).toMatchObject({ pacoteId, titulo: 'cais.zip', pastas: null })
+    expect(p.pacotes[0]!.indice).toHaveLength(37)
+    expect(p.pacotes[0]!.readme).toBe('# Ordem\nleia primeiro')
+    expect(p.pacotes[0]!.indice).toContainEqual({
+      caminho: 'cais/doc-3.md',
+      titulo: 'Documento 3',
+      tamanho: 'corpo'.length + '# Documento 3\n'.length,
+      estado: 'pronto',
+    })
+  })
+
+  test('fonte de pacote não ocupa vaga de reunioesDaIdeia; PDF sem texto fica processando; pacote removido sai', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await anexarPacote(ideiaId, [
+      { caminho: 'a.md', texto: 'a' },
+      { caminho: 'b.md', texto: 'b' },
+      { caminho: 'c.md', texto: 'c' },
+      { caminho: 'd.md', texto: 'd' },
+      { caminho: 'e.pdf', texto: null, tipo: 'pdf' },
+    ])
+    await anexarPacote(ideiaId, [{ caminho: 'z.md', texto: 'z' }], 'removido')
+    await db.fonteDeConhecimento.create({
+      data: {
+        titulo: 'Avulso',
+        tipo: 'documento',
+        ideiaId,
+        estado: 'disponivel',
+        criadaEm: min(-30),
+        criadaPorId: admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: `h-${randomUUID()}`,
+            tamanho: 5,
+            mime: 'text/plain',
+            fragmentos: { create: [{ ordem: 0, texto: 'Texto avulso.' }] },
+          },
+        },
+      },
+    })
+    const p = conversa(await pedir())
+    expect(p.reunioes.map((r) => r.titulo)).toEqual(['Avulso'])
+    expect(p.reunioesDeFora).toEqual([])
+    expect(p.pacotes).toHaveLength(1)
+    expect(p.pacotes[0]!.indice).toHaveLength(5)
+    expect(p.pacotes[0]!.indice!.find((e) => e.caminho === 'e.pdf')).toMatchObject({
+      estado: 'processando',
+      tamanho: 0,
+    })
+  })
+
+  test('sem pacote, pacotes[] é vazio', async () => {
+    await ideiaEmConversa()
+    expect(conversa(await pedir()).pacotes).toEqual([])
   })
 })
 

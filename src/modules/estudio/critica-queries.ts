@@ -25,6 +25,7 @@ import {
   type ClasseDoAchado,
 } from './plano-mestre'
 import { painelDoPlano } from './turno-plano-mestre'
+import { planoMestreDaIdeia } from './plano-mestre-leitura'
 
 export const ESPERANDO_O_CRITICO = 'O crítico está revisando…'
 export const ESPERANDO_O_PLANEJADOR = 'O planejador está corrigindo…'
@@ -65,8 +66,7 @@ export async function obterCritica(
     select: { id: true, titulo: true, clienteId: true, projetoId: true },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) return null
-  const plano = await db.planoMestre.findUnique({
-    where: { ideiaId },
+  const plano = await planoMestreDaIdeia(db, ideiaId, {
     include: {
       projeto: { select: { motorPadrao: true } },
       revisoes: { orderBy: { numero: 'asc' }, include: { decisoes: true } },

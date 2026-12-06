@@ -59,6 +59,9 @@ export interface NovaFonte {
   demandaId?: string | null
   /** Áudio ou documento de uma ideia do Estúdio: só a própria ideia lê; nunca vira item de conhecimento. */
   ideiaId?: string | null
+  /** Arquivo de um pacote da ideia: o caminho dentro do pacote; cada arquivo é uma fonte própria (sem revisão). */
+  pacoteId?: string | null
+  caminho?: string | null
   duracaoSeg?: number | null
   dataDoDocumento?: Date | null
   classificacao: (typeof CLASSIFICACOES)[number]
@@ -191,6 +194,8 @@ export async function adicionarFonte(
         revisoes: { select: { id: true, numero: true, hash: true }, orderBy: { numero: 'desc' } },
       },
     })
+    // arquivo de pacote: nunca reaproveita fonte (o mesmo zip enviado duas vezes são dois pacotes)
+    if (e.pacoteId) existente = null
     const igual = existente?.revisoes.find((r) => r.hash === hash)
     if (existente && igual) return { fonteId: existente.id, revisaoId: igual.id, nova: false }
     // na ideia, mesmo título com outro conteúdo é outra gravação (nunca revisão que apaga a anterior)
@@ -218,6 +223,8 @@ export async function adicionarFonte(
             projetoId: escopo.projetoId,
             demandaId: e.demandaId ?? null,
             ideiaId: e.ideiaId ?? null,
+            pacoteId: e.pacoteId ?? null,
+            caminho: e.caminho ?? null,
             duracaoSeg: e.duracaoSeg ?? null,
             dataDoDocumento: e.dataDoDocumento ?? null,
             classificacao: e.classificacao,

@@ -58,6 +58,7 @@ CAMPO_DO_PACOTE = {
     "especialista": "especialista",
     "consolidar": "consolidacao",
     "criticar_plano": "criticaDoPlano",
+    "detalhar_etapa": "detalhamento",
 }
 CONFERIR_CONTAS_S = 600
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
@@ -872,19 +873,34 @@ def limpar_verificacoes_orfas(dono: str, executar=subprocess.run) -> None:
 def main() -> int:
     config = config_.do_ambiente()
     contas = config.contas_efetivas()
-    if config.usuario_do_agente:
+    if config.isolamento == "caixa":
+        agentes = {
+            chave: workspace_.AgenteEmCaixa(
+                chave, config.pasta_das_contas, config.imagem_do_agente, config.raiz, config.vaga or 1,
+            )
+            for chave in contas
+        }
+    elif config.usuario_do_agente:
         agentes = {chave: workspace_.AgenteIsolado(chave) for chave in contas}
     else:
         agentes = {chave: workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente") for chave in contas}
     claude = contas[config_.conta_padrao(contas)].binario
     padrao = agentes[config_.conta_padrao(contas)]
+    # na caixa o Claude está dentro da imagem do agente: é lá que a conferência do toolkit o procura
+    claude_do_toolkit = (
+        ["docker", "run", "--rm", "--entrypoint", claude, config.imagem_do_agente]
+        if config.isolamento == "caixa" else claude
+    )
     w = Worker(
-        flow_.ClienteFlow(config.flow_url, config.token_do_worker),
+        flow_.ClienteFlow(
+            config.flow_url, config.token_do_worker, vaga=config.vaga,
+            isolamento="caixa" if config.isolamento == "caixa" else None,
+        ),
         caixa_.CaixaDeSaida(config.raiz / "caixa.json"),
         github_.GitHub(config.token_do_github),
         workspace_.Workspace(config.raiz, padrao),
         config,
-        toolkit=toolkit_.Conferencia(claude),
+        toolkit=toolkit_.Conferencia(claude_do_toolkit),
         agentes=agentes,
     )
 

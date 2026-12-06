@@ -30,6 +30,8 @@ export type TipoDeItem =
   | 'concluir_etapa'
   | 'publicacao'
   | 'planejamento'
+  /** Uma etapa do roteiro do Estúdio parou e espera o dono (pacotes grandes, spec 3.5). */
+  | 'etapa_parada'
   | 'conflito'
   | 'reuniao'
 
@@ -39,6 +41,7 @@ export const ORDEM_DOS_ITENS: readonly TipoDeItem[] = [
   'fim_de_fase',
   'decisao_da_fabrica',
   'planejamento',
+  'etapa_parada',
   'conflito',
   'desenho',
   'nao_classificada',
@@ -105,6 +108,20 @@ export interface AvisoDaPublicacaoNaPilha {
   repositorio: string
 }
 
+/** Uma etapa do roteiro do Estúdio parada (spec 3.5), com o motivo já em português. */
+export interface EtapaParadaNaPilha {
+  etapaId: string
+  ideiaId: string
+  /** e1, e2…: a chave da etapa no roteiro. */
+  chave: string
+  titulo: string
+  /** O título da ideia do roteiro. */
+  ideia: string
+  projeto: string | null
+  motivo: string
+  desde: Date
+}
+
 export interface MarcaDaConversa {
   chave: string
   encerrada: boolean
@@ -151,6 +168,13 @@ export type RefDoItem =
       demandaId: string
       momento: EsperaDoDono['momento']
       /** A conversa "Planejar comigo", onde o item é respondido. */
+      href: string
+    }
+  | {
+      /** A etapa parada do roteiro: o motivo no cartão e o "Retomar" dele (`retomarEtapa`). */
+      tipo: 'etapa'
+      etapaId: string
+      /** A ideia no Estúdio, onde o roteiro e a conversa estão. */
       href: string
     }
   | {
@@ -209,6 +233,7 @@ export const PERGUNTAS: Record<TipoDeItem, string> = {
   concluir_etapa: 'Posso marcar esta etapa como concluída?',
   publicacao: 'Confira o que aconteceu na tela Publicação.',
   planejamento: 'A Fábrica espera você na conversa de planejamento.',
+  etapa_parada: 'A etapa parou. Resolva o motivo e retome.',
   reuniao: 'Isto foi decidido na reunião?',
   conflito: 'Qual das duas vale daqui para frente?',
 }
@@ -245,6 +270,8 @@ export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rot
   publicacao: [],
   // Responde-se na própria conversa de planejamento.
   planejamento: [],
+  // O "Retomar" fica no próprio cartão (sem conversa).
+  etapa_parada: [],
   // Respondem-se no próprio cartão (sem conversa).
   reuniao: [],
   conflito: [],
@@ -363,6 +390,10 @@ export function chaveDoPlanejamento(
   return `planejamento:${demandaId}:${momento}:${desde.getTime()}`
 }
 
+export function chaveDaEtapaParada(etapaId: string, desde: Date): string {
+  return `etapa:${etapaId}:${desde.getTime()}`
+}
+
 export function chaveDaReuniao(fonteId: string): string {
   return `reuniao:${fonteId}`
 }
@@ -373,6 +404,7 @@ export function chaveDoConflito(relacaoId: string): string {
 
 const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar|aviso):\d+$/
 const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
+const CHAVE_DA_ETAPA_PARADA = /^etapa:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
 const CHAVE_DE_DEMANDA =
@@ -382,6 +414,7 @@ export function chaveValida(chave: string): boolean {
   if (chave.startsWith('issue:')) return URL_DE_ISSUE.test(chave.slice('issue:'.length))
   if (chave.startsWith('publicacao:')) return CHAVE_DA_PUBLICACAO.test(chave)
   if (chave.startsWith('planejamento:')) return CHAVE_DO_PLANEJAMENTO.test(chave)
+  if (chave.startsWith('etapa:')) return CHAVE_DA_ETAPA_PARADA.test(chave)
   return CHAVE_DE_DEMANDA.test(chave)
 }
 
@@ -702,6 +735,23 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
   }
 }
 
+function itemDaEtapaParada(e: EtapaParadaNaPilha, agora: Date): ItemDaPilha {
+  return {
+    chave: chaveDaEtapaParada(e.etapaId, e.desde),
+    tipo: 'etapa_parada',
+    titulo: `Etapa ${e.chave}: ${e.titulo}`,
+    pergunta: PERGUNTAS.etapa_parada,
+    projeto: e.projeto,
+    repositorio: 'Estúdio',
+    linha: `Estúdio · ${e.ideia} · ${formatarIdade(e.desde, agora)}`,
+    desde: e.desde,
+    fatos: [],
+    relato: null,
+    planejamento: { contexto: e.motivo, opcoes: [], rotulo: 'POR QUE PAROU' },
+    ref: { tipo: 'etapa', etapaId: e.etapaId, href: `/estudio/${e.ideiaId}` },
+  }
+}
+
 const DIA_E_MES = new Intl.DateTimeFormat('pt-BR', {
   day: '2-digit',
   month: '2-digit',
@@ -762,6 +812,8 @@ export function montarPilha(e: {
   reunioes?: readonly ReuniaoComPropostas[]
   /** Reuniões que discordam (AC22). */
   conflitos?: readonly ConflitoDeReunioes[]
+  /** As etapas paradas dos roteiros do Estúdio; sem o módulo, nenhuma. */
+  etapas?: readonly EtapaParadaNaPilha[]
   marcas: readonly MarcaDaConversa[]
   agora: Date
   nomeDoProjeto: (repo: string) => string | null
@@ -783,6 +835,7 @@ export function montarPilha(e: {
   for (const r of e.reunioes ?? [])
     if (r.propostas.length > 0) todos.push(itemDaReuniao(r, e.agora))
   for (const c of e.conflitos ?? []) todos.push(itemDoConflito(c, e.agora))
+  for (const x of e.etapas ?? []) todos.push(itemDaEtapaParada(x, e.agora))
 
   const marcas = new Map(e.marcas.map((m) => [m.chave, m]))
   const itens: ItemDaPilha[] = []

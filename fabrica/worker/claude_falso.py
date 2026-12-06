@@ -170,6 +170,11 @@ if "_ESTUDIO_TURNO.json" in pedido:
         resposta["pedidosDeFerramenta"] = [CONHECIMENTO]
     if "SEMPRE_PEDE" in ultima:
         resposta["pedidosDeFerramenta"] = [CONHECIMENTO] * 5
+    if "PEDE_MATERIAL" in ultima:
+        resposta["pedidosDeFerramenta"] = [{
+            "ferramenta": "ler_material",
+            "caminhos": [{"pacoteId": "55555555-aaaa-4bbb-8ccc-000000000005", "caminho": "cais/regras.md", "secao": "Prazos"}],
+        }]
     if "PEDE_PROJETO" in ultima:
         resposta["pedidosDeFerramenta"] = [{
             "ferramenta": "ler_projeto", "projetoId": "33333333-aaaa-4bbb-8ccc-000000000003",

@@ -120,6 +120,7 @@ describe('ferramentasLiberadas', () => {
         conhecimento: 'auto',
         demandas_parecidas: 'manual',
         ler_projeto: 'nao',
+        ler_material: 'nao',
         diagramas_e_telas: 'manual',
         auditoria_seguranca: 'manual',
       } as const,
@@ -143,6 +144,7 @@ describe('ferramentasLiberadas', () => {
         conhecimento: 'nao',
         demandas_parecidas: 'nao',
         ler_projeto: 'nao',
+        ler_material: 'nao',
         diagramas_e_telas: 'nao',
         auditoria_seguranca: 'manual',
       } as const,
@@ -156,6 +158,7 @@ describe('ferramentasLiberadas', () => {
       conhecimento: 'nao',
       demandas_parecidas: 'nao',
       ler_projeto: 'auto',
+      ler_material: 'nao',
       diagramas_e_telas: 'nao',
       auditoria_seguranca: 'nao',
     } as const
@@ -166,12 +169,43 @@ describe('ferramentasLiberadas', () => {
   })
 })
 
+describe('ler_material', () => {
+  const ferramentas = {
+    conhecimento: 'nao',
+    demandas_parecidas: 'nao',
+    ler_projeto: 'nao',
+    ler_material: 'auto',
+    diagramas_e_telas: 'nao',
+    auditoria_seguranca: 'nao',
+  } as const
+
+  test('ler_material só aparece em ferramentasDoTurno quando a ideia tem pacote ativo', () => {
+    expect(ferramentasLiberadas({ ferramentas, escopo: ESCOPO }, [])).toEqual([])
+    expect(ferramentasLiberadas({ ferramentas, escopo: ESCOPO, temPacote: false }, [])).toEqual([])
+    expect(ferramentasLiberadas({ ferramentas, escopo: ESCOPO, temPacote: true }, [])).toEqual([
+      'ler_material',
+    ])
+  })
+
+  test('com o modo "nao" o dono desliga mesmo com pacote', () => {
+    const i = { ferramentas: { ...ferramentas, ler_material: 'nao' as const }, escopo: ESCOPO }
+    expect(ferramentasLiberadas({ ...i, temPacote: true }, [])).toEqual([])
+  })
+
+  test('é do parceiro e do especialista, fora da tela Como vamos trabalhar', () => {
+    const f = FERRAMENTAS_DO_PARCEIRO.find((x) => x.nome === 'ler_material')
+    expect(f).toMatchObject({ modoPadrao: 'auto', naConfiguracao: false })
+    expect([...f!.perfis].sort()).toEqual(['especialista', 'parceiro'])
+  })
+})
+
 describe('modosDasFerramentas', () => {
   test('completa com o padrão e ignora valor estranho', () => {
     expect(modosDasFerramentas({ conhecimento: 'manual', demandas_parecidas: 'talvez' })).toEqual({
       conhecimento: 'manual',
       demandas_parecidas: 'auto',
       ler_projeto: 'auto',
+      ler_material: 'auto',
       diagramas_e_telas: 'auto',
       auditoria_seguranca: 'manual',
     })
@@ -179,6 +213,7 @@ describe('modosDasFerramentas', () => {
       conhecimento: 'auto',
       demandas_parecidas: 'auto',
       ler_projeto: 'auto',
+      ler_material: 'auto',
       diagramas_e_telas: 'auto',
       auditoria_seguranca: 'manual',
     })
