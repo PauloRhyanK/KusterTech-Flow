@@ -265,11 +265,47 @@ describe('Central do Estúdio', () => {
     const zip = new File(['x'], 'quebrado.zip', { type: 'application/zip' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
-    expect(await screen.findByRole('alert')).not.toHaveTextContent('Esse tipo de arquivo')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não consegui abrir esse zip.')
     const criadas = vi.mocked(criarIdeiaAction).mock.calls.length
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
     await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-ruim'))
     expect(vi.mocked(criarIdeiaAction).mock.calls.length).toBe(criadas)
+  })
+
+  test('pacote sem nenhum arquivo aceito mostra o motivo e o que ficou de fora', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-vazia' })
+    const enviar = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            motivo: 'vazio',
+            naoEntraram: [{ caminho: 'plano/logo.png', motivo: 'tipo_nao_aceito' }],
+          }),
+          { status: 422 },
+        ),
+    )
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    const zip = new File(['PK'], 'so-imagens.zip', { type: 'application/zip' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Nenhum arquivo do pacote pôde entrar.',
+    )
+    expect(screen.getByText('plano/logo.png · tipo não aceito')).toBeInTheDocument()
+    expect(empurrar).not.toHaveBeenCalled()
+  })
+
+  test('várias imagens são recusadas sem criar ideia', async () => {
+    const usuario = userEvent.setup({ applyAccept: false })
+    render(<Central ideias={[]} />)
+    const a = new File(['x'], 'a.png', { type: 'image/png' })
+    const b = new File(['y'], 'b.jpg', { type: 'image/jpeg' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), [a, b])
+    expect(await screen.findByRole('alert')).toHaveTextContent('Imagens ainda não entram')
+    expect(screen.queryByText('2 arquivos')).toBeNull()
+    expect(criarIdeiaAction).not.toHaveBeenCalled()
   })
 
   test('anexo de áudio pede quem autorizou', async () => {

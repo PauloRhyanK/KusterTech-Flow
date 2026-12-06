@@ -32,11 +32,13 @@ import {
   enviarAnexo,
   enviarPacote,
   IMAGEM_RECUSADA,
+  ListaDoQueNaoEntrou,
   lerDuracao,
   mimeDoArquivo,
   type Anexo,
   vaiParaPacote,
 } from './anexo'
+import type { NaoEntrou } from '@/modules/estudio/pacote'
 
 export interface IdeiaDaCentral {
   id: string
@@ -131,6 +133,8 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
   const [anexo, setAnexo] = useState<Anexo | null>(null)
   const [consentimento, setConsentimento] = useState('')
   const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
+  // o que o servidor recusou num pacote que não entrou (mostrado com o erro)
+  const [foraDoPacote, setForaDoPacote] = useState<NaoEntrou[]>([])
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
   // ideia já criada cujo anexo não subiu: tentar de novo só reenvia o arquivo
   const [ideiaCriada, setIdeiaCriada] = useState<string | null>(null)
@@ -141,16 +145,17 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
     const f = fs[0]
     if (!f) return
     setErroDoAnexo(null)
+    setForaDoPacote([])
+    if (fs.every((x) => mimeDoArquivo(x).startsWith('image/'))) {
+      setErroDoAnexo(IMAGEM_RECUSADA)
+      return
+    }
     // um .zip ou vários arquivos viram um pacote da ideia, como na conversa
     if (vaiParaPacote(fs)) {
       setAnexo({ tipo: 'pacote', arquivos: fs })
       return
     }
     const mime = mimeDoArquivo(f)
-    if (mime.startsWith('image/')) {
-      setErroDoAnexo(IMAGEM_RECUSADA)
-      return
-    }
     const duracaoSeg = ehGravacao(mime) ? await lerDuracao(f) : null
     setAnexo({ tipo: 'arquivo', arquivo: f, mime, duracaoSeg })
   }
@@ -178,10 +183,14 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         ideiaId = r.ideiaId
         setIdeiaCriada(ideiaId)
       }
-      const falha =
-        anexo.tipo === 'pacote'
-          ? (await enviarPacote(ideiaId, anexo.arquivos)).erro
-          : await enviarAnexo(ideiaId, anexo, consentimento)
+      let falha: string | null
+      if (anexo.tipo === 'pacote') {
+        const r = await enviarPacote(ideiaId, anexo.arquivos)
+        falha = r.erro
+        setForaDoPacote(r.erro === null ? [] : r.naoEntraram)
+      } else {
+        falha = await enviarAnexo(ideiaId, anexo, consentimento)
+      }
       if (falha !== null) {
         setErroDoAnexo(falha)
         return
@@ -228,6 +237,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
               aoTirar={() => {
                 setAnexo(null)
                 setErroDoAnexo(null)
+                setForaDoPacote([])
               }}
             />
           ) : null}
@@ -282,6 +292,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
             {erro}
           </p>
         ) : null}
+        {erroDoAnexo !== null ? <ListaDoQueNaoEntrou naoEntraram={foraDoPacote} /> : null}
       </form>
 
       <div
