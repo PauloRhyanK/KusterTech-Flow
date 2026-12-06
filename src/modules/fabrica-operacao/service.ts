@@ -62,6 +62,7 @@ import type {
   PacoteDoEspecialista,
 } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
+import type { PacoteDoDetalhamento } from '@/modules/estudio/turno-da-etapa'
 import { PREFIXO_DO_TOKEN_DO_APARELHO, PREFIXO_DO_TOKEN_DO_WORKER, lerCredencial } from './tokens'
 import { contasDeCadaWorker, lerContasDeclaradas, MODELOS } from './contas'
 import { vagasLivres } from './vagas'
@@ -114,6 +115,7 @@ export interface TarefaParaWorker {
     | 'especialista'
     | 'consolidar'
     | 'criticar_plano'
+    | 'detalhar_etapa'
     | 'atender'
     | 'analisar_pedido'
   sha: string | null
@@ -147,6 +149,8 @@ export interface TarefaParaWorker {
   consolidacao?: PacoteDaConsolidacao
   /** Só no turno `criticar_plano` do plano mestre (E15a): o pacote do crítico. */
   criticaDoPlano?: PacoteDaCritica
+  /** Só no turno `detalhar_etapa` do roteiro (pacotes grandes): o pacote do detalhamento da etapa. */
+  detalhamento?: PacoteDoDetalhamento
   /** Modelo escolhido pela regra (M5a); o worker recusa modelo fora da lista dele. */
   modelo?: string | null
   /** Conta e executor da execução (P3): o worker roda o agente dessa conta e recusa conta que não tem. */

@@ -50,7 +50,14 @@ import {
   type Papel,
 } from './especialistas'
 import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
-import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
+import { coberturaDoTurno, type Cobertura } from './cobertura'
+import type { PacoteNoTurno } from './indice-do-pacote'
+import {
+  fontesEntregues,
+  pacotesDaIdeia,
+  reunioesDaIdeia,
+  type ReuniaoDeFora,
+} from './reunioes-da-ideia'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -94,6 +101,7 @@ export const DO_ESTUDIO = [
   'especialista',
   'consolidar',
   'criticar_plano',
+  'detalhar_etapa',
 ] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
@@ -156,6 +164,8 @@ export interface PacoteDaConversa {
   reunioes: ReuniaoNoPacote[]
   /** As que não couberam (mais de 3, ou sem espaço no teto): o parceiro diz ao dono, nunca finge que leu. */
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 /**
@@ -191,6 +201,8 @@ export interface PacoteDoEspecialista {
   canvas: { telas: { id: string; nome: string; trilha: string; versao: number | null }[] } | null
   reunioes: ReuniaoNoPacote[]
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -450,7 +462,12 @@ async function montarPacote(
   ideia: LinhaDaIdeia,
   motivo: 'mensagem' | 'continuar',
   lida: FotoLida,
-): Promise<{ pacote: PacoteDaConversa; ateSeq: bigint | null; ferramentas: FerramentasDoTurno }> {
+): Promise<{
+  pacote: PacoteDaConversa
+  ateSeq: bigint | null
+  ferramentas: FerramentasDoTurno
+  cobertura: Cobertura
+}> {
   const escopo = lerEscopo(ideia.escopo)
   const [painel, recentes, clientes, projetos, cliente, projeto, canvas] = await Promise.all([
     lerPainel(tx, ideia.id),
@@ -533,9 +550,30 @@ async function montarPacote(
       : null
   const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
   const { reunioes, deFora: reunioesDeFora } = await reunioesDaIdeia(tx, ideia.id)
+  const { pacotes, agrupado } = await pacotesDaIdeia(tx, ideia.id)
+  const telasDoPacote = canvas ? await telasNoPacote(tx, canvas.telas) : null
+  const cobertura = coberturaDoTurno({
+    pacotes,
+    agrupado,
+    reunioes: reunioes.map((r) => ({
+      titulo: r.titulo,
+      cortada: r.cortada,
+      trechos: r.trechos.length,
+    })),
+    deFora: reunioesDeFora,
+    telasSemHtml: (telasDoPacote ?? []).filter((t) => t.html === '' && t.htmlCortado).length,
+    mensagensForaDaJanela: Math.max(
+      0,
+      (await tx.mensagemDaIdeia.count({ where: { ideiaId: ideia.id } })) - recentes.length,
+    ),
+  })
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
-      { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
+      {
+        ferramentas: modosDasFerramentas(ideia.ferramentas),
+        escopo,
+        temPacote: pacotes.length > 0,
+      },
       lida.pedidasPeloDono,
     ),
     web: ideia.webLiberadaEm !== null,
@@ -549,6 +587,7 @@ async function montarPacote(
   return {
     ateSeq,
     ferramentas,
+    cobertura,
     pacote: {
       ideia: {
         titulo: ideia.titulo,
@@ -577,9 +616,10 @@ async function montarPacote(
       ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
-      canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
+      canvas: telasDoPacote ? { telas: telasDoPacote } : null,
       reunioes,
       reunioesDeFora,
+      pacotes,
     },
   }
 }
@@ -704,7 +744,7 @@ async function avisarUmaVez(tx: Tx, ideiaId: string, texto: string, agora: Date)
  * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
  * bom pedindo para continuar. A regra fina continua em `vezDoTurnoDoEstudio`.
  */
-async function candidatasAoTurno(tx: Tx): Promise<string[]> {
+export async function candidatasAoTurno(tx: Tx): Promise<string[]> {
   const linhas = await tx.$queryRaw<{ id: string }[]>`
     SELECT i."id"
     FROM "Ideia" i
@@ -731,7 +771,28 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
         -- plano mestre pedido ou refazendo (turno consolidar, E13a)
         OR EXISTS (
           SELECT 1 FROM "PlanoMestre" pm
-          WHERE pm."ideiaId" = i."id" AND pm."estado" IN ('consolidando', 'em_critica')
+          WHERE pm."ideiaId" = i."id" AND pm."etapaId" IS NULL
+            AND pm."estado" IN ('consolidando', 'em_critica')
+            -- com o roteiro aprovado ou concluído, o plano da ideia não volta (C1)
+            AND NOT EXISTS (
+              SELECT 1 FROM "Roteiro" rv
+              WHERE rv."ideiaId" = i."id" AND rv."estado" IN ('aprovado', 'concluido')
+            )
+        )
+        -- roteiro de etapas se fechando (consolidar refaz ou o crítico confere), com o plano da ideia de pé
+        OR EXISTS (
+          SELECT 1 FROM "Roteiro" ro
+          JOIN "PlanoMestre" pm ON pm."ideiaId" = ro."ideiaId" AND pm."etapaId" IS NULL
+          WHERE ro."ideiaId" = i."id" AND ro."estado" IN ('consolidando', 'criticando')
+            AND pm."estado" <> 'cancelado'
+        )
+        -- etapa do roteiro aprovado para detalhar, ou com o plano dela se fechando (turno detalhar_etapa)
+        OR EXISTS (
+          SELECT 1 FROM "Roteiro" ro
+          JOIN "EtapaDoRoteiro" et ON et."roteiroId" = ro."id"
+          LEFT JOIN "PlanoMestre" pe ON pe."etapaId" = et."id"
+          WHERE ro."ideiaId" = i."id" AND ro."estado" = 'aprovado' AND et."estado" = 'detalhando'
+            AND (pe."id" IS NULL OR pe."estado" IN ('consolidando', 'em_critica'))
         )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (
@@ -1141,9 +1202,17 @@ async function montarPacoteDoEspecialista(
   ideia: LinhaDaIdeia,
   pedido: PedidoDeEspecialistaLido & { papel: Papel },
   lida: FotoLida,
-): Promise<{ pacote: PacoteDoEspecialista; ferramentas: FerramentasDoTurno }> {
+): Promise<{
+  pacote: PacoteDoEspecialista
+  ferramentas: FerramentasDoTurno
+  cobertura: Cobertura
+}> {
   // as ferramentas manuais pedidas pelo dono são para o parceiro; o especialista fica com as automáticas
-  const { pacote: base, ferramentas } = await montarPacote(tx, ideia, 'mensagem', {
+  const {
+    pacote: base,
+    ferramentas,
+    cobertura,
+  } = await montarPacote(tx, ideia, 'mensagem', {
     ...lida,
     pedidasPeloDono: [],
   })
@@ -1152,6 +1221,7 @@ async function montarPacoteDoEspecialista(
   const web = pedido.papel !== 'auditoria' && ferramentas.web
   return {
     ferramentas: { liberadas, web, chamadas: [], fontes: ferramentas.fontes },
+    cobertura,
     pacote: {
       ideia: base.ideia,
       papel: pedido.papel,
@@ -1174,6 +1244,7 @@ async function montarPacoteDoEspecialista(
         : null,
       reunioes: base.reunioes,
       reunioesDeFora: base.reunioesDeFora,
+      pacotes: base.pacotes,
     },
   }
 }
@@ -1414,6 +1485,7 @@ export async function pegarTurnoDaConversa(
                 podePerguntar: false,
                 // o pedido vai junto: as falhas contam por pedido
                 ferramentas: json({ ...ferramentas, pedidoId: pedido.id }),
+                cobertura: json(montado.cobertura),
                 modelo: escolha.modelo,
                 conta: escolha.conta,
                 contaPrevista: rotada.contaPrevista,
@@ -1495,6 +1567,7 @@ export async function pegarTurnoDaConversa(
           podePerguntar: true,
           ateSeq,
           ferramentas: json(ferramentas),
+          cobertura: json(montado.cobertura),
           modelo: escolha.modelo,
           conta: escolha.conta,
           contaPrevista: rotada.contaPrevista,

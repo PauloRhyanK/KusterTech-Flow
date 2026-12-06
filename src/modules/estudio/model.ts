@@ -28,6 +28,8 @@ export type NomeDaFerramenta =
   | 'conhecimento'
   | 'demandas_parecidas'
   | 'ler_projeto'
+  /** Pacote de especificação anexado: lê um arquivo (ou `##`) por caminho; só com pacote ativo na ideia. */
+  | 'ler_material'
   | 'diagramas_e_telas'
   /** E17: liga o especialista "Auditoria de segurança"; nunca é do parceiro nem automática. */
   | 'auditoria_seguranca'

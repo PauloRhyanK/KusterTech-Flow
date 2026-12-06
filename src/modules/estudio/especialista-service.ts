@@ -20,6 +20,7 @@ import { modosDasFerramentas } from './ferramentas'
 import { lerEscopo, podeVerIdeia } from './model'
 import { pedirRevisaoDoCritico } from './plano-mestre-service'
 import { TRAVA_DA_IDEIA } from './service'
+import { planoMestreDaIdeia } from './plano-mestre-leitura'
 
 export const MAX_PERGUNTA_AO_ESPECIALISTA = 500
 
@@ -103,8 +104,7 @@ async function criarPedido(
     if (e.papel === 'critico') {
       // ideia → linha da ideia → linha do plano mestre: o plano que nasceu enquanto o pedido esperava a trava vale
       await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
-      const plano = await tx.planoMestre.findUnique({
-        where: { ideiaId },
+      const plano = await planoMestreDaIdeia(tx, ideiaId, {
         select: {
           estado: true,
           revisoes: {

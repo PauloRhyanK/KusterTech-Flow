@@ -406,6 +406,56 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .regiao { box-shadow: 0 0 0 2px var(--warn) !important; }
 .cel .trio { grid-template-columns: minmax(0, 1fr); }
 
+
+/* ---------- 11. roteiro na ideia ---------- */
+.faixa { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(124px, 1fr); gap: 8px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.etapa { text-align: left; display: grid; gap: 6px; align-content: start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); scroll-snap-align: start; min-width: 0; }
+.etapa:hover { border-color: var(--border-strong); }
+.etapa.sel { border-color: var(--action); box-shadow: 0 0 0 1px var(--action); }
+.etapa.parada:not(.sel) { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+.etapa .ch, .det .ch { font-family: var(--mono); font-size: 11px; color: var(--t3); }
+.etapa strong { font-size: 13px; font-weight: 600; line-height: 1.3; }
+.etapa .est { justify-self: start; }
+.barra-p { height: 4px; border-radius: 99px; background: var(--subtle); overflow: hidden; }
+.barra-p i { display: block; height: 100%; background: var(--ok); }
+.etapa .prog { font-size: 11px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.det { margin-top: 10px; display: grid; gap: 10px; }
+.det .alerta { flex-wrap: wrap; align-items: center; }
+.det .alerta > div { flex: 1 1 220px; }
+.filhas { display: grid; gap: 6px; }
+.filha { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 13px; }
+.filha span:first-child { flex: 1; min-width: 0; }
+.retomada { display: none; align-items: center; gap: 6px; font-size: 12px; color: var(--ok); }
+.retomada.on { display: flex; }
+.cobertura { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--t3); margin-top: 6px; }
+.motivos li { display: grid; gap: 1px; }
+.motivos li + li { margin-top: 6px; }
+.cel .faixa { grid-auto-columns: 158px; }
+
+/* ---------- 12. aprovar o roteiro ---------- */
+.alterna { display: inline-flex; border: 1px solid var(--border); border-radius: 99px; padding: 2px; background: var(--surface); }
+.alterna button { border: 0; background: none; padding: 4px 10px; border-radius: 99px; font-size: 12px; color: var(--t2); }
+.alterna button.on { background: var(--subtle); color: var(--t1); font-weight: 600; }
+.fora { margin-top: 14px; padding: 14px 16px; border-radius: var(--r); border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
+.fora h3 { display: flex; align-items: center; gap: 8px; }
+.fora h3 .ic { color: var(--warn); }
+.fora ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.fora li { display: grid; gap: 1px; font-size: 13px; }
+.fora .mono { overflow-wrap: anywhere; color: var(--t1); }
+.etapas-ap { display: grid; gap: 8px; margin-top: 10px; }
+.eap { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.eap .ch { grid-row: span 3; font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--context); padding-top: 1px; }
+.eap .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--t2); }
+.eap details summary { cursor: pointer; font-size: 12px; color: var(--action); font-weight: 600; }
+.eap details ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--t2); }
+#ap-rot .so-inv { display: none; }
+#ap-rot.inv .so-inv { display: flex; flex-wrap: nowrap; }
+#ap-rot .so-inv { align-items: flex-start; }
+#ap-rot .so-inv > div { flex: 1; min-width: 0; display: grid; gap: 6px; }
+#ap-rot.inv .etapas-ap, #ap-rot.inv .fora { opacity: .55; }
+#ap-rot .btn:disabled, .det .btn:disabled { opacity: .5; cursor: not-allowed; }
+.problemas { margin: 0; padding-left: 18px; font-size: 12px; color: var(--t2); flex-basis: 100%; }
+
 /* ======================= CELULAR (container) ======================= */
 /* celular: classe .cel no #app (JS: tela estreita ou botão Celular) */
   .cel .casco { grid-template-columns: minmax(0, 1fr); min-height: 0; }
@@ -524,6 +574,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
     <a href="#aprovacao"><b>8</b> Aprovação</a>
     <a href="#novos-p2"><b>9</b> Novos da P2</a>
     <a href="#novos-p3"><b>10</b> Novos da P3</a>
+    <a href="#roteiro"><b>11</b> Roteiro</a>
+    <a href="#aprovar-roteiro"><b>12</b> Aprovar roteiro</a>
   </nav>
   <div class="disp" role="group" aria-label="Tamanho da tela">
     <button type="button" id="btn-pc" class="on"><svg class="ic s"><use href="#i-desk"/></svg>Computador</button>
@@ -1269,11 +1321,109 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
       </div>
     </main>
 
+    <!-- ============ 11. ROTEIRO NA IDEIA (para aprovação, D74) ============ -->
+    <main class="tela" data-tela="roteiro" data-titulo="CAIS V2">
+      <div class="cab">
+        <div><p class="rotulo">Ideia · roteiro aprovado</p><h1>CAIS V2</h1></div>
+        <div class="dir"><a class="btn" href="#conversa">Conversa</a><a class="btn" href="#aprovar-roteiro">Ver roteiro</a></div>
+      </div>
+      <section aria-label="Roteiro de etapas">
+        <div class="linha" style="justify-content:space-between;margin-bottom:8px"><h2>Roteiro</h2><span class="small mute">1 de 8 no ar</span></div>
+        <div class="faixa" id="faixa">
+          <button class="etapa" type="button" data-etapa="e1"><span class="ch">E1</span><strong>M0 Levantamento e canvas</strong><span class="est ok">No ar</span><span class="barra-p"><i style="width:100%"></i></span><span class="prog">3 de 3 no ar</span></button>
+          <button class="etapa" type="button" data-etapa="e2"><span class="ch">E2</span><strong>M1 Carteira e orçamento</strong><span class="est exec">Em execução</span><span class="barra-p"><i style="width:50%"></i></span><span class="prog">2 de 4 no ar</span></button>
+          <button class="etapa" type="button" data-etapa="e3"><span class="ch">E3</span><strong>M2 Integração Meta e custos</strong><span class="est info">Detalhando</span><span class="prog">Montando o plano</span></button>
+          <button class="etapa parada" type="button" data-etapa="e4"><span class="ch">E4</span><strong>M3 Painel de campanhas</strong><span class="est warn">Parada</span><span class="prog">Espera você</span></button>
+          <button class="etapa" type="button" data-etapa="e5"><span class="ch">E5</span><strong>M4 Relatórios ao cliente</strong><span class="est neu">Aguardando</span><span class="prog">Depois de e2 e e3</span></button>
+          <button class="etapa" type="button" data-etapa="e6"><span class="ch">E6</span><strong>M5 Alertas de gasto</strong><span class="est neu">Aguardando</span><span class="prog">Depois de e3</span></button>
+          <button class="etapa" type="button" data-etapa="e7"><span class="ch">E7</span><strong>M6 Equipe e permissões</strong><span class="est neu">Aguardando</span><span class="prog">Depois de e4</span></button>
+          <button class="etapa" type="button" data-etapa="e8"><span class="ch">E8</span><strong>M7 Publicação e migração</strong><span class="est neu">Aguardando</span><span class="prog">Depois de e5, e6 e e7</span></button>
+        </div>
+        <div class="det" id="det" aria-live="polite"></div>
+      </section>
+
+      <h2 style="margin-top:26px">Na conversa</h2>
+      <div class="msg parc" style="margin-top:10px"><div class="av">C</div><div>
+        <div class="quem"><b>Parceiro</b> · Claude Opus</div>
+        <div class="txt"><p>Dividi o CAIS V2 em 8 etapas, na ordem dos marcos do material. Três arquivos ficam fora; veja o motivo antes de aprovar.</p></div>
+        <p class="cobertura"><svg class="ic s"><use href="#i-book"/></svg>Leu 4 arquivos; os outros 33 pelo índice</p>
+      </div></div>
+
+      <details class="ferram motivos" style="margin-top:22px"><summary><svg class="ic s"><use href="#i-list"/></svg>Por que uma etapa para · 9 motivos</summary>
+        <ul>
+          <li><span>O crítico não aprovou o plano da etapa em três rodadas.</span><span class="mono mute3">critico_esgotado</span></li>
+          <li><span>O crítico deixou pontos importantes no plano da etapa que pedem a sua decisão.</span><span class="mono mute3">importantes_sem_decisao</span></li>
+          <li><span>A etapa espera uma pendência que bloqueia. Responda no Estúdio.</span><span class="mono mute3">pendencia_bloqueante</span></li>
+          <li><span>A etapa precisa de uma tela que ainda não foi aprovada.</span><span class="mono mute3">tela_nova</span></li>
+          <li><span>A etapa pediu para ser dividida de novo, além do limite.</span><span class="mono mute3">divisoes_esgotadas</span></li>
+          <li><span>Uma demanda da base foi encerrada sem ir ao ar.</span><span class="mono mute3">base_nao_foi_ao_ar</span></li>
+          <li><span>Não consegui seguir com a etapa sozinho. Veja a conversa da ideia.</span><span class="mono mute3">falhas_seguidas</span></li>
+          <li><span>O repositório de uma demanda da etapa não está mais disponível.</span><span class="mono mute3">repositorio_saiu</span></li>
+          <li><span>O projeto foi arquivado: a etapa não abre demandas.</span><span class="mono mute3">projeto_arquivado</span></li>
+        </ul>
+      </details>
+    </main>
+
+    <!-- ============ 12. APROVAR O ROTEIRO (para aprovação, D74) ============ -->
+    <main class="tela" data-tela="aprovar-roteiro" data-titulo="Aprovar o roteiro">
+      <div class="aprov" id="ap-rot">
+        <div class="linha" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <p class="rotulo" id="ap-rot-versao">CAIS V2 · roteiro v2</p>
+          <div class="alterna" role="group" aria-label="Estado do protótipo">
+            <button type="button" class="on" data-ap-estado="ok">Válida</button>
+            <button type="button" data-ap-estado="inv">Inválida</button>
+          </div>
+        </div>
+        <h1>Aprovar o roteiro</h1>
+        <p class="mute" style="margin-top:4px">8 etapas. Depois do seu ok, cada uma detalha sozinha quando a base estiver no ar.</p>
+
+        <div class="linha-estado erro so-inv" style="margin-top:14px">
+          <svg class="ic s"><use href="#i-alert"/></svg><div><span>A v3 voltou com 3 problemas. O parceiro está refazendo. Abaixo, a v2.</span>
+          <ul class="problemas">
+            <li><span class="mono">docs/meta/webhooks.md</span> não está em nenhuma etapa nem fora.</li>
+            <li>e5 depende de e9, que não existe.</li>
+            <li>A tela Carteira está em e2 e em e7.</li>
+          </ul>
+          </div>
+        </div>
+
+        <div class="fora">
+          <h3><svg class="ic s"><use href="#i-alert"/></svg>3 arquivos ficam fora</h3>
+          <ul>
+            <li><span class="mono">legado/cais-v1-telas.pdf</span><span class="small mute">Versão antiga, trocada pelo canvas.</span></li>
+            <li><span class="mono">planilhas/custos-2024.xlsx</span><span class="small mute">Números de exemplo, sem uso no produto.</span></li>
+            <li><span class="mono">atas/reuniao-08-09.md</span><span class="small mute">Assunto do v1, já resolvido.</span></li>
+          </ul>
+        </div>
+
+        <div class="etapas-ap">
+          <div class="eap"><span class="ch">e1</span><strong>M0 Levantamento e canvas</strong><span class="meta">Começa livre · <span class="chip">2 telas</span></span><details><summary>3 critérios de saída</summary><ul><li>Canvas com as 6 telas aprovado.</li><li>Projeto criado no repositório.</li><li>Dados da Meta mapeados.</li></ul></details></div>
+          <div class="eap"><span class="ch">e2</span><strong>M1 Carteira e orçamento</strong><span class="meta">Depois de e1 · <span class="chip">Tela Carteira</span></span><details><summary>3 critérios de saída</summary><ul><li>Orçamento por carteira salvo e editável.</li><li>Limite mensal bloqueia novo gasto.</li><li>Igual ao desenho aprovado.</li></ul></details></div>
+          <div class="eap"><span class="ch">e3</span><strong>M2 Integração Meta e custos</strong><span class="meta">Depois de e1 · sem tela</span><details><summary>2 critérios de saída</summary><ul><li>Custos do dia chegam da Meta.</li><li>Falha da Meta não perde dados.</li></ul></details></div>
+          <div class="eap"><span class="ch">e4</span><strong>M3 Painel de campanhas</strong><span class="meta">Depois de e1 · <span class="chip">Tela Campanhas</span></span><details><summary>2 critérios de saída</summary><ul><li>Lista as campanhas ativas por carteira.</li><li>Igual ao desenho aprovado.</li></ul></details></div>
+          <div class="eap"><span class="ch">e5</span><strong>M4 Relatórios ao cliente</strong><span class="meta">Depois de e2 e e3 · <span class="chip">Tela Relatório</span></span><details><summary>2 critérios de saída</summary><ul><li>Relatório mensal em PDF.</li><li>Valores batem com a Meta.</li></ul></details></div>
+          <div class="eap"><span class="ch">e6</span><strong>M5 Alertas de gasto</strong><span class="meta">Depois de e3 · sem tela</span><details><summary>2 critérios de saída</summary><ul><li>Aviso quando passa de 80% do orçamento.</li><li>Aviso chega em até 1 hora.</li></ul></details></div>
+          <div class="eap"><span class="ch">e7</span><strong>M6 Equipe e permissões</strong><span class="meta">Depois de e4 · <span class="chip">Tela Equipe</span></span><details><summary>2 critérios de saída</summary><ul><li>Cada pessoa vê só as suas carteiras.</li><li>Igual ao desenho aprovado.</li></ul></details></div>
+          <div class="eap"><span class="ch">e8</span><strong>M7 Publicação e migração</strong><span class="meta">Depois de e5, e6 e e7 · sem tela</span><details><summary>2 critérios de saída</summary><ul><li>Dados do v1 migrados sem perda.</li><li>No ar no domínio do cliente.</li></ul></details></div>
+        </div>
+
+        <div class="conf">
+          <div class="c"><svg class="ic"><use href="#i-checkc"/></svg><span><strong>Crítico: nenhum bloqueador</strong><br><span class="small mute">Cobertura: 34 de 37 arquivos em etapas</span></span><a class="btn peq fant" href="#critico">Ver</a></div>
+        </div>
+
+        <div class="fim">
+          <button class="btn pri grande" type="button" id="aprovar-roteiro">Aprovar roteiro</button>
+          <span class="small mute" id="ap-rot-nota">A e1 começa a detalhar na hora.</span>
+        </div>
+        <div class="feito-ok" id="rot-feito"><strong>Roteiro aprovado.</strong> A e1 está detalhando. Você volta a ser chamado só se uma etapa parar.</div>
+      </div>
+    </main>
+
     <nav class="abas" aria-label="Seções">
       <a href="#inicio" data-aba-cel="inicio comecar"><svg class="ic"><use href="#i-bulb"/></svg>Estúdio</a>
       <a href="#conversa" data-aba-cel="conversa"><svg class="ic"><use href="#i-chat"/></svg>Conversa</a>
       <a href="#canvas" data-aba-cel="canvas versoes"><svg class="ic"><use href="#i-canvas"/></svg>Canvas</a>
-      <a href="#plano" data-aba-cel="plano critico aprovacao novos-p2 novos-p3"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
+      <a href="#plano" data-aba-cel="plano critico aprovacao novos-p2 novos-p3 roteiro aprovar-roteiro"><svg class="ic"><use href="#i-plan"/></svg>Plano</a>
     </nav>
   </div>
 </div>
@@ -1283,7 +1433,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 <script>
 (function () {
-  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao", "novos-p2", "novos-p3"];
+  var telas = ["inicio", "comecar", "conversa", "canvas", "versoes", "plano", "critico", "aprovacao", "novos-p2", "novos-p3", "roteiro", "aprovar-roteiro"];
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
@@ -1394,6 +1544,40 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   $("#aprovar-v3").addEventListener("click", function () { $("#v3-ok").classList.add("on"); this.disabled = true; });
   $$("[data-resolve]").forEach(function (b) { b.addEventListener("click", function () { document.getElementById(b.dataset.resolve).classList.add("feito"); }); });
   $("#aprovar").addEventListener("click", function () { $("#feito").classList.add("on"); this.disabled = true; this.textContent = "Aprovado"; });
+  // 11. roteiro: abrir etapa
+  var ETAPAS = {
+    e1: { t: "M0 Levantamento e canvas", est: ["ok", "No ar"], dem: [["Levantamento com o cliente", "ok", "No ar"], ["Canvas das 6 telas", "ok", "No ar"], ["Base do projeto", "ok", "No ar"]] },
+    e2: { t: "M1 Carteira e orçamento", est: ["exec", "Em execução"], dem: [["Cadastro de carteiras", "ok", "No ar"], ["Orçamento por carteira", "ok", "No ar"], ["Tela Carteira", "exec", "Em execução"], ["Limite mensal", "neu", "Na fila"]] },
+    e3: { t: "M2 Integração Meta e custos", est: ["info", "Detalhando"], nota: "O Estúdio está montando o plano desta etapa." },
+    e4: { t: "M3 Painel de campanhas", est: ["warn", "Parada"], parada: "A etapa precisa de uma tela que ainda não foi aprovada.", nota: "Sem demandas ainda." },
+    e5: { t: "M4 Relatórios ao cliente", est: ["neu", "Aguardando"], nota: "Começa quando e2 e e3 estiverem no ar." },
+    e6: { t: "M5 Alertas de gasto", est: ["neu", "Aguardando"], nota: "Começa quando e3 estiver no ar." },
+    e7: { t: "M6 Equipe e permissões", est: ["neu", "Aguardando"], nota: "Começa quando e4 estiver no ar." },
+    e8: { t: "M7 Publicação e migração", est: ["neu", "Aguardando"], nota: "Começa quando e5, e6 e e7 estiverem no ar." }
+  };
+  function abrirEtapa(ch) {
+    var e = ETAPAS[ch]; if (!e) return;
+    $$("#faixa .etapa").forEach(function (b) { var s = b.dataset.etapa === ch; b.classList.toggle("sel", s); b.setAttribute("aria-pressed", s ? "true" : "false"); if (s) { var f = $("#faixa"); if (b.offsetLeft < f.scrollLeft || b.offsetLeft + b.offsetWidth > f.scrollLeft + f.clientWidth) f.scrollLeft = b.offsetLeft - 8; } });
+    var h = '<div class="linha" style="flex-wrap:wrap"><span class="ch">' + ch.toUpperCase() + '</span><h3>' + e.t + '</h3><span class="est ' + e.est[0] + '">' + e.est[1] + '</span></div>';
+    if (e.parada) h += '<div class="alerta"><svg class="ic"><use href="#i-alert"/></svg><div>' + e.parada + '</div><a class="btn peq" href="#canvas">Ver no Canvas</a><button class="btn peq pri" type="button" id="retomar">Retomar</button></div><p class="retomada" id="retomada"><svg class="ic s"><use href="#i-check"/></svg>Retomada. A etapa segue sozinha.</p>';
+    if (e.dem) h += '<div class="filhas">' + e.dem.map(function (d) { return '<div class="filha"><span>' + d[0] + '</span><span class="est ' + d[1] + '">' + d[2] + '</span></div>'; }).join("") + '</div>';
+    if (e.nota) h += '<p class="small mute">' + e.nota + '</p>';
+    $("#det").innerHTML = h;
+    var r = $("#retomar"); if (r) r.addEventListener("click", function () { $("#retomada").classList.add("on"); r.disabled = true; });
+  }
+  $$("#faixa .etapa").forEach(function (b) { b.addEventListener("click", function () { abrirEtapa(b.dataset.etapa); }); });
+  abrirEtapa("e4");
+
+  // 12. aprovar o roteiro: versão válida / inválida
+  $$("[data-ap-estado]").forEach(function (b) { b.addEventListener("click", function () {
+    var inv = b.dataset.apEstado === "inv";
+    $$("[data-ap-estado]").forEach(function (x) { x.classList.toggle("on", x === b); });
+    $("#ap-rot").classList.toggle("inv", inv);
+    $("#ap-rot-versao").textContent = inv ? "CAIS V2 · roteiro v3 · inválido" : "CAIS V2 · roteiro v2";
+    $("#ap-rot-nota").textContent = inv ? "Aprova quando chegar uma versão válida." : "A e1 começa a detalhar na hora.";
+    var a = $("#aprovar-roteiro"); a.disabled = inv || a.textContent === "Aprovado";
+  }); });
+  $("#aprovar-roteiro").addEventListener("click", function () { $("#rot-feito").classList.add("on"); this.disabled = true; this.textContent = "Aprovado"; });
 })();
 </script>
 </body>

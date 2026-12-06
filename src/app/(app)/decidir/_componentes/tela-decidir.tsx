@@ -4,7 +4,7 @@ import { RESPOSTA_PADRAO_DA_RECUSA } from '@/modules/demandas/model'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { EstadoVazio } from '@/lib/ui/estado-vazio'
 import { perguntaDoCorpo } from '@/modules/decidir/leitura'
 import { respostasDoItem, type ItemDaPilha } from '@/modules/decidir/model'
@@ -15,6 +15,7 @@ import {
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
+  retomarEtapaAcao,
   trazerDeVoltaAcao,
 } from '../actions'
 import { CabecalhoDoItem } from './cabecalho-do-item'
@@ -255,6 +256,15 @@ export function TelaDecidir({
             podeAgir={podeAgir}
             aposSair={aposSair}
           />
+        ) : item.ref.tipo === 'etapa' ? (
+          <AvisoDaEtapa
+            key={item.chave}
+            item={item}
+            etapaId={item.ref.etapaId}
+            href={item.ref.href}
+            podeAgir={podeAgir}
+            aposSair={aposSair}
+          />
         ) : item.ref.tipo === 'planejamento' ? (
           <AvisoDoPlanejamento
             key={item.chave}
@@ -374,6 +384,62 @@ function AvisoDoPlanejamento({
         </Link>
         {erro && (
           <p role="alert" className="break-words text-sm font-[550] text-erro">
+            {erro}
+          </p>
+        )}
+      </div>
+      {podeAgir && (
+        <div className="border-t border-border bg-surface p-4 md:px-6">
+          <Rodape
+            chave={item.chave}
+            aoTerminar={(r) => (r.erro ? setErro(r.erro) : aposSair(null))}
+          />
+        </div>
+      )}
+    </article>
+  )
+}
+
+/**
+ * A etapa parada do roteiro do Estúdio (spec 3.5): o motivo vem no cabeçalho; o que resolve (responder a
+ * pendência, aprovar a tela) fica na ideia, e "Retomar etapa" a põe para andar de novo. Sem conversa.
+ */
+function AvisoDaEtapa({
+  item,
+  etapaId,
+  href,
+  podeAgir,
+  aposSair,
+}: {
+  item: ItemDaPilha
+  etapaId: string
+  href: string
+  podeAgir: boolean
+  aposSair: (proxima: string | null) => void
+}) {
+  const [erro, setErro] = useState<string | null>(null)
+  const [pendente, iniciar] = useTransition()
+  const retomar = () =>
+    iniciar(async () => {
+      setErro(null)
+      const r = await retomarEtapaAcao(etapaId)
+      if (r.erro) setErro(r.erro)
+      else aposSair(null)
+    })
+  return (
+    <article className="min-w-0 overflow-hidden rounded-amplo border border-border bg-surface">
+      <CabecalhoDoItem item={item} />
+      <div className="flex flex-wrap gap-2 bg-background p-4 md:p-6">
+        {podeAgir && (
+          <Button size="lg" onClick={retomar} disabled={pendente}>
+            Retomar etapa
+          </Button>
+        )}
+        <Link href={href} className={buttonVariants({ size: 'lg', variant: 'outline' })}>
+          Abrir a ideia
+        </Link>
+        {erro && (
+          <p role="alert" className="w-full break-words text-sm font-[550] text-erro">
             {erro}
           </p>
         )}

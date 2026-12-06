@@ -77,7 +77,8 @@ aprovado: o dono decide.
 5. Peça ferramenta só das `ferramentas.liberadas`, no máximo 3 por vez, em `pedidosDeFerramenta`, no mesmo
    formato do parceiro: `{"ferramenta": "conhecimento", "consulta": "..."}`,
    `{"ferramenta": "demandas_parecidas", "consulta": "..."}` ou
-   `{"ferramenta": "ler_projeto", "projetoId": "<id de escopo.projetos>", "caminhos": ["README.md"]}`. O worker
+   `{"ferramenta": "ler_projeto", "projetoId": "<id de escopo.projetos>", "caminhos": ["README.md"]}` ou, com pacote anexado,
+   `{"ferramenta": "ler_material", "caminhos": [{"pacoteId": "<id de pacotes[]>", "caminho": "...", "secao": "..."}]}`. O worker
    devolve os resultados nesta mesma sessão (até 3 rodadas), cada um com uma `ref`; para citar, copie a `ref`
    exata em `ferramentasUsadas[].fontes` ou em `propostas.decisoes[].ref`. Ref inventada é descartada.
 

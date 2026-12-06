@@ -33,7 +33,7 @@ import {
   IMAGEM_RECUSADA,
   lerDuracao,
   mimeDoArquivo,
-  type Anexo,
+  type AnexoUnico,
 } from './anexo'
 
 export interface IdeiaDaCentral {
@@ -143,7 +143,7 @@ export function Central({
   const seletor = useRef<HTMLInputElement>(null)
   const router = useRouter()
   const idDoConsentimento = useId()
-  const [anexo, setAnexo] = useState<Anexo | null>(null)
+  const [anexo, setAnexo] = useState<AnexoUnico | null>(null)
   const [consentimento, setConsentimento] = useState('')
   const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)

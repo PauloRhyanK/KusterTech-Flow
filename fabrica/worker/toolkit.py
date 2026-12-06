@@ -37,8 +37,10 @@ def carregar(caminho: pathlib.Path = MANIFESTO) -> dict:
     return dados
 
 
-def _instalada(comando: list[str], claude: str, rodar) -> bool:
-    argv = [claude if x == "{claude}" else x for x in comando]
+def _instalada(comando: list[str], claude, rodar) -> bool:
+    # `claude`: o binário, ou a lista que o roda (na caixa, o `docker run` da imagem do agente)
+    onde = [claude] if isinstance(claude, str) else list(claude)
+    argv = [parte for x in comando for parte in (onde if x == "{claude}" else [x])]
     try:
         # ambiente do próprio worker (HOME, DOCKER_*): o mesmo em que a tarefa vai rodar; o comando vem do
         # manifesto versionado, nunca de fora
@@ -48,7 +50,7 @@ def _instalada(comando: list[str], claude: str, rodar) -> bool:
     return r.returncode == 0
 
 
-def conferir(manifesto: dict, claude: str, rodar=subprocess.run) -> dict[str, list[str]]:
+def conferir(manifesto: dict, claude, rodar=subprocess.run) -> dict[str, list[str]]:
     """Perfis com ferramenta obrigatória faltando → nomes das que faltam (só os perfis do manifesto)."""
     faltando: dict[str, list[str]] = {}
     cache: dict[str, bool] = {}
@@ -82,7 +84,7 @@ def cabecalho(faltando: dict[str, list[str]]) -> str:
 class Conferencia:
     """Confere ao iniciar e de hora em hora; manifesto ilegível deixa todos os perfis incompletos."""
 
-    def __init__(self, claude: str, caminho: pathlib.Path = MANIFESTO, rodar=subprocess.run, relogio=time.monotonic):
+    def __init__(self, claude, caminho: pathlib.Path = MANIFESTO, rodar=subprocess.run, relogio=time.monotonic):
         self.claude = claude
         self.caminho = caminho
         self.rodar = rodar
