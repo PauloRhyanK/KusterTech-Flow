@@ -43,7 +43,6 @@ import {
   type ResultadoDaExecucao,
   type TipoDaEtapa,
   MOTIVO_DEPENDIA_DA_DESCARTADA,
-  ehEtapaDescartada,
   MOTIVO_DESCARTADA_PELO_DONO,
 } from './etapas'
 import {
@@ -1159,6 +1158,43 @@ const FINAIS_DA_ETAPA: readonly string[] = ['mergeada', 'concluida', 'cancelada'
 const SEM_COMECAR: readonly string[] = ['pendente', 'bloqueada']
 
 /**
+ * Quem depende de uma parte que o dono descartou nunca ficaria elegível (a dependência precisa entrar): sai junto,
+ * em cascata. Só quem ainda não começou: a etapa em execução ou nos gates segue. Vale ao descartar e ao aprovar
+ * uma versão nova que repete a chave descartada.
+ */
+async function cancelarQuemDependeDasDescartadas(tx: Tx, revisaoId: string): Promise<void> {
+  const daRevisao = await tx.etapaOperacional.findMany({
+    where: { revisaoId },
+    select: { id: true, chave: true, estado: true, motivo: true, dependeDe: true },
+  })
+  const fora = new Set(
+    daRevisao
+      .filter((x) => x.estado === 'cancelada' && x.motivo === MOTIVO_DESCARTADA_PELO_DONO)
+      .map((x) => x.chave),
+  )
+  const ids: string[] = []
+  for (let mudou = true; mudou;) {
+    mudou = false
+    for (const x of daRevisao) {
+      if (fora.has(x.chave) || !SEM_COMECAR.includes(x.estado)) continue
+      if (!x.dependeDe.some((d) => fora.has(d))) continue
+      fora.add(x.chave)
+      ids.push(x.id)
+      mudou = true
+    }
+  }
+  if (ids.length === 0) return
+  await tx.etapaOperacional.updateMany({
+    where: { id: { in: ids }, estado: { in: [...SEM_COMECAR] } },
+    data: { estado: 'cancelada', motivo: MOTIVO_DEPENDIA_DA_DESCARTADA, proximaTentativaEm: null },
+  })
+  await tx.itemDaFila.updateMany({
+    where: { etapaId: { in: ids }, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado: 'cancelado', motivo: MOTIVO_DEPENDIA_DA_DESCARTADA },
+  })
+}
+
+/**
  * O dono descartou a etapa (F3, "Descartar" da parte que não sai): ela é cancelada e sai da fila do main (o
  * avaliador fecha o PR dela), e quem dependia dela e ainda não começou sai junto. Se todas terminaram e nenhum
  * código do plano aprovado entrou, a demanda é encerrada como descartada (o mesmo evento de "Encerrar a demanda"), na mesma transação.
@@ -1188,38 +1224,7 @@ export async function descartarEtapa(
     where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
     data: { estado: 'cancelado', motivo: MOTIVO_DESCARTADA_PELO_DONO },
   })
-  // quem dependia dela nunca ficaria elegível (a dependência precisa entrar): sai junto, em cascata
-  const daRevisao = await tx.etapaOperacional.findMany({
-    where: { revisaoId: e.revisaoId },
-    select: { id: true, chave: true, estado: true, dependeDe: true },
-  })
-  const descartadas = new Set([daRevisao.find((x) => x.id === etapaId)!.chave])
-  for (let mudou = true; mudou;) {
-    mudou = false
-    for (const x of daRevisao) {
-      // só quem ainda não começou: a etapa em execução ou nos gates (possível depois de um replanejamento) segue
-      if (descartadas.has(x.chave) || !SEM_COMECAR.includes(x.estado)) continue
-      if (!x.dependeDe.some((d) => descartadas.has(d))) continue
-      descartadas.add(x.chave)
-      mudou = true
-    }
-  }
-  const dependentes = daRevisao.filter((x) => x.id !== etapaId && descartadas.has(x.chave))
-  if (dependentes.length > 0) {
-    const ids = dependentes.map((x) => x.id)
-    await tx.etapaOperacional.updateMany({
-      where: { id: { in: ids }, estado: { in: [...SEM_COMECAR] } },
-      data: {
-        estado: 'cancelada',
-        motivo: MOTIVO_DEPENDIA_DA_DESCARTADA,
-        proximaTentativaEm: null,
-      },
-    })
-    await tx.itemDaFila.updateMany({
-      where: { etapaId: { in: ids }, estado: { in: ['aguardando', 'na_vez'] } },
-      data: { estado: 'cancelado', motivo: MOTIVO_DEPENDIA_DA_DESCARTADA },
-    })
-  }
+  await cancelarQuemDependeDasDescartadas(tx, e.revisaoId)
   if (e.revisao.estado !== 'aprovada') return
   const irmas = await tx.etapaOperacional.findMany({
     where: { revisaoId: e.revisaoId },
@@ -1276,7 +1281,11 @@ async function materializar(
   // a parte que o dono descartou continua descartada numa versão nova que repete a chave (ajuste do plano que
   // não é sobre ela): a mesma linha passa adiante, cancelada. Para refazê-la, o plano usa outra chave.
   const descartadas = new Map(
-    (anterior?.etapas ?? []).filter(ehEtapaDescartada).map((e) => [e.chave, e.id]),
+    (anterior?.etapas ?? [])
+      // só a que o dono descartou: a que saiu por depender dela nasce de novo da definição nova (e sai de novo,
+      // logo abaixo, se ainda depender)
+      .filter((e) => e.estado === 'cancelada' && e.motivo === MOTIVO_DESCARTADA_PELO_DONO)
+      .map((e) => [e.chave, e.id]),
   )
   // F3: a aprovação que substitui uma parte estourada marca as etapas novas (o próximo estouro vai ao dono),
   // venha a versão do turno do orçamento ou do ajuste do crítico que veio depois
@@ -1345,6 +1354,7 @@ async function materializar(
     })
     await tx.revisaoDoPlano.update({ where: { id: anterior.id }, data: { estado: 'substituida' } })
   }
+  if (descartadas.size > 0) await cancelarQuemDependeDasDescartadas(tx, revisao.id)
   await tx.revisaoDoPlano.update({
     where: { id: revisao.id },
     data: {

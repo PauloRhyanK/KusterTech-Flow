@@ -621,9 +621,19 @@ describe('sincronizarDemandasV2', () => {
       where: { id: rodape.id },
       data: { estado: 'mergeada', prUrl: PR },
     })
+    const filhaVelha = await db.etapaOperacional.create({
+      data: {
+        ...definicao('filha', ['src/filha/**']),
+        dependeDe: ['quebrada'],
+        revisaoId: rodape.revisaoId,
+      },
+    })
     await db.$transaction((tx) => descartarEtapa(tx, quebrada.id, AGORA, admin.usuarioId))
+    expect(
+      (await db.etapaOperacional.findUniqueOrThrow({ where: { id: filhaVelha.id } })).motivo,
+    ).toBe('dependia de parte descartada pelo dono')
 
-    // um ajuste do plano que ainda lista a parte descartada e acrescenta outra
+    // um ajuste do plano que ainda lista a parte descartada e acrescenta outras
     await registrarPlanoAprovado(admin, {
       demandaId: id,
       conteudo: { objetivo: 'y', triagem: { risco: 'baixo', mexeEm: 'rodapé' } },
@@ -641,6 +651,10 @@ describe('sincronizarDemandasV2', () => {
         },
         definicao('quebrada', ['src/quebrada/**']),
         definicao('extra', ['src/extra/**']),
+        // depende da descartada: sairia pendente para sempre
+        { ...definicao('presa', ['src/presa/**']), dependeDe: ['quebrada'] },
+        // dependia da descartada na versão anterior e saiu junto; agora não depende mais: nasce de novo
+        definicao('filha', ['src/filha/**']),
       ],
     })
     const etapas = await db.etapaOperacional.findMany({
@@ -648,11 +662,14 @@ describe('sincronizarDemandasV2', () => {
       orderBy: { chave: 'asc' },
       select: { chave: true, estado: true, motivo: true, id: true },
     })
-    expect(etapas.map((e) => [e.chave, e.estado])).toEqual([
-      ['extra', 'pendente'],
-      ['quebrada', 'cancelada'],
-      [rodape.chave, 'mergeada'],
+    expect(etapas.map((e) => [e.chave, e.estado, e.motivo])).toEqual([
+      ['extra', 'pendente', null],
+      ['filha', 'pendente', null],
+      ['presa', 'cancelada', 'dependia de parte descartada pelo dono'],
+      ['quebrada', 'cancelada', 'descartada pelo dono'],
+      [rodape.chave, 'mergeada', null],
     ])
+    expect(etapas.find((e) => e.chave === 'filha')!.id).not.toBe(filhaVelha.id)
     expect(etapas.find((e) => e.chave === 'quebrada')).toMatchObject({
       id: quebrada.id,
       motivo: 'descartada pelo dono',
