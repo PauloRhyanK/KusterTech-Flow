@@ -976,7 +976,7 @@ export function faixaDaEspera(d: DemandaEmEspera, agora: Date): FaixaDaEspera | 
       }
     case 'teste_falhou':
       return {
-        titulo: 'O teste no navegador falhou duas vezes',
+        titulo: 'O teste no navegador reprovou',
         contexto: d.esperaMotivo ?? '',
         acoes: ['retomar'],
       }

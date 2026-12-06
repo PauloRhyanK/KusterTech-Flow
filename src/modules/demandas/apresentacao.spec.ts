@@ -398,7 +398,7 @@ describe('faixaDaEspera', () => {
     expect(
       faixaDaEspera({ ...base, espera: 'teste_falhou', esperaMotivo: 'botão sumiu' }, AGORA),
     ).toEqual({
-      titulo: 'O teste no navegador falhou duas vezes',
+      titulo: 'O teste no navegador reprovou',
       contexto: 'botão sumiu',
       acoes: ['retomar'],
     })

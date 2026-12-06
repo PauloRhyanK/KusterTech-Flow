@@ -176,7 +176,7 @@ function tituloDaEspera(l: LinhaDeDemanda): string {
     case 'travada':
       return `${l.titulo} travou`
     case 'teste_falhou':
-      return `${l.titulo}: o teste no navegador falhou duas vezes`
+      return `${l.titulo}: o teste no navegador reprovou`
     case 'concluir_etapa':
       return `Concluir ${l.rotuloDaEtapa} de ${l.titulo}`
     case 'triagem':
