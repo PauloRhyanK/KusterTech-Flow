@@ -773,6 +773,11 @@ export async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           SELECT 1 FROM "PlanoMestre" pm
           WHERE pm."ideiaId" = i."id" AND pm."etapaId" IS NULL
             AND pm."estado" IN ('consolidando', 'em_critica')
+            -- com o roteiro aprovado ou concluído, o plano da ideia não volta (C1)
+            AND NOT EXISTS (
+              SELECT 1 FROM "Roteiro" rv
+              WHERE rv."ideiaId" = i."id" AND rv."estado" IN ('aprovado', 'concluido')
+            )
         )
         -- roteiro de etapas se fechando (consolidar refaz ou o crítico confere), com o plano da ideia de pé
         OR EXISTS (

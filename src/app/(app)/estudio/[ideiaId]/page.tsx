@@ -5,7 +5,7 @@ import { temPlanoMestre } from '@/modules/estudio/plano-mestre-queries'
 import { obterConsolidacao, obterConversa } from '@/modules/estudio/queries'
 import { metricasDaIdeia } from '@/modules/estudio/metricas-queries'
 import { reunioesParaAnexarNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
-import { faixaDoRoteiro } from '@/modules/estudio/roteiro-queries'
+import { faixaDoRoteiro, roteiroDaIdeiaEmAndamento } from '@/modules/estudio/roteiro-queries'
 import { Conversa } from './_componentes/conversa'
 
 export default async function ConversaDaIdeia({
@@ -32,12 +32,14 @@ export default async function ConversaDaIdeia({
   const custo = await metricasDaIdeia(sessao.sujeito, ideiaId)
   // o roteiro aprovado em etapas (pacotes grandes): null sem roteiro, sem o módulo ou sem acesso
   const faixa = await faixaDoRoteiro(sessao.sujeito, ideiaId)
+  const roteiro = await roteiroDaIdeiaEmAndamento(sessao.sujeito, ideiaId)
   return (
     <Conversa
       tela={{ ...tela, painel: { ...tela.painel, custo } }}
       consolidacao={consolidacao}
       reunioes={reunioes}
       planoMestre={planoMestre}
+      roteiro={roteiro}
       faixa={faixa}
     />
   )

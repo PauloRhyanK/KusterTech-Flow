@@ -8,13 +8,22 @@ import type { Prisma } from '@prisma/client'
 import { telasParaConsolidar } from './canvas-consolidacao'
 import { respostaDaConsolidacaoSchema, type EtapaDoRoteiro } from './contrato'
 import {
+  achadosDaRevisao,
+  estadoDepoisDaCritica,
+  type AcaoNoAchado,
+  type AchadoNaTela,
+} from './plano-mestre'
+import {
+  etapaNoAr,
   etapasProntas,
+  type DemandaDaEtapa,
   type EstadoDaEtapa,
   type EtapaGuardada,
   type MotivoDaParada,
 } from './roteiro'
 
 type Tx = Prisma.TransactionClient
+type Leitor = Pick<Prisma.TransactionClient, 'revisaoDoPlanoMestre'>
 type LinhaDaEtapa = Prisma.EtapaDoRoteiroGetPayload<object>
 
 export type { MotivoDaParada } from './roteiro'
@@ -55,14 +64,15 @@ export function comoGuardadas(linhas: readonly LinhaDaEtapa[]): EtapaGuardada[] 
       estado: l.estado as EstadoDaEtapa,
       origem: l.origemId === null ? null : (chaveDe.get(l.origemId) ?? null),
       divisoes: l.divisoes,
+      retomadaEm: l.retomadaEm,
     }))
 }
 
 /**
  * Relê as etapas do roteiro aprovado e as demandas dos planos delas: a etapa cujas demandas foram todas ao ar fica
  * `no_ar`; as que aguardam e já podem começar passam a `detalhando` (a vez do turno `detalhar_etapa` é do
- * agendador, `detalhandoDesde = agora`); as que dependem de uma base encerrada sem ir ao ar, e as que têm demanda
- * própria encerrada sem ir ao ar, param. Com todas as etapas no ar, o roteiro fica
+ * agendador, `detalhandoDesde = agora`); a que tem demanda própria encerrada sem ir ao ar para (a dependente
+ * espera: o cartão é da base), sem contar as que o dono deixou para trás ao retomar (`retomadaEm`). Com todas as etapas no ar, o roteiro fica
  * `concluido`. Roteiro fora de `aprovado`: nada muda.
  */
 export async function etapasParaDetalhar(
@@ -79,25 +89,19 @@ export async function etapasParaDetalhar(
   })
   if (roteiro?.estado !== 'aprovado') return
   const linhas = await tx.etapaDoRoteiro.findMany({ where: { roteiroId } })
-  const lidas = await tx.demanda.findMany({
-    where: { planoMestre: { etapa: { roteiroId } } },
-    select: { encerrada: true, planoMestre: { select: { etapa: { select: { chave: true } } } } },
-  })
-  const demandas = lidas.flatMap((d) =>
-    d.planoMestre?.etapa ? [{ etapaChave: d.planoMestre.etapa.chave, encerrada: d.encerrada }] : [],
-  )
-  // a etapa que já tem demandas, todas no ar, fica no ar (a que ainda detalha ou já executa)
+  const demandas = await demandasDoRoteiro(tx, roteiroId)
+  const guardadas = new Map(comoGuardadas(linhas).map((g) => [g.chave, g]))
+  // a etapa que já tem demandas, todas no ar (sem as que o dono deixou para trás), fica no ar
   for (const l of linhas) {
-    const ds = demandas.filter((d) => d.etapaChave === l.chave)
     if (
       (l.estado === 'detalhando' || l.estado === 'em_execucao') &&
-      ds.length > 0 &&
-      ds.every((d) => d.encerrada === 'no_ar')
+      etapaNoAr(guardadas.get(l.chave)!, demandas)
     ) {
       await tx.etapaDoRoteiro.update({ where: { id: l.id }, data: { estado: 'no_ar' } })
       l.estado = 'no_ar'
     }
   }
+  // relidas depois das que ficaram no ar (a linha mudou acima)
   const { prontas, paradas } = etapasProntas(comoGuardadas(linhas), demandas)
   const idDe = new Map(linhas.map((l) => [l.chave, l.id]))
   if (prontas.length > 0) {
@@ -112,6 +116,42 @@ export async function etapasParaDetalhar(
   if (vivas.length > 0 && vivas.every((l) => l.estado === 'no_ar')) {
     await tx.roteiro.update({ where: { id: roteiroId }, data: { estado: 'concluido' } })
   }
+}
+
+/**
+ * As demandas dos planos das etapas do roteiro, com o instante do encerramento das encerradas sem ir ao ar (o último
+ * evento da demanda: um evento depois do encerramento só a faz contar de novo, nunca a esconde).
+ */
+async function demandasDoRoteiro(tx: Tx, roteiroId: string): Promise<DemandaDaEtapa[]> {
+  const lidas = await tx.demanda.findMany({
+    where: { planoMestre: { etapa: { roteiroId } } },
+    select: {
+      id: true,
+      encerrada: true,
+      planoMestre: { select: { etapa: { select: { chave: true } } } },
+    },
+  })
+  const semIrAoAr = lidas.filter((d) => d.encerrada !== null && d.encerrada !== 'no_ar')
+  const ultimos =
+    semIrAoAr.length === 0
+      ? []
+      : await tx.eventoDaDemanda.groupBy({
+          by: ['demandaId'],
+          where: { demandaId: { in: semIrAoAr.map((d) => d.id) } },
+          _max: { em: true },
+        })
+  const encerradaEm = new Map(ultimos.map((u) => [u.demandaId, u._max.em]))
+  return lidas.flatMap((d) =>
+    d.planoMestre?.etapa
+      ? [
+          {
+            etapaChave: d.planoMestre.etapa.chave,
+            encerrada: d.encerrada,
+            encerradaEm: encerradaEm.get(d.id) ?? null,
+          },
+        ]
+      : [],
+  )
 }
 
 /**
@@ -140,7 +180,7 @@ export async function demandaDaEtapaEncerrada(
  */
 export async function retomarNaTransacao(
   tx: Tx,
-  etapa: Pick<LinhaDaEtapa, 'id' | 'detalhandoDesde'> & {
+  etapa: Pick<LinhaDaEtapa, 'id' | 'detalhandoDesde' | 'motivoDaParada'> & {
     planoMestre: { id: string; estado: string } | null
   },
   agora: Date,
@@ -170,8 +210,98 @@ export async function retomarNaTransacao(
       paradaEm: null,
       motivoDaParada: null,
       tentativasDeAbrir: 0,
+      // o dono seguiu sem a demanda encerrada (Ruling 21): as encerradas até agora deixam de contar
+      ...(etapa.motivoDaParada === 'base_nao_foi_ao_ar' ? { retomadaEm: agora } : {}),
     },
   })
+}
+
+/** A última revisão do plano (da etapa) com os achados do crítico e as decisões já gravadas. */
+async function achadosDaUltima(tx: Leitor, planoMestreId: string) {
+  const revisao = await tx.revisaoDoPlanoMestre.findFirst({
+    where: { planoMestreId },
+    orderBy: { numero: 'desc' },
+    include: { decisoes: true },
+  })
+  if (!revisao) return null
+  const achados = achadosDaRevisao(
+    revisao.critica,
+    revisao.decisoes.map((d) => ({
+      indice: d.indice,
+      acao: d.acao as AcaoNoAchado,
+      nota: d.nota,
+      por: d.decididoPorId ?? '',
+      em: d.decididoEm,
+    })),
+  )
+  return { revisao, achados }
+}
+
+/** Os achados importantes ainda sem decisão do dono na última revisão do plano (o que o Retomar aceita). */
+export async function importantesAbertos(
+  tx: Leitor,
+  planoMestreId: string,
+): Promise<AchadoNaTela[]> {
+  const lida = await achadosDaUltima(tx, planoMestreId)
+  return (lida?.achados ?? []).filter((a) => a.classe === 'importante' && a.decisao === null)
+}
+
+export const mensagemDoRiscoAceito = (chave: string, n: number) =>
+  `Você retomou a etapa ${chave} e aceitou ${n === 1 ? '1 ponto importante' : `${n} pontos importantes`} como risco.`
+
+/**
+ * Retomar depois de `importantes_sem_decisao` (Ruling 22): o dono aceita o risco. Grava `aceitar_risco` (por ele)
+ * em cada importante sem decisão da última revisão do plano da etapa, como a decisão na tela da crítica, e o plano
+ * fica `pronto`: a tarefa da liberação abre as filhas (`abrirEtapasAprovadas`), com a etapa de volta a `detalhando`.
+ * Devolve quantos aceitou, ou `null` se o plano não está nesse ponto (então quem chama retoma do zero). Quem chama
+ * já travou ideia → planos → roteiro.
+ */
+export async function aceitarRiscoDaEtapa(
+  tx: Tx,
+  etapa: Pick<LinhaDaEtapa, 'id'> & { planoMestre: { id: string; estado: string } | null },
+  donoId: string,
+  agora: Date,
+): Promise<number | null> {
+  const plano = etapa.planoMestre
+  if (plano?.estado !== 'espera_o_dono') return null
+  const lida = await achadosDaUltima(tx, plano.id)
+  if (!lida || lida.revisao.estado !== 'criticada') return null
+  const abertos = lida.achados.filter((a) => a.classe === 'importante' && a.decisao === null)
+  const depois = estadoDepoisDaCritica({
+    achados: lida.achados.map((a) =>
+      abertos.includes(a)
+        ? { ...a, decisao: { acao: 'aceitar_risco' as const, nota: null, por: donoId, em: agora } }
+        : a,
+    ),
+    rodadasSemODono: 1,
+  })
+  if (depois.estado !== 'pronto') return null
+  for (const a of abertos) {
+    await tx.decisaoSobreAchado.create({
+      data: {
+        revisaoId: lida.revisao.id,
+        indice: a.indice,
+        gravidade: a.gravidade,
+        texto: a.texto,
+        acao: 'aceitar_risco',
+        nota: null,
+        decididoPorId: donoId,
+        decididoEm: agora,
+      },
+    })
+  }
+  await tx.planoMestre.update({ where: { id: plano.id }, data: { estado: 'pronto' } })
+  await tx.etapaDoRoteiro.update({
+    where: { id: etapa.id },
+    data: {
+      estado: 'detalhando',
+      detalhandoDesde: agora,
+      paradaEm: null,
+      motivoDaParada: null,
+      tentativasDeAbrir: 0,
+    },
+  })
+  return abertos.length
 }
 
 export const mensagemDasTelasAprovadas = (chave: string) =>

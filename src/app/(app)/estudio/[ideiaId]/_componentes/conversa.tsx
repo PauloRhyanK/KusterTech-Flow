@@ -283,6 +283,7 @@ export function Conversa({
   consolidacao = null,
   reunioes = null,
   planoMestre = false,
+  roteiro = null,
   faixa = null,
 }: {
   tela: TelaDaConversa
@@ -291,6 +292,8 @@ export function Conversa({
   reunioes?: readonly ReuniaoNaLista[] | null
   /** A ideia tem plano mestre (E13b): "Consolidar plano" vira o link do plano. */
   planoMestre?: boolean
+  /** O roteiro da ideia já aprovado ou concluído (C1): "Consolidar plano" vira o link do roteiro. */
+  roteiro?: 'aprovado' | 'concluido' | null
   /** O roteiro aprovado da ideia, em etapas; `null` sem roteiro. */
   faixa?: DadosDaFaixa | null
 }) {
@@ -350,6 +353,7 @@ export function Conversa({
             motivo={tela.consolidar.ok ? null : tela.consolidar.motivo}
             dados={consolidacao}
             planoMestre={planoMestre}
+            roteiro={roteiro}
           />
         </header>
 

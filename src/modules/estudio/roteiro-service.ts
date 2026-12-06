@@ -172,6 +172,25 @@ export async function cancelarRoteiroAberto(tx: Tx, ideiaId: string): Promise<vo
   await tx.roteiro.update({ where: { id: roteiro.id }, data: { estado: 'cancelado' } })
 }
 
+export const ROTEIRO_EM_ANDAMENTO =
+  'O roteiro desta ideia já foi aprovado: as etapas seguem por ele.'
+
+/** O roteiro aprovado (ou concluído) vale no lugar do plano da ideia: nada a consolidar de novo (C1). */
+export const roteiroVale = (estado: string | null | undefined) =>
+  estado === 'aprovado' || estado === 'concluido'
+
+/**
+ * Recusa consolidar (pedir o plano de novo, virar demanda, responder na demanda de origem) com o roteiro aprovado ou
+ * concluído: as etapas seguem por ele e o plano da ideia não volta (o laço de `consolidar` que nunca se aplica).
+ */
+export async function recusarComRoteiroAprovado(
+  tx: Pick<Tx, 'roteiro'>,
+  ideiaId: string,
+): Promise<void> {
+  const roteiro = await tx.roteiro.findUnique({ where: { ideiaId }, select: { estado: true } })
+  if (roteiroVale(roteiro?.estado)) throw new ErroDeDominio(ROTEIRO_EM_ANDAMENTO)
+}
+
 /** O aviso único do roteiro (3 inválidas, 3 falhas seguidas): mensagem de sistema e o roteiro esperando o dono. */
 export async function avisarDoRoteiro(
   tx: Tx,
@@ -276,7 +295,7 @@ export async function aplicarCriticaDoRoteiro(
 
 // o andamento das etapas (detalhar, no ar, parar) mora num módulo leve, que o caminho das demandas também usa
 export { etapasParaDetalhar, pararEtapa } from './etapas-do-roteiro'
-import { retomarNaTransacao } from './etapas-do-roteiro'
+import { aceitarRiscoDaEtapa, mensagemDoRiscoAceito, retomarNaTransacao } from './etapas-do-roteiro'
 
 const ROTEIRO_NAO_ESPERA = 'Este roteiro não está esperando a sua aprovação.'
 const ROTEIRO_MUDOU = (numero: number) =>
@@ -308,6 +327,8 @@ export async function aprovarRoteiro(
 ): Promise<void> {
   const sujeito = await sujeitoDoUsuario(usuarioId)
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  // as etapas abrem demandas sozinhas com o dono como autor: a mesma permissão de `aprovarPlanoMestre` (A16)
+  exigirPermissao(sujeito, 'projetos.gerenciar')
   if (!moduloAtivo('estudio')) throw new ErroDeDominio('Ideia não encontrada.')
   const achado = await db.roteiro.findUnique({
     where: { id: roteiroId },
@@ -380,7 +401,9 @@ const ETAPA_NAO_PARADA = 'Esta etapa não está parada.'
 
 /**
  * O dono retoma uma etapa parada (spec 3.5): mesma permissão e mesma conferência de leitor de `aprovarRoteiro`;
- * só de `parada`, com o roteiro aprovado. A etapa volta a `detalhando` com `detalhandoDesde = agora` (as falhas
+ * só de `parada`, com o roteiro aprovado. Parada por `importantes_sem_decisao`: retomar aceita o risco dos
+ * importantes e o plano fica `pronto` (`aceitarRiscoDaEtapa`). Parada por `base_nao_foi_ao_ar`: grava `retomadaEm`
+ * e as encerradas até aqui deixam de contar (Ruling 21). Nos outros casos, a etapa volta a `detalhando` com `detalhandoDesde = agora` (as falhas
  * contam do zero) e o plano dela que não chegou a ser aprovado recomeça (`consolidando`, rodadas do crítico do zero,
  * as revisões em aberto `substituida`): o próximo `detalhar_etapa` é um início. A etapa que já tinha o plano
  * aprovado (parou por uma demanda própria encerrada sem ir ao ar) volta a `em_execucao`. Depois de
@@ -395,6 +418,7 @@ export async function retomarEtapa(
 ): Promise<void> {
   const sujeito = await sujeitoDoUsuario(usuarioId)
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissao(sujeito, 'projetos.gerenciar')
   if (!moduloAtivo('estudio')) throw new ErroDeDominio('Ideia não encontrada.')
   const achada = await db.etapaDoRoteiro.findUnique({
     where: { id: etapaId },
@@ -424,8 +448,22 @@ export async function retomarEtapa(
     if (etapa.estado !== 'parada' || etapa.roteiro.estado !== 'aprovado') {
       throw new ErroDeDominio(ETAPA_NAO_PARADA)
     }
-    await retomarNaTransacao(tx, etapa, agora)
-    await avisar(tx, ideiaId, `Você retomou a etapa ${etapa.chave}.`, agora)
+    // importantes sem decisão: retomar é aceitar o risco deles (Ruling 22); sem esse ponto, recomeça do zero
+    const aceitos =
+      etapa.motivoDaParada === 'importantes_sem_decisao'
+        ? await aceitarRiscoDaEtapa(tx, etapa, usuarioId, agora)
+        : null
+    if (aceitos === null) await retomarNaTransacao(tx, etapa, agora)
+    await avisar(
+      tx,
+      ideiaId,
+      aceitos === null
+        ? `Você retomou a etapa ${etapa.chave}.`
+        : mensagemDoRiscoAceito(etapa.chave, aceitos),
+      agora,
+    )
+    // a etapa retomada sem a demanda encerrada pode já estar no ar, e a próxima, pronta (Ruling 21)
+    await etapasParaDetalhar(tx, etapa.roteiroId, agora)
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   })
 }

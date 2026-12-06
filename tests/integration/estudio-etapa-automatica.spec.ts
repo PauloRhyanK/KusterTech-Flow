@@ -9,6 +9,7 @@ import { db } from '@/lib/db'
 import type { EtapaDoRoteiro, RoteiroProposto } from '@/modules/estudio/contrato'
 import { obterPilha } from '@/modules/decidir/queries'
 import { fecharDemandaSeNoAr } from '@/modules/demandas/partes-no-ar'
+import { registrarEvento } from '@/modules/demandas/service'
 import { abrirEtapasAprovadas } from '@/modules/estudio/etapa-automatica'
 import { liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { aprovarPlanoMestre, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
@@ -699,7 +700,7 @@ describe('paradas da etapa (spec 3.5)', () => {
     )
   })
 
-  test('base_nao_foi_ao_ar: demanda da etapa anterior encerrada sem ir ao ar', async () => {
+  test('base_nao_foi_ao_ar: demanda da etapa encerrada sem ir ao ar para a etapa, com um cartão só', async () => {
     const { ideiaId, roteiroId } = await roteiroAprovado()
     await detalharECriticar(3)
     await abrirEtapasAprovadas(min(5))
@@ -708,17 +709,22 @@ describe('paradas da etapa (spec 3.5)', () => {
       where: { planoMestre: { etapaId: e1!.id } },
       orderBy: { ordemNoPlano: 'asc' },
     })
-    await db.demanda.update({ where: { id: filhas[0]!.id }, data: { encerrada: 'cancelada' } })
-    await prontaParaIrAoAr(filhas[1]!.id)
-    await db.$transaction((tx) => fecharDemandaSeNoAr(tx, filhas[1]!.id, min(10)))
-    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e2!.id } })).toMatchObject({
+    // encerrada de verdade, pelo evento do domínio (descartada)
+    expect((await encerrar(filhas[0]!.id, min(9))).resultado).toBe('aplicado')
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
       estado: 'parada',
       motivoDaParada: 'base_nao_foi_ao_ar',
     })
-    const cartoes = await cartoesDeEtapa(min(11))
-    expect(cartoes.map((c) => c.ref)).toEqual(
-      expect.arrayContaining([{ tipo: 'etapa', etapaId: e2!.id, href: `/estudio/${ideiaId}` }]),
+    // a e2 espera a base: o cartão é da e1
+    expect((await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e2!.id } })).estado).toBe(
+      'aguardando',
     )
+    const pilha = (await obterPilha(a.admin, min(10))).itens
+    expect(pilha.filter((i) => i.ref.tipo === 'etapa').map((i) => i.ref)).toEqual([
+      { tipo: 'etapa', etapaId: e1!.id, href: `/estudio/${ideiaId}` },
+    ])
+    // sem o cartão da filha segura do plano da etapa (Ruling 21: um sinal só)
+    expect(pilha.filter((i) => JSON.stringify(i).includes(filhas[0]!.id))).toEqual([])
   })
 })
 
@@ -747,7 +753,121 @@ async function roteiroComPendencia() {
   return { ideiaId, roteiroId: r.id }
 }
 
+async function encerrar(demandaId: string, em: Date) {
+  return registrarEvento({
+    demandaId,
+    idExterno: `teste:encerrar:${demandaId}:${em.toISOString()}`,
+    evento: { tipo: 'encerrada_pelo_paulo', dados: {}, ator: 'paulo' },
+    origem: 'paulo',
+    em,
+  })
+}
+
 describe('retomarEtapa', () => {
+  test('base_nao_foi_ao_ar: Retomar segue sem a encerrada; as outras no ar → etapa no ar e a próxima detalha (Ruling 21)', async () => {
+    const { roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    await abrirEtapasAprovadas(min(5))
+    const { e1 } = await etapasDo(roteiroId)
+    const filhas = await db.demanda.findMany({
+      where: { planoMestre: { etapaId: e1!.id } },
+      orderBy: { ordemNoPlano: 'asc' },
+    })
+    await encerrar(filhas[0]!.id, min(9))
+    expect(await cartoesDeEtapa(min(9))).toHaveLength(1)
+
+    await retomarEtapa(a.admin.usuarioId, e1!.id, min(10))
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'em_execucao',
+      retomadaEm: min(10),
+      motivoDaParada: null,
+    })
+    expect(await cartoesDeEtapa(min(10))).toEqual([])
+
+    await prontaParaIrAoAr(filhas[1]!.id)
+    expect(await db.$transaction((tx) => fecharDemandaSeNoAr(tx, filhas[1]!.id, min(11)))).toBe(
+      true,
+    )
+    const depois = await etapasDo(roteiroId)
+    expect(depois.e1!.estado).toBe('no_ar')
+    expect(depois.e2!.estado).toBe('detalhando')
+    expect(await cartoesDeEtapa(min(11))).toEqual([])
+    const t = await pedir(min(12))
+    expect(t?.finalidade).toBe('detalhar_etapa')
+    expect(t!.detalhamento!.etapa.chave).toBe('e2')
+  })
+
+  test('base_nao_foi_ao_ar: uma encerrada depois da retomada para a etapa de novo', async () => {
+    const { roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    await abrirEtapasAprovadas(min(5))
+    const { e1 } = await etapasDo(roteiroId)
+    const filhas = await db.demanda.findMany({
+      where: { planoMestre: { etapaId: e1!.id } },
+      orderBy: { ordemNoPlano: 'asc' },
+    })
+    await encerrar(filhas[0]!.id, min(9))
+    await retomarEtapa(a.admin.usuarioId, e1!.id, min(10))
+    await encerrar(filhas[1]!.id, min(11))
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'parada',
+      motivoDaParada: 'base_nao_foi_ao_ar',
+    })
+  })
+
+  test('importantes_sem_decisao: Retomar aceita o risco dos importantes e a etapa abre sozinha (Ruling 22)', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3, {
+      veredito: 'aprovado',
+      resumo: '',
+      achados: [
+        { gravidade: 'media', texto: 'Sem índice por data; pode ficar lento.' },
+        { gravidade: 'baixa', texto: 'Nomear melhor.' },
+        { gravidade: 'media', texto: 'Falta o teste da recepção.' },
+      ],
+    })
+    const { e1 } = await etapasDo(roteiroId)
+    await paradaComCartao(ideiaId, e1!.id, 'importantes_sem_decisao', min(5))
+    expect((await cartoesDeEtapa(min(5)))[0]!.planejamento?.contexto).toMatch(
+      /Retomar aceita 2 pontos importantes como risco\.$/,
+    )
+
+    await retomarEtapa(a.admin.usuarioId, e1!.id, min(6))
+    const doPlano = await db.planoMestre.findUniqueOrThrow({
+      where: { etapaId: e1!.id },
+      include: {
+        revisoes: { orderBy: { numero: 'desc' }, take: 1, include: { decisoes: true } },
+      },
+    })
+    expect(doPlano.estado).toBe('pronto')
+    expect(
+      doPlano.revisoes[0]!.decisoes.map((d) => [
+        d.indice,
+        d.acao,
+        d.decididoPorId,
+        d.gravidade,
+      ]).sort(),
+    ).toEqual([
+      [0, 'aceitar_risco', a.admin.usuarioId, 'media'],
+      [2, 'aceitar_risco', a.admin.usuarioId, 'media'],
+    ])
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'detalhando',
+      motivoDaParada: null,
+      paradaEm: null,
+    })
+    expect(await cartoesDeEtapa(min(6))).toEqual([])
+    const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
+    expect(avisos.some((m) => m.texto.includes('aceitou 2 pontos importantes como risco'))).toBe(
+      true,
+    )
+    // nenhum turno novo do plano da etapa: a tarefa da liberação abre
+    expect(DO_ROTEIRO).not.toContain((await pedir(min(7)))?.finalidade)
+    expect(await abrirEtapasAprovadas(min(7))).toBe(1)
+    expect((await etapasDo(roteiroId)).e1!.estado).toBe('em_execucao')
+    expect(await db.demanda.count({ where: { ideiaId } })).toBe(2)
+  })
+
   test('critico_esgotado: volta a detalhar do zero, conta as falhas de novo e tira o cartão', async () => {
     const { roteiroId } = await roteiroAprovado()
     await detalharECriticar(3, ALTO)

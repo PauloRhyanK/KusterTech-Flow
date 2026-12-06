@@ -11,6 +11,7 @@ import { moduloAtivo } from '@/lib/modulos'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { obterCanvas } from './canvas-queries'
 import { respostaDaConsolidacaoSchema, type RoteiroProposto } from './contrato'
+import { importantesAbertos } from './etapas-do-roteiro'
 import { podeVerIdeia } from './model'
 import { achadosDaRevisao, lerCritica, placar } from './plano-mestre'
 import { grupoAteOAr, type GrupoAteOAr } from '@/modules/demandas/partes'
@@ -129,7 +130,7 @@ export async function roteiroParaAprovar(
       cobertura,
     },
     invalida: invalidaAgora ? { numero: ultima.numero, problemas } : null,
-    pode: !autorizar(s, 'configuracoes.gerenciar')
+    pode: !podeAprovarERetomar(s)
       ? { ok: false, motivo: 'Só quem administra o Flow aprova o roteiro.' }
       : invalidaAgora
         ? {
@@ -162,6 +163,33 @@ export interface FaixaDoRoteiro {
   etapas: EtapaNaFaixa[]
   /** Quem administra o Flow retoma a etapa parada. */
   podeRetomar: boolean
+}
+
+/**
+ * Aprovar o roteiro e retomar uma etapa abrem demandas sozinhas com o dono como autor: as mesmas permissões de
+ * `aprovarPlanoMestre` (A16).
+ */
+const podeAprovarERetomar = (s: Sujeito) =>
+  autorizar(s, 'configuracoes.gerenciar') && autorizar(s, 'projetos.gerenciar')
+
+/**
+ * O roteiro da ideia já vale no lugar do plano (`aprovado` ou `concluido`): a conversa troca "Consolidar plano" pelo
+ * link do roteiro (C1). `null` sem roteiro aprovado, sem o módulo ou sem acesso.
+ */
+export async function roteiroDaIdeiaEmAndamento(
+  s: Sujeito,
+  ideiaId: string,
+): Promise<'aprovado' | 'concluido' | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  if (!moduloAtivo('estudio')) return null
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { clienteId: true, projetoId: true, roteiro: { select: { estado: true } } },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) return null
+  const estado = ideia.roteiro?.estado
+  return estado === 'aprovado' || estado === 'concluido' ? estado : null
 }
 
 const porChave = (a: { chave: string }, b: { chave: string }) =>
@@ -199,6 +227,7 @@ export async function faixaDoRoteiro(
           motivoDaParada: true,
           planoMestre: {
             select: {
+              id: true,
               demandas: {
                 orderBy: [{ ordemNoPlano: 'asc' }, { criadaEm: 'asc' }],
                 select: {
@@ -217,8 +246,15 @@ export async function faixaDoRoteiro(
     },
   })
   if (!roteiro || roteiro.estado !== 'aprovado' || roteiro.etapas.length === 0) return null
+  // o Retomar de `importantes_sem_decisao` aceita o risco: a faixa diz quantos, como o cartão do Decidir
+  const importantes = new Map<string, number>()
+  for (const e of roteiro.etapas) {
+    if (e.estado === 'parada' && e.motivoDaParada === 'importantes_sem_decisao' && e.planoMestre) {
+      importantes.set(e.id, (await importantesAbertos(db, e.planoMestre.id)).length)
+    }
+  }
   return {
-    podeRetomar: autorizar(s, 'configuracoes.gerenciar'),
+    podeRetomar: podeAprovarERetomar(s),
     etapas: [...roteiro.etapas].sort(porChave).map((e): EtapaNaFaixa => {
       const parada = e.estado === 'parada' && e.motivoDaParada !== null
       return {
@@ -234,7 +270,10 @@ export async function faixaDoRoteiro(
           grupo: d.encerrada === 'no_ar' ? 'no_ar' : (grupoAteOAr(d, agora) ?? 'encerrada'),
         })),
         ...(parada
-          ? { motivo: e.motivoDaParada!, motivoDaParada: textoDaParada(e.motivoDaParada!) }
+          ? {
+              motivo: e.motivoDaParada!,
+              motivoDaParada: textoDaParada(e.motivoDaParada!, importantes.get(e.id) ?? 0),
+            }
           : {}),
       }
     }),

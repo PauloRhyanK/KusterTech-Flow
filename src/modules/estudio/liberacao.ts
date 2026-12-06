@@ -19,6 +19,7 @@ import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/quer
 import { respostaDaConsolidacaoSchema } from './contrato'
 import { nivelDaTela } from './model'
 import { liberacoes, seguradaPor, type FilhaNaFoto, type Liberacao } from './plano-mestre'
+import { importantesAbertos } from './etapas-do-roteiro'
 import { textoDaParada } from './roteiro'
 import { consolidarNaTransacao, TRAVA_DA_IDEIA } from './service'
 
@@ -282,6 +283,8 @@ export async function filhasSegurasEsperandoODono(): Promise<PlanejamentoEsperan
   const planos = await db.planoMestre.findMany({
     where: {
       estado: 'aprovado',
+      // o plano de uma etapa do roteiro tem o cartão da etapa parada (Ruling 21: um sinal só para o dono)
+      etapaId: null,
       projeto: { arquivadoEm: null },
       demandas: { some: { encerrada: { not: null }, noArEm: null } },
     },
@@ -353,6 +356,7 @@ export async function etapasParadasEsperandoODono(): Promise<EtapaParadaNaPilha[
       motivoDaParada: true,
       paradaEm: true,
       detalhandoDesde: true,
+      planoMestre: { select: { id: true } },
       roteiro: {
         select: {
           aprovadoEm: true,
@@ -361,6 +365,12 @@ export async function etapasParadasEsperandoODono(): Promise<EtapaParadaNaPilha[
       },
     },
   })
+  const importantes = new Map<string, number>()
+  for (const e of etapas) {
+    if (e.motivoDaParada === 'importantes_sem_decisao' && e.planoMestre) {
+      importantes.set(e.id, (await importantesAbertos(db, e.planoMestre.id)).length)
+    }
+  }
   return etapas.map((e) => ({
     etapaId: e.id,
     ideiaId: e.roteiro.ideia.id,
@@ -368,7 +378,7 @@ export async function etapasParadasEsperandoODono(): Promise<EtapaParadaNaPilha[
     titulo: e.titulo,
     ideia: e.roteiro.ideia.titulo,
     projeto: e.roteiro.ideia.projeto?.nome ?? null,
-    motivo: textoDaParada(e.motivoDaParada ?? ''),
+    motivo: textoDaParada(e.motivoDaParada ?? '', importantes.get(e.id) ?? 0),
     // as paradas de antes do `paradaEm` (Task 12) ficam no instante mais próximo que se sabe
     desde: e.paradaEm ?? e.detalhandoDesde ?? e.roteiro.aprovadoEm ?? new Date(0),
   }))

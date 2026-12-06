@@ -9,6 +9,7 @@ import {
   aplicarDivisao,
   ESTADOS_DA_ETAPA,
   antecessoras,
+  etapaNoAr,
   etapasProntas,
   MAX_DIVISOES,
   MOTIVOS_DA_PARADA,
@@ -132,6 +133,39 @@ describe('validarRoteiro', () => {
     // o prefixo é de pasta: marcos/m1/ não cobre marcos/m10/
     const p = validarRoteiro(r, { ...ctx, indice: [...indice, 'marcos/m10/c.md'] }).join(' ')
     expect(p).toMatch(/sem etapa nem arquivos fora: marcos\/m10\/c\.md/)
+  })
+  it('a pasta-raiz comum do pacote não conta como etapa (nem uma pasta acima dela)', () => {
+    const indice = ['CAIS-V2/README.md', 'CAIS-V2/marcos/m1.md', 'CAIS-V2/marcos/m2.md']
+    const r = roteiro([
+      etapa('e1', { materiais: ['CAIS-V2/'] }),
+      etapa('e2', { dependeDe: ['e1'] }),
+    ])
+    const p = validarRoteiro(r, { ...ctx, indice }).join(' ')
+    expect(p).toMatch(/e1 cita CAIS-V2\/, a pasta-raiz do pacote/)
+    expect(p).toMatch(/pasta-raiz do pacote não conta como etapa/)
+    // a mesma raiz em arquivos fora também não vale
+    const fora = roteiro(
+      [etapa('e1', { materiais: ['CAIS-V2/README.md'] }), etapa('e2', { dependeDe: ['e1'] })],
+      [{ caminho: 'CAIS-V2/', motivo: 'tudo' }],
+    )
+    expect(validarRoteiro(fora, { ...ctx, indice }).join(' ')).toMatch(/CAIS-V2\/.*pasta-raiz/)
+    // pasta abaixo da raiz vale
+    const ok = roteiro([
+      etapa('e1', { materiais: ['CAIS-V2/README.md', 'CAIS-V2/marcos/'] }),
+      etapa('e2', { dependeDe: ['e1'] }),
+    ])
+    expect(validarRoteiro(ok, { ...ctx, indice })).toEqual([])
+    // raiz mais funda (tudo em CAIS-V2/docs/): CAIS-V2/ e CAIS-V2/docs/ cobrem tudo
+    const fundo = ['CAIS-V2/docs/a.md', 'CAIS-V2/docs/b/c.md']
+    for (const m of ['CAIS-V2/', 'CAIS-V2/docs/']) {
+      const x = roteiro([etapa('e1', { materiais: [m] }), etapa('e2', { dependeDe: ['e1'] })])
+      expect(validarRoteiro(x, { ...ctx, indice: fundo }).join(' ')).toMatch(/pasta-raiz/)
+    }
+  })
+  it('sem pasta-raiz comum, uma pasta de primeiro nível vale', () => {
+    const indice = ['README.md', 'marcos/m1.md']
+    const r = roteiro([etapa('e1', { materiais: ['README.md', 'marcos/'] }), etapa('e2')])
+    expect(validarRoteiro(r, { ...ctx, indice })).toEqual([])
   })
   it('pasta que não tem arquivo no índice é erro, como caminho desconhecido', () => {
     const r = roteiro(
@@ -260,17 +294,16 @@ describe('etapasProntas', () => {
     ).toEqual([])
     expect(etapasProntas(etapas, [no_ar('e1'), no_ar('e2')]).prontas).toEqual(['e3'])
   })
-  it('demanda anterior encerrada sem ir ao ar para a dependente (base_nao_foi_ao_ar)', () => {
+  it('demanda da anterior encerrada sem ir ao ar: só a anterior para (o cartão é dela)', () => {
     const etapas = [com('e1', 'em_execucao'), com('e2', 'aguardando', ['e1'])]
-    const r = etapasProntas(etapas, [no_ar('e1'), { etapaChave: 'e1', encerrada: 'cancelada' }])
-    // a própria e1 também para: nunca ficaria no ar
-    expect(r).toEqual({
-      prontas: [],
-      paradas: [
-        { chave: 'e1', motivo: 'base_nao_foi_ao_ar' },
-        { chave: 'e2', motivo: 'base_nao_foi_ao_ar' },
-      ],
-    })
+    const r = etapasProntas(etapas, [no_ar('e1'), { etapaChave: 'e1', encerrada: 'descartada' }])
+    // a e2 espera: a e1 nunca ficaria no ar e o dono decide nela (um cartão só)
+    expect(r).toEqual({ prontas: [], paradas: [{ chave: 'e1', motivo: 'base_nao_foi_ao_ar' }] })
+  })
+  it('anterior já parada carrega o sinal: a dependente só espera', () => {
+    const etapas = [com('e1', 'parada'), com('e2', 'aguardando', ['e1'])]
+    const r = etapasProntas(etapas, [{ etapaChave: 'e1', encerrada: 'descartada' }])
+    expect(r).toEqual({ prontas: [], paradas: [] })
   })
   it('só olha as que aguardam: detalhando, paradas, no ar e substituídas ficam como estão', () => {
     const etapas = [
@@ -290,14 +323,43 @@ describe('etapasProntas', () => {
     ]
     const r = etapasProntas(etapas, [
       no_ar('e1'),
-      { etapaChave: 'e1', encerrada: 'recusada' },
+      { etapaChave: 'e1', encerrada: 'orientada' },
       { etapaChave: 'e2', encerrada: null },
     ])
     expect(r.prontas).toEqual([])
-    expect(r.paradas).toEqual([
+    expect(r.paradas).toEqual([{ chave: 'e1', motivo: 'base_nao_foi_ao_ar' }])
+  })
+  it('retomada pelo dono: as encerradas sem ir ao ar até a retomada deixam de contar', () => {
+    const R = new Date('2026-12-06T10:00:00Z')
+    const antes = new Date('2026-12-06T09:00:00Z')
+    const depois = new Date('2026-12-06T11:00:00Z')
+    const etapas = [{ ...com('e1', 'em_execucao'), retomadaEm: R }, com('e2', 'aguardando', ['e1'])]
+    const abandonada = { etapaChave: 'e1', encerrada: 'descartada', encerradaEm: antes }
+    // a abandonada não para a e1 de novo; a e2 espera as que contam irem ao ar
+    expect(
+      etapasProntas(etapas, [abandonada, { etapaChave: 'e1', encerrada: null, encerradaEm: null }]),
+    ).toEqual({ prontas: [], paradas: [] })
+    expect(etapasProntas(etapas, [abandonada, no_ar('e1')])).toEqual({
+      prontas: ['e2'],
+      paradas: [],
+    })
+    expect(etapaNoAr(etapas[0]!, [abandonada, no_ar('e1')])).toBe(true)
+    // só a abandonada: nada no ar ainda
+    expect(etapaNoAr(etapas[0]!, [abandonada])).toBe(false)
+    // uma encerrada depois da retomada conta: para de novo
+    const nova = { etapaChave: 'e1', encerrada: 'descartada', encerradaEm: depois }
+    expect(etapasProntas(etapas, [abandonada, nova, no_ar('e1')]).paradas).toEqual([
       { chave: 'e1', motivo: 'base_nao_foi_ao_ar' },
-      { chave: 'e3', motivo: 'base_nao_foi_ao_ar' },
     ])
+    expect(etapaNoAr(etapas[0]!, [abandonada, nova, no_ar('e1')])).toBe(false)
+  })
+  it('dependente retomada: as encerradas da base até a retomada dela não a seguram', () => {
+    const R = new Date('2026-12-06T10:00:00Z')
+    const antes = new Date('2026-12-06T09:00:00Z')
+    const etapas = [com('e1', 'no_ar'), { ...com('e2', 'aguardando', ['e1']), retomadaEm: R }]
+    expect(
+      etapasProntas(etapas, [{ etapaChave: 'e1', encerrada: 'descartada', encerradaEm: antes }]),
+    ).toEqual({ prontas: ['e2'], paradas: [] })
   })
   it('anterior já marcada no_ar vale mesmo sem demandas lidas', () => {
     const etapas = [com('e1', 'no_ar'), com('e2', 'aguardando', ['e1'])]
@@ -338,7 +400,7 @@ describe('textoDaParada', () => {
       'repositorio_saiu',
       'tela_nova',
     ])
-    const textos = MOTIVOS_DA_PARADA.map(textoDaParada)
+    const textos = MOTIVOS_DA_PARADA.map((m) => textoDaParada(m))
     expect(new Set(textos).size).toBe(MOTIVOS_DA_PARADA.length)
     for (const t of textos) {
       expect(t.length).toBeGreaterThan(10)
@@ -352,6 +414,18 @@ describe('textoDaParada', () => {
     expect(mensagemDaParada('e2', 'tela_nova')).toBe(
       'A etapa e2 parou e espera você. A etapa precisa de uma tela que ainda não foi aprovada.',
     )
+  })
+  it('importantes sem decisão: o texto diz quantos o Retomar aceita como risco', () => {
+    expect(textoDaParada('importantes_sem_decisao', 1)).toBe(
+      'O crítico deixou pontos importantes no plano da etapa que pedem a sua decisão. Retomar aceita 1 ponto importante como risco.',
+    )
+    expect(textoDaParada('importantes_sem_decisao', 3)).toMatch(
+      /Retomar aceita 3 pontos importantes como risco\.$/,
+    )
+    // sem a conta (ou com zero), o texto de sempre; outros motivos ignoram a conta
+    expect(textoDaParada('importantes_sem_decisao')).not.toMatch(/Retomar/)
+    expect(textoDaParada('importantes_sem_decisao', 0)).not.toMatch(/Retomar/)
+    expect(textoDaParada('tela_nova', 2)).toBe(textoDaParada('tela_nova'))
   })
   it('motivo desconhecido (linha antiga) tem um texto genérico', () => {
     expect(textoDaParada('outro')).toBe('A etapa parou e espera você.')

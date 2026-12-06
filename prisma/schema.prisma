@@ -2151,6 +2151,10 @@ model Ideia {
 }
 
 /// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.
+/// Índice parcial único fora do schema (o Prisma não expressa `WHERE`): `PlanoMestre_ideiaId_sem_etapa` em
+/// `("ideiaId") WHERE "etapaId" IS NULL` (migração 20261217000000_roteiro_de_etapas): um plano da ideia sem etapa.
+/// `prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma` (com shadow) sai vazio
+/// em 06/12/2026: o Prisma 7 não acusa o índice parcial. Não o apague numa migração escrita à mão.
 model PlanoMestre {
   id                      String                 @id @default(uuid())
   ideiaId                 String
@@ -2565,6 +2569,8 @@ model EtapaDoRoteiro {
   tentativasDeAbrir Int          @default(0)
   /// Quando a etapa entrou (de novo) em `detalhando`: as falhas do detalhamento contam a partir daqui.
   detalhandoDesde   DateTime?
+  /// Quando o dono a retomou depois de `base_nao_foi_ao_ar`: as demandas encerradas sem ir ao ar até aqui não contam.
+  retomadaEm        DateTime?
   roteiro           Roteiro      @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
   planoMestre       PlanoMestre?
 

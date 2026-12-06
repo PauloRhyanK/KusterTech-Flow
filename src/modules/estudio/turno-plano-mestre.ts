@@ -78,6 +78,7 @@ import {
   avisarDoRoteiro,
   cancelarRoteiroAberto,
   roteiroEmPlanejamento,
+  roteiroVale,
 } from './roteiro-service'
 
 type Tx = Prisma.TransactionClient
@@ -179,6 +180,8 @@ export async function vezDaIdeiaNoPlano(
   // o roteiro de etapas (pacotes grandes) toma o lugar das revisões do plano enquanto se fecha: a vez é dele; esperando
   // o dono, as revisões do plano já saíram de cena (`substituida`) e a vez do plano é nula
   const roteiro = await tx.roteiro.findUnique({ where: { ideiaId } })
+  // o roteiro aprovado (ou concluído) vale no lugar do plano da ideia: ele nunca mais tem a vez (C1)
+  if (roteiroVale(roteiro?.estado)) return null
   if (roteiro !== null && roteiroEmPlanejamento(roteiro.estado)) {
     if (plano.estado === 'cancelado') return null
     const vez = await vezDoRoteiro(tx, roteiro, plano.pedidoDoDono !== null, turnoEmCurso, agora)

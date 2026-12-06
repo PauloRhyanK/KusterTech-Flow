@@ -11,7 +11,7 @@ import { lerArquivo } from '@/modules/demandas/arquivos'
 import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
-import { cancelarRoteiroAberto } from './roteiro-service'
+import { cancelarRoteiroAberto, recusarComRoteiroAprovado } from './roteiro-service'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
@@ -667,6 +667,8 @@ export async function consolidarIdeia(
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  // o roteiro aprovado vale no lugar do plano: a ideia não vira uma demanda só (C1)
+  await recusarComRoteiroAprovado(db, ideiaId)
   if (ideia.projetoId !== null && e.projetoId !== null && e.projetoId !== ideia.projetoId) {
     throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
   }
@@ -763,6 +765,7 @@ export async function consolidarNaTransacao(
   // volta `obsoleto` e nada grava.
   await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
   await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+  await recusarComRoteiroAprovado(tx, ideiaId)
   // a linha do plano mestre vem depois da linha da ideia (ordem das travas, P2): consolidar direto deixa o
   // plano em andamento cancelado (o resultado tardio do turno volta obsoleto); a `uma` demanda é a dele mesmo
   await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`

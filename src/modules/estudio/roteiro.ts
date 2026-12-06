@@ -44,11 +44,17 @@ const TEXTO_DA_PARADA: Record<MotivoDaParada, string> = {
   projeto_arquivado: 'O projeto foi arquivado: a etapa não abre demandas.',
 }
 
-/** O motivo da parada em português, para o cartão do Decidir. */
-export function textoDaParada(motivo: string): string {
-  return (MOTIVOS_DA_PARADA as readonly string[]).includes(motivo)
-    ? TEXTO_DA_PARADA[motivo as MotivoDaParada]
-    : 'A etapa parou e espera você.'
+/**
+ * O motivo da parada em português, para o cartão do Decidir e a faixa. Em `importantes_sem_decisao`, com
+ * `importantes` > 0, diz quantos pontos o Retomar aceita como risco (Ruling 22).
+ */
+export function textoDaParada(motivo: string, importantes = 0): string {
+  if (!(MOTIVOS_DA_PARADA as readonly string[]).includes(motivo))
+    return 'A etapa parou e espera você.'
+  const texto = TEXTO_DA_PARADA[motivo as MotivoDaParada]
+  if (motivo !== 'importantes_sem_decisao' || importantes <= 0) return texto
+  const quantos = importantes === 1 ? '1 ponto importante' : `${importantes} pontos importantes`
+  return `${texto} Retomar aceita ${quantos} como risco.`
 }
 
 /** A mensagem de sistema na conversa da ideia quando a etapa para. */
@@ -61,6 +67,11 @@ export const MAX_DIVISOES = 2
 /** Etapa como o Flow guarda: chaves vão além de e12 quando há divisão (`/^e\d+$/`). */
 export type EtapaGuardada = EtapaDoRoteiro & {
   estado: EstadoDaEtapa
+  /**
+   * Quando o dono a retomou depois de `base_nao_foi_ao_ar` (Ruling 21): as demandas dela e das bases encerradas
+   * sem ir ao ar até aqui deixam de contar.
+   */
+  retomadaEm?: Date | null
   /** Chave da etapa original de que esta nasceu por divisão (a raiz); `null` se veio do roteiro. */
   origem: string | null
   /** Quantas divisões já saíram desta etapa (só a raiz conta). */
@@ -108,6 +119,11 @@ export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): stri
   // um caminho terminado em `/` é uma pasta: cobre todo arquivo debaixo dela (pacote grande chega agrupado por
   // pasta e `materiais` vai até 40); pasta sem arquivo no índice é erro, como caminho desconhecido
   const cobertos = new Set<string>()
+  // a pasta-raiz comum do pacote (Ruling 23): uma pasta que a contém cobriria o índice inteiro
+  const raiz = raizComum(ctx.indice)
+  const ehRaiz = (caminho: string) =>
+    caminho.endsWith('/') && raiz !== null && raiz.startsWith(caminho)
+  const RAIZ_NAO_CONTA = 'a pasta-raiz do pacote não conta como etapa; cite as pastas de dentro.'
   const cobrir = (caminho: string): boolean => {
     const achados = caminho.endsWith('/')
       ? ctx.indice.filter((c) => c.startsWith(caminho))
@@ -117,11 +133,15 @@ export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): stri
   }
   for (const e of r.etapas) {
     for (const m of e.materiais) {
-      if (!cobrir(m)) problemas.push(`A etapa ${e.chave} cita ${m}, que não está no índice.`)
+      if (ehRaiz(m))
+        problemas.push(`A etapa ${e.chave} cita ${m}, a pasta-raiz do pacote: ${RAIZ_NAO_CONTA}`)
+      else if (!cobrir(m)) problemas.push(`A etapa ${e.chave} cita ${m}, que não está no índice.`)
     }
   }
   for (const f of r.arquivosFora) {
-    if (!cobrir(f.caminho))
+    if (ehRaiz(f.caminho)) {
+      problemas.push(`${f.caminho} em arquivos fora é a pasta-raiz do pacote: ${RAIZ_NAO_CONTA}`)
+    } else if (!cobrir(f.caminho))
       problemas.push(`${f.caminho} está em arquivos fora, mas não está no índice.`)
   }
   const sem = ctx.indice.filter((c) => !cobertos.has(c))
@@ -152,6 +172,20 @@ export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): stri
     problemas.push('Há pendência bloqueante aberta que nenhuma etapa aguarda.')
   }
   return problemas
+}
+
+/** A pasta mais funda que contém todo o índice (`"CAIS-V2/"`), ou `null` se algum arquivo está na raiz. */
+export function raizComum(indice: readonly string[]): string | null {
+  if (indice.length === 0) return null
+  let partes = indice[0]!.split('/').slice(0, -1)
+  for (const c of indice.slice(1)) {
+    const outras = c.split('/').slice(0, -1)
+    let n = 0
+    while (n < partes.length && n < outras.length && partes[n] === outras[n]) n++
+    partes = partes.slice(0, n)
+    if (partes.length === 0) return null
+  }
+  return partes.length === 0 ? null : `${partes.join('/')}/`
 }
 
 function temCiclo(etapas: readonly { chave: string; dependeDe: readonly string[] }[]): boolean {
@@ -210,41 +244,80 @@ export function aplicarDivisao(
   ]
 }
 
+export interface DemandaDaEtapa {
+  etapaChave: string
+  encerrada: string | null
+  /** Quando se encerrou (o último evento da demanda); só importa para as encerradas sem ir ao ar. */
+  encerradaEm?: Date | null
+}
+
+const encerradaSemIrAoAr = (d: DemandaDaEtapa) => d.encerrada !== null && d.encerrada !== 'no_ar'
+
+/**
+ * A demanda conta para a etapa? A encerrada sem ir ao ar até uma retomada do dono (`retomadaEm` da etapa dona ou da
+ * que a lê) deixa de contar: o dono seguiu sem ela (Ruling 21).
+ */
+function conta(d: DemandaDaEtapa, retomadas: readonly (Date | null | undefined)[]): boolean {
+  if (!encerradaSemIrAoAr(d) || !d.encerradaEm) return true
+  return !retomadas.some((r) => r && d.encerradaEm! <= r)
+}
+
+/** A etapa tem demandas que contam e todas foram ao ar. */
+export function etapaNoAr(
+  etapa: Pick<EtapaGuardada, 'chave' | 'retomadaEm'>,
+  demandas: readonly DemandaDaEtapa[],
+): boolean {
+  const ds = demandas.filter((d) => d.etapaChave === etapa.chave && conta(d, [etapa.retomadaEm]))
+  return ds.length > 0 && ds.every((d) => d.encerrada === 'no_ar')
+}
+
+/** Etapas que levam o próprio sinal da base perdida: param elas mesmas (um cartão só). */
+const LEVA_O_SINAL: readonly EstadoDaEtapa[] = ['detalhando', 'em_execucao', 'parada']
+
 /**
  * Quais etapas que aguardam podem ser detalhadas agora (spec 3.4): a etapa sem dependência fica pronta; a que
  * depende, só quando cada etapa de que depende está no ar (marcada `no_ar`, ou com demandas e todas
- * `encerrada = 'no_ar'`). Se alguma demanda de uma dependência foi encerrada sem ir ao ar (cancelada, recusada), a
- * etapa para (`base_nao_foi_ao_ar`, spec 3.5): o roteiro não avança sobre uma base que não existe. A etapa que
- * detalha ou executa e tem demanda própria encerrada sem ir ao ar também para (nunca ficaria no ar). Só as etapas
+ * `encerrada = 'no_ar'`). A etapa que detalha ou executa e tem demanda própria encerrada sem ir ao ar para
+ * (`base_nao_foi_ao_ar`, spec 3.5): nunca ficaria no ar, e o roteiro não avança sobre uma base que não existe. A
+ * dependente dela só espera: o cartão é da base (Ruling 21, um sinal só para o dono); ela para pelo mesmo motivo
+ * apenas se a base não leva o sinal. As encerradas sem ir ao ar até a retomada do dono não contam. Só as etapas
  * `aguardando` podem ficar prontas; as demais ficam como estão.
  */
 export function etapasProntas(
   etapas: readonly EtapaGuardada[],
-  demandas: readonly { etapaChave: string; encerrada: string | null }[],
+  demandas: readonly DemandaDaEtapa[],
 ): { prontas: string[]; paradas: { chave: string; motivo: 'base_nao_foi_ao_ar' }[] } {
   const porChave = new Map(etapas.map((e) => [e.chave, e]))
-  const daEtapa = (chave: string) => demandas.filter((d) => d.etapaChave === chave)
-  const noAr = (chave: string) => {
-    if (porChave.get(chave)?.estado === 'no_ar') return true
-    const ds = daEtapa(chave)
-    return ds.length > 0 && ds.every((d) => d.encerrada === 'no_ar')
+  const noAr = (chave: string, quem: EtapaGuardada) => {
+    const base = porChave.get(chave)
+    if (base?.estado === 'no_ar') return true
+    return etapaNoAr({ chave, retomadaEm: maisNova(base?.retomadaEm, quem.retomadaEm) }, demandas)
   }
-  const semBase = (chave: string) =>
-    daEtapa(chave).some((d) => d.encerrada !== null && d.encerrada !== 'no_ar')
+  const semBase = (chave: string, quem: EtapaGuardada) => {
+    const retomadas = [porChave.get(chave)?.retomadaEm, quem.retomadaEm]
+    return demandas.some(
+      (d) => d.etapaChave === chave && encerradaSemIrAoAr(d) && conta(d, retomadas),
+    )
+  }
   const prontas: string[] = []
   const paradas: { chave: string; motivo: 'base_nao_foi_ao_ar' }[] = []
   for (const e of etapas) {
     // a etapa com demanda própria encerrada sem ir ao ar nunca ficaria no ar: para também
-    if ((e.estado === 'detalhando' || e.estado === 'em_execucao') && semBase(e.chave)) {
+    if ((e.estado === 'detalhando' || e.estado === 'em_execucao') && semBase(e.chave, e)) {
       paradas.push({ chave: e.chave, motivo: 'base_nao_foi_ao_ar' })
       continue
     }
     if (e.estado !== 'aguardando') continue
-    if (e.dependeDe.some(semBase)) paradas.push({ chave: e.chave, motivo: 'base_nao_foi_ao_ar' })
-    else if (e.dependeDe.every(noAr)) prontas.push(e.chave)
+    const perdida = e.dependeDe.filter((d) => porChave.get(d)?.estado !== 'no_ar' && semBase(d, e))
+    if (perdida.some((d) => !LEVA_O_SINAL.includes(porChave.get(d)?.estado ?? 'aguardando'))) {
+      paradas.push({ chave: e.chave, motivo: 'base_nao_foi_ao_ar' })
+    } else if (perdida.length === 0 && e.dependeDe.every((d) => noAr(d, e))) prontas.push(e.chave)
   }
   return { prontas, paradas }
 }
+
+const maisNova = (a: Date | null | undefined, b: Date | null | undefined) =>
+  !a ? b : !b ? a : a > b ? a : b
 
 /** As etapas de que `chave` depende, direta ou indiretamente (sem ela mesma), em ordem de chave. */
 export function antecessoras(

@@ -6,9 +6,16 @@ import {
   AVISO_DAS_INVALIDAS,
   AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
 } from '@/modules/estudio/plano-mestre'
-import { cancelarConsolidacao, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
-import { aprovarRoteiro, etapasParaDetalhar } from '@/modules/estudio/roteiro-service'
+import {
+  cancelarConsolidacao,
+  consolidarNaDemanda,
+  pedirConsolidacao,
+} from '@/modules/estudio/plano-mestre-service'
+import { roteiroDaIdeiaEmAndamento, roteiroParaAprovar } from '@/modules/estudio/roteiro-queries'
+import { aprovarRoteiro, etapasParaDetalhar, retomarEtapa } from '@/modules/estudio/roteiro-service'
+import { consolidarIdeia } from '@/modules/estudio/service'
 import { candidatasAoTurno } from '@/modules/estudio/turno'
+import { vezDaIdeiaNoPlano } from '@/modules/estudio/turno-plano-mestre'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import type { TarefaParaWorker } from '@/modules/fabrica-operacao/service'
@@ -20,7 +27,32 @@ import {
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
 
-const chaves = vi.hoisted(() => ({ estudioLigado: true, leitorRestrito: false }))
+const chaves = vi.hoisted(() => ({
+  estudioLigado: true,
+  leitorRestrito: false,
+  semProjetosGerenciar: false,
+}))
+
+// só o ADMIN tem `configuracoes.gerenciar` hoje (e ele tem tudo): o papel que tem essa e não `projetos.gerenciar`
+// é simulado aqui (I4)
+vi.mock('@/lib/auth/autorizar', async (original) => {
+  const real = await original<typeof import('@/lib/auth/autorizar')>()
+  const autorizar: typeof real.autorizar = (s, acao, escopo) =>
+    chaves.semProjetosGerenciar && acao === 'projetos.gerenciar'
+      ? false
+      : real.autorizar(s, acao, escopo)
+  return {
+    ...real,
+    autorizar,
+    exigirPermissao: (
+      s: Parameters<typeof real.exigirPermissao>[0],
+      acao: Parameters<typeof real.exigirPermissao>[1],
+      escopo?: Parameters<typeof real.exigirPermissao>[2],
+    ) => {
+      if (!autorizar(s, acao, escopo)) throw new real.ErroDeAutorizacao(acao, escopo)
+    },
+  }
+})
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -51,6 +83,7 @@ let a: Ambiente
 beforeEach(async () => {
   chaves.estudioLigado = true
   chaves.leitorRestrito = false
+  chaves.semProjetosGerenciar = false
   a = await prepararAmbiente('admin-roteiro@local.test')
   await db.usuarioPapel.create({ data: { usuarioId: a.admin.usuarioId, papel: 'ADMIN' } })
 })
@@ -626,5 +659,107 @@ describe('o dono aprova o roteiro', () => {
       'aguardando_dono',
     )
     expect(await db.etapaDoRoteiro.count()).toBe(0)
+  })
+
+  test('sem projetos.gerenciar → recusado, e a tela não oferece aprovar (I4)', async () => {
+    const { ideiaId, roteiro, revisao } = await esperandoODono()
+    chaves.semProjetosGerenciar = true
+    await expect(aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)).rejects.toThrow(
+      /projetos\.gerenciar/,
+    )
+    expect(await db.etapaDoRoteiro.count()).toBe(0)
+    const tela = await roteiroParaAprovar(a.admin, ideiaId)
+    expect(tela?.pode).toEqual({ ok: false, motivo: 'Só quem administra o Flow aprova o roteiro.' })
+    chaves.semProjetosGerenciar = false
+    expect((await roteiroParaAprovar(a.admin, ideiaId))?.pode).toEqual({ ok: true })
+  })
+
+  test('sem projetos.gerenciar não retoma a etapa parada (I4)', async () => {
+    const { roteiro, revisao } = await esperandoODono()
+    await aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)
+    const e1 = await db.etapaDoRoteiro.findFirstOrThrow({
+      where: { roteiroId: roteiro.id, chave: 'e1' },
+    })
+    await db.etapaDoRoteiro.update({
+      where: { id: e1.id },
+      data: { estado: 'parada', motivoDaParada: 'tela_nova', paradaEm: min(3) },
+    })
+    chaves.semProjetosGerenciar = true
+    await expect(retomarEtapa(a.admin.usuarioId, e1.id, min(4))).rejects.toThrow(
+      /projetos\.gerenciar/,
+    )
+    expect((await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1.id } })).estado).toBe(
+      'parada',
+    )
+  })
+})
+
+describe('roteiro aprovado: o plano da ideia não volta (C1)', () => {
+  const CONSOLIDACAO = (repositorioId: string) => ({
+    projetoId: null,
+    repositorioId,
+    temTela: false,
+    telas: [],
+  })
+
+  async function aprovado() {
+    const ideia = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    await criticar(APROVADO, min(1))
+    const roteiro = await roteiroDa(ideia.ideiaId)
+    await aprovarRoteiro(a.admin.usuarioId, roteiro.id, roteiro.revisoes.at(-1)!.id, min(2))
+    // a fala do dono já foi lida: só o roteiro e o plano podem acordar a ideia
+    const maior = await db.mensagemDaIdeia.aggregate({
+      where: { ideiaId: ideia.ideiaId },
+      _max: { seq: true },
+    })
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId: ideia.ideiaId,
+        finalidade: 'conversar',
+        ateSeq: maior._max.seq,
+        iniciadoEm: min(2),
+        encerradoEm: min(2),
+        resultado: { tipo: 'turno' },
+      },
+    })
+    return { ...ideia, roteiroId: roteiro.id }
+  }
+
+  test('pedir a consolidação de novo é recusado e o plano da ideia fica cancelado', async () => {
+    const { ideiaId, planoMestreId } = await aprovado()
+    await expect(
+      pedirConsolidacao(a.admin, ideiaId, CONSOLIDACAO(a.repositorioId), min(3)),
+    ).rejects.toThrow('O roteiro desta ideia já foi aprovado: as etapas seguem por ele.')
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'cancelado',
+    )
+    await expect(
+      consolidarIdeia(a.admin, ideiaId, CONSOLIDACAO(a.repositorioId), min(3)),
+    ).rejects.toThrow(/roteiro desta ideia já foi aprovado/)
+    await expect(consolidarNaDemanda(a.admin, ideiaId, min(3))).rejects.toThrow(
+      /roteiro desta ideia já foi aprovado/,
+    )
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).toBe('explorando')
+    expect(await db.demanda.count({ where: { ideiaId } })).toBe(0)
+    expect(await roteiroDaIdeiaEmAndamento(a.admin, ideiaId)).toBe('aprovado')
+  })
+
+  test('o plano da ideia reaberto (o laço antigo) não é candidato nem tem a vez; concluído também', async () => {
+    const { ideiaId, planoMestreId, roteiroId } = await aprovado()
+    // o estado que o laço deixava: plano da ideia em `consolidando` com o roteiro aprovado
+    await db.planoMestre.update({ where: { id: planoMestreId }, data: { estado: 'consolidando' } })
+    await db.etapaDoRoteiro.updateMany({ where: { roteiroId }, data: { estado: 'parada' } })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+    expect(await db.$transaction((tx) => vezDaIdeiaNoPlano(tx, ideiaId, false, min(4)))).toBeNull()
+    expect(PLANO).not.toContain((await pedir(min(4)))?.finalidade)
+
+    await db.roteiro.update({ where: { id: roteiroId }, data: { estado: 'concluido' } })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+    expect(await db.$transaction((tx) => vezDaIdeiaNoPlano(tx, ideiaId, false, min(5)))).toBeNull()
+    await expect(
+      pedirConsolidacao(a.admin, ideiaId, CONSOLIDACAO(a.repositorioId), min(5)),
+    ).rejects.toThrow(/roteiro desta ideia já foi aprovado/)
+    expect(await roteiroDaIdeiaEmAndamento(a.admin, ideiaId)).toBe('concluido')
   })
 })

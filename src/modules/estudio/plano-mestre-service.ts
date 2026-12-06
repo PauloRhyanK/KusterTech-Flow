@@ -39,7 +39,7 @@ import {
   TRAVA_DA_IDEIA,
   type Consolidacao,
 } from './service'
-import { cancelarRoteiroAberto } from './roteiro-service'
+import { cancelarRoteiroAberto, recusarComRoteiroAprovado } from './roteiro-service'
 import { painelDoPlano } from './turno-plano-mestre'
 
 type Tx = Prisma.TransactionClient
@@ -102,6 +102,7 @@ export async function pedirConsolidacao(
     select: { titulo: true, clienteId: true, projetoId: true },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  await recusarComRoteiroAprovado(db, ideiaId)
   if (ideia.projetoId !== null && e.projetoId !== null && e.projetoId !== ideia.projetoId) {
     throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
   }
@@ -130,6 +131,8 @@ export async function pedirConsolidacao(
 
   return db.$transaction(async (tx) => {
     await travarIdeia(tx, ideiaId)
+    // relido sob a trava: o roteiro pode ter sido aprovado no meio
+    await recusarComRoteiroAprovado(tx, ideiaId)
     const agoraNaTrava = await podePedir(tx, ideiaId, projetoId, agora)
     if (!agoraNaTrava.ok) throw new ErroDeDominio(agoraNaTrava.motivo)
     if (ideia.projetoId === null) await conferirClientesDoEscopo(tx, ideiaId, projetoId)
@@ -191,6 +194,8 @@ export async function consolidarNaDemanda(
     select: { clienteId: true, projetoId: true, demandaId: true },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  // com o roteiro aprovado, consolidar deixaria as etapas vivas órfãs (C1)
+  await recusarComRoteiroAprovado(db, ideiaId)
   if (ideia.demandaId === null) throw new ErroDeDominio('Esta ideia não nasceu de uma demanda.')
   const demandaId = ideia.demandaId
   const conferirDemanda = async (tx: Tx | typeof db) => {
@@ -219,6 +224,7 @@ export async function consolidarNaDemanda(
       select: { estado: true },
     })
     if (atual.estado === 'consolidada') throw new ErroDeDominio('Esta ideia já virou demanda.')
+    await recusarComRoteiroAprovado(tx, ideiaId)
     const naTrava = await conferirDemanda(tx)
     const foto = await fotoDaConsolidacao(tx, ideiaId, naTrava.projetoId, agora)
     if (!foto.pode.ok) throw new ErroDeDominio(foto.pode.motivo)
