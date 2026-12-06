@@ -314,6 +314,8 @@ Arquivos de versão são da publicação: `versionamento.arquivos` e, com `versi
 
 PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow com um comentário (só se ainda estiver aberto; uma tentativa por etapa).
 
+**PR de sessão (F2b).** Um PR aberto por uma sessão do Claude com o rótulo `fila` vira, no Flow, uma demanda de origem `sessao` com uma etapa só, `externa`, já nos gates. O worker verifica e revisa na branch do PR (o campo `branch` da tarefa) e nunca roda o agente nela: reprovado, o PR recebe o comentário "Saiu da fila: …", perde o rótulo e fica aberto para a sessão corrigir. Antes de cada merge pela fila, a App grava o status `fabrica/fila` no head (a App precisa da permissão _Commit statuses: write_; o ruleset que exige o selo é ligado à parte, com o OK do dono). O comando vem de `verificacaoDaSessao` no `.fabrica/config.json` da base; sem ele o PR é recusado com um comentário. Na partida, o worker remove os contêineres e as redes de verificação com o rótulo `fabrica.dono=<raiz do worker>` (só os dele).
+
 **Ordem de atualização:** primeiro o Flow (migration da fila e o campo `shaBase`), depois o kit dos workers. Um worker novo falando com um Flow antigo tem toda verificação recusada.
 
 ## Testes

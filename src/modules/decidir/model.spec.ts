@@ -547,6 +547,33 @@ describe('travaDeCorrecao', () => {
   })
 })
 
+describe('trava do PR de sessão (F2b)', () => {
+  it('a trava da etapa externa leva o número do PR, como a da correção', () => {
+    const pr = 'https://github.com/kustertech-exemplo/alfa/pull/500'
+    const ref = pilha({
+      demandas: [
+        demanda({
+          espera: 'travada',
+          esperaMotivo: 'A etapa "pr-da-sessao" travou: precisa do dono',
+          urlDaTrava: pr,
+          detalheDaTrava: {
+            etapa: 'pr-da-sessao',
+            tipoDaEtapa: 'implementacao',
+            categoria: 'decisao',
+            motivo: 'precisa do dono',
+            tentativas: [],
+            prUrl: pr,
+            falhasTecnicas: 0,
+            correcoes: 0,
+            externa: true,
+          },
+        }),
+      ],
+    }).itens[0]!.ref
+    expect(ref).toMatchObject({ prDaTrava: 500 })
+  })
+})
+
 describe('cartão da trava (D4)', () => {
   const detalheDaTrava = {
     etapa: 'exportar-pessoas',

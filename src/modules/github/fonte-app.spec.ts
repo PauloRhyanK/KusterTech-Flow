@@ -865,6 +865,105 @@ describe('publicação: cabeça, disparo, execuções e log', () => {
   })
 })
 
+describe('fila das sessões (F2b): rótulo, comentário e selo', () => {
+  const R = '/repos/kustertech-exemplo/portal'
+  const HEAD = 'f1a'.padEnd(40, '0')
+  const pull = (numero: number, extra: Record<string, unknown> = {}) => ({
+    number: numero,
+    title: `PR ${numero}`,
+    body: 'O que a sessão fez.',
+    state: 'open',
+    html_url: `https://github.com/kustertech-exemplo/portal/pull/${numero}`,
+    head: { sha: HEAD, ref: 'feat/sessao', repo: { full_name: 'kustertech-exemplo/portal' } },
+    base: { ref: 'main', repo: { full_name: 'kustertech-exemplo/portal' } },
+    ...extra,
+  })
+
+  test('listarPrsComRotulo: issues abertas com o rótulo, só os PRs, com head, branch e base', async () => {
+    const { fonte, chamadas } = criar({
+      [TOKEN_PATH]: tokenRota(),
+      [`GET ${R}/issues`]: {
+        corpo: [
+          { number: 7, pull_request: { url: 'x' } },
+          { number: 8 }, // issue comum com o rótulo: fica de fora
+          { number: 9, pull_request: { url: 'y' } },
+        ],
+      },
+      [`GET ${R}/pulls/7`]: { corpo: pull(7) },
+      [`GET ${R}/pulls/9`]: {
+        corpo: pull(9, {
+          body: null,
+          draft: true,
+          head: { sha: HEAD, ref: 'feat/fork', repo: { full_name: 'outro/portal' } },
+        }),
+      },
+    })
+    expect(await fonte.listarPrsComRotulo(repo, 'fila')).toEqual([
+      {
+        numero: 7,
+        titulo: 'PR 7',
+        corpo: 'O que a sessão fez.',
+        head: HEAD,
+        branch: 'feat/sessao',
+        base: 'main',
+        urlHtml: 'https://github.com/kustertech-exemplo/portal/pull/7',
+        doProprioRepositorio: true,
+        rascunho: false,
+      },
+      {
+        numero: 9,
+        titulo: 'PR 9',
+        corpo: '',
+        head: HEAD,
+        branch: 'feat/fork',
+        base: 'main',
+        urlHtml: 'https://github.com/kustertech-exemplo/portal/pull/9',
+        doProprioRepositorio: false,
+        rascunho: true,
+      },
+    ])
+    const lista = chamadas.find((c) => c.url.pathname === `${R}/issues`)!
+    expect(lista.url.searchParams.get('labels')).toBe('fila')
+    expect(lista.url.searchParams.get('state')).toBe('open')
+  })
+
+  test('removerRotulo: DELETE do rótulo; 404 (já sem o rótulo) não é erro', async () => {
+    for (const status of [200, 404]) {
+      const { fonte, chamadas } = criar({
+        [TOKEN_PATH]: tokenRota(),
+        [`DELETE ${R}/issues/7/labels/fila`]: { status, corpo: [] },
+      })
+      await fonte.removerRotulo(repo, 7, 'fila')
+      expect(chamadas.some((c) => c.metodo === 'DELETE')).toBe(true)
+    }
+  })
+
+  test('gravarStatus: POST statuses no sha com state, context e description', async () => {
+    const { fonte, chamadas } = criar({
+      [TOKEN_PATH]: tokenRota(),
+      [`POST ${R}/statuses/${HEAD}`]: { status: 201, corpo: { id: 1 } },
+    })
+    await fonte.gravarStatus(repo, HEAD, 'success', 'fabrica/fila', 'Mergeado pela fila da Fábrica')
+    const post = chamadas.find((c) => c.metodo === 'POST' && c.url.pathname.includes('statuses'))!
+    expect(JSON.parse(post.corpo!)).toEqual({
+      state: 'success',
+      context: 'fabrica/fila',
+      description: 'Mergeado pela fila da Fábrica',
+    })
+  })
+
+  test('comentarNoPr: POST comments com o corpo, sem fechar', async () => {
+    const { fonte, chamadas } = criar({
+      [TOKEN_PATH]: tokenRota(),
+      [`POST ${R}/issues/7/comments`]: { status: 201, corpo: { id: 1 } },
+    })
+    await fonte.comentarNoPr(repo, 7, 'Entrou na fila.')
+    const post = chamadas.find((c) => c.metodo === 'POST' && c.url.pathname.endsWith('comments'))!
+    expect(JSON.parse(post.corpo!)).toEqual({ body: 'Entrou na fila.' })
+    expect(chamadas.some((c) => c.metodo === 'PATCH')).toBe(false)
+  })
+})
+
 describe('Decidir: issue, PR, status e merge', () => {
   const R = '/repos/kustertech-exemplo/portal'
   const HEAD = 'a41c9e2'.padEnd(40, '0')

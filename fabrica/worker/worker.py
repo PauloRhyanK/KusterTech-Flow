@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -822,6 +823,30 @@ def linha_da_busca(busca, parar: threading.Event, intervalo_s: float = buscador_
         if busca.passo() != "respondeu":
             parar.wait(intervalo_s)
 
+def dono_da_verificacao(raiz: pathlib.Path) -> str:
+    """O rótulo `fabrica.dono` das verificações deste worker: a raiz dele, resolvida."""
+    return str(pathlib.Path(raiz).expanduser().resolve())
+
+
+def limpar_verificacoes_orfas(dono: str, executar=subprocess.run) -> None:
+    """Na partida: remove os contêineres e as redes de verificação com o rótulo deste worker.
+
+    Só o rótulo do dono: a verificação de outro worker da mesma máquina continua. Falha do docker
+    não impede o worker de subir.
+    """
+    if not dono:
+        return
+    filtro = ["--filter", "label=fabrica.dono=" + dono]
+    for listar, remover in ((["ps", "-aq"], ["rm", "-f"]), (["network", "ls", "-q"], ["network", "rm"])):
+        try:
+            listagem = executar(["docker"] + listar + filtro, capture_output=True, text=True, timeout=60)
+            ids = (listagem.stdout or "").split() if listagem.returncode == 0 else []
+            if ids:
+                executar(["docker"] + remover + ids, capture_output=True, text=True, timeout=120)
+        except Exception as erro:  # noqa: BLE001 - a limpeza é de cortesia
+            print(f"limpeza das verificações órfãs: {listar[0]} falhou ({type(erro).__name__})", file=sys.stderr)
+
+
 def main() -> int:
     config = config_.do_ambiente()
     contas = config.contas_efetivas()
@@ -855,6 +880,10 @@ def main() -> int:
     if config.qa_temporario:
         ambiente.limpar_restos()
     ambiente.verificacao.limpar_residuos()
+    # F2b: as verificações deste worker levam o rótulo dele; as que uma queda deixou saem agora
+    dono = dono_da_verificacao(config.raiz)
+    os.environ[ambiente.verificacao.VARIAVEL_DONO] = dono
+    limpar_verificacoes_orfas(dono)
     busca = buscador_.Buscador(
         w.flow, config.modelo("buscador"), config.busca_max_usd, binario=claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,

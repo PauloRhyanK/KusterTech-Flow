@@ -418,6 +418,40 @@ describe('etapa de desenho', () => {
   })
 })
 
+describe('etapa externa (PR de sessão, F2b)', () => {
+  const externa = (extra: Partial<Etapa> = {}) =>
+    etapa('a', {
+      estado: 'aguardando_gates',
+      prUrl: 'https://github.com/o/r/pull/1',
+      externa: true,
+      ...extra,
+    })
+
+  test('corrigir cancela com o motivo da reprovação, sem voltar ao agente', () => {
+    expect(
+      aplicarDecisaoDeGate(externa(), 'corrigir', ['CI vermelho', 'falta teste']),
+    ).toMatchObject({
+      estado: 'cancelada',
+      correcoes: 0,
+      motivo: 'PR de sessão reprovado: CI vermelho; falta teste',
+    })
+  })
+
+  test('humano continua indo ao dono', () => {
+    expect(aplicarDecisaoDeGate(externa(), 'humano', ['sensível'])).toMatchObject({
+      estado: 'bloqueada',
+    })
+  })
+
+  test('conflito com o main cancela, sem contar falha técnica', () => {
+    expect(aplicarConflitoComABase(externa())).toMatchObject({
+      estado: 'cancelada',
+      falhasTecnicas: 0,
+      motivo: 'PR de sessão reprovado: conflito com o main',
+    })
+  })
+})
+
 describe('aplicarConflitoComABase', () => {
   const nos = (extra: Partial<Etapa> = {}) =>
     etapa('a', { estado: 'aguardando_gates', prUrl: 'https://github.com/o/r/pull/1', ...extra })

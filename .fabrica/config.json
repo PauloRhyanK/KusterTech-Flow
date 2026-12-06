@@ -126,6 +126,7 @@
     "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate",
     "prazo": 3600
   },
+  "verificacaoDaSessao": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
   "checagemRapida": {
     "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS",
     "prazo": 900

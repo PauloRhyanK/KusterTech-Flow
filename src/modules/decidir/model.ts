@@ -580,7 +580,8 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
       etapaAtual: d.etapaAtual,
       rotuloDaEtapa: d.rotuloDaEtapa,
       prDaTrava:
-        d.espera === 'travada' && travaDeCorrecao(d.esperaMotivo)
+        d.espera === 'travada' &&
+        (travaDeCorrecao(d.esperaMotivo) || d.detalheDaTrava?.externa === true)
           ? numeroDoPrDaTrava(d.urlDaTrava, d.repositorio)
           : null,
       desfecho: d.espera === 'travada' ? d.desfecho : null,

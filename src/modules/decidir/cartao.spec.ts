@@ -1,3 +1,4 @@
+import { RESPOSTA_DA_RECUSA_DA_SESSAO } from '@/modules/fabrica-operacao/etapas'
 import { describe, expect, it } from 'vitest'
 import { ErroDeDominio } from '@/lib/erros'
 import {
@@ -907,6 +908,56 @@ describe('ações do cartão da trava v2 (D5, D6, D7)', () => {
     expect(() => efeitoDoCartao(semForte, { acao: 'retomar_mais_forte', resposta: null })).toThrow(
       ErroDeDominio,
     )
+  })
+})
+
+describe('ações do cartão do PR de sessão (F2b)', () => {
+  const sessao = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada', prDaTrava: 7 }),
+    trava: {
+      pergunta: 'p',
+      recomendacao: null,
+      acoes: [
+        { chave: 'aprovar_e_mergear', rotulo: 'Aprovar e mergear' },
+        { chave: 'recusar_sessao', rotulo: 'Recusar' },
+      ],
+      prUrl: 'https://github.com/o/r/pull/7',
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+  const COM_PR: ContextoDoItem = {
+    pr: {
+      url: 'https://github.com/o/r/pull/7',
+      numero: 7,
+      head: 'a'.repeat(40),
+      fora: [],
+      ci: 'ausente',
+    },
+  }
+
+  it('aprovar e mergear monta o merge do PR lido', () => {
+    expect(cartaoDaRespostaRapida(sessao(), COM_PR, 'aprovar_e_mergear')).toEqual({
+      cartao: {
+        acao: 'aprovar_e_mergear',
+        pr: 'https://github.com/o/r/pull/7',
+        numero: 7,
+        head: 'a'.repeat(40),
+        protegidos: [],
+      },
+    })
+  })
+
+  it('recusar vira a retomada com a recusa do dono', () => {
+    expect(cartaoDaRespostaRapida(sessao(), COM_PR, 'recusar_sessao')).toEqual({
+      cartao: { acao: 'retomar', resposta: RESPOSTA_DA_RECUSA_DA_SESSAO },
+    })
+  })
+
+  it('o mais forte, dividir e explicar não valem', () => {
+    for (const acao of ['retomar_mais_forte', 'dividir', 'explicar']) {
+      expect(validarCartao(sessao(), COM_PR, { acao, texto: 'x' }).ok, acao).toBe(false)
+    }
   })
 })
 
