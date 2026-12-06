@@ -12,6 +12,7 @@ import { fecharDemandaSeNoAr } from '@/modules/demandas/partes-no-ar'
 import { abrirEtapasAprovadas } from '@/modules/estudio/etapa-automatica'
 import { liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { aprovarPlanoMestre, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import { aprovarVersaoDaTela } from '@/modules/estudio/canvas-service'
 import { aprovarRoteiro, retomarEtapa } from '@/modules/estudio/roteiro-service'
 import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -611,6 +612,56 @@ describe('paradas da etapa (spec 3.5)', () => {
     const { e1 } = await etapasDo(roteiroId)
     await paradaComCartao(ideiaId, e1!.id, 'tela_nova', min(4))
     expect(DO_ROTEIRO).not.toContain((await pedir(min(5)))?.finalidade)
+  })
+
+  test('tela_nova: aprovada a tela, a etapa volta a detalhar sozinha e o plano já pode usá-la', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    const [tela] = await canvasCom(ideiaId, [['proposta']])
+    const t = await pedir(min(3))
+    expect(await responder(t!, plano({ telas: [tela!.telaId] }), min(3))).toBe('aplicado')
+    const { e1 } = await etapasDo(roteiroId)
+    await paradaComCartao(ideiaId, e1!.id, 'tela_nova', min(4))
+
+    await aprovarVersaoDaTela(a.admin, tela!.versoes[0]!, min(5))
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'detalhando',
+      motivoDaParada: null,
+      paradaEm: null,
+      detalhandoDesde: min(5),
+      tentativasDeAbrir: 0,
+    })
+    expect(await cartoesDeEtapa(min(5))).toEqual([])
+    expect(await db.planoMestre.findUniqueOrThrow({ where: { etapaId: e1!.id } })).toMatchObject({
+      estado: 'consolidando',
+      rodadasSemODono: 0,
+      telas: [tela!.telaId],
+    })
+    const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
+    expect(avisos.some((m) => m.texto.includes('voltou a detalhar'))).toBe(true)
+    // o detalhamento segue: o mesmo plano agora é válido e vai ao crítico
+    const t2 = await pedir(min(6))
+    expect(t2?.finalidade).toBe('detalhar_etapa')
+    expect(await responder(t2!, plano({ telas: [tela!.telaId] }), min(6))).toBe('aplicado')
+    expect((await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).estado).toBe(
+      'detalhando',
+    )
+    expect((await pedir(min(7)))?.finalidade).toBe('criticar_plano')
+  })
+
+  test('aprovar uma tela não retoma a etapa parada por outro motivo', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    const [tela] = await canvasCom(ideiaId, [['proposta']])
+    const { e1 } = await etapasDo(roteiroId)
+    await db.etapaDoRoteiro.update({
+      where: { id: e1!.id },
+      data: { estado: 'parada', motivoDaParada: 'critico_esgotado', paradaEm: min(3) },
+    })
+    await aprovarVersaoDaTela(a.admin, tela!.versoes[0]!, min(4))
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'parada',
+      motivoDaParada: 'critico_esgotado',
+    })
+    expect(await cartoesDeEtapa(min(4))).toHaveLength(1)
   })
 
   test('divisoes_esgotadas: retomada detalha de novo; dividir outra vez para de novo', async () => {

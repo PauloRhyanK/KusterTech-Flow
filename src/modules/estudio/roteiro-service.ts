@@ -276,6 +276,7 @@ export async function aplicarCriticaDoRoteiro(
 
 // o andamento das etapas (detalhar, no ar, parar) mora num módulo leve, que o caminho das demandas também usa
 export { etapasParaDetalhar, pararEtapa } from './etapas-do-roteiro'
+import { retomarNaTransacao } from './etapas-do-roteiro'
 
 const ROTEIRO_NAO_ESPERA = 'Este roteiro não está esperando a sua aprovação.'
 const ROTEIRO_MUDOU = (numero: number) =>
@@ -423,34 +424,7 @@ export async function retomarEtapa(
     if (etapa.estado !== 'parada' || etapa.roteiro.estado !== 'aprovado') {
       throw new ErroDeDominio(ETAPA_NAO_PARADA)
     }
-    const plano = etapa.planoMestre
-    const emExecucao = plano?.estado === 'aprovado'
-    if (plano && !emExecucao && plano.estado !== 'cancelado') {
-      await tx.revisaoDoPlanoMestre.updateMany({
-        where: { planoMestreId: plano.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
-        data: { estado: 'substituida' },
-      })
-      await tx.planoMestre.update({
-        where: { id: plano.id },
-        // o aviso de agora zera as inválidas seguidas (`invalidasSeguidas` conta depois dele)
-        data: {
-          estado: 'consolidando',
-          rodadasSemODono: 0,
-          pedidoDoDono: null,
-          ultimoAvisoEm: agora,
-        },
-      })
-    }
-    await tx.etapaDoRoteiro.update({
-      where: { id: etapaId },
-      data: {
-        estado: emExecucao ? 'em_execucao' : 'detalhando',
-        detalhandoDesde: emExecucao ? etapa.detalhandoDesde : agora,
-        paradaEm: null,
-        motivoDaParada: null,
-        tentativasDeAbrir: 0,
-      },
-    })
+    await retomarNaTransacao(tx, etapa, agora)
     await avisar(tx, ideiaId, `Você retomou a etapa ${etapa.chave}.`, agora)
     await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   })

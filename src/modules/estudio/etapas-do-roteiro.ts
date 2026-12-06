@@ -5,7 +5,8 @@
  * chama. Módulo leve de propósito: o caminho das demandas o importa sem puxar os turnos do Estúdio.
  */
 import type { Prisma } from '@prisma/client'
-import type { EtapaDoRoteiro } from './contrato'
+import { telasParaConsolidar } from './canvas-consolidacao'
+import { respostaDaConsolidacaoSchema, type EtapaDoRoteiro } from './contrato'
 import {
   etapasProntas,
   type EstadoDaEtapa,
@@ -128,4 +129,114 @@ export async function demandaDaEtapaEncerrada(
   })
   const roteiroId = d?.planoMestre?.etapa?.roteiroId
   if (roteiroId) await etapasParaDetalhar(tx, roteiroId, agora)
+}
+
+/**
+ * A etapa parada volta a andar (retomada pelo dono, `retomarEtapa`, ou sozinha quando as telas que esperava foram
+ * aprovadas): o plano dela que não chegou a ser aprovado recomeça (`consolidando`, rodadas do crítico do zero, as
+ * revisões em aberto `substituida`, o aviso de agora zera as inválidas seguidas) e a etapa volta a `detalhando` com
+ * `detalhandoDesde = agora` (as falhas contam do zero); com o plano já aprovado, volta a `em_execucao`. O cartão do
+ * Decidir sai com a parada. Quem chama já travou ideia → planos → roteiro e conferiu que a etapa está `parada`.
+ */
+export async function retomarNaTransacao(
+  tx: Tx,
+  etapa: Pick<LinhaDaEtapa, 'id' | 'detalhandoDesde'> & {
+    planoMestre: { id: string; estado: string } | null
+  },
+  agora: Date,
+): Promise<void> {
+  const plano = etapa.planoMestre
+  const emExecucao = plano?.estado === 'aprovado'
+  if (plano && !emExecucao && plano.estado !== 'cancelado') {
+    await tx.revisaoDoPlanoMestre.updateMany({
+      where: { planoMestreId: plano.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
+      data: { estado: 'substituida' },
+    })
+    await tx.planoMestre.update({
+      where: { id: plano.id },
+      data: {
+        estado: 'consolidando',
+        rodadasSemODono: 0,
+        pedidoDoDono: null,
+        ultimoAvisoEm: agora,
+      },
+    })
+  }
+  await tx.etapaDoRoteiro.update({
+    where: { id: etapa.id },
+    data: {
+      estado: emExecucao ? 'em_execucao' : 'detalhando',
+      detalhandoDesde: emExecucao ? etapa.detalhandoDesde : agora,
+      paradaEm: null,
+      motivoDaParada: null,
+      tentativasDeAbrir: 0,
+    },
+  })
+}
+
+export const mensagemDasTelasAprovadas = (chave: string) =>
+  `As telas da etapa ${chave} foram aprovadas: ela voltou a detalhar.`
+
+/**
+ * Desenho antes (D74, spec 3.5 item 3): aprovada uma tela da ideia, cada etapa do roteiro parada por `tela_nova`
+ * cujas telas (as da etapa e as que o último plano dela usou) estão todas aprovadas, sem versão nova esperando,
+ * volta a detalhar sozinha (`retomarNaTransacao`); o plano dela passa a levar essas telas. Chamado dentro da
+ * transação da aprovação, que já segura a trava da ideia, a linha da ideia e as telas: a trava da ideia vem antes de
+ * tudo em todos os caminhos (turnos, aprovação do plano, retomada), então os planos e o roteiro presos aqui, depois
+ * das telas, não invertem a ordem de ninguém. Devolve as chaves das etapas retomadas.
+ */
+export async function retomarEtapasComTelasAprovadas(
+  tx: Tx,
+  ideiaId: string,
+  agora: Date,
+): Promise<string[]> {
+  const roteiro = await tx.roteiro.findUnique({
+    where: { ideiaId },
+    select: { id: true, estado: true },
+  })
+  if (roteiro?.estado !== 'aprovado') return []
+  await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+  await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "id" = ${roteiro.id} FOR UPDATE`
+  const paradas = await tx.etapaDoRoteiro.findMany({
+    where: { roteiroId: roteiro.id, estado: 'parada', motivoDaParada: 'tela_nova' },
+    include: { planoMestre: true },
+  })
+  if (paradas.length === 0) return []
+  const lidas = await telasParaConsolidar(tx, ideiaId)
+  const aprovadas = new Set((lidas?.telas ?? []).filter((t) => t.resultado.ok).map((t) => t.id))
+  const retomadas: string[] = []
+  for (const etapa of [...paradas].sort((x, y) => numero(x.chave) - numero(y.chave))) {
+    const doPlano = etapa.planoMestre
+      ? await tx.revisaoDoPlanoMestre.findFirst({
+          where: { planoMestreId: etapa.planoMestre.id },
+          orderBy: { numero: 'desc' },
+          select: { conteudo: true },
+        })
+      : null
+    const lido = respostaDaConsolidacaoSchema.safeParse(doPlano?.conteudo)
+    const usadas =
+      lido.success && lido.data.tipo === 'plano_mestre'
+        ? lido.data.demandas.flatMap((d) => d.telas)
+        : []
+    const precisa = [...new Set([...etapa.telas, ...usadas])]
+    if (precisa.some((t) => !aprovadas.has(t))) continue
+    if (etapa.planoMestre && etapa.planoMestre.estado !== 'aprovado') {
+      // o próximo plano da etapa pode usar as telas que o anterior pediu
+      await tx.planoMestre.update({
+        where: { id: etapa.planoMestre.id },
+        data: { telas: precisa, temTela: etapa.planoMestre.temTela || precisa.length > 0 },
+      })
+    }
+    await retomarNaTransacao(tx, etapa, agora)
+    await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'sistema',
+        texto: mensagemDasTelasAprovadas(etapa.chave),
+        criadaEm: agora,
+      },
+    })
+    retomadas.push(etapa.chave)
+  }
+  return retomadas
 }
