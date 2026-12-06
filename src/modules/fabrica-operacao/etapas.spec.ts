@@ -480,6 +480,15 @@ describe('rodaNoAgente', () => {
     expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: 'CI vermelho' })).toBe(false)
     expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: PEDIDO_DO_CONFLITO })).toBe(true)
   })
+
+  test('a tentativa sem PR que refaz não tira o PR de sessão do agente, nem quando o pedido passa do limite', () => {
+    let pedido = PEDIDO_DO_CONFLITO
+    for (let i = 0; i < 40; i++) {
+      pedido = pedidoDaTentativaSemPr(pedido, 'checagem_vermelha', 'x'.repeat(300))
+      expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: pedido }), String(i)).toBe(true)
+    }
+    expect(pedido.length).toBeLessThanOrEqual(4000)
+  })
 })
 
 describe('devolverPorConflito', () => {

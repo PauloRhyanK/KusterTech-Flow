@@ -70,7 +70,13 @@ export function pedidoDaTentativaSemPr(
 ): string {
   const novo = `${PREFIXO_SEM_PR} (${ROTULO_SEM_PR[motivo]}):\n${resumo ?? ''}`.trimEnd()
   const texto = anterior ? `${anterior}\n\n${novo}` : novo
-  return texto.length <= LIMITE_DO_PEDIDO ? texto : texto.slice(texto.length - LIMITE_DO_PEDIDO)
+  if (texto.length <= LIMITE_DO_PEDIDO) return texto
+  // o pedido de resolver o conflito abre o texto e nunca sai no corte: é ele que deixa o agente voltar ao PR de sessão
+  if (ehPedidoDeConflito(anterior)) {
+    const resto = LIMITE_DO_PEDIDO - PEDIDO_DO_CONFLITO.length - 2
+    return `${PEDIDO_DO_CONFLITO}\n\n${texto.slice(texto.length - resto)}`
+  }
+  return texto.slice(texto.length - LIMITE_DO_PEDIDO)
 }
 
 /** Motivos em que nada foi enviado: a etapa refaz com o pedido, mesmo com PR aberto. */
@@ -407,9 +413,16 @@ export function devolverPorConflito(etapa: Etapa, limites: Limites = LIMITES_PAD
   return { ...etapa, falhasTecnicas, estado: 'pendente', motivo: PEDIDO_DO_CONFLITO }
 }
 
+/**
+ * O pedido guardado é o de resolver o conflito com a base, mesmo com as tentativas sem PR acrescentadas depois
+ * (`pedidoDaTentativaSemPr` mantém o começo).
+ */
+export const ehPedidoDeConflito = (pedido: string | null | undefined): boolean =>
+  pedido?.startsWith(PEDIDO_DO_CONFLITO) ?? false
+
 /** O agente roda na etapa: sempre na da Fábrica; no PR de sessão, só para resolver o conflito com a base. */
 export const rodaNoAgente = (e: { externa: boolean; pedidoDeCorrecao: string | null }): boolean =>
-  !e.externa || e.pedidoDeCorrecao === PEDIDO_DO_CONFLITO
+  !e.externa || ehPedidoDeConflito(e.pedidoDeCorrecao)
 
 /** Começo do motivo da etapa externa reprovada (o comentário no PR leva o resto). */
 export const PREFIXO_DA_EXTERNA_REPROVADA = 'PR de sessão reprovado: '

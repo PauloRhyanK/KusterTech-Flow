@@ -570,6 +570,27 @@ describe('conflito com o main volta à Fábrica, nunca ao dono (06/12/2026)', ()
     expect((await etapa()).estado).toBe('bloqueada')
   })
 
+  test('parada no teto de falhas técnicas nem lê o PR', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: {
+        estado: 'bloqueada',
+        motivo: 'o GitHub recusou o merge 50 vezes',
+        falhasTecnicas: 49,
+      },
+    })
+    const f = fonte()
+    f.pr = { ...f.pr!, emConflito: true }
+    let lidas = 0
+    const ler = f.lerPullRequestParaMerge.bind(f)
+    f.lerPullRequestParaMerge = async (r: unknown, n: number) => {
+      lidas++
+      return ler(r, n)
+    }
+    expect(await devolverOsParadosEmConflito(como(f), AGORA)).toBe(0)
+    expect(lidas).toBe(0)
+  })
+
   test('parada sem conflito fica onde está', async () => {
     await db.etapaOperacional.update({
       where: { id: etapaId },

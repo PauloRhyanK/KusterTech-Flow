@@ -367,7 +367,14 @@ async function mergearPr(
   }
   const r = await fonte.mergearPullRequest(ref, cartao.numero, cartao.head)
   if (r.resultado === 'mergeado') return { ok: true, encerramento: 'confirmada' }
-  if (r.motivo === 'nao_mergeavel') return devolverPorConflito(cartao)
+  if (r.motivo === 'nao_mergeavel') {
+    // 405/422 também vem de regra do repositório (selo, checks, revisão obrigatória): só o conflito confirmado
+    // pelo GitHub volta à Fábrica; o resto mostra o erro de sempre
+    const relido = await fonte.lerPullRequestParaMerge(ref, cartao.numero)
+    return relido?.emConflito === true
+      ? devolverPorConflito(cartao)
+      : { ok: false, erro: NAO_MERGEAVEL }
+  }
   // 409: o head andou entre a leitura e o PUT.
   const novo = await fonte.lerPullRequestParaMerge(ref, cartao.numero)
   if (!novo || novo.head === cartao.head) return { ok: false, erro: headMudou(cartao.head) }

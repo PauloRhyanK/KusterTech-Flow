@@ -638,6 +638,18 @@ describe('decidir / confirmação (integração)', () => {
     expect(r.resultado).not.toBe('confirmado')
     expect(f.escritas).toEqual([])
 
+    // recusa sem conflito (regra do repositório): o erro do GitHub, sem falar em conflito
+    const semConflito = await travada()
+    const h = criarFonteFixtures()
+    const recusa = await abrirItem(admin, await chaveAtual(semConflito), AGORA, { fonte: () => h })
+    const cartaoDaRecusa = await cartaoProposto(recusa.conversaId)
+    const recusaPorRegra: FonteGitHub = {
+      ...h,
+      mergearPullRequest: async () => ({ resultado: 'recusado', motivo: 'nao_mergeavel' }),
+    }
+    const r405 = await confirmarCartao(admin, cartaoDaRecusa.id, AGORA, { fonte: recusaPorRegra })
+    expect(r405).toMatchObject({ erro: 'O GitHub recusou o merge. Abra o PR para ver o motivo.' })
+
     // já em conflito ao abrir: nenhum cartão de merge é proposto
     const outra = await travada()
     const g = criarFonteFixtures()

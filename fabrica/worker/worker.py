@@ -534,10 +534,10 @@ class Worker:
                 if not mudados or not self.workspace.mudou_desde_o_head(copia):
                     return sem_pr("sem_mudancas", saida.texto)
                 # no PR de sessão o escopo vale só para o que o agente mexeu agora: o resto já foi revisado como PR
-                conferir = (
-                    [m for m in mudados if m in set(self.workspace.arquivos_mudados_desde_o_head(copia))]
-                    if da_sessao else None
-                )
+                conferir = None
+                if da_sessao:
+                    desde_o_head = set(self.workspace.arquivos_mudados_desde_o_head(copia))
+                    conferir = [m for m in mudados if m in desde_o_head]
                 problema = self._problema_antes_do_push(
                     tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
                     conferir=conferir,

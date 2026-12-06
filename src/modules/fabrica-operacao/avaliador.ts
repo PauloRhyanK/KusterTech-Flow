@@ -13,6 +13,7 @@ import {
   PREFIXO_DA_EXTERNA_REPROVADA,
   aplicarConflitoComABase,
   devolverPorConflito,
+  LIMITES_PADRAO,
   aplicarDecisaoDeGate,
   confirmarMerge,
   type EstadoDaEtapa,
@@ -631,6 +632,8 @@ const INCLUDE_DA_PARADA = {
 const PARADA_COM_PR = {
   estado: 'bloqueada',
   prUrl: { not: null },
+  // no teto de falhas técnicas a etapa nunca volta: nem lê o PR no GitHub
+  falhasTecnicas: { lt: LIMITES_PADRAO.maxFalhasTecnicas - 1 },
   revisao: { estado: 'aprovada', plano: { demanda: { encerrada: null } } },
 } as const
 
