@@ -2,6 +2,7 @@
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { abrirDemanda } from '@/modules/demandas/service'
+import { registrarLoteTestado } from '@/modules/fila-de-publicacao/recepcao'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { lerCorpo } from './recepcao'
@@ -71,14 +72,30 @@ export async function receberRodadaDaNoite(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rodada:${repositorio.id}`}))`
       const anterior = await tx.eventoOperacional.findUnique({
         where: { idExterno },
-        select: { dados: true },
+        select: { tipo: true, dados: true },
       })
       if (anterior) {
-        const demandaId = (anterior.dados as { demandaId?: unknown } | null)?.demandaId
-        return {
-          resultado: 'repetida',
-          demandaId: typeof demandaId === 'string' ? demandaId : null,
-        }
+        const dados = (anterior.dados ?? {}) as { demandaId?: unknown }
+        const demandaId = typeof dados.demandaId === 'string' ? dados.demandaId : null
+        // o mesmo commit rodado de novo. Verde agora: libera o lote, tenha sido vermelho antes (teste instável)
+        // ou verde sem nada esperando na hora (o pedido chegou depois). O carimbo `em` diz que a rodada segue viva.
+        const verdeAgora = r.codigo === 0
+        const pedidoDoLote = verdeAgora
+          ? await registrarLoteTestado(tx, repositorio.id, r.sha, agora)
+          : null
+        await tx.eventoOperacional.update({
+          where: { idExterno },
+          data: {
+            em: agora,
+            ...(verdeAgora && anterior.tipo !== 'rodada_verde'
+              ? {
+                  tipo: 'rodada_verde',
+                  dados: { sha: r.sha, codigo: 0, demandaId, pedidoDoLote },
+                }
+              : {}),
+          },
+        })
+        return { resultado: 'repetida', demandaId }
       }
       let demandaId: string | null = null
       if (r.codigo !== 0) {
@@ -121,6 +138,9 @@ export async function receberRodadaDaNoite(
             )
           ).id
       }
+      // verde: o que esperava o lote deste repositório pode sair, até este commit
+      const pedidoDoLote =
+        r.codigo === 0 ? await registrarLoteTestado(tx, repositorio.id, r.sha, agora) : null
       await tx.eventoOperacional.create({
         data: {
           idExterno,
@@ -128,7 +148,7 @@ export async function receberRodadaDaNoite(
           entidadeId: repositorio.id,
           tipo: r.codigo === 0 ? 'rodada_verde' : 'rodada_vermelha',
           origem: 'worker',
-          dados: { sha: r.sha, codigo: r.codigo, demandaId },
+          dados: { sha: r.sha, codigo: r.codigo, demandaId, pedidoDoLote },
           em: agora,
         },
       })
@@ -137,6 +157,54 @@ export async function receberRodadaDaNoite(
     return { status: 200, corpo }
   } catch (erro) {
     log.error({ erro: resumirErroParaLog(erro) }, 'recepção da rodada da noite falhou')
+    return { status: 500, corpo: { erro: 'Falha interna.' } }
+  }
+}
+
+/**
+ * Repositórios cuja última rodada ficou vermelha, com o commit que falhou (`GET /api/fabrica/operacao/rodadas`).
+ * O worker roda de novo, fora das 22h, os que andaram desde então: quando o conserto entra, o lote sai sem esperar
+ * a noite seguinte.
+ */
+export async function rodadasVermelhas(
+  authorization: string | null,
+): Promise<Saida<200 | 401 | 500>> {
+  try {
+    if ((await autenticarWorker(authorization)) === null) {
+      return { status: 401, corpo: { erro: 'Não autorizado.' } }
+    }
+    const eventos = await db.eventoOperacional.findMany({
+      where: { entidade: 'repositorio', tipo: { in: ['rodada_verde', 'rodada_vermelha'] } },
+      orderBy: { seq: 'desc' },
+      take: 500,
+      select: { entidadeId: true, tipo: true, dados: true, em: true },
+    })
+    const ultima = new Map<string, { tipo: string; sha: string | null; em: Date }>()
+    for (const e of eventos) {
+      if (ultima.has(e.entidadeId)) continue
+      const sha = (e.dados as { sha?: unknown } | null)?.sha
+      ultima.set(e.entidadeId, {
+        tipo: e.tipo,
+        sha: typeof sha === 'string' ? sha : null,
+        em: e.em,
+      })
+    }
+    const vermelhas = [...ultima].filter(([, u]) => u.tipo === 'rodada_vermelha')
+    const repositorios = await db.repositorioGitHub.findMany({
+      where: { id: { in: vermelhas.map(([id]) => id) }, removidoDaInstalacaoEm: null },
+      select: { id: true, nomeCompleto: true },
+    })
+    const nome = new Map(repositorios.map((r) => [r.id, r.nomeCompleto]))
+    return {
+      status: 200,
+      corpo: {
+        vermelhas: vermelhas.flatMap(([id, u]) =>
+          nome.has(id) ? [{ repo: nome.get(id)!, sha: u.sha, em: u.em.toISOString() }] : [],
+        ),
+      },
+    }
+  } catch (erro) {
+    log.error({ erro: resumirErroParaLog(erro) }, 'consulta das rodadas vermelhas falhou')
     return { status: 500, corpo: { erro: 'Falha interna.' } }
   }
 }

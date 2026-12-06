@@ -26,6 +26,7 @@ import {
   contarPublicacoesAusentes,
   decidirConferencia,
   decidirConserto,
+  escolherAbaixoDoTeto,
   escolherCandidato,
   escolherProximo,
   ESPERA_PELA_EXECUCAO_MS,
@@ -59,6 +60,8 @@ export interface ResumoDaFila {
 /** `verificadoContra` de um pedido verificado quando nada estava no ar. */
 const SEM_NO_AR = 'inicio'
 const LIMITE_DO_LOG = 4000
+/** Rodada da noite nos últimos dias: o repositório está no lote testado (o relógio das 22h não publica sozinho). */
+const DIAS_DA_RODADA_RECENTE = 3
 const MAXIMO_PARA_JUNTAR = 10
 const FOLGA_DA_BUSCA_MS = 60_000
 const PREFIXO_DO_DISPARO = 'o GitHub não confirmou o disparo: '
@@ -469,7 +472,14 @@ class CicloDoRepositorio {
           atendidoPorId: null,
           OR: [{ commit: null }, { segueMain: true }],
         },
-        data: { commit: sha, segueMain: true, verificadoContra: null, checks: null },
+        // o commit mudou: se o pedido tinha sido testado na rodada, o teste não vale para o commit novo
+        data: {
+          commit: sha,
+          segueMain: true,
+          verificadoContra: null,
+          checks: null,
+          testadoNaRodada: false,
+        },
       })
       // As partes ligadas a esses pedidos (kit v1, que pede sem commit) acompanham o commit, num
       // SAVEPOINT: a falha do lado das demandas não desfaz o commit do pedido.
@@ -832,7 +842,24 @@ class CicloDoRepositorio {
       consertoId: p.consertoId,
       estado: p.estado === 'VERIFICANDO' ? 'verificando' : 'na_fila',
       criadoEm: p.criadoEm,
+      testado: p.testadoNaRodada,
     }))
+    // Repositório na rodada da noite: o lote só sai com o pedido testado. A última rodada vermelha segura sem
+    // prazo (o conserto ainda não passou no teste); a verde vale enquanto a rodada segue rodando (o carimbo `em`
+    // é renovado a cada noite). Rodada parada há dias: o relógio das 22h volta a valer.
+    const ultimaRodada = await db.eventoOperacional.findFirst({
+      where: {
+        entidade: 'repositorio',
+        entidadeId: this.repo.id,
+        tipo: { in: ['rodada_verde', 'rodada_vermelha'] },
+      },
+      orderBy: { em: 'desc' },
+      select: { tipo: true, em: true },
+    })
+    const loteEsperaTeste =
+      ultimaRodada !== null &&
+      (ultimaRodada.tipo === 'rodada_vermelha' ||
+        ultimaRodada.em.getTime() > this.agora.getTime() - DIAS_DA_RODADA_RECENTE * 86_400_000)
     const entrada: EntradaDaEscolha = {
       pedidos,
       publicandoAgora: false,
@@ -844,6 +871,7 @@ class CicloDoRepositorio {
       horaDoLote: this.config.horaDoLote,
       ultimoLoteEm: this.config.ultimoLoteEm,
       agora: this.agora,
+      loteEsperaTeste,
     }
     return { linhas, pedidos, entrada }
   }
@@ -863,7 +891,9 @@ class CicloDoRepositorio {
     const { linhas, entrada } = await this.montarEscolha(false)
     if (linhas.length === 0) return
     const escolha = escolherProximo(entrada)
-    if (escolha.tipo === 'publicar') await this.marcar(escolha.obrigatorioId ?? escolha.ids.at(-1)!)
+    if (escolha.tipo === 'publicar') {
+      await this.marcar(escolha.obrigatorioId ?? escolha.tetoId ?? escolha.ids.at(-1)!)
+    }
   }
 
   /** Passo 6: sem candidato, escolhe o próximo, verifica, junta e dispara. */
@@ -885,16 +915,19 @@ class CicloDoRepositorio {
         return
       }
     } else if (escolha.tipo === 'publicar') {
-      marcadorId = escolha.obrigatorioId ?? escolha.ids.at(-1)!
+      marcadorId = escolha.obrigatorioId ?? escolha.tetoId ?? escolha.ids.at(-1)!
       if (!(await this.marcar(marcadorId))) return
     } else {
       return
     }
 
     const { obrigatorioId, lote } = escolha
+    const tetoId = escolha.tetoId ?? null
+    // quem não pode ficar fora da janela: o pedido do conserto ou o teto do lote testado
+    const fixo = obrigatorioId ?? tetoId
     let janela = escolha.ids.slice(-MAXIMO_PARA_JUNTAR)
-    if (obrigatorioId !== null && !janela.includes(obrigatorioId)) {
-      janela = [obrigatorioId, ...escolha.ids.slice(-(MAXIMO_PARA_JUNTAR - 1))]
+    if (fixo !== null && !janela.includes(fixo)) {
+      janela = [fixo, ...escolha.ids.slice(-(MAXIMO_PARA_JUNTAR - 1))]
     }
 
     // Revalida tudo com a cabeça de main deste ciclo, mesmo o já verificado contra o mesmo no ar:
@@ -908,7 +941,7 @@ class CicloDoRepositorio {
       if (r === 'aceito') aceitos.push(id)
       if (r === 'tentar_de_novo' && id === marcadorId) return
     }
-    if (aceitos.length === 0 || (obrigatorioId !== null && !aceitos.includes(obrigatorioId))) {
+    if (aceitos.length === 0 || (fixo !== null && !aceitos.includes(fixo))) {
       await this.voltarParaFila(marcadorId)
       return
     }
@@ -917,7 +950,11 @@ class CicloDoRepositorio {
     const commitDe = (id: string) => porId.get(id)!.commit!
     const contem = (a: string, b: string) =>
       commitDe(a) === commitDe(b) || contidos.has(`${commitDe(a)}>${commitDe(b)}`)
-    const { candidatoId, atendidos } = escolherCandidato(aceitos, contem, obrigatorioId)
+    // lote testado: publica o commit que passou no teste completo e só o que ele contém
+    const { candidatoId, atendidos } =
+      tetoId !== null
+        ? escolherAbaixoDoTeto(aceitos, contem, tetoId)
+        : escolherCandidato(aceitos, contem, obrigatorioId)
 
     const marcou = await comTrava(this.repo.id, async (tx) => {
       const config = await tx.configuracaoDePublicacao.findUniqueOrThrow({

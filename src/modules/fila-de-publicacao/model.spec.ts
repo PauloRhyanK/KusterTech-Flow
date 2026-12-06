@@ -10,6 +10,7 @@ import {
   decidirConferencia,
   decidirConserto,
   duracaoTipicaEmMin,
+  escolherAbaixoDoTeto,
   escolherCandidato,
   escolherProximo,
   instanteDoLote,
@@ -337,6 +338,118 @@ describe('lote', () => {
     expect(validarHoraDoLote('22:00')).toBe(true)
     expect(validarHoraDoLote('00:00')).toBe(true)
     for (const h of ['24:00', '7:00', '22:60']) expect(validarHoraDoLote(h)).toBe(false)
+  })
+})
+
+describe('lote da noite: o pedido da Fábrica espera, e o lote sai com o teste completo', () => {
+  const agora = new Date('2026-11-19T20:00:00Z') // 17:00 SP, antes do lote
+  const pedido = (id: string, extra: Partial<PedidoNaFila> = {}): PedidoNaFila => ({
+    id,
+    commit: sha('a'),
+    modo: 'imediato',
+    origem: 'fonte',
+    consertoId: null,
+    estado: 'na_fila',
+    criadoEm: new Date('2026-11-19T19:00:00Z'),
+    ...extra,
+  })
+  const entrada = (extra: Partial<EntradaDaEscolha> = {}): EntradaDaEscolha => ({
+    pedidos: [],
+    publicandoAgora: false,
+    pausado: false,
+    pausaGeral: false,
+    automatico: true,
+    situacao: 'normal',
+    consertoAbertoId: null,
+    horaDoLote: '22:00',
+    ultimoLoteEm: null,
+    agora,
+    ...extra,
+  })
+  const noite = new Date('2026-11-20T01:30:00Z') // 22:30 SP
+  const deLote = (id: string, extra: object = {}) =>
+    pedido(id, { modo: 'lote', criadoEm: new Date('2026-11-19T19:30:00Z'), ...extra })
+
+  test('pedido de usuário em modo lote (o da Fábrica) não fura o lote', () => {
+    expect(escolherProximo(entrada({ pedidos: [deLote('f', { origem: 'usuario' })] }))).toEqual({
+      tipo: 'nada',
+    })
+  })
+
+  test('"publicar agora" (usuário, imediato) continua publicando a fila inteira na hora', () => {
+    expect(
+      escolherProximo(
+        entrada({
+          pedidos: [deLote('f', { origem: 'usuario' }), pedido('u', { origem: 'usuario' })],
+        }),
+      ),
+    ).toEqual({ tipo: 'publicar', ids: ['u', 'f'], obrigatorioId: null, lote: null })
+  })
+
+  test('repositório na rodada da noite: o relógio das 22h não publica sem o teste', () => {
+    expect(
+      escolherProximo(entrada({ agora: noite, loteEsperaTeste: true, pedidos: [deLote('l')] })),
+    ).toEqual({ tipo: 'nada' })
+    // fora da rodada, o relógio vale como antes
+    expect(escolherProximo(entrada({ agora: noite, pedidos: [deLote('l')] }))).toMatchObject({
+      tipo: 'publicar',
+      ids: ['l'],
+    })
+  })
+
+  test('pedido testado na rodada: publica com ele de teto, a qualquer hora', () => {
+    const manha = new Date('2026-11-20T04:10:00Z') // 01:10 SP, depois da meia-noite
+    const r = escolherProximo(
+      entrada({
+        agora: manha,
+        loteEsperaTeste: true,
+        pedidos: [deLote('a'), deLote('t', { testado: true }), deLote('depois')],
+      }),
+    )
+    expect(r).toEqual({
+      tipo: 'publicar',
+      ids: ['a', 't', 'depois'],
+      obrigatorioId: null,
+      lote: manha,
+      tetoId: 't',
+    })
+  })
+
+  test('pedido testado respeita pausa, parado, conserto e automático desligado', () => {
+    const base = { loteEsperaTeste: true, pedidos: [deLote('t', { testado: true })] }
+    expect(escolherProximo(entrada({ ...base, pausado: true }))).toEqual({ tipo: 'nada' })
+    expect(escolherProximo(entrada({ ...base, situacao: 'parado' }))).toEqual({ tipo: 'nada' })
+    expect(escolherProximo(entrada({ ...base, situacao: 'consertando' }))).toEqual({ tipo: 'nada' })
+    expect(escolherProximo(entrada({ ...base, automatico: false }))).toEqual({ tipo: 'nada' })
+  })
+
+  test('o pedido testado não sai como imediato comum', () => {
+    // modo imediato + testado: ainda assim publica pelo caminho do teto
+    expect(
+      escolherProximo(entrada({ pedidos: [pedido('t', { testado: true }), pedido('x')] })),
+    ).toMatchObject({ tetoId: 't' })
+  })
+})
+
+describe('escolherAbaixoDoTeto', () => {
+  // cadeia: c contém b, b contém a; d é mais novo que o teto
+  const ordem = ['a', 'b', 'c', 'd']
+  const cadeia = (x: string, y: string) => ordem.indexOf(x) >= ordem.indexOf(y)
+
+  test('o candidato é o teto; entra o que ele contém e o resto fica na fila', () => {
+    expect(escolherAbaixoDoTeto(['a', 'b', 'c', 'd'], cadeia, 'c')).toEqual({
+      candidatoId: 'c',
+      atendidos: ['a', 'b'],
+      restantes: ['d'],
+    })
+  })
+
+  test('pedido que não tem relação com o teto fica na fila', () => {
+    expect(escolherAbaixoDoTeto(['x', 't'], (a, b) => a === b, 't')).toEqual({
+      candidatoId: 't',
+      atendidos: [],
+      restantes: ['x'],
+    })
   })
 })
 

@@ -240,6 +240,13 @@ class ClienteFlow:
             raise ResultadoRecusado(f"POST rodada da noite: HTTP {status}")
         raise FlowIndisponivel(f"POST rodada da noite: HTTP {status}")
 
+    def rodadas_vermelhas(self) -> list[dict]:
+        """`[{repo, sha}]`: os repositórios cuja última rodada ficou vermelha e o commit que falhou."""
+        status, r = self._chamar("GET", "/api/fabrica/operacao/rodadas")
+        if status == 200 and isinstance(r, dict) and isinstance(r.get("vermelhas"), list):
+            return [v for v in r["vermelhas"] if isinstance(v, dict) and isinstance(v.get("repo"), str)]
+        raise FlowIndisponivel(f"GET rodadas vermelhas: HTTP {status}")
+
     # ------------------------------------------------------------ conhecimento (K2)
 
     def pegar_tarefa_de_conhecimento(self, tipos: list[str]) -> dict | None:

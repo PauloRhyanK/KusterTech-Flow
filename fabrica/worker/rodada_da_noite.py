@@ -7,11 +7,14 @@ de verificação dos workers (não disputa a máquina com eles).
 
 Repositórios: `FABRICA_RODADA_REPOS` (separados por vírgula). O que não tem `rodadaDaNoite` na config é pulado.
 """
+import datetime
+import fcntl
 import json
 import os
 import pathlib
 import re
 import sys
+import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -119,6 +122,37 @@ def rodar_repo(repo: str, ws, github, cliente, url: str, cabecalho, verificador,
         ws.limpar(copia)
 
 
+# entre uma repetição e outra do mesmo repositório: sem isto, um main que anda a cada merge rodaria a suíte inteira
+# sem parar, ocupando uma vaga de verificação o dia todo
+INTERVALO_DAS_VERMELHAS_S = 2 * 3600
+
+
+def so_as_vermelhas(repos: list[str], cliente, github, agora: float, registrar=print) -> list[str]:
+    """Modo `--vermelhas` (a cada meia hora): dos repositórios da rodada, os que ficaram vermelhos, já receberam
+    commit novo no main e não rodaram nas últimas duas horas. Quando o conserto entra, o lote sai sem esperar a
+    noite seguinte."""
+    vermelhas = {v["repo"].lower(): v for v in cliente.rodadas_vermelhas()}
+    escolhidos = []
+    for repo in repos:
+        v = vermelhas.get(repo.lower())
+        if v is None:
+            continue
+        try:
+            rodou_em = datetime.datetime.fromisoformat(str(v.get("em")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            rodou_em = 0.0
+        if agora - rodou_em < INTERVALO_DAS_VERMELHAS_S:
+            continue
+        try:
+            cabeca = github.sha_da_branch(repo, github.branch_padrao(repo))
+        except Exception as erro:  # noqa: BLE001 - sem ler o main, não roda a suíte à toa: tenta na próxima
+            registrar(json.dumps({"repo": repo, "situacao": "sem_ler_o_main", "motivo": type(erro).__name__}))
+            continue
+        if cabeca != v.get("sha"):
+            escolhidos.append(repo)
+    return escolhidos
+
+
 def rodar(repos, ws, github, cliente, config, verificador=None, vaga=None, registrar=print) -> int:
     """Um repositório não derruba os outros. Devolve o código de saída: 1 se algum não pôde ser rodado ou enviado."""
     verificador = verificador or gates_do_pr.verificacao_do_kit.verificar
@@ -148,9 +182,21 @@ def main() -> int:
     # pasta própria: não divide espelho nem cópias com o worker que está rodando
     raiz = pathlib.Path(os.environ.get("FABRICA_RODADA_RAIZ") or (config.raiz / "rodada")).expanduser()
     raiz.mkdir(parents=True, exist_ok=True)
+    # uma rodada por vez na máquina: a das 22h e a das vermelhas não rodam a mesma suíte juntas
+    trava = open(raiz / "rodada.lock", "w")  # noqa: SIM115 - fica aberta até o processo sair
+    try:
+        fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("outra rodada em andamento: nada a fazer")
+        return 0
     ws = workspace_.Workspace(raiz, workspace_.AgenteLocal(raiz / "agente"))
     cliente = flow_.ClienteFlow(config.flow_url, config.token_do_worker, vaga=config.vaga)
-    return rodar(repos, ws, github_.GitHub(config.token_do_github), cliente, config)
+    github = github_.GitHub(config.token_do_github)
+    if "--vermelhas" in sys.argv[1:]:
+        repos = so_as_vermelhas(repos, cliente, github, time.time())
+        if not repos:
+            return 0
+    return rodar(repos, ws, github, cliente, config)
 
 
 if __name__ == "__main__":

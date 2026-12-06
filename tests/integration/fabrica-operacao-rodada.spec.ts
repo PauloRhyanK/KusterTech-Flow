@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { receberRodadaDaNoite } from '@/modules/fabrica-operacao/rodada-service'
+import { receberRodadaDaNoite, rodadasVermelhas } from '@/modules/fabrica-operacao/rodada-service'
 import { criarWorker } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
@@ -182,6 +182,109 @@ describe('rodada da noite: o worker manda o resultado da suíte inteira sobre o 
     const [d] = await demandas()
     expect(d!.descricao!.length).toBeLessThanOrEqual(4000)
     expect(d!.descricao).toContain('ERRO FINAL 😀')
+  })
+
+  describe('lote da noite: a rodada verde libera o que esperava a publicação', () => {
+    const repo = () => db.repositorioGitHub.findFirstOrThrow()
+    const esperando = async (commit: string) => {
+      const r = await repo()
+      return db.pedidoDePublicacao.create({
+        data: { repositorioId: r.id, commit, modo: 'LOTE', criadoEm: AGORA },
+      })
+    }
+    const comPublicacao = async () => {
+      const r = await repo()
+      await db.configuracaoDePublicacao.create({
+        data: { repositorioId: r.id, workflow: 'deploy.yml', modoPadrao: 'LOTE' },
+      })
+    }
+    const testados = () =>
+      db.pedidoDePublicacao.findMany({
+        where: { testadoNaRodada: true },
+        orderBy: { criadoEm: 'asc' },
+      })
+
+    test('com pedido esperando, nasce o pedido testado do commit verde', async () => {
+      await comPublicacao()
+      await esperando('c'.repeat(40))
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect(await testados()).toMatchObject([{ commit: SHA1, modo: 'LOTE', estado: 'NA_FILA' }])
+      // o mesmo commit de novo não cria outro
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect(await testados()).toHaveLength(1)
+    })
+
+    test('o pedido que já espera com o commit verde vira o teto, sem criar outro', async () => {
+      await comPublicacao()
+      const p = await esperando(SHA1)
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect((await testados()).map((x) => x.id)).toEqual([p.id])
+      expect(await db.pedidoDePublicacao.count()).toBe(1)
+    })
+
+    test('o mesmo commit que ficou vermelho e passa na repetição libera o lote (teste instável)', async () => {
+      await comPublicacao()
+      await esperando('c'.repeat(40))
+      await enviar(vermelha(SHA1))
+      expect(await testados()).toHaveLength(0)
+      const r = await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect(r.corpo).toMatchObject({ resultado: 'repetida' })
+      expect(await testados()).toMatchObject([{ commit: SHA1 }])
+      expect(await db.eventoOperacional.count({ where: { tipo: 'rodada_verde' } })).toBe(1)
+      expect(await db.eventoOperacional.count({ where: { tipo: 'rodada_vermelha' } })).toBe(0)
+    })
+
+    test('verde sem nada esperando; o pedido chega depois; a rodada seguinte do mesmo commit libera', async () => {
+      await comPublicacao()
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect(await testados()).toHaveLength(0)
+      await esperando('c'.repeat(40))
+      const amanha = new Date(AGORA.getTime() + 86_400_000)
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 }, undefined, amanha)
+      expect(await testados()).toMatchObject([{ commit: SHA1 }])
+      // o carimbo da rodada é renovado: ela segue viva
+      const evento = await db.eventoOperacional.findFirstOrThrow({
+        where: { tipo: 'rodada_verde' },
+      })
+      expect(evento.em).toEqual(amanha)
+    })
+
+    test('o pedido que segue a cabeça de main não vira teto: nasce um pedido próprio do commit', async () => {
+      await comPublicacao()
+      const r = await repo()
+      const cabeca = await db.pedidoDePublicacao.create({
+        data: { repositorioId: r.id, commit: SHA1, segueMain: true, modo: 'LOTE', criadoEm: AGORA },
+      })
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      const t = await testados()
+      expect(t).toHaveLength(1)
+      expect(t[0]!.id).not.toBe(cabeca.id)
+      expect(t[0]).toMatchObject({ commit: SHA1, segueMain: false })
+    })
+
+    test('sem nada esperando, sem publicação configurada ou vermelha: nenhum pedido', async () => {
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      await comPublicacao()
+      await enviar({ repo: 'exemplo/flow', sha: SHA2, codigo: 0 })
+      await esperando('c'.repeat(40))
+      await enviar(vermelha('d'.repeat(40)))
+      expect(await testados()).toHaveLength(0)
+    })
+  })
+
+  test('rodadas vermelhas: lista o repositório cuja última rodada falhou, até ficar verde', async () => {
+    expect((await rodadasVermelhas(null)).status).toBe(401)
+    const lista = async () =>
+      ((await rodadasVermelhas(`Bearer ${token}`)).corpo as { vermelhas: unknown[] }).vermelhas
+    expect(await lista()).toEqual([])
+    await enviar(vermelha(SHA1))
+    expect(await lista()).toEqual([{ repo: 'Exemplo/Flow', sha: SHA1, em: AGORA.toISOString() }])
+    await enviar(
+      { repo: 'exemplo/flow', sha: SHA2, codigo: 0 },
+      undefined,
+      new Date(AGORA.getTime() + 60_000),
+    )
+    expect(await lista()).toEqual([])
   })
 
   test('repositório desconhecido e corpo inválido são recusados', async () => {
