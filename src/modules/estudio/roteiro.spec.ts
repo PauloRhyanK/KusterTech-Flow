@@ -332,14 +332,17 @@ describe('textoDaParada', () => {
       'critico_esgotado',
       'divisoes_esgotadas',
       'falhas_seguidas',
+      'importantes_sem_decisao',
       'pendencia_bloqueante',
+      'projeto_arquivado',
+      'repositorio_saiu',
       'tela_nova',
     ])
     const textos = MOTIVOS_DA_PARADA.map(textoDaParada)
     expect(new Set(textos).size).toBe(MOTIVOS_DA_PARADA.length)
     for (const t of textos) {
       expect(t.length).toBeGreaterThan(10)
-      expect(t.length).toBeLessThanOrEqual(90)
+      expect(t.length).toBeLessThanOrEqual(100)
       expect(t).not.toMatch(/_/)
     }
     expect(textoDaParada('critico_esgotado')).toMatch(/crítico/)

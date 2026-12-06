@@ -383,9 +383,9 @@ const ETAPA_NAO_PARADA = 'Esta etapa não está parada.'
  * contam do zero) e o plano dela que não chegou a ser aprovado recomeça (`consolidando`, rodadas do crítico do zero,
  * as revisões em aberto `substituida`): o próximo `detalhar_etapa` é um início. A etapa que já tinha o plano
  * aprovado (parou por uma demanda própria encerrada sem ir ao ar) volta a `em_execucao`. Depois de
- * `divisoes_esgotadas`, o motivo fica guardado na etapa: `aplicarDetalhamento` recusa um novo `dividir` (o turno
- * conta falha) e só `plano_mestre` ou `uma` valem. O cartão do Decidir sai com a parada. Travas: planejamento →
- * ideia → planos → roteiro (a vez do plano muda).
+ * `divisoes_esgotadas`, a raiz continua com `divisoes >= MAX_DIVISOES`: um novo `dividir` para a etapa de novo
+ * (`aplicarDivisao`), e o pacote diz `divisoesRestantes = 0`. O cartão do Decidir sai com a parada. Travas:
+ * planejamento → ideia → planos → roteiro (a vez do plano muda).
  */
 export async function retomarEtapa(
   usuarioId: string,
@@ -447,7 +447,8 @@ export async function retomarEtapa(
         estado: emExecucao ? 'em_execucao' : 'detalhando',
         detalhandoDesde: emExecucao ? etapa.detalhandoDesde : agora,
         paradaEm: null,
-        motivoDaParada: etapa.motivoDaParada === 'divisoes_esgotadas' ? 'divisoes_esgotadas' : null,
+        motivoDaParada: null,
+        tentativasDeAbrir: 0,
       },
     })
     await avisar(tx, ideiaId, `Você retomou a etapa ${etapa.chave}.`, agora)

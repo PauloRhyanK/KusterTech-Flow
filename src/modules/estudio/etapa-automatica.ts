@@ -27,11 +27,12 @@ import {
   achadosDaRevisao,
   ehEstadoDoPlanoMestre,
   lerBaseDoPainel,
+  PODE_APROVAR,
   podeAprovarPlanoMestre,
   type AcaoNoAchado,
 } from './plano-mestre'
 import { abrirFilhasDoPlano, PROJETO_ARQUIVADO, TELA_MUDOU } from './plano-mestre-service'
-import { mensagemDaParada } from './roteiro'
+import { mensagemDaParada, type MotivoDaParada } from './roteiro'
 import { conferirClientesDoEscopo, TRAVA_DA_IDEIA } from './service'
 import { painelDoPlano } from './turno-plano-mestre'
 
@@ -41,6 +42,7 @@ export const mensagemDaEtapaPequena = (chave: string) =>
   `A etapa ${chave} é pequena: abri uma demanda na Fábrica.`
 
 const AINDA_PODE_ABRIR = ['pronto', 'uma_demanda']
+const ESCOLHA_O_REPOSITORIO = 'Escolha o repositório da demanda.'
 
 /**
  * Um ciclo: os planos de etapa `pronto` (o crítico aprovou), com a etapa ainda `detalhando` e a ideia em conversa,
@@ -91,7 +93,10 @@ async function abrirEtapa(planoMestreId: string, ideiaId: string, agora: Date): 
       if (ideia.projetoId === null) await conferirClientesDoEscopo(tx, ideiaId, plano.projetoId)
       if (plano.estado === 'uma_demanda') {
         await abrirAUmaDaEtapa(tx, plano, ideia, etapa.roteiro.aprovadoPorId, agora)
-        await tx.etapaDoRoteiro.update({ where: { id: etapa.id }, data: { estado: 'em_execucao' } })
+        await tx.etapaDoRoteiro.update({
+          where: { id: etapa.id },
+          data: { estado: 'em_execucao', tentativasDeAbrir: 0 },
+        })
         await tx.mensagemDaIdeia.create({
           data: {
             ideiaId,
@@ -148,7 +153,10 @@ async function abrirEtapa(planoMestreId: string, ideiaId: string, agora: Date): 
         agora,
         etapa.roteiro.aprovadoPorId,
       )
-      await tx.etapaDoRoteiro.update({ where: { id: etapa.id }, data: { estado: 'em_execucao' } })
+      await tx.etapaDoRoteiro.update({
+        where: { id: etapa.id },
+        data: { estado: 'em_execucao', tentativasDeAbrir: 0 },
+      })
       await tx.mensagemDaIdeia.create({
         data: {
           ideiaId,
@@ -161,36 +169,125 @@ async function abrirEtapa(planoMestreId: string, ideiaId: string, agora: Date): 
       return true
     })
   } catch (erro) {
-    const motivo =
-      erro instanceof ErroDeDominio ? erro.message : 'Não consegui abrir as demandas agora.'
     if (!(erro instanceof ErroDeDominio)) {
+      // erro passageiro (deadlock, serialização, banco): o próximo ciclo tenta de novo; na 3ª seguida, para
       log.error({ planoMestreId, erro: String(erro) }, 'estudio: a etapa não abriu as demandas')
+      await contarTentativa(planoMestreId, ideiaId, agora)
+      return false
     }
-    await pararDepoisDaFalha(planoMestreId, ideiaId, motivo, agora)
+    const destino = destinoDaRecusa(erro.message)
+    if (destino === 'refazer') await refazerOPlano(planoMestreId, ideiaId, agora)
+    else await pararDepoisDaFalha(planoMestreId, ideiaId, destino, erro.message, agora)
     return false
   }
 }
 
-/** A etapa que não abriu para com o cartão (tela que mudou: `tela_nova`) e a conversa diz por quê. */
+/** Tentativas seguidas de abrir que podem falhar por erro passageiro antes de a etapa parar. */
+export const MAX_TENTATIVAS_DE_ABRIR = 3
+
+/**
+ * O que fazer com a recusa de domínio: o painel mudou depois do plano → o plano da etapa é refeito sozinho; tela que
+ * mudou, repositório que saiu e projeto arquivado param com o motivo próprio; o resto para como `falhas_seguidas`.
+ */
+function destinoDaRecusa(mensagem: string): 'refazer' | MotivoDaParada {
+  if (mensagem === PODE_APROVAR.painel || mensagem.startsWith('O plano mudou')) return 'refazer'
+  if (mensagem === TELA_MUDOU) return 'tela_nova'
+  if (mensagem === PROJETO_ARQUIVADO) return 'projeto_arquivado'
+  if (/^O repositório da demanda \d+ não está mais disponível/.test(mensagem))
+    return 'repositorio_saiu'
+  if (mensagem === ESCOLHA_O_REPOSITORIO) return 'repositorio_saiu'
+  return 'falhas_seguidas'
+}
+
+/** Trava a ideia, os planos e o roteiro e relê o plano com a etapa; `null` se a etapa já não espera a abertura. */
+async function planoEsperandoAbrir(tx: Tx, planoMestreId: string, ideiaId: string) {
+  await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+  await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+  await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+  await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+  const plano = await tx.planoMestre.findUnique({
+    where: { id: planoMestreId },
+    select: {
+      id: true,
+      estado: true,
+      etapa: { select: { id: true, chave: true, estado: true, tentativasDeAbrir: true } },
+    },
+  })
+  if (!AINDA_PODE_ABRIR.includes(plano?.estado ?? '') || plano?.etapa?.estado !== 'detalhando') {
+    return null
+  }
+  return { ...plano, etapa: plano.etapa }
+}
+
+async function contarTentativa(planoMestreId: string, ideiaId: string, agora: Date): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const plano = await planoEsperandoAbrir(tx, planoMestreId, ideiaId)
+    if (plano === null) return
+    const tentativas = plano.etapa.tentativasDeAbrir + 1
+    await tx.etapaDoRoteiro.update({
+      where: { id: plano.etapa.id },
+      data: { tentativasDeAbrir: tentativas },
+    })
+    if (tentativas < MAX_TENTATIVAS_DE_ABRIR) return
+    await pararEtapa(tx, plano.etapa.id, 'falhas_seguidas', agora)
+    await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'sistema',
+        texto: `${mensagemDaParada(plano.etapa.chave, 'falhas_seguidas')} As demandas não abriram em ${MAX_TENTATIVAS_DE_ABRIR} tentativas seguidas.`,
+        criadaEm: agora,
+      },
+    })
+  })
+}
+
+/** O painel mudou depois do plano da etapa: o plano recomeça (`consolidando`, rodadas do zero), sem parar a etapa. */
+async function refazerOPlano(planoMestreId: string, ideiaId: string, agora: Date): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const plano = await planoEsperandoAbrir(tx, planoMestreId, ideiaId)
+    if (plano === null) return
+    await tx.revisaoDoPlanoMestre.updateMany({
+      where: { planoMestreId, estado: { in: ['invalida', 'validada', 'criticada'] } },
+      data: { estado: 'substituida' },
+    })
+    await tx.planoMestre.update({
+      where: { id: planoMestreId },
+      data: {
+        estado: 'consolidando',
+        rodadasSemODono: 0,
+        pedidoDoDono: null,
+        ultimoAvisoEm: agora,
+      },
+    })
+    await tx.etapaDoRoteiro.update({
+      where: { id: plano.etapa.id },
+      data: { tentativasDeAbrir: 0, detalhandoDesde: agora },
+    })
+    await tx.mensagemDaIdeia.create({
+      data: {
+        ideiaId,
+        autor: 'sistema',
+        texto: mensagemDoPlanoRefeito(plano.etapa.chave),
+        criadaEm: agora,
+      },
+    })
+  })
+}
+
+export const mensagemDoPlanoRefeito = (chave: string) =>
+  `O painel mudou depois do plano da etapa ${chave}; vou refazer o plano dela.`
+
+/** A etapa que não abriu para com o motivo dela (o cartão no Decidir) e a conversa diz por quê. */
 async function pararDepoisDaFalha(
   planoMestreId: string,
   ideiaId: string,
+  porque: MotivoDaParada,
   motivo: string,
   agora: Date,
 ): Promise<void> {
   await db.$transaction(async (tx) => {
-    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
-    await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
-    await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
-    await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
-    const plano = await tx.planoMestre.findUnique({
-      where: { id: planoMestreId },
-      select: { estado: true, etapa: { select: { id: true, chave: true, estado: true } } },
-    })
-    if (!AINDA_PODE_ABRIR.includes(plano?.estado ?? '') || plano?.etapa?.estado !== 'detalhando') {
-      return
-    }
-    const porque = motivo === TELA_MUDOU ? 'tela_nova' : 'falhas_seguidas'
+    const plano = await planoEsperandoAbrir(tx, planoMestreId, ideiaId)
+    if (plano === null) return
     await pararEtapa(tx, plano.etapa.id, porque, agora)
     await tx.mensagemDaIdeia.create({
       data: {
@@ -239,7 +336,7 @@ async function abrirAUmaDaEtapa(
   const ativos = projeto.repositorios.map((r) => r.id)
   const repositorioId = plano.repositorioId ?? (ativos.length === 1 ? ativos[0]! : null)
   if (repositorioId === null || !ativos.includes(repositorioId)) {
-    throw new ErroDeDominio('Escolha o repositório da demanda.')
+    throw new ErroDeDominio(ESCOLHA_O_REPOSITORIO)
   }
   if (plano.telas.length > 0) {
     await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join([...plano.telas].sort())}) ORDER BY id FOR UPDATE`
@@ -292,4 +389,6 @@ async function abrirAUmaDaEtapa(
       aprovadoAutomaticamente: true,
     },
   })
+  // o Canvas fica com o projeto (E10), como na aprovação do plano com filhas
+  await tx.canvas.updateMany({ where: { ideiaId: ideia.id }, data: { projetoId: plano.projetoId } })
 }

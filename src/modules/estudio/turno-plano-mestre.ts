@@ -1178,7 +1178,9 @@ export async function aplicarDaCriticaDoPlano(
   // liberação abre as filhas sozinha (`abrirEtapasAprovadas`, fora desta trava); sem a aprovação dele (bloqueador
   // na 3ª rodada, ou importante que pediria a decisão do dono), a etapa para com o cartão no Decidir
   if (plano.etapaId !== null && depois.estado === 'espera_o_dono') {
-    await pararEtapaDoPlano(tx, plano.etapaId, 'critico_esgotado', agora)
+    // com o aviso, o bloqueador ficou depois da 3ª rodada; sem ele, só importantes que pedem a decisão do dono
+    const motivo = depois.aviso !== null ? 'critico_esgotado' : 'importantes_sem_decisao'
+    await pararEtapaDoPlano(tx, plano.etapaId, motivo, agora)
   }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },

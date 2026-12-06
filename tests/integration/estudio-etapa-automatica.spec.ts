@@ -36,9 +36,26 @@ vi.mock('@/lib/modulos', async (original) => {
   }
 })
 
+// um erro passageiro (não de domínio) ao abrir a demanda, nas próximas `falhas.n` chamadas
+const { falhas } = vi.hoisted(() => ({ falhas: { n: 0 } }))
+vi.mock('@/modules/demandas/service', async (original) => {
+  const real = await original<typeof import('@/modules/demandas/service')>()
+  return {
+    ...real,
+    abrirDemanda: (async (...args: Parameters<typeof real.abrirDemanda>) => {
+      if (falhas.n > 0) {
+        falhas.n--
+        throw new Error('could not serialize access due to concurrent update')
+      }
+      return real.abrirDemanda(...args)
+    }) as typeof real.abrirDemanda,
+  }
+})
+
 let a: Ambiente
 
 beforeEach(async () => {
+  falhas.n = 0
   a = await prepararAmbiente('admin-etapa-automatica@local.test')
   await db.usuarioPapel.create({ data: { usuarioId: a.admin.usuarioId, papel: 'ADMIN' } })
 })
@@ -333,6 +350,7 @@ describe('aprovação sozinha do plano da etapa', () => {
 
   test('uma: a etapa pequena abre uma demanda sozinha, ligada ao plano da etapa, e a ideia segue em conversa', async () => {
     const { ideiaId, roteiroId } = await roteiroAprovado()
+    await canvasCom(ideiaId, [['aprovada']])
     const t = await pedir(min(3))
     const uma = { tipo: 'uma', resumo: 'É pequena.', criterios: ['A agenda abre.'] }
     expect(await responder(t!, uma, min(3))).toBe('aplicado')
@@ -355,6 +373,86 @@ describe('aprovação sozinha do plano da etapa', () => {
     expect(doPlano.demandas[0]!.liberadaEm).toEqual(min(4))
     expect((await etapasDo(roteiroId)).e1!.estado).toBe('em_execucao')
     expect((await db.ideia.findUniqueOrThrow({ where: { id: ideiaId } })).estado).toBe('explorando')
+    expect((await db.canvas.findUniqueOrThrow({ where: { ideiaId } })).projetoId).toBe(a.portal)
+  })
+
+  test('erro passageiro ao abrir: o próximo ciclo tenta de novo e zera a conta', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    const { e1 } = await etapasDo(roteiroId)
+    falhas.n = 1
+    expect(await abrirEtapasAprovadas(min(5))).toBe(0)
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'detalhando',
+      tentativasDeAbrir: 1,
+    })
+    expect(await db.demanda.count({ where: { ideiaId } })).toBe(0)
+    expect(await abrirEtapasAprovadas(min(6))).toBe(1)
+    expect(await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).toMatchObject({
+      estado: 'em_execucao',
+      tentativasDeAbrir: 0,
+    })
+  })
+
+  test('três erros passageiros seguidos param a etapa', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    const { e1 } = await etapasDo(roteiroId)
+    falhas.n = 3
+    for (const n of [5, 6]) {
+      await abrirEtapasAprovadas(min(n))
+      expect((await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).estado).toBe(
+        'detalhando',
+      )
+    }
+    await abrirEtapasAprovadas(min(7))
+    await paradaComCartao(ideiaId, e1!.id, 'falhas_seguidas', min(8))
+  })
+
+  test('painel mudou entre o crítico e a abertura: o plano da etapa é refeito, sem parar', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    const { e1 } = await etapasDo(roteiroId)
+    await registro(ideiaId, 'Lembrete por e-mail.', 'decisao', 'aprovada')
+    expect(await abrirEtapasAprovadas(min(5))).toBe(0)
+    expect(await db.demanda.count({ where: { ideiaId } })).toBe(0)
+    expect(await db.planoMestre.findUniqueOrThrow({ where: { etapaId: e1!.id } })).toMatchObject({
+      estado: 'consolidando',
+      rodadasSemODono: 0,
+    })
+    expect((await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e1!.id } })).estado).toBe(
+      'detalhando',
+    )
+    expect(await cartoesDeEtapa(min(5))).toEqual([])
+    const avisos = await db.mensagemDaIdeia.findMany({ where: { ideiaId, autor: 'sistema' } })
+    expect(avisos.some((m) => m.texto.includes('painel mudou'))).toBe(true)
+    const t = await pedir(min(6))
+    expect(t?.finalidade).toBe('detalhar_etapa')
+    expect(t!.detalhamento!.etapa.chave).toBe('e1')
+  })
+
+  test('repositório que saiu para a etapa com o motivo próprio', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    const { e1 } = await etapasDo(roteiroId)
+    await db.repositorioGitHub.update({
+      where: { id: a.repositorioId },
+      data: { removidoDaInstalacaoEm: min(4) },
+    })
+    expect(await abrirEtapasAprovadas(min(5))).toBe(0)
+    await paradaComCartao(ideiaId, e1!.id, 'repositorio_saiu', min(5))
+    expect((await cartoesDeEtapa(min(5)))[0]!.planejamento?.contexto).toBe(
+      'O repositório de uma demanda da etapa não está mais disponível.',
+    )
+  })
+
+  test('projeto arquivado para a etapa com o motivo próprio', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3)
+    const { e1 } = await etapasDo(roteiroId)
+    await db.projeto.update({ where: { id: a.portal }, data: { arquivadoEm: min(4) } })
+    expect(await abrirEtapasAprovadas(min(5))).toBe(0)
+    await paradaComCartao(ideiaId, e1!.id, 'projeto_arquivado', min(5))
   })
 
   test('política das filhas continua parando demanda com migração/autorização/infra (revisão #381)', async () => {
@@ -485,6 +583,18 @@ describe('paradas da etapa (spec 3.5)', () => {
     expect(DO_ROTEIRO).not.toContain((await pedir(min(10)))?.finalidade)
   })
 
+  test('importantes_sem_decisao: o crítico deixou um importante na 1ª rodada', async () => {
+    const { ideiaId, roteiroId } = await roteiroAprovado()
+    await detalharECriticar(3, {
+      veredito: 'aprovado',
+      resumo: '',
+      achados: [{ gravidade: 'media', texto: 'Sem índice por data; pode ficar lento.' }],
+    })
+    const { e1 } = await etapasDo(roteiroId)
+    await paradaComCartao(ideiaId, e1!.id, 'importantes_sem_decisao', min(5))
+    expect((await cartoesDeEtapa(min(5)))[0]!.planejamento?.contexto).not.toMatch(/três rodadas/)
+  })
+
   test('pendencia_bloqueante: pendência que bloqueia no aguarda da etapa', async () => {
     const { ideiaId, roteiroId } = await roteiroComPendencia()
     const { e1 } = await etapasDo(roteiroId)
@@ -503,7 +613,7 @@ describe('paradas da etapa (spec 3.5)', () => {
     expect(DO_ROTEIRO).not.toContain((await pedir(min(5)))?.finalidade)
   })
 
-  test('divisoes_esgotadas: retomada detalha de novo, mas não divide mais', async () => {
+  test('divisoes_esgotadas: retomada detalha de novo; dividir outra vez para de novo', async () => {
     const { ideiaId, roteiroId } = await roteiroAprovado()
     for (const n of [3, 4, 5]) {
       const t = await pedir(min(n))
@@ -513,24 +623,26 @@ describe('paradas da etapa (spec 3.5)', () => {
     await paradaComCartao(ideiaId, e5!.id, 'divisoes_esgotadas', min(6))
 
     await retomarEtapa(a.admin.usuarioId, e5!.id, min(7))
+    // a linha viva não guarda o motivo: o "não divide mais" vem da raiz (divisoes = MAX_DIVISOES)
     expect(await etapasDo(roteiroId)).toMatchObject({
-      e5: { estado: 'detalhando', detalhandoDesde: min(7) },
+      e1: { divisoes: 2 },
+      e5: { estado: 'detalhando', detalhandoDesde: min(7), motivoDaParada: null, paradaEm: null },
     })
     expect(await cartoesDeEtapa(min(7))).toEqual([])
     const t = await pedir(min(8))
     expect(t!.detalhamento!.etapa).toMatchObject({ chave: 'e5', divisoesRestantes: 0 })
-    // dividir de novo é resposta fora do contrato: conta falha, nada muda no roteiro
-    await responder(t!, DIVIDIR, min(8))
+    expect(await responder(t!, DIVIDIR, min(8))).toBe('aplicado')
     const depois = await etapasDo(roteiroId)
     expect(Object.keys(depois).sort()).toEqual(['e1', 'e2', 'e3', 'e4', 'e5', 'e6'])
-    expect(depois.e5!.estado).toBe('detalhando')
+    expect(depois.e5).toMatchObject({ estado: 'parada', motivoDaParada: 'divisoes_esgotadas' })
     expect(
       (await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })).falhou,
-    ).toBe(true)
-    // plano ou uma seguem normalmente
-    const t2 = await pedir(min(24 * 60))
+    ).toBe(false)
+    // retomada de novo, o plano segue normalmente
+    await retomarEtapa(a.admin.usuarioId, e5!.id, min(9))
+    const t2 = await pedir(min(10))
     expect(t2!.detalhamento!.etapa.chave).toBe('e5')
-    expect(await responder(t2!, plano(), min(24 * 60))).toBe('aplicado')
+    expect(await responder(t2!, plano(), min(10))).toBe('aplicado')
     expect((await db.planoMestre.findUniqueOrThrow({ where: { etapaId: e5!.id } })).estado).toBe(
       'em_critica',
     )

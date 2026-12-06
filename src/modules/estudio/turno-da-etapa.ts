@@ -560,8 +560,6 @@ export async function aplicarDetalhamento(
   }
   const r = respostaDoDetalhamentoSchema.safeParse(semPedidosDeFerramenta(saida))
   if (!r.success) return false
-  // retomada depois de esgotar as divisões: só `plano_mestre` ou `uma` valem (dividir conta como falha)
-  if (r.data.tipo === 'dividir' && etapa.motivoDaParada === 'divisoes_esgotadas') return false
   if (r.data.tipo === 'dividir') {
     await dividirEtapa(tx, turno, etapa, plano, r.data, { modelo, agora, ideiaId })
   } else {

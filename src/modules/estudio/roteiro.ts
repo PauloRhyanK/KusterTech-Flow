@@ -20,21 +20,28 @@ export type EstadoDaEtapa = (typeof ESTADOS_DA_ETAPA)[number]
 /** Por que uma etapa parou e espera o dono (spec 3.5; `falhas_seguidas`: o detalhamento falhou 3 vezes seguidas). */
 export const MOTIVOS_DA_PARADA = [
   'critico_esgotado',
+  'importantes_sem_decisao',
   'pendencia_bloqueante',
   'tela_nova',
   'divisoes_esgotadas',
   'base_nao_foi_ao_ar',
   'falhas_seguidas',
+  'repositorio_saiu',
+  'projeto_arquivado',
 ] as const
 export type MotivoDaParada = (typeof MOTIVOS_DA_PARADA)[number]
 
 const TEXTO_DA_PARADA: Record<MotivoDaParada, string> = {
   critico_esgotado: 'O crítico não aprovou o plano da etapa em três rodadas.',
+  importantes_sem_decisao:
+    'O crítico deixou pontos importantes no plano da etapa que pedem a sua decisão.',
   pendencia_bloqueante: 'A etapa espera uma pendência que bloqueia. Responda no Estúdio.',
   tela_nova: 'A etapa precisa de uma tela que ainda não foi aprovada.',
   divisoes_esgotadas: 'A etapa pediu para ser dividida de novo, além do limite.',
   base_nao_foi_ao_ar: 'Uma demanda da base foi encerrada sem ir ao ar.',
   falhas_seguidas: 'Não consegui seguir com a etapa sozinho. Veja a conversa da ideia.',
+  repositorio_saiu: 'O repositório de uma demanda da etapa não está mais disponível.',
+  projeto_arquivado: 'O projeto foi arquivado: a etapa não abre demandas.',
 }
 
 /** O motivo da parada em português, para o cartão do Decidir. */
