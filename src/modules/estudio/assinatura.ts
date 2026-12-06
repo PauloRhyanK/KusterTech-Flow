@@ -22,6 +22,7 @@ const ehTexto = (b: Uint8Array) => b.length > 0 && !b.includes(0)
 const REGRAS: Record<string, (b: Uint8Array) => boolean> = {
   'text/plain': ehTexto,
   'text/markdown': ehTexto,
+  'text/csv': ehTexto,
   'application/pdf': ehPdf,
   'audio/webm': ehEbml,
   'video/webm': ehEbml,
@@ -42,6 +43,17 @@ const REGRAS: Record<string, (b: Uint8Array) => boolean> = {
 export function confereAssinatura(mime: string, inicio: Uint8Array): boolean {
   const regra = REGRAS[mime]
   return regra !== undefined && regra(inicio)
+}
+
+/** O arquivo inteiro é texto UTF-8 válido, sem byte NUL? (a assinatura só olha o começo) */
+export function ehTextoUtf8(bytes: Uint8Array): boolean {
+  if (bytes.length === 0 || bytes.includes(0)) return false
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
