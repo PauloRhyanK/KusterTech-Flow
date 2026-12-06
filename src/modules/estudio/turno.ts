@@ -50,7 +50,13 @@ import {
   type Papel,
 } from './especialistas'
 import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
-import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
+import type { PacoteNoTurno } from './indice-do-pacote'
+import {
+  fontesEntregues,
+  pacotesDaIdeia,
+  reunioesDaIdeia,
+  type ReuniaoDeFora,
+} from './reunioes-da-ideia'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -156,6 +162,8 @@ export interface PacoteDaConversa {
   reunioes: ReuniaoNoPacote[]
   /** As que não couberam (mais de 3, ou sem espaço no teto): o parceiro diz ao dono, nunca finge que leu. */
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 /**
@@ -191,6 +199,8 @@ export interface PacoteDoEspecialista {
   canvas: { telas: { id: string; nome: string; trilha: string; versao: number | null }[] } | null
   reunioes: ReuniaoNoPacote[]
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -533,6 +543,7 @@ async function montarPacote(
       : null
   const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
   const { reunioes, deFora: reunioesDeFora } = await reunioesDaIdeia(tx, ideia.id)
+  const pacotes = await pacotesDaIdeia(tx, ideia.id)
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
       { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
@@ -580,6 +591,7 @@ async function montarPacote(
       canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
       reunioes,
       reunioesDeFora,
+      pacotes,
     },
   }
 }
@@ -1174,6 +1186,7 @@ async function montarPacoteDoEspecialista(
         : null,
       reunioes: base.reunioes,
       reunioesDeFora: base.reunioesDeFora,
+      pacotes: base.pacotes,
     },
   }
 }

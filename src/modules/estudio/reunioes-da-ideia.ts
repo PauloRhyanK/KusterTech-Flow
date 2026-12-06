@@ -20,6 +20,7 @@ import {
   type TrechoParaOuvir,
 } from '@/modules/conhecimento/reunioes'
 import type { FonteEntregue } from './contrato'
+import { montarIndice, type PacoteNoTurno } from './indice-do-pacote'
 import { ehAudioCurto, escopoPermitido, lerEscopo, podeVerIdeia, type EscopoDaIdeia } from './model'
 import { TRAVA_DA_IDEIA } from './service'
 
@@ -255,6 +256,8 @@ export async function reunioesDaIdeia(
     tx.fonteDeConhecimento.findMany({
       where: {
         ideiaId,
+        // as fontes de um pacote não disputam as vagas: o índice do pacote as cobre
+        pacoteId: null,
         estado: { not: 'removida' },
         revisoes: { some: { fragmentos: { some: {} } } },
       },
@@ -409,4 +412,48 @@ export async function fontesCitadasNaIdeia(
     })
   }
   return saida
+}
+
+/**
+ * Os pacotes ativos da ideia como o turno os leva: o índice de todos os arquivos (fontes não removidas) e o
+ * README da raiz inteiro. O texto vem dos fragmentos da revisão mais recente; sem fragmentos (PDF esperando o
+ * K2) o arquivo fica "processando".
+ */
+export async function pacotesDaIdeia(tx: Tx, ideiaId: string): Promise<PacoteNoTurno[]> {
+  const pacotes = await tx.pacoteDaIdeia.findMany({
+    where: { ideiaId, estado: 'ativo' },
+    orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      titulo: true,
+      fontes: {
+        where: { estado: { not: 'removida' }, caminho: { not: null } },
+        orderBy: { caminho: 'asc' },
+        select: {
+          caminho: true,
+          revisoes: {
+            orderBy: { numero: 'desc' },
+            take: 1,
+            select: {
+              fragmentos: { orderBy: { ordem: 'asc' }, select: { texto: true } },
+            },
+          },
+        },
+      },
+    },
+  })
+  return pacotes.map(
+    (p) =>
+      montarIndice({
+        id: p.id,
+        titulo: p.titulo,
+        arquivos: p.fontes.map((f) => {
+          const fragmentos = f.revisoes[0]?.fragmentos ?? []
+          return {
+            caminho: f.caminho!,
+            texto: fragmentos.length === 0 ? null : fragmentos.map((x) => x.texto).join('\n\n'),
+          }
+        }),
+      }).pacote,
+  )
 }

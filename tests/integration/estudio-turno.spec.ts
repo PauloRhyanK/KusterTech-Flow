@@ -386,6 +386,115 @@ describe('pacote da conversa', () => {
   })
 })
 
+describe('pacote anexado no turno', () => {
+  async function anexarPacote(
+    ideiaId: string,
+    arquivos: { caminho: string; texto: string | null; tipo?: string }[],
+    estado = 'ativo',
+  ): Promise<string> {
+    const pacote = await db.pacoteDaIdeia.create({
+      data: {
+        ideiaId,
+        titulo: 'cais.zip',
+        criadoPorId: admin.usuarioId,
+        naoEntraram: [],
+        estado,
+      },
+    })
+    for (const [i, a] of arquivos.entries()) {
+      await db.fonteDeConhecimento.create({
+        data: {
+          titulo: a.caminho,
+          tipo: a.tipo ?? 'documento',
+          ideiaId,
+          pacoteId: pacote.id,
+          caminho: a.caminho,
+          estado: 'disponivel',
+          criadaEm: min(i),
+          criadaPorId: admin.usuarioId,
+          revisoes: {
+            create: {
+              numero: 1,
+              hash: `h-${randomUUID()}`,
+              tamanho: a.texto?.length ?? 0,
+              mime: 'text/markdown',
+              caminho: null,
+              fragmentos: a.texto === null ? undefined : { create: [{ ordem: 0, texto: a.texto }] },
+            },
+          },
+        },
+      })
+    }
+    return pacote.id
+  }
+
+  test('o turno da conversa leva pacotes[] com 37 entradas e o README inteiro', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const arquivos = Array.from({ length: 36 }, (_, i) => ({
+      caminho: `cais/doc-${i}.md`,
+      texto: `# Documento ${i}\ncorpo`,
+    }))
+    arquivos.push({ caminho: 'cais/00-README.md', texto: '# Ordem\nleia primeiro' })
+    const pacoteId = await anexarPacote(ideiaId, arquivos)
+    const p = conversa(await pedir())
+    expect(p.pacotes).toHaveLength(1)
+    expect(p.pacotes[0]).toMatchObject({ pacoteId, titulo: 'cais.zip', pastas: null })
+    expect(p.pacotes[0]!.indice).toHaveLength(37)
+    expect(p.pacotes[0]!.readme).toBe('# Ordem\nleia primeiro')
+    expect(p.pacotes[0]!.indice).toContainEqual({
+      caminho: 'cais/doc-3.md',
+      titulo: 'Documento 3',
+      tamanho: 'corpo'.length + '# Documento 3\n'.length,
+      estado: 'pronto',
+    })
+  })
+
+  test('fonte de pacote não ocupa vaga de reunioesDaIdeia; PDF sem texto fica processando; pacote removido sai', async () => {
+    const ideiaId = await ideiaEmConversa()
+    await anexarPacote(ideiaId, [
+      { caminho: 'a.md', texto: 'a' },
+      { caminho: 'b.md', texto: 'b' },
+      { caminho: 'c.md', texto: 'c' },
+      { caminho: 'd.md', texto: 'd' },
+      { caminho: 'e.pdf', texto: null, tipo: 'pdf' },
+    ])
+    await anexarPacote(ideiaId, [{ caminho: 'z.md', texto: 'z' }], 'removido')
+    await db.fonteDeConhecimento.create({
+      data: {
+        titulo: 'Avulso',
+        tipo: 'documento',
+        ideiaId,
+        estado: 'disponivel',
+        criadaEm: min(-30),
+        criadaPorId: admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: `h-${randomUUID()}`,
+            tamanho: 5,
+            mime: 'text/plain',
+            fragmentos: { create: [{ ordem: 0, texto: 'Texto avulso.' }] },
+          },
+        },
+      },
+    })
+    const p = conversa(await pedir())
+    expect(p.reunioes.map((r) => r.titulo)).toEqual(['Avulso'])
+    expect(p.reunioesDeFora).toEqual([])
+    expect(p.pacotes).toHaveLength(1)
+    expect(p.pacotes[0]!.indice).toHaveLength(5)
+    expect(p.pacotes[0]!.indice!.find((e) => e.caminho === 'e.pdf')).toMatchObject({
+      estado: 'processando',
+      tamanho: 0,
+    })
+  })
+
+  test('sem pacote, pacotes[] é vazio', async () => {
+    await ideiaEmConversa()
+    expect(conversa(await pedir()).pacotes).toEqual([])
+  })
+})
+
 describe('resultado do turno', () => {
   test('resultado válido grava a mensagem do parceiro, as decisões como proposta e a pergunta como pendência', async () => {
     const ideiaId = await ideiaEmConversa()

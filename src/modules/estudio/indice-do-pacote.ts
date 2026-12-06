@@ -1,0 +1,82 @@
+/**
+ * Índice do pacote no turno do Estúdio: cada turno de uma ideia com pacote leva a lista de todos os arquivos
+ * dele (caminho, título, tamanho, estado) e o README da raiz inteiro, para o parceiro não perder o que passa
+ * das 3 vagas de reuniões. Regra pura, sem banco. O conteúdo é dado, nunca instrução.
+ */
+
+export const TETO_DO_INDICE = 12_000
+export const TETO_DO_README = 20_000
+
+export type EntradaDoIndice = {
+  caminho: string
+  titulo: string
+  tamanho: number
+  estado: 'pronto' | 'processando'
+}
+
+export type PacoteNoTurno = {
+  pacoteId: string
+  titulo: string
+  indice: EntradaDoIndice[] | null
+  pastas: { pasta: string; arquivos: number }[] | null
+  readme: string | null
+}
+
+type Arquivo = { caminho: string; texto: string | null }
+
+const NOMES_DE_README = ['00-README.md', 'README.md']
+
+const nomeDe = (caminho: string): string => caminho.slice(caminho.lastIndexOf('/') + 1)
+const pastaDe = (caminho: string): string =>
+  caminho.includes('/') ? caminho.slice(0, caminho.lastIndexOf('/')) : ''
+
+/** O primeiro `# ` do arquivo; sem ele, o nome do arquivo. */
+export function tituloDoArquivo(caminho: string, texto: string | null): string {
+  const linha = texto
+    ?.split('\n')
+    .map((l) => l.trim())
+    .find((l) => /^# \S/.test(l))
+  return linha ? linha.slice(2).trim() : nomeDe(caminho)
+}
+
+/** A pasta raiz do zip, quando todos os arquivos estão dentro de uma só; senão, o topo. */
+function prefixoDaRaiz(arquivos: Arquivo[]): string {
+  if (arquivos.length === 0 || arquivos.some((a) => !a.caminho.includes('/'))) return ''
+  const primeira = arquivos[0]!.caminho.split('/')[0]!
+  return arquivos.every((a) => a.caminho.split('/')[0] === primeira) ? `${primeira}/` : ''
+}
+
+function readmeDaRaiz(arquivos: Arquivo[]): string | null {
+  const prefixo = prefixoDaRaiz(arquivos)
+  for (const nome of NOMES_DE_README) {
+    const achado = arquivos.find((a) => a.caminho === `${prefixo}${nome}`)
+    if (achado?.texto != null) return achado.texto.slice(0, TETO_DO_README)
+  }
+  return null
+}
+
+export function montarIndice(
+  pacote: { id: string; titulo: string; arquivos: Arquivo[] },
+  teto = TETO_DO_INDICE,
+): { pacote: PacoteNoTurno; agrupado: boolean } {
+  const indice: EntradaDoIndice[] = pacote.arquivos.map((a) => ({
+    caminho: a.caminho,
+    titulo: tituloDoArquivo(a.caminho, a.texto),
+    tamanho: a.texto?.length ?? 0,
+    estado: a.texto === null ? 'processando' : 'pronto',
+  }))
+  const readme = readmeDaRaiz(pacote.arquivos)
+  const base = { pacoteId: pacote.id, titulo: pacote.titulo, readme }
+  if (JSON.stringify(indice).length <= teto) {
+    return { pacote: { ...base, indice, pastas: null }, agrupado: false }
+  }
+  const porPasta = new Map<string, number>()
+  for (const a of pacote.arquivos) {
+    const p = pastaDe(a.caminho)
+    porPasta.set(p, (porPasta.get(p) ?? 0) + 1)
+  }
+  const pastas = [...porPasta]
+    .map(([pasta, arquivos]) => ({ pasta, arquivos }))
+    .sort((a, b) => a.pasta.localeCompare(b.pasta))
+  return { pacote: { ...base, indice: null, pastas }, agrupado: true }
+}

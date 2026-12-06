@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vit
 import { POST } from '@/app/api/estudio/ideias/[id]/pacote/route'
 import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { reunioesDaIdeia } from '@/modules/estudio/reunioes-da-ideia'
+import { pacotesDaIdeia, reunioesDaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { lerZip } from '@/modules/estudio/pacote'
 import { obterConversa } from '@/modules/estudio/queries'
 import { anexarPacote, removerPacote } from '@/modules/estudio/pacote-service'
@@ -170,7 +170,9 @@ describe('anexarPacote', () => {
       AGORA,
     )
     await db.$transaction(async (tx) => {
-      expect((await reunioesDaIdeia(tx, ideiaId)).reunioes.length).toBeGreaterThan(0)
+      // as fontes do pacote saem das vagas de reuniões; o índice do pacote as cobre
+      expect(await reunioesDaIdeia(tx, ideiaId)).toEqual({ reunioes: [], deFora: [] })
+      expect((await pacotesDaIdeia(tx, ideiaId))[0]?.indice).toHaveLength(3)
     })
     await removerPacote(admin, r.pacoteId, AGORA)
     expect(
@@ -182,7 +184,7 @@ describe('anexarPacote', () => {
       'removido',
     )
     await db.$transaction(async (tx) => {
-      expect(await reunioesDaIdeia(tx, ideiaId)).toEqual({ reunioes: [], deFora: [] })
+      expect(await pacotesDaIdeia(tx, ideiaId)).toEqual([])
     })
   })
 })

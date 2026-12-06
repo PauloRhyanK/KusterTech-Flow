@@ -45,7 +45,13 @@ import {
   type MotivoDaConsolidacao,
   type VezDoPlanoMestre,
 } from './plano-mestre'
-import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
+import type { PacoteNoTurno } from './indice-do-pacote'
+import {
+  fontesEntregues,
+  pacotesDaIdeia,
+  reunioesDaIdeia,
+  type ReuniaoDeFora,
+} from './reunioes-da-ideia'
 import { TRAVA_DA_IDEIA } from './service'
 import {
   falhasSemACota,
@@ -89,6 +95,8 @@ export interface PacoteDaConsolidacao {
   /** Reuniões anexadas e fontes da ideia já transcritas (E16): dado para dividir o trabalho. */
   reunioes: ReuniaoNoPacote[]
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 export interface DecisaoNoPacote {
@@ -317,6 +325,7 @@ async function partesDoPacote(tx: Tx, ideia: LinhaDaIdeia, plano: LinhaDoPlano) 
   }
   const lerProjeto = escopo.projetos.includes(plano.projetoId)
   const reunioes = await reunioesDaIdeia(tx, ideia.id)
+  const pacotes = await pacotesDaIdeia(tx, ideia.id)
   const padrao =
     projeto.repositorios.find((r) => r.id === plano.repositorioId) ?? projeto.repositorios[0]
   return {
@@ -350,6 +359,7 @@ async function partesDoPacote(tx: Tx, ideia: LinhaDaIdeia, plano: LinhaDoPlano) 
     // a cópia só leitura do projeto, como na conversa: só com o projeto no escopo da ideia
     repositorio: lerProjeto ? (padrao?.nomeCompleto ?? null) : null,
     reunioes,
+    pacotes,
   }
 }
 
@@ -409,6 +419,7 @@ async function montarPacoteDaConsolidacao(
     repositorio: partes.repositorio,
     reunioes: partes.reunioes.reunioes,
     reunioesDeFora: partes.reunioes.deFora,
+    pacotes: partes.pacotes,
   }
 }
 
