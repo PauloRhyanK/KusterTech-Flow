@@ -3,7 +3,7 @@ import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { abrirDemanda, conferirTelasPeloPaulo, retomarDemanda } from '@/modules/demandas/service'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
-import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
+import { descartarEtapa, registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import {
   gravarModeloForcado,
   planejarModeloMaisForte,
@@ -484,6 +484,196 @@ describe('sincronizarDemandasV2', () => {
     const etapa = await db.etapaOperacional.findFirstOrThrow()
     expect(etapa.estado).toBe('pendente')
     expect(etapa.orcamentoDesde.getTime()).toBeGreaterThan(antes.getTime())
+  })
+
+  test('descartar uma parte com outra já mergeada: quem dependia dela sai junto e a demanda entrega o que entrou', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const rodape = await db.etapaOperacional.findFirstOrThrow()
+    const nova = (chave: string, dependeDe: string[], estado = 'pendente') =>
+      db.etapaOperacional.create({
+        data: {
+          revisaoId: rodape.revisaoId,
+          chave,
+          tipo: 'implementacao',
+          papel: 'engenheiro',
+          instrucoes: `Faça ${chave}.`,
+          verificacao: 'pnpm test',
+          repositorioId,
+          arquivos: [`src/${chave}/**`],
+          dependeDe,
+          estado,
+        },
+      })
+    const quebrada = await nova('quebrada', [], 'bloqueada')
+    await nova('filha', ['quebrada'])
+    await nova('neta', ['filha'])
+    await db.etapaOperacional.update({
+      where: { id: rodape.id },
+      data: { estado: 'mergeada', prUrl: PR },
+    })
+    await db.pullRequestGitHub.create({
+      data: {
+        repositorioId,
+        githubId: BigInt(78),
+        numero: 301,
+        titulo: 'fabrica: rodape',
+        estado: 'MERGEADO',
+        rascunho: false,
+        urlHtml: PR,
+        branch: 'fabrica/x',
+        shaHead: 'd'.repeat(40),
+        shaMerge: SHA,
+        issuesReferenciadas: [],
+        mergeadoNoGitHub: AGORA,
+        atualizadoNoGitHub: AGORA,
+        sincronizadoEm: AGORA,
+      } as never,
+    })
+
+    await db.$transaction((tx) => descartarEtapa(tx, quebrada.id, AGORA, admin.usuarioId))
+    const estados = Object.fromEntries(
+      (await db.etapaOperacional.findMany()).map((e) => [e.chave, [e.estado, e.motivo]]),
+    )
+    expect(estados.quebrada).toEqual(['cancelada', 'descartada pelo dono'])
+    expect(estados.filha).toEqual(['cancelada', 'dependia de parte descartada pelo dono'])
+    expect(estados.neta).toEqual(['cancelada', 'dependia de parte descartada pelo dono'])
+    // outra parte entrou: a demanda não é encerrada, segue com o que foi mergeado
+    await sincronizarDemandasV2(AGORA)
+    const d = await demanda(id)
+    expect(await eventos(id)).toEqual(expect.arrayContaining(['parte_feita', 'etapa_concluida']))
+    expect(d.espera).toBeNull()
+    expect(d.etapaAtual).toBe('no_ar')
+  })
+
+  test('descartar a parte de que as outras dependiam, sem nada mergeado: todas saem e a demanda é encerrada', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const rodape = await db.etapaOperacional.findFirstOrThrow()
+    await db.etapaOperacional.update({ where: { id: rodape.id }, data: { estado: 'bloqueada' } })
+    await db.etapaOperacional.create({
+      data: {
+        revisaoId: rodape.revisaoId,
+        chave: 'filha',
+        tipo: 'implementacao',
+        papel: 'engenheiro',
+        instrucoes: 'Faça a filha.',
+        verificacao: 'pnpm test',
+        repositorioId,
+        arquivos: ['src/filha/**'],
+        dependeDe: [rodape.chave],
+      },
+    })
+    await db.$transaction((tx) => descartarEtapa(tx, rodape.id, AGORA, admin.usuarioId))
+    expect((await db.etapaOperacional.findMany()).map((e) => e.estado)).toEqual([
+      'cancelada',
+      'cancelada',
+    ])
+    expect((await db.demanda.findUniqueOrThrow({ where: { id } })).encerrada).toBe('descartada')
+  })
+
+  test('descartar o código quando só sobrou leitura concluída: a demanda é encerrada, não fica travada', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const rodape = await db.etapaOperacional.findFirstOrThrow()
+    await db.etapaOperacional.update({ where: { id: rodape.id }, data: { estado: 'bloqueada' } })
+    await db.etapaOperacional.create({
+      data: {
+        revisaoId: rodape.revisaoId,
+        chave: 'ler',
+        tipo: 'leitura',
+        papel: 'engenheiro',
+        instrucoes: 'Leia.',
+        verificacao: '',
+        repositorioId,
+        arquivos: [],
+        dependeDe: [],
+        estado: 'concluida',
+      },
+    })
+    await db.$transaction((tx) => descartarEtapa(tx, rodape.id, AGORA, admin.usuarioId))
+    expect((await db.demanda.findUniqueOrThrow({ where: { id } })).encerrada).toBe('descartada')
+  })
+
+  test('versão nova do plano que repete a chave descartada não ressuscita a parte', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const rodape = await db.etapaOperacional.findFirstOrThrow()
+    const definicao = (chave: string, arquivos: string[]) => ({
+      chave,
+      tipo: 'implementacao' as const,
+      papel: 'engenheiro',
+      instrucoes: `Faça ${chave}.`,
+      verificacao: 'pnpm test',
+      repositorioId,
+      arquivos,
+      dependeDe: [],
+      prioridade: 0,
+    })
+    const quebrada = await db.etapaOperacional.create({
+      data: {
+        ...definicao('quebrada', ['src/quebrada/**']),
+        revisaoId: rodape.revisaoId,
+        estado: 'bloqueada',
+      },
+    })
+    await db.etapaOperacional.update({
+      where: { id: rodape.id },
+      data: { estado: 'mergeada', prUrl: PR },
+    })
+    const filhaVelha = await db.etapaOperacional.create({
+      data: {
+        ...definicao('filha', ['src/filha/**']),
+        dependeDe: ['quebrada'],
+        revisaoId: rodape.revisaoId,
+      },
+    })
+    await db.$transaction((tx) => descartarEtapa(tx, quebrada.id, AGORA, admin.usuarioId))
+    expect(
+      (await db.etapaOperacional.findUniqueOrThrow({ where: { id: filhaVelha.id } })).motivo,
+    ).toBe('dependia de parte descartada pelo dono')
+
+    // um ajuste do plano que ainda lista a parte descartada e acrescenta outras
+    await registrarPlanoAprovado(admin, {
+      demandaId: id,
+      conteudo: { objetivo: 'y', triagem: { risco: 'baixo', mexeEm: 'rodapé' } },
+      etapas: [
+        {
+          chave: rodape.chave,
+          tipo: 'implementacao',
+          papel: rodape.papel,
+          instrucoes: rodape.instrucoes,
+          verificacao: rodape.verificacao,
+          repositorioId,
+          arquivos: rodape.arquivos,
+          dependeDe: [],
+          prioridade: 0,
+        },
+        definicao('quebrada', ['src/quebrada/**']),
+        definicao('extra', ['src/extra/**']),
+        // depende da descartada: sairia pendente para sempre
+        { ...definicao('presa', ['src/presa/**']), dependeDe: ['quebrada'] },
+        // dependia da descartada na versão anterior e saiu junto; agora não depende mais: nasce de novo
+        definicao('filha', ['src/filha/**']),
+      ],
+    })
+    const etapas = await db.etapaOperacional.findMany({
+      where: { revisao: { estado: 'aprovada' } },
+      orderBy: { chave: 'asc' },
+      select: { chave: true, estado: true, motivo: true, id: true },
+    })
+    expect(etapas.map((e) => [e.chave, e.estado, e.motivo])).toEqual([
+      ['extra', 'pendente', null],
+      ['filha', 'pendente', null],
+      ['presa', 'cancelada', 'dependia de parte descartada pelo dono'],
+      ['quebrada', 'cancelada', 'descartada pelo dono'],
+      [rodape.chave, 'mergeada', null],
+    ])
+    expect(etapas.find((e) => e.chave === 'filha')!.id).not.toBe(filhaVelha.id)
+    expect(etapas.find((e) => e.chave === 'quebrada')).toMatchObject({
+      id: quebrada.id,
+      motivo: 'descartada pelo dono',
+    })
   })
 
   test('a trava da máquina que vai ao dono: a demanda trava de novo com o motivo novo (vira item do Decidir)', async () => {

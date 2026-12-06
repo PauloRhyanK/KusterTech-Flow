@@ -42,6 +42,8 @@ import {
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
   type TipoDaEtapa,
+  MOTIVO_DEPENDIA_DA_DESCARTADA,
+  MOTIVO_DESCARTADA_PELO_DONO,
 } from './etapas'
 import {
   REVISOES_PENDENTES,
@@ -1138,6 +1140,7 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
         select: {
           id: true,
           estado: true,
+          motivo: true,
           chave: true,
           tipo: true,
           papel: true,
@@ -1154,12 +1157,49 @@ async function aprovadaVigente(tx: Tx, planoId: string) {
 }
 
 const FINAIS_DA_ETAPA: readonly string[] = ['mergeada', 'concluida', 'cancelada']
-const ENTROU: readonly string[] = ['mergeada', 'concluida']
+const SEM_COMECAR: readonly string[] = ['pendente', 'bloqueada']
+
+/**
+ * Quem depende de uma parte que o dono descartou nunca ficaria elegível (a dependência precisa entrar): sai junto,
+ * em cascata. Só quem ainda não começou: a etapa em execução ou nos gates segue. Vale ao descartar e ao aprovar
+ * uma versão nova que repete a chave descartada.
+ */
+async function cancelarQuemDependeDasDescartadas(tx: Tx, revisaoId: string): Promise<void> {
+  const daRevisao = await tx.etapaOperacional.findMany({
+    where: { revisaoId },
+    select: { id: true, chave: true, estado: true, motivo: true, dependeDe: true },
+  })
+  const fora = new Set(
+    daRevisao
+      .filter((x) => x.estado === 'cancelada' && x.motivo === MOTIVO_DESCARTADA_PELO_DONO)
+      .map((x) => x.chave),
+  )
+  const ids: string[] = []
+  for (let mudou = true; mudou;) {
+    mudou = false
+    for (const x of daRevisao) {
+      if (fora.has(x.chave) || !SEM_COMECAR.includes(x.estado)) continue
+      if (!x.dependeDe.some((d) => fora.has(d))) continue
+      fora.add(x.chave)
+      ids.push(x.id)
+      mudou = true
+    }
+  }
+  if (ids.length === 0) return
+  await tx.etapaOperacional.updateMany({
+    where: { id: { in: ids }, estado: { in: [...SEM_COMECAR] } },
+    data: { estado: 'cancelada', motivo: MOTIVO_DEPENDIA_DA_DESCARTADA, proximaTentativaEm: null },
+  })
+  await tx.itemDaFila.updateMany({
+    where: { etapaId: { in: ids }, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado: 'cancelado', motivo: MOTIVO_DEPENDIA_DA_DESCARTADA },
+  })
+}
 
 /**
  * O dono descartou a etapa (F3, "Descartar" da parte que não sai): ela é cancelada e sai da fila do main (o
- * avaliador fecha o PR dela). Se nenhuma parte do plano aprovado entrou e todas terminaram, a demanda é
- * encerrada como descartada (o mesmo evento de "Encerrar a demanda"), na mesma transação.
+ * avaliador fecha o PR dela), e quem dependia dela e ainda não começou sai junto. Se todas terminaram e nenhum
+ * código do plano aprovado entrou, a demanda é encerrada como descartada (o mesmo evento de "Encerrar a demanda"), na mesma transação.
  */
 export async function descartarEtapa(
   tx: Tx,
@@ -1179,20 +1219,23 @@ export async function descartarEtapa(
   if (!e) throw new ErroDeDominio('Etapa não encontrada.')
   const { count } = await tx.etapaOperacional.updateMany({
     where: { id: etapaId, estado: e.estado, NOT: { estado: { in: [...FINAIS_DA_ETAPA] } } },
-    data: { estado: 'cancelada', motivo: 'descartada pelo dono', proximaTentativaEm: null },
+    data: { estado: 'cancelada', motivo: MOTIVO_DESCARTADA_PELO_DONO, proximaTentativaEm: null },
   })
   if (count === 0) throw new ErroDeDominio('Esta parte já terminou.')
   await tx.itemDaFila.updateMany({
     where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
-    data: { estado: 'cancelado', motivo: 'descartada pelo dono' },
+    data: { estado: 'cancelado', motivo: MOTIVO_DESCARTADA_PELO_DONO },
   })
+  await cancelarQuemDependeDasDescartadas(tx, e.revisaoId)
   if (e.revisao.estado !== 'aprovada') return
   const irmas = await tx.etapaOperacional.findMany({
     where: { revisaoId: e.revisaoId },
     select: { estado: true },
   })
   const terminou = irmas.every((x) => FINAIS_DA_ETAPA.includes(x.estado))
-  if (!terminou || irmas.some((x) => ENTROU.includes(x.estado))) return
+  // só código mergeado segura a demanda aberta: com leitura ou desenho concluídos e o código descartado, não
+  // sobra nada para publicar, e a demanda ficaria travada com o motivo da etapa que já saiu
+  if (!terminou || irmas.some((x) => x.estado === 'mergeada')) return
   const r = await registrarEventoNa(tx, {
     demandaId: e.revisao.plano.demandaId,
     idExterno: `descartada:${etapaId}`,
@@ -1237,6 +1280,15 @@ async function materializar(
     })),
   )
   const reaproveitadas = new Set<string>()
+  // a parte que o dono descartou continua descartada numa versão nova que repete a chave (ajuste do plano que
+  // não é sobre ela): a mesma linha passa adiante, cancelada. Para refazê-la, o plano usa outra chave.
+  const descartadas = new Map(
+    (anterior?.etapas ?? [])
+      // só a que o dono descartou: a que saiu por depender dela nasce de novo da definição nova (e sai de novo,
+      // logo abaixo, se ainda depender)
+      .filter((e) => e.estado === 'cancelada' && e.motivo === MOTIVO_DESCARTADA_PELO_DONO)
+      .map((e) => [e.chave, e.id]),
+  )
   // F3: a aprovação que substitui uma parte estourada marca as etapas novas (o próximo estouro vai ao dono),
   // venha a versão do turno do orçamento ou do ajuste do crítico que veio depois
   const doOrcamento =
@@ -1265,6 +1317,13 @@ async function materializar(
           dependeDe: et.dependeDe,
           arquivos: et.arquivos,
         },
+      })
+    } else if (descartadas.has(et.chave)) {
+      const descartada = descartadas.get(et.chave)!
+      reaproveitadas.add(descartada)
+      await tx.etapaOperacional.update({
+        where: { id: descartada },
+        data: { revisaoId: revisao.id },
       })
     } else {
       await tx.etapaOperacional.create({
@@ -1297,6 +1356,7 @@ async function materializar(
     })
     await tx.revisaoDoPlano.update({ where: { id: anterior.id }, data: { estado: 'substituida' } })
   }
+  if (descartadas.size > 0) await cancelarQuemDependeDasDescartadas(tx, revisao.id)
   await tx.revisaoDoPlano.update({
     where: { id: revisao.id },
     data: {
