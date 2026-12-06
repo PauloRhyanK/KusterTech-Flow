@@ -450,6 +450,35 @@ describe('planejamento (M4b)', () => {
     ])
   })
 
+  test('crítico que reprova três versões seguidas: a terceira fica para o dono aprovar assim mesmo', async () => {
+    let agora = AGORA
+    const passo = () => (agora = new Date(agora.getTime() + 60_000))
+    const ajustar = {
+      veredito: 'ajustar',
+      resumo: 'falta o teste',
+      achados: [{ gravidade: 'alta', texto: 'Falta teste em src/custos.ts:10.' }],
+    }
+    for (let i = 0; i < 3; i++) {
+      const t = await pegarTurno(w1, passo())
+      expect(t).toMatchObject({ finalidade: 'planejar' })
+      await responder(t!.execucaoId, saida(plano('medio')), passo())
+      const c = await pegarTurno(w1, passo())
+      expect(c).toMatchObject({ finalidade: 'criticar' })
+      await responder(c!.execucaoId, { tipo: 'turno', modelo: 'sonnet', saida: ajustar }, passo())
+    }
+    const ultima = await db.revisaoDoPlano.findFirstOrThrow({ orderBy: { numero: 'desc' } })
+    expect(ultima).toMatchObject({ numero: 3, estado: 'criticada' })
+    // parou de dar voltas: nenhum turno novo, e o dono aprova a versão que viu
+    expect(await pegarTurno(w1, passo())).toBeNull()
+    const mensagem = await db.mensagemDoPlanejamento.findFirstOrThrow({ orderBy: { seq: 'desc' } })
+    expect(mensagem.texto).toContain('Você pode aprovar assim mesmo')
+    await aprovarRevisao(admin, { revisaoId: ultima.id, hash: ultima.hash })
+    expect(await db.revisaoDoPlano.findUniqueOrThrow({ where: { id: ultima.id } })).toMatchObject({
+      estado: 'aprovada',
+      aprovadaPelaPolitica: false,
+    })
+  })
+
   test('política: achado médio não pede outra versão; vai ao dono como risco, sem aprovação automática', async () => {
     await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
     const t1 = await pegarTurno(w1, AGORA)

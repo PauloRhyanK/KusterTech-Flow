@@ -70,6 +70,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         nome: true,
         ultimoSinalEm: true,
         toolkit: true,
+        aparelho: { select: { nome: true, portatil: true } },
         execucoes: {
           where: { encerradaEm: null },
           take: 1,
@@ -155,6 +156,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         toolkit: resumoDoToolkit(lerToolkitGuardado(w.toolkit)),
         troca: ex ? etiquetaDaTroca(ex.conta, ex.contaPrevista, executores) : null,
         problema: problemas.get(w.nome) ?? null,
+        aparelho: w.aparelho,
       }
     }),
     noArHoje: noAr,
