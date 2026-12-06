@@ -123,7 +123,6 @@ export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): stri
   const raiz = raizComum(ctx.indice)
   const ehRaiz = (caminho: string) =>
     caminho.endsWith('/') && raiz !== null && raiz.startsWith(caminho)
-  const RAIZ_NAO_CONTA = 'a pasta-raiz do pacote não conta como etapa; cite as pastas de dentro.'
   const cobrir = (caminho: string): boolean => {
     const achados = caminho.endsWith('/')
       ? ctx.indice.filter((c) => c.startsWith(caminho))
@@ -134,13 +133,17 @@ export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): stri
   for (const e of r.etapas) {
     for (const m of e.materiais) {
       if (ehRaiz(m))
-        problemas.push(`A etapa ${e.chave} cita ${m}, a pasta-raiz do pacote: ${RAIZ_NAO_CONTA}`)
+        problemas.push(
+          `A etapa ${e.chave} cita ${m}, a pasta-raiz do pacote, que não conta como etapa; cite as pastas de dentro.`,
+        )
       else if (!cobrir(m)) problemas.push(`A etapa ${e.chave} cita ${m}, que não está no índice.`)
     }
   }
   for (const f of r.arquivosFora) {
     if (ehRaiz(f.caminho)) {
-      problemas.push(`${f.caminho} em arquivos fora é a pasta-raiz do pacote: ${RAIZ_NAO_CONTA}`)
+      problemas.push(
+        `${f.caminho} em arquivos fora é a pasta-raiz do pacote, que não conta; cite as pastas de dentro.`,
+      )
     } else if (!cobrir(f.caminho))
       problemas.push(`${f.caminho} está em arquivos fora, mas não está no índice.`)
   }

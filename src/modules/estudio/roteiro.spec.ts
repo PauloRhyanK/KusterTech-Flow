@@ -142,7 +142,7 @@ describe('validarRoteiro', () => {
     ])
     const p = validarRoteiro(r, { ...ctx, indice }).join(' ')
     expect(p).toMatch(/e1 cita CAIS-V2\/, a pasta-raiz do pacote/)
-    expect(p).toMatch(/pasta-raiz do pacote não conta como etapa/)
+    expect(p).toMatch(/pasta-raiz do pacote, que não conta como etapa; cite as pastas de dentro/)
     // a mesma raiz em arquivos fora também não vale
     const fora = roteiro(
       [etapa('e1', { materiais: ['CAIS-V2/README.md'] }), etapa('e2', { dependeDe: ['e1'] })],
