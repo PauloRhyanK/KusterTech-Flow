@@ -171,6 +171,107 @@ describe('sincronizarDemandasV2', () => {
     ).toBe(SHA)
   })
 
+  test('demanda sem responsável (PR de sessão, plano pela política): o Flow pede a publicação sozinho, sem travar', async () => {
+    // repositório com fila de publicação (como CAIS e Flow.ia), não o que se publica sozinho
+    await db.configuracaoDePublicacao.update({
+      where: { repositorioId },
+      data: { workflow: 'deploy.yml', deployAutomatico: false, urlDaVersao: null },
+    })
+    const id = await demandaComPlano()
+    await db.revisaoDoPlano.updateMany({
+      data: { aprovadaPorId: null, aprovadaPelaPolitica: true },
+    })
+    await db.demanda.update({ where: { id }, data: { criadaPorId: null } })
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({ data: { estado: 'mergeada', prUrl: PR } })
+    await db.pullRequestGitHub.create({
+      data: {
+        repositorioId,
+        githubId: BigInt(79),
+        numero: 301,
+        titulo: 'fabrica: rodape',
+        estado: 'MERGEADO',
+        rascunho: false,
+        urlHtml: PR,
+        branch: 'fabrica/x',
+        shaHead: 'd'.repeat(40),
+        shaMerge: SHA,
+        issuesReferenciadas: [],
+        mergeadoNoGitHub: AGORA,
+        atualizadoNoGitHub: AGORA,
+        sincronizadoEm: AGORA,
+      } as never,
+    })
+    await sincronizarDemandasV2(AGORA)
+    const d = await demanda(id)
+    expect(d.espera).toBeNull()
+    expect(await eventos(id)).not.toContain('travada')
+    expect(d.partes[0]).toMatchObject({ estado: 'PUBLICANDO', commitAlvo: SHA })
+    const pedido = await db.pedidoDePublicacao.findFirstOrThrow({ where: { demandaId: id } })
+    expect(pedido).toMatchObject({ commit: SHA, usuarioId: null, fonteId: null, estado: 'NA_FILA' })
+  })
+
+  describe('parte que virou "não chegou" só por esperar o pedido de publicação', () => {
+    async function entregueSemPedido(comFila: boolean) {
+      if (comFila) {
+        await db.configuracaoDePublicacao.update({
+          where: { repositorioId },
+          data: { workflow: 'deploy.yml', deployAutomatico: false, urlDaVersao: null },
+        })
+      } else {
+        await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
+      }
+      const id = await demandaComPlano()
+      await sincronizarDemandasV2(AGORA)
+      // a demanda já está em "entregue", com a parte que passou do prazo sem pedido
+      await db.demanda.update({
+        where: { id },
+        data: {
+          etapaAtual: 'entregue',
+          concluidas: ['recebida', 'planejada', 'desenvolvida'],
+          naoChegouDesde: AGORA,
+        },
+      })
+      await db.etapaOperacional.updateMany({ data: { estado: 'mergeada', prUrl: PR } })
+      await db.parteDaDemanda.updateMany({
+        where: { demandaId: id },
+        data: {
+          estado: 'NAO_CHEGOU',
+          chegaAoAr: 'PUBLICACAO',
+          commitAlvo: SHA,
+          pedidoId: null,
+          feitaEm: AGORA,
+          naoChegouEm: AGORA,
+        },
+      })
+      return id
+    }
+
+    test('com fila de publicação: o pedido sai, a parte vai a publicando e a demanda sai do "Não chegou"', async () => {
+      const id = await entregueSemPedido(true)
+      await sincronizarDemandasV2(AGORA)
+      const d = await db.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { espera: true, naoChegouDesde: true, partes: true },
+      })
+      expect(d.espera).toBeNull()
+      expect(d.naoChegouDesde).toBeNull()
+      expect(d.partes[0]).toMatchObject({ estado: 'PUBLICANDO' })
+      expect(await db.pedidoDePublicacao.count({ where: { demandaId: id } })).toBe(1)
+      // o ciclo seguinte não pede de novo
+      await sincronizarDemandasV2(AGORA)
+      expect(await db.pedidoDePublicacao.count({ where: { demandaId: id } })).toBe(1)
+    })
+
+    test('sem publicação configurada: fica no ar ao mergear, sem parar em silêncio', async () => {
+      const id = await entregueSemPedido(false)
+      await sincronizarDemandasV2(AGORA)
+      const d = await demanda(id)
+      expect(d.partes[0]).toMatchObject({ estado: 'NO_AR', commitNoAr: SHA })
+      expect(d.espera).toBeNull()
+    })
+  })
+
   test('repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6)', async () => {
     await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
     const id = await demandaComPlano()

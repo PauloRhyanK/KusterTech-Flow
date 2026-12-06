@@ -205,7 +205,6 @@ describe('cartaoDaTravaDaDemanda', () => {
   )
 
   test.each([
-    'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.',
     'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.',
     'A etapa "x" travou: escalar: CI vermelho',
     'o PR do plano foi recusado',

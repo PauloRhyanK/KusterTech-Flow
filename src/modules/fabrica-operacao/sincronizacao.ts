@@ -340,7 +340,6 @@ async function fotografar(demandaId: string): Promise<{
       ultimaTrava: trava?.idExterno.slice(`v2:${demandaId}:`.length) ?? null,
       travasEmitidas,
       replanejando: (d.planoOperacional?._count.revisoes ?? 0) > 0,
-      semResponsavel: (revisao?.aprovadaPorId ?? d.criadaPorId ?? null) === null,
       desenho: etapaDeDesenho
         ? {
             estado: etapaDeDesenho.estado as EstadoDaEtapa,
@@ -389,7 +388,12 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     // com o commit do merge; a demanda fecha pelo mesmo caminho da fila (`fecharDemandaSeNoAr`).
     if (config === null) {
       const { count } = await db.parteDaDemanda.updateMany({
-        where: { id: parteId, estado: { in: ['FEITA', 'PUBLICANDO'] } },
+        // NAO_CHEGOU sem pedido: a parte passou do prazo esperando (ex.: as telas à espera da conferência)
+        where: {
+          id: parteId,
+          estado: { in: ['FEITA', 'PUBLICANDO', 'NAO_CHEGOU'] },
+          pedidoId: null,
+        },
         data: {
           estado: 'NO_AR',
           noArEm: agora,
@@ -399,11 +403,12 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
       })
       return count > 0
     }
-    // a fila registra o pedido em nome de quem aprovou; sem responsável, não pede
-    if (lido.aprovadaPorId === null) return false
+    // a fila registra o pedido em nome de quem aprovou. Sem responsável (PR de sessão, plano aprovado pela
+    // política), o pedido é do próprio Flow: antes a demanda travava em "ninguém responde pela publicação" e ia
+    // ao dono só para ele apertar "Retomar", que não resolvia
     await registrarChegada(
       repositorioId,
-      { usuarioId: lido.aprovadaPorId },
+      lido.aprovadaPorId === null ? { sistema: true } : { usuarioId: lido.aprovadaPorId },
       { commit: passo.commit, descricao: 'Entrega da Fábrica 2.0' },
       demandaId,
       config,
