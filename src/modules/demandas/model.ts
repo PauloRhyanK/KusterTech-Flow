@@ -136,7 +136,6 @@ export const MODELO_PADRAO: readonly EtapaDefinida[] = [
 ]
 
 export const LIMITE_DE_RECUSAS_DO_DESENHO = 3
-export const LIMITE_DE_FALHAS_DO_TESTE = 2
 export const FABRICA_SEM_BUSCAR_MS = 10 * 60_000
 /** Espera do Paulo que passa disto ganha destaque de alerta. */
 export const LIMITE_DA_ESPERA_LONGA_MS = 2 * 60 * 60_000

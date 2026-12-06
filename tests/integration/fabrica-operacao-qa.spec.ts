@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { abrirDemanda } from '@/modules/demandas/service'
+import { abrirDemanda, retomarDemanda } from '@/modules/demandas/service'
+import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { receberCapturaDoTeste } from '@/modules/fabrica-operacao/recepcao'
 import { criarWorker, registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
@@ -191,6 +192,49 @@ describe('teste no navegador (M5b)', () => {
     )
     const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
     expect(turno.falhou).toBe(true)
+  })
+
+  test('reprovação: a demanda espera o dono na testada, sem teste novo; "tentar de novo" roda o teste outra vez no mesmo commit', async () => {
+    const id = await demandaEmTeste()
+    const t = await pegarTurno(w1, AGORA, () => false, true, false)
+    await receberResultadoDoTurno(
+      w1,
+      {
+        idExterno: 'qa-reprovou',
+        turnoId: t!.execucaoId,
+        geracao: 1,
+        resultado: {
+          tipo: 'turno',
+          modelo: 'playwright',
+          saida: { resultado: 'falhou', resumo: 'O botão Salvar não responde.', capturas: [] },
+        },
+      },
+      AGORA,
+    )
+    const parada = () =>
+      db.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { etapaAtual: true, espera: true, esperaMotivo: true },
+      })
+    expect(await parada()).toEqual({
+      etapaAtual: 'testada',
+      espera: 'teste_falhou',
+      esperaMotivo: 'O botão Salvar não responde.',
+    })
+    // nada anda sozinho: nem passo novo da demanda, nem outro teste
+    const eventos = () => db.eventoDaDemanda.count({ where: { demandaId: id } })
+    const antes = await eventos()
+    await sincronizarDemandasV2(new Date(AGORA.getTime() + 60_000))
+    expect(await eventos()).toBe(antes)
+    expect(
+      await pegarTurno(w1, new Date(AGORA.getTime() + 120_000), () => false, true, false),
+    ).toBeNull()
+
+    await retomarDemanda(admin, id)
+    expect((await parada()).espera).toBeNull()
+    const de_novo = await pegarTurno(w1, new Date(Date.now() + 60_000), () => false, true, false)
+    expect(de_novo).toMatchObject({ finalidade: 'testar' })
+    expect(de_novo!.execucaoId).not.toBe(t!.execucaoId)
   })
 
   test('falha da máquina no teste não gasta as 3 tentativas: espera e oferece de novo', async () => {

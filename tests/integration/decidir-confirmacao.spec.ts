@@ -255,7 +255,7 @@ const RESUMO_DO_TESTE =
   'Funcionou:\n- o chat responde\n' +
   'Não funcionou:\n- o tutorial guiado não abre'
 
-/** Uma demanda "vai sozinho" com tela que falhou duas vezes no teste: espera `teste_falhou`. */
+/** Uma demanda "vai sozinho" com tela que o teste no navegador reprovou: espera `teste_falhou`. */
 async function demandaComTesteQueFalhou(titulo: string) {
   const { id } = await criarDemanda(admin, {
     projetoId,
@@ -274,20 +274,19 @@ async function demandaComTesteQueFalhou(titulo: string) {
   })
   expect(plano.resultado).toBe('aplicado')
   await enviarDesenho(id)
-  for (const resumo of ['O chat não abre.', RESUMO_DO_TESTE]) {
-    const dev = await daFabrica(id, {
-      tipo: 'etapa_concluida',
-      ator: 'fabrica',
-      dados: { marco: 'desenvolvida' },
-    })
-    expect(dev.resultado).toBe('aplicado')
-    const t = await daFabrica(id, {
-      tipo: 'teste',
-      ator: 'fabrica',
-      dados: { resultado: 'falhou', resumo, capturas: [] },
-    })
-    expect(t.resultado).toBe('aplicado')
-  }
+  const dev = await daFabrica(id, {
+    tipo: 'etapa_concluida',
+    ator: 'fabrica',
+    dados: { marco: 'desenvolvida' },
+  })
+  expect(dev.resultado).toBe('aplicado')
+  // a reprovação vai ao dono na primeira vez
+  const t = await daFabrica(id, {
+    tipo: 'teste',
+    ator: 'fabrica',
+    dados: { resultado: 'falhou', resumo: RESUMO_DO_TESTE, capturas: [] },
+  })
+  expect(t.resultado).toBe('aplicado')
   const d = await db.demanda.findUniqueOrThrow({ where: { id } })
   expect(d.espera).toBe('teste_falhou')
   return { id, chave: await chaveAtual(id) }
