@@ -240,7 +240,7 @@ describe('a Fábrica e as filhas do plano mestre (E14b)', () => {
     expect(r.estado).toBe('criticada')
   })
 
-  test('bloqueador da filha refaz até 3 versões e depois avisa o dono (proximoTurno de hoje)', async () => {
+  test('bloqueador da filha refaz até 3 versões e depois fica para o dono aprovar assim mesmo ou ajustar', async () => {
     const { p, ids } = await aprovado()
     let t0 = 1
     for (let i = 0; i < 3; i++) {
@@ -249,8 +249,14 @@ describe('a Fábrica e as filhas do plano mestre (E14b)', () => {
     }
     expect(await pegarTurno(a.workerId, min(t0))).toBeNull()
     expect(await ultimaMensagem(ids[0]!)).toMatch(
-      /O crítico ainda vê problemas depois de três versões/,
+      /O crítico ainda vê problemas na versão 3.*Você pode aprovar assim mesmo/,
     )
+    // a política não aprova sozinha o que o crítico reprovou: a versão espera o dono
+    expect(
+      await db.revisaoDoPlano.count({
+        where: { plano: { demandaId: ids[0]! }, estado: 'criticada' },
+      }),
+    ).toBe(1)
     expect(
       await db.revisaoDoPlano.count({
         where: { plano: { demandaId: ids[0]! }, estado: 'aprovada' },

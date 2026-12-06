@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
   DURACAO_DA_RESERVA_MS,
+  ESPERA_DO_PORTATIL_MS,
+  folgaDaReserva,
   classificarEnvio,
   novaGeracao,
   renovar,
@@ -83,5 +85,13 @@ describe('classificarEnvio', () => {
     expect(
       classificarEnvio({ execucaoId: 'ex1', geracao: 1.5 }, { execucaoId: 'ex1', geracao: 1.5 }),
     ).toBe('obsoleto')
+  })
+})
+
+describe('folgaDaReserva', () => {
+  test('o portátil tem 15 min desde o último sinal; o fixo, nada além da reserva', () => {
+    expect(ESPERA_DO_PORTATIL_MS).toBe(900_000)
+    expect(folgaDaReserva(true)).toBe(780_000)
+    expect(folgaDaReserva(false)).toBe(0)
   })
 })

@@ -737,3 +737,21 @@ describe('PR órfão (F2a)', () => {
     expect(g.fechados).toEqual([])
   })
 })
+
+describe('demanda encerrada (revisão do #415)', () => {
+  test('o avaliador não mergeia PR de demanda encerrada', async () => {
+    const f = fonte()
+    await evidencias(0, 'aprovado')
+    const e = await etapa()
+    const plano = await db.revisaoDoPlano.findUniqueOrThrow({
+      where: { id: e.revisaoId },
+      select: { plano: { select: { demandaId: true } } },
+    })
+    await db.demanda.update({
+      where: { id: plano.plano.demandaId },
+      data: { encerrada: 'descartada' },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([])
+  })
+})

@@ -18,6 +18,33 @@ export function lerContasDeclaradas(cabecalho: string | null): Set<string> {
   return contas
 }
 
+export interface ContasDeUmWorker {
+  id: string
+  contas: readonly string[]
+  /** Mandou o cabeçalho `X-Fabrica-Contas` (o worker antigo, sem ele, não disputa conta). */
+  explicita: boolean
+  /** Agente na caixa (`X-Fabrica-Isolamento: caixa`): o login é do aparelho e serve a vários workers. */
+  compartilha: boolean
+}
+
+/**
+ * As contas de cada worker, com os workers do mais antigo para o mais novo. Na oficina o agente é um usuário Unix
+ * e o auxiliar mata os processos dele: a conta declarada por dois fica com o mais antigo. Na caixa cada execução
+ * tem os próprios processos, então o worker fica com todas as que declarou.
+ */
+export function contasDeCadaWorker(workers: readonly ContasDeUmWorker[]): Map<string, Set<string>> {
+  const dona = new Map<string, string>()
+  for (const w of workers) {
+    if (w.explicita && !w.compartilha) for (const c of w.contas) if (!dona.has(c)) dona.set(c, w.id)
+  }
+  return new Map(
+    workers.map((w) => [
+      w.id,
+      new Set(w.compartilha ? w.contas : w.contas.filter((c) => (dona.get(c) ?? w.id) === w.id)),
+    ]),
+  )
+}
+
 /**
  * `'codex:gpt-6.2-astra'` → a primeira conta ligada (pela ordem) daquele executor que tem o modelo.
  * Formato inválido, executor sem conta ligada ou modelo fora da lista → null.

@@ -12,6 +12,7 @@ import { obterPainelDeOperacao } from '@/modules/fabrica-operacao/queries'
 import { DURACAO_DA_RESERVA_MS } from '@/modules/fabrica-operacao/reserva'
 import {
   autenticarWorker,
+  cancelarEtapasDeDemandasEncerradas,
   criarWorker,
   pegarTarefa,
   receberResultado,
@@ -897,5 +898,69 @@ describe('resolvidos sozinhos hoje (D9)', () => {
     await execucao(ids.c!, 1, maquina, new Date(agora.getTime() - 2 * 86_400_000))
     await execucao(ids.c!, 2, { tipo: 'sem_pr' }, antes(1))
     expect(await resolvidosSozinhosHoje(agora)).toBe(1)
+  })
+})
+
+describe('demanda encerrada para as etapas', () => {
+  test('o worker não pega etapa de demanda encerrada e o ciclo cancela as abertas', async () => {
+    await plano([etapa('a'), etapa('b')])
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(2)
+    const estados = (await db.etapaOperacional.findMany({ orderBy: { chave: 'asc' } })).map((e) => [
+      e.chave,
+      e.estado,
+      e.motivo,
+    ])
+    expect(estados).toEqual([
+      ['a', 'cancelada', 'demanda encerrada'],
+      ['b', 'cancelada', 'demanda encerrada'],
+    ])
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
+  })
+
+  test('etapa executando só é cancelada depois que a execução termina', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).not.toBeNull()
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
+    expect(await estadoDa('a')).toBe('executando')
+  })
+
+  test('gate de demanda encerrada não é oferecido e o item da fila sai', async () => {
+    await plano([etapa('a')])
+    const linha = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    await db.etapaOperacional.update({
+      where: { id: linha.id },
+      data: {
+        estado: 'aguardando_gates',
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        headSha: 'a'.repeat(40),
+      },
+    })
+    const item = await db.itemDaFila.create({
+      data: {
+        repositorioId: linha.repositorioId,
+        prNumero: 7,
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        etapaId: linha.id,
+        headSha: 'a'.repeat(40),
+        estado: 'na_vez',
+      },
+    })
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    await cancelarEtapasDeDemandasEncerradas()
+    expect(await db.itemDaFila.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({
+      estado: 'cancelado',
+      motivo: 'demanda encerrada',
+    })
+  })
+
+  test('demanda aberta não é tocada', async () => {
+    await plano([etapa('a')])
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
+    expect(await estadoDa('a')).toBe('pendente')
   })
 })

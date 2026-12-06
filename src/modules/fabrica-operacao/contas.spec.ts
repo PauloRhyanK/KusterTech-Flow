@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  contasDeCadaWorker,
   modeloMaisForte,
   lerContasDeclaradas,
   lerModeloEscolhido,
@@ -7,6 +8,7 @@ import {
   opcoesDeModelo,
   rotuloDoModeloEscolhido,
   situacaoDoModeloEscolhido,
+  type ContasDeUmWorker,
 } from './contas'
 import type { ContaLigada } from './roteamento'
 
@@ -241,4 +243,58 @@ describe('modeloMaisForte (D7)', () => {
       expect(modeloMaisForte(atual)).toBeNull()
     },
   )
+})
+
+describe('contasDeCadaWorker', () => {
+  const w = (id: string, contas: string[], extra: Partial<ContasDeUmWorker> = {}) => ({
+    id,
+    contas,
+    explicita: true,
+    compartilha: false,
+    ...extra,
+  })
+  const de = (mapa: Map<string, Set<string>>, id: string) => [...(mapa.get(id) ?? [])]
+
+  test('dois workers de caixa com a mesma conta: os dois têm', () => {
+    const r = contasDeCadaWorker([
+      w('mac-1', ['fabrica', 'fabrica-codex'], { compartilha: true }),
+      w('mac-2', ['fabrica', 'fabrica-codex'], { compartilha: true }),
+    ])
+    expect(de(r, 'mac-1')).toEqual(['fabrica', 'fabrica-codex'])
+    expect(de(r, 'mac-2')).toEqual(['fabrica', 'fabrica-codex'])
+  })
+
+  test('dois workers de usuário Unix: a conta repetida fica com o mais antigo', () => {
+    const r = contasDeCadaWorker([
+      w('of-1', ['fabrica']),
+      w('of-2', ['fabrica', 'fabrica-reserva']),
+    ])
+    expect(de(r, 'of-1')).toEqual(['fabrica'])
+    expect(de(r, 'of-2')).toEqual(['fabrica-reserva'])
+  })
+
+  test('um de cada: o de caixa tem a conta e não a tira do de usuário', () => {
+    const r = contasDeCadaWorker([
+      w('mac-1', ['fabrica'], { compartilha: true }),
+      w('of-1', ['fabrica']),
+      w('of-2', ['fabrica']),
+    ])
+    expect(de(r, 'mac-1')).toEqual(['fabrica'])
+    expect(de(r, 'of-1')).toEqual(['fabrica'])
+    expect(de(r, 'of-2')).toEqual([])
+  })
+
+  test('worker antigo sem cabeçalho não disputa: perde a conta para quem a declarou', () => {
+    const r = contasDeCadaWorker([
+      w('antigo', ['fabrica'], { explicita: false }),
+      w('of-2', ['fabrica-reserva']),
+    ])
+    expect(de(r, 'antigo')).toEqual(['fabrica'])
+    const disputada = contasDeCadaWorker([
+      w('antigo', ['fabrica'], { explicita: false }),
+      w('of-2', ['fabrica']),
+    ])
+    expect(de(disputada, 'antigo')).toEqual([])
+    expect(de(disputada, 'of-2')).toEqual(['fabrica'])
+  })
 })

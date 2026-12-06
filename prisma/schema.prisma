@@ -52,6 +52,7 @@ model Usuario {
   buscasDeDemandas          BuscaDeDemandas[]
   revisoesAprovadas         RevisaoDoPlano[]        @relation("RevisaoAprovadaPor")
   workersCriados            WorkerDaFabrica[]       @relation("WorkerCriadoPor")
+  aparelhosCriados          AparelhoDaFabrica[]     @relation("AparelhoCriadoPor")
   ideiasCriadas             Ideia[]
   decisoesSobreAchados      DecisaoSobreAchado[]
   versoesAprovadas          VersaoDaTela[]
@@ -1735,9 +1736,29 @@ model WorkerDaFabrica {
   /// `contas: null`: worker antigo, sem o cabeçalho `X-Fabrica-Contas` (vale só `fabrica`).
   contas        Json?
   revogadoEm    DateTime?
+  /// O aparelho (oficina, Mac, VPS) onde o worker roda; `null`: worker antigo, sem aparelho.
+  aparelhoId    String?
+  aparelho      AparelhoDaFabrica?    @relation(fields: [aparelhoId], references: [id], onDelete: Restrict)
   criadoPor     Usuario               @relation("WorkerCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
   execucoes     ExecucaoOperacional[]
   turnos        TurnoDePlanejamento[]
+
+  @@index([aparelhoId])
+}
+
+/// Aparelho onde rodam workers da Fábrica. Com token (`fa_`), os workers dele se registram sozinhos pela vaga
+/// (`<nome>-<vaga>`); sem token, só agrupa workers que têm token próprio (a oficina).
+model AparelhoDaFabrica {
+  id          String            @id @default(uuid())
+  nome        String            @unique
+  /// Portátil some quando a tampa fecha: a Fábrica espera 15 min antes de passar a tarefa adiante.
+  portatil    Boolean           @default(false)
+  tokenHash   String?           @unique
+  criadoPorId String
+  criadoEm    DateTime          @default(now())
+  revogadoEm  DateTime?
+  criadoPor   Usuario           @relation("AparelhoCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
+  workers     WorkerDaFabrica[]
 }
 
 /// Conta de execução da Fábrica (P3): um usuário Unix na oficina com o login de uma assinatura. Só o dono

@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -1420,3 +1421,19 @@ class DespachoDoEstudioTest(unittest.TestCase):
             estudio.turno = original
         self.assertEqual(chamadas, [("consolidar", estudio.PROMPTS["consolidar"], "consolidacao")])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")
+
+
+class CacheDaVerificacaoTest(unittest.TestCase):
+    def test_pasta_por_repositorio_criada_e_indicada_a_verificacao(self):
+        base = pathlib.Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"FABRICA_PASTA_DO_CACHE": str(base)}):
+            pasta = worker.indicar_cache_do_repositorio("dono/repo-x")
+            self.assertEqual(pasta, base / "dono__repo-x")
+            self.assertTrue(pasta.is_dir())
+            self.assertEqual(os.environ["FABRICA_CACHE_DA_VERIFICACAO"], str(pasta))
+
+    def test_nome_de_repositorio_estranho_nao_sai_da_pasta(self):
+        base = pathlib.Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"FABRICA_PASTA_DO_CACHE": str(base)}):
+            pasta = worker.indicar_cache_do_repositorio("../../etc")
+            self.assertEqual(pasta.parent, base)
