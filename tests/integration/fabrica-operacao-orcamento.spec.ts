@@ -187,6 +187,18 @@ describe('trava de código: a Fábrica refaz a parte antes de chamar o dono', ()
     expect(await motivoAtual()).toBe('verificação falhou 3 vezes: exit 1')
   })
 
+  test('o PR de sessão (etapa externa) travado por código fica como está: o agente nunca roda nele', async () => {
+    await bloquear('verificação falhou 3 vezes: exit 1', { externa: true })
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect(await motivoAtual()).toBe('verificação falhou 3 vezes: exit 1')
+  })
+
+  test('motivo longo com emoji na borda do corte não quebra o evento', async () => {
+    await bloquear(`${'a'.repeat(599)}😀 fim`)
+    expect(await aplicarOrcamentos(AGORA)).toBe(1)
+    expect(await motivoAtual()).toMatch(/^orçamento estourado:/)
+  })
+
   test.each([
     'toca arquivos protegidos: .env',
     'a máquina falhou 10 vezes seguidas na verificação: a verificação estourou o tempo (código 124)',
