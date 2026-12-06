@@ -31,6 +31,8 @@ const GRUPO: Record<GrupoDaDemandaNaFaixa, { texto: string; tom: TomDeEstado }> 
 
 const lista = (itens: readonly string[]) =>
   itens.length <= 1 ? (itens[0] ?? '') : `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}`
+/** As chaves das etapas como a faixa as mostra: "E1", "E2 e E3". */
+const chaves = (itens: readonly string[]) => lista(itens.map((c) => c.toUpperCase()))
 
 const noAr = (e: EtapaNaFaixa) => e.demandas.filter((d) => d.grupo === 'no_ar').length
 
@@ -49,7 +51,7 @@ function textoDeApoio(e: EtapaNaFaixa): string {
   if (e.estado === 'detalhando') return 'Montando o plano'
   if (e.estado === 'parada') return 'Espera você'
   if (e.estado === 'aguardando')
-    return e.dependeDe.length === 0 ? 'Começa livre' : `Depois de ${lista(e.dependeDe)}`
+    return e.dependeDe.length === 0 ? 'Começa livre' : `Depois de ${chaves(e.dependeDe)}`
   return e.demandas.length === 0 ? 'Sem demandas ainda' : `${noAr(e)} de ${e.demandas.length} no ar`
 }
 
@@ -149,7 +151,7 @@ function Detalhe({
       : e.estado === 'aguardando'
         ? e.dependeDe.length === 0
           ? 'Começa assim que o roteiro for liberado.'
-          : `Começa quando ${lista(e.dependeDe)} ${e.dependeDe.length === 1 ? 'estiver' : 'estiverem'} no ar.`
+          : `Começa quando ${chaves(e.dependeDe)} ${e.dependeDe.length === 1 ? 'estiver' : 'estiverem'} no ar.`
         : e.demandas.length === 0
           ? 'Sem demandas ainda.'
           : null

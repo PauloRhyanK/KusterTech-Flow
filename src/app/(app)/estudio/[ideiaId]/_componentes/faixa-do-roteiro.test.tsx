@@ -91,7 +91,7 @@ describe('faixa do roteiro na ideia', () => {
     expect(botao('e4')).toHaveTextContent('Parada')
     expect(botao('e4')).toHaveTextContent('Espera você')
     expect(botao('e5')).toHaveTextContent('Aguardando')
-    expect(botao('e5')).toHaveTextContent('Depois de e2 e e3')
+    expect(botao('e5')).toHaveTextContent('Depois de E2 e E3')
     expect(screen.getByText('1 de 5 no ar')).toBeInTheDocument()
   })
 
@@ -137,7 +137,7 @@ describe('faixa do roteiro na ideia', () => {
     expect(within(detalhe).queryByRole('button', { name: 'Retomar' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: /^E5/ }))
     expect(screen.getByRole('region', { name: /Etapa E5/ })).toHaveTextContent(
-      'Começa quando e2 e e3 estiverem no ar.',
+      'Começa quando E2 e E3 estiverem no ar.',
     )
   })
 
