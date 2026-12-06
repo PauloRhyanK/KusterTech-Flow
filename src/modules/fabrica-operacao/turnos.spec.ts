@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
   MAX_PERGUNTAS,
+  MAX_REVISOES_SEM_O_DONO,
+  estadoDepoisDaCritica,
   aprovavelPelaPolitica,
   aprovavelPeloPlanoMestre,
   lerEscopoDoPlano,
@@ -544,5 +546,33 @@ describe('replanejar a parte que estourou o orçamento (F3)', () => {
     expect(
       proximoTurno(foto({ revisao: revisao('criticada', 'aprovado'), etapaEstourada: true }), T0),
     ).toBeNull()
+  })
+})
+
+describe('estadoDepoisDaCritica', () => {
+  test('aprovada pelo crítico espera o dono', () => {
+    expect(estadoDepoisDaCritica('aprovado', 1)).toBe('criticada')
+  })
+  test('reprovada antes do limite volta ao planejador', () => {
+    expect(estadoDepoisDaCritica('ajustar', MAX_REVISOES_SEM_O_DONO - 1)).toBe('validada')
+  })
+  test('reprovada no limite de versões fica para o dono aprovar assim mesmo', () => {
+    expect(estadoDepoisDaCritica('ajustar', MAX_REVISOES_SEM_O_DONO)).toBe('criticada')
+  })
+})
+
+describe('motivosParaODono com achados altos', () => {
+  test('lista cada problema que o crítico manteve', () => {
+    const motivos = motivosParaODono({
+      nivel: 'vai_sozinho',
+      temTela: false,
+      conteudo: { triagem: { risco: 'baixo' } },
+      critica: 'ajustar',
+      achadosMedios: [],
+      achadosAltos: ['Falta teste em src/custos.ts:10.'],
+      etapas: [],
+    })
+    expect(motivos).toContain('O crítico ainda vê um problema: Falta teste em src/custos.ts:10.')
+    expect(motivos).toContain('O crítico não aprovou o plano: pediu ajustes.')
   })
 })
