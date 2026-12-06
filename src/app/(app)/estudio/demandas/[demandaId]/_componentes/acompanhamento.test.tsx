@@ -37,6 +37,7 @@ function dados(extra: Partial<Dados['planejamento']['tela']> = {}, d: Partial<Da
     verificacao: null,
     evidencias: [],
     espera: { itens: [], frase: 'Nada espera você agora.' },
+    entregue: false,
     ...d,
   }
 }
@@ -96,5 +97,60 @@ describe('Acompanhamento', () => {
     )
     expect(screen.getByText('Falhou')).toBeTruthy()
     expect(screen.getByText('erro no teste')).toBeTruthy()
+  })
+
+  it('o desenho que espera o dono leva à página da demanda', () => {
+    render(
+      <Acompanhamento
+        dados={dados(
+          {},
+          {
+            espera: {
+              itens: [
+                {
+                  tipo: 'desenho',
+                  texto: 'Aprovar ou pedir ajuste no desenho "tela"',
+                  href: `/demandas/${ID}`,
+                },
+              ],
+              frase: 'Espera você: 1.',
+            },
+          },
+        )}
+        demandaId={ID}
+        podeAgir
+      />,
+    )
+    expect(
+      screen
+        .getByRole('link', { name: 'Aprovar ou pedir ajuste no desenho "tela"' })
+        .getAttribute('href'),
+    ).toBe(`/demandas/${ID}`)
+  })
+
+  it('com tudo entregue, mostra o ponto de entrega com o link para a demanda', () => {
+    render(
+      <Acompanhamento
+        dados={dados(
+          {},
+          {
+            andamento: [],
+            etapas: [{ chave: 'api', tipo: 'implementacao', estado: 'mergeada', prUrl: null }],
+            entregue: true,
+          },
+        )}
+        demandaId={ID}
+        podeAgir
+      />,
+    )
+    expect(screen.getByText('Tudo entregue.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Ver a entrega' }).getAttribute('href')).toBe(
+      `/demandas/${ID}`,
+    )
+  })
+
+  it('sem entrega, não mostra o link de entrega', () => {
+    render(<Acompanhamento dados={dados()} demandaId={ID} podeAgir />)
+    expect(screen.queryByRole('link', { name: 'Ver a entrega' })).toBeNull()
   })
 })

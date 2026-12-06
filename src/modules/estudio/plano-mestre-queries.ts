@@ -53,8 +53,6 @@ export interface AndamentoDoPlano {
     titulo: string
     /** A demanda na Fábrica (o cartão leva a ela). */
     href: string
-    /** A página de acompanhamento da filha no Estúdio. */
-    acompanhar: string
     andamento: AndamentoDaFilha
   }[]
   /** Pendências abertas que seguram filhas, com o rótulo do painel e o atalho para responder. */
@@ -127,7 +125,6 @@ export async function obterAndamentoDoPlano(
       ordem: filhas[i]!.ordem,
       titulo: d.titulo,
       href: `/demandas/${d.id}`,
-      acompanhar: `/estudio/demandas/${d.id}`,
       andamento: andamentoDaFilha(filhas[i]!, filhas, ids, textos),
     })),
     pendencias,
@@ -147,7 +144,6 @@ export interface DemandaNaTela extends DemandaNoPlano {
     tipo: AndamentoDaFilha['tipo']
     rotulo: string
     href: string
-    acompanhar?: string
   } | null
 }
 
@@ -251,7 +247,6 @@ export async function obterPlanoMestre(
               tipo: f.andamento.tipo,
               rotulo: f.andamento.rotulo,
               href: f.href,
-              acompanhar: f.acompanhar,
             }
           : null,
       }

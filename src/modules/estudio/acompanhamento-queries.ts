@@ -9,6 +9,7 @@ import {
 } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import {
   etapaAtual,
+  etapasEntregues,
   resumirEspera,
   type EtapaNoAcompanhamento,
   type ItemDeEspera,
@@ -43,6 +44,8 @@ export interface Acompanhamento {
   verificacao: VerificacaoNoAcompanhamento | null
   evidencias: EvidenciaNoAcompanhamento[]
   espera: { itens: ItemDeEspera[]; frase: string }
+  /** Todas as etapas prontas: a página mostra o ponto de entrega com o link para a demanda. */
+  entregue: boolean
 }
 
 type Obj = Record<string, unknown>
@@ -159,7 +162,9 @@ export async function obterAcompanhamento(
     etapaAtual: etapaAtual(etapas),
     verificacao,
     evidencias,
+    entregue: etapasEntregues(etapas),
     espera: resumirEspera({
+      demandaId,
       encerrada: tela.encerrada,
       trabalhando: tela.pensando,
       pergunta: tela.pergunta?.texto ?? null,

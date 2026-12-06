@@ -15,6 +15,8 @@ const BOTAO =
   'inline-flex items-center justify-center rounded-compacto border border-border-strong bg-surface px-3.5 py-2 text-[13px] font-semibold text-text-primary transition-colors hover:border-text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60'
 const BOTAO_PRIMARIO =
   'border-action-primary bg-action-primary text-action-foreground hover:border-action-hover hover:bg-action-hover'
+const LINK =
+  'font-medium text-text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'
 const CARTAO = 'rounded-padrao border border-border bg-surface p-4'
 const TITULO = 'text-[11px] font-[650] uppercase tracking-[.08em] text-text-tertiary'
 
@@ -151,7 +153,7 @@ export function Acompanhamento({
   demandaId: string
   podeAgir: boolean
 }) {
-  const { planejamento, andamento, etapaAtual, verificacao, evidencias, espera } = dados
+  const { planejamento, andamento, etapaAtual, verificacao, evidencias, espera, entregue } = dados
   const { demanda, tela } = planejamento
   const comPergunta = !tela.pensando && !tela.encerrada && tela.pergunta !== null
   const comAprovar = !tela.pensando && !tela.encerrada && tela.aprovar !== null
@@ -190,7 +192,15 @@ export function Acompanhamento({
         {espera.itens.length > 0 ? (
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-text-secondary">
             {espera.itens.map((i) => (
-              <li key={i.texto}>{i.texto}</li>
+              <li key={i.texto}>
+                {i.href ? (
+                  <Link href={i.href} className={LINK}>
+                    {i.texto}
+                  </Link>
+                ) : (
+                  i.texto
+                )}
+              </li>
             ))}
           </ul>
         ) : null}
@@ -227,6 +237,13 @@ export function Acompanhamento({
                 </a>
               </>
             ) : null}
+          </p>
+        ) : entregue ? (
+          <p className="mt-1 text-sm text-text-primary">
+            Tudo entregue.{' '}
+            <Link href={`/demandas/${demandaId}`} className={LINK}>
+              Ver a entrega
+            </Link>
           </p>
         ) : (
           <p className="mt-1 text-sm text-text-secondary">

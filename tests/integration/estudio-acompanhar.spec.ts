@@ -3,14 +3,10 @@ import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { obterAcompanhamento } from '@/modules/estudio/acompanhamento-queries'
-import { obterAndamentoDoPlano, obterPlanoMestre } from '@/modules/estudio/plano-mestre-queries'
-import { aprovarPlanoMestre } from '@/modules/estudio/plano-mestre-service'
 import { aprovarRevisao } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 import { criarDemandaV2, levarAteODono } from './cenario-de-planejamento'
-import { planoPronto } from './estudio-aprovacao-cenario'
-import { prepararAmbiente } from './estudio-plano-mestre-cenario'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -158,6 +154,27 @@ describe('obterAcompanhamento', () => {
       ['revisao', 'ok'],
       ['verificacao', 'ok'],
     ])
+    expect(r?.entregue).toBe(false)
+  })
+
+  test('com todas as etapas mergeadas, aponta a entrega na página da demanda', async () => {
+    await levarAteODono(admin, repositorioId, 'aprovar')
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    await aprovarRevisao(admin, { revisaoId: rev.id, hash: rev.hash }, AGORA)
+    await db.etapaOperacional.updateMany({
+      where: { revisaoId: rev.id },
+      data: { estado: 'mergeada' },
+    })
+    const r = await obterAcompanhamento(admin, demandaId)
+    expect(r?.entregue).toBe(true)
+    expect(r?.etapaAtual).toBeNull()
+    expect(r?.espera.itens).toEqual([
+      {
+        tipo: 'entrega',
+        texto: 'Conferir a entrega na página da demanda',
+        href: `/demandas/${demandaId}`,
+      },
+    ])
   })
 })
 
@@ -203,27 +220,5 @@ describe('obterAcompanhamento com mais de uma versão aprovada do plano', () => 
     await verificar(etapaNova.id, 0, depois(5))
     r = await obterAcompanhamento(admin, demandaId)
     expect(r?.verificacao).toMatchObject({ etapa: 'nova', situacao: 'ok', codigo: 0 })
-  })
-})
-
-describe('link para o acompanhamento no plano mestre aprovado', () => {
-  test('cada filha leva a /estudio/demandas/<id>, no andamento e na tela do plano', async () => {
-    const a = await prepararAmbiente('admin-acompanhar-plano@local.test')
-    const p = await planoPronto(a)
-    const { demandas } = await aprovarPlanoMestre(
-      a.admin,
-      p.ideiaId,
-      { revisaoId: p.revisaoId, hash: p.hash },
-      new Date('2026-12-01T15:10:00.000Z'),
-    )
-    const ids = [...demandas].sort((x, y) => x.ordem - y.ordem).map((d) => d.id)
-    const andamento = await obterAndamentoDoPlano(a.admin, p.ideiaId)
-    expect(andamento?.filhas.map((f) => f.acompanhar)).toEqual(
-      ids.map((id) => `/estudio/demandas/${id}`),
-    )
-    const tela = await obterPlanoMestre(a.admin, p.ideiaId)
-    expect(tela?.demandas.map((d) => d.andamento?.acompanhar)).toEqual(
-      ids.map((id) => `/estudio/demandas/${id}`),
-    )
   })
 })
