@@ -472,7 +472,14 @@ class CicloDoRepositorio {
           atendidoPorId: null,
           OR: [{ commit: null }, { segueMain: true }],
         },
-        data: { commit: sha, segueMain: true, verificadoContra: null, checks: null },
+        // o commit mudou: se o pedido tinha sido testado na rodada, o teste não vale para o commit novo
+        data: {
+          commit: sha,
+          segueMain: true,
+          verificadoContra: null,
+          checks: null,
+          testadoNaRodada: false,
+        },
       })
       // As partes ligadas a esses pedidos (kit v1, que pede sem commit) acompanham o commit, num
       // SAVEPOINT: a falha do lado das demandas não desfaz o commit do pedido.
@@ -837,15 +844,22 @@ class CicloDoRepositorio {
       criadoEm: p.criadoEm,
       testado: p.testadoNaRodada,
     }))
-    // repositório na rodada da noite (teve rodada nos últimos dias): o lote só sai com o pedido testado
-    const rodadaRecente = await db.eventoOperacional.count({
+    // Repositório na rodada da noite: o lote só sai com o pedido testado. A última rodada vermelha segura sem
+    // prazo (o conserto ainda não passou no teste); a verde vale enquanto a rodada segue rodando (o carimbo `em`
+    // é renovado a cada noite). Rodada parada há dias: o relógio das 22h volta a valer.
+    const ultimaRodada = await db.eventoOperacional.findFirst({
       where: {
         entidade: 'repositorio',
         entidadeId: this.repo.id,
         tipo: { in: ['rodada_verde', 'rodada_vermelha'] },
-        em: { gt: new Date(this.agora.getTime() - DIAS_DA_RODADA_RECENTE * 86_400_000) },
       },
+      orderBy: { em: 'desc' },
+      select: { tipo: true, em: true },
     })
+    const loteEsperaTeste =
+      ultimaRodada !== null &&
+      (ultimaRodada.tipo === 'rodada_vermelha' ||
+        ultimaRodada.em.getTime() > this.agora.getTime() - DIAS_DA_RODADA_RECENTE * 86_400_000)
     const entrada: EntradaDaEscolha = {
       pedidos,
       publicandoAgora: false,
@@ -857,7 +871,7 @@ class CicloDoRepositorio {
       horaDoLote: this.config.horaDoLote,
       ultimoLoteEm: this.config.ultimoLoteEm,
       agora: this.agora,
-      loteEsperaTeste: rodadaRecente > 0,
+      loteEsperaTeste,
     }
     return { linhas, pedidos, entrada }
   }
@@ -877,7 +891,9 @@ class CicloDoRepositorio {
     const { linhas, entrada } = await this.montarEscolha(false)
     if (linhas.length === 0) return
     const escolha = escolherProximo(entrada)
-    if (escolha.tipo === 'publicar') await this.marcar(escolha.obrigatorioId ?? escolha.ids.at(-1)!)
+    if (escolha.tipo === 'publicar') {
+      await this.marcar(escolha.obrigatorioId ?? escolha.tetoId ?? escolha.ids.at(-1)!)
+    }
   }
 
   /** Passo 6: sem candidato, escolhe o próximo, verifica, junta e dispara. */

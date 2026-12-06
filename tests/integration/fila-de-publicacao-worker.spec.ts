@@ -728,6 +728,51 @@ describe('processarFilaDePublicacao', () => {
     expect(await pedido(depois)).toMatchObject({ estado: 'NA_FILA', atendidoPorId: null })
   })
 
+  test('lote da noite: a última rodada vermelha segura o lote sem prazo; rodada verde parada há dias devolve o relógio', async () => {
+    await pedir(portalId, M2, { modo: 'LOTE', usuario: true })
+    const rodada = (tipo: string, em: Date) =>
+      db.eventoOperacional.create({
+        data: {
+          idExterno: `rodada:teste:${tipo}:${em.getTime()}`,
+          entidade: 'repositorio',
+          entidadeId: portalId,
+          tipo,
+          origem: 'worker',
+          dados: {},
+          em,
+        },
+      })
+    const dias = (n: number) => new Date(AGORA.getTime() + n * 86_400_000)
+    const noite = (n: number) =>
+      new Date(new Date('2026-11-20T01:01:00.000Z').getTime() + n * 86_400_000)
+    // vermelha há dez dias e nada mais: continua segurando
+    await rodada('rodada_vermelha', dias(-10))
+    await ciclo(noite(0))
+    expect(f.disparos).toHaveLength(0)
+    // a última passou a ser uma verde antiga (a máquina da rodada parou): o relógio das 22h volta a valer
+    await rodada('rodada_verde', dias(-5))
+    const r = await ciclo(noite(1))
+    expect(r.disparados).toBe(1)
+  })
+
+  test('lote da noite: o pedido testado que seguia a cabeça de main perde a marca quando o main anda', async () => {
+    const p = await db.pedidoDePublicacao.create({
+      data: {
+        repositorioId: portalId,
+        commit: M2,
+        segueMain: true,
+        modo: 'LOTE',
+        testadoNaRodada: true,
+        criadoEm: AGORA,
+      },
+    })
+    await ciclo()
+    const depois = await pedido(p.id)
+    // a cabeça de main do cenário é mais nova que M2: o commit do pedido muda e o teste não vale mais
+    expect(depois.commit).not.toBe(M2)
+    expect(depois.testadoNaRodada).toBe(false)
+  })
+
   test('pausado ou pausa geral → nada dispara, mas pedidos continuam entrando e sendo pré-verificados', async () => {
     await publicar(portalId, PORTAL, M2, AGORA)
     await db.configuracaoDePublicacao.update({

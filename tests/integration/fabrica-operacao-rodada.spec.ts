@@ -222,6 +222,46 @@ describe('rodada da noite: o worker manda o resultado da suíte inteira sobre o 
       expect(await db.pedidoDePublicacao.count()).toBe(1)
     })
 
+    test('o mesmo commit que ficou vermelho e passa na repetição libera o lote (teste instável)', async () => {
+      await comPublicacao()
+      await esperando('c'.repeat(40))
+      await enviar(vermelha(SHA1))
+      expect(await testados()).toHaveLength(0)
+      const r = await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect(r.corpo).toMatchObject({ resultado: 'repetida' })
+      expect(await testados()).toMatchObject([{ commit: SHA1 }])
+      expect(await db.eventoOperacional.count({ where: { tipo: 'rodada_verde' } })).toBe(1)
+      expect(await db.eventoOperacional.count({ where: { tipo: 'rodada_vermelha' } })).toBe(0)
+    })
+
+    test('verde sem nada esperando; o pedido chega depois; a rodada seguinte do mesmo commit libera', async () => {
+      await comPublicacao()
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      expect(await testados()).toHaveLength(0)
+      await esperando('c'.repeat(40))
+      const amanha = new Date(AGORA.getTime() + 86_400_000)
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 }, undefined, amanha)
+      expect(await testados()).toMatchObject([{ commit: SHA1 }])
+      // o carimbo da rodada é renovado: ela segue viva
+      const evento = await db.eventoOperacional.findFirstOrThrow({
+        where: { tipo: 'rodada_verde' },
+      })
+      expect(evento.em).toEqual(amanha)
+    })
+
+    test('o pedido que segue a cabeça de main não vira teto: nasce um pedido próprio do commit', async () => {
+      await comPublicacao()
+      const r = await repo()
+      const cabeca = await db.pedidoDePublicacao.create({
+        data: { repositorioId: r.id, commit: SHA1, segueMain: true, modo: 'LOTE', criadoEm: AGORA },
+      })
+      await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
+      const t = await testados()
+      expect(t).toHaveLength(1)
+      expect(t[0]!.id).not.toBe(cabeca.id)
+      expect(t[0]).toMatchObject({ commit: SHA1, segueMain: false })
+    })
+
     test('sem nada esperando, sem publicação configurada ou vermelha: nenhum pedido', async () => {
       await enviar({ repo: 'exemplo/flow', sha: SHA1, codigo: 0 })
       await comPublicacao()
@@ -238,7 +278,7 @@ describe('rodada da noite: o worker manda o resultado da suíte inteira sobre o 
       ((await rodadasVermelhas(`Bearer ${token}`)).corpo as { vermelhas: unknown[] }).vermelhas
     expect(await lista()).toEqual([])
     await enviar(vermelha(SHA1))
-    expect(await lista()).toEqual([{ repo: 'Exemplo/Flow', sha: SHA1 }])
+    expect(await lista()).toEqual([{ repo: 'Exemplo/Flow', sha: SHA1, em: AGORA.toISOString() }])
     await enviar(
       { repo: 'exemplo/flow', sha: SHA2, codigo: 0 },
       undefined,

@@ -459,10 +459,10 @@ systemctl --user daemon-reload && systemctl --user enable --now fabrica-rodada.t
 
 ### Lote da noite
 
-A rodada é o portão da publicação. Com `modoPadrao = LOTE` na configuração de publicação do repositório, o que a Fábrica mergeia durante o dia espera na fila. Quando a rodada passa, o Flow cria o pedido testado daquele commit e a fila publica ele e só o que ele contém; o que entrou depois espera a rodada seguinte. Enquanto o repositório está na rodada (teve rodada nos últimos 3 dias), o relógio das 22h não publica sozinho.
+A rodada é o portão da publicação. Com `modoPadrao = LOTE` na configuração de publicação do repositório, o que a Fábrica mergeia durante o dia espera na fila. Quando a rodada passa, o Flow cria o pedido testado daquele commit e a fila publica ele e só o que ele contém; o que entrou depois espera a rodada seguinte. Enquanto o repositório está na rodada, o relógio das 22h não publica sozinho: a última rodada vermelha segura o lote sem prazo, e a verde vale enquanto a rodada segue rodando. Se a máquina da rodada parar por mais de 3 dias com a última rodada verde, o relógio volta a valer, para a publicação não ficar presa por uma máquina desligada.
 
 - "Publicar agora" e "Mudar para imediato" continuam publicando na hora, sem esperar o teste.
-- Rodada vermelha segura o lote daquele repositório e abre a demanda de conserto. `fabrica-rodada-vermelhas.timer` roda a suíte de novo a cada meia hora, só nos repositórios vermelhos que já receberam commit novo: o lote sai quando ficar verde, sem esperar a noite seguinte.
+- Rodada vermelha segura o lote daquele repositório e abre a demanda de conserto. `fabrica-rodada-vermelhas.timer` confere a cada meia hora e roda a suíte de novo só nos repositórios vermelhos que já receberam commit novo e não rodaram nas últimas duas horas: o lote sai quando ficar verde, sem esperar a noite seguinte.
 - Repositório fora da rodada continua com o lote pelo relógio, como antes.
 
 ```bash

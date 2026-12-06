@@ -7,12 +7,14 @@ de verificação dos workers (não disputa a máquina com eles).
 
 Repositórios: `FABRICA_RODADA_REPOS` (separados por vírgula). O que não tem `rodadaDaNoite` na config é pulado.
 """
+import datetime
 import fcntl
 import json
 import os
 import pathlib
 import re
 import sys
+import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -120,20 +122,33 @@ def rodar_repo(repo: str, ws, github, cliente, url: str, cabecalho, verificador,
         ws.limpar(copia)
 
 
-def so_as_vermelhas(repos: list[str], cliente, github, registrar=print) -> list[str]:
-    """Modo `--vermelhas` (a cada meia hora): dos repositórios da rodada, os que ficaram vermelhos e já receberam
-    commit novo no main. Quando o conserto entra, o lote sai sem esperar a noite seguinte."""
-    vermelhas = {v["repo"].lower(): v.get("sha") for v in cliente.rodadas_vermelhas()}
+# entre uma repetição e outra do mesmo repositório: sem isto, um main que anda a cada merge rodaria a suíte inteira
+# sem parar, ocupando uma vaga de verificação o dia todo
+INTERVALO_DAS_VERMELHAS_S = 2 * 3600
+
+
+def so_as_vermelhas(repos: list[str], cliente, github, agora: float, registrar=print) -> list[str]:
+    """Modo `--vermelhas` (a cada meia hora): dos repositórios da rodada, os que ficaram vermelhos, já receberam
+    commit novo no main e não rodaram nas últimas duas horas. Quando o conserto entra, o lote sai sem esperar a
+    noite seguinte."""
+    vermelhas = {v["repo"].lower(): v for v in cliente.rodadas_vermelhas()}
     escolhidos = []
     for repo in repos:
-        if repo.lower() not in vermelhas:
+        v = vermelhas.get(repo.lower())
+        if v is None:
+            continue
+        try:
+            rodou_em = datetime.datetime.fromisoformat(str(v.get("em")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            rodou_em = 0.0
+        if agora - rodou_em < INTERVALO_DAS_VERMELHAS_S:
             continue
         try:
             cabeca = github.sha_da_branch(repo, github.branch_padrao(repo))
-        except Exception as erro:  # noqa: BLE001 - na dúvida, roda
+        except Exception as erro:  # noqa: BLE001 - sem ler o main, não roda a suíte à toa: tenta na próxima
             registrar(json.dumps({"repo": repo, "situacao": "sem_ler_o_main", "motivo": type(erro).__name__}))
-            cabeca = None
-        if cabeca is None or cabeca != vermelhas[repo.lower()]:
+            continue
+        if cabeca != v.get("sha"):
             escolhidos.append(repo)
     return escolhidos
 
@@ -178,7 +193,7 @@ def main() -> int:
     cliente = flow_.ClienteFlow(config.flow_url, config.token_do_worker, vaga=config.vaga)
     github = github_.GitHub(config.token_do_github)
     if "--vermelhas" in sys.argv[1:]:
-        repos = so_as_vermelhas(repos, cliente, github)
+        repos = so_as_vermelhas(repos, cliente, github, time.time())
         if not repos:
             return 0
     return rodar(repos, ws, github, cliente, config)

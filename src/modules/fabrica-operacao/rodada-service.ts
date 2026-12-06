@@ -72,14 +72,30 @@ export async function receberRodadaDaNoite(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rodada:${repositorio.id}`}))`
       const anterior = await tx.eventoOperacional.findUnique({
         where: { idExterno },
-        select: { dados: true },
+        select: { tipo: true, dados: true },
       })
       if (anterior) {
-        const demandaId = (anterior.dados as { demandaId?: unknown } | null)?.demandaId
-        return {
-          resultado: 'repetida',
-          demandaId: typeof demandaId === 'string' ? demandaId : null,
-        }
+        const dados = (anterior.dados ?? {}) as { demandaId?: unknown }
+        const demandaId = typeof dados.demandaId === 'string' ? dados.demandaId : null
+        // o mesmo commit rodado de novo. Verde agora: libera o lote, tenha sido vermelho antes (teste instável)
+        // ou verde sem nada esperando na hora (o pedido chegou depois). O carimbo `em` diz que a rodada segue viva.
+        const verdeAgora = r.codigo === 0
+        const pedidoDoLote = verdeAgora
+          ? await registrarLoteTestado(tx, repositorio.id, r.sha, agora)
+          : null
+        await tx.eventoOperacional.update({
+          where: { idExterno },
+          data: {
+            em: agora,
+            ...(verdeAgora && anterior.tipo !== 'rodada_verde'
+              ? {
+                  tipo: 'rodada_verde',
+                  dados: { sha: r.sha, codigo: 0, demandaId, pedidoDoLote },
+                }
+              : {}),
+          },
+        })
+        return { resultado: 'repetida', demandaId }
       }
       let demandaId: string | null = null
       if (r.codigo !== 0) {
@@ -161,13 +177,17 @@ export async function rodadasVermelhas(
       where: { entidade: 'repositorio', tipo: { in: ['rodada_verde', 'rodada_vermelha'] } },
       orderBy: { seq: 'desc' },
       take: 500,
-      select: { entidadeId: true, tipo: true, dados: true },
+      select: { entidadeId: true, tipo: true, dados: true, em: true },
     })
-    const ultima = new Map<string, { tipo: string; sha: string | null }>()
+    const ultima = new Map<string, { tipo: string; sha: string | null; em: Date }>()
     for (const e of eventos) {
       if (ultima.has(e.entidadeId)) continue
       const sha = (e.dados as { sha?: unknown } | null)?.sha
-      ultima.set(e.entidadeId, { tipo: e.tipo, sha: typeof sha === 'string' ? sha : null })
+      ultima.set(e.entidadeId, {
+        tipo: e.tipo,
+        sha: typeof sha === 'string' ? sha : null,
+        em: e.em,
+      })
     }
     const vermelhas = [...ultima].filter(([, u]) => u.tipo === 'rodada_vermelha')
     const repositorios = await db.repositorioGitHub.findMany({
@@ -179,7 +199,7 @@ export async function rodadasVermelhas(
       status: 200,
       corpo: {
         vermelhas: vermelhas.flatMap(([id, u]) =>
-          nome.has(id) ? [{ repo: nome.get(id)!, sha: u.sha }] : [],
+          nome.has(id) ? [{ repo: nome.get(id)!, sha: u.sha, em: u.em.toISOString() }] : [],
         ),
       },
     }

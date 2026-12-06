@@ -416,10 +416,11 @@ export async function registrarLoteTestado(
   if (!config) return null
   const esperando = await tx.pedidoDePublicacao.findMany({
     where: { repositorioId, estado: { in: ['NA_FILA', 'VERIFICANDO'] }, atendidoPorId: null },
-    select: { id: true, commit: true },
+    select: { id: true, commit: true, segueMain: true },
   })
   if (esperando.length === 0) return null
-  const doCommit = esperando.find((p) => p.commit === commit)
+  // o pedido que segue a cabeça de main troca de commit quando ela anda: nunca é o teto (o teto é um commit fixo)
+  const doCommit = esperando.find((p) => p.commit === commit && !p.segueMain)
   if (doCommit) {
     await tx.pedidoDePublicacao.update({
       where: { id: doCommit.id },
