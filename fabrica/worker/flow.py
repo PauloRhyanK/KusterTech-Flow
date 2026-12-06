@@ -56,9 +56,15 @@ def _baixar_urllib(url, headers, destino, timeout=300):
 
 
 class ClienteFlow:
-    def __init__(self, base_url: str, token: str, transporte=None, baixar=None):
+    def __init__(
+        self, base_url: str, token: str, transporte=None, baixar=None, vaga: int | None = None,
+        isolamento: str | None = None,
+    ):
+        """`vaga`: o token é o do aparelho e este worker é a vaga dele (`<token>.<vaga>`). `isolamento`: `caixa`
+        avisa o Flow de que o login das contas é do aparelho (vários workers usam a mesma conta)."""
         self.base = base_url.rstrip("/")
-        self._token = token
+        self._token = f"{token}.{vaga}" if vaga else token
+        self._isolamento = isolamento
         self._transporte = transporte or _transporte_urllib
         self._baixar = baixar or _baixar_urllib
 
@@ -122,6 +128,8 @@ class ClienteFlow:
             extras["X-Fabrica-Toolkit"] = toolkit
         if contas is not None:
             extras["X-Fabrica-Contas"] = contas
+        if self._isolamento:
+            extras["X-Fabrica-Isolamento"] = self._isolamento
         _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)
         tarefa = r.get("tarefa")
         return tarefa if isinstance(tarefa, dict) else None

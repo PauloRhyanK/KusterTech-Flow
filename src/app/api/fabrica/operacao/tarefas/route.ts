@@ -14,6 +14,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     request.headers.get('x-fabrica-capacidades'),
     request.headers.get('x-fabrica-toolkit'),
     request.headers.get('x-fabrica-contas'),
+    request.headers.get('x-fabrica-isolamento'),
   )
   return NextResponse.json(corpo, { status })
 }

@@ -9,6 +9,7 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { aprovarPlanoMestre } from '@/modules/estudio/plano-mestre-service'
+import { aprovarRoteiro } from '@/modules/estudio/roteiro-service'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDaAprovacao {
@@ -59,6 +60,40 @@ export async function aprovarPlanoMestreAction(
   revalidatePath(`/estudio/${ideiaId}`)
   revalidatePath(`/estudio/${ideiaId}/plano`)
   revalidatePath(`/estudio/${ideiaId}/aprovar`)
+  revalidatePath('/estudio')
+  revalidatePath('/demandas')
+  return {}
+}
+
+const aprovarRoteiroSchema = z.object({
+  ideiaId: z.uuid({ error: 'Ideia inválida.' }),
+  roteiroId: z.uuid({ error: 'Roteiro inválido.' }),
+  revisaoId: z.uuid({ error: 'Versão inválida.' }),
+})
+
+/**
+ * "Aprovar roteiro" (tela 12): manda a versão que a tela mostrou; o service recusa a que deixou de ser a última,
+ * a que tem problemas e o roteiro que não espera o dono.
+ */
+export async function aprovarRoteiroAction(
+  _e: EstadoDaAprovacao,
+  form: FormData,
+): Promise<EstadoDaAprovacao> {
+  const sessao = await exigirSessao()
+  const lido = aprovarRoteiroSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    roteiroId: form.get('roteiroId'),
+    revisaoId: form.get('revisaoId'),
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
+  try {
+    await aprovarRoteiro(sessao.sujeito.usuarioId, lido.data.roteiroId, lido.data.revisaoId)
+  } catch (erro) {
+    return traduzirErro(erro, 'aprovar o roteiro')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  revalidatePath(`/estudio/${lido.data.ideiaId}/plano`)
+  revalidatePath(`/estudio/${lido.data.ideiaId}/aprovar`)
   revalidatePath('/estudio')
   revalidatePath('/demandas')
   return {}

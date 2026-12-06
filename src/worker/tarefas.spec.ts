@@ -43,8 +43,12 @@ vi.mock('@/modules/estudio/liberacao', () => ({
   INTERVALO_DA_LIBERACAO_MS: 30_000,
   liberarDemandasDosPlanos: vi.fn(async () => ({ planos: 0, liberadas: 0, umas: 0 })),
 }))
+vi.mock('@/modules/estudio/etapa-automatica', () => ({
+  abrirEtapasAprovadas: vi.fn(async () => 0),
+}))
 
 import { log } from '@/lib/log'
+import { abrirEtapasAprovadas } from '@/modules/estudio/etapa-automatica'
 import { liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { resolverModulosAtivos } from '@/lib/modulos'
@@ -127,6 +131,8 @@ describe('tarefa liberar-demandas-do-plano (E14b)', () => {
     await tarefa.executar(new Date(t0.getTime() + 29_000))
     await tarefa.executar(new Date(t0.getTime() + 30_000))
     expect(liberar).toHaveBeenCalledTimes(2)
+    // o plano de etapa aprovado pelo crítico abre no mesmo ciclo (pacotes grandes)
+    expect(vi.mocked(abrirEtapasAprovadas)).toHaveBeenCalledTimes(2)
   })
 })
 

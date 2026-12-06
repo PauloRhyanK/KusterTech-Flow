@@ -220,6 +220,47 @@ Para desfazer: `systemctl --user disable --now fabrica-worker`, revogar o token 
 Limite conhecido: o `matar` derruba todos os processos do `fabrica`, inclusive um login manual do Claude feito
 ao mesmo tempo. Um worker por usuário de agente.
 
+## Outros aparelhos (Mac, VPS)
+
+Fora da oficina, o worker roda como o usuário do aparelho e o agente roda numa **caixa**: um contêiner da imagem
+`fabrica-agente` (`fabrica/aparelho/Dockerfile`), com o mesmo `fabrica_agente.py` e os executores em `/opt`, do
+root. A caixa só enxerga o volume das execuções do worker e a pasta do login da conta; não vê os arquivos do
+aparelho, os tokens nem o Docker. Desenho: `docs/superpowers/specs/2026-12-06-fabrica-em-varios-aparelhos-design.md`.
+
+| Quem   | Onde                            | Tem acesso a                                                             |
+| ------ | ------------------------------- | ------------------------------------------------------------------------ |
+| Worker | usuário do aparelho             | tokens do Flow e do GitHub (`~/.fabrica`, 0600), Docker, cópias limpas   |
+| Agente | caixa, usuário `fabrica-<vaga>` | só o volume da execução e `~/.fabrica/contas/<conta>` (o login da conta) |
+
+Precisa de Python 3.13.4 ou mais novo e do Docker. Uma vez por aparelho:
+
+```bash
+# 1. no Flow (produção), o aparelho; o token aparece uma vez só. `--portatil` para o que dorme (o Mac)
+node scripts/fabrica-operacao.mjs aparelho-criar mac --portatil --email <admin>   # → ~/.fabrica/token (chmod 600)
+# 2. o token do GitHub da Fábrica em ~/.fabrica/github-token (chmod 600)
+# 3. o kit, num clone só dele
+git clone https://github.com/PauloRhyanK/KusterTech-Flow.git ~/.fabrica/kit
+# 4. o login de cada conta, uma vez (a conta tem o mesmo nome que no Flow)
+~/.fabrica/kit/fabrica/aparelho/entrar fabrica claude
+~/.fabrica/kit/fabrica/aparelho/entrar fabrica-codex codex
+# 5. subir (constrói a caixa na primeira vez)
+~/.fabrica/kit/fabrica/aparelho/subir --nome mac --workers 2 --flow <endereço do Flow>
+```
+
+O `subir` escreve `~/.fabrica/worker-<n>.env` e liga um serviço por worker (launchd no macOS, systemd de usuário no
+Linux). Todos usam o token do aparelho com a própria vaga (`FABRICA_VAGA`), e o Flow os mostra como
+`<aparelho>-<vaga>` dentro do cartão do aparelho. `parar` desliga tudo; `subir --reconstruir` refaz a caixa (versão
+nova dos executores). Depois de um login novo, rode o `subir` de novo para a conta entrar.
+
+- **Login por aparelho:** a pasta da conta serve a todos os workers do aparelho (`X-Fabrica-Isolamento: caixa`); o
+  Flow entrega a mesma conta a mais de um deles. Na oficina continua valendo uma conta por worker.
+- **Portátil:** o worker roda sob `caffeinate -is` (na tomada, o Mac não dorme sozinho). Tampa fechada: o Flow
+  espera 15 min pelo sinal; voltou, a execução segue; não voltou, outro aparelho reconcilia e refaz.
+- **Só na oficina:** teste no navegador, transcrição, MCP do navegador do Estúdio e contas de chave de API.
+- No Linux, a pasta do login precisa ser legível pelo usuário `fabrica-<vaga>` da caixa (uid 1000 + vaga).
+
+Testes: `python3 -I -B -m unittest discover -s fabrica/aparelho -t fabrica/aparelho -p 'testes_*.py'`.
+
 ## Turnos de planejamento (M4)
 
 O worker declara `X-Fabrica-Capacidades: planejamento` ao pedir tarefa; só então o Flow manda turnos do
@@ -317,6 +358,10 @@ PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow
 **PR de sessão (F2b).** Um PR aberto por uma sessão do Claude com o rótulo `fila` vira, no Flow, uma demanda de origem `sessao` com uma etapa só, `externa`, já nos gates. O worker verifica e revisa na branch do PR (o campo `branch` da tarefa) e nunca roda o agente nela: reprovado, o PR recebe o comentário "Saiu da fila: …", perde o rótulo e fica aberto para a sessão corrigir. Antes de cada merge pela fila, a App grava o status `fabrica/fila` no head (a App precisa da permissão _Commit statuses: write_; o ruleset que exige o selo é ligado à parte, com o OK do dono). O comando vem de `verificacaoDaSessao` no `.fabrica/config.json` da base; sem ele o PR é recusado com um comentário. Na partida, o worker remove os contêineres e as redes de verificação com o rótulo `fabrica.dono=<raiz do worker>` (só os dele).
 
 **Ordem de atualização:** primeiro o Flow (migration da fila e o campo `shaBase`), depois o kit dos workers. Um worker novo falando com um Flow antigo tem toda verificação recusada.
+
+## Cache de pacotes da verificação
+
+A checagem rápida e a verificação montam `~/.fabrica-cache/<dono__repo>` (ou `FABRICA_PASTA_DO_CACHE`) em `/cache` no contêiner, com `npm_config_cache`, `npm_config_store_dir` (pnpm), `PIP_CACHE_DIR`, `COREPACK_HOME` e `YARN_CACHE_FOLDER` apontando para lá. Os workers da máquina dividem o cache de cada repositório; os gerenciadores conferem a integridade pelo lockfile. Para esvaziar, apague a pasta do repositório.
 
 ## Testes
 

@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -1261,6 +1262,17 @@ class EspecialistaNoWorkerTest(unittest.TestCase):
 
 
 class ContasDoAmbienteTest(unittest.TestCase):
+    def test_isolamento_e_vaga_do_aparelho(self):
+        self.assertEqual(cfg._isolamento({}), "usuario")
+        self.assertEqual(cfg._isolamento({"FABRICA_ISOLAMENTO": "caixa"}), "caixa")
+        with self.assertRaises(ValueError):
+            cfg._isolamento({"FABRICA_ISOLAMENTO": "nenhum"})
+        self.assertIsNone(cfg._vaga({}))
+        self.assertEqual(cfg._vaga({"FABRICA_VAGA": "3"}), 3)
+        for ruim in ("0", "9", "x", "1.5"):
+            with self.assertRaises(ValueError):
+                cfg._vaga({"FABRICA_VAGA": ruim})
+
     def test_sem_fabrica_contas_a_conta_e_o_usuario_do_agente(self):
         contas = cfg.contas_do_ambiente({"FABRICA_USUARIO_DO_AGENTE": "fabrica-reserva"}, "/opt/claude/claude-2")
         self.assertEqual(list(contas), ["fabrica-reserva"])
@@ -1420,3 +1432,19 @@ class DespachoDoEstudioTest(unittest.TestCase):
             estudio.turno = original
         self.assertEqual(chamadas, [("consolidar", estudio.PROMPTS["consolidar"], "consolidacao")])
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "turno")
+
+
+class CacheDaVerificacaoTest(unittest.TestCase):
+    def test_pasta_por_repositorio_criada_e_indicada_a_verificacao(self):
+        base = pathlib.Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"FABRICA_PASTA_DO_CACHE": str(base)}):
+            pasta = worker.indicar_cache_do_repositorio("dono/repo-x")
+            self.assertEqual(pasta, base / "dono__repo-x")
+            self.assertTrue(pasta.is_dir())
+            self.assertEqual(os.environ["FABRICA_CACHE_DA_VERIFICACAO"], str(pasta))
+
+    def test_nome_de_repositorio_estranho_nao_sai_da_pasta(self):
+        base = pathlib.Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"FABRICA_PASTA_DO_CACHE": str(base)}):
+            pasta = worker.indicar_cache_do_repositorio("../../etc")
+            self.assertEqual(pasta.parent, base)

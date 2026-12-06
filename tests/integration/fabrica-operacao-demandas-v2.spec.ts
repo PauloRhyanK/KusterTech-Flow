@@ -466,6 +466,26 @@ describe('sincronizarDemandasV2', () => {
     expect(await demanda(id)).toMatchObject({ espera: 'travada' })
   })
 
+  test('"tentar de novo" recomeça o orçamento da etapa: as execuções de antes não contam mais', async () => {
+    const id = await demandaComPlano()
+    await sincronizarDemandasV2(AGORA)
+    const antes = new Date(Date.now() - 3_600_000)
+    await db.etapaOperacional.updateMany({
+      data: {
+        estado: 'bloqueada',
+        motivo: 'verificação falhou 3 vezes: a verificação estourou o tempo (código 124)',
+        orcamentoDesde: antes,
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    await sincronizarDemandasV2(AGORA)
+    await retomarDemanda(admin, id)
+    await sincronizarDemandasV2(AGORA)
+    const etapa = await db.etapaOperacional.findFirstOrThrow()
+    expect(etapa.estado).toBe('pendente')
+    expect(etapa.orcamentoDesde.getTime()).toBeGreaterThan(antes.getTime())
+  })
+
   test('versão ilegível não é gravada', async () => {
     const lixo = (async () => new Response('<html>', { status: 200 })) as unknown as typeof fetch
     expect(await conferirVersoesAutomaticas(AGORA, lixo)).toBe(0)

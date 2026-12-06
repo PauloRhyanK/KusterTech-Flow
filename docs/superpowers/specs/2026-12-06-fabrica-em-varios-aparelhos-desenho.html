@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aparelhos na Operação (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120; --surface: #121a2c; --surface-elevated: #1a2338;
+        --text-primary: #e8efff; --text-secondary: #a7b4c9; --text-tertiary: #7e8da6;
+        --border: #26334a; --sucesso: #72d9a2; --atencao: #f2b85b; --erro: #f28b82; --execucao: #b49ae8;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--text-primary); font: 14px/1.5 Inter, system-ui, sans-serif; padding: 28px 16px 64px; }
+      .quadro { max-width: 1080px; margin: 0 auto 48px; }
+      .rotulo { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+      .nota { font-size: 12px; color: var(--text-tertiary); margin: 0 0 16px; }
+      .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+      .aparelho { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 16px; }
+      .topo { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+      .icone { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-elevated); display: grid; place-items: center; font-size: 20px; }
+      .nome { font-weight: 600; font-size: 15px; }
+      .resumo { font-size: 13px; color: var(--text-secondary); }
+      .selo { margin-left: auto; font-size: 11px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--border); color: var(--text-tertiary); }
+      .selo.atencao { border-color: color-mix(in srgb, var(--atencao) 55%, var(--border)); color: var(--atencao); }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { display: grid; grid-template-columns: 10px 76px 1fr; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
+      .luz { width: 8px; height: 8px; border-radius: 99px; background: var(--text-tertiary); }
+      .luz.livre { background: var(--sucesso); } .luz.ocupada { background: var(--execucao); }
+      .luz.dormindo { background: var(--atencao); } .luz.erro { background: var(--erro); }
+      .w { color: var(--text-secondary); } .t { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .t.fraco { color: var(--text-tertiary); }
+    </style>
+  </head>
+  <body>
+    <div class="quadro">
+      <p class="rotulo">Aparelhos · dia normal</p>
+      <p class="nota">Um cartão por aparelho, com os workers dentro. Substitui a lista "Máquinas".</p>
+      <div class="grade">
+        <div class="aparelho">
+          <div class="topo"><div class="icone">🖥</div><div><div class="nome">oficina</div><div class="resumo">3 workers · 2 trabalhando</div></div></div>
+          <ul>
+            <li><i class="luz ocupada"></i><span class="w">oficina-1</span><span class="t">Verificando · travas-com-contexto</span></li>
+            <li><i class="luz ocupada"></i><span class="w">oficina-2</span><span class="t">Escrevendo · acompanhar-demanda</span></li>
+            <li><i class="luz livre"></i><span class="w">oficina-3</span><span class="t">Livre</span></li>
+          </ul>
+        </div>
+        <div class="aparelho">
+          <div class="topo"><div class="icone">💻</div><div><div class="nome">mac</div><div class="resumo">2 workers · 1 trabalhando</div></div><span class="selo">portátil</span></div>
+          <ul>
+            <li><i class="luz ocupada"></i><span class="w">mac-1</span><span class="t">Escrevendo · corrigir-repositorio</span></li>
+            <li><i class="luz livre"></i><span class="w">mac-2</span><span class="t">Livre</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="quadro">
+      <p class="rotulo">Tampa fechada com tarefa no meio</p>
+      <p class="nota">A Fábrica espera 15 minutos. Não é problema: não entra nos avisos de saúde.</p>
+      <div class="grade">
+        <div class="aparelho">
+          <div class="topo"><div class="icone">💻</div><div><div class="nome">mac</div><div class="resumo">Dormindo · espera até 14:32</div></div><span class="selo atencao">dormindo</span></div>
+          <ul>
+            <li><i class="luz dormindo"></i><span class="w">mac-1</span><span class="t">Parou em · corrigir-repositorio</span></li>
+            <li><i class="luz"></i><span class="w">mac-2</span><span class="t fraco">Fora do ar</span></li>
+          </ul>
+        </div>
+        <div class="aparelho">
+          <div class="topo"><div class="icone">💻</div><div><div class="nome">mac</div><div class="resumo">Fora do ar há 40 min</div></div><span class="selo">portátil</span></div>
+          <ul>
+            <li><i class="luz"></i><span class="w">mac-1</span><span class="t fraco">A tarefa foi para a oficina</span></li>
+            <li><i class="luz"></i><span class="w">mac-2</span><span class="t fraco">Fora do ar</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="quadro">
+      <p class="rotulo">Aparelho fixo sem sinal (como hoje)</p>
+      <div class="grade">
+        <div class="aparelho">
+          <div class="topo"><div class="icone">🖥</div><div><div class="nome">oficina</div><div class="resumo">3 workers · 1 sem sinal</div></div></div>
+          <ul>
+            <li><i class="luz livre"></i><span class="w">oficina-1</span><span class="t">Livre</span></li>
+            <li><i class="luz erro"></i><span class="w">oficina-2</span><span class="t">Sem sinal há 12 min</span></li>
+            <li><i class="luz livre"></i><span class="w">oficina-3</span><span class="t">Livre</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

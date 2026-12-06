@@ -58,6 +58,7 @@ CAMPO_DO_PACOTE = {
     "especialista": "especialista",
     "consolidar": "consolidacao",
     "criticar_plano": "criticaDoPlano",
+    "detalhar_etapa": "detalhamento",
 }
 CONFERIR_CONTAS_S = 600
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
@@ -419,6 +420,12 @@ class Worker:
 
     def _executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         repo = tarefa["repo"]
+        # a checagem rápida e a verificação deste repositório reaproveitam os pacotes já baixados
+        try:
+            indicar_cache_do_repositorio(repo)
+        except OSError as erro:
+            os.environ.pop(ambiente.verificacao.VARIAVEL_CACHE, None)
+            print(f"cache da verificação indisponível: {erro}", file=sys.stderr)
         branch = f"fabrica/{tarefa['etapaId'][:8]}"
         if tarefa["tipo"] == "reconciliar":
             # nunca roda o agente de novo: confere o que ficou no GitHub
@@ -823,6 +830,22 @@ def linha_da_busca(busca, parar: threading.Event, intervalo_s: float = buscador_
         if busca.passo() != "respondeu":
             parar.wait(intervalo_s)
 
+PASTA_DO_CACHE_PADRAO = "~/.fabrica-cache"
+
+
+def indicar_cache_do_repositorio(repo: str) -> pathlib.Path:
+    """A pasta do cache de pacotes deste repositório (dividida pelos workers da máquina), indicada à verificação.
+
+    O nome vem do repositório sem separadores de caminho: nada escapa da pasta base.
+    """
+    base = pathlib.Path(os.environ.get("FABRICA_PASTA_DO_CACHE") or PASTA_DO_CACHE_PADRAO).expanduser()
+    nome = re.sub(r"[^A-Za-z0-9._-]", "_", repo.replace("/", "__")).lstrip(".") or "repo"
+    pasta = base / nome
+    pasta.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.environ[ambiente.verificacao.VARIAVEL_CACHE] = str(pasta)
+    return pasta
+
+
 def dono_da_verificacao(raiz: pathlib.Path) -> str:
     """O rótulo `fabrica.dono` das verificações deste worker: a raiz dele, resolvida."""
     return str(pathlib.Path(raiz).expanduser().resolve())
@@ -850,19 +873,34 @@ def limpar_verificacoes_orfas(dono: str, executar=subprocess.run) -> None:
 def main() -> int:
     config = config_.do_ambiente()
     contas = config.contas_efetivas()
-    if config.usuario_do_agente:
+    if config.isolamento == "caixa":
+        agentes = {
+            chave: workspace_.AgenteEmCaixa(
+                chave, config.pasta_das_contas, config.imagem_do_agente, config.raiz, config.vaga or 1,
+            )
+            for chave in contas
+        }
+    elif config.usuario_do_agente:
         agentes = {chave: workspace_.AgenteIsolado(chave) for chave in contas}
     else:
         agentes = {chave: workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente") for chave in contas}
     claude = contas[config_.conta_padrao(contas)].binario
     padrao = agentes[config_.conta_padrao(contas)]
+    # na caixa o Claude está dentro da imagem do agente: é lá que a conferência do toolkit o procura
+    claude_do_toolkit = (
+        ["docker", "run", "--rm", "--entrypoint", claude, config.imagem_do_agente]
+        if config.isolamento == "caixa" else claude
+    )
     w = Worker(
-        flow_.ClienteFlow(config.flow_url, config.token_do_worker),
+        flow_.ClienteFlow(
+            config.flow_url, config.token_do_worker, vaga=config.vaga,
+            isolamento="caixa" if config.isolamento == "caixa" else None,
+        ),
         caixa_.CaixaDeSaida(config.raiz / "caixa.json"),
         github_.GitHub(config.token_do_github),
         workspace_.Workspace(config.raiz, padrao),
         config,
-        toolkit=toolkit_.Conferencia(claude),
+        toolkit=toolkit_.Conferencia(claude_do_toolkit),
         agentes=agentes,
     )
 

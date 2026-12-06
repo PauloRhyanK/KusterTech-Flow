@@ -10,6 +10,7 @@ import {
   PERGUNTAS,
   RESPOSTAS_DO_FLOW,
   chaveDaPublicacao,
+  chaveDaEtapaParada,
   chaveValida,
   explicarTrava,
   montarPilha,
@@ -23,6 +24,7 @@ import {
   tipoDaDemanda,
   type DecisaoDoRetrato,
   type AvisoDaPublicacaoNaPilha,
+  type EtapaParadaNaPilha,
   type DemandaEsperando,
   type MarcaDaConversa,
 } from './model'
@@ -1092,5 +1094,56 @@ describe('item da triagem (F4)', () => {
       'ajustar_pedido',
       'recusar_pedido',
     ])
+  })
+})
+
+describe('etapa parada do roteiro (pacotes grandes, spec 3.5)', () => {
+  const DESDE = new Date('2026-11-21T12:00:00Z')
+  const parada: EtapaParadaNaPilha = {
+    etapaId: 'et1',
+    ideiaId: 'id1',
+    chave: 'e2',
+    titulo: 'Painel da recepção',
+    ideia: 'Agenda online',
+    projeto: 'Projeto Alfa',
+    motivo: 'O crítico não aprovou o plano da etapa em três rodadas.',
+    desde: DESDE,
+  }
+  const chave = chaveDaEtapaParada('et1', DESDE)
+
+  it('a chave leva a etapa e o instante da parada, e é válida', () => {
+    expect(chave).toBe(`etapa:et1:${DESDE.getTime()}`)
+    expect(chaveValida(chave)).toBe(true)
+    expect(chaveValida('etapa:et1')).toBe(false)
+    expect(chaveValida('etapa:e t1:5')).toBe(false)
+  })
+
+  it('entra depois do planejamento, com o motivo, o link da ideia e nenhuma resposta rápida', () => {
+    expect(ORDEM_DOS_ITENS.indexOf('etapa_parada')).toBe(
+      ORDEM_DOS_ITENS.indexOf('planejamento') + 1,
+    )
+    const { itens } = pilha({ etapas: [parada] })
+    expect(itens).toEqual([
+      {
+        chave,
+        tipo: 'etapa_parada',
+        titulo: 'Etapa e2: Painel da recepção',
+        pergunta: PERGUNTAS.etapa_parada,
+        projeto: 'Projeto Alfa',
+        repositorio: 'Estúdio',
+        linha: 'Estúdio · Agenda online · há 3 h',
+        desde: DESDE,
+        fatos: [],
+        relato: null,
+        planejamento: { contexto: parada.motivo, opcoes: [], rotulo: 'POR QUE PAROU' },
+        ref: { tipo: 'etapa', etapaId: 'et1', href: '/estudio/id1' },
+      },
+    ])
+    expect(respostasDoItem(itens[0]!)).toEqual([])
+  })
+
+  it('a marca de encerrada tira a etapa da pilha', () => {
+    const { itens } = pilha({ etapas: [parada], marcas: [marca(chave, { encerrada: true })] })
+    expect(itens).toEqual([])
   })
 })

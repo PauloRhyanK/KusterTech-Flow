@@ -126,5 +126,22 @@ class WorkerMandaOToolkitTest(unittest.TestCase):
         self.assertEqual(f.toolkit, "verificador:docker")
 
 
+
+class ClaudeNaCaixaTest(unittest.TestCase):
+    def test_o_claude_da_caixa_e_conferido_dentro_da_imagem(self):
+        chamadas = []
+
+        def rodar(argv, **k):
+            chamadas.append(argv)
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        manifesto = {"perfis": {"engenheiro": "x"}, "ferramentas": [
+            {"nome": "claude", "perfis": ["engenheiro"], "verificar": ["{claude}", "--version"]},
+        ]}
+        caixa = ["docker", "run", "--rm", "--entrypoint", "/opt/claude/claude-9", "fabrica-agente"]
+        self.assertEqual(toolkit.conferir(manifesto, caixa, rodar), {})
+        self.assertEqual(chamadas, [[*caixa, "--version"]])
+
+
 if __name__ == "__main__":
     unittest.main()

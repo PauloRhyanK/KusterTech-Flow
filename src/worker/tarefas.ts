@@ -1,3 +1,4 @@
+import { cancelarEtapasDeDemandasEncerradas } from '@/modules/fabrica-operacao/service'
 import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
 import { log } from '@/lib/log'
 import { modulosAtivos, type ModuloId } from '@/lib/modulos'
@@ -15,6 +16,7 @@ import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/d
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
 import { INTERVALO_DA_SINCRONIA_MS, sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { clienteDoop, doopConfigurado, type ClienteDoop } from '@/modules/estudio/doop'
+import { abrirEtapasAprovadas } from '@/modules/estudio/etapa-automatica'
 import { INTERVALO_DA_LIBERACAO_MS, liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import { receberPrsDeSessao } from '@/modules/fabrica-operacao/fila-de-sessao'
@@ -78,6 +80,13 @@ export function criarTarefasDoCiclo(d: {
       nome: 'avaliar-gates-da-fabrica',
       modulo: 'fabrica-operacao',
       async executar(agora) {
+        // demanda encerrada não recebe mais trabalho: as etapas abertas dela saem antes de qualquer merge
+        const canceladas = await cancelarEtapasDeDemandasEncerradas()
+        if (canceladas > 0)
+          log.info(
+            { tarefa: 'avaliar-gates-da-fabrica', canceladas },
+            'etapas de demanda encerrada',
+          )
         // F2b: PR de sessão com o rótulo `fila` entra na mesma fila que os da Fábrica
         const sessoes = await receberPrsDeSessao(d.obterFonte(), agora)
         if (sessoes.entraram > 0)
@@ -355,6 +364,14 @@ export function criarTarefasDoCiclo(d: {
               const r = await liberarDemandasDosPlanos(agora)
               if (r.liberadas + r.umas > 0) {
                 log.info({ tarefa: 'liberar-demandas-do-plano', ...r }, 'filhas do plano liberadas')
+              }
+              // o plano de etapa do roteiro aprovado pelo crítico abre as filhas sozinho (pacotes grandes)
+              const etapas = await abrirEtapasAprovadas(agora)
+              if (etapas > 0) {
+                log.info(
+                  { tarefa: 'liberar-demandas-do-plano', etapas },
+                  'etapas do roteiro abertas',
+                )
               }
             },
           },

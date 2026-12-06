@@ -58,8 +58,84 @@ describe('FormularioNovaDemanda', () => {
     await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
 
     const repo = screen.getByLabelText('Repositório')
-    expect(repo).toHaveValue('r-2')
+    expect(repo).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'Escolha o repositório' })).toBeDisabled()
     expect(screen.getByRole('option', { name: 'kustertech-exemplo/beta-web' })).toBeInTheDocument()
+  })
+
+  test('com 2 repositórios e nenhum escolhido, não cria e avisa junto ao campo', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    expect(criar).not.toHaveBeenCalled()
+    const repo = screen.getByLabelText('Repositório')
+    const aviso = document.getElementById(repo.getAttribute('aria-describedby')!)
+    expect(aviso).toHaveTextContent('Escolha o repositório')
+
+    await userEvent.selectOptions(repo, 'r-3')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+    expect((criar.mock.calls[0]![1] as FormData).get('repositorioId')).toBe('r-3')
+  })
+
+  test('o select de repositório continua vazio depois do aviso local, mesmo reenviando', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    expect(criar).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Repositório')).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'kustertech-exemplo/beta-api' })).not.toHaveProperty(
+      'selected',
+      true,
+    )
+  })
+
+  test('o select de repositório mantém o valor escolhido depois de a ação voltar com erro', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    criar.mockResolvedValueOnce({ erro: 'Falhou ao criar.' })
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.selectOptions(screen.getByLabelText('Repositório'), 'r-3')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    await screen.findAllByText('Falhou ao criar.')
+    expect(screen.getByLabelText('Repositório')).toHaveValue('r-3')
+    expect(screen.queryByText('Escolha o repositório', { selector: 'p' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await waitFor(() => expect(criar).toHaveBeenCalledTimes(2))
+    expect((criar.mock.calls[1]![1] as FormData).get('repositorioId')).toBe('r-3')
+  })
+
+  test('trocar de projeto limpa o repositório escolhido', async () => {
+    const outros = [...PROJETOS, { ...PROJETOS[1]!, id: 'p-gama', nome: 'Projeto Gama' }]
+    render(<FormularioNovaDemanda projetos={outros} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.selectOptions(screen.getByLabelText('Repositório'), 'r-3')
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-gama')
+    expect(screen.getByLabelText('Repositório')).toHaveValue('')
+  })
+
+  test('repete o erro da ação acima do botão', async () => {
+    vi.mocked(criarDemandaAction).mockResolvedValueOnce({ erro: 'Falhou ao criar.' })
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    const botao = screen.getByRole('button', { name: 'Criar demanda' })
+    const erros = await screen.findAllByText('Falhou ao criar.')
+    expect(erros).toHaveLength(2)
+    expect(erros[1]!.compareDocumentPosition(botao) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   test('o campo de arquivo aceita imagem, áudio e vídeo', () => {

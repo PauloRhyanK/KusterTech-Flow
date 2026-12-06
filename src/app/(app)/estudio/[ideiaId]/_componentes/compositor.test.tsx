@@ -210,3 +210,47 @@ describe('Pedir crítica (E15b)', () => {
     await waitFor(() => expect(ir).toHaveBeenCalledWith('/estudio/i-1/critica'))
   })
 })
+
+describe('anexar pacote', () => {
+  test('o seletor aceita .zip e vários arquivos', () => {
+    render(<Compositor {...PROPS} />)
+    const input = screen.getByLabelText('Arquivo para anexar')
+    expect(input).toHaveAttribute('multiple')
+    expect(input.getAttribute('accept')).toContain('.zip')
+  })
+
+  test('escolher 2 arquivos espera o envio do pacote e mostra a contagem', async () => {
+    render(<Compositor {...PROPS} />)
+    const arquivos = [
+      new File(['a'], 'a.md', { type: 'text/markdown' }),
+      new File(['b'], 'b.md', { type: 'text/markdown' }),
+    ]
+    await userEvent.upload(screen.getByLabelText('Arquivo para anexar'), arquivos)
+    expect(await screen.findByText('2 arquivos')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enviar pacote' })).toBeInTheDocument()
+  })
+
+  test('recusa com tudo de fora mostra o que não entrou; com sucesso a conversa é que mostra', async () => {
+    const naoEntraram = [{ caminho: 'logo.png', motivo: 'tipo_nao_aceito' }]
+    const resposta = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ motivo: 'vazio', naoEntraram }), { status: 422 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ pacoteId: 'p', fontes: 1, naoEntraram }), { status: 201 }),
+      )
+    vi.stubGlobal('fetch', resposta)
+    render(<Compositor {...PROPS} />)
+    const arquivos = () => [
+      new File(['a'], 'a.md', { type: 'text/markdown' }),
+      new File(['b'], 'b.md', { type: 'text/markdown' }),
+    ]
+    await userEvent.upload(screen.getByLabelText('Arquivo para anexar'), arquivos())
+    await userEvent.click(await screen.findByRole('button', { name: 'Enviar pacote' }))
+    expect(await screen.findByText(/logo\.png · tipo não aceito/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar pacote' }))
+    await waitFor(() => expect(screen.queryByText(/logo\.png/)).toBeNull())
+    vi.unstubAllGlobals()
+  })
+})

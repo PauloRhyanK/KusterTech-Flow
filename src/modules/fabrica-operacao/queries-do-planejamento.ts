@@ -172,6 +172,9 @@ async function motivosDaRevisao(
     achadosMedios: (critica?.achados ?? [])
       .filter((a) => a.gravidade === 'media')
       .map((a) => a.texto),
+    achadosAltos: (critica?.achados ?? [])
+      .filter((a) => a.gravidade === 'alta')
+      .map((a) => a.texto),
     etapas: (r.etapasPropostas ?? []) as {
       arquivos: string[]
       verificacao: string

@@ -52,6 +52,7 @@ model Usuario {
   buscasDeDemandas          BuscaDeDemandas[]
   revisoesAprovadas         RevisaoDoPlano[]        @relation("RevisaoAprovadaPor")
   workersCriados            WorkerDaFabrica[]       @relation("WorkerCriadoPor")
+  aparelhosCriados          AparelhoDaFabrica[]     @relation("AparelhoCriadoPor")
   ideiasCriadas             Ideia[]
   decisoesSobreAchados      DecisaoSobreAchado[]
   versoesAprovadas          VersaoDaTela[]
@@ -1735,9 +1736,29 @@ model WorkerDaFabrica {
   /// `contas: null`: worker antigo, sem o cabeçalho `X-Fabrica-Contas` (vale só `fabrica`).
   contas        Json?
   revogadoEm    DateTime?
+  /// O aparelho (oficina, Mac, VPS) onde o worker roda; `null`: worker antigo, sem aparelho.
+  aparelhoId    String?
+  aparelho      AparelhoDaFabrica?    @relation(fields: [aparelhoId], references: [id], onDelete: Restrict)
   criadoPor     Usuario               @relation("WorkerCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
   execucoes     ExecucaoOperacional[]
   turnos        TurnoDePlanejamento[]
+
+  @@index([aparelhoId])
+}
+
+/// Aparelho onde rodam workers da Fábrica. Com token (`fa_`), os workers dele se registram sozinhos pela vaga
+/// (`<nome>-<vaga>`); sem token, só agrupa workers que têm token próprio (a oficina).
+model AparelhoDaFabrica {
+  id          String            @id @default(uuid())
+  nome        String            @unique
+  /// Portátil some quando a tampa fecha: a Fábrica espera 15 min antes de passar a tarefa adiante.
+  portatil    Boolean           @default(false)
+  tokenHash   String?           @unique
+  criadoPorId String
+  criadoEm    DateTime          @default(now())
+  revogadoEm  DateTime?
+  criadoPor   Usuario           @relation("AparelhoCriadoPor", fields: [criadoPorId], references: [id], onDelete: Restrict)
+  workers     WorkerDaFabrica[]
 }
 
 /// Conta de execução da Fábrica (P3): um usuário Unix na oficina com o login de uma assinatura. Só o dono
@@ -1840,6 +1861,9 @@ model FonteDeConhecimento {
   demandaId               String?
   /// Áudio ou documento anexado a uma ideia do Estúdio.
   ideiaId                 String?
+  /// Pacote de especificação da ideia (Estúdio): uma fonte por arquivo, com o caminho dentro do pacote.
+  pacoteId                String?
+  caminho                 String?
   duracaoSeg              Int?
   dataDoDocumento         DateTime?
   /// interna, confidencial, restrita.
@@ -1857,11 +1881,13 @@ model FonteDeConhecimento {
   cliente                 Cliente?                 @relation(fields: [clienteId], references: [id], onDelete: Cascade)
   projeto                 Projeto?                 @relation(fields: [projetoId], references: [id], onDelete: Cascade)
   ideia                   Ideia?                   @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  pacote                  PacoteDaIdeia?           @relation(fields: [pacoteId], references: [id], onDelete: Cascade)
   revisoes                RevisaoDaFonte[]
   relacoes                RelacaoDeConhecimento[]
   mensagensDoPlanejamento MensagemDoPlanejamento[]
   mensagensDaIdeia        MensagemDaIdeia[]
 
+  @@unique([pacoteId, caminho])
   @@index([projetoId, estado])
   @@index([ideiaId])
 }
@@ -1991,6 +2017,8 @@ model TurnoDePlanejamento {
   ideiaId         String?
   /// Ferramentas que o Flow executou para o parceiro neste turno (Estúdio).
   ferramentas     Json?
+  /// O que o agente viu neste turno (pacotes grandes): lidos inteiros, só pelo índice, pedidos, de fora.
+  cobertura       Json?
   /// Turno `consolidar` (E13a): a base do painel quando o turno foi pego; a revisão nasce sobre ela.
   baseDoPainel    Json?
   /// Turno `testar` (E20): as comparações visuais que a tarefa pediu ([{ indice, telaId, versaoId, motivo? }],
@@ -2127,6 +2155,7 @@ model Ideia {
   criadaPor               Usuario?               @relation(fields: [criadaPorId], references: [id], onDelete: SetNull)
   demandaDeOrigem         Demanda?               @relation("IdeiaDaDemanda", fields: [demandaId], references: [id], onDelete: SetNull)
   mensagens               MensagemDaIdeia[]
+  pacotes                 PacoteDaIdeia[]
   pedidosDeEspecialista   PedidoDeEspecialista[]
   registros               RegistroDaIdeia[]
   materiais               MaterialDaIdeia[]
@@ -2134,42 +2163,55 @@ model Ideia {
   demandas                Demanda[]              @relation("DemandaDaIdeia")
   fontes                  FonteDeConhecimento[]
   canvas                  Canvas?
-  planoMestre             PlanoMestre?
+  /// Um sem etapa (a regra de sempre) mais um por etapa do roteiro; use `planoMestreDaIdeia`.
+  planosMestres           PlanoMestre[]
+  roteiro                 Roteiro?
 
   @@index([estado, atualizadaEm])
   @@index([demandaId])
 }
 
 /// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.
+/// Índice parcial único fora do schema (o Prisma não expressa `WHERE`): `PlanoMestre_ideiaId_sem_etapa` em
+/// `("ideiaId") WHERE "etapaId" IS NULL` (migração 20261217000000_roteiro_de_etapas): um plano da ideia sem etapa.
+/// `prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma` (com shadow) sai vazio
+/// em 06/12/2026: o Prisma 7 não acusa o índice parcial. Não o apague numa migração escrita à mão.
 model PlanoMestre {
-  id                String                 @id @default(uuid())
-  ideiaId           String                 @unique
+  id                      String                 @id @default(uuid())
+  ideiaId                 String
   /// consolidando | em_critica | espera_o_dono | pronto | aprovado | uma_demanda | cancelado
-  estado            String                 @default("consolidando")
-  projetoId         String
+  estado                  String                 @default("consolidando")
+  projetoId               String
   /// Repositório padrão escolhido na folha (o turno escolhe por demanda entre os do projeto).
-  repositorioId     String?
+  repositorioId           String?
   /// Telas escolhidas na folha (ids de TelaDoCanvas).
-  telas             String[]               @default([])
+  telas                   String[]               @default([])
   /// Título escolhido na folha (padrão: o da ideia).
-  titulo            String
-  temTela           Boolean                @default(false)
+  titulo                  String
+  temTela                 Boolean                @default(false)
   /// Rodadas do crítico desde o último pedido do dono (limite de 3).
-  rodadasSemODono   Int                    @default(0)
+  rodadasSemODono         Int                    @default(0)
   /// "Corrigir" de um importante ou "Pedir correção": o texto que o próximo consolidar recebe.
-  pedidoDoDono      String?
+  pedidoDoDono            String?
   /// Último "espera você", para avisar uma vez.
-  ultimoAvisoEm     DateTime?
-  pedidoPorId       String?
-  aprovadoPorId     String?
-  aprovadoEm        DateTime?
-  revisaoAprovadaId String?                @unique
-  criadoEm          DateTime               @default(now())
-  atualizadoEm      DateTime               @updatedAt
-  ideia             Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
-  projeto           Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
-  revisoes          RevisaoDoPlanoMestre[]
-  demandas          Demanda[]
+  ultimoAvisoEm           DateTime?
+  pedidoPorId             String?
+  aprovadoPorId           String?
+  aprovadoEm              DateTime?
+  revisaoAprovadaId       String?                @unique
+  /// Etapa do roteiro a que este plano pertence; nulo = plano da ideia sem roteiro (índice parcial único em ideiaId).
+  etapaId                 String?                @unique
+  /// Aprovado pelo critério do roteiro, sem o dono (etapas seguintes).
+  aprovadoAutomaticamente Boolean                @default(false)
+  criadoEm                DateTime               @default(now())
+  atualizadoEm            DateTime               @updatedAt
+  ideia                   Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  etapa                   EtapaDoRoteiro?        @relation(fields: [etapaId], references: [id], onDelete: Restrict)
+  projeto                 Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  revisoes                RevisaoDoPlanoMestre[]
+  demandas                Demanda[]
+
+  @@index([ideiaId])
 }
 
 /// Cada versão que o turno `consolidar` devolveu, com a conferência, a crítica e a base do painel.
@@ -2348,12 +2390,35 @@ model MensagemDaIdeia {
   papel              String?
   /// Reunião K2 do projeto anexada pelo dono (E16); a fonte apagada de vez solta a mensagem.
   reuniaoId          String?
+  /// Pacote de especificação anexado pelo dono ("Anexei o pacote ...").
+  pacoteId           String?
   criadaEm           DateTime             @default(now())
   ideia              Ideia                @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  pacote             PacoteDaIdeia?       @relation(fields: [pacoteId], references: [id], onDelete: SetNull)
   reuniao            FonteDeConhecimento? @relation(fields: [reuniaoId], references: [id], onDelete: SetNull)
 
   @@index([ideiaId, seq])
   @@index([reuniaoId])
+  @@index([pacoteId])
+}
+
+/// Pacote de especificação de uma ideia do Estúdio (zip ou vários arquivos): cada arquivo é uma fonte.
+model PacoteDaIdeia {
+  id          String                @id @default(uuid())
+  ideiaId     String
+  /// Nome do zip ou "N arquivos".
+  titulo      String
+  criadoPorId String
+  criadoEm    DateTime              @default(now())
+  /// NaoEntrou[]: { caminho, motivo }.
+  naoEntraram Json
+  /// ativo, removido.
+  estado      String                @default("ativo")
+  ideia       Ideia                 @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  fontes      FonteDeConhecimento[]
+  mensagens   MensagemDaIdeia[]
+
+  @@index([ideiaId])
 }
 
 /// Pedido de especialista na conversa (E12): o dono pede pelo chip; o parceiro pode pedir na resposta.
@@ -2457,4 +2522,78 @@ model ComparacaoVisual {
 
   @@unique([turnoId, telaId])
   @@index([demandaId, telaId, criadaEm])
+}
+
+/// Roteiro de etapas de uma ideia grande (pacotes grandes, 3.6): uma por ideia.
+model Roteiro {
+  id              String             @id @default(uuid())
+  ideiaId         String             @unique
+  /// consolidando | criticando | aguardando_dono | aprovado | concluido | cancelado
+  estado          String             @default("consolidando")
+  aprovadoPorId   String?
+  aprovadoEm      DateTime?
+  rodadasSemODono Int                @default(0)
+  /// Último "espera você" do roteiro, para avisar uma vez.
+  ultimoAvisoEm   DateTime?
+  criadoEm        DateTime           @default(now())
+  atualizadoEm    DateTime           @updatedAt
+  ideia           Ideia              @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  revisoes        RevisaoDoRoteiro[]
+  etapas          EtapaDoRoteiro[]
+}
+
+/// Cada versão do roteiro com a crítica (espelha `RevisaoDoPlanoMestre`).
+model RevisaoDoRoteiro {
+  id               String   @id @default(uuid())
+  roteiroId        String
+  numero           Int
+  conteudo         Json
+  critica          Json?
+  /// invalida | validada | criticada | aprovada | substituida
+  estado           String
+  /// O que `validarRoteiro` apontou (nulo = válida).
+  problemas        Json?
+  /// Rodada do crítico desta versão (1, 2, 3…), contada desde o último pedido do dono.
+  rodada           Int      @default(1)
+  /// inicio | ajuste_do_critico | pedido_do_dono | plano_invalido
+  motivo           String   @default("inicio")
+  modeloPlanejador String?
+  modeloCritico    String?
+  turnoId          String?  @unique
+  criadaEm         DateTime @default(now())
+  roteiro          Roteiro  @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
+
+  @@unique([roteiroId, numero])
+}
+
+/// Uma etapa do roteiro aprovado; `origemId` aponta para a etapa-raiz de uma divisão.
+model EtapaDoRoteiro {
+  id                String       @id @default(uuid())
+  roteiroId         String
+  chave             String
+  titulo            String
+  objetivo          String
+  materiais         String[]     @default([])
+  telas             String[]     @default([])
+  dependeDe         String[]     @default([])
+  criteriosDeSaida  Json
+  aguarda           String[]     @default([])
+  foraDoEscopo      Json
+  /// aguardando | detalhando | em_execucao | no_ar | parada | substituida
+  estado            String       @default("aguardando")
+  origemId          String?
+  divisoes          Int          @default(0)
+  motivoDaParada    String?
+  /// Quando a etapa parou (a chave do cartão no Decidir); `null` fora de `parada`.
+  paradaEm          DateTime?
+  /// Tentativas seguidas de abrir as demandas do plano aprovado que falharam por erro passageiro (3: para).
+  tentativasDeAbrir Int          @default(0)
+  /// Quando a etapa entrou (de novo) em `detalhando`: as falhas do detalhamento contam a partir daqui.
+  detalhandoDesde   DateTime?
+  /// Quando o dono a retomou depois de `base_nao_foi_ao_ar`: as demandas encerradas sem ir ao ar até aqui não contam.
+  retomadaEm        DateTime?
+  roteiro           Roteiro      @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
+  planoMestre       PlanoMestre?
+
+  @@unique([roteiroId, chave])
 }
