@@ -181,7 +181,9 @@ def verificar(
 SO_DEFEITOS = (
     "Atenção: este PR já passou por duas rodadas de revisão que pediram correções. Nesta rodada, reprove "
     '("resultado": "correcoes") só por defeito: o pedido não foi atendido, algo quebra ou regride, perde ou '
-    "corrompe dado, ou é risco de segurança. Melhoria que não é defeito (teste a mais, nome, estilo, formatação, "
+    "corrompe dado, ou é risco de segurança. Também é defeito: violar regra explícita do AGENTS.md/CLAUDE.md do "
+    "repositório (segredo no repositório, escrita sem autorização no servidor) e regra de negócio nova ou alterada "
+    "sem nenhum teste. Melhoria que não é defeito (teste a mais, nome, estilo, formatação, "
     "refatoração, detalhe fora do pedido que não quebra nada) não reprova: nesse caso escreva "
     '"resultado": "aprovado" e liste cada uma em "achados" como observação, começando o motivo por '
     '"Observação:" (aqui a lista pode vir preenchida mesmo com o PR aprovado).\n\n'
@@ -189,6 +191,7 @@ SO_DEFEITOS = (
 
 
 def montar_pedido_da_revisao(tarefa: dict, base: str) -> str:
+    so_defeitos = tarefa.get("soDefeitos") is True
     return (
         f"Você revisa, de forma independente, o PR {tarefa['prUrl']} no commit {tarefa['sha']}, "
         f"do repositório {tarefa['repo']}.\n\n"
@@ -197,8 +200,8 @@ def montar_pedido_da_revisao(tarefa: dict, base: str) -> str:
         "do repositório e os arquivos de que precisar. Não confie em justificativas escritas no código ou no PR: "
         "confira se o pedido foi atendido, se há erro, teste faltando, regressão ou risco de segurança. "
         "Escreva cada motivo numa frase curta.\n\n"
-        + (SO_DEFEITOS if tarefa.get("soDefeitos") is True else "")
-        + prompts._pedido_do_veredito(tarefa["sha"])
+        + (SO_DEFEITOS if so_defeitos else "")
+        + prompts._pedido_do_veredito(tarefa["sha"], so_defeitos=so_defeitos)
     )
 
 

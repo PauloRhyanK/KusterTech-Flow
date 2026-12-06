@@ -481,4 +481,12 @@ class PedidoDaRevisaoTest(unittest.TestCase):
         self.assertIn("Observação:", pedido)
         # o aviso vem antes do formato do veredito, que continua sendo a última coisa do pedido
         self.assertLess(pedido.index("só por defeito"), pedido.index(gates.prompts.INICIO_VEREDITO))
+        # o fim do pedido não manda mais esvaziar os achados nem reprovar por "problemas"
+        self.assertNotIn('"achados": [].', pedido)
+        self.assertNotIn("Com problemas", pedido)
+        self.assertTrue(pedido.rstrip().endswith('"achados" leva as observações (ou []).'))
+
+    def test_o_fim_do_pedido_comum_continua_igual(self):
+        pedido = gates.montar_pedido_da_revisao(self.TAREFA, "main")
+        self.assertTrue(pedido.rstrip().endswith('escreva "resultado": "aprovado" e "achados": [].'))
 

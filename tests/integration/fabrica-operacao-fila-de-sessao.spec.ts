@@ -395,6 +395,69 @@ describe('receberPrsDeSessao (F2b)', () => {
     expect(f.comentarios).toHaveLength(1)
   })
 
+  test('revisão que aprova com observações: o PR mergeia e as observações ficam num comentário', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e!.id, 'revisao', {
+      resultado: 'aprovado',
+      achados: [
+        { arquivo: 'src/a.ts', motivo: 'Observação: o nome da função podia ser mais claro.' },
+        { arquivo: '', motivo: 'Falta um teste do caso vazio.' },
+      ],
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect(f.comentarios.at(-1)).toEqual({
+      numero: 12,
+      corpo:
+        'A revisão aprovou este PR e deixou observações que não seguraram o merge:\n\n' +
+        '- `src/a.ts`: o nome da função podia ser mais claro.\n' +
+        '- Falta um teste do caso vazio.',
+    })
+  })
+
+  test('a revisão que volta por reserva vencida leva o mesmo limite de rodadas', async () => {
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0 })
+    for (const tentativa of [10, 11]) {
+      await db.execucaoOperacional.create({
+        data: {
+          etapaId: e.id,
+          tentativa,
+          papel: 'revisor',
+          finalidade: 'revisar',
+          sha: 'f'.repeat(40),
+          iniciadaEm: AGORA,
+          encerradaEm: AGORA,
+          resultado: {
+            tipo: 'revisao',
+            sha: 'f'.repeat(40),
+            veredito: { resultado: 'correcoes', achados: [] },
+          },
+        },
+      })
+    }
+    const primeira = await pegarTarefa(workerId, AGORA)
+    expect(primeira).toMatchObject({ finalidade: 'revisar', soDefeitos: true })
+    // o worker some: a reserva vence e a mesma revisão é oferecida de novo
+    const depois = new Date(AGORA.getTime() + 30 * 60_000)
+    const de_novo = await pegarTarefa(workerId, depois)
+    expect(de_novo).toMatchObject({
+      execucaoId: primeira!.execucaoId,
+      finalidade: 'revisar',
+      soDefeitos: true,
+    })
+  })
+
+  test('a tarefa de verificar não leva o limite da revisão', async () => {
+    await externa()
+    const t = await pegarTarefa(workerId, AGORA)
+    expect(t).toMatchObject({ finalidade: 'verificar' })
+    expect(t).not.toHaveProperty('soDefeitos')
+  })
+
   test('caminho feliz: rótulo, gates, fila e merge pela App', async () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)
