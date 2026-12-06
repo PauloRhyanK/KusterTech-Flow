@@ -55,7 +55,7 @@ const IDEIAS: IdeiaDaCentral[] = [
 
 describe('Central do Estúdio', () => {
   test('mostra o título, a caixa e o parceiro padrão', () => {
-    render(<Central ideias={IDEIAS} />)
+    render(<Central ideias={IDEIAS} demandas={[]} />)
     expect(
       screen.getByRole('heading', { level: 1, name: 'O que vamos criar?' }),
     ).toBeInTheDocument()
@@ -75,7 +75,7 @@ describe('Central do Estúdio', () => {
   })
 
   test('mostra os seis começos com os rótulos do protótipo', () => {
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const comecos = within(screen.getByRole('group', { name: 'Como começar' }))
     for (const [rotulo, descricao] of [
       ['Ideia solta', 'Explorar sem compromisso'],
@@ -91,7 +91,7 @@ describe('Central do Estúdio', () => {
   })
 
   test('Demanda rápida aponta para /demandas/nova', () => {
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     expect(screen.getByRole('link', { name: /Demanda rápida/ })).toHaveAttribute(
       'href',
       '/demandas/nova',
@@ -100,7 +100,7 @@ describe('Central do Estúdio', () => {
 
   test('escolher Projeto novo manda origem=projeto_novo e foca a caixa', async () => {
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const caixa = screen.getByLabelText('Sua ideia')
     const projetoNovo = screen.getByRole('button', { name: /Projeto novo/ })
     await usuario.click(projetoNovo)
@@ -120,7 +120,7 @@ describe('Central do Estúdio', () => {
 
   test('sem escolher começo, a origem é ideia', async () => {
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     await usuario.type(screen.getByLabelText('Sua ideia'), 'Algo')
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
     await waitFor(() => expect(criarIdeiaAction).toHaveBeenCalled())
@@ -131,15 +131,15 @@ describe('Central do Estúdio', () => {
   test('mostra o erro devolvido pela ação', async () => {
     vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ erro: 'Conte a ideia ou grave um áudio.' })
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Conte a ideia ou grave um áudio.')
   })
 
-  test('lista Continuar com selo e parceiro', () => {
-    render(<Central ideias={IDEIAS} />)
-    const continuar = within(screen.getByRole('region', { name: 'Continuar' }))
-    const agenda = continuar.getByRole('link', { name: /Agenda online da Clínica Exemplo/ })
+  test('lista Conversas com selo e parceiro', () => {
+    render(<Central ideias={IDEIAS} demandas={[]} />)
+    const conversas = within(screen.getByRole('region', { name: 'Conversas' }))
+    const agenda = conversas.getByRole('link', { name: /Agenda online da Clínica Exemplo/ })
     expect(agenda).toHaveAttribute('href', '/estudio/i-1')
     expect(within(agenda).getByText('Ideia · sem projeto ainda')).toBeInTheDocument()
     expect(within(agenda).getByText('1 decisão aprovada')).toBeInTheDocument()
@@ -147,15 +147,50 @@ describe('Central do Estúdio', () => {
     expect(within(agenda).getByText('2 pendências')).toHaveAttribute('data-tom', 'atencao')
     expect(within(agenda).getByText('Claude · Opus')).toBeInTheDocument()
 
-    const portal = continuar.getByRole('link', { name: /Relatórios mensais/ })
+    const portal = conversas.getByRole('link', { name: /Relatórios mensais/ })
     // rascunho ainda não escolheu como trabalhar
     expect(portal).toHaveAttribute('href', '/estudio/nova?ideia=i-2')
     expect(within(portal).getByText('Evolução · Portal Exemplo')).toBeInTheDocument()
     expect(within(portal).getByText('Claude · Sonnet')).toBeInTheDocument()
   })
 
+  test('conversa com demanda mostra o título dela na linha', () => {
+    render(
+      <Central ideias={[{ ...IDEIAS[0]!, demandaTitulo: 'Lembrete de consulta' }]} demandas={[]} />,
+    )
+    const agenda = screen.getByRole('link', { name: /Agenda online/ })
+    expect(within(agenda).getByText('Lembrete de consulta')).toBeInTheDocument()
+  })
+
+  test('Em andamento mostra título, projeto e situação com link para a demanda', () => {
+    render(
+      <Central
+        ideias={[]}
+        demandas={[
+          {
+            id: 'd-1',
+            titulo: 'Exportar relatório',
+            projeto: 'Portal Exemplo',
+            situacao: { texto: 'Em execução', tom: 'execucao' },
+          },
+        ]}
+      />,
+    )
+    const secao = within(screen.getByRole('region', { name: 'Em andamento' }))
+    const link = secao.getByRole('link', { name: /Exportar relatório/ })
+    expect(link).toHaveAttribute('href', '/estudio/demandas/d-1')
+    expect(within(link).getByText('Portal Exemplo')).toBeInTheDocument()
+    expect(within(link).getByText('Em execução')).toHaveAttribute('data-tom', 'execucao')
+  })
+
+  test('sem demandas, Em andamento tem estado vazio próprio', () => {
+    render(<Central ideias={IDEIAS} demandas={[]} />)
+    const secao = within(screen.getByRole('region', { name: 'Em andamento' }))
+    expect(secao.getByText('Nada em andamento.')).toBeInTheDocument()
+  })
+
   test('sem ideias mostra o estado vazio', () => {
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     expect(screen.getByText('Nenhuma ideia ainda.')).toBeInTheDocument()
     expect(screen.getByText('Comece pela caixa acima.')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Agenda/ })).toBeNull()
@@ -166,7 +201,7 @@ describe('Central do Estúdio', () => {
     const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     await usuario.click(screen.getByRole('button', { name: 'Gravar áudio' }))
     expect(screen.getByText('Áudio 0:42')).toBeInTheDocument()
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
@@ -193,7 +228,7 @@ describe('Central do Estúdio', () => {
       .mockResolvedValueOnce(new Response('{}', { status: 201 }))
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     await usuario.click(screen.getByRole('button', { name: 'Gravar áudio' }))
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Arquivo vazio.')
@@ -213,7 +248,7 @@ describe('Central do Estúdio', () => {
     )
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const zip = new File(['PK'], 'AgroFlow-Planejamento.zip', { type: 'application/zip' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
     expect(await screen.findByText('AgroFlow-Planejamento.zip')).toBeInTheDocument()
@@ -235,7 +270,7 @@ describe('Central do Estúdio', () => {
     )
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const a = new File(['# A'], 'a.md', { type: 'text/markdown' })
     const b = new File(['# B'], 'b.md', { type: 'text/markdown' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), [a, b])
@@ -261,7 +296,7 @@ describe('Central do Estúdio', () => {
       )
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const zip = new File(['x'], 'quebrado.zip', { type: 'application/zip' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
@@ -286,7 +321,7 @@ describe('Central do Estúdio', () => {
     )
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const zip = new File(['PK'], 'so-imagens.zip', { type: 'application/zip' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
     await usuario.click(screen.getByRole('button', { name: /Começar/ }))
@@ -299,7 +334,7 @@ describe('Central do Estúdio', () => {
 
   test('várias imagens são recusadas sem criar ideia', async () => {
     const usuario = userEvent.setup({ applyAccept: false })
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const a = new File(['x'], 'a.png', { type: 'image/png' })
     const b = new File(['y'], 'b.jpg', { type: 'image/jpeg' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), [a, b])
@@ -313,7 +348,7 @@ describe('Central do Estúdio', () => {
     const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
     vi.stubGlobal('fetch', enviar)
     const usuario = userEvent.setup()
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     const arquivo = new File(['som'], 'reuniao.m4a', { type: 'audio/mp4' })
     await usuario.upload(screen.getByLabelText('Arquivo para anexar'), arquivo)
     expect(await screen.findByText('reuniao.m4a', {}, { timeout: 3000 })).toBeInTheDocument()
@@ -331,7 +366,7 @@ describe('Central do Estúdio', () => {
 
   test('imagem é recusada na hora', async () => {
     const usuario = userEvent.setup({ applyAccept: false })
-    render(<Central ideias={[]} />)
+    render(<Central ideias={[]} demandas={[]} />)
     await usuario.upload(
       screen.getByLabelText('Arquivo para anexar'),
       new File(['x'], 'foto.png', { type: 'image/png' }),
