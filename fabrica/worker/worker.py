@@ -419,6 +419,12 @@ class Worker:
 
     def _executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         repo = tarefa["repo"]
+        # a checagem rápida e a verificação deste repositório reaproveitam os pacotes já baixados
+        try:
+            indicar_cache_do_repositorio(repo)
+        except OSError as erro:
+            os.environ.pop(ambiente.verificacao.VARIAVEL_CACHE, None)
+            print(f"cache da verificação indisponível: {erro}", file=sys.stderr)
         branch = f"fabrica/{tarefa['etapaId'][:8]}"
         if tarefa["tipo"] == "reconciliar":
             # nunca roda o agente de novo: confere o que ficou no GitHub
@@ -822,6 +828,22 @@ def linha_da_busca(busca, parar: threading.Event, intervalo_s: float = buscador_
     while not parar.is_set():
         if busca.passo() != "respondeu":
             parar.wait(intervalo_s)
+
+PASTA_DO_CACHE_PADRAO = "~/.fabrica-cache"
+
+
+def indicar_cache_do_repositorio(repo: str) -> pathlib.Path:
+    """A pasta do cache de pacotes deste repositório (dividida pelos workers da máquina), indicada à verificação.
+
+    O nome vem do repositório sem separadores de caminho: nada escapa da pasta base.
+    """
+    base = pathlib.Path(os.environ.get("FABRICA_PASTA_DO_CACHE") or PASTA_DO_CACHE_PADRAO).expanduser()
+    nome = re.sub(r"[^A-Za-z0-9._-]", "_", repo.replace("/", "__")).lstrip(".") or "repo"
+    pasta = base / nome
+    pasta.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.environ[ambiente.verificacao.VARIAVEL_CACHE] = str(pasta)
+    return pasta
+
 
 def dono_da_verificacao(raiz: pathlib.Path) -> str:
     """O rótulo `fabrica.dono` das verificações deste worker: a raiz dele, resolvida."""
