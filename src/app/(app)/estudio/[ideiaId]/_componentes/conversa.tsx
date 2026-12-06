@@ -123,7 +123,9 @@ function PacoteAnexado({ pacote }: { pacote: NonNullable<MensagemNaConversa['pac
       <summary className="cursor-pointer text-text-secondary">
         <FolderArchive aria-hidden="true" className="mr-1 inline size-3.5" />
         {pacote.titulo} · {plural(pacote.total, 'arquivo', 'arquivos')}
-        {pacote.naoEntraram.length > 0 ? ` · ${pacote.naoEntraram.length} não entraram` : ''}
+        {pacote.naoEntraram.length > 0
+          ? ` · ${pacote.naoEntraram.length} ${pacote.naoEntraram.length === 1 ? 'não entrou' : 'não entraram'}`
+          : ''}
       </summary>
       <ul className="mt-2 grid gap-0.5 text-text-primary">
         {pacote.caminhos.map((c) => (

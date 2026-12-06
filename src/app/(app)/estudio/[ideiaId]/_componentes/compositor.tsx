@@ -289,7 +289,8 @@ export function Compositor({
     if (a.tipo === 'pacote') {
       const r = await enviarPacote(ideiaId, a.arquivos)
       falha = r.erro
-      setForaDoPacote(r.naoEntraram)
+      // com sucesso a conversa já mostra o que não entrou; aqui só quando nada foi criado
+      if (r.erro !== null) setForaDoPacote(r.naoEntraram)
     } else {
       falha = await enviarAnexo(ideiaId, a, consentimento)
     }

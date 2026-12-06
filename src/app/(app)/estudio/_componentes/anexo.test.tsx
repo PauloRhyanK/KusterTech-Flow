@@ -34,6 +34,11 @@ describe('roteamento do anexo', () => {
     expect(vaiParaPacote([arq('a.md'), arq('b.md')])).toBe(true)
   })
 
+  test('um .csv sozinho vai para o pacote (a rota de arquivo único não lê csv)', () => {
+    expect(vaiParaPacote([arq('dados.csv', 'text/csv')])).toBe(true)
+    expect(vaiParaPacote([arq('DADOS.CSV', '')])).toBe(true)
+  })
+
   test('um áudio vai para /audio e o zip para /pacote com os arquivos no campo "arquivos"', async () => {
     const fetchFalso = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () =>
       resposta(201, { pacoteId: 'p', fontes: 2, naoEntraram: [] }),

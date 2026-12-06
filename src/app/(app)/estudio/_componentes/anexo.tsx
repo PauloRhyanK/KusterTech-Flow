@@ -11,6 +11,9 @@ export type Anexo =
   /** Um `.zip` ou vários arquivos num só envio: viram um pacote da ideia. */
   | { tipo: 'pacote'; arquivos: File[] }
 
+/** O anexo que vai pela rota de arquivo único (áudio, vídeo, PDF ou texto). */
+export type AnexoUnico = Exclude<Anexo, { tipo: 'pacote' }>
+
 export const IMAGEM_RECUSADA =
   'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.'
 export const ACEITOS =
@@ -38,7 +41,7 @@ export function mimeDoArquivo(f: File): string {
 
 /** Um `.zip` ou 2+ arquivos formam um pacote; um só arquivo segue a rota de arquivo único. */
 export const vaiParaPacote = (arquivos: readonly File[]): boolean =>
-  arquivos.length > 1 || (arquivos[0]?.name.toLowerCase().endsWith('.zip') ?? false)
+  arquivos.length > 1 || /\.(zip|csv)$/i.test(arquivos[0]?.name ?? '')
 
 export const ehGravacao = (mime: string) => mime.startsWith('audio/') || mime.startsWith('video/')
 
@@ -80,11 +83,10 @@ export const nomeDaGravacao = (agora: Date) =>
 /** Envia o anexo para a ideia (em streaming); devolve a mensagem de erro, ou null. */
 export async function enviarAnexo(
   ideiaId: string,
-  anexo: Anexo,
+  anexo: AnexoUnico,
   consentimento: string,
   agora: Date = new Date(),
 ): Promise<string | null> {
-  if (anexo.tipo === 'pacote') return (await enviarPacote(ideiaId, anexo.arquivos)).erro
   const gravadoNoEstudio = anexo.tipo === 'gravacao'
   const meta = {
     nome: anexo.tipo === 'gravacao' ? nomeDaGravacao(agora) : anexo.arquivo.name.slice(0, 200),

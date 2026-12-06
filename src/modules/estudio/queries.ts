@@ -539,21 +539,21 @@ export async function obterConversa(
     },
   })
   const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
+  const idsDosPacotes = mensagens.map((m) => m.pacoteId).filter((p): p is string => !!p)
+  const pacotesLidos =
+    idsDosPacotes.length === 0
+      ? []
+      : await db.pacoteDaIdeia.findMany({
+          where: { ideiaId, id: { in: idsDosPacotes } },
+          select: {
+            id: true,
+            titulo: true,
+            naoEntraram: true,
+            fontes: { select: { caminho: true }, orderBy: { caminho: 'asc' } },
+          },
+        })
   const pacotes = new Map(
-    (
-      await db.pacoteDaIdeia.findMany({
-        where: {
-          ideiaId,
-          id: { in: mensagens.map((m) => m.pacoteId).filter((p): p is string => !!p) },
-        },
-        select: {
-          id: true,
-          titulo: true,
-          naoEntraram: true,
-          fontes: { select: { caminho: true }, orderBy: { caminho: 'asc' } },
-        },
-      })
-    ).map((p) => [
+    pacotesLidos.map((p) => [
       p.id,
       {
         titulo: p.titulo,

@@ -270,3 +270,16 @@ describe('pacote na conversa', () => {
     expect(r.fontes).toBe(2)
   })
 })
+
+describe('texto do aviso', () => {
+  test('um arquivo só diz "(1 arquivo)"', async () => {
+    const r = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'um', leitura: leitura(zipSync({ 'a.md': enc.encode('# a') })) },
+      AGORA,
+    )
+    const m = await db.mensagemDaIdeia.findFirstOrThrow({ where: { pacoteId: r.pacoteId } })
+    expect(m.texto).toBe('Anexei o pacote um (1 arquivo).')
+  })
+})

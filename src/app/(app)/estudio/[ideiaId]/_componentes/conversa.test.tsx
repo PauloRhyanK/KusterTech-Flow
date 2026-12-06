@@ -614,7 +614,7 @@ describe('pacote na conversa', () => {
     }
     render(<Conversa tela={tela} />)
     const resumo = screen.getByText(/CAIS-V2 · 2 arquivos/)
-    expect(resumo).toHaveTextContent('1 não entraram')
+    expect(resumo).toHaveTextContent('1 não entrou')
     await userEvent.click(resumo)
     expect(screen.getByText('11-MILESTONES/M2.md')).toBeVisible()
     expect(screen.getByText(/logo\.png · tipo não aceito/)).toBeVisible()

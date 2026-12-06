@@ -230,22 +230,27 @@ describe('anexar pacote', () => {
     expect(screen.getByRole('button', { name: 'Enviar pacote' })).toBeInTheDocument()
   })
 
-  test('envio com sobra mostra o que não entrou com o motivo', async () => {
+  test('recusa com tudo de fora mostra o que não entrou; com sucesso a conversa é que mostra', async () => {
     const naoEntraram = [{ caminho: 'logo.png', motivo: 'tipo_nao_aceito' }]
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ pacoteId: 'p', fontes: 1, naoEntraram }), { status: 201 }),
-      ),
-    )
+    const resposta = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ motivo: 'vazio', naoEntraram }), { status: 422 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ pacoteId: 'p', fontes: 1, naoEntraram }), { status: 201 }),
+      )
+    vi.stubGlobal('fetch', resposta)
     render(<Compositor {...PROPS} />)
-    await userEvent.upload(screen.getByLabelText('Arquivo para anexar'), [
+    const arquivos = () => [
       new File(['a'], 'a.md', { type: 'text/markdown' }),
       new File(['b'], 'b.md', { type: 'text/markdown' }),
-    ])
+    ]
+    await userEvent.upload(screen.getByLabelText('Arquivo para anexar'), arquivos())
     await userEvent.click(await screen.findByRole('button', { name: 'Enviar pacote' }))
     expect(await screen.findByText(/logo\.png · tipo não aceito/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar pacote' }))
+    await waitFor(() => expect(screen.queryByText(/logo\.png/)).toBeNull())
     vi.unstubAllGlobals()
   })
 })
