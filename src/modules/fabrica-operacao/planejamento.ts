@@ -102,6 +102,8 @@ import {
   type EstadoDaRevisao,
   type FotoDoPlanejamento,
   type NivelDaDemanda,
+  MAX_REVISOES_SEM_O_DONO,
+  estadoDepoisDaCritica,
 } from './turnos'
 
 type Tx = Prisma.TransactionClient
@@ -1218,6 +1220,18 @@ function riscosMedios(achados: readonly { gravidade: string; texto: string }[]):
   return ` Aprovado pelo plano mestre com ${n}: ${medios.join('; ')}`
 }
 
+/** Versões do plano desde a última mensagem do dono (a mesma conta da foto do planejamento). */
+async function revisoesDesdeODono(tx: Tx, demandaId: string): Promise<number> {
+  const ultimaDoDono = await tx.mensagemDoPlanejamento.findFirst({
+    where: { demandaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { criadaEm: true },
+  })
+  return tx.revisaoDoPlano.count({
+    where: { plano: { demandaId }, criadaEm: { gt: ultimaDoDono?.criadaEm ?? new Date(0) } },
+  })
+}
+
 async function aplicarDoCritico(
   tx: Tx,
   turno: LinhaDoTurno,
@@ -1261,13 +1275,15 @@ async function aplicarDoCritico(
   })
   // o planejador já mandou outra versão: a crítica desta fica só registrada no turno
   if (revisao.estado !== 'validada') return true
+  // no limite de versões sem o dono, a reprovada para de dar voltas: fica para ele aprovar assim mesmo ou ajustar
+  const estado = estadoDepoisDaCritica(
+    critica.veredito,
+    await revisoesDesdeODono(tx, revisao.plano.demandaId),
+  )
+  const paraODonoDecidir = critica.veredito !== 'aprovado' && estado === 'criticada'
   await tx.revisaoDoPlano.update({
     where: { id: revisao.id },
-    data: {
-      critica: critica as Prisma.InputJsonValue,
-      modeloCritico: modelo,
-      estado: critica.veredito === 'aprovado' ? 'criticada' : 'validada',
-    },
+    data: { critica: critica as Prisma.InputJsonValue, modeloCritico: modelo, estado },
   })
   // pedido do dono que esta versão não leu: a política não aprova; o planejador volta com a resposta dele
   const pedidoPendente = await pedidoNaoLidoPelaVersao(tx, revisao.plano.demandaId, revisao.id)
@@ -1332,7 +1348,9 @@ async function aplicarDoCritico(
         ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
         : critica.veredito === 'aprovado'
           ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
-          : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
+          : paraODonoDecidir
+            ? `O crítico ainda vê problemas na versão ${revisao.numero}, depois de ${MAX_REVISOES_SEM_O_DONO} versões. Você pode aprovar assim mesmo ou me dizer o que mudar.`
+            : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
   await tx.mensagemDoPlanejamento.create({
     data: {
       demandaId: revisao.plano.demandaId,

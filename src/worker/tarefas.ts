@@ -1,3 +1,4 @@
+import { cancelarEtapasDeDemandasEncerradas } from '@/modules/fabrica-operacao/service'
 import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
 import { log } from '@/lib/log'
 import { modulosAtivos, type ModuloId } from '@/lib/modulos'
@@ -78,6 +79,13 @@ export function criarTarefasDoCiclo(d: {
       nome: 'avaliar-gates-da-fabrica',
       modulo: 'fabrica-operacao',
       async executar(agora) {
+        // demanda encerrada não recebe mais trabalho: as etapas abertas dela saem antes de qualquer merge
+        const canceladas = await cancelarEtapasDeDemandasEncerradas()
+        if (canceladas > 0)
+          log.info(
+            { tarefa: 'avaliar-gates-da-fabrica', canceladas },
+            'etapas de demanda encerrada',
+          )
         // F2b: PR de sessão com o rótulo `fila` entra na mesma fila que os da Fábrica
         const sessoes = await receberPrsDeSessao(d.obterFonte(), agora)
         if (sessoes.entraram > 0)

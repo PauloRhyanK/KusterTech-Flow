@@ -54,7 +54,7 @@ import {
   validarPlano,
   type DefinicaoDaEtapa,
 } from './plano'
-import { DURACAO_DA_RESERVA_MS, classificarEnvio } from './reserva'
+import { DURACAO_DA_RESERVA_MS, classificarEnvio, folgaDaReserva } from './reserva'
 import type { PacoteDoTurno } from './planejamento'
 import type {
   PacoteDaConversa,
@@ -62,8 +62,8 @@ import type {
   PacoteDoEspecialista,
 } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
-import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
-import { lerContasDeclaradas, MODELOS } from './contas'
+import { PREFIXO_DO_TOKEN_DO_APARELHO, PREFIXO_DO_TOKEN_DO_WORKER, lerCredencial } from './tokens'
+import { contasDeCadaWorker, lerContasDeclaradas, MODELOS } from './contas'
 import { vagasLivres } from './vagas'
 import {
   contextoDaChave,
@@ -218,16 +218,22 @@ function contasDoRegistro(registro: unknown): string[] {
     : ['fabrica']
 }
 
-/** Guarda as contas com login conferido que o worker declarou neste pedido (P3). */
+/**
+ * Guarda as contas com login conferido que o worker declarou neste pedido (P3). `isolamento` (`X-Fabrica-Isolamento`):
+ * `caixa` é o agente em contêiner, com o login do aparelho servindo a todos os workers dele.
+ */
 export async function registrarContas(
   workerId: string,
   cabecalho: string | null,
   agora: Date,
+  isolamento: string | null = null,
 ): Promise<void> {
   const contas = cabecalho === null ? null : [...lerContasDeclaradas(cabecalho)]
   await db.workerDaFabrica.update({
     where: { id: workerId },
-    data: { contas: { contas, em: agora.toISOString() } },
+    data: {
+      contas: { contas, em: agora.toISOString(), compartilha: isolamento?.trim() === 'caixa' },
+    },
   })
 }
 
@@ -264,19 +270,19 @@ export async function contextoDeContas(
   agora: Date,
 ): Promise<ContextoDeContas> {
   const [linhas, vivos] = await Promise.all([contasLigadas(tx), workersVivos(tx, workerId, agora)])
-  const declaradas = new Set<string>()
-  // cada conta é de um worker só (o auxiliar mata os processos do usuário do agente): numa declaração
-  // repetida, fica com o worker mais antigo; o worker antigo sem cabeçalho não disputa (vale `fabrica`)
-  const dona = new Map<string, string>()
-  let doWorker: string[] = []
-  for (const w of vivos) {
-    const lista = contasDoRegistro(w.contas)
-    const explicita = Array.isArray((w.contas as { contas?: unknown } | null)?.contas)
-    if (explicita) for (const c of lista) if (!dona.has(c)) dona.set(c, w.id)
-    if (w.id === workerId) doWorker = lista
-    lista.forEach((c) => declaradas.add(c))
-  }
-  const minhas = new Set(doWorker.filter((c) => (dona.get(c) ?? workerId) === workerId))
+  // cada conta de usuário Unix é de um worker só; o login da caixa serve a todos os workers do aparelho
+  const registros = vivos.map((w) => {
+    const registro = w.contas as { contas?: unknown; compartilha?: unknown } | null
+    const explicita = Array.isArray(registro?.contas)
+    return {
+      id: w.id,
+      contas: contasDoRegistro(w.contas),
+      explicita,
+      compartilha: explicita && registro?.compartilha === true,
+    }
+  })
+  const declaradas = new Set(registros.flatMap((r) => r.contas))
+  const minhas = contasDeCadaWorker(registros).get(workerId) ?? new Set<string>()
   const todas = linhas.filter((l) => declaradas.has(l.chave))
   return { todas, doWorker: minhas, ligadas: new Set(linhas.map((l) => l.chave)) }
 }
@@ -547,6 +553,55 @@ export async function revogarWorker(sujeito: Sujeito, id: string): Promise<void>
     where: { id, revogadoEm: null },
     data: { revogadoEm: new Date() },
   })
+}
+
+const NOME_DO_APARELHO = /^[a-z][a-z0-9-]{0,30}$/
+
+/**
+ * Aparelho onde rodam workers (oficina, Mac, VPS). O token é um só por aparelho e aparece uma única vez; cada
+ * worker dele manda `<token>.<vaga>`. `portatil`: some quando a tampa fecha, e a Fábrica espera por ele.
+ */
+export async function criarAparelho(
+  sujeito: Sujeito,
+  nome: string,
+  portatil: boolean,
+): Promise<{ id: string; token: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  if (!NOME_DO_APARELHO.test(nome)) {
+    throw new ErroDeDominio('Nome do aparelho inválido: use letras minúsculas, números e hífen.')
+  }
+  if (await db.aparelhoDaFabrica.findUnique({ where: { nome }, select: { id: true } })) {
+    throw new ErroDeDominio(`Já existe um aparelho "${nome}".`)
+  }
+  const token = `${PREFIXO_DO_TOKEN_DO_APARELHO}${randomBytes(32).toString('base64url')}`
+  const criado = await db.aparelhoDaFabrica.create({
+    data: {
+      nome,
+      portatil,
+      tokenHash: hashDoTokenDaFabrica(token),
+      criadoPorId: sujeito.usuarioId,
+    },
+    select: { id: true },
+  })
+  return { id: criado.id, token }
+}
+
+/** Revoga o aparelho e os workers dele: nenhum autentica mais. */
+export async function revogarAparelho(sujeito: Sujeito, nome: string): Promise<void> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const aparelho = await db.aparelhoDaFabrica.findUnique({ where: { nome }, select: { id: true } })
+  if (!aparelho) throw new ErroDeDominio(`O aparelho "${nome}" não existe.`)
+  const agora = new Date()
+  await db.$transaction([
+    db.aparelhoDaFabrica.updateMany({
+      where: { id: aparelho.id, revogadoEm: null },
+      data: { revogadoEm: agora },
+    }),
+    db.workerDaFabrica.updateMany({
+      where: { aparelhoId: aparelho.id, revogadoEm: null },
+      data: { revogadoEm: agora },
+    }),
+  ])
 }
 
 /**
@@ -916,17 +971,44 @@ export async function registrarToolkit(
   })
 }
 
-/** Revogado ou pausado não autentica. */
+/** Revogado ou pausado não autentica. Com o token do aparelho, o worker é o `<aparelho>-<vaga>` (criado na 1ª vez). */
 export async function autenticarWorker(
   authorization: string | null,
 ): Promise<{ id: string } | null> {
-  const token = extrairTokenDoWorker(authorization)
-  if (token === null) return null
-  const w = await db.workerDaFabrica.findUnique({
-    where: { tokenHash: hashDoTokenDaFabrica(token) },
-    select: { id: true, revogadoEm: true, pausado: true },
+  const credencial = lerCredencial(authorization)
+  if (credencial === null) return null
+  if (credencial.tipo === 'worker') {
+    const w = await db.workerDaFabrica.findUnique({
+      where: { tokenHash: hashDoTokenDaFabrica(credencial.token) },
+      select: { id: true, revogadoEm: true, pausado: true },
+    })
+    return w && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
+  }
+  const aparelho = await db.aparelhoDaFabrica.findUnique({
+    where: { tokenHash: hashDoTokenDaFabrica(credencial.token) },
+    select: { id: true, nome: true, revogadoEm: true, criadoPorId: true },
   })
-  return w && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
+  if (!aparelho || aparelho.revogadoEm !== null) return null
+  const nome = `${aparelho.nome}-${credencial.vaga}`
+  const select = { id: true, revogadoEm: true, pausado: true, aparelhoId: true } as const
+  const criar = () =>
+    db.workerDaFabrica.create({
+      // o worker do aparelho não tem token próprio: o hash é de um valor que ninguém conhece
+      data: {
+        nome,
+        tokenHash: hashDoTokenDaFabrica(randomBytes(32).toString('base64url')),
+        criadoPorId: aparelho.criadoPorId,
+        aparelhoId: aparelho.id,
+      },
+      select,
+    })
+  const w =
+    (await db.workerDaFabrica.findUnique({ where: { nome }, select })) ??
+    // dois primeiros pedidos da mesma vaga ao mesmo tempo: quem perde lê o que o outro criou
+    (await criar().catch(() => db.workerDaFabrica.findUnique({ where: { nome }, select })))
+  if (w === null) return null
+  // um worker de token próprio com o mesmo nome não é deste aparelho
+  return w.aparelhoId === aparelho.id && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
 }
 
 // ---------------------------------------------------------------- planos
@@ -1540,7 +1622,11 @@ async function etapasVigentes(tx: Tx): Promise<LinhaDaEtapa[]> {
     // plano com revisão esperando validação, crítica ou o dono não admite nada (mudança material, AC02)
     where: {
       aprovadaEm: { not: null },
-      plano: { revisoes: { none: { estado: { in: [...REVISOES_PENDENTES] } } } },
+      // demanda encerrada (descartada, entregue) não recebe mais trabalho
+      plano: {
+        revisoes: { none: { estado: { in: [...REVISOES_PENDENTES] } } },
+        demanda: { encerrada: null },
+      },
     },
     orderBy: [{ planoId: 'asc' }, { numero: 'desc' }],
     distinct: ['planoId'],
@@ -1585,7 +1671,13 @@ async function reatribuirVencida(
   const vencida = await tx.execucaoOperacional.findFirst({
     where: {
       encerradaEm: null,
-      reservaExpiraEm: { lte: agora },
+      // o portátil que dormiu tem 15 min para voltar antes de a tarefa passar adiante
+      OR: [
+        { reservaExpiraEm: { lte: new Date(agora.getTime() - folgaDaReserva(true)) } },
+        { reservaExpiraEm: { lte: agora }, NOT: { worker: { aparelho: { portatil: true } } } },
+        // o próprio portátil que reiniciou (perdeu a execução em curso) a recebe de volta sem esperar
+        { reservaExpiraEm: { lte: agora }, workerId },
+      ],
       ...(semPerfil.length > 0 ? { finalidade: { notIn: semPerfil } } : {}),
     },
     orderBy: { reservaExpiraEm: 'asc' },
@@ -1692,6 +1784,7 @@ async function oferecerGate(
       headSha: { not: null },
       OR: [{ proximaTentativaEm: null }, { proximaTentativaEm: { lte: agora } }],
       execucoes: { none: { encerradaEm: null } },
+      revisao: { plano: { demanda: { encerrada: null } } },
     },
     orderBy: { atualizadaEm: 'asc' },
     include: {
@@ -2095,20 +2188,28 @@ export async function pegarTarefa(
   })
 }
 
-/** Heartbeat: renova só a reserva viva do mesmo worker e da mesma geração. */
+/**
+ * Heartbeat: renova só a reserva viva do mesmo worker e da mesma geração. O worker de aparelho portátil que voltou
+ * dentro da espera (o Mac reaberto) retoma a reserva vencida, se ninguém a pegou (a geração é a mesma).
+ */
 export async function sinalizar(
   workerId: string,
   execucaoId: string,
   geracao: number,
   agora: Date,
 ): Promise<'renovado' | 'obsoleto'> {
+  const worker = await db.workerDaFabrica.findUnique({
+    where: { id: workerId },
+    select: { aparelho: { select: { portatil: true } } },
+  })
+  const folga = folgaDaReserva(worker?.aparelho?.portatil === true)
   const { count } = await db.execucaoOperacional.updateMany({
     where: {
       id: execucaoId,
       workerId,
       geracao,
       encerradaEm: null,
-      reservaExpiraEm: { gt: agora },
+      reservaExpiraEm: { gt: new Date(agora.getTime() - folga) },
     },
     data: { reservaExpiraEm: expiracao(agora) },
   })
@@ -2446,4 +2547,32 @@ export async function receberResultado(
     if (ehUnicoRepetido(erro)) return (await jaRecebido(db)) ?? 'conflito'
     throw erro
   }
+}
+
+/**
+ * Etapas abertas de demanda encerrada (descartada, recusada, encerrada pelo dono) saem: senão o worker gasta horas
+ * em trabalho descartado. A que está executando sai no ciclo depois de a execução terminar. O avaliador fecha o PR.
+ */
+export async function cancelarEtapasDeDemandasEncerradas(): Promise<number> {
+  const alvo = await db.etapaOperacional.findMany({
+    where: {
+      estado: { in: ['pendente', 'aguardando_gates', 'bloqueada'] },
+      execucoes: { none: { encerradaEm: null } },
+      revisao: { plano: { demanda: { encerrada: { not: null } } } },
+    },
+    select: { id: true },
+  })
+  if (alvo.length === 0) return 0
+  const ids = alvo.map((e) => e.id)
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.etapaOperacional.updateMany({
+      where: { id: { in: ids }, estado: { in: ['pendente', 'aguardando_gates', 'bloqueada'] } },
+      data: { estado: 'cancelada', motivo: 'demanda encerrada', proximaTentativaEm: null },
+    })
+    await tx.itemDaFila.updateMany({
+      where: { etapaId: { in: ids }, estado: { in: ['aguardando', 'na_vez'] } },
+      data: { estado: 'cancelado', motivo: 'demanda encerrada' },
+    })
+    return count
+  })
 }

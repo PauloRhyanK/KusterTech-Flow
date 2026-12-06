@@ -488,3 +488,100 @@ describe('Saúde da Fábrica (F3)', () => {
     })
   })
 })
+
+describe('aparelhos', () => {
+  const mac = { nome: 'mac', portatil: true }
+  const oficina = { nome: 'oficina', portatil: false }
+  const w = (nome: string, extra: Partial<DadosDoPainel['maquinas'][number]> = {}) => ({
+    nome,
+    ultimoSinalEm: AGORA,
+    tarefa: null,
+    ...extra,
+  })
+
+  test('um cartão por aparelho, com os workers dentro; worker sem aparelho é o próprio aparelho', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('oficina-1', { aparelho: oficina, tarefa: 'a · Busca' }),
+          w('oficina-2', { aparelho: oficina }),
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro' }),
+          w('avulso'),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.aparelhos.map((a) => [a.nome, a.portatil, a.estado, a.resumo])).toEqual([
+      ['oficina', false, 'normal', '2 workers · 1 trabalhando'],
+      ['mac', true, 'normal', '1 worker · 1 trabalhando'],
+      ['avulso', false, 'normal', '1 worker · 0 trabalhando'],
+    ])
+    expect(p.aparelhos[0]!.workers.map((x) => x.nome)).toEqual(['oficina-1', 'oficina-2'])
+  })
+
+  test('portátil sem sinal com tarefa, dentro dos 15 min: dormindo, com a hora até quando a Fábrica espera', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(5) }),
+          w('mac-2', { aparelho: mac, ultimoSinalEm: minAtras(5) }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas.map((m) => [m.estado, m.texto])).toEqual([
+      ['dormindo', 'Parou em · b · Filtro'],
+      ['fora_do_ar', 'Fora do ar'],
+    ])
+    // último sinal às 15:55 de Brasília + 15 min
+    expect(p.aparelhos[0]).toMatchObject({
+      estado: 'dormindo',
+      resumo: 'Dormindo · espera até 16:10',
+    })
+  })
+
+  test('portátil depois da espera, sem tarefa ou que nunca se conectou: fora do ar, sem alarme', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(20) }),
+          w('mac-2', { aparelho: mac, ultimoSinalEm: null }),
+          w('oficina-1', { aparelho: oficina }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas.slice(0, 2).map((m) => m.estado)).toEqual(['fora_do_ar', 'fora_do_ar'])
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'fora_do_ar', resumo: 'Fora do ar há 20 min' })
+    expect(p.saude).toEqual([
+      { nivel: 'ok', titulo: 'Máquinas', detalhe: '1 worker ativo', quem: 'tudo certo' },
+    ])
+  })
+
+  test('aparelho fixo sem sinal continua como hoje', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('oficina-1', { aparelho: oficina }),
+          w('oficina-2', { aparelho: oficina, ultimoSinalEm: minAtras(12), tarefa: 'a · Busca' }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas[1]).toMatchObject({ estado: 'sem_sinal', texto: 'Sem sinal há 12 min' })
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 1 sem sinal' })
+  })
+
+  test('um worker do portátil parado com o outro vivo não é o aparelho dormindo', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(5) }),
+          w('mac-2', { aparelho: mac }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 0 trabalhando' })
+  })
+})

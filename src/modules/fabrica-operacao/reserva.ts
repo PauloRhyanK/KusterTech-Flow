@@ -13,6 +13,17 @@ export interface Reserva {
 /** Heartbeat a cada 30 s: quatro batidas perdidas vencem a reserva. */
 export const DURACAO_DA_RESERVA_MS = 120_000
 
+/** Aparelho portátil (o Mac de tampa fechada): a Fábrica espera este tempo, contado do último sinal. */
+export const ESPERA_DO_PORTATIL_MS = 15 * 60_000
+
+/**
+ * Quanto tempo depois de vencida a reserva ainda é do worker: a reserva vence 120 s depois do último sinal, então
+ * no portátil a folga completa os 15 min de espera. No aparelho fixo não há folga.
+ */
+export function folgaDaReserva(portatil: boolean): number {
+  return portatil ? ESPERA_DO_PORTATIL_MS - DURACAO_DA_RESERVA_MS : 0
+}
+
 const expiracao = (agora: Date) => new Date(agora.getTime() + DURACAO_DA_RESERVA_MS).toISOString()
 
 export function reservaVencida(r: Reserva, agora: Date): boolean {
