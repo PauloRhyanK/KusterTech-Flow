@@ -258,7 +258,9 @@ async function workersVivos(tx: Tx | typeof db, workerId: string, agora: Date) {
   const workers = await tx.workerDaFabrica.findMany({
     where: { revogadoEm: null, pausado: false },
     select: { id: true, contas: true, ultimoSinalEm: true },
-    orderBy: { criadoEm: 'asc' },
+    // o nome desempata dois workers criados no mesmo milissegundo: sem ele, "o mais antigo" mudava de uma
+    // leitura para outra (e dois testes de integração falhavam de vez em quando)
+    orderBy: [{ criadoEm: 'asc' }, { nome: 'asc' }],
   })
   const desde = agora.getTime() - VALIDADE_DAS_CONTAS_MS
   return workers.filter((w) => {
