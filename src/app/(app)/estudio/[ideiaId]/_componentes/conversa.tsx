@@ -9,6 +9,7 @@ import { ListaDoQueNaoEntrou } from '@/app/(app)/estudio/_componentes/anexo'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { cn } from '@/lib/utils'
+import type { FaixaDoRoteiro as DadosDaFaixa } from '@/modules/estudio/roteiro-queries'
 import type {
   DadosDaConsolidacao,
   MensagemNaConversa,
@@ -19,6 +20,7 @@ import { Compositor } from './compositor'
 import { Consolidar } from './consolidar'
 import { PedidoNaFilaLinha } from './folha-do-especialista'
 import { BotaoCanvas } from './desenhos'
+import { FaixaDoRoteiro } from './faixa-do-roteiro'
 import { Painel } from './painel'
 
 /** Enquanto o parceiro pensa ou a conversa está na fila, a tela se atualiza sozinha. */
@@ -281,6 +283,7 @@ export function Conversa({
   consolidacao = null,
   reunioes = null,
   planoMestre = false,
+  faixa = null,
 }: {
   tela: TelaDaConversa
   consolidacao?: DadosDaConsolidacao | null
@@ -288,6 +291,8 @@ export function Conversa({
   reunioes?: readonly ReuniaoNaLista[] | null
   /** A ideia tem plano mestre (E13b): "Consolidar plano" vira o link do plano. */
   planoMestre?: boolean
+  /** O roteiro aprovado da ideia, em etapas; `null` sem roteiro. */
+  faixa?: DadosDaFaixa | null
 }) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
@@ -349,6 +354,7 @@ export function Conversa({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
+          <FaixaDoRoteiro ideiaId={ideia.id} faixa={faixa} />
           {tela.mensagens.map((m) => (
             <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}

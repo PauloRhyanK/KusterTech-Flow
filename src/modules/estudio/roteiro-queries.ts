@@ -13,6 +13,8 @@ import { obterCanvas } from './canvas-queries'
 import { respostaDaConsolidacaoSchema, type RoteiroProposto } from './contrato'
 import { podeVerIdeia } from './model'
 import { achadosDaRevisao, lerCritica, placar } from './plano-mestre'
+import { grupoAteOAr, type GrupoAteOAr } from '@/modules/demandas/partes'
+import { textoDaParada, type EstadoDaEtapa } from './roteiro'
 import { indiceDaIdeia } from './roteiro-service'
 
 export interface EtapaNaTela {
@@ -139,5 +141,102 @@ export async function roteiroParaAprovar(
           : { ok: false, motivo: 'Este roteiro já foi aprovado.' },
     comecam: (conteudo?.etapas ?? []).filter((e) => e.dependeDe.length === 0).map((e) => e.chave),
     aprovado,
+  }
+}
+
+export type GrupoDaDemandaNaFaixa = GrupoAteOAr | 'encerrada'
+
+export interface EtapaNaFaixa {
+  id: string
+  chave: string
+  titulo: string
+  estado: Exclude<EstadoDaEtapa, 'substituida'>
+  dependeDe: string[]
+  demandas: { id: string; titulo: string; grupo: GrupoDaDemandaNaFaixa }[]
+  /** O motivo da parada (a chave) e o texto em português, só em etapa parada. */
+  motivo?: string
+  motivoDaParada?: string
+}
+
+export interface FaixaDoRoteiro {
+  etapas: EtapaNaFaixa[]
+  /** Quem administra o Flow retoma a etapa parada. */
+  podeRetomar: boolean
+}
+
+const porChave = (a: { chave: string }, b: { chave: string }) =>
+  a.chave.localeCompare(b.chave, 'pt-BR', { numeric: true })
+
+/**
+ * A faixa do roteiro na ideia (tela 11): as etapas do roteiro aprovado, sem as substituídas, com as demandas de
+ * cada uma e o motivo da parada. Mesma conferência de leitor de `roteiroParaAprovar`; sem roteiro aprovado, `null`.
+ */
+export async function faixaDoRoteiro(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<FaixaDoRoteiro | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  if (!moduloAtivo('estudio')) return null
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { clienteId: true, projetoId: true },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) return null
+  const roteiro = await db.roteiro.findUnique({
+    where: { ideiaId },
+    select: {
+      estado: true,
+      etapas: {
+        where: { estado: { not: 'substituida' } },
+        select: {
+          id: true,
+          chave: true,
+          titulo: true,
+          estado: true,
+          dependeDe: true,
+          motivoDaParada: true,
+          planoMestre: {
+            select: {
+              demandas: {
+                orderBy: [{ ordemNoPlano: 'asc' }, { criadaEm: 'asc' }],
+                select: {
+                  id: true,
+                  titulo: true,
+                  espera: true,
+                  naoChegouDesde: true,
+                  encerrada: true,
+                  noArEm: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  if (!roteiro || roteiro.estado !== 'aprovado' || roteiro.etapas.length === 0) return null
+  return {
+    podeRetomar: autorizar(s, 'configuracoes.gerenciar'),
+    etapas: [...roteiro.etapas].sort(porChave).map((e): EtapaNaFaixa => {
+      const parada = e.estado === 'parada' && e.motivoDaParada !== null
+      return {
+        id: e.id,
+        chave: e.chave,
+        titulo: e.titulo,
+        estado: e.estado as EtapaNaFaixa['estado'],
+        dependeDe: e.dependeDe,
+        demandas: (e.planoMestre?.demandas ?? []).map((d) => ({
+          id: d.id,
+          titulo: d.titulo,
+          // no ar fica no ar, mesmo depois dos 30 dias em que a lista de Demandas a esconde
+          grupo: d.encerrada === 'no_ar' ? 'no_ar' : (grupoAteOAr(d, agora) ?? 'encerrada'),
+        })),
+        ...(parada
+          ? { motivo: e.motivoDaParada!, motivoDaParada: textoDaParada(e.motivoDaParada!) }
+          : {}),
+      }
+    }),
   }
 }
