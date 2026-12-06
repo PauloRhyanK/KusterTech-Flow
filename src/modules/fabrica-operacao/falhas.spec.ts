@@ -264,10 +264,10 @@ describe('voltaDaTravaDeAmbiente', () => {
     )
     expect((r as { motivo: string }).motivo).toContain('a verificação estourou o tempo')
   })
-  test('PR de sessão sem como voltar ao gate vai ao dono na hora', () => {
+  test('PR de sessão sem como voltar ao gate vai ao dono na hora, sem esperar as duas horas', () => {
     expect(
       voltaDaTravaDeAmbiente(
-        { motivo: NA_EXECUCAO, temPr: false, bloqueadaEm: velha, externa: true },
+        { motivo: NA_EXECUCAO, temPr: false, bloqueadaEm: ha(1), externa: true },
         0,
         AGORA,
       ),

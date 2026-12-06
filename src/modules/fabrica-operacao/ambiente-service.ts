@@ -4,7 +4,7 @@
  * recupera, vai ao dono. A regra é `voltaDaTravaDeAmbiente` (pura).
  */
 import { db } from '@/lib/db'
-import { MAX_FALHAS_DE_AMBIENTE, voltaDaTravaDeAmbiente } from './falhas'
+import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente, voltaDaTravaDeAmbiente } from './falhas'
 
 const TIPO_DA_VOLTA = 'trava_de_ambiente_voltou'
 
@@ -37,7 +37,27 @@ export async function voltarTravasDeAmbiente(
       orderBy: { seq: 'desc' },
       select: { em: true },
     })
-    const desde = retomada?.em ?? new Date(0)
+    // e o progresso também: a etapa que saiu do lugar depois de uma volta (uma execução que não foi falha da
+    // máquina) não está "sem sair do lugar"; a queda seguinte tem as três voltas inteiras de novo
+    const ultimas = await db.execucaoOperacional.findMany({
+      where: { etapaId: e.id, encerradaEm: { not: null } },
+      orderBy: { encerradaEm: 'desc' },
+      take: 30,
+      select: { encerradaEm: true, resultado: true },
+    })
+    const progresso = ultimas.find((x) => {
+      const r = x.resultado as { tipo?: unknown; motivo?: unknown } | null
+      return (
+        r !== null &&
+        r.tipo !== 'cancelada' &&
+        r.tipo !== 'limite_de_uso' &&
+        r.tipo !== 'incerto' &&
+        !ehFalhaDeAmbiente(r)
+      )
+    })
+    const desde = new Date(
+      Math.max(retomada?.em.getTime() ?? 0, progresso?.encerradaEm?.getTime() ?? 0),
+    )
     const voltas = await db.eventoOperacional.count({
       where: { entidade: 'etapa', entidadeId: e.id, tipo: TIPO_DA_VOLTA, em: { gt: desde } },
     })

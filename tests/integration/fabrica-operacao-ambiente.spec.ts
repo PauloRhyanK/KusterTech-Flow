@@ -146,7 +146,8 @@ describe('a trava da máquina volta sozinha', () => {
   })
 
   test('o PR de sessão sem como voltar ao gate vai ao dono, nunca ao agente', async () => {
-    await bloquear('a máquina falhou 10 vezes seguidas: prazo estourado', DUAS_HORAS_E_POUCO, {
+    // sem esperar as duas horas: não há volta possível para ele
+    await bloquear('a máquina falhou 10 vezes seguidas: prazo estourado', 60_000, {
       externa: true,
     })
     expect(await voltarTravasDeAmbiente(AGORA)).toEqual({ voltaram: 0, aoDono: 1 })
@@ -173,6 +174,32 @@ describe('a trava da máquina volta sozinha', () => {
     })
     const depois = new Date(AGORA.getTime() + 3 * 60 * 60_000)
     await bloquear(NO_GATE, 0)
+    expect(await voltarTravasDeAmbiente(depois)).toEqual({ voltaram: 1, aoDono: 0 })
+  })
+
+  test('a etapa que progrediu entre as quedas recomeça a conta das voltas', async () => {
+    for (let i = 0; i < 3; i++) {
+      await bloquear(NO_GATE, DUAS_HORAS_E_POUCO)
+      await voltarTravasDeAmbiente(AGORA)
+    }
+    // depois da terceira volta a verificação rodou de verdade (vermelha é veredito, não é a máquina)
+    await db.execucaoOperacional.create({
+      data: {
+        etapaId,
+        tentativa: 1,
+        papel: 'engenheiro',
+        finalidade: 'verificar',
+        iniciadaEm: new Date(AGORA.getTime() + 60_000),
+        encerradaEm: new Date(AGORA.getTime() + 120_000),
+        resultado: { tipo: 'verificacao', sha: 'a'.repeat(40), codigo: 1 },
+      },
+    })
+    const depois = new Date(AGORA.getTime() + 5 * 60 * 60_000)
+    await bloquear(NO_GATE, 0)
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { atualizadaEm: new Date(depois.getTime() - DUAS_HORAS_E_POUCO) },
+    })
     expect(await voltarTravasDeAmbiente(depois)).toEqual({ voltaram: 1, aoDono: 0 })
   })
 

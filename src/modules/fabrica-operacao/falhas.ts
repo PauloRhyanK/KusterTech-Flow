@@ -103,6 +103,16 @@ export function voltaDaTravaDeAmbiente(
 ): VoltaDaTravaDeAmbiente | null {
   const achado = TRAVA_DE_AMBIENTE.exec(e.motivo ?? '')
   if (!achado) return null
+  // falhou no gate com o PR aberto: volta ao gate; senão, a execução recomeça
+  const estado = achado[1] && e.temPr ? 'aguardando_gates' : 'pendente'
+  // o PR de sessão nunca volta ao agente: sem como voltar ao gate, é o dono que resolve, e na hora (esperar as
+  // duas horas seria deixá-lo parado em silêncio sem nenhuma volta possível)
+  if (e.externa && estado === 'pendente') {
+    return {
+      tipo: 'dono',
+      motivo: `${MARCA_DA_MAQUINA_AO_DONO} e este PR de sessão não tem como voltar à verificação sozinho`,
+    }
+  }
   if (agora.getTime() - e.bloqueadaEm.getTime() < ESPERA_DA_TRAVA_DE_AMBIENTE_MIN * 60_000)
     return null
   if (voltasFeitas >= MAX_VOLTAS_DA_TRAVA_DE_AMBIENTE) {
@@ -113,15 +123,6 @@ export function voltaDaTravaDeAmbiente(
     return {
       tipo: 'dono',
       motivo: `${MARCA_DA_MAQUINA_AO_DONO} depois de ${voltasFeitas} voltas automáticas (${original})`,
-    }
-  }
-  // falhou no gate com o PR aberto: volta ao gate; senão, a execução recomeça
-  const estado = achado[1] && e.temPr ? 'aguardando_gates' : 'pendente'
-  // o PR de sessão nunca volta ao agente: sem como voltar ao gate, é o dono que resolve
-  if (e.externa && estado === 'pendente') {
-    return {
-      tipo: 'dono',
-      motivo: `${MARCA_DA_MAQUINA_AO_DONO} e este PR de sessão não tem como voltar à verificação sozinho`,
     }
   }
   return { tipo: 'voltar', estado }
