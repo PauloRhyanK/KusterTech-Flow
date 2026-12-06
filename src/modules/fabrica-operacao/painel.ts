@@ -4,7 +4,7 @@
  */
 import type { FaixaDeAviso } from './cotas'
 import type { EstadoDaEtapa } from './etapas'
-import { DURACAO_DA_RESERVA_MS } from './reserva'
+import { DURACAO_DA_RESERVA_MS, ESPERA_DO_PORTATIL_MS } from './reserva'
 import { categoriaDaTrava, type CategoriaDaTrava } from './trava'
 
 export interface EtapaNoPainel {
@@ -35,6 +35,8 @@ export interface DadosDoPainel {
     troca?: string | null
     /** Falhas de ambiente seguidas nesta máquina (D2): o motivo da mais nova, ou null. */
     problema?: string | null
+    /** O aparelho onde o worker roda; sem ele (worker antigo), o worker é o próprio aparelho. */
+    aparelho?: { nome: string; portatil: boolean } | null
   }[]
   /** Faixa de cota (P3f): uma conta ligada sem cota. */
   aviso?: FaixaDeAviso | null
@@ -75,7 +77,8 @@ export interface Painel {
   }[]
   maquinas: {
     nome: string
-    estado: 'ocupada' | 'livre' | 'sem_sinal'
+    /** `dormindo` e `fora_do_ar` são só do portátil: tampa fechada é o normal dele, não um problema. */
+    estado: 'ocupada' | 'livre' | 'sem_sinal' | 'dormindo' | 'fora_do_ar'
     texto: string
     /** Ferramentas faltando: esses perfis não recebem tarefa nesta máquina. */
     toolkit: string | null
@@ -83,6 +86,14 @@ export interface Painel {
     troca?: string
     /** A máquina falhou por ambiente várias vezes seguidas: a Fábrica segue tentando sozinha. */
     problema?: string
+  }[]
+  /** Os mesmos workers, agrupados pelo aparelho onde rodam. */
+  aparelhos: {
+    nome: string
+    portatil: boolean
+    estado: 'normal' | 'dormindo' | 'fora_do_ar'
+    resumo: string
+    workers: Painel['maquinas']
   }[]
   noArHoje: string[]
   aviso: FaixaDeAviso | null
@@ -196,6 +207,17 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
 
   function estadoDaMaquina(m: DadosDoPainel['maquinas'][number]): Painel['maquinas'][number] {
     const toolkit = m.toolkit ?? null
+    if (m.aparelho?.portatil) {
+      const semSinal =
+        m.ultimoSinalEm === null ? Infinity : agora.getTime() - m.ultimoSinalEm.getTime()
+      // tampa fechada com tarefa no meio: a Fábrica espera 15 min desde o último sinal
+      if (m.tarefa && semSinal > DURACAO_DA_RESERVA_MS && semSinal <= ESPERA_DO_PORTATIL_MS) {
+        return { nome: m.nome, estado: 'dormindo', texto: `Parou em · ${m.tarefa}`, toolkit }
+      }
+      if (semSinal > DURACAO_DA_RESERVA_MS) {
+        return { nome: m.nome, estado: 'fora_do_ar', texto: 'Fora do ar', toolkit }
+      }
+    }
     if (m.ultimoSinalEm === null) {
       return { nome: m.nome, estado: 'sem_sinal', texto: 'Nunca se conectou', toolkit }
     }
@@ -251,10 +273,59 @@ export function montarPainel(d: DadosDoPainel, agora: Date): Painel {
     travadas,
     emAndamento,
     maquinas,
+    aparelhos: agruparPorAparelho(d.maquinas, maquinas, agora),
     noArHoje: d.noArHoje.map((x) => x.titulo),
     aviso: d.aviso ?? null,
     saude,
   }
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
+
+/** Um cartão por aparelho, na ordem em que o primeiro worker dele aparece. */
+function agruparPorAparelho(
+  dados: DadosDoPainel['maquinas'],
+  maquinas: Painel['maquinas'],
+  agora: Date,
+): Painel['aparelhos'] {
+  const grupos = new Map<string, { portatil: boolean; indices: number[] }>()
+  dados.forEach((m, i) => {
+    const nome = m.aparelho?.nome ?? m.nome
+    const grupo = grupos.get(nome) ?? { portatil: m.aparelho?.portatil === true, indices: [] }
+    grupo.indices.push(i)
+    grupos.set(nome, grupo)
+  })
+  return [...grupos].map(([nome, g]) => {
+    const workers = g.indices.map((i) => maquinas[i]!)
+    const conta = (estado: Painel['maquinas'][number]['estado']) =>
+      workers.filter((w) => w.estado === estado).length
+    const sinais = g.indices
+      .map((i) => dados[i]!.ultimoSinalEm)
+      .filter((d): d is Date => d !== null)
+      .sort((a, b) => b.getTime() - a.getTime())
+    const total = plural(workers.length, 'worker', 'workers')
+    // dormindo é o aparelho inteiro sem sinal; um worker caído com o outro vivo não é tampa fechada
+    if (conta('dormindo') > 0 && conta('ocupada') + conta('livre') === 0) {
+      const ate = new Date(sinais[0]!.getTime() + ESPERA_DO_PORTATIL_MS)
+      return {
+        nome,
+        portatil: g.portatil,
+        estado: 'dormindo',
+        resumo: `Dormindo · espera até ${hora(ate)}`,
+        workers,
+      }
+    }
+    if (conta('fora_do_ar') === workers.length) {
+      const resumo = sinais[0] ? `Fora do ar ${duracao(sinais[0], agora)}` : 'Fora do ar'
+      return { nome, portatil: g.portatil, estado: 'fora_do_ar', resumo, workers }
+    }
+    const semSinal = conta('sem_sinal')
+    const resumo =
+      semSinal > 0
+        ? `${total} · ${semSinal} sem sinal`
+        : `${total} · ${conta('ocupada')} trabalhando`
+    return { nome, portatil: g.portatil, estado: 'normal', resumo, workers }
+  })
 }
 
 const MANUTENCAO = 'a manutenção cuida' as const
@@ -311,7 +382,7 @@ function linhasDaSaude(
     }
   }
   if (problemas.length > 0) return problemas
-  const ativos = maquinas.filter((m) => m.estado !== 'sem_sinal').length
+  const ativos = maquinas.filter((m) => m.estado === 'ocupada' || m.estado === 'livre').length
   return [
     {
       nivel: 'ok',
