@@ -277,7 +277,7 @@ export function aplicarDecisaoDeGate(
   limites: Limites = LIMITES_PADRAO,
 ): Etapa {
   if (etapa.estado !== 'aguardando_gates') return etapa
-  const texto = motivos.join('; ')
+  const texto = motivos.filter((m) => m.trim() !== '').join('; ')
   if (etapa.externa && decisao === 'corrigir') return reprovarExterna(etapa, texto)
   switch (decisao) {
     case 'aguardar':
@@ -285,10 +285,18 @@ export function aplicarDecisaoDeGate(
     case 'mergear':
       return { ...etapa, motivo: 'merge solicitado' }
     case 'humano':
-      return { ...etapa, estado: 'bloqueada', motivo: texto }
+      return {
+        ...etapa,
+        estado: 'bloqueada',
+        motivo: texto || 'a revisão pediu o dono sem dizer o motivo',
+      }
     case 'corrigir':
       if (etapa.correcoes >= limites.maxCorrecoes) {
-        return { ...etapa, estado: 'bloqueada', motivo: `escalar: ${texto}` }
+        return {
+          ...etapa,
+          estado: 'bloqueada',
+          motivo: `escalar: ${texto || 'a revisão pediu correção sem dizer o motivo'}`,
+        }
       }
       return { ...etapa, estado: 'pendente', correcoes: etapa.correcoes + 1, motivo: texto }
     default:

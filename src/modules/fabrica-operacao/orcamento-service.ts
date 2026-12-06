@@ -11,7 +11,7 @@ import {
   decidirOrcamento,
   medirExecucoes,
 } from './orcamento'
-import { categoriaDaTrava, cortarTexto } from './trava'
+import { MOTIVO_AUSENTE, categoriaDaTrava, cortarTexto } from './trava'
 
 const EM_ANDAMENTO: EstadoDaEtapa[] = ['pendente', 'executando', 'aguardando_gates']
 
@@ -63,7 +63,7 @@ async function refazerTravasDeCodigo(agora: Date): Promise<number> {
     if (emRefacao.has(e.revisaoId)) continue
     if (categoriaDaTrava(e.motivo, e.execucoes[0]?.resultado ?? null) !== 'codigo') continue
     // sem partir um emoji ao meio: o jsonb do evento recusa a meia letra e a transação falharia a cada ciclo
-    const original = cortarTexto(e.motivo ?? 'sem motivo registrado', CORTE_DO_MOTIVO)
+    const original = cortarTexto(e.motivo || MOTIVO_AUSENTE, CORTE_DO_MOTIVO)
     const motivo = `${MOTIVO_ORCAMENTO} a etapa travou (${original}); a Fábrica vai refazer o plano desta parte`
     const feito = await db.$transaction(async (tx) => {
       const { count } = await tx.etapaOperacional.updateMany({

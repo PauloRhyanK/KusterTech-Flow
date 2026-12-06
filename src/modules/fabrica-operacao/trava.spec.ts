@@ -6,6 +6,7 @@ import {
   detalheDaEtapa,
   detalheDoTeste,
   recortarMotivo,
+  MOTIVO_AUSENTE,
   resumoDaTentativa,
 } from './trava'
 
@@ -78,7 +79,7 @@ describe('recortarMotivo', () => {
   })
   test('texto curto fica igual; vazio vira um traço', () => {
     expect(recortarMotivo('curto')).toBe('curto')
-    expect(recortarMotivo('  ')).toBe('sem motivo registrado')
+    expect(recortarMotivo('  ')).toBe(MOTIVO_AUSENTE)
   })
 })
 
