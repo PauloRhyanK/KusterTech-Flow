@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ErroDeDominio } from '@/lib/erros'
 import { NIVEIS, TIPOS } from '@/modules/demandas/contrato'
 import type { Desfecho, Espera, Nivel, TipoDeDemanda } from '@/modules/demandas/model'
+import { RESPOSTA_DA_RECUSA_DA_SESSAO } from '@/modules/fabrica-operacao/etapas'
 import { respostasDoItem, type ItemDaPilha, type TipoDeItem } from './model'
 
 export type Acao =
@@ -412,6 +413,10 @@ export function cartaoDaRespostaRapida(
   if (chave === 'pedir_mudanca') return { faltam: ['texto'], base: { acao: 'pedir_mudanca' } }
   // a instrução da retomada (D6): o cartão de retomar, com o foco no texto
   if (chave === 'retomar_com_instrucao') return { faltam: ['resposta'], base: { acao: 'retomar' } }
+  // F2b: recusar o PR de sessão é a retomada com a recusa (a etapa externa sai da fila)
+  if (chave === 'recusar_sessao') {
+    return { cartao: { acao: 'retomar', resposta: RESPOSTA_DA_RECUSA_DA_SESSAO } }
+  }
   // "Dividir mais" (F3): o dono pode escrever como dividir (o texto é opcional)
   if (chave === 'dividir') return { faltam: ['resposta'], base: { acao: 'dividir' } }
   // "Explicar de novo" (trava da demanda inteira): o texto é obrigatório

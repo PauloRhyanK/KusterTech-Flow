@@ -21,7 +21,7 @@ Em caso de conflito entre documentos, pare e registre o ponto; não escolha sile
 - Tela nova tem desenho aprovado antes do código e é conferida no navegador antes da entrega (D74).
 - Módulo novo entra em `src/lib/modulos.ts`; rota, API e tarefa do worker consultam o catálogo (D71).
 - Componentes não acessam o banco. Nenhum segredo entra no repositório (ele é público).
-- Nunca `git add -A`; adicione caminho por caminho. Nunca faça push em `main` fora de PR.
+- Nunca `git add -A`; adicione caminho por caminho. Abra o PR, ponha o rótulo `fila` e não mergeie: a fila da Fábrica verifica, revisa e mergeia.
 - Seeds executadas por um executor Gemini (Antigravity CLI) sob orquestração do Claude seguem [`.agents/README.md`](.agents/README.md): worktree por seed, política de permissões com auditoria, revisão independente antes do PR.
 - Projetos de clientes com a Fábrica de agentes (Warren, equipes por papel, despachante) seguem [`fabrica/README.md`](fabrica/README.md); `.agents/` é só para seeds do próprio Flow.
 

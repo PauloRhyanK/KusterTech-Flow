@@ -38,6 +38,9 @@ LIMITE_LEITURA_BYTES = 65536
 IDADE_MAXIMA_RESIDUO_S = 2 * 60 * 60
 ROTULO = "fabrica.verif=1"
 PREFIXO_ROTULO_ID = "fabrica.verif.id="
+# F2b: o worker que chama a verificação grava aqui a raiz dele; na partida ele remove só o que tem o rótulo dele
+VARIAVEL_DONO = "FABRICA_DONO_DA_VERIFICACAO"
+PREFIXO_ROTULO_DONO = "fabrica.dono="
 HOSTS_NEUTRALIZADOS = ("host.docker.internal:127.0.0.1", "gateway.docker.internal:127.0.0.1")
 LIMITE_AVISOS = 1000
 TIMEOUT_DOCKER_S = 120
@@ -338,7 +341,9 @@ def _usuario() -> str:
 
 
 def _rotulos(ident: str) -> list[str]:
-    return ["--label", ROTULO, "--label", PREFIXO_ROTULO_ID + ident]
+    rotulos = ["--label", ROTULO, "--label", PREFIXO_ROTULO_ID + ident]
+    dono = os.environ.get(VARIAVEL_DONO, "").strip()
+    return rotulos + (["--label", PREFIXO_ROTULO_DONO + dono] if dono else [])
 
 
 # Leitura em streaming com buffer limitado

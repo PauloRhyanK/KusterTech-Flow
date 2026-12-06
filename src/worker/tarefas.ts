@@ -17,6 +17,7 @@ import { INTERVALO_DA_SINCRONIA_MS, sincronizarCanvases } from '@/modules/estudi
 import { clienteDoop, doopConfigurado, type ClienteDoop } from '@/modules/estudio/doop'
 import { INTERVALO_DA_LIBERACAO_MS, liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
+import { receberPrsDeSessao } from '@/modules/fabrica-operacao/fila-de-sessao'
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import {
   enviarAndamentoDosRelatos,
@@ -77,6 +78,10 @@ export function criarTarefasDoCiclo(d: {
       nome: 'avaliar-gates-da-fabrica',
       modulo: 'fabrica-operacao',
       async executar(agora) {
+        // F2b: PR de sessão com o rótulo `fila` entra na mesma fila que os da Fábrica
+        const sessoes = await receberPrsDeSessao(d.obterFonte(), agora)
+        if (sessoes.entraram > 0)
+          log.info({ tarefa: 'avaliar-gates-da-fabrica', ...sessoes }, 'PRs de sessão na fila')
         // Fábrica 2.0: decide e mergeia pelo SHA as etapas com PR aberto e evidências completas.
         const r = await avaliarEtapasEmGates(d.obterFonte(), agora)
         if (r.mergeadas > 0)

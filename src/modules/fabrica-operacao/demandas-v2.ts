@@ -377,7 +377,12 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
       evento: {
         tipo: 'travada',
-        dados: { motivo: cortarTexto(motivo, 300), url: null, ...(detalhe ? { detalhe } : {}) },
+        dados: {
+          motivo: cortarTexto(motivo, 300),
+          // F2b: a trava do PR de sessão cita o PR (o Decidir oferece aprovar e mergear)
+          url: detalhe?.externa ? detalhe.prUrl : null,
+          ...(detalhe ? { detalhe } : {}),
+        },
       },
     }
   }

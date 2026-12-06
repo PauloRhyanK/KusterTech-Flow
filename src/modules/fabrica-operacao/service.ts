@@ -128,6 +128,8 @@ export interface TarefaParaWorker {
   papel: string
   repo: string
   prUrl: string | null
+  /** F2b: a branch do PR de sessão (etapa externa); sem ela, a da Fábrica (`fabrica/<id[:8]>`). */
+  branch?: string
   expiraEm: string
   /** Só nos turnos de planejamento (`planejar`/`criticar`): o que o agente precisa ler. */
   planejamento?: PacoteDoTurno
@@ -1528,6 +1530,7 @@ function paraEtapa(l: LinhaDaEtapa): Etapa {
     correcoes: l.correcoes,
     prUrl: l.prUrl,
     motivo: l.motivo,
+    externa: l.externa,
   }
 }
 
@@ -1553,10 +1556,13 @@ async function etapasVigentes(tx: Tx): Promise<LinhaDaEtapa[]> {
   })
 }
 
-/** Quem ocupa arquivos, de qualquer revisão: uma revisão superada com PR aberto ainda muda o código. */
+/**
+ * Quem ocupa arquivos, de qualquer revisão: uma revisão superada com PR aberto ainda muda o código. O PR de
+ * sessão (externa, F2b) não ocupa: o escopo dele é o repositório inteiro, e a fila do main resolve o conflito.
+ */
 async function etapasOcupando(tx: Tx): Promise<LinhaDaEtapa[]> {
   return tx.etapaOperacional.findMany({
-    where: { estado: { in: [...OCUPANDO] } },
+    where: { estado: { in: [...OCUPANDO] }, externa: false },
     include: { repositorio: { select: { nomeCompleto: true } } },
   })
 }
@@ -1664,6 +1670,7 @@ async function reatribuirVencida(
     papel: vencida.papel,
     repo: vencida.etapa.repositorio.nomeCompleto,
     prUrl: vencida.etapa.prUrl,
+    ...(vencida.etapa.branch ? { branch: vencida.etapa.branch } : {}),
     expiraEm: atualizada.reservaExpiraEm!.toISOString(),
     modelo: atualizada.modelo,
     // reconciliar só lê o GitHub, não roda o agente: nenhuma conta (pode ser de outro worker)
@@ -1767,6 +1774,7 @@ async function oferecerGate(
       papel: execucao.papel,
       repo: etapa.repositorio.nomeCompleto,
       prUrl: etapa.prUrl,
+      ...(etapa.branch ? { branch: etapa.branch } : {}),
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
       conta: escolha.conta,
@@ -2001,7 +2009,9 @@ export async function pegarTarefa(
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
         const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel)) && escolhaDa(grupo[i]!) !== null
-        if (elegiveis.has(et.id) && perfilOk && (espera === null || espera <= agora)) {
+        // F2b: o agente nunca roda no PR de uma sessão (correção é da sessão)
+        const doAgente = !grupo[i]!.externa
+        if (elegiveis.has(et.id) && doAgente && perfilOk && (espera === null || espera <= agora)) {
           candidatas.push(et)
         }
       }

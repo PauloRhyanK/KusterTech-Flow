@@ -1,0 +1,674 @@
+import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { db } from '@/lib/db'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
+import { retomarDemanda } from '@/modules/demandas/service'
+import {
+  RESPOSTA_DA_RECUSA_DA_SESSAO,
+  textoDaRetomadaDoMerge,
+} from '@/modules/fabrica-operacao/etapas'
+import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
+import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
+import {
+  COMENTARIO_CONFIG_INVALIDA,
+  COMENTARIO_DE_ENTRADA,
+  COMENTARIO_SEM_VERIFICACAO,
+  receberPrsDeSessao,
+} from '@/modules/fabrica-operacao/fila-de-sessao'
+import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
+import {
+  criarWorker,
+  pegarTarefa,
+  registrarPlanoAprovado,
+} from '@/modules/fabrica-operacao/service'
+import type {
+  FonteGitHub,
+  PrComRotulo,
+  PullRequestParaMerge,
+  ResultadoDoMerge,
+} from '@/modules/github/fonte'
+import { criarUsuario } from '@/modules/usuarios/service'
+import { limparBanco } from './banco-de-teste'
+
+const AGORA = new Date('2026-12-05T15:00:00.000Z')
+const SHA = 'a'.repeat(40)
+const MAIN = 'b'.repeat(40)
+const PR_URL = 'https://github.com/exemplo/flow/pull/12'
+
+let admin: Sujeito
+let repositorioId: string
+let projetoId: string
+let workerId: string
+
+class FonteFalsa {
+  pr: PullRequestParaMerge | null = {
+    repositorio: 'exemplo/flow',
+    estado: 'ABERTO',
+    head: SHA,
+    base: 'main',
+    arquivos: ['src/a.ts'],
+    urlHtml: PR_URL,
+  }
+  merge: ResultadoDoMerge = { resultado: 'mergeado' }
+  merges: { numero: number; head: string }[] = []
+  fechados: { numero: number; comentario: string }[] = []
+  main = MAIN
+  async lerPullRequestParaMerge() {
+    return this.pr
+  }
+  async listarChecks() {
+    return []
+  }
+  async lerStatusCombinado() {
+    return null
+  }
+  async lerCabecaDoBranchPadrao() {
+    return { branch: 'main', sha: this.main }
+  }
+  async lerArquivoBinario() {
+    return null
+  }
+  async comentarEFecharIssue(_ref: unknown, numero: number, comentario: string) {
+    this.fechados.push({ numero, comentario })
+    return { comentado: true as const, fechada: true }
+  }
+  /** A ordem das escritas no GitHub (o selo vem antes do merge). */
+  ordem: string[] = []
+  selos: { sha: string; estado: string; contexto: string; descricao: string }[] = []
+  seloFalha = false
+  async gravarStatus(
+    _ref: unknown,
+    sha: string,
+    estado: string,
+    contexto: string,
+    descricao: string,
+  ) {
+    if (this.seloFalha) throw new Error('sem permissão de status')
+    this.ordem.push('selo')
+    this.selos.push({ sha, estado, contexto, descricao })
+  }
+  async mergearPullRequest(_ref: unknown, numero: number, head: string) {
+    this.ordem.push('merge')
+    this.merges.push({ numero, head })
+    return this.merge
+  }
+  /** F2b: os PRs com o rótulo `fila` (sem `rotulados`, o `pr` de sempre quando aberto). */
+  rotulados: PrComRotulo[] | null = null
+  config: string | null = JSON.stringify({ verificacaoDaSessao: 'pnpm verifica' })
+  comentarios: { numero: number; corpo: string }[] = []
+  rotulosRemovidos: number[] = []
+  async listarPrsComRotulo(_ref: unknown, rotulo: string) {
+    expect(rotulo).toBe('fila')
+    if (this.rotulados) return this.rotulados
+    return this.pr?.estado === 'ABERTO' ? [this.comRotulo()] : []
+  }
+  comRotulo(extra: Partial<PrComRotulo> = {}): PrComRotulo {
+    return {
+      numero: 12,
+      titulo: 'Ajusta o rodapé',
+      corpo: 'A sessão mexeu no rodapé.',
+      head: this.pr?.head ?? SHA,
+      branch: 'feat/sessao',
+      base: 'main',
+      urlHtml: PR_URL,
+      doProprioRepositorio: true,
+      rascunho: false,
+      ...extra,
+    }
+  }
+  async lerArquivo(_ref: unknown, caminho: string) {
+    return caminho === '.fabrica/config.json' ? this.config : null
+  }
+  async comentarNoPr(_ref: unknown, numero: number, corpo: string) {
+    this.comentarios.push({ numero, corpo })
+  }
+  async removerRotulo(_ref: unknown, numero: number) {
+    this.rotulosRemovidos.push(numero)
+  }
+}
+
+const como = (f: FonteFalsa) => f as unknown as FonteGitHub
+
+beforeEach(async () => {
+  await limparBanco()
+  const u = await criarUsuario({
+    email: 'admin-sessao@local.test',
+    nome: 'Admin Sessão',
+    senha: 'senha-super-segura-123',
+    papeis: [{ papel: 'ADMIN', clienteId: null }],
+  })
+  admin = { usuarioId: u.id, papeis: [{ papel: 'ADMIN', clienteId: null }] }
+  const projeto = await db.projeto.create({
+    data: { nome: 'Flow', nomeNormalizado: 'flow', motorPadrao: 'v2' } as never,
+  })
+  projetoId = projeto.id
+  repositorioId = (
+    await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9401),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'exemplo/flow',
+        urlHtml: 'https://github.com/exemplo/flow',
+        privado: false,
+        projetoId: projeto.id,
+        vinculadoEm: AGORA,
+        catalogadoEm: AGORA,
+      } as never,
+    })
+  ).id
+  workerId = (await criarWorker(admin, 'oficina-1')).id
+})
+
+afterAll(async () => {
+  await db.$disconnect()
+})
+
+/** Uma demanda com uma etapa de implementação comum (`src/**`). */
+async function demandaComEtapa(titulo: string, chave = 'a') {
+  const demanda = await db.demanda.create({
+    data: {
+      projetoId,
+      repositorioId,
+      titulo,
+      nivel: 'VAI_SOZINHO',
+      temTela: false,
+      origem: 'FLOW',
+      etapas: MODELO_PADRAO as never,
+      etapaAtual: 'recebida',
+    } as never,
+  })
+  const { revisaoId } = await registrarPlanoAprovado(admin, {
+    demandaId: demanda.id,
+    conteudo: { o: 1 },
+    etapas: [
+      {
+        chave,
+        tipo: 'implementacao',
+        papel: 'engenheiro',
+        instrucoes: 'Faça a.',
+        verificacao: 'pnpm test',
+        repositorioId,
+        arquivos: ['src/**'],
+        dependeDe: [],
+        prioridade: 0,
+      },
+    ],
+  })
+  return db.etapaOperacional.findFirstOrThrow({ where: { revisaoId } })
+}
+
+/** Etapa externa (PR de sessão) montada à mão, como a entrada pelo rótulo a deixa. */
+async function externa(extra: Record<string, unknown> = {}) {
+  const e = await demandaComEtapa('PR de sessão', 'pr-da-sessao')
+  return db.etapaOperacional.update({
+    where: { id: e.id },
+    data: {
+      externa: true,
+      branch: 'feat/sessao',
+      prUrl: PR_URL,
+      headSha: SHA,
+      arquivos: ['**'],
+      estado: 'aguardando_gates',
+      ...extra,
+    },
+  })
+}
+
+async function evidencia(etapaId: string, tipo: 'verificacao' | 'revisao', dados: object) {
+  await db.evidenciaDaEtapa.create({ data: { etapaId, tipo, sha: SHA, dados } })
+}
+
+const ler = (id: string) => db.etapaOperacional.findUniqueOrThrow({ where: { id } })
+
+describe('etapa externa (F2b)', () => {
+  test('verificar e revisar levam a branch do PR', async () => {
+    const e = await externa()
+    const verificar = await pegarTarefa(workerId, AGORA)
+    expect(verificar).toMatchObject({
+      etapaId: e.id,
+      finalidade: 'verificar',
+      branch: 'feat/sessao',
+    })
+    await db.execucaoOperacional.updateMany({ data: { encerradaEm: AGORA } })
+    await evidencia(e.id, 'verificacao', { codigo: 0 })
+    const revisar = await pegarTarefa(workerId, AGORA)
+    expect(revisar).toMatchObject({ etapaId: e.id, finalidade: 'revisar', branch: 'feat/sessao' })
+  })
+
+  test('a etapa da Fábrica não leva branch', async () => {
+    const e = await demandaComEtapa('Comum')
+    const t = await pegarTarefa(workerId, AGORA)
+    expect(t).toMatchObject({ etapaId: e.id, finalidade: 'executar' })
+    expect(t).not.toHaveProperty('branch')
+  })
+
+  test('a externa nunca recebe executar, nem pendente', async () => {
+    await externa({ estado: 'pendente', headSha: null })
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+  })
+
+  test('a externa em gates não ocupa o repositório inteiro', async () => {
+    await externa({ headSha: null }) // sem head: nenhum gate a oferecer
+    const comum = await demandaComEtapa('Comum')
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({
+      etapaId: comum.id,
+      finalidade: 'executar',
+    })
+  })
+
+  test('corrigir na externa cancela com o motivo, e o PR não é fechado', async () => {
+    const f = new FonteFalsa()
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 1, saida: 'teste vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const depois = await ler(e.id)
+    expect(depois.estado).toBe('cancelada')
+    expect(depois.motivo).toMatch(/^PR de sessão reprovado: verificação falhou \(código 1\)/)
+    expect(depois.correcoes).toBe(0)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.fechados).toEqual([])
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+  })
+
+  test('conflito com o main na externa cancela', async () => {
+    const f = new FonteFalsa()
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', {
+      codigo: 1,
+      saida: 'o PR tem conflito com o main nestes arquivos:\n- src/a.ts',
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e.id)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'PR de sessão reprovado: conflito com o main',
+    })
+  })
+
+  test('aprovada, entra na fila como sessão e mergeia pela App', async () => {
+    const f = new FonteFalsa()
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect((await ler(e.id)).estado).toBe('mergeada')
+    expect(await db.itemDaFila.findFirstOrThrow()).toMatchObject({
+      origem: 'sessao',
+      estado: 'mergeado',
+    })
+  })
+
+  test('o orçamento ignora a externa', async () => {
+    const e = await externa({ orcamentoDesde: new Date(0) })
+    for (let i = 0; i < 10; i++) {
+      await db.execucaoOperacional.create({
+        data: {
+          etapaId: e.id,
+          tentativa: i + 1,
+          papel: 'verificador',
+          finalidade: 'verificar',
+          iniciadaEm: new Date(AGORA.getTime() - 60_000),
+          encerradaEm: AGORA,
+          resultado: { tipo: 'falha_tecnica', motivo: 'x' },
+        },
+      })
+    }
+    expect(await aplicarOrcamentos(AGORA)).toBe(0)
+    expect((await ler(e.id)).estado).toBe('aguardando_gates')
+  })
+})
+
+describe('receberPrsDeSessao (F2b)', () => {
+  const externas = () => db.etapaOperacional.findMany({ where: { externa: true } })
+
+  test('PR com o rótulo vira demanda de sessão com a etapa externa nos gates, e comenta uma vez', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    expect(e).toMatchObject({
+      chave: 'pr-da-sessao',
+      tipo: 'implementacao',
+      papel: 'engenheiro',
+      arquivos: ['**'],
+      verificacao: 'pnpm verifica',
+      branch: 'feat/sessao',
+      prUrl: PR_URL,
+      headSha: SHA,
+      estado: 'aguardando_gates',
+      repositorioId,
+    })
+    expect(e!.instrucoes).toContain('Ajusta o rodapé')
+    expect(e!.instrucoes).toContain('A sessão mexeu no rodapé.')
+    const revisao = await db.revisaoDoPlano.findUniqueOrThrow({
+      where: { id: e!.revisaoId },
+      include: { plano: { include: { demanda: true } } },
+    })
+    expect(revisao).toMatchObject({
+      estado: 'aprovada',
+      aprovadaPelaPolitica: true,
+      politica: 'vai_sozinho',
+    })
+    expect(revisao.plano.demanda).toMatchObject({
+      titulo: 'Ajusta o rodapé',
+      origem: 'SESSAO',
+      nivel: 'VAI_SOZINHO',
+      temTela: false,
+      motor: 'v2',
+    })
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_DE_ENTRADA }])
+    expect(COMENTARIO_DE_ENTRADA).toBe(
+      'Entrou na fila da Fábrica: verificação, revisão e merge pela fila.',
+    )
+    // o ciclo de novo (o rótulo continua): nada duplica
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    expect(await db.demanda.count({ where: { origem: 'SESSAO' } })).toBe(1)
+    expect(f.comentarios).toHaveLength(1)
+  })
+
+  test('caminho feliz: rótulo, gates, fila e merge pela App', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    const v = await pegarTarefa(workerId, AGORA)
+    expect(v).toMatchObject({ finalidade: 'verificar', branch: 'feat/sessao', sha: SHA })
+    await db.execucaoOperacional.updateMany({ data: { encerradaEm: AGORA } })
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({ finalidade: 'revisar' })
+    await db.execucaoOperacional.updateMany({ data: { encerradaEm: AGORA } })
+    await evidencia(e!.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect((await ler(e!.id)).estado).toBe('mergeada')
+    expect(f.selos).toEqual([
+      {
+        sha: SHA,
+        estado: 'success',
+        contexto: 'fabrica/fila',
+        descricao: 'Mergeado pela fila da Fábrica',
+      },
+    ])
+    expect(f.ordem).toEqual(['selo', 'merge'])
+  })
+
+  test('repositório sem verificacaoDaSessao: comenta e tira o rótulo, uma vez só', async () => {
+    const f = new FonteFalsa()
+    f.config = JSON.stringify({ verificacao: { imagem: 'node:22' } })
+    await receberPrsDeSessao(como(f), AGORA)
+    await receberPrsDeSessao(como(f), AGORA) // o rótulo ainda aparece (a remoção falhou ou demorou)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_SEM_VERIFICACAO }])
+    expect(COMENTARIO_SEM_VERIFICACAO).toBe(
+      'Este repositório não tem `verificacaoDaSessao` em .fabrica/config.json; o PR não entra na fila.',
+    )
+    expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('config da base com JSON inválido: comenta o motivo certo e tira o rótulo', async () => {
+    const f = new FonteFalsa()
+    f.config = '{ "verificacaoDaSessao": '
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_CONFIG_INVALIDA }])
+    expect(COMENTARIO_CONFIG_INVALIDA).toBe(
+      'O .fabrica/config.json do repositório está inválido; o PR não entra na fila.',
+    )
+    expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('PR em rascunho fica de fora, sem comentário e com o rótulo', async () => {
+    const f = new FonteFalsa()
+    f.rotulados = [f.comRotulo({ rascunho: true })]
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([])
+    expect(f.rotulosRemovidos).toEqual([])
+  })
+
+  test('push novo enquanto está na fila: a mesma etapa, os gates rodam de novo no head novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    const NOVO = 'c'.repeat(40)
+    f.pr = { ...f.pr!, head: NOVO }
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'aguardando_gates', headSha: NOVO })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({
+      finalidade: 'verificar',
+      sha: NOVO,
+      branch: 'feat/sessao',
+    })
+    expect(f.comentarios).toHaveLength(1)
+  })
+
+  test('reprovado e rotulado de novo com head novo: a etapa nasce de novo na mesma demanda', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+    // o mesmo head com o rótulo de novo: nada muda
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+    // a sessão corrigiu (head novo) e pôs o rótulo
+    const NOVO = 'd'.repeat(40)
+    f.pr = { ...f.pr!, head: NOVO }
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    expect(await ler(e!.id)).toMatchObject({
+      estado: 'aguardando_gates',
+      headSha: NOVO,
+      motivo: null,
+      correcoes: 0,
+      falhasTecnicas: 0,
+    })
+    expect(await db.demanda.count({ where: { origem: 'SESSAO' } })).toBe(1)
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({ finalidade: 'verificar', sha: NOVO })
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(2)
+  })
+
+  test('push na fila e o head novo vai ao dono: o rótulo não reabre nem comenta de novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    const H2 = 'f'.repeat(40)
+    f.pr = { ...f.pr!, head: H2, arquivos: ['prisma/schema.prisma'] }
+    await avaliarEtapasEmGates(como(f), AGORA) // grava o head novo
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: e!.id, tipo: 'verificacao', sha: H2, dados: { codigo: 0, shaBase: MAIN } },
+    })
+    await db.evidenciaDaEtapa.create({
+      data: {
+        etapaId: e!.id,
+        tipo: 'revisao',
+        sha: H2,
+        dados: { resultado: 'aprovado', achados: [] },
+      },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'bloqueada', headSha: H2 })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'bloqueada', headSha: H2 })
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(1)
+  })
+
+  test('push na fila, reprovado no head novo e rotulado de novo sem push: nada muda', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    const H2 = 'f'.repeat(40)
+    f.pr = { ...f.pr!, head: H2 }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: e!.id, tipo: 'verificacao', sha: H2, dados: { codigo: 1, saida: 'x' } },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'cancelada', headSha: H2 })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(1)
+  })
+
+  test('fork, base que não é o branch padrão e projeto fora do motor v2 ficam de fora', async () => {
+    const f = new FonteFalsa()
+    f.rotulados = [
+      f.comRotulo({ numero: 13, doProprioRepositorio: false }),
+      f.comRotulo({ numero: 14, base: 'develop' }),
+    ]
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    await db.projeto.updateMany({ data: { motorPadrao: 'legado' } })
+    f.rotulados = null
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(0)
+    expect(f.comentarios).toEqual([])
+  })
+})
+
+describe('selo e saída da fila (F2b)', () => {
+  test('a etapa da Fábrica também recebe o selo antes do merge', async () => {
+    const f = new FonteFalsa()
+    const e = await demandaComEtapa('Comum')
+    await db.etapaOperacional.update({
+      where: { id: e.id },
+      data: { estado: 'aguardando_gates', prUrl: PR_URL, headSha: SHA },
+    })
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.ordem).toEqual(['selo', 'merge'])
+    expect(f.selos[0]).toMatchObject({ sha: SHA, contexto: 'fabrica/fila' })
+  })
+
+  test('falha ao gravar o selo não impede o merge', async () => {
+    const f = new FonteFalsa()
+    f.seloFalha = true
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', { resultado: 'aprovado', achados: [] })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect((await ler(e.id)).estado).toBe('mergeada')
+  })
+
+  test('externa reprovada recebe o comentário com os motivos e perde o rótulo, uma vez', async () => {
+    const f = new FonteFalsa()
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await evidencia(e.id, 'revisao', {
+      resultado: 'correcoes',
+      achados: [{ arquivo: 'src/a.ts', motivo: 'falta teste' }],
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const depois = await ler(e.id)
+    expect(depois.estado).toBe('cancelada')
+    const motivos = depois.motivo!.replace(/^PR de sessão reprovado: /, '')
+    expect(f.comentarios).toEqual([
+      { numero: 12, corpo: `Saiu da fila: ${motivos}. Corrija e ponha o rótulo fila de novo.` },
+    ])
+    expect(motivos).toMatch(/falta teste/)
+    expect(f.rotulosRemovidos).toEqual([12])
+    expect(f.fechados).toEqual([])
+  })
+
+  test('reprovada de novo depois de voltar com head novo: comenta de novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const NOVO = 'e'.repeat(40)
+    f.pr = { ...f.pr!, head: NOVO }
+    await receberPrsDeSessao(como(f), AGORA)
+    await db.evidenciaDaEtapa.create({
+      data: { etapaId: e!.id, tipo: 'verificacao', sha: NOVO, dados: { codigo: 1, saida: 'x' } },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.comentarios.filter((c) => c.corpo.startsWith('Saiu da fila: '))).toHaveLength(2)
+    expect(f.rotulosRemovidos).toEqual([12, 12])
+  })
+})
+
+describe('trava do PR de sessão no Decidir (F2b)', () => {
+  /** A externa recebida e travada para o dono (arquivo sensível), com a demanda travada pelo motor. */
+  async function travada(f: FonteFalsa) {
+    await receberPrsDeSessao(como(f), AGORA)
+    const e = (await db.etapaOperacional.findFirstOrThrow({ where: { externa: true } }))!
+    await db.etapaOperacional.update({
+      where: { id: e.id },
+      data: {
+        estado: 'bloqueada',
+        motivo:
+          'plano aprovado pela política, mas o PR mexe em arquivo sensível (prisma/schema.prisma); precisa do dono',
+        atualizadaEm: new Date(Date.now() - 60_000),
+      },
+    })
+    for (let i = 0; i < 3; i++) await sincronizarDemandasV2(AGORA)
+    const demandaId = (
+      await db.revisaoDoPlano.findUniqueOrThrow({
+        where: { id: e.revisaoId },
+        select: { plano: { select: { demandaId: true } } },
+      })
+    ).plano.demandaId
+    return { etapaId: e.id, demandaId }
+  }
+
+  test('a trava cita o PR e marca a etapa externa', async () => {
+    const { demandaId } = await travada(new FonteFalsa())
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBe(
+      'travada',
+    )
+    const ev = await db.eventoDaDemanda.findFirstOrThrow({
+      where: { demandaId, tipo: 'travada' },
+      orderBy: { seq: 'desc' },
+    })
+    const dados = ev.dados as { url: string | null; detalhe?: { externa?: boolean } }
+    expect(dados.url).toBe(PR_URL)
+    expect(dados.detalhe?.externa).toBe(true)
+  })
+
+  test('retomar a externa travada a cancela: o PR sai da fila com o comentário', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await retomarDemanda(admin, demandaId)
+    await sincronizarDemandasV2(AGORA)
+    expect(await ler(etapaId)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'PR de sessão reprovado: o dono pediu nova tentativa',
+    })
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.comentarios.at(-1)!.corpo).toBe(
+      'Saiu da fila: o dono pediu nova tentativa. Corrija e ponha o rótulo fila de novo.',
+    )
+    expect(f.rotulosRemovidos).toEqual([12])
+  })
+
+  test('recusar pelo Decidir cancela com a recusa do dono', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await retomarDemanda(admin, demandaId, RESPOSTA_DA_RECUSA_DA_SESSAO)
+    await sincronizarDemandasV2(AGORA)
+    expect(await ler(etapaId)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'PR de sessão reprovado: recusado pelo dono',
+    })
+  })
+
+  test('aprovar e mergear pelo Decidir: a retomada do merge confirma a etapa como mergeada', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    f.pr = { ...f.pr!, estado: 'MERGEADO' }
+    await retomarDemanda(admin, demandaId, textoDaRetomadaDoMerge(12))
+    await sincronizarDemandasV2(AGORA)
+    expect((await ler(etapaId)).estado).toBe('aguardando_gates')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await ler(etapaId)).estado).toBe('mergeada')
+    expect(f.comentarios.filter((c) => c.corpo.startsWith('Saiu da fila'))).toEqual([])
+  })
+})

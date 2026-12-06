@@ -11,7 +11,8 @@ const EM_ANDAMENTO: EstadoDaEtapa[] = ['pendente', 'executando', 'aguardando_gat
 /** Bloqueia as etapas que estouraram o orçamento; devolve quantas. */
 export async function aplicarOrcamentos(agora: Date): Promise<number> {
   const etapas = await db.etapaOperacional.findMany({
-    where: { estado: { in: EM_ANDAMENTO }, tipo: 'implementacao' },
+    // o PR de sessão (externa, F2b) não roda o agente: fica fora do orçamento
+    where: { estado: { in: EM_ANDAMENTO }, tipo: 'implementacao', externa: false },
     select: {
       id: true,
       tipo: true,

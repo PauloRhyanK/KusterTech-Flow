@@ -1,0 +1,289 @@
+/**
+ * F2b da esteira: o PR aberto por uma sessão do Claude com o rótulo `fila` entra na fila do main como os da
+ * Fábrica. Ele vira uma demanda de origem `sessao` com um plano de uma etapa só, `externa`, já nos gates com o
+ * head do PR; o avaliador faz o resto (verificar sobre o main, revisar, fila, merge pela App).
+ *
+ * Idempotência: o evento `sessao_na_fila:<repo>#<numero>:<head>` marca o head já recebido (ou recusado por
+ * falta de `verificacaoDaSessao`), então o ciclo de 30 s nunca duplica a demanda nem o comentário.
+ */
+import { Prisma } from '@prisma/client'
+import { db } from '@/lib/db'
+import { log } from '@/lib/log'
+import { abrirDemanda } from '@/modules/demandas/service'
+import type { FonteGitHub, PrComRotulo, RefRepositorio } from '@/modules/github/fonte'
+import { resumirErroParaLog } from '@/modules/github/model'
+import { hashDoPlano } from './plano'
+import type { EtapaDoPlano } from './service'
+
+export const ROTULO_DA_FILA = 'fila'
+export const CHAVE_DA_ETAPA_DA_SESSAO = 'pr-da-sessao'
+export const COMENTARIO_DE_ENTRADA =
+  'Entrou na fila da Fábrica: verificação, revisão e merge pela fila.'
+export const COMENTARIO_SEM_VERIFICACAO =
+  'Este repositório não tem `verificacaoDaSessao` em .fabrica/config.json; o PR não entra na fila.'
+export const COMENTARIO_CONFIG_INVALIDA =
+  'O .fabrica/config.json do repositório está inválido; o PR não entra na fila.'
+
+const CONFIG_DA_FABRICA = '.fabrica/config.json'
+const LIMITE_DAS_INSTRUCOES = 4000
+/** A etapa externa nesses estados nasce de novo com um head novo (a sessão corrigiu e pôs o rótulo). */
+const REABRE: readonly string[] = ['cancelada', 'bloqueada', 'pendente']
+
+/**
+ * A etapa externa anterior segura o PR: na fila (o avaliador cuida do head novo), já mergeada, ou parada no mesmo
+ * head que o gate julgou (um push durante a fila muda o head sem evento de entrada; reabrir apagaria o juízo).
+ */
+const seguraOPr = (e: { estado: string; headSha: string | null } | null, head: string) =>
+  e !== null && (!REABRE.includes(e.estado) || e.headSha === head)
+
+/** O comando de `verificacaoDaSessao` no config da base, ou o comentário de por que o PR não entra. */
+export function verificacaoDaSessao(
+  config: string | null,
+): { comando: string } | { recusa: string } {
+  if (config === null) return { recusa: COMENTARIO_SEM_VERIFICACAO }
+  let lido: unknown
+  try {
+    lido = JSON.parse(config)
+  } catch {
+    return { recusa: COMENTARIO_CONFIG_INVALIDA }
+  }
+  if (typeof lido !== 'object' || lido === null || Array.isArray(lido)) {
+    return { recusa: COMENTARIO_CONFIG_INVALIDA }
+  }
+  const valor = (lido as { verificacaoDaSessao?: unknown }).verificacaoDaSessao
+  return typeof valor === 'string' && valor.trim() !== ''
+    ? { comando: valor.trim() }
+    : { recusa: COMENTARIO_SEM_VERIFICACAO }
+}
+
+/** O pedido que a revisão recebe: o título e a descrição do PR. */
+function instrucoesDoPr(pr: PrComRotulo): string {
+  return `PR de sessão: ${pr.titulo}\n\n${pr.corpo}`.trim().slice(0, LIMITE_DAS_INSTRUCOES)
+}
+
+/** Lê os PRs com o rótulo nos repositórios v2 do catálogo e põe na fila os que ainda não estão. */
+export async function receberPrsDeSessao(
+  fonte: FonteGitHub | null,
+  agora: Date,
+): Promise<{ entraram: number }> {
+  if (fonte === null) return { entraram: 0 }
+  const repositorios = await db.repositorioGitHub.findMany({
+    where: { removidoDaInstalacaoEm: null, projeto: { motorPadrao: 'v2' } },
+    select: {
+      id: true,
+      githubId: true,
+      instalacaoId: true,
+      nomeCompleto: true,
+      projetoId: true,
+    },
+  })
+  let entraram = 0
+  for (const repo of repositorios) {
+    try {
+      const prs = (await fonte.listarPrsComRotulo(repo, ROTULO_DA_FILA)).filter(
+        // de fork, a Fábrica não busca a branch; o rascunho espera (o rótulo fica)
+        (pr) => pr.doProprioRepositorio && !pr.rascunho,
+      )
+      if (prs.length === 0) continue
+      const padrao = await fonte.lerCabecaDoBranchPadrao(repo)
+      for (const pr of prs) {
+        if (pr.base !== padrao.branch) continue
+        try {
+          if (await receberUm(fonte, repo, repo.projetoId!, pr, agora)) entraram++
+        } catch (erro) {
+          log.warn(
+            { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },
+            'fila de sessão: falha ao receber o PR',
+          )
+        }
+      }
+    } catch (erro) {
+      log.warn(
+        { repositorio: repo.nomeCompleto, erro: resumirErroParaLog(erro) },
+        'fila de sessão: falha ao listar os PRs com o rótulo',
+      )
+    }
+  }
+  return { entraram }
+}
+
+const idDoEvento = (repo: string, pr: PrComRotulo) =>
+  `sessao_na_fila:${repo}#${pr.numero}:${pr.head}`
+
+async function receberUm(
+  fonte: FonteGitHub,
+  repo: RefRepositorio & { id: string },
+  projetoId: string,
+  pr: PrComRotulo,
+  agora: Date,
+): Promise<boolean> {
+  const idExterno = idDoEvento(repo.nomeCompleto, pr)
+  if (await db.eventoOperacional.findUnique({ where: { idExterno } })) return false
+  const anterior = await db.etapaOperacional.findFirst({
+    where: { externa: true, prUrl: pr.urlHtml },
+    orderBy: { criadaEm: 'desc' },
+    select: { estado: true, headSha: true },
+  })
+  if (seguraOPr(anterior, pr.head)) return false
+
+  const lida = verificacaoDaSessao(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
+  if ('recusa' in lida) {
+    // uma tentativa só por head: o evento vem antes, e uma falha no GitHub não repete o comentário
+    const { count } = await db.eventoOperacional.createMany({
+      data: [evento(idExterno, repo.id, 'sessao_sem_verificacao', pr, agora)],
+      skipDuplicates: true,
+    })
+    if (count === 0) return false
+    try {
+      await fonte.comentarNoPr(repo, pr.numero, lida.recusa)
+      await fonte.removerRotulo(repo, pr.numero, ROTULO_DA_FILA)
+    } catch (erro) {
+      log.warn(
+        { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },
+        'fila de sessão: falha ao recusar o PR sem verificação',
+      )
+    }
+    return false
+  }
+
+  const verificacao = lida.comando
+  const entrou = await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sessao-na-fila:${repo.nomeCompleto}#${pr.numero}`}))`
+    const { count } = await tx.eventoOperacional.createMany({
+      data: [evento(idExterno, repo.id, 'sessao_na_fila', pr, agora)],
+      skipDuplicates: true,
+    })
+    if (count === 0) return false
+    const ultima = await tx.etapaOperacional.findFirst({
+      where: { externa: true, prUrl: pr.urlHtml },
+      orderBy: { criadaEm: 'desc' },
+      select: {
+        id: true,
+        estado: true,
+        headSha: true,
+        revisao: { select: { plano: { select: { demanda: true } } } },
+      },
+    })
+    if (seguraOPr(ultima, pr.head)) return false
+    const demanda = ultima?.revisao.plano.demanda
+    if (ultima && demanda && demanda.encerrada === null && demanda.entregueEm === null) {
+      // a mesma etapa nasce de novo, com o head novo e sem o que a tentativa anterior deixou
+      await tx.etapaOperacional.update({
+        where: { id: ultima.id },
+        data: {
+          estado: 'aguardando_gates',
+          headSha: pr.head,
+          branch: pr.branch,
+          verificacao,
+          instrucoes: instrucoesDoPr(pr),
+          motivo: null,
+          pedidoDeCorrecao: null,
+          correcoes: 0,
+          falhasTecnicas: 0,
+          falhasDeAmbiente: 0,
+          proximaTentativaEm: null,
+        },
+      })
+      return true
+    }
+    await criarDemandaDaSessao(tx, repo.id, projetoId, pr, verificacao, agora)
+    return true
+  })
+  if (!entrou) return false
+  try {
+    await fonte.comentarNoPr(repo, pr.numero, COMENTARIO_DE_ENTRADA)
+  } catch (erro) {
+    log.warn(
+      { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },
+      'fila de sessão: falha ao comentar a entrada',
+    )
+  }
+  return true
+}
+
+function evento(
+  idExterno: string,
+  repositorioId: string,
+  tipo: string,
+  pr: PrComRotulo,
+  agora: Date,
+): Prisma.EventoOperacionalCreateManyInput {
+  return {
+    idExterno,
+    entidade: 'repositorio',
+    entidadeId: repositorioId,
+    tipo,
+    origem: 'flow',
+    dados: { prUrl: pr.urlHtml, head: pr.head, branch: pr.branch } as Prisma.InputJsonValue,
+    em: agora,
+  }
+}
+
+/**
+ * Demanda de origem `sessao` com o plano já aprovado pela política e a etapa externa nos gates. O plano não
+ * passa por `validarPlano`: o escopo `**` alcança os protegidos, e é de propósito (o PR é da sessão); os
+ * protegidos e os sensíveis continuam valendo no gate, sobre os arquivos reais do PR.
+ */
+async function criarDemandaDaSessao(
+  tx: Prisma.TransactionClient,
+  repositorioId: string,
+  projetoId: string,
+  pr: PrComRotulo,
+  verificacao: string,
+  agora: Date,
+) {
+  const { id: demandaId } = await abrirDemanda(
+    tx,
+    {
+      projetoId,
+      repositorioId,
+      titulo: pr.titulo,
+      descricao: pr.urlHtml,
+      tipo: null,
+      nivel: 'vai_sozinho',
+      temTela: false,
+      origem: 'sessao',
+    },
+    agora,
+  )
+  const etapa: EtapaDoPlano = {
+    chave: CHAVE_DA_ETAPA_DA_SESSAO,
+    tipo: 'implementacao',
+    papel: 'engenheiro',
+    instrucoes: instrucoesDoPr(pr),
+    verificacao,
+    repositorioId,
+    arquivos: ['**'],
+    dependeDe: [],
+    prioridade: 0,
+  }
+  const conteudo = { objetivo: `PR de sessão: ${pr.titulo}`, origem: 'sessao', prUrl: pr.urlHtml }
+  const plano = await tx.planoOperacional.create({ data: { demandaId }, select: { id: true } })
+  const revisao = await tx.revisaoDoPlano.create({
+    data: {
+      planoId: plano.id,
+      numero: 1,
+      conteudo,
+      etapasPropostas: [etapa] as unknown as Prisma.InputJsonValue,
+      hash: hashDoPlano({ conteudo, etapas: [etapa] }),
+      estado: 'aprovada',
+      criadaEm: agora,
+      aprovadaEm: agora,
+      aprovadaPelaPolitica: true,
+      politica: 'vai_sozinho',
+    },
+    select: { id: true },
+  })
+  await tx.etapaOperacional.create({
+    data: {
+      ...etapa,
+      revisaoId: revisao.id,
+      externa: true,
+      branch: pr.branch,
+      prUrl: pr.urlHtml,
+      headSha: pr.head,
+      estado: 'aguardando_gates',
+    },
+  })
+  await tx.demanda.update({ where: { id: demandaId }, data: { motor: 'v2' } })
+}

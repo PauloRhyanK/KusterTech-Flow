@@ -1667,6 +1667,10 @@ model EtapaOperacional {
   /// F3: o orçamento conta as execuções a partir daqui (as linhas de antes do deploy ficam com a hora do deploy).
   orcamentoDesde          DateTime              @default(now())
   prUrl                   String?
+  /// F2b: PR aberto por uma sessão do Claude (rótulo `fila`): só gates, fila e merge; o agente nunca roda nela.
+  externa                 Boolean               @default(false)
+  /// F2b: a branch do PR da etapa externa (a da Fábrica é `fabrica/<id[:8]>`).
+  branch                  String?
   motivo                  String?
   proximaTentativaEm      DateTime?
   criadaEm                DateTime              @default(now())

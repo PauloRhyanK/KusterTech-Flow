@@ -20,6 +20,9 @@ export interface AcaoDaTrava {
     | 'adiar'
     | 'descartar'
     | 'explicar'
+    /** F2b: o PR de sessão travado para o dono: mergear pela App ou recusar (sai da fila). */
+    | 'aprovar_e_mergear'
+    | 'recusar_sessao'
   rotulo: string
 }
 
@@ -85,6 +88,20 @@ export function cartaoDaTrava(d: DetalheDaTrava, tituloDaDemanda: string): Carta
     oQueJaTentei: d.tentativas.map((t) => t.resultado),
   }
   const comum = { prUrl: d.prUrl, fatos, tecnico: d.motivo }
+  // F2b: o PR é da sessão; o planejador e o agente nunca agem nele
+  if (d.externa) {
+    return {
+      ...comum,
+      pergunta: 'O PR desta sessão precisa de você para entrar no main. Aprova?',
+      recomendacao: 'Confira no GitHub o que o PR muda antes de aprovar.',
+      acoes: [
+        { chave: 'aprovar_e_mergear', rotulo: 'Aprovar e mergear' },
+        { chave: 'recusar_sessao', rotulo: 'Recusar' },
+      ],
+      ajuda:
+        'Aprovar mergeia o PR pela App. Recusar tira o PR da fila com um comentário; a sessão corrige e põe o rótulo de novo.',
+    }
+  }
   switch (d.categoria) {
     case 'parte_que_nao_sai':
       return {
