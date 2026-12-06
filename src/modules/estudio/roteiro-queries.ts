@@ -101,7 +101,8 @@ export async function roteiroParaAprovar(
   if (conteudo) {
     const indice = await indiceDaIdeia(db, ideiaId)
     const nasEtapas = new Set(conteudo.etapas.flatMap((e) => e.materiais))
-    cobertura = `Cobertura: ${indice.filter((c) => nasEtapas.has(c)).length} de ${indice.length} arquivos em etapas`
+    if (indice.length > 0)
+      cobertura = `Cobertura: ${indice.filter((c) => nasEtapas.has(c)).length} de ${indice.length} arquivos em etapas`
   }
   const critica = lerCritica(valida?.critica)
   const bloqueadores = critica ? placar(achadosDaRevisao(critica, [])).bloqueadores : 0
