@@ -106,6 +106,13 @@ class Config:
     extracao_max_usd: float = 2.0
     # contas de execução (P3c); vazio: a do usuário do agente (ou `fabrica`) com o Claude acima
     contas: dict = dataclasses.field(default_factory=dict)
+    # aparelhos fora da oficina: `caixa` roda o agente num contêiner (o login das contas é do aparelho e serve a
+    # todos os workers dele); `usuario` é a oficina (usuário Unix por conta, via sudo)
+    isolamento: str = "usuario"
+    # a vaga deste worker no aparelho (1 a 8): com ela, o token é o do aparelho e o Flow registra `<aparelho>-<vaga>`
+    vaga: int | None = None
+    pasta_das_contas: pathlib.Path = pathlib.Path("~/.fabrica/contas")
+    imagem_do_agente: str = "fabrica-agente"
 
     def contas_efetivas(self) -> dict[str, "Conta"]:
         if self.contas:
@@ -115,6 +122,28 @@ class Config:
 
     def modelo(self, papel: str) -> str:
         return self.modelos.get(papel) or self.modelos["_"]
+
+
+ISOLAMENTOS = ("usuario", "caixa")
+
+
+def _isolamento(env) -> str:
+    valor = env.get("FABRICA_ISOLAMENTO") or "usuario"
+    if valor not in ISOLAMENTOS:
+        raise ValueError("FABRICA_ISOLAMENTO precisa ser usuario ou caixa")
+    return valor
+
+
+def _vaga(env) -> int | None:
+    if not env.get("FABRICA_VAGA"):
+        return None
+    try:
+        vaga = int(env["FABRICA_VAGA"])
+    except ValueError:
+        vaga = 0
+    if not 1 <= vaga <= 8:
+        raise ValueError("FABRICA_VAGA precisa ser um número de 1 a 8")
+    return vaga
 
 
 def _ler(arquivo: str) -> str:
@@ -148,4 +177,8 @@ def do_ambiente(env=os.environ) -> Config:
         janela_da_transcricao=env.get("FABRICA_JANELA_DA_TRANSCRICAO", "22-6"),
         extracao_max_usd=float(env.get("FABRICA_EXTRACAO_MAX_USD", "2.0")),
         contas=contas_do_ambiente(env, env.get("FABRICA_CLAUDE", "claude")),
+        isolamento=_isolamento(env),
+        vaga=_vaga(env),
+        pasta_das_contas=pathlib.Path(env.get("FABRICA_PASTA_DAS_CONTAS", "~/.fabrica/contas")).expanduser(),
+        imagem_do_agente=env.get("FABRICA_IMAGEM_DO_AGENTE") or "fabrica-agente",
     )

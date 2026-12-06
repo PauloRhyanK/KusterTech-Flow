@@ -12,6 +12,7 @@ A credencial do GitHub vai só no ambiente do `git fetch`/`git push` (`GIT_CONFI
 """
 import json
 import base64
+import hashlib
 import dataclasses
 import os
 import pathlib
@@ -200,6 +201,62 @@ class AgenteIsolado:
         try:
             self._chamar("limpar-tudo")
         except ErroDoAgente:
+            pass
+
+
+class AgenteEmCaixa(AgenteIsolado):
+    """O agente roda num contêiner (aparelhos fora da oficina: o Mac, uma VPS). Cada chamada do auxiliar é um
+    `docker run` da imagem `fabrica-agente`, que traz o mesmo `fabrica_agente.py` e os executores em `/opt`, todos
+    do root. A caixa só enxerga duas coisas de fora: o volume das execuções deste worker e a pasta do login da conta
+    (a "casa real" do agente). Nada do usuário do aparelho, nenhum token e nenhum acesso ao Docker.
+
+    Cada vaga do aparelho tem o seu usuário dentro da imagem (`fabrica-<vaga>`): o limite de processos é por
+    usuário, e duas execuções ao mesmo tempo não dividem o mesmo. O login é da conta, não da vaga: a mesma pasta
+    serve a todos os workers do aparelho.
+    """
+
+    AUXILIAR = "/usr/local/sbin/fabrica-agente"
+
+    def __init__(self, conta: str, pasta_das_contas, imagem: str, raiz, vaga: int = 1, docker: str = "docker"):
+        if not fabrica_agente._USUARIO.fullmatch(conta or "") or not 1 <= int(vaga) <= 8:
+            raise ValueError("conta ou vaga inválida para o agente na caixa")
+        super().__init__(f"fabrica-{int(vaga)}", auxiliar=self.AUXILIAR)
+        self.conta = conta
+        self.casa = pathlib.Path(pasta_das_contas).expanduser() / conta
+        self.imagem = imagem
+        self.docker = docker
+        # o rótulo acha (para matar) só as caixas deste worker; o volume guarda as pastas das execuções dele
+        self.rotulo = f"fabrica.agente={pathlib.Path(raiz)}"
+        self.volume = f"fabrica-agente-{hashlib.sha256(str(pathlib.Path(raiz)).encode()).hexdigest()[:12]}"
+
+    def _prefixo(self, executor: bool = False) -> list[str]:
+        # só a caixa do executor leva o rótulo: o `matar` não derruba um `conferir` que roda fora da trava do agente
+        return [
+            self.docker, "run", "--rm", "-i", "--init",
+            "--user", self.usuario,
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--pids-limit", "1024",
+            *(["--label", self.rotulo] if executor else []),
+            "-v", f"{self.volume}:{fabrica_agente.base_do_usuario(self.usuario)}",
+            "-v", f"{self.casa}:/home/{self.usuario}",
+            self.imagem, self.auxiliar,
+        ]
+
+    def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
+        return [*self._prefixo(executor=True), "rodar", execucao_id, *comando], "/"
+
+    def matar(self) -> None:
+        """Derruba as caixas deste worker (o `matar` do auxiliar só alcançaria a caixa nova em que ele roda)."""
+        try:
+            ids = subprocess.run(
+                [self.docker, "ps", "-q", "--filter", f"label={self.rotulo}"], capture_output=True, text=True,
+                timeout=PRAZO_DO_GIT_S, env=_ambiente(None),
+            ).stdout.split()
+            if ids:
+                subprocess.run(
+                    [self.docker, "kill", *ids], capture_output=True, timeout=PRAZO_DO_GIT_S, env=_ambiente(None),
+                )
+        except (OSError, subprocess.TimeoutExpired):
             pass
 
 
