@@ -277,7 +277,8 @@ export function aplicarDecisaoDeGate(
   limites: Limites = LIMITES_PADRAO,
 ): Etapa {
   if (etapa.estado !== 'aguardando_gates') return etapa
-  const texto = motivos.join('; ')
+  // gate sem motivo escrito: o nome do gate diz ao menos quem parou a etapa
+  const texto = motivos.join('; ').trim() || `gate: ${decisao}`
   if (etapa.externa && decisao === 'corrigir') return reprovarExterna(etapa, texto)
   switch (decisao) {
     case 'aguardar':
