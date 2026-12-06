@@ -62,7 +62,7 @@ import type {
   PacoteDoEspecialista,
 } from '@/modules/estudio/turno'
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
-import { PREFIXO_DO_TOKEN_DO_WORKER, extrairTokenDoWorker } from './tokens'
+import { PREFIXO_DO_TOKEN_DO_APARELHO, PREFIXO_DO_TOKEN_DO_WORKER, lerCredencial } from './tokens'
 import { lerContasDeclaradas, MODELOS } from './contas'
 import { vagasLivres } from './vagas'
 import {
@@ -549,6 +549,55 @@ export async function revogarWorker(sujeito: Sujeito, id: string): Promise<void>
   })
 }
 
+const NOME_DO_APARELHO = /^[a-z][a-z0-9-]{0,30}$/
+
+/**
+ * Aparelho onde rodam workers (oficina, Mac, VPS). O token é um só por aparelho e aparece uma única vez; cada
+ * worker dele manda `<token>.<vaga>`. `portatil`: some quando a tampa fecha, e a Fábrica espera por ele.
+ */
+export async function criarAparelho(
+  sujeito: Sujeito,
+  nome: string,
+  portatil: boolean,
+): Promise<{ id: string; token: string }> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  if (!NOME_DO_APARELHO.test(nome)) {
+    throw new ErroDeDominio('Nome do aparelho inválido: use letras minúsculas, números e hífen.')
+  }
+  if (await db.aparelhoDaFabrica.findUnique({ where: { nome }, select: { id: true } })) {
+    throw new ErroDeDominio(`Já existe um aparelho "${nome}".`)
+  }
+  const token = `${PREFIXO_DO_TOKEN_DO_APARELHO}${randomBytes(32).toString('base64url')}`
+  const criado = await db.aparelhoDaFabrica.create({
+    data: {
+      nome,
+      portatil,
+      tokenHash: hashDoTokenDaFabrica(token),
+      criadoPorId: sujeito.usuarioId,
+    },
+    select: { id: true },
+  })
+  return { id: criado.id, token }
+}
+
+/** Revoga o aparelho e os workers dele: nenhum autentica mais. */
+export async function revogarAparelho(sujeito: Sujeito, nome: string): Promise<void> {
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  const aparelho = await db.aparelhoDaFabrica.findUnique({ where: { nome }, select: { id: true } })
+  if (!aparelho) throw new ErroDeDominio(`O aparelho "${nome}" não existe.`)
+  const agora = new Date()
+  await db.$transaction([
+    db.aparelhoDaFabrica.updateMany({
+      where: { id: aparelho.id, revogadoEm: null },
+      data: { revogadoEm: agora },
+    }),
+    db.workerDaFabrica.updateMany({
+      where: { aparelhoId: aparelho.id, revogadoEm: null },
+      data: { revogadoEm: agora },
+    }),
+  ])
+}
+
 /**
  * Liga ou desliga uma conta de execução (P3f). Recebe o estado que o dono quer, não um "alternar" às
  * cegas: dois cliques seguidos não se desfazem. A tarefa que já roda nela termina; as próximas seguem a regra.
@@ -916,17 +965,42 @@ export async function registrarToolkit(
   })
 }
 
-/** Revogado ou pausado não autentica. */
+/** Revogado ou pausado não autentica. Com o token do aparelho, o worker é o `<aparelho>-<vaga>` (criado na 1ª vez). */
 export async function autenticarWorker(
   authorization: string | null,
 ): Promise<{ id: string } | null> {
-  const token = extrairTokenDoWorker(authorization)
-  if (token === null) return null
-  const w = await db.workerDaFabrica.findUnique({
-    where: { tokenHash: hashDoTokenDaFabrica(token) },
-    select: { id: true, revogadoEm: true, pausado: true },
+  const credencial = lerCredencial(authorization)
+  if (credencial === null) return null
+  if (credencial.tipo === 'worker') {
+    const w = await db.workerDaFabrica.findUnique({
+      where: { tokenHash: hashDoTokenDaFabrica(credencial.token) },
+      select: { id: true, revogadoEm: true, pausado: true },
+    })
+    return w && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
+  }
+  const aparelho = await db.aparelhoDaFabrica.findUnique({
+    where: { tokenHash: hashDoTokenDaFabrica(credencial.token) },
+    select: { id: true, nome: true, revogadoEm: true, criadoPorId: true },
   })
-  return w && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
+  if (!aparelho || aparelho.revogadoEm !== null) return null
+  const nome = `${aparelho.nome}-${credencial.vaga}`
+  const select = { id: true, revogadoEm: true, pausado: true, aparelhoId: true } as const
+  const w =
+    (await db.workerDaFabrica.findUnique({ where: { nome }, select })) ??
+    (await db.workerDaFabrica.upsert({
+      where: { nome },
+      update: {},
+      // o worker do aparelho não tem token próprio: o hash é de um valor que ninguém conhece
+      create: {
+        nome,
+        tokenHash: hashDoTokenDaFabrica(randomBytes(32).toString('base64url')),
+        criadoPorId: aparelho.criadoPorId,
+        aparelhoId: aparelho.id,
+      },
+      select,
+    }))
+  // um worker de token próprio com o mesmo nome não é deste aparelho
+  return w.aparelhoId === aparelho.id && w.revogadoEm === null && !w.pausado ? { id: w.id } : null
 }
 
 // ---------------------------------------------------------------- planos
