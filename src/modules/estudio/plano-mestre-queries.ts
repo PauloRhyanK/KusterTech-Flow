@@ -37,6 +37,9 @@ import {
 } from './plano-mestre-tela'
 import { painelDoPlano } from './turno-plano-mestre'
 
+export { planoMestreDaEtapa, planoMestreDaIdeia } from './plano-mestre-leitura'
+import { planoMestreDaIdeia } from './plano-mestre-leitura'
+
 const DATA = new Intl.DateTimeFormat('pt-BR', {
   day: '2-digit',
   month: '2-digit',
@@ -70,8 +73,7 @@ export async function obterAndamentoDoPlano(
     select: { clienteId: true, projetoId: true },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) return null
-  const plano = await db.planoMestre.findUnique({
-    where: { ideiaId },
+  const plano = await planoMestreDaIdeia(db, ideiaId, {
     select: {
       estado: true,
       aprovadoEm: true,
@@ -202,7 +204,7 @@ export async function obterPlanoMestre(
 ): Promise<PlanoMestreNaTela | null> {
   const ideia = await ideiaVisivel(s, ideiaId)
   if (!ideia) return null
-  const plano = await db.planoMestre.findUnique({ where: { ideiaId } })
+  const plano = await planoMestreDaIdeia(db, ideiaId)
   if (!plano || !ehEstadoDoPlanoMestre(plano.estado) || plano.estado === 'cancelado') return null
   const estado = plano.estado
   const aprovado = estado === 'aprovado'
@@ -331,8 +333,7 @@ export async function obterAprovacao(
 ): Promise<AprovacaoNaTela | null> {
   const ideia = await ideiaVisivel(s, ideiaId)
   if (!ideia) return null
-  const plano = await db.planoMestre.findUnique({
-    where: { ideiaId },
+  const plano = await planoMestreDaIdeia(db, ideiaId, {
     include: { projeto: { select: { motorPadrao: true } }, _count: { select: { demandas: true } } },
   })
   if (!plano || !ehEstadoDoPlanoMestre(plano.estado) || plano.estado === 'cancelado') return null
@@ -455,8 +456,7 @@ export async function obterAprovacao(
  */
 export async function temPlanoMestre(s: Sujeito, ideiaId: string): Promise<boolean> {
   if ((await ideiaVisivel(s, ideiaId)) === null) return false
-  const plano = await db.planoMestre.findUnique({
-    where: { ideiaId },
+  const plano = await planoMestreDaIdeia(db, ideiaId, {
     select: {
       estado: true,
       revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { estado: true } },

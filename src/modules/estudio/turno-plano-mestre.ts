@@ -61,6 +61,7 @@ import {
   textoDoAudio,
   type PacoteDaConversa,
 } from './turno'
+import { planoMestreDaIdeia } from './plano-mestre-leitura'
 
 type Tx = Prisma.TransactionClient
 type LinhaDaIdeia = Prisma.IdeiaGetPayload<object>
@@ -151,7 +152,7 @@ export async function vezDaIdeiaNoPlano(
   turnoEmCurso: boolean,
   agora: Date,
 ): Promise<{ plano: LinhaDoPlano; vez: VezDoPlanoMestre } | null> {
-  const plano = await tx.planoMestre.findUnique({ where: { ideiaId } })
+  const plano = await planoMestreDaIdeia(tx, ideiaId)
   if (!plano || !ehEstadoDoPlanoMestre(plano.estado)) return null
   if (plano.estado !== 'consolidando' && plano.estado !== 'em_critica') return null
   const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
@@ -728,7 +729,7 @@ export async function aplicarDaConsolidacao(
   const ideiaId = turno.ideiaId
   await travarIdeiaEPlano(tx, ideiaId)
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
-  const plano = await tx.planoMestre.findUnique({ where: { ideiaId } })
+  const plano = await planoMestreDaIdeia(tx, ideiaId)
   if (
     ideia?.estado !== 'explorando' ||
     !plano ||
@@ -828,7 +829,7 @@ export async function aplicarDaCriticaDoPlano(
   const ideiaId = turno.ideiaId
   await travarIdeiaEPlano(tx, ideiaId)
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
-  const plano = await tx.planoMestre.findUnique({ where: { ideiaId } })
+  const plano = await planoMestreDaIdeia(tx, ideiaId)
   const revisao = await tx.revisaoDoPlanoMestre.findUnique({ where: { id: turno.revisaoId } })
   const ultima = plano
     ? await tx.revisaoDoPlanoMestre.findFirst({

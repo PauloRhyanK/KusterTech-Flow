@@ -2142,7 +2142,9 @@ model Ideia {
   demandas                Demanda[]              @relation("DemandaDaIdeia")
   fontes                  FonteDeConhecimento[]
   canvas                  Canvas?
-  planoMestre             PlanoMestre?
+  /// Um sem etapa (a regra de sempre) mais um por etapa do roteiro; use `planoMestreDaIdeia`.
+  planosMestres           PlanoMestre[]
+  roteiro                 Roteiro?
 
   @@index([estado, atualizadaEm])
   @@index([demandaId])
@@ -2150,34 +2152,41 @@ model Ideia {
 
 /// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.
 model PlanoMestre {
-  id                String                 @id @default(uuid())
-  ideiaId           String                 @unique
+  id                      String                 @id @default(uuid())
+  ideiaId                 String
   /// consolidando | em_critica | espera_o_dono | pronto | aprovado | uma_demanda | cancelado
-  estado            String                 @default("consolidando")
-  projetoId         String
+  estado                  String                 @default("consolidando")
+  projetoId               String
   /// Repositório padrão escolhido na folha (o turno escolhe por demanda entre os do projeto).
-  repositorioId     String?
+  repositorioId           String?
   /// Telas escolhidas na folha (ids de TelaDoCanvas).
-  telas             String[]               @default([])
+  telas                   String[]               @default([])
   /// Título escolhido na folha (padrão: o da ideia).
-  titulo            String
-  temTela           Boolean                @default(false)
+  titulo                  String
+  temTela                 Boolean                @default(false)
   /// Rodadas do crítico desde o último pedido do dono (limite de 3).
-  rodadasSemODono   Int                    @default(0)
+  rodadasSemODono         Int                    @default(0)
   /// "Corrigir" de um importante ou "Pedir correção": o texto que o próximo consolidar recebe.
-  pedidoDoDono      String?
+  pedidoDoDono            String?
   /// Último "espera você", para avisar uma vez.
-  ultimoAvisoEm     DateTime?
-  pedidoPorId       String?
-  aprovadoPorId     String?
-  aprovadoEm        DateTime?
-  revisaoAprovadaId String?                @unique
-  criadoEm          DateTime               @default(now())
-  atualizadoEm      DateTime               @updatedAt
-  ideia             Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
-  projeto           Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
-  revisoes          RevisaoDoPlanoMestre[]
-  demandas          Demanda[]
+  ultimoAvisoEm           DateTime?
+  pedidoPorId             String?
+  aprovadoPorId           String?
+  aprovadoEm              DateTime?
+  revisaoAprovadaId       String?                @unique
+  /// Etapa do roteiro a que este plano pertence; nulo = plano da ideia sem roteiro (índice parcial único em ideiaId).
+  etapaId                 String?                @unique
+  /// Aprovado pelo critério do roteiro, sem o dono (etapas seguintes).
+  aprovadoAutomaticamente Boolean                @default(false)
+  criadoEm                DateTime               @default(now())
+  atualizadoEm            DateTime               @updatedAt
+  ideia                   Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  etapa                   EtapaDoRoteiro?        @relation(fields: [etapaId], references: [id], onDelete: SetNull)
+  projeto                 Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  revisoes                RevisaoDoPlanoMestre[]
+  demandas                Demanda[]
+
+  @@index([ideiaId])
 }
 
 /// Cada versão que o turno `consolidar` devolveu, com a conferência, a crítica e a base do painel.
@@ -2488,4 +2497,58 @@ model ComparacaoVisual {
 
   @@unique([turnoId, telaId])
   @@index([demandaId, telaId, criadaEm])
+}
+
+/// Roteiro de etapas de uma ideia grande (pacotes grandes, 3.6): uma por ideia.
+model Roteiro {
+  id              String             @id @default(uuid())
+  ideiaId         String             @unique
+  /// consolidando | criticando | aguardando_dono | aprovado | concluido | cancelado
+  estado          String             @default("consolidando")
+  aprovadoPorId   String?
+  aprovadoEm      DateTime?
+  rodadasSemODono Int                @default(0)
+  criadoEm        DateTime           @default(now())
+  atualizadoEm    DateTime           @updatedAt
+  ideia           Ideia              @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  revisoes        RevisaoDoRoteiro[]
+  etapas          EtapaDoRoteiro[]
+}
+
+/// Cada versão do roteiro com a crítica (espelha `RevisaoDoPlanoMestre`).
+model RevisaoDoRoteiro {
+  id        String   @id @default(uuid())
+  roteiroId String
+  numero    Int
+  conteudo  Json
+  critica   Json?
+  estado    String
+  criadaEm  DateTime @default(now())
+  roteiro   Roteiro  @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
+
+  @@unique([roteiroId, numero])
+}
+
+/// Uma etapa do roteiro aprovado; `origemId` aponta para a etapa-raiz de uma divisão.
+model EtapaDoRoteiro {
+  id               String       @id @default(uuid())
+  roteiroId        String
+  chave            String
+  titulo           String
+  objetivo         String
+  materiais        String[]     @default([])
+  telas            String[]     @default([])
+  dependeDe        String[]     @default([])
+  criteriosDeSaida Json
+  aguarda          String[]     @default([])
+  foraDoEscopo     Json
+  /// aguardando | detalhando | em_execucao | no_ar | parada | substituida
+  estado           String       @default("aguardando")
+  origemId         String?
+  divisoes         Int          @default(0)
+  motivoDaParada   String?
+  roteiro          Roteiro      @relation(fields: [roteiroId], references: [id], onDelete: Cascade)
+  planoMestre      PlanoMestre?
+
+  @@unique([roteiroId, chave])
 }

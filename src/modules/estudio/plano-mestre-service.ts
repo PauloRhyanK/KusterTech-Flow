@@ -223,7 +223,11 @@ export async function consolidarNaDemanda(
     await responderNoPlanejamento(s, demandaId, { texto: foto.descricao }, agora, tx)
     await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
     await tx.planoMestre.updateMany({
-      where: { ideiaId, estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] } },
+      where: {
+        ideiaId,
+        etapaId: null,
+        estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] },
+      },
       data: { estado: 'cancelado' },
     })
     await tx.turnoDePlanejamento.updateMany({
@@ -245,7 +249,7 @@ export async function consolidarNaDemanda(
 /** A linha do plano mestre da ideia presa (`FOR UPDATE`), depois da ideia. */
 async function planoPreso(tx: Tx, ideiaId: string) {
   const linhas = await tx.$queryRaw<{ id: string; estado: string }[]>`
-    SELECT "id", "estado" FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+    SELECT "id", "estado" FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} AND "etapaId" IS NULL FOR UPDATE`
   return linhas[0] ?? null
 }
 
