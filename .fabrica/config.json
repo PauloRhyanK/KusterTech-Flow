@@ -9,14 +9,7 @@
   "warren": {
     "prepararAutomatico": true
   },
-  "protegidos": [
-    ".warren/**",
-    ".claude/**",
-    ".fabrica/orquestrador.md",
-    ".fabrica/equipes/**",
-    ".fabrica/config.json",
-    ".env*"
-  ],
+  "protegidos": [".env*"],
   "modelos": {
     "orquestrador": {
       "agente": "claude-code",
