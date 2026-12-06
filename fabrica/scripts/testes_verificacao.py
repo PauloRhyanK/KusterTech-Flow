@@ -800,6 +800,22 @@ class TestesVerificarComFalso(unittest.TestCase):
             pares = [(argv[i], argv[i + 1]) for i, a in enumerate(argv) if a == "--label"]
             self.assertEqual(pares, [("--label", "fabrica.verif=1"), ("--label", "fabrica.verif.id=" + ID)], argv)
 
+    def test_rotulo_do_dono_em_rede_principal_e_servicos_quando_a_variavel_existe(self):
+        cfg = {"imagem": IMAGEM, "servicos": [{"nome": "db", "imagem": "postgres:16"}]}
+        with mock.patch.dict(os.environ, {"FABRICA_DONO_DA_VERIFICACAO": "/srv/fabrica-a"}):
+            _, fake = self.verificar(conteiner=cfg)
+        for argv in (fake.argv("rede-create"), fake.argv("principal"), fake.argv("servico")):
+            pares = [(argv[i], argv[i + 1]) for i, a in enumerate(argv) if a == "--label"]
+            self.assertEqual(
+                pares,
+                [("--label", "fabrica.verif=1"), ("--label", "fabrica.verif.id=" + ID), ("--label", "fabrica.dono=/srv/fabrica-a")],
+                argv,
+            )
+
+    def test_sem_a_variavel_nao_ha_rotulo_do_dono(self):
+        with mock.patch.dict(os.environ, {"FABRICA_DONO_DA_VERIFICACAO": ""}):
+            self.assertEqual(verificacao._rotulos(ID), ROTULOS)
+
     def test_servicos_recebem_pids_e_memoria_mas_mantem_as_capabilities(self):
         cfg = {
             "imagem": IMAGEM,

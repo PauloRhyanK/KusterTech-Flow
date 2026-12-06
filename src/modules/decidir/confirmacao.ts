@@ -3,6 +3,7 @@ import {
   planejarModeloMaisForte,
 } from '@/modules/fabrica-operacao/modelo-forte-service'
 import { textoDaRetomadaDoMerge } from '@/modules/fabrica-operacao/etapas'
+import { SELO_DA_FILA } from '@/modules/fabrica-operacao/fila-do-main'
 import {
   descartarParteQueNaoSai,
   dividirParteQueNaoSai,
@@ -339,6 +340,19 @@ async function mergearPr(
   }
   if (av.jaMergeado) return { ok: true, encerramento: 'confirmada' }
 
+  // F2b: o selo da fila antes de todo merge pela App; sem ele (permissão, rede) o merge segue, e com o
+  // ruleset ligado o GitHub recusa e o dono vê o motivo
+  try {
+    await fonte.gravarStatus(
+      ref,
+      cartao.head,
+      SELO_DA_FILA.estado,
+      SELO_DA_FILA.contexto,
+      SELO_DA_FILA.descricao,
+    )
+  } catch (erro) {
+    log.warn({ pr: cartao.pr, erro: resumirErroParaLog(erro) }, 'decidir: falha ao gravar o selo')
+  }
   const r = await fonte.mergearPullRequest(ref, cartao.numero, cartao.head)
   if (r.resultado === 'mergeado') return { ok: true, encerramento: 'confirmada' }
   if (r.motivo === 'nao_mergeavel') return { ok: false, erro: NAO_MERGEAVEL }

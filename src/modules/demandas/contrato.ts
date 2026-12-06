@@ -153,6 +153,8 @@ export const detalheDaTravaSchema = z.strictObject({
   modelo: z.string().min(1).max(80).optional(),
   falhasTecnicas: z.number().int().min(0).max(1000),
   correcoes: z.number().int().min(0).max(1000),
+  /** F2b: a etapa é o PR de uma sessão: o dono aprova e mergeia, ou recusa (nunca o agente). */
+  externa: z.literal(true).optional(),
 })
 
 export type DetalheDaTrava = z.infer<typeof detalheDaTravaSchema>

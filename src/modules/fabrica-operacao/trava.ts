@@ -131,6 +131,8 @@ export interface EtapaTravada {
   prUrl: string | null
   falhasTecnicas: number
   correcoes: number
+  /** F2b: o PR de uma sessão. */
+  externa?: boolean
   /** O `executor:modelo` em que a etapa roda (última execução do agente, o forçado ou o da demanda). */
   modeloAtual?: string | null
   /** Execuções da etapa, em qualquer ordem. */
@@ -172,6 +174,7 @@ export function detalheDaEtapa(e: EtapaTravada): DetalheDaTrava {
     ...(modeloNoContrato ? { modelo: modeloNoContrato } : {}),
     falhasTecnicas: Math.min(e.falhasTecnicas, 1000),
     correcoes: Math.min(e.correcoes, 1000),
+    ...(e.externa ? { externa: true as const } : {}),
   }
 }
 

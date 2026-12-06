@@ -194,6 +194,17 @@ class VerificarTest(Base):
         self.assertEqual(r["tipo"], "erro_de_configuracao")
 
 
+class BranchDaTarefaTest(unittest.TestCase):
+    def test_etapa_da_fabrica_usa_a_branch_dela(self):
+        self.assertEqual(gates._branch({"etapaId": "22222222-aaaa"}), "fabrica/22222222")
+
+    def test_pr_de_sessao_usa_a_branch_do_pr(self):
+        self.assertEqual(gates._branch({"etapaId": "22222222-aaaa", "branch": "feat/x"}), "feat/x")
+
+    def test_branch_vazia_ou_nula_cai_na_da_fabrica(self):
+        self.assertEqual(gates._branch({"etapaId": "22222222-aaaa", "branch": None}), "fabrica/22222222")
+
+
 class TelasDeReferenciaNoPrTest(Base):
     def test_gate_recusa_diff_em_fabrica_telas(self):
         semente = pathlib.Path(tempfile.mkdtemp()) / "s"
