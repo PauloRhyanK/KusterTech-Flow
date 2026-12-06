@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 import { criarIdeiaAction } from '@/app/(app)/estudio/actions'
-import { Central, type IdeiaDaCentral } from './central'
+import { Central, type DemandaEmAndamentoNaCentral, type IdeiaDaCentral } from './central'
 
 const IDEIAS: IdeiaDaCentral[] = [
   {
@@ -39,6 +39,7 @@ const IDEIAS: IdeiaDaCentral[] = [
     selo: { texto: '2 pendências', tom: 'atencao' },
     linha: '1 decisão aprovada',
     ha: 'há 10 min',
+    demanda: { id: 'd-9', titulo: 'Agenda: confirmação por mensagem' },
   },
   {
     id: 'i-2',
@@ -53,7 +54,40 @@ const IDEIAS: IdeiaDaCentral[] = [
   },
 ]
 
+const DEMANDAS: DemandaEmAndamentoNaCentral[] = [
+  {
+    id: 'd-1',
+    titulo: 'Confirmação por mensagem',
+    projeto: 'Agenda Exemplo',
+    situacao: { texto: 'Espera você', tom: 'atencao' },
+    ha: 'há 5 min',
+  },
+]
+
 describe('Central do Estúdio', () => {
+  test('Em andamento lista a demanda com situação e link', () => {
+    render(<Central ideias={IDEIAS} demandas={DEMANDAS} />)
+    const regiao = within(screen.getByRole('region', { name: 'Em andamento' }))
+    const item = regiao.getByRole('link', { name: /Confirmação por mensagem/ })
+    expect(item).toHaveAttribute('href', '/estudio/demandas/d-1')
+    expect(within(item).getByText('Agenda Exemplo')).toBeInTheDocument()
+    expect(within(item).getByText('Espera você')).toHaveAttribute('data-tom', 'atencao')
+  })
+
+  test('Em andamento sem demandas mostra o estado vazio', () => {
+    render(<Central ideias={IDEIAS} demandas={[]} />)
+    const regiao = within(screen.getByRole('region', { name: 'Em andamento' }))
+    expect(regiao.getByText('Nenhuma demanda em andamento.')).toBeInTheDocument()
+    expect(regiao.queryByRole('link')).toBeNull()
+  })
+
+  test('conversa ligada a uma demanda mostra o título dela', () => {
+    render(<Central ideias={IDEIAS} demandas={[]} />)
+    const continuar = within(screen.getByRole('region', { name: 'Continuar' }))
+    expect(continuar.getByText('Demanda: Agenda: confirmação por mensagem')).toBeInTheDocument()
+    expect(continuar.queryAllByText(/^Demanda:/)).toHaveLength(1)
+  })
+
   test('mostra o título, a caixa e o parceiro padrão', () => {
     render(<Central ideias={IDEIAS} />)
     expect(
