@@ -30,10 +30,12 @@ import {
   AnexoPendente,
   ehGravacao,
   enviarAnexo,
+  enviarPacote,
   IMAGEM_RECUSADA,
   lerDuracao,
   mimeDoArquivo,
-  type AnexoUnico,
+  type Anexo,
+  vaiParaPacote,
 } from './anexo'
 
 export interface IdeiaDaCentral {
@@ -126,7 +128,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
   const seletor = useRef<HTMLInputElement>(null)
   const router = useRouter()
   const idDoConsentimento = useId()
-  const [anexo, setAnexo] = useState<AnexoUnico | null>(null)
+  const [anexo, setAnexo] = useState<Anexo | null>(null)
   const [consentimento, setConsentimento] = useState('')
   const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
@@ -135,9 +137,15 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
   const ocupado = enviando || enviandoAnexo
   const erro = erroDoAnexo ?? estado.erro
 
-  const escolherArquivo = async (f: File | undefined) => {
+  const escolherArquivos = async (fs: File[]) => {
+    const f = fs[0]
     if (!f) return
     setErroDoAnexo(null)
+    // um .zip ou vários arquivos viram um pacote da ideia, como na conversa
+    if (vaiParaPacote(fs)) {
+      setAnexo({ tipo: 'pacote', arquivos: fs })
+      return
+    }
     const mime = mimeDoArquivo(f)
     if (mime.startsWith('image/')) {
       setErroDoAnexo(IMAGEM_RECUSADA)
@@ -170,7 +178,10 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         ideiaId = r.ideiaId
         setIdeiaCriada(ideiaId)
       }
-      const falha = await enviarAnexo(ideiaId, anexo, consentimento)
+      const falha =
+        anexo.tipo === 'pacote'
+          ? (await enviarPacote(ideiaId, anexo.arquivos)).erro
+          : await enviarAnexo(ideiaId, anexo, consentimento)
       if (falha !== null) {
         setErroDoAnexo(falha)
         return
@@ -225,11 +236,12 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
               ref={seletor}
               type="file"
               accept={ACEITOS}
+              multiple
               aria-label="Arquivo para anexar"
               className="sr-only"
               tabIndex={-1}
               onChange={(e) => {
-                void escolherArquivo(e.target.files?.[0])
+                void escolherArquivos([...(e.target.files ?? [])])
                 e.target.value = ''
               }}
             />
