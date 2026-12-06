@@ -2913,7 +2913,7 @@ class _Passo:
         if config is None:
             self.travar_correcao(id_, it, MOTIVO_CONFIG_ILEGIVEL, url)
             return
-        # os fixos (`.fabrica/**`, `.claude/**`, `.warren/**`, como nos PRs de seed) e os do branch padrão
+        # os fixos (`.env*`, como nos PRs de seed) e os do branch padrão
         protegidos = list(despachante.PROTEGIDOS_FIXOS) + list(config[0])
         protegido = next((a for a in arquivos if not isinstance(a, str) or any(globs.casa_glob(a, g) for g in protegidos)), None)
         if protegido is not None:

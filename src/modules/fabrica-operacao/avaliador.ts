@@ -23,7 +23,6 @@ import { ROTULO_DA_FILA } from './fila-de-sessao'
 import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
-import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { DefinicaoDaEtapa } from './plano'
 
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -142,47 +141,6 @@ async function aplicar(
 
 const bloquear = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'bloqueada' as const, motivo })
 
-const PACKAGE_JSON = /(^|\/)package\.json$/i
-
-/** A seção `"scripts"` do arquivo, canônica; sem arquivo, `{}`; JSON inválido lança. */
-function scriptsDe(bytes: Uint8Array | null): string {
-  if (bytes === null) return '{}'
-  const json = JSON.parse(new TextDecoder().decode(bytes)) as { scripts?: unknown }
-  return jsonCanonico(json.scripts ?? {})
-}
-
-/**
- * Os `package.json` do PR cuja seção `"scripts"` difere da do branch padrão (revisão do #381: a filha não muda
- * como ela mesma é verificada). Sem conseguir conferir (base que não é o branch padrão, leitura ou JSON com
- * problema), conta como mudado: vai ao dono.
- */
-async function scriptsQueMudaram(
-  fonte: FonteGitHub,
-  ref: RefRepositorio,
-  pr: { head: string; base: string; arquivos: string[] },
-): Promise<string[]> {
-  const pacotes = [...new Set(pr.arquivos.filter((a) => PACKAGE_JSON.test(a)))]
-  if (pacotes.length === 0) return []
-  let base: { branch: string; sha: string } | null = null
-  try {
-    base = await fonte.lerCabecaDoBranchPadrao(ref)
-  } catch {
-    return pacotes
-  }
-  if (base.branch !== pr.base) return pacotes
-  const mudaram: string[] = []
-  for (const caminho of pacotes) {
-    try {
-      const antes = scriptsDe(await fonte.lerArquivoBinario(ref, caminho, base.sha))
-      const depois = scriptsDe(await fonte.lerArquivoBinario(ref, caminho, pr.head))
-      if (antes !== depois) mudaram.push(caminho)
-    } catch {
-      mudaram.push(caminho)
-    }
-  }
-  return mudaram
-}
-
 async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<boolean> {
   const casa = PR.exec(l.prUrl ?? '')
   const head0 = l.headSha
@@ -229,7 +187,6 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     tocaDoPlanoMestre: doPlanoMestre
       ? (lerEscopoDoPlano(l.revisao.plano.demanda.escopoDoPlano)?.toca ?? null)
       : null,
-    scriptsMudaram: doPlanoMestre ? await scriptsQueMudaram(fonte, ref, pr) : [],
   })
   if (r.decisao === 'aguardar') return false
   const verificacao = doHead('verificacao') as { codigo?: number; saida?: unknown } | null
