@@ -7,9 +7,13 @@
  * `turno-plano-mestre.ts`, com a mesma regra do plano mestre (`vezDoPlanoMestre`).
  */
 import { Prisma, type Roteiro, type TurnoDePlanejamento } from '@prisma/client'
+import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { converterPapelDoBanco } from '@/lib/auth/papel'
+import { db } from '@/lib/db'
+import { ErroDeDominio } from '@/lib/erros'
 import { respostaDoCriticoSchema } from '@/modules/fabrica-operacao/contrato-do-planejamento'
 import { vereditoDaCritica } from '@/modules/fabrica-operacao/turnos'
-import type { RoteiroProposto } from './contrato'
+import { respostaDaConsolidacaoSchema, type RoteiroProposto } from './contrato'
 import {
   achadosDaRevisao,
   estadoDepoisDaCritica,
@@ -20,6 +24,7 @@ import {
 } from './plano-mestre'
 import { planoMestreDaIdeia } from './plano-mestre-leitura'
 import { validarRoteiro } from './roteiro'
+import { TRAVA_DA_IDEIA } from './service'
 import { painelDoPlano } from './turno-plano-mestre'
 
 type Tx = Prisma.TransactionClient
@@ -262,4 +267,97 @@ export async function aplicarCriticaDoRoteiro(
   })
   await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   return true
+}
+
+/**
+ * Ganchos do detalhamento das etapas sem dependência (Task 12 preenche): chamado no fim da aprovação do roteiro,
+ * dentro da mesma transação.
+ */
+export async function etapasParaDetalhar(_tx: Tx, _roteiroId: string): Promise<void> {}
+
+const ROTEIRO_NAO_ESPERA = 'Este roteiro não está esperando a sua aprovação.'
+const ROTEIRO_MUDOU = (numero: number) =>
+  `O roteiro mudou: a versão ${numero} é a atual. Revise antes de aprovar.`
+const ROTEIRO_COM_PROBLEMAS = 'Esta versão do roteiro tem problemas e não pode ser aprovada.'
+
+async function sujeitoDoUsuario(usuarioId: string): Promise<Sujeito> {
+  const papeis = await db.usuarioPapel.findMany({
+    where: { usuarioId },
+    select: { papel: true, clienteId: true },
+  })
+  return {
+    usuarioId,
+    papeis: papeis.map((p) => ({ papel: converterPapelDoBanco(p.papel), clienteId: p.clienteId })),
+  }
+}
+
+/**
+ * O dono aprova o roteiro (spec 3.3/3.4): a revisão tem de ser a última, o roteiro esperar o dono e a versão não
+ * ter problemas de validação (3 inválidas chegam ao dono, mas não se aprovam). Cria uma etapa `aguardando` por
+ * etapa da revisão, marca o roteiro `aprovado` e põe o plano mestre da ideia (sem etapa) em `cancelado`: o roteiro
+ * vale no lugar dele e a ideia deixa de ser candidata ao turno por ele. Travas: ideia → plano → roteiro.
+ */
+export async function aprovarRoteiro(
+  usuarioId: string,
+  roteiroId: string,
+  revisaoId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(await sujeitoDoUsuario(usuarioId), 'configuracoes.gerenciar')
+  const achado = await db.roteiro.findUnique({
+    where: { id: roteiroId },
+    select: { ideiaId: true },
+  })
+  if (!achado) throw new ErroDeDominio('Roteiro não encontrado.')
+  const ideiaId = achado.ideiaId
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+    await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+    await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} AND "etapaId" IS NULL FOR UPDATE`
+    await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "id" = ${roteiroId} FOR UPDATE`
+    const roteiro = await tx.roteiro.findUniqueOrThrow({ where: { id: roteiroId } })
+    if (roteiro.estado !== 'aguardando_dono') throw new ErroDeDominio(ROTEIRO_NAO_ESPERA)
+    const ultima = await tx.revisaoDoRoteiro.findFirstOrThrow({
+      where: { roteiroId },
+      orderBy: { numero: 'desc' },
+    })
+    if (ultima.id !== revisaoId) throw new ErroDeDominio(ROTEIRO_MUDOU(ultima.numero))
+    const conteudo = respostaDaConsolidacaoSchema.safeParse(ultima.conteudo)
+    if (
+      ultima.problemas !== null ||
+      ultima.estado === 'invalida' ||
+      !conteudo.success ||
+      conteudo.data.tipo !== 'roteiro'
+    ) {
+      throw new ErroDeDominio(ROTEIRO_COM_PROBLEMAS)
+    }
+    const etapas = conteudo.data.etapas
+    await tx.etapaDoRoteiro.createMany({
+      data: etapas.map((e) => ({
+        roteiroId,
+        chave: e.chave,
+        titulo: e.titulo,
+        objetivo: e.objetivo,
+        materiais: e.materiais,
+        telas: e.telas,
+        dependeDe: e.dependeDe,
+        criteriosDeSaida: json(e.criteriosDeSaida),
+        aguarda: e.aguarda,
+        foraDoEscopo: json(e.foraDoEscopo),
+        estado: 'aguardando',
+      })),
+    })
+    await tx.revisaoDoRoteiro.update({ where: { id: ultima.id }, data: { estado: 'aprovada' } })
+    await tx.roteiro.update({
+      where: { id: roteiroId },
+      data: { estado: 'aprovado', aprovadoPorId: usuarioId, aprovadoEm: agora },
+    })
+    // o plano mestre da ideia não segue: o roteiro vale no lugar dele
+    await tx.planoMestre.updateMany({
+      where: { ideiaId, etapaId: null },
+      data: { estado: 'cancelado' },
+    })
+    await avisar(tx, ideiaId, `Roteiro aprovado: ${etapas.length} etapas.`, agora)
+    await etapasParaDetalhar(tx, roteiroId)
+  })
 }

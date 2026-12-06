@@ -7,6 +7,7 @@ import {
   AVISO_DO_BLOQUEADOR_NA_TERCEIRA,
 } from '@/modules/estudio/plano-mestre'
 import { cancelarConsolidacao, pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import { aprovarRoteiro, etapasParaDetalhar } from '@/modules/estudio/roteiro-service'
 import { candidatasAoTurno } from '@/modules/estudio/turno'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -32,6 +33,7 @@ let a: Ambiente
 
 beforeEach(async () => {
   a = await prepararAmbiente('admin-roteiro@local.test')
+  await db.usuarioPapel.create({ data: { usuarioId: a.admin.usuarioId, papel: 'ADMIN' } })
 })
 
 afterAll(async () => {
@@ -437,5 +439,127 @@ describe('regressão: plano_mestre e uma seguem como hoje', () => {
     expect(c?.finalidade).toBe('criticar_plano')
     expect(c!.criticaDoPlano!.plano?.numero).toBe(revisao.numero)
     expect(c!.criticaDoPlano!.roteiro).toBeNull()
+  })
+})
+
+describe('o dono aprova o roteiro', () => {
+  async function esperandoODono(saida: RoteiroProposto = ROTEIRO) {
+    const ideia = await ideiaConsolidando()
+    await consolidar(saida, AGORA)
+    await criticar(APROVADO, min(1))
+    const roteiro = await roteiroDa(ideia.ideiaId)
+    expect(roteiro.estado).toBe('aguardando_dono')
+    return { ...ideia, roteiro, revisao: roteiro.revisoes.at(-1)! }
+  }
+
+  test('aprovar cria as etapas em aguardando e marca o roteiro (o gancho do detalhamento existe)', async () => {
+    const { ideiaId, roteiro, revisao } = await esperandoODono()
+    expect(typeof etapasParaDetalhar).toBe('function')
+    await aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)
+
+    const depois = await db.roteiro.findUniqueOrThrow({
+      where: { id: roteiro.id },
+      include: { etapas: { orderBy: { chave: 'asc' } } },
+    })
+    expect(depois).toMatchObject({ estado: 'aprovado', aprovadoPorId: a.admin.usuarioId })
+    expect(depois.aprovadoEm).not.toBeNull()
+    expect(depois.etapas.map((e) => [e.chave, e.estado, e.dependeDe])).toEqual([
+      ['e1', 'aguardando', []],
+      ['e2', 'aguardando', ['e1']],
+    ])
+    expect(depois.etapas[0]).toMatchObject({
+      titulo: 'Base da agenda',
+      materiais: ['README.md', 'marcos/m1-agenda.md'],
+      criteriosDeSaida: ['Base da agenda no ar com os testes verdes.'],
+    })
+    expect(await mensagensDoSistema(ideiaId)).toContain('Roteiro aprovado: 2 etapas.')
+  })
+
+  test('o plano mestre da ideia deixa de pedir turno: a ideia não volta a ser candidata', async () => {
+    const { ideiaId, planoMestreId, roteiro, revisao } = await esperandoODono()
+    // a fala do dono já foi lida: sem o plano em crítica, nada acorda a ideia
+    const maior = await db.mensagemDaIdeia.aggregate({ where: { ideiaId }, _max: { seq: true } })
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId,
+        finalidade: 'conversar',
+        ateSeq: maior._max.seq,
+        iniciadoEm: min(2),
+        encerradoEm: min(2),
+        resultado: { tipo: 'turno' },
+      },
+    })
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'em_critica',
+    )
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).toContain(ideiaId)
+
+    await aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)
+
+    expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
+      'cancelado',
+    )
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+  })
+
+  test('versão antiga → recusado, sem etapas', async () => {
+    const { ideiaId, roteiro, revisao } = await esperandoODono()
+    await db.revisaoDoRoteiro.create({
+      data: {
+        roteiroId: roteiro.id,
+        numero: revisao.numero + 1,
+        conteudo: revisao.conteudo as object,
+        estado: 'criticada',
+        rodada: 2,
+        motivo: 'pedido_do_dono',
+        modeloPlanejador: 'opus',
+        criadaEm: min(3),
+      },
+    })
+    await expect(aprovarRoteiro(a.admin.usuarioId, roteiro.id, revisao.id)).rejects.toThrow(
+      /versão/i,
+    )
+    expect(await db.etapaDoRoteiro.count({ where: { roteiroId: roteiro.id } })).toBe(0)
+    expect((await roteiroDa(ideiaId)).estado).toBe('aguardando_dono')
+  })
+
+  test('última versão inválida (3 inválidas) → recusado', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(SEM_O_M2, AGORA)
+    await consolidar(SEM_O_M2, min(1))
+    await consolidar(SEM_O_M2, min(2))
+    // a vez seguinte avisa o dono e deixa o roteiro esperando por ele
+    await pedir(min(3))
+    const roteiro = await roteiroDa(ideiaId)
+    expect(roteiro.estado).toBe('aguardando_dono')
+    const ultima = roteiro.revisoes.at(-1)!
+    expect(ultima.estado).toBe('invalida')
+    await expect(aprovarRoteiro(a.admin.usuarioId, roteiro.id, ultima.id)).rejects.toThrow(
+      /problemas|inválid/i,
+    )
+    expect(await db.etapaDoRoteiro.count({ where: { roteiroId: roteiro.id } })).toBe(0)
+    expect((await roteiroDa(ideiaId)).estado).toBe('aguardando_dono')
+  })
+
+  test('roteiro fora de aguardando_dono → recusado', async () => {
+    const { ideiaId } = await ideiaConsolidando()
+    await consolidar(ROTEIRO, AGORA)
+    const roteiro = await roteiroDa(ideiaId)
+    await expect(
+      aprovarRoteiro(a.admin.usuarioId, roteiro.id, roteiro.revisoes[0]!.id),
+    ).rejects.toThrow()
+    expect(await db.etapaDoRoteiro.count()).toBe(0)
+  })
+
+  test('sem permissão → recusado', async () => {
+    const { roteiro, revisao } = await esperandoODono()
+    const comum = await db.usuario.create({
+      data: { email: 'sem-permissao@local.test', nome: 'Sem', senhaHash: 'x' },
+    })
+    await expect(aprovarRoteiro(comum.id, roteiro.id, revisao.id)).rejects.toThrow()
+    expect((await db.roteiro.findUniqueOrThrow({ where: { id: roteiro.id } })).estado).toBe(
+      'aguardando_dono',
+    )
+    expect(await db.etapaDoRoteiro.count()).toBe(0)
   })
 })
