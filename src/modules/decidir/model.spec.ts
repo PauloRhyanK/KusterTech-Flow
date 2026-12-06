@@ -791,6 +791,7 @@ describe('planejamento na pilha', () => {
       numero: 3,
       objetivo: 'Avisar por e-mail.',
       mudanca: null,
+      porQue: ['A demanda tem tela.', 'O crítico não aprovou o plano: pediu ajustes.'],
       desde: DESDE,
     },
   }
@@ -844,14 +845,34 @@ describe('planejamento na pilha', () => {
     ])
   })
 
-  it('na aprovação, pergunta pela versão e usa o objetivo como contexto, sem opções', () => {
+  it('na aprovação, pergunta pela versão e mostra o objetivo e por que voltou para o dono', () => {
     const { itens } = pilha({ planejamentos: [naAprovacao] })
     expect(itens[0]).toMatchObject({
       pergunta: 'Aprovo a versão 3 do plano?',
-      planejamento: { contexto: 'Avisar por e-mail.', opcoes: [] },
+      planejamento: {
+        contexto:
+          'Avisar por e-mail.\n\nPor que voltou para você:\n- A demanda tem tela.\n- O crítico não aprovou o plano: pediu ajustes.',
+        opcoes: [],
+      },
       ref: { momento: 'aprovar', href: '/fabrica/planejar/d2' },
     })
     expect(PERGUNTAS.planejamento).not.toBe('')
+  })
+
+  it('na aprovação sem motivos, o contexto é só o objetivo', () => {
+    const semMotivos: PlanejamentoEsperandoODono = {
+      ...naAprovacao,
+      espera: {
+        momento: 'aprovar',
+        numero: 3,
+        objetivo: 'Avisar por e-mail.',
+        mudanca: null,
+        porQue: [],
+        desde: DESDE,
+      },
+    }
+    const { itens } = pilha({ planejamentos: [semMotivos] })
+    expect(itens[0]).toMatchObject({ planejamento: { contexto: 'Avisar por e-mail.' } })
   })
 
   it('no aviso (planejamento que não fechou), pergunta o aviso e mostra os problemas', () => {

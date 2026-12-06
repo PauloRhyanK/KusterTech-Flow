@@ -13,7 +13,7 @@ import {
   type RevisaoLida,
   type Tela,
 } from './tela-do-planejamento'
-import type { EstadoDaRevisao } from './turnos'
+import { motivosParaODono, type EstadoDaRevisao, type NivelDaDemanda } from './turnos'
 
 export interface TelaDoPlanejamento {
   demanda: { id: string; titulo: string; projeto: string; projetoId: string; encerrada: boolean }
@@ -153,6 +153,33 @@ export interface PlanejamentoEsperandoODono {
   espera: EsperaDoDono
 }
 
+/** Por que a versão criticada voltou para o dono: os motivos da política, da revisão e da crítica gravadas. */
+async function motivosDaRevisao(
+  d: { nivel: string; temTela: boolean },
+  revisaoId: string,
+): Promise<string[]> {
+  const r = await db.revisaoDoPlano.findUnique({
+    where: { id: revisaoId },
+    select: { conteudo: true, etapasPropostas: true, critica: true },
+  })
+  if (r === null) return []
+  const critica = r.critica as RevisaoLida['critica']
+  return motivosParaODono({
+    nivel: d.nivel.toLowerCase() as NivelDaDemanda,
+    temTela: d.temTela,
+    conteudo: r.conteudo,
+    critica: critica?.veredito ?? null,
+    achadosMedios: (critica?.achados ?? [])
+      .filter((a) => a.gravidade === 'media')
+      .map((a) => a.texto),
+    etapas: (r.etapasPropostas ?? []) as {
+      arquivos: string[]
+      verificacao: string
+      tipo: string
+    }[],
+  })
+}
+
 /**
  * Conversas de planejamento paradas na vez do dono. Não recebe sujeito: é leitura interna do servidor,
  * de todos os projetos; quem a expuser a um usuário precisa autorizar antes.
@@ -166,6 +193,7 @@ export async function planejamentosEsperandoODono(): Promise<PlanejamentoEsperan
       id: true,
       titulo: true,
       temTela: true,
+      nivel: true,
       projeto: { select: { nome: true } },
       repositorio: { select: { nomeCompleto: true } },
       mensagensDoPlanejamento: {
@@ -190,11 +218,17 @@ export async function planejamentosEsperandoODono(): Promise<PlanejamentoEsperan
     const revisao = d.planoOperacional?.revisoes[0]
     const naVezDoDono = mensagem?.tipo === 'pergunta' || mensagem?.tipo === 'aviso'
     if (!naVezDoDono && revisao?.estado !== 'criticada') continue
-    const espera = esperaDoDono(await lerTela(d.id, d.temTela, false), {
-      pergunta: mensagem?.criadaEm ?? null,
-      revisao: revisao?.criadaEm ?? null,
-      aviso: mensagem?.tipo === 'aviso' ? mensagem.criadaEm : null,
-    })
+    const tela = await lerTela(d.id, d.temTela, false)
+    const porQue = tela.aprovar === null ? [] : await motivosDaRevisao(d, tela.aprovar.revisaoId)
+    const espera = esperaDoDono(
+      tela,
+      {
+        pergunta: mensagem?.criadaEm ?? null,
+        revisao: revisao?.criadaEm ?? null,
+        aviso: mensagem?.tipo === 'aviso' ? mensagem.criadaEm : null,
+      },
+      porQue,
+    )
     if (espera === null) continue
     esperando.push({
       demandaId: d.id,

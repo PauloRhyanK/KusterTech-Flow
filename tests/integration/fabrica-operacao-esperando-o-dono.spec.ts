@@ -175,9 +175,54 @@ describe('planejamentosEsperandoODono', () => {
           numero: 1,
           objetivo: 'Ver o custo de cada cliente.',
           mudanca: null,
+          porQue: [
+            'A triagem classificou o risco como médio.',
+            'O nível da demanda é “Planejar comigo”, não “Vai sozinho”.',
+          ],
           desde: r.criadaEm,
         },
       },
+    ])
+  })
+
+  test('o porQue vem da revisão e da crítica gravadas: achado médio e tela entram', async () => {
+    await db.demanda.update({ where: { id: demandaId }, data: { temTela: true } })
+    // com tela, o plano precisa de uma etapa de desenho antes do código
+    const base = plano()
+    await turno(
+      {
+        ...base,
+        conteudo: {
+          ...base.conteudo,
+          qa: [{ rota: '/custos', conferir: 'A página mostra os custos.' }],
+        },
+        etapas: [
+          {
+            chave: 'desenho',
+            tipo: 'desenho',
+            papel: 'designer',
+            instrucoes: 'Desenhe a página.',
+            verificacao: '',
+            repositorioId,
+            arquivos: [],
+            dependeDe: [],
+            prioridade: 0,
+          },
+          ...base.etapas.map((e) => ({ ...e, dependeDe: ['desenho'] })),
+        ],
+      },
+      0,
+    )
+    await turno(
+      { veredito: 'aprovado', achados: [{ gravidade: 'media', texto: 'Falta paginação.' }] },
+      1,
+    )
+    const [e] = await planejamentosEsperandoODono()
+    expect(e!.espera.momento === 'aprovar' && e!.espera.porQue).toEqual([
+      'O crítico apontou um risco médio: Falta paginação.',
+      'A triagem classificou o risco como médio.',
+      'A demanda tem tela.',
+      'O nível da demanda é “Planejar comigo”, não “Vai sozinho”.',
     ])
   })
 
