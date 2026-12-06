@@ -432,3 +432,10 @@ export function admitir(candidatas: Etapa[], ativas: Etapa[], vagas: number): st
   }
   return admitidas
 }
+
+/** A etapa que o dono descartou e as que dependiam dela: saem do plano (a demanda segue com as outras). */
+export const MOTIVO_DESCARTADA_PELO_DONO = 'descartada pelo dono'
+export const MOTIVO_DEPENDIA_DA_DESCARTADA = 'dependia de parte descartada pelo dono'
+export const ehEtapaDescartada = (e: { estado: string; motivo: string | null }) =>
+  e.estado === 'cancelada' &&
+  (e.motivo === MOTIVO_DESCARTADA_PELO_DONO || e.motivo === MOTIVO_DEPENDIA_DA_DESCARTADA)
