@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { arquivarIdeia, configurarIdeia, criarIdeia } from '@/modules/estudio/service'
-import type { PacoteDaConversa } from '@/modules/estudio/turno'
+import { candidatasAoTurno, type PacoteDaConversa } from '@/modules/estudio/turno'
 import { receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { obterDesempenho } from '@/modules/fabrica-operacao/queries-do-desempenho'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
@@ -228,6 +228,42 @@ describe('turno conversar na fila', () => {
   test('ideia em rascunho não gera turno', async () => {
     await criarIdeia(admin, { origem: 'ideia', texto: 'Só um rascunho' })
     expect(await pedir()).toBeNull()
+  })
+})
+
+describe('plano mestre de etapa não acorda a ideia', () => {
+  test('só o plano sem etapa em consolidando faz a ideia ter a vez; o de etapa, não', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t1 = await pedir()
+    await responder(t1!, { mensagem: 'Oi.' })
+    expect(await pedir(min(1))).toBeNull()
+
+    const roteiro = await db.roteiro.create({ data: { ideiaId, estado: 'aprovado' } })
+    const etapa = await db.etapaDoRoteiro.create({
+      data: {
+        roteiroId: roteiro.id,
+        chave: 'e1',
+        titulo: 'Etapa 1',
+        objetivo: 'Objetivo',
+        criteriosDeSaida: [],
+        foraDoEscopo: [],
+      },
+    })
+    const plano = await db.planoMestre.create({
+      data: {
+        ideiaId,
+        projetoId: agenda,
+        titulo: 'Plano',
+        estado: 'consolidando',
+        etapaId: etapa.id,
+      },
+    })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+    expect(await pedir(min(2))).toBeNull()
+
+    await db.planoMestre.update({ where: { id: plano.id }, data: { etapaId: null } })
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).toContain(ideiaId)
+    expect((await pedir(min(3)))?.finalidade).toBe('consolidar')
   })
 })
 

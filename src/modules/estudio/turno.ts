@@ -743,7 +743,7 @@ async function avisarUmaVez(tx: Tx, ideiaId: string, texto: string, agora: Date)
  * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
  * bom pedindo para continuar. A regra fina continua em `vezDoTurnoDoEstudio`.
  */
-async function candidatasAoTurno(tx: Tx): Promise<string[]> {
+export async function candidatasAoTurno(tx: Tx): Promise<string[]> {
   const linhas = await tx.$queryRaw<{ id: string }[]>`
     SELECT i."id"
     FROM "Ideia" i
@@ -770,7 +770,8 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
         -- plano mestre pedido ou refazendo (turno consolidar, E13a)
         OR EXISTS (
           SELECT 1 FROM "PlanoMestre" pm
-          WHERE pm."ideiaId" = i."id" AND pm."estado" IN ('consolidando', 'em_critica')
+          WHERE pm."ideiaId" = i."id" AND pm."etapaId" IS NULL
+            AND pm."estado" IN ('consolidando', 'em_critica')
         )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (

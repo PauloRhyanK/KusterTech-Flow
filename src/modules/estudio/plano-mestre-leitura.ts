@@ -25,8 +25,10 @@ export function planoMestreDaEtapa<T extends ArgsSemOnde = Record<string, never>
   etapaId: string,
   args?: Prisma.SelectSubset<T, ArgsSemOnde>,
 ) {
-  return tx.planoMestre.findFirst({
+  return tx.planoMestre.findUnique({
     ...(args as object),
     where: { etapaId },
-  } as unknown as Prisma.SelectSubset<T, Prisma.PlanoMestreFindFirstArgs>)
+  } as unknown as Prisma.SelectSubset<T, Prisma.PlanoMestreFindUniqueArgs> & {
+    where: Prisma.PlanoMestreWhereUniqueInput
+  })
 }

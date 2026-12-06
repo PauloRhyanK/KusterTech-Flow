@@ -2181,7 +2181,7 @@ model PlanoMestre {
   criadoEm                DateTime               @default(now())
   atualizadoEm            DateTime               @updatedAt
   ideia                   Ideia                  @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
-  etapa                   EtapaDoRoteiro?        @relation(fields: [etapaId], references: [id], onDelete: SetNull)
+  etapa                   EtapaDoRoteiro?        @relation(fields: [etapaId], references: [id], onDelete: Restrict)
   projeto                 Projeto                @relation(fields: [projetoId], references: [id], onDelete: Restrict)
   revisoes                RevisaoDoPlanoMestre[]
   demandas                Demanda[]
