@@ -146,6 +146,17 @@ describe('roteiroParaAprovar', () => {
     expect(await roteiroParaAprovar(a.admin, ideiaId)).toBeNull()
   })
 
+  test('leitor sem configuracoes.gerenciar vê o roteiro, mas não pode aprovar', async () => {
+    await criar('aguardando_dono', [{ estado: 'criticada', critica: CRITICA }])
+    const leitor = {
+      usuarioId: a.admin.usuarioId,
+      papeis: [{ papel: 'LEITOR' as const, clienteId: null }],
+    }
+    const t = await roteiroParaAprovar(leitor, ideiaId)
+    expect(t).not.toBeNull()
+    expect(t!.pode).toEqual({ ok: false, motivo: 'Só quem administra o Flow aprova o roteiro.' })
+  })
+
   test('roteiro aprovado: marca aprovado', async () => {
     await criar('aprovado', [{ estado: 'aprovada', critica: CRITICA }])
     const t = await roteiroParaAprovar(a.admin, ideiaId)

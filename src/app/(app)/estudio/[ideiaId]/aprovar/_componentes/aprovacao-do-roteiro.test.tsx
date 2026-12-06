@@ -126,4 +126,24 @@ describe('AprovacaoDoRoteiro (tela 12)', () => {
     expect(screen.getByRole('status')).toHaveTextContent('A e1 está detalhando.')
     expect(screen.queryByRole('button', { name: 'Aprovar roteiro' })).not.toBeInTheDocument()
   })
+
+  test('aprovado sem etapa livre: não cita etapas vazias', () => {
+    render(<AprovacaoDoRoteiro tela={{ ...VALIDO, aprovado: true, comecam: [] }} />)
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Roteiro aprovado.')
+    expect(status).not.toHaveTextContent(/estão detalhando|está detalhando/)
+  })
+
+  test('leitor sem permissão de aprovar: botão desligado com o motivo', () => {
+    render(
+      <AprovacaoDoRoteiro
+        tela={{
+          ...VALIDO,
+          pode: { ok: false, motivo: 'Só quem administra o Flow aprova o roteiro.' },
+        }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Aprovar roteiro' })).toBeDisabled()
+    expect(screen.getByText('Só quem administra o Flow aprova o roteiro.')).toBeInTheDocument()
+  })
 })

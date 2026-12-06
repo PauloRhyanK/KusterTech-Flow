@@ -5,7 +5,7 @@
  * à vista a última versão válida. Leitor sem `desenvolvimento.ler` não lê; ideia que ele não vê (ou sem roteiro
  * esperando) responde `null` e a página cai no plano mestre.
  */
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { moduloAtivo } from '@/lib/modulos'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
@@ -127,12 +127,17 @@ export async function roteiroParaAprovar(
       cobertura,
     },
     invalida: invalidaAgora ? { numero: ultima.numero, problemas } : null,
-    pode: invalidaAgora
-      ? { ok: false, motivo: `A versão ${ultima.numero} tem problemas. O parceiro está refazendo.` }
-      : espera
-        ? { ok: true }
-        : { ok: false, motivo: 'Este roteiro já foi aprovado.' },
-    comecam: etapas.filter((e) => e.depois === 'Começa livre').map((e) => e.chave),
+    pode: !autorizar(s, 'configuracoes.gerenciar')
+      ? { ok: false, motivo: 'Só quem administra o Flow aprova o roteiro.' }
+      : invalidaAgora
+        ? {
+            ok: false,
+            motivo: `A versão ${ultima.numero} tem problemas. O parceiro está refazendo.`,
+          }
+        : espera
+          ? { ok: true }
+          : { ok: false, motivo: 'Este roteiro já foi aprovado.' },
+    comecam: (conteudo?.etapas ?? []).filter((e) => e.dependeDe.length === 0).map((e) => e.chave),
     aprovado,
   }
 }

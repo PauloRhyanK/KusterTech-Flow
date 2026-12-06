@@ -212,9 +212,11 @@ export function AprovacaoDoRoteiro({ tela }: { tela: RoteiroNaTela }) {
           className="mt-[18px] rounded-padrao border border-sucesso/40 bg-sucesso/10 p-4 text-sm text-text-primary"
         >
           <strong className="font-semibold">Roteiro aprovado.</strong>{' '}
-          {tela.comecam.length === 1
-            ? `A ${tela.comecam[0]} está detalhando.`
-            : `As etapas ${lista(tela.comecam)} estão detalhando.`}{' '}
+          {tela.comecam.length === 0
+            ? null
+            : tela.comecam.length === 1
+              ? `A ${tela.comecam[0]} está detalhando. `
+              : `As etapas ${lista(tela.comecam)} estão detalhando. `}
           Você volta a ser chamado só se uma etapa parar.
         </div>
       ) : (
