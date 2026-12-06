@@ -4,7 +4,13 @@
  */
 import { db } from '@/lib/db'
 import type { EstadoDaEtapa, TipoDaEtapa } from './etapas'
-import { MOTIVO_ORCAMENTO, ORCAMENTO_PADRAO, decidirOrcamento, medirExecucoes } from './orcamento'
+import {
+  MOTIVO_ORCAMENTO,
+  MOTIVO_PARTE_QUE_NAO_SAI,
+  ORCAMENTO_PADRAO,
+  decidirOrcamento,
+  medirExecucoes,
+} from './orcamento'
 import { categoriaDaTrava, cortarTexto } from './trava'
 
 const EM_ANDAMENTO: EstadoDaEtapa[] = ['pendente', 'executando', 'aguardando_gates']
@@ -26,14 +32,35 @@ async function refazerTravasDeCodigo(agora: Date): Promise<number> {
       replanejadaPorOrcamento: false,
       revisao: { estado: 'aprovada', plano: { demanda: { encerrada: null } } },
     },
+    orderBy: { atualizadaEm: 'asc' },
     select: {
       id: true,
+      revisaoId: true,
       motivo: true,
       execucoes: { orderBy: { tentativa: 'desc' }, take: 1, select: { resultado: true } },
     },
   })
+  // uma parte por vez em cada plano: o planejador recebe uma etapa estourada por turno, e a aprovação da versão
+  // nova cancela todas as que têm o motivo do orçamento. Com duas marcadas, a segunda seria refeita sem as
+  // tentativas dela. A próxima entra no ciclo seguinte à aprovação.
+  const emRefacao = new Set(
+    (
+      await db.etapaOperacional.findMany({
+        where: {
+          estado: 'bloqueada',
+          revisaoId: { in: travadas.map((e) => e.revisaoId) },
+          OR: [
+            { motivo: { startsWith: MOTIVO_ORCAMENTO } },
+            { motivo: { startsWith: MOTIVO_PARTE_QUE_NAO_SAI } },
+          ],
+        },
+        select: { revisaoId: true },
+      })
+    ).map((e) => e.revisaoId),
+  )
   let mudaram = 0
   for (const e of travadas) {
+    if (emRefacao.has(e.revisaoId)) continue
     if (categoriaDaTrava(e.motivo, e.execucoes[0]?.resultado ?? null) !== 'codigo') continue
     // sem partir um emoji ao meio: o jsonb do evento recusa a meia letra e a transação falharia a cada ciclo
     const original = cortarTexto(e.motivo ?? 'sem motivo registrado', CORTE_DO_MOTIVO)
@@ -60,7 +87,10 @@ async function refazerTravasDeCodigo(agora: Date): Promise<number> {
       })
       return true
     })
-    if (feito) mudaram++
+    if (feito) {
+      mudaram++
+      emRefacao.add(e.revisaoId)
+    }
   }
   return mudaram
 }
