@@ -368,7 +368,7 @@ describe('detalhar_etapa', () => {
     expect(p.revisao).toBeNull()
   })
 
-  test('demanda da etapa anterior encerrada sem ir ao ar para a dependente', async () => {
+  test('demanda da etapa anterior encerrada sem ir ao ar: a anterior para, a dependente espera', async () => {
     const { roteiroId } = await roteiroAprovado()
     await detalharComPlano(3)
     const etapas = await etapasDo(roteiroId)
@@ -377,8 +377,8 @@ describe('detalhar_etapa', () => {
     const ultima = await filha(doE1.id, 'Marcar horário')
     await db.$transaction((tx) => fecharDemandaSeNoAr(tx, ultima, min(10)))
     const depois = await etapasDo(roteiroId)
-    expect(depois.e2).toMatchObject({ estado: 'parada', motivoDaParada: 'base_nao_foi_ao_ar' })
-    // a própria e1 nunca ficaria no ar: para também
+    // a e2 espera a base: o cartão é da e1, que nunca ficaria no ar (Ruling 21, um sinal só)
+    expect(depois.e2).toMatchObject({ estado: 'aguardando', motivoDaParada: null })
     expect(depois.e1).toMatchObject({ estado: 'parada', motivoDaParada: 'base_nao_foi_ao_ar' })
     expect(DO_ROTEIRO).not.toContain((await pedir(min(11)))?.finalidade)
   })

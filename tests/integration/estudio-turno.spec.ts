@@ -262,6 +262,9 @@ describe('plano mestre de etapa não acorda a ideia', () => {
     expect(await pedir(min(2))).toBeNull()
 
     await db.planoMestre.update({ where: { id: plano.id }, data: { etapaId: null } })
+    // com o roteiro aprovado, nem o plano da ideia volta (C1)
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
+    await db.roteiro.update({ where: { id: roteiro.id }, data: { estado: 'cancelado' } })
     expect(await db.$transaction((tx) => candidatasAoTurno(tx))).toContain(ideiaId)
     expect((await pedir(min(3)))?.finalidade).toBe('consolidar')
   })
