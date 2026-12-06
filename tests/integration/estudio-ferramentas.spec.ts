@@ -306,6 +306,208 @@ describe('ferramenta demandas_parecidas', () => {
   })
 })
 
+async function anexarPacote(
+  ideiaId: string,
+  arquivos: { caminho: string; texto: string | null; estado?: string }[],
+  estado = 'ativo',
+): Promise<{ pacoteId: string; fontes: Record<string, string> }> {
+  const pacote = await db.pacoteDaIdeia.create({
+    data: { ideiaId, titulo: 'cais.zip', criadoPorId: admin.usuarioId, naoEntraram: [], estado },
+  })
+  const fontes: Record<string, string> = {}
+  for (const [i, a] of arquivos.entries()) {
+    const f = await db.fonteDeConhecimento.create({
+      data: {
+        titulo: a.caminho,
+        tipo: 'documento',
+        ideiaId,
+        pacoteId: pacote.id,
+        caminho: a.caminho,
+        estado: a.estado ?? 'disponivel',
+        criadaEm: min(i),
+        criadaPorId: admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: `h-${randomUUID()}`,
+            tamanho: a.texto?.length ?? 0,
+            mime: 'text/markdown',
+            fragmentos: a.texto === null ? undefined : { create: [{ ordem: 0, texto: a.texto }] },
+          },
+        },
+      },
+    })
+    fontes[a.caminho] = f.id
+  }
+  return { pacoteId: pacote.id, fontes }
+}
+
+type Material = {
+  ferramenta: 'ler_material'
+  arquivos: Record<string, unknown>[]
+}
+
+describe('ferramenta ler_material', () => {
+  const pedido = (pacoteId: string, caminho: string, secao?: string) => ({
+    ferramenta: 'ler_material',
+    caminhos: [{ pacoteId, caminho, ...(secao ? { secao } : {}) }],
+  })
+
+  test('lê arquivo inteiro, com a ref da fonte', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId, fontes } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/regras.md', texto: '# Regras\n## A\num\n## B\ndois' },
+    ])
+    const r = await usar((await turno()).execucaoId, pedido(pacoteId, 'cais/regras.md'))
+    expect(r.status).toBe(200)
+    expect((r.corpo as Material).arquivos).toEqual([
+      {
+        caminho: 'cais/regras.md',
+        texto: '# Regras\n## A\num\n## B\ndois',
+        cortado: false,
+        ref: `fonte:${fontes['cais/regras.md']}#cais/regras.md`,
+      },
+    ])
+  })
+
+  test('devolve só a seção pedida; seção ausente lista as seções', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/regras.md', texto: '# Regras\n## A\num\n## B\ndois' },
+    ])
+    const t = await turno()
+    const ok = await usar(t.execucaoId, pedido(pacoteId, 'cais/regras.md', 'B'))
+    expect((ok.corpo as Material).arquivos[0]).toMatchObject({
+      caminho: 'cais/regras.md',
+      secao: 'B',
+      texto: '## B\ndois',
+      cortado: false,
+    })
+    const falta = await usar(t.execucaoId, pedido(pacoteId, 'cais/regras.md', 'Z'))
+    expect((falta.corpo as Material).arquivos).toEqual([
+      { caminho: 'cais/regras.md', erro: 'secao_nao_existe', secoes: ['A', 'B'] },
+    ])
+  })
+
+  test('corta em 20 KB com cortado: true', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/grande.md', texto: 'x'.repeat(25 * 1024) },
+    ])
+    const r = await usar((await turno()).execucaoId, pedido(pacoteId, 'cais/grande.md'))
+    const a = (r.corpo as Material).arquivos[0] as { texto: string; cortado: boolean }
+    expect(a.cortado).toBe(true)
+    expect(a.texto.length).toBeLessThanOrEqual(20 * 1024)
+  })
+
+  test('caminho inexistente, fonte removida e pacote de outra ideia → nao_existe', async () => {
+    const primeira = await ideia()
+    const segunda = await ideia()
+    const pacotes = {
+      [primeira]: await anexarPacote(primeira, [
+        { caminho: 'cais/a.md', texto: 'a' },
+        { caminho: 'cais/velho.md', texto: 'v', estado: 'removida' },
+      ]),
+      [segunda]: await anexarPacote(segunda, [{ caminho: 'cais/b.md', texto: 'segredo' }]),
+    }
+    const t = await turno()
+    const { ideiaId } = await db.turnoDePlanejamento.findUniqueOrThrow({
+      where: { id: t.execucaoId },
+    })
+    const meu = pacotes[ideiaId!]!
+    const alheio = pacotes[ideiaId === primeira ? segunda : primeira]!
+    const [caminhoAlheio] = Object.keys(alheio.fontes)
+    const r = await usar(t.execucaoId, {
+      ferramenta: 'ler_material',
+      caminhos: [
+        { pacoteId: meu.pacoteId, caminho: 'cais/nao-tem.md' },
+        { pacoteId: meu.pacoteId, caminho: 'cais/velho.md' },
+        { pacoteId: alheio.pacoteId, caminho: caminhoAlheio },
+      ],
+    })
+    expect(r.status).toBe(200)
+    expect((r.corpo as Material).arquivos).toEqual([
+      { caminho: 'cais/nao-tem.md', erro: 'nao_existe' },
+      { caminho: 'cais/velho.md', erro: 'nao_existe' },
+      { caminho: caminhoAlheio, erro: 'nao_existe' },
+    ])
+  })
+
+  test('pacote removido → nao_existe', async () => {
+    const ideiaId = await ideia()
+    const ativo = await anexarPacote(ideiaId, [{ caminho: 'cais/a.md', texto: 'a' }])
+    const removido = await anexarPacote(ideiaId, [{ caminho: 'cais/b.md', texto: 'b' }], 'removido')
+    const t = await turno()
+    const r = await usar(t.execucaoId, {
+      ferramenta: 'ler_material',
+      caminhos: [
+        { pacoteId: ativo.pacoteId, caminho: 'cais/a.md' },
+        { pacoteId: removido.pacoteId, caminho: 'cais/b.md' },
+      ],
+    })
+    expect((r.corpo as Material).arquivos).toMatchObject([
+      { caminho: 'cais/a.md', texto: 'a' },
+      { caminho: 'cais/b.md', erro: 'nao_existe' },
+    ])
+  })
+
+  test('sem pacote ativo na ideia a ferramenta não está liberada', async () => {
+    await ideia()
+    const r = await usar((await turno()).execucaoId, pedido(randomUUID(), 'cais/a.md'))
+    expect(r).toEqual({ status: 403, corpo: { erro: 'Ferramenta não liberada.' } })
+  })
+
+  test('mais de 5 caminhos é pedido inválido', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(ideiaId, [{ caminho: 'cais/a.md', texto: 'a' }])
+    const r = await usar((await turno()).execucaoId, {
+      ferramenta: 'ler_material',
+      caminhos: Array.from({ length: 6 }, () => ({ pacoteId, caminho: 'cais/a.md' })),
+    })
+    expect(r.status).toBe(422)
+  })
+
+  test('a ref devolvida é aceita como fonte de decisão no aplicar', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId, fontes } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/regras.md', texto: '# Regras\nretorno em 30 dias' },
+    ])
+    const t = await turno()
+    const r = await usar(t.execucaoId, pedido(pacoteId, 'cais/regras.md'))
+    const ref = ((r.corpo as Material).arquivos[0] as { ref: string }).ref
+    expect(ref).toBe(`fonte:${fontes['cais/regras.md']}#cais/regras.md`)
+    await responder(t.execucaoId, {
+      mensagem: 'Está no pacote.',
+      ferramentasUsadas: [
+        { nome: 'ler_material', resumo: '1 arquivo', fontes: [{ rotulo: 'Regras', ref }] },
+      ],
+      propostas: {
+        decisoes: [
+          { texto: 'Retorno em 30 dias', ref },
+          { texto: 'Ref inventada', ref: `fonte:${randomUUID()}#cais/regras.md` },
+        ],
+      },
+    })
+    const decisoes = await db.registroDaIdeia.findMany({
+      where: { ideiaId, tipo: 'decisao' },
+      orderBy: { texto: 'asc' },
+    })
+    expect(decisoes.map((d) => [d.texto, d.estado])).toEqual([
+      ['Ref inventada', 'proposta'],
+      ['Retorno em 30 dias', 'proposta'],
+    ])
+    // a ref devolvida fica guardada como fonte da decisão; a inventada é descartada
+    expect(decisoes[1]!.origem).toMatchObject({ ref })
+    expect(decisoes[0]!.origem).not.toHaveProperty('ref')
+    const mensagem = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId, autor: 'parceiro' },
+    })
+    expect(mensagem.ferramentas).toEqual([
+      { nome: 'ler_material', resumo: '1 arquivo', fontes: [{ rotulo: 'Regras', ref }] },
+    ])
+  })
+})
+
 describe('ferramenta ler_projeto', () => {
   test('projeto do escopo devolve os repositórios para o worker ler', async () => {
     await ideia()

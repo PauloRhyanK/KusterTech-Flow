@@ -414,7 +414,7 @@ async function montarPacoteDaConsolidacao(
     historico: historicoDasVersoes(partes.revisoes, (ultima?.numero ?? 0) + 1),
     decisoesSobreAchados: await decisoesDoPlano(tx, plano.id),
     pedidoDoDono: plano.pedidoDoDono,
-    ferramentas: ferramentasDoPacote(ideia),
+    ferramentas: ferramentasDoPacote(ideia, partes.pacotes.length > 0),
     limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
     repositorio: partes.repositorio,
     reunioes: partes.reunioes.reunioes,
@@ -449,11 +449,14 @@ async function montarPacoteDaCritica(
 }
 
 /** As ferramentas da ideia, menos os desenhos: o `consolidar` nunca grava arquivo. */
-function ferramentasDoPacote(ideia: LinhaDaIdeia): PacoteDaConsolidacao['ferramentas'] {
+function ferramentasDoPacote(
+  ideia: LinhaDaIdeia,
+  temPacote: boolean,
+): PacoteDaConsolidacao['ferramentas'] {
   const escopo = lerEscopo(ideia.escopo)
   return {
     liberadas: ferramentasLiberadas(
-      { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
+      { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo, temPacote },
       [],
     ).filter((f) => f !== 'diagramas_e_telas'),
     web: ideia.webLiberadaEm !== null,

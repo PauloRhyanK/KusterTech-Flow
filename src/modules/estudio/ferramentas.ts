@@ -58,6 +58,15 @@ export const FERRAMENTAS_DO_PARCEIRO: readonly FerramentaDoParceiro[] = [
     perfis: ['parceiro', 'especialista'],
   },
   {
+    // pacote de especificação anexado: o Flow lê o arquivo; só entra no turno com pacote ativo (`temPacote`)
+    nome: 'ler_material',
+    rotulo: 'Ler o material',
+    ajuda: 'Arquivos do pacote anexado',
+    modoPadrao: 'auto',
+    naConfiguracao: false,
+    perfis: ['parceiro', 'especialista'],
+  },
+  {
     // E9: o agente escreve telas e diagramas em saida/ (Archify, quando instalado); o worker lê com limite
     nome: 'diagramas_e_telas',
     rotulo: 'Diagramas e Canvas',
@@ -110,16 +119,22 @@ export function modosDasFerramentas(v: unknown): Record<NomeDaFerramenta, ModoDa
 
 /**
  * Ferramentas que o parceiro pode usar neste turno: `auto` sempre, `manual` só quando a mensagem do dono
- * veio do chip da ferramenta, `nao` nunca. `ler_projeto` exige um projeto marcado no escopo. Só as do perfil
+ * veio do chip da ferramenta, `nao` nunca. `ler_projeto` exige um projeto marcado no escopo e `ler_material`, um pacote ativo. Só as do perfil
  * `parceiro` (a auditoria é um especialista, nunca uma ferramenta do turno).
  */
 export function ferramentasLiberadas(
-  i: { ferramentas: Record<NomeDaFerramenta, ModoDaFerramenta>; escopo: EscopoDaIdeia },
+  i: {
+    ferramentas: Record<NomeDaFerramenta, ModoDaFerramenta>
+    escopo: EscopoDaIdeia
+    /** A ideia tem pacote de especificação ativo (`ler_material`). */
+    temPacote?: boolean
+  },
   pedidasPeloDono: readonly NomeDaFerramenta[],
 ): NomeDaFerramenta[] {
   return FERRAMENTAS_DO_PARCEIRO.filter((f) => {
     if (!f.perfis.includes('parceiro')) return false
     if (f.nome === 'ler_projeto' && i.escopo.projetos.length === 0) return false
+    if (f.nome === 'ler_material' && i.temPacote !== true) return false
     const modo = i.ferramentas[f.nome]
     return modo === 'auto' || (modo === 'manual' && pedidasPeloDono.includes(f.nome))
   }).map((f) => f.nome)

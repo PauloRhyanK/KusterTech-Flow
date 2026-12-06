@@ -11,13 +11,18 @@ import type { NomeDaFerramenta } from './model'
 
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REF = new RegExp(
-  `^(?:item:${UUID}@[\\w.-]{1,40}|fonte:${UUID}#\\d{1,9}|demanda:${UUID}|projeto:${UUID}(?::[^\\s:][^\\s]{0,300})?)$`,
+  `^(?:item:${UUID}@[\\w.-]{1,40}|fonte:${UUID}#(?:\\d{1,9}|[^\\s#][^\\s]{0,300})|demanda:${UUID}|projeto:${UUID}(?::[^\\s:][^\\s]{0,300})?)$`,
 )
 
-/** Referências que as ferramentas devolvem: 'item:<uuid>@<versao>' | 'fonte:<uuid>#<seg>' | 'demanda:<uuid>' | 'projeto:<uuid>' | 'projeto:<uuid>:<caminho>' */
+/** Referências que as ferramentas devolvem: 'item:<uuid>@<versao>' | 'fonte:<uuid>#<seg>' | 'fonte:<uuid>#<caminho do pacote>' | 'demanda:<uuid>' | 'projeto:<uuid>' | 'projeto:<uuid>:<caminho>' */
 export const refSchema = z.string().max(400).regex(REF, 'referência fora do formato')
 
-const NOMES_DAS_FERRAMENTAS = ['conhecimento', 'demandas_parecidas', 'ler_projeto'] as const
+const NOMES_DAS_FERRAMENTAS = [
+  'conhecimento',
+  'demandas_parecidas',
+  'ler_projeto',
+  'ler_material',
+] as const
 
 export const pedidoDeFerramentaSchema = z.discriminatedUnion('ferramenta', [
   z.strictObject({ ferramenta: z.literal('conhecimento'), consulta: texto(1, 300) }),
@@ -26,6 +31,19 @@ export const pedidoDeFerramentaSchema = z.discriminatedUnion('ferramenta', [
     ferramenta: z.literal('ler_projeto'),
     projetoId: z.uuid(),
     caminhos: z.array(texto(1, 300)).max(5).default([]),
+  }),
+  z.strictObject({
+    ferramenta: z.literal('ler_material'),
+    caminhos: z
+      .array(
+        z.strictObject({
+          pacoteId: z.uuid(),
+          caminho: texto(1, 300),
+          secao: texto(1, 200).optional(),
+        }),
+      )
+      .min(1)
+      .max(5),
   }),
 ])
 export type PedidoDeFerramenta = z.infer<typeof pedidoDeFerramentaSchema>

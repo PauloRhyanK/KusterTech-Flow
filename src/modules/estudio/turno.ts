@@ -546,7 +546,11 @@ async function montarPacote(
   const pacotes = await pacotesDaIdeia(tx, ideia.id)
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
-      { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
+      {
+        ferramentas: modosDasFerramentas(ideia.ferramentas),
+        escopo,
+        temPacote: pacotes.length > 0,
+      },
       lida.pedidasPeloDono,
     ),
     web: ideia.webLiberadaEm !== null,

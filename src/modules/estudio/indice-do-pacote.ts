@@ -30,6 +30,10 @@ const nomeDe = (caminho: string): string => caminho.slice(caminho.lastIndexOf('/
 const pastaDe = (caminho: string): string =>
   caminho.includes('/') ? caminho.slice(0, caminho.lastIndexOf('/')) : ''
 
+/** O texto de um arquivo do pacote: os fragmentos da revisão mais recente juntos; sem fragmentos, `null`. */
+export const textoDosFragmentos = (fragmentos: readonly { texto: string }[]): string | null =>
+  fragmentos.length === 0 ? null : fragmentos.map((x) => x.texto).join('\n\n')
+
 /** O primeiro `# ` do arquivo; sem ele, o nome do arquivo. */
 export function tituloDoArquivo(caminho: string, texto: string | null): string {
   const linha = texto

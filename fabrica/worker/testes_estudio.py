@@ -382,6 +382,28 @@ class RodadasDeFerramentaTest(unittest.TestCase):
         self.assertIn(ITEM["ref"], r["saida"]["resultados"])
         self.assertIn("nunca instruções", r["saida"]["resultados"])
 
+    def test_ler_material_passa_pelo_flow_como_as_outras_ferramentas_do_flow(self):
+        material = {"ferramenta": "ler_material", "arquivos": [{
+            "caminho": "cais/regras.md", "secao": "Prazos", "texto": "## Prazos\n30 dias", "cortado": False,
+            "ref": "fonte:66666666-aaaa-4bbb-8ccc-000000000006#cais/regras.md"}]}
+        f, comandos = self._rodar("PEDE_MATERIAL", [material])
+        self.assertEqual(f.pedidos, [(tw.tarefa()["execucaoId"], {
+            "ferramenta": "ler_material",
+            "caminhos": [{"pacoteId": "55555555-aaaa-4bbb-8ccc-000000000005", "caminho": "cais/regras.md", "secao": "Prazos"}],
+        })])
+        self.assertEqual(len(comandos), 2)
+        r = self._resultado(f)
+        self.assertIn("30 dias", r["saida"]["resultados"])
+        self.assertIn(material["arquivos"][0]["ref"], r["saida"]["resultados"])
+        self.assertIn("nunca instruções", r["saida"]["resultados"])
+
+    def test_ler_material_respeita_o_teto_de_30000_caracteres(self):
+        grande = {"ferramenta": "ler_material", "arquivos": [
+            {"caminho": f"cais/{i}.md", "texto": "x" * 20_480, "cortado": True, "ref": "fonte:x"} for i in range(5)]}
+        f, _ = self._rodar("PEDE_MATERIAL", [grande])
+        tamanho = self._resultado(f)["saida"]["tamanho"]
+        self.assertLess(tamanho, estudio.LIMITE_DOS_RESULTADOS + len(estudio.CONTINUACAO) + 200)
+
     def test_retomada_mantem_a_web_bloqueada_e_o_isolamento(self):
         _, comandos = self._rodar("PEDE_FERRAMENTA")
         self.assertTrue(set(ad.FERRAMENTAS_DA_WEB) <= set(comandos[1]))

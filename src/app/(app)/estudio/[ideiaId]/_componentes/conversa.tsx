@@ -36,6 +36,7 @@ const NOME_DA_FERRAMENTA: Record<string, string> = {
   conhecimento: 'a base de conhecimento',
   demandas_parecidas: 'as demandas parecidas',
   ler_projeto: 'o projeto',
+  ler_material: 'o material do pacote',
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`

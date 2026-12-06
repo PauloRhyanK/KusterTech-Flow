@@ -20,7 +20,7 @@ import {
   type TrechoParaOuvir,
 } from '@/modules/conhecimento/reunioes'
 import type { FonteEntregue } from './contrato'
-import { montarIndice, type PacoteNoTurno } from './indice-do-pacote'
+import { montarIndice, textoDosFragmentos, type PacoteNoTurno } from './indice-do-pacote'
 import { ehAudioCurto, escopoPermitido, lerEscopo, podeVerIdeia, type EscopoDaIdeia } from './model'
 import { TRAVA_DA_IDEIA } from './service'
 
@@ -448,10 +448,9 @@ export async function pacotesDaIdeia(tx: Tx, ideiaId: string): Promise<PacoteNoT
         id: p.id,
         titulo: p.titulo,
         arquivos: p.fontes.map((f) => {
-          const fragmentos = f.revisoes[0]?.fragmentos ?? []
           return {
             caminho: f.caminho!,
-            texto: fragmentos.length === 0 ? null : fragmentos.map((x) => x.texto).join('\n\n'),
+            texto: textoDosFragmentos(f.revisoes[0]?.fragmentos ?? []),
           }
         }),
       }).pacote,
