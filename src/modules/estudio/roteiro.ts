@@ -1,0 +1,167 @@
+/**
+ * Regras puras do roteiro de etapas (pacotes grandes): a conferência determinística do que o turno `consolidar`
+ * propõe como `roteiro` e a divisão de uma etapa (`dividir`) no detalhamento. O agente só propõe; o service lê,
+ * decide aqui e grava. Problemas em português, curtos; [] = válido.
+ */
+import { normalizado } from '@/modules/conhecimento/extracao'
+import type { EtapaDoRoteiro, RoteiroProposto } from './contrato'
+import { ordemTopologica } from './plano-mestre'
+
+export const ESTADOS_DA_ETAPA = [
+  'aguardando',
+  'detalhando',
+  'em_execucao',
+  'no_ar',
+  'parada',
+  'substituida',
+] as const
+export type EstadoDaEtapa = (typeof ESTADOS_DA_ETAPA)[number]
+
+/** Quantas vezes uma etapa de origem pode ser dividida (a terceira vira parada para o dono). */
+export const MAX_DIVISOES = 2
+
+/** Etapa como o Flow guarda: chaves vão além de e12 quando há divisão (`/^e\d+$/`). */
+export type EtapaGuardada = EtapaDoRoteiro & {
+  estado: EstadoDaEtapa
+  /** Chave da etapa original de que esta nasceu por divisão (a raiz); `null` se veio do roteiro. */
+  origem: string | null
+  /** Quantas divisões já saíram desta etapa (só a raiz conta). */
+  divisoes: number
+}
+
+export interface ContextoDoRoteiro {
+  /** Caminhos do índice do pacote. */
+  indice: string[]
+  telasAprovadas: string[]
+  pendenciasBloqueantes: string[]
+}
+
+export function validarRoteiro(r: RoteiroProposto, ctx: ContextoDoRoteiro): string[] {
+  const problemas: string[] = []
+  const chaves = r.etapas.map((e) => e.chave)
+  const vistas = new Set<string>()
+  for (const c of chaves) {
+    if (vistas.has(c)) problemas.push(`A chave ${c} aparece mais de uma vez.`)
+    vistas.add(c)
+  }
+  if (r.etapas.some((_, i) => !vistas.has(`e${i + 1}`))) {
+    problemas.push(`As etapas têm de ser numeradas de e1 a e${r.etapas.length}, sem pular.`)
+  }
+  const titulos = new Set<string>()
+  for (const e of r.etapas) {
+    const t = normalizado(e.titulo)
+    if (titulos.has(t)) problemas.push(`Duas etapas têm o mesmo título: "${e.titulo}".`)
+    titulos.add(t)
+  }
+
+  for (const e of r.etapas) {
+    for (const dep of new Set(e.dependeDe)) {
+      if (dep === e.chave) problemas.push(`A etapa ${e.chave} depende dela mesma.`)
+      else if (!vistas.has(dep)) {
+        problemas.push(`A etapa ${e.chave} depende de ${dep}, que não existe no roteiro.`)
+      }
+    }
+  }
+  if (r.etapas.every((e) => e.dependeDe.length > 0)) {
+    problemas.push('Nenhuma etapa pode começar: todas dependem de outra.')
+  }
+  if (temCiclo(r.etapas)) problemas.push('As dependências entre as etapas formam um ciclo.')
+
+  const indice = new Set(ctx.indice)
+  const cobertos = new Set<string>()
+  for (const e of r.etapas) {
+    for (const m of e.materiais) {
+      if (!indice.has(m)) problemas.push(`A etapa ${e.chave} cita ${m}, que não está no índice.`)
+      cobertos.add(m)
+    }
+  }
+  for (const f of r.arquivosFora) {
+    if (!indice.has(f.caminho))
+      problemas.push(`${f.caminho} está em arquivos fora, mas não está no índice.`)
+    cobertos.add(f.caminho)
+  }
+  const sem = ctx.indice.filter((c) => !cobertos.has(c))
+  if (sem.length > 0) {
+    const mostra = sem.slice(0, 5).join(', ')
+    problemas.push(
+      `${sem.length} arquivo(s) do índice sem etapa nem arquivos fora: ${mostra}${sem.length > 5 ? '…' : ''}.`,
+    )
+  }
+
+  const aprovadas = new Set(ctx.telasAprovadas)
+  const donas = new Map<string, string>()
+  let telaRepetida = false
+  for (const e of r.etapas) {
+    if (e.telas.some((t) => !aprovadas.has(t))) {
+      problemas.push(`A etapa ${e.chave} usa uma tela sem desenho aprovado.`)
+    }
+    for (const t of new Set(e.telas)) {
+      const dona = donas.get(t)
+      if (dona !== undefined && dona !== e.chave) telaRepetida = true
+      donas.set(t, e.chave)
+    }
+  }
+  if (telaRepetida) problemas.push('Uma tela está em mais de uma etapa.')
+
+  const aguardadas = new Set(r.etapas.flatMap((e) => e.aguarda))
+  if (ctx.pendenciasBloqueantes.some((p) => !aguardadas.has(p))) {
+    problemas.push('Há pendência bloqueante aberta que nenhuma etapa aguarda.')
+  }
+  return problemas
+}
+
+function temCiclo(etapas: readonly { chave: string; dependeDe: readonly string[] }[]): boolean {
+  // `ordemTopologica` põe o que sobra num ciclo no fim: uma dependência válida que vem depois dela é ciclo
+  const pos = new Map(ordemTopologica(etapas).map((c, i) => [c, i]))
+  return etapas.some((e) =>
+    e.dependeDe.some((d) => d !== e.chave && pos.has(d) && pos.get(d)! > pos.get(e.chave)!),
+  )
+}
+
+const numeroDaChave = (c: string) => Number(c.slice(1))
+
+/**
+ * Substitui a etapa `chave` por 2 ou 3 novas: ganham as próximas chaves livres (depois da maior existente),
+ * a primeira herda as dependências da dividida, as demais encadeiam, e quem dependia da dividida passa a depender
+ * da última. A dividida vira `substituida`. A conta de divisões é da origem raiz. Não muta a entrada.
+ */
+export function aplicarDivisao(
+  etapas: readonly EtapaGuardada[],
+  chave: string,
+  novas: readonly EtapaDoRoteiro[],
+): EtapaGuardada[] {
+  const alvo = etapas.find((e) => e.chave === chave)
+  if (alvo === undefined) throw new Error('etapa_inexistente')
+  if (alvo.estado === 'substituida') throw new Error('etapa_ja_substituida')
+  if (novas.length < 2 || novas.length > 3) throw new Error('divisao_invalida')
+  const raiz = alvo.origem ?? alvo.chave
+  const dona = etapas.find((e) => e.chave === raiz)
+  if ((dona?.divisoes ?? 0) >= MAX_DIVISOES) throw new Error('divisoes_esgotadas')
+
+  const maior = Math.max(...etapas.map((e) => numeroDaChave(e.chave)))
+  const chavesNovas = novas.map((_, i) => `e${maior + 1 + i}`)
+  const ultima = chavesNovas[chavesNovas.length - 1]!
+  const criadas: EtapaGuardada[] = novas.map((n, i) => ({
+    ...n,
+    chave: chavesNovas[i]!,
+    dependeDe: i === 0 ? [...alvo.dependeDe] : [chavesNovas[i - 1]!],
+    estado: 'aguardando',
+    origem: raiz,
+    divisoes: 0,
+  }))
+  const religadas = etapas.map((e): EtapaGuardada => {
+    const dependeDe = e.dependeDe.includes(chave)
+      ? [...new Set(e.dependeDe.map((d) => (d === chave ? ultima : d)))]
+      : e.dependeDe
+    if (e.chave === chave) return { ...e, estado: 'substituida' }
+    if (e.chave === raiz) return { ...e, dependeDe, divisoes: e.divisoes + 1 }
+    return { ...e, dependeDe }
+  })
+  // a raiz pode ser a própria dividida: soma a divisão sem perder o estado
+  return [
+    ...religadas.map((e) =>
+      e.chave === chave && e.chave === raiz ? { ...e, divisoes: e.divisoes + 1 } : e,
+    ),
+    ...criadas,
+  ]
+}

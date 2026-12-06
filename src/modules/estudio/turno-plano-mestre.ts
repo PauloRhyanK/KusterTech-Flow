@@ -745,6 +745,8 @@ export async function aplicarDaConsolidacao(
   // os pedidos de ferramenta já foram executados pelo worker (como na conversa): não fazem parte do plano
   const lido = respostaDaConsolidacaoSchema.safeParse(semPedidosDeFerramenta(saida))
   if (!lido.success) return false
+  // o roteiro ainda não tem fluxo próprio aqui (vem em tarefa seguinte): por ora é saída recusada
+  if (lido.data.tipo === 'roteiro') return false
   const r = lido.data
   const { ctx, base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
   // a base de quando o turno foi pego (o que o parceiro viu); mudou no meio, a revisão nasce desatualizada

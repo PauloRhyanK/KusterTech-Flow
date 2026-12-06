@@ -474,6 +474,24 @@ export const demandaDoPlanoSchema = z.strictObject({
   foraDoEscopo: z.array(texto(1, 300)).max(10).default([]),
 })
 
+// ---------------------------------------------------------------- roteiro de etapas (pacotes grandes)
+
+/** Chave que o agente pode escrever (e1…e12); as guardadas vão além disso quando uma etapa é dividida. */
+export const CHAVE_DA_ETAPA = /^e([1-9]|1[0-2])$/
+
+export const etapaDoRoteiroSchema = z.strictObject({
+  chave: z.string().regex(CHAVE_DA_ETAPA),
+  titulo: texto(1, 120),
+  objetivo: texto(1, 500),
+  materiais: z.array(texto(1, 300)).max(40).default([]),
+  telas: z.array(z.uuid()).max(12).default([]),
+  dependeDe: z.array(z.string().regex(CHAVE_DA_ETAPA)).max(11).default([]),
+  criteriosDeSaida: z.array(texto(1, 300)).min(1).max(8),
+  aguarda: z.array(z.uuid()).max(5).default([]),
+  foraDoEscopo: z.array(texto(1, 300)).max(10).default([]),
+})
+export type EtapaDoRoteiro = z.infer<typeof etapaDoRoteiroSchema>
+
 /** Resposta do turno `consolidar`: uma demanda só (pedido pequeno, como hoje) ou um plano mestre. */
 export const respostaDaConsolidacaoSchema = z.discriminatedUnion('tipo', [
   z.strictObject({
@@ -486,7 +504,28 @@ export const respostaDaConsolidacaoSchema = z.discriminatedUnion('tipo', [
     resumo: cortado(600),
     demandas: z.array(demandaDoPlanoSchema).min(2).max(8),
   }),
+  z.strictObject({
+    tipo: z.literal('roteiro'),
+    resumo: cortado(600),
+    etapas: z.array(etapaDoRoteiroSchema).min(2).max(12),
+    arquivosFora: z
+      .array(z.strictObject({ caminho: texto(1, 300), motivo: texto(1, 300) }))
+      .default([]),
+  }),
 ])
 export type RespostaDaConsolidacao = z.infer<typeof respostaDaConsolidacaoSchema>
+export type RoteiroProposto = Extract<RespostaDaConsolidacao, { tipo: 'roteiro' }>
+
+/** Resposta do turno `detalhar_etapa`: o que a consolidação já aceita (`uma`, `plano_mestre`) ou dividir a etapa. */
+export const respostaDoDetalhamentoSchema = z.discriminatedUnion('tipo', [
+  respostaDaConsolidacaoSchema.options[0],
+  respostaDaConsolidacaoSchema.options[1],
+  z.strictObject({
+    tipo: z.literal('dividir'),
+    motivo: texto(1, 500),
+    etapas: z.array(etapaDoRoteiroSchema).min(2).max(3),
+  }),
+])
+export type RespostaDoDetalhamento = z.infer<typeof respostaDoDetalhamentoSchema>
 export type PlanoMestreProposto = Extract<RespostaDaConsolidacao, { tipo: 'plano_mestre' }>
 export type DemandaDoPlano = PlanoMestreProposto['demandas'][number]
