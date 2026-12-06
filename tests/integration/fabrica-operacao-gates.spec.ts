@@ -262,6 +262,33 @@ describe('avaliarEtapasEmGates', () => {
     })
   })
 
+  test('revisão que aponta arquivo fora do alcance amplia o alcance da etapa', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { arquivos: ['src/tela/**'] },
+    })
+    await evidencias(0, 'correcoes')
+    await avaliarEtapasEmGates(como(fonte()), AGORA)
+    expect(await etapa()).toMatchObject({
+      estado: 'pendente',
+      correcoes: 1,
+      arquivos: ['src/tela/**', 'src/a.ts'],
+      pedidoDeCorrecao: expect.stringMatching(/src\/a\.ts/),
+    })
+    const evento = await db.eventoOperacional.findFirstOrThrow({ where: { tipo: 'gate_corrigir' } })
+    expect(evento.dados).toMatchObject({ alcanceAmpliado: ['src/a.ts'] })
+  })
+
+  test('verificação vermelha não mexe no alcance', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { arquivos: ['src/tela/**'] },
+    })
+    await evidencias(1, 'correcoes')
+    await avaliarEtapasEmGates(como(fonte()), AGORA)
+    expect(await etapa()).toMatchObject({ estado: 'pendente', arquivos: ['src/tela/**'] })
+  })
+
   test('head novo grava o SHA e não usa evidência antiga', async () => {
     const f = fonte()
     f.pr!.head = NOVO

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
+  MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO,
   PROTEGIDOS_DA_ETAPA,
+  arquivosQueARevisaoPede,
   decidirGates,
   proximaTarefaDeGate,
   revisaoSoDeDefeitos,
@@ -216,5 +218,82 @@ describe('verificacaoSemVeredito', () => {
 describe('revisaoSoDeDefeitos', () => {
   test('as duas primeiras rodadas pedem o que quiserem; a terceira só defeito', () => {
     expect([0, 1, 2, 3, 6].map(revisaoSoDeDefeitos)).toEqual([false, false, true, true, true])
+  })
+})
+
+describe('arquivosQueARevisaoPede', () => {
+  const alcance = ['src/app/(app)/estudio/page.tsx', 'src/app/(app)/estudio/_componentes/**']
+  const revisao = (...arquivos: unknown[]) => ({
+    resultado: 'correcoes',
+    achados: arquivos.map((arquivo) => ({ arquivo, motivo: 'falta' })),
+  })
+
+  test('devolve o arquivo fora do alcance que o revisor mandou corrigir', () => {
+    expect(
+      arquivosQueARevisaoPede(
+        revisao(
+          'src/app/(app)/estudio/page.tsx',
+          'src/modules/estudio/queries.ts',
+          'src/modules/estudio/queries.ts',
+          './src/app/(app)/estudio/_componentes/central.tsx',
+        ),
+        alcance,
+      ),
+    ).toEqual(['src/modules/estudio/queries.ts'])
+  })
+
+  test('não acrescenta protegido, sensível nem caminho estranho', () => {
+    expect(
+      arquivosQueARevisaoPede(
+        revisao(
+          '.fabrica/config.json',
+          '.env.local',
+          'prisma/schema.prisma',
+          '.Claude/settings.json',
+          '.Fabrica/config.json',
+          'CLAUDE.md',
+          'docs/AGENTS.md',
+          '.agents/politica-executor.py',
+          '.mcp.json',
+          'src/modules/fabrica-operacao/etapas.ts',
+          'geral',
+          '../fora.ts',
+          '/etc/passwd',
+          'src/**',
+          'src/a?.ts',
+          'src//a.ts',
+          'src/pasta/',
+          '',
+          null,
+          42,
+        ),
+        alcance,
+      ),
+    ).toEqual([])
+  })
+
+  test('aceita o caminho com linha no fim ou entre crases', () => {
+    expect(
+      arquivosQueARevisaoPede(revisao('src/m/a.ts:42', '`src/m/b.ts`', 'src/m/c.ts:10:3'), alcance),
+    ).toEqual(['src/m/a.ts', 'src/m/b.ts', 'src/m/c.ts'])
+  })
+
+  test('só vale para revisão que pediu correções e etapa com alcance', () => {
+    expect(arquivosQueARevisaoPede(null, alcance)).toEqual([])
+    expect(
+      arquivosQueARevisaoPede(
+        { resultado: 'aprovado', achados: [{ arquivo: 'src/x.ts' }] },
+        alcance,
+      ),
+    ).toEqual([])
+    expect(arquivosQueARevisaoPede({ resultado: 'correcoes', achados: 'x' }, alcance)).toEqual([])
+    expect(arquivosQueARevisaoPede(revisao('src/x.ts'), [])).toEqual([])
+  })
+
+  test('tem teto por revisão', () => {
+    const muitos = Array.from({ length: 30 }, (_, i) => `src/m/a${i}.ts`)
+    expect(arquivosQueARevisaoPede(revisao(...muitos), alcance)).toHaveLength(
+      MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO,
+    )
   })
 })
