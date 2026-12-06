@@ -176,8 +176,9 @@ export function aplicarDivisao(
  * Quais etapas que aguardam podem ser detalhadas agora (spec 3.4): a etapa sem dependência fica pronta; a que
  * depende, só quando cada etapa de que depende está no ar (marcada `no_ar`, ou com demandas e todas
  * `encerrada = 'no_ar'`). Se alguma demanda de uma dependência foi encerrada sem ir ao ar (cancelada, recusada), a
- * etapa para (`base_nao_foi_ao_ar`, spec 3.5): o roteiro não avança sobre uma base que não existe. Só as etapas
- * `aguardando` entram; as demais ficam como estão.
+ * etapa para (`base_nao_foi_ao_ar`, spec 3.5): o roteiro não avança sobre uma base que não existe. A etapa que
+ * detalha ou executa e tem demanda própria encerrada sem ir ao ar também para (nunca ficaria no ar). Só as etapas
+ * `aguardando` podem ficar prontas; as demais ficam como estão.
  */
 export function etapasProntas(
   etapas: readonly EtapaGuardada[],
@@ -195,9 +196,31 @@ export function etapasProntas(
   const prontas: string[] = []
   const paradas: { chave: string; motivo: 'base_nao_foi_ao_ar' }[] = []
   for (const e of etapas) {
+    // a etapa com demanda própria encerrada sem ir ao ar nunca ficaria no ar: para também
+    if ((e.estado === 'detalhando' || e.estado === 'em_execucao') && semBase(e.chave)) {
+      paradas.push({ chave: e.chave, motivo: 'base_nao_foi_ao_ar' })
+      continue
+    }
     if (e.estado !== 'aguardando') continue
     if (e.dependeDe.some(semBase)) paradas.push({ chave: e.chave, motivo: 'base_nao_foi_ao_ar' })
     else if (e.dependeDe.every(noAr)) prontas.push(e.chave)
   }
   return { prontas, paradas }
+}
+
+/** As etapas de que `chave` depende, direta ou indiretamente (sem ela mesma), em ordem de chave. */
+export function antecessoras(
+  etapas: readonly { chave: string; dependeDe: readonly string[] }[],
+  chave: string,
+): string[] {
+  const porChave = new Map(etapas.map((e) => [e.chave, e]))
+  const vistas = new Set<string>()
+  const pilha = [...(porChave.get(chave)?.dependeDe ?? [])]
+  while (pilha.length > 0) {
+    const c = pilha.pop()!
+    if (c === chave || vistas.has(c) || !porChave.has(c)) continue
+    vistas.add(c)
+    pilha.push(...porChave.get(c)!.dependeDe)
+  }
+  return [...vistas].sort((x, y) => numeroDaChave(x) - numeroDaChave(y))
 }

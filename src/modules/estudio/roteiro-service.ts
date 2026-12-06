@@ -370,6 +370,6 @@ export async function aprovarRoteiro(
       data: { estado: 'cancelado' },
     })
     await avisar(tx, ideiaId, `Roteiro aprovado: ${etapas.length} etapas.`, agora)
-    await etapasParaDetalhar(tx, roteiroId)
+    await etapasParaDetalhar(tx, roteiroId, agora)
   })
 }

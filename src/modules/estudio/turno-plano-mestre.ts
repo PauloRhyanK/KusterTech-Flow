@@ -195,10 +195,12 @@ export async function vezDoPlano(
   plano: LinhaDoPlano,
   turnoEmCurso: boolean,
   agora: Date,
+  /** Os turnos que contam (o plano de uma etapa conta só os dela); sem eles, os do plano da ideia. */
+  doPlano?: TurnosDoPlano,
 ): Promise<VezDoPlanoMestre | null> {
   if (!ehEstadoDoPlanoMestre(plano.estado)) return null
   if (plano.estado !== 'consolidando' && plano.estado !== 'em_critica') return null
-  const turnos = await turnosDoPlano(tx, plano.ideiaId, plano.ultimoAvisoEm)
+  const turnos = doPlano ?? (await turnosDoPlano(tx, plano.ideiaId, plano.ultimoAvisoEm))
   const revisoes = await tx.revisaoDoPlanoMestre.findMany({
     where: { planoMestreId: plano.id },
     orderBy: { numero: 'desc' },
@@ -275,6 +277,8 @@ async function vezDoRoteiro(
 }
 
 /** O último turno do plano (o parceiro que consolida ou detalha uma etapa, e o crítico) e as falhas seguidas desde o último marco. */
+export type TurnosDoPlano = Awaited<ReturnType<typeof turnosDoPlano>>
+
 export async function turnosDoPlano(tx: Tx, ideiaId: string, ultimoAvisoEm: Date | null) {
   const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
     where: { ideiaId, autor: 'dono' },

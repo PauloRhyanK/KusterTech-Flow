@@ -9,7 +9,7 @@ O arquivo `_ESTUDIO_TURNO.json`, na raiz desta pasta, traz:
   `criteriosDeSaida`, `aguarda`, `foraDoEscopo`) e `divisoesRestantes`, quantas vezes ela ainda pode ser dividida;
 - `roteiro`: o `resumo` do roteiro aprovado e todas as `etapas`, com o `estado` de cada uma (`substituida` é uma
   etapa que já foi dividida; `origem` diz de qual etapa uma nova nasceu);
-- `feito`: o que as outras etapas já entregaram: para cada `etapa`, as `demandas` (`titulo`, `criterios`, `noArEm`,
+- `feito`: o que as etapas de que esta depende (direta ou indiretamente) já entregaram: para cada `etapa`, as `demandas` (`titulo`, `criterios`, `noArEm`,
   `ressalva` quando houver). Parta disso; não refaça o que já está no ar;
 - `motivo`: `inicio` (primeira vez), `plano_invalido` (a versão anterior não passou na conferência) ou
   `ajuste_do_critico` (o crítico apontou um bloqueador);

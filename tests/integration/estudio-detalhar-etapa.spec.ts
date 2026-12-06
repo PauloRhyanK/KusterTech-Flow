@@ -120,6 +120,15 @@ const ROTEIRO: RoteiroProposto = {
   arquivosFora: [],
 }
 
+/** Duas etapas independentes: as duas detalham desde a aprovação. */
+const INDEPENDENTES: RoteiroProposto = {
+  ...ROTEIRO,
+  etapas: [
+    etapa('e1', 'Base da agenda', ['README.md', 'marcos/m1-agenda.md']),
+    etapa('e2', 'Painel da recepção', ['marcos/m2-recepcao.md']),
+  ],
+}
+
 const APROVADO = {
   veredito: 'aprovado',
   resumo: 'Divisão boa.',
@@ -167,7 +176,7 @@ const DIVIDIR = {
 }
 
 /** Ideia com o roteiro de 2 etapas aprovado pelo dono (e1 livre, e2 depende de e1). */
-async function roteiroAprovado() {
+async function roteiroAprovado(saida: RoteiroProposto = ROTEIRO) {
   const ideiaId = await ideiaEmConversa(a)
   await anexarPacote(ideiaId)
   await pedirConsolidacao(
@@ -178,7 +187,7 @@ async function roteiroAprovado() {
   )
   const c = await pedir(AGORA)
   expect(c?.finalidade).toBe('consolidar')
-  expect(await responder(c!, ROTEIRO, AGORA)).toBe('aplicado')
+  expect(await responder(c!, saida, AGORA)).toBe('aplicado')
   const k = await pedir(min(1))
   expect(k?.finalidade).toBe('criticar_plano')
   expect(await responder(k!, APROVADO, min(1))).toBe('aplicado')
@@ -369,6 +378,8 @@ describe('detalhar_etapa', () => {
     await db.$transaction((tx) => fecharDemandaSeNoAr(tx, ultima, min(10)))
     const depois = await etapasDo(roteiroId)
     expect(depois.e2).toMatchObject({ estado: 'parada', motivoDaParada: 'base_nao_foi_ao_ar' })
+    // a própria e1 nunca ficaria no ar: para também
+    expect(depois.e1).toMatchObject({ estado: 'parada', motivoDaParada: 'base_nao_foi_ao_ar' })
     expect(DO_ROTEIRO).not.toContain((await pedir(min(11)))?.finalidade)
   })
 
@@ -413,6 +424,50 @@ describe('detalhar_etapa', () => {
     expect(Object.keys(e).sort()).toEqual(['e1', 'e2', 'e3', 'e4', 'e5', 'e6'])
     expect((await mensagensDoSistema(ideiaId)).at(-1)).toMatch(/dividi|divis/i)
     expect(DO_ROTEIRO).not.toContain((await pedir(min(6)))?.finalidade)
+  })
+
+  test('falhas contam por etapa: e1 falha 3 vezes e para, e2 ainda tem a vez', async () => {
+    const { roteiroId } = await roteiroAprovado(INDEPENDENTES)
+    expect(Object.values(await etapasDo(roteiroId)).map((e) => e.estado)).toEqual([
+      'detalhando',
+      'detalhando',
+    ])
+    const DIA = 24 * 60
+    for (const n of [1, 2, 3]) {
+      const t = await pedir(min(n * DIA))
+      expect(t?.finalidade).toBe('detalhar_etapa')
+      expect(t!.detalhamento!.etapa.chave).toBe('e1')
+      expect(await responder(t!, { tipo: 'nada' }, min(n * DIA))).toBe('aplicado')
+    }
+    // a vez seguinte avisa e para a e1; a e2 segue sem herdar as falhas dela
+    expect(DO_ROTEIRO).not.toContain((await pedir(min(4 * DIA)))?.finalidade)
+    expect((await etapasDo(roteiroId)).e1).toMatchObject({
+      estado: 'parada',
+      motivoDaParada: 'falhas_seguidas',
+    })
+    const e2 = await pedir(min(4 * DIA + 1))
+    expect(e2?.finalidade).toBe('detalhar_etapa')
+    expect(e2!.detalhamento!.etapa.chave).toBe('e2')
+  })
+
+  test('feito leva só as etapas de que a etapa depende', async () => {
+    const { roteiroId } = await roteiroAprovado(INDEPENDENTES)
+    const etapas = await etapasDo(roteiroId)
+    const doE1 = await db.planoMestre.create({
+      data: {
+        ideiaId: (await db.roteiro.findUniqueOrThrow({ where: { id: roteiroId } })).ideiaId,
+        etapaId: etapas.e1!.id,
+        estado: 'aprovado',
+        projetoId: a.portal,
+        titulo: 'Base da agenda',
+      },
+    })
+    await filha(doE1.id, 'Horários livres', { encerrada: 'no_ar', noArEm: min(8) })
+    await db.etapaDoRoteiro.update({ where: { id: etapas.e1!.id }, data: { estado: 'no_ar' } })
+    const t = await pedir(min(9))
+    expect(t!.detalhamento!.etapa.chave).toBe('e2')
+    // a e1 já está no ar, mas a e2 não depende dela
+    expect(t!.detalhamento!.feito).toEqual([])
   })
 
   test('etapasParaDetalhar fora de roteiro aprovado não faz nada', async () => {

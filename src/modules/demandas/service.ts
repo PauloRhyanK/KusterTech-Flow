@@ -794,7 +794,7 @@ export async function registrarEventoNa(
     })
   }
   // A filha do plano de uma etapa do roteiro se encerrou (no ar, cancelada): o roteiro anda junto (spec 3.4).
-  if (r.estado.encerrada && !estado.encerrada) await demandaDaEtapaEncerrada(tx, e.demandaId)
+  if (r.estado.encerrada && !estado.encerrada) await demandaDaEtapaEncerrada(tx, e.demandaId, e.em)
   // Entrou na etapa "No ar" com todas as partes já no ar: fecha na mesma transação.
   if (
     !r.estado.encerrada &&

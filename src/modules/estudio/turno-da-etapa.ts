@@ -20,9 +20,10 @@ import {
   type VezDoPlanoMestre,
 } from './plano-mestre'
 import { planoMestreDaEtapa, planoMestreDaIdeia } from './plano-mestre-leitura'
-import { aplicarDivisao, MAX_DIVISOES, type EtapaGuardada } from './roteiro'
+import { antecessoras, aplicarDivisao, MAX_DIVISOES, type EtapaGuardada } from './roteiro'
 import type { PacoteNoTurno } from './indice-do-pacote'
 import { fontesEntregues } from './reunioes-da-ideia'
+import { falhasSemACota } from './turno'
 import {
   avisar,
   avisarDoPlano,
@@ -32,7 +33,7 @@ import {
   semPedidosDeFerramenta,
   travarIdeiaEPlano,
   turnoDoCritico,
-  turnosDoPlano,
+  type TurnosDoPlano,
   vezDoPlano,
   type PacoteDaConsolidacao,
 } from './turno-plano-mestre'
@@ -60,7 +61,7 @@ export interface PacoteDoDetalhamento extends Omit<PacoteDaConsolidacao, 'pacote
   /** A etapa que este turno detalha, e quantas divisões ainda restam à origem dela. */
   etapa: EtapaDoRoteiro & { divisoesRestantes: number }
   pacotes: PacoteDaEtapaNoTurno[]
-  /** O que já foi feito: as demandas filhas das outras etapas (título, critérios, quando foi ao ar, ressalva). */
+  /** O que já foi feito: as demandas filhas das etapas de que esta depende (direta ou indiretamente) (título, critérios, quando foi ao ar, ressalva). */
   feito: {
     etapa: { chave: string; titulo: string; objetivo: string }
     demandas: { titulo: string; criterios: string[]; noArEm: Date | null; ressalva?: string }[]
@@ -121,10 +122,65 @@ async function etapaDaVez(
   return { etapa, plano: planoMestre }
 }
 
-/** A vez da etapa sem plano: como um plano recém-pedido (`consolidando`), com o recuo e as falhas dos turnos. */
+/**
+ * Os turnos que contam para a etapa (nunca os das outras etapas da ideia): os `detalhar_etapa` dela e os
+ * `criticar_plano` das revisões do plano dela. O último dá o recuo; as falhas seguidas contam desde que a etapa
+ * entrou (de novo) em `detalhando` e depois do último aviso do plano dela.
+ */
+async function turnosDaEtapa(
+  tx: Tx,
+  ideiaId: string,
+  etapa: LinhaDaEtapa,
+  plano: LinhaDoPlano | null,
+): Promise<TurnosDoPlano> {
+  const revisoes = plano
+    ? (
+        await tx.revisaoDoPlanoMestre.findMany({
+          where: { planoMestreId: plano.id },
+          select: { id: true },
+        })
+      ).map((r) => r.id)
+    : []
+  const turnos = await tx.turnoDePlanejamento.findMany({
+    where: {
+      ideiaId,
+      encerradoEm: { not: null },
+      OR: [
+        { finalidade: 'detalhar_etapa', motivo: { startsWith: `etapa:${etapa.id}:` } },
+        ...(revisoes.length > 0
+          ? [{ finalidade: 'criticar_plano', revisaoId: { in: revisoes } }]
+          : []),
+      ],
+    },
+    orderBy: { iniciadoEm: 'desc' },
+    take: 10,
+    select: {
+      finalidade: true,
+      falhou: true,
+      encerradoEm: true,
+      tentarDepoisDe: true,
+      iniciadoEm: true,
+      resultado: true,
+    },
+  })
+  const desde = etapa.detalhandoDesde ?? new Date(0)
+  const aviso = plano?.ultimoAvisoEm ?? null
+  const contam = turnos.filter((t) => t.iniciadoEm >= desde && (!aviso || t.iniciadoEm > aviso))
+  const t = turnos[0]
+  return {
+    ultimoTurno: t
+      ? { falhou: t.falhou, em: t.encerradoEm!, tentarDepoisDe: t.tentarDepoisDe }
+      : null,
+    falhasSeguidas: falhasSemACota(contam),
+    falhouOCritico: t?.finalidade === 'criticar_plano',
+  }
+}
+
+/** A vez da etapa sem plano: como um plano recém-pedido (`consolidando`), com o recuo e as falhas dela. */
 async function vezSemPlano(
   tx: Tx,
   ideiaId: string,
+  etapa: LinhaDaEtapa,
   turnoEmCurso: boolean,
   agora: Date,
 ): Promise<VezDoPlanoMestre | null> {
@@ -136,11 +192,17 @@ async function vezSemPlano(
       pedidoDoDono: false,
       invalidasSeguidas: 0,
       rodadasSemODono: 0,
-      ...(await turnosDoPlano(tx, ideiaId, null)),
+      ...(await turnosDaEtapa(tx, ideiaId, etapa, null)),
       ultimoAvisoEm: null,
     },
     agora,
   )
+}
+
+/** Trava a linha do roteiro da etapa (depois da ideia e dos planos) e relê a etapa: nada de etapa antes do roteiro. */
+async function travarRoteiroERelerEtapa(tx: Tx, etapa: LinhaDaEtapa): Promise<LinhaDaEtapa | null> {
+  await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "id" = ${etapa.roteiroId} FOR UPDATE`
+  return tx.etapaDoRoteiro.findUnique({ where: { id: etapa.id } })
 }
 
 // ---------------------------------------------------------------- pacote
@@ -163,14 +225,15 @@ function marcarMateriais(
   }))
 }
 
-/** As demandas filhas das outras etapas do roteiro, por etapa, na ordem das chaves. */
+/** As demandas filhas das etapas `chaves` (as de que a etapa depende), por etapa, na ordem das chaves. */
 async function feitoNoRoteiro(
   tx: Tx,
   roteiroId: string,
-  etapaId: string,
+  chaves: readonly string[],
 ): Promise<PacoteDoDetalhamento['feito']> {
+  if (chaves.length === 0) return []
   const etapas = await tx.etapaDoRoteiro.findMany({
-    where: { roteiroId, id: { not: etapaId }, planoMestre: { demandas: { some: {} } } },
+    where: { roteiroId, chave: { in: [...chaves] }, planoMestre: { demandas: { some: {} } } },
     select: {
       chave: true,
       titulo: true,
@@ -258,7 +321,7 @@ async function montarPacoteDoDetalhamento(
       divisoesRestantes: Math.max(0, MAX_DIVISOES - (raiz?.divisoes ?? 0)),
     },
     pacotes: marcarMateriais(montado.pacote.pacotes, etapa.materiais),
-    feito: await feitoNoRoteiro(tx, etapa.roteiroId, etapa.id),
+    feito: await feitoNoRoteiro(tx, etapa.roteiroId, antecessoras(todas, etapa.chave)),
     pendenciasAbertas: painel.pendenciasAbertas.map((p) => ({ ...p, daEtapa: aguarda.has(p.id) })),
     decisoes: painel.decisoesAprovadas,
   }
@@ -291,13 +354,21 @@ export async function turnoDaEtapa(
   if (achada === null) return null
   const { etapa, plano } = achada
   const vez = plano
-    ? await vezDoPlano(tx, plano, e.turnoEmCurso, e.agora)
-    : await vezSemPlano(tx, ideia.id, e.turnoEmCurso, e.agora)
+    ? await vezDoPlano(
+        tx,
+        plano,
+        e.turnoEmCurso,
+        e.agora,
+        await turnosDaEtapa(tx, ideia.id, etapa, plano),
+      )
+    : await vezSemPlano(tx, ideia.id, etapa, e.turnoEmCurso, e.agora)
   if (vez === null) return null
   if (vez.tipo === 'avisar_dono') {
     if (plano) await avisarDoPlano(tx, plano, vez.texto, e.agora)
     else {
       await travarIdeiaEPlano(tx, ideia.id)
+      const atual = await travarRoteiroERelerEtapa(tx, etapa)
+      if (atual?.estado !== 'detalhando') return 'pular'
       await pararEtapa(tx, etapa.id, 'falhas_seguidas')
       await avisar(tx, ideia.id, vez.texto, e.agora)
     }
@@ -415,6 +486,14 @@ export async function aplicarDetalhamento(
   if (turno.ideiaId === null || lido === null) return false
   const ideiaId = turno.ideiaId
   await travarIdeiaEPlano(tx, ideiaId)
+  // a linha do roteiro da etapa antes de ler ou mudar qualquer etapa (dividir, parar, detalhar a próxima)
+  const doTurno = await tx.etapaDoRoteiro.findUnique({
+    where: { id: lido.etapaId },
+    select: { roteiroId: true },
+  })
+  if (doTurno) {
+    await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "id" = ${doTurno.roteiroId} FOR UPDATE`
+  }
   const ideia = await tx.ideia.findUnique({ where: { id: ideiaId }, select: { estado: true } })
   const etapa = await tx.etapaDoRoteiro.findUnique({
     where: { id: lido.etapaId },
@@ -546,5 +625,5 @@ async function dividirEtapa(
     where: { id: turno.id },
     data: { resultado: json({ tipo: 'turno', modelo: e.modelo, resposta: 'dividir', novas }) },
   })
-  await etapasParaDetalhar(tx, etapa.roteiroId)
+  await etapasParaDetalhar(tx, etapa.roteiroId, e.agora)
 }

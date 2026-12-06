@@ -48,10 +48,17 @@ export function comoGuardadas(linhas: readonly LinhaDaEtapa[]): EtapaGuardada[] 
 /**
  * Relê as etapas do roteiro aprovado e as demandas dos planos delas: a etapa cujas demandas foram todas ao ar fica
  * `no_ar`; as que aguardam e já podem começar passam a `detalhando` (a vez do turno `detalhar_etapa` é do
- * agendador); as que dependem de uma base encerrada sem ir ao ar param. Com todas as etapas no ar, o roteiro fica
+ * agendador, `detalhandoDesde = agora`); as que dependem de uma base encerrada sem ir ao ar, e as que têm demanda
+ * própria encerrada sem ir ao ar, param. Com todas as etapas no ar, o roteiro fica
  * `concluido`. Roteiro fora de `aprovado`: nada muda.
  */
-export async function etapasParaDetalhar(tx: Tx, roteiroId: string): Promise<void> {
+export async function etapasParaDetalhar(
+  tx: Tx,
+  roteiroId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  // a linha do roteiro antes de qualquer etapa (a mesma ordem do Estúdio: ideia → plano → roteiro → etapas, e do
+  // gancho das demandas: demanda → roteiro → etapas); travar de novo na mesma transação não espera
   await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "id" = ${roteiroId} FOR UPDATE`
   const roteiro = await tx.roteiro.findUnique({
     where: { id: roteiroId },
@@ -83,7 +90,8 @@ export async function etapasParaDetalhar(tx: Tx, roteiroId: string): Promise<voi
   if (prontas.length > 0) {
     await tx.etapaDoRoteiro.updateMany({
       where: { roteiroId, chave: { in: prontas }, estado: 'aguardando' },
-      data: { estado: 'detalhando' },
+      // as falhas do detalhamento contam a partir de agora (`turnosDaEtapa`)
+      data: { estado: 'detalhando', detalhandoDesde: agora },
     })
   }
   for (const p of paradas) await pararEtapa(tx, idDe.get(p.chave)!, p.motivo)
@@ -97,11 +105,15 @@ export async function etapasParaDetalhar(tx: Tx, roteiroId: string): Promise<voi
  * Gancho do caminho das demandas: a demanda que acabou de se encerrar (no ar, cancelada, recusada) é filha do
  * plano de uma etapa? Então o roteiro dela anda (`etapasParaDetalhar`), na mesma transação.
  */
-export async function demandaDaEtapaEncerrada(tx: Tx, demandaId: string): Promise<void> {
+export async function demandaDaEtapaEncerrada(
+  tx: Tx,
+  demandaId: string,
+  agora: Date,
+): Promise<void> {
   const d = await tx.demanda.findUnique({
     where: { id: demandaId },
     select: { planoMestre: { select: { etapa: { select: { roteiroId: true } } } } },
   })
   const roteiroId = d?.planoMestre?.etapa?.roteiroId
-  if (roteiroId) await etapasParaDetalhar(tx, roteiroId)
+  if (roteiroId) await etapasParaDetalhar(tx, roteiroId, agora)
 }

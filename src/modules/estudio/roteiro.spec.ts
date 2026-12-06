@@ -8,6 +8,7 @@ import {
 import {
   aplicarDivisao,
   ESTADOS_DA_ETAPA,
+  antecessoras,
   etapasProntas,
   MAX_DIVISOES,
   validarRoteiro,
@@ -259,7 +260,14 @@ describe('etapasProntas', () => {
   it('demanda anterior encerrada sem ir ao ar para a dependente (base_nao_foi_ao_ar)', () => {
     const etapas = [com('e1', 'em_execucao'), com('e2', 'aguardando', ['e1'])]
     const r = etapasProntas(etapas, [no_ar('e1'), { etapaChave: 'e1', encerrada: 'cancelada' }])
-    expect(r).toEqual({ prontas: [], paradas: [{ chave: 'e2', motivo: 'base_nao_foi_ao_ar' }] })
+    // a própria e1 também para: nunca ficaria no ar
+    expect(r).toEqual({
+      prontas: [],
+      paradas: [
+        { chave: 'e1', motivo: 'base_nao_foi_ao_ar' },
+        { chave: 'e2', motivo: 'base_nao_foi_ao_ar' },
+      ],
+    })
   })
   it('só olha as que aguardam: detalhando, paradas, no ar e substituídas ficam como estão', () => {
     const etapas = [
@@ -271,8 +279,45 @@ describe('etapasProntas', () => {
     ]
     expect(etapasProntas(etapas, [no_ar('e3')])).toEqual({ prontas: ['e5'], paradas: [] })
   })
+  it('etapa com demanda própria encerrada sem ir ao ar também para (nunca terminaria)', () => {
+    const etapas = [
+      com('e1', 'em_execucao'),
+      com('e2', 'detalhando'),
+      com('e3', 'aguardando', ['e1']),
+    ]
+    const r = etapasProntas(etapas, [
+      no_ar('e1'),
+      { etapaChave: 'e1', encerrada: 'recusada' },
+      { etapaChave: 'e2', encerrada: null },
+    ])
+    expect(r.prontas).toEqual([])
+    expect(r.paradas).toEqual([
+      { chave: 'e1', motivo: 'base_nao_foi_ao_ar' },
+      { chave: 'e3', motivo: 'base_nao_foi_ao_ar' },
+    ])
+  })
   it('anterior já marcada no_ar vale mesmo sem demandas lidas', () => {
     const etapas = [com('e1', 'no_ar'), com('e2', 'aguardando', ['e1'])]
     expect(etapasProntas(etapas, []).prontas).toEqual(['e2'])
+  })
+})
+
+describe('antecessoras', () => {
+  it('as etapas de que a etapa depende, direta ou indiretamente, em ordem de chave', () => {
+    const etapas = [
+      g(etapa('e1')),
+      g(etapa('e2', { dependeDe: ['e1'] })),
+      g(etapa('e3')),
+      g(etapa('e4', { dependeDe: ['e2'] })),
+      g(etapa('e5', { dependeDe: ['e4', 'e3'] })),
+    ]
+    expect(antecessoras(etapas, 'e4')).toEqual(['e1', 'e2'])
+    expect(antecessoras(etapas, 'e5')).toEqual(['e1', 'e2', 'e3', 'e4'])
+    expect(antecessoras(etapas, 'e3')).toEqual([])
+    expect(antecessoras(etapas, 'e9')).toEqual([])
+  })
+  it('não entra em laço com ciclo', () => {
+    const etapas = [g(etapa('e1', { dependeDe: ['e2'] })), g(etapa('e2', { dependeDe: ['e1'] }))]
+    expect(antecessoras(etapas, 'e1')).toEqual(['e2'])
   })
 })
