@@ -26,6 +26,7 @@ import {
 } from './plano-mestre'
 import { podeVerIdeia } from './model'
 import { planoMestreDaIdeia } from './plano-mestre-leitura'
+import { etapasParaDetalhar } from './etapas-do-roteiro'
 import { validarRoteiro } from './roteiro'
 import { TRAVA_DA_IDEIA } from './service'
 import { painelDoPlano } from './turno-plano-mestre'
@@ -272,11 +273,8 @@ export async function aplicarCriticaDoRoteiro(
   return true
 }
 
-/**
- * Ganchos do detalhamento das etapas sem dependência (Task 12 preenche): chamado no fim da aprovação do roteiro,
- * dentro da mesma transação.
- */
-export async function etapasParaDetalhar(_tx: Tx, _roteiroId: string): Promise<void> {}
+// o andamento das etapas (detalhar, no ar, parar) mora num módulo leve, que o caminho das demandas também usa
+export { etapasParaDetalhar, pararEtapa } from './etapas-do-roteiro'
 
 const ROTEIRO_NAO_ESPERA = 'Este roteiro não está esperando a sua aprovação.'
 const ROTEIRO_MUDOU = (numero: number) =>

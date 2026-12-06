@@ -24,8 +24,13 @@ import { executarFerramenta, MAX_CHAMADAS_POR_TURNO } from './ferramentas-do-flo
 import { escopoPermitido, lerEscopo } from './model'
 import { lerFerramentasDoTurno } from './turno'
 
-/** Turnos do Estúdio que pedem ferramenta ao Flow: a conversa e o `consolidar` do plano mestre (E13a). */
-const TURNOS_COM_FERRAMENTAS: readonly string[] = ['conversar', 'especialista', 'consolidar']
+/** Turnos do Estúdio que pedem ferramenta ao Flow: a conversa, o `consolidar` (E13a) e o `detalhar_etapa`. */
+const TURNOS_COM_FERRAMENTAS: readonly string[] = [
+  'conversar',
+  'especialista',
+  'consolidar',
+  'detalhar_etapa',
+]
 
 type Status = 200 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500
 

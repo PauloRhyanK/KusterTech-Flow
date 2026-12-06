@@ -61,6 +61,7 @@ import {
   aplicarDaConsolidacao,
   aplicarDaCriticaDoPlano,
 } from '@/modules/estudio/turno-plano-mestre'
+import { aplicarDetalhamento } from '@/modules/estudio/turno-da-etapa'
 import { mascararTextos } from '@/modules/estudio/especialistas'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
@@ -1479,7 +1480,8 @@ export async function receberResultadoDoTurno(
           conversa ||
           turno.finalidade === 'especialista' ||
           turno.finalidade === 'consolidar' ||
-          turno.finalidade === 'criticar_plano'
+          turno.finalidade === 'criticar_plano' ||
+          turno.finalidade === 'detalhar_etapa'
         const aplicar = conversa
           ? aplicarDaConversa
           : turno.finalidade === FINALIDADE_DO_ATENDIMENTO
@@ -1494,11 +1496,13 @@ export async function receberResultadoDoTurno(
                     ? aplicarDaConsolidacao
                     : turno.finalidade === 'criticar_plano'
                       ? aplicarDaCriticaDoPlano
-                      : turno.finalidade === 'planejar'
-                        ? aplicarDoPlanejador
-                        : turno.finalidade === 'testar'
-                          ? aplicarDoTeste
-                          : aplicarDoCritico
+                      : turno.finalidade === 'detalhar_etapa'
+                        ? aplicarDetalhamento
+                        : turno.finalidade === 'planejar'
+                          ? aplicarDoPlanejador
+                          : turno.finalidade === 'testar'
+                            ? aplicarDoTeste
+                            : aplicarDoCritico
         // revisão do #384: o agente do Estúdio pode ter lido um segredo (código do projeto, reunião) e copiado na
         // resposta; todo texto livre sai mascarado antes de gravar (o HTML de tela e os arquivos ficam como vieram)
         // o atendente leu o repositório: a resposta dele também sai mascarada

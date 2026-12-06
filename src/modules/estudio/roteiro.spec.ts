@@ -8,6 +8,7 @@ import {
 import {
   aplicarDivisao,
   ESTADOS_DA_ETAPA,
+  etapasProntas,
   MAX_DIVISOES,
   validarRoteiro,
   type EtapaGuardada,
@@ -216,5 +217,62 @@ describe('aplicarDivisao', () => {
     const antes = JSON.stringify(b)
     aplicarDivisao(b, 'e3', novas)
     expect(JSON.stringify(b)).toBe(antes)
+  })
+})
+
+describe('etapasProntas', () => {
+  const com = (chave: string, estado: EtapaGuardada['estado'], dependeDe: string[] = []) => ({
+    ...g(etapa(chave, { dependeDe })),
+    estado,
+  })
+  const no_ar = (etapaChave: string) => ({ etapaChave, encerrada: 'no_ar' })
+
+  it('etapa livre aguardando fica pronta', () => {
+    expect(etapasProntas([com('e1', 'aguardando')], [])).toEqual({ prontas: ['e1'], paradas: [] })
+  })
+  it('dependente só fica pronta quando todas as demandas da anterior estão no ar', () => {
+    const etapas = [com('e1', 'em_execucao'), com('e2', 'aguardando', ['e1'])]
+    expect(etapasProntas(etapas, [no_ar('e1'), { etapaChave: 'e1', encerrada: null }])).toEqual({
+      prontas: [],
+      paradas: [],
+    })
+    expect(etapasProntas(etapas, [no_ar('e1'), no_ar('e1')])).toEqual({
+      prontas: ['e2'],
+      paradas: [],
+    })
+  })
+  it('anterior sem demanda ainda (detalhando) não libera a dependente', () => {
+    const etapas = [com('e1', 'detalhando'), com('e2', 'aguardando', ['e1'])]
+    expect(etapasProntas(etapas, [])).toEqual({ prontas: [], paradas: [] })
+  })
+  it('precisa de todas as dependências no ar', () => {
+    const etapas = [
+      com('e1', 'em_execucao'),
+      com('e2', 'em_execucao'),
+      com('e3', 'aguardando', ['e1', 'e2']),
+    ]
+    expect(
+      etapasProntas(etapas, [no_ar('e1'), { etapaChave: 'e2', encerrada: null }]).prontas,
+    ).toEqual([])
+    expect(etapasProntas(etapas, [no_ar('e1'), no_ar('e2')]).prontas).toEqual(['e3'])
+  })
+  it('demanda anterior encerrada sem ir ao ar para a dependente (base_nao_foi_ao_ar)', () => {
+    const etapas = [com('e1', 'em_execucao'), com('e2', 'aguardando', ['e1'])]
+    const r = etapasProntas(etapas, [no_ar('e1'), { etapaChave: 'e1', encerrada: 'cancelada' }])
+    expect(r).toEqual({ prontas: [], paradas: [{ chave: 'e2', motivo: 'base_nao_foi_ao_ar' }] })
+  })
+  it('só olha as que aguardam: detalhando, paradas, no ar e substituídas ficam como estão', () => {
+    const etapas = [
+      com('e1', 'detalhando'),
+      com('e2', 'parada'),
+      com('e3', 'no_ar'),
+      com('e4', 'substituida'),
+      com('e5', 'aguardando', ['e3']),
+    ]
+    expect(etapasProntas(etapas, [no_ar('e3')])).toEqual({ prontas: ['e5'], paradas: [] })
+  })
+  it('anterior já marcada no_ar vale mesmo sem demandas lidas', () => {
+    const etapas = [com('e1', 'no_ar'), com('e2', 'aguardando', ['e1'])]
+    expect(etapasProntas(etapas, []).prontas).toEqual(['e2'])
   })
 })

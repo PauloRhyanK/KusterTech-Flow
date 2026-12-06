@@ -357,7 +357,10 @@ async function limiteDoTurno(turnoId: string): Promise<number> {
     select: { finalidade: true, ferramentas: true },
   })
   if (turno?.finalidade === 'desenhar') return LIMITE_DO_CORPO_DO_DESENHO
-  if (turno?.finalidade === 'consolidar') return LIMITE_DO_CORPO_DO_CONSOLIDAR
+  // o detalhamento de uma etapa responde um plano mestre do mesmo tamanho
+  if (turno?.finalidade === 'consolidar' || turno?.finalidade === 'detalhar_etapa') {
+    return LIMITE_DO_CORPO_DO_CONSOLIDAR
+  }
   if (turno?.finalidade !== 'conversar') return LIMITE_DO_CORPO_DO_TURNO
   const liberadas = (turno.ferramentas as { liberadas?: unknown } | null)?.liberadas
   return Array.isArray(liberadas) && liberadas.includes('diagramas_e_telas')

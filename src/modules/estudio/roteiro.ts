@@ -171,3 +171,33 @@ export function aplicarDivisao(
     ...criadas,
   ]
 }
+
+/**
+ * Quais etapas que aguardam podem ser detalhadas agora (spec 3.4): a etapa sem dependência fica pronta; a que
+ * depende, só quando cada etapa de que depende está no ar (marcada `no_ar`, ou com demandas e todas
+ * `encerrada = 'no_ar'`). Se alguma demanda de uma dependência foi encerrada sem ir ao ar (cancelada, recusada), a
+ * etapa para (`base_nao_foi_ao_ar`, spec 3.5): o roteiro não avança sobre uma base que não existe. Só as etapas
+ * `aguardando` entram; as demais ficam como estão.
+ */
+export function etapasProntas(
+  etapas: readonly EtapaGuardada[],
+  demandas: readonly { etapaChave: string; encerrada: string | null }[],
+): { prontas: string[]; paradas: { chave: string; motivo: 'base_nao_foi_ao_ar' }[] } {
+  const porChave = new Map(etapas.map((e) => [e.chave, e]))
+  const daEtapa = (chave: string) => demandas.filter((d) => d.etapaChave === chave)
+  const noAr = (chave: string) => {
+    if (porChave.get(chave)?.estado === 'no_ar') return true
+    const ds = daEtapa(chave)
+    return ds.length > 0 && ds.every((d) => d.encerrada === 'no_ar')
+  }
+  const semBase = (chave: string) =>
+    daEtapa(chave).some((d) => d.encerrada !== null && d.encerrada !== 'no_ar')
+  const prontas: string[] = []
+  const paradas: { chave: string; motivo: 'base_nao_foi_ao_ar' }[] = []
+  for (const e of etapas) {
+    if (e.estado !== 'aguardando') continue
+    if (e.dependeDe.some(semBase)) paradas.push({ chave: e.chave, motivo: 'base_nao_foi_ao_ar' })
+    else if (e.dependeDe.every(noAr)) prontas.push(e.chave)
+  }
+  return { prontas, paradas }
+}

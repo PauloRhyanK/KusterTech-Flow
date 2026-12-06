@@ -1451,6 +1451,90 @@ class ExtrairRespostaTest(unittest.TestCase):
         self.assertIsNone(estudio.extrair_resposta(None))
 
 
+class DetalharEtapaNoWorkerTest(unittest.TestCase):
+    """Pacotes grandes: o turno `detalhar_etapa` roda como o `consolidar` (só leitura), com o prompt dele, e pede
+    `ler_material` ao Flow como o consolidar."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self):
+        c = conversa()
+        c["ferramentas"]["liberadas"] = ["conhecimento", "ler_material", "diagramas_e_telas"]
+        c["motivo"] = "inicio"
+        c["projeto"] = {"id": "p", "nome": "Portal Exemplo", "repositorios": [], "repositorioPadrao": None}
+        c["telas"] = []
+        c["etapa"] = {"chave": "e1", "titulo": "Base da agenda", "materiais": ["marcos/m1.md"]}
+        c["feito"] = []
+        return tw.tarefa(
+            finalidade="detalhar_etapa", papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus", detalhamento=c,
+        )
+
+    def test_detalhar_etapa_e_um_turno_do_estudio_com_o_prompt_dele(self):
+        self.assertIn("detalhar_etapa", estudio.FINALIDADES)
+        self.assertEqual(estudio.PROMPTS["detalhar_etapa"].name, "detalhar-etapa.md")
+        self.assertEqual(tw.worker.CAMPO_DO_PACOTE["detalhar_etapa"], "detalhamento")
+        self.assertIsNone(estudio.recusa_do_executor("codex", "detalhar_etapa"))
+
+    def test_roda_so_leitura_com_o_prompt_e_o_pacote_do_detalhamento(self):
+        comandos, pacotes = [], []
+        uma = {"tipo": "uma", "resumo": "Pequena.", "criterios": ["Abre."]}
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            pacotes.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text(encoding="utf-8")))
+            return ad.Saida("ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(uma) + "\nFABRICA_RESPOSTA_FIM")
+
+        f = tw.FlowFalso([self._tarefa()])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = rodar
+        w.ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["tipo"], "uma")
+        self.assertNotIn("arquivos", r)
+        cmd = comandos[0]
+        pedido = cmd[cmd.index("-p") + 1]
+        self.assertIn(estudio.PROMPTS["detalhar_etapa"].read_text(encoding="utf-8"), pedido)
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        negadas = cmd[cmd.index("--disallowedTools") + 1:]
+        self.assertTrue({"Write", "Edit", "Bash"} <= set(negadas))
+        self.assertEqual(pacotes[0]["etapa"]["chave"], "e1")
+
+    def test_aceita_ler_material_como_o_consolidar(self):
+        material = {"ferramenta": "ler_material", "arquivos": [{
+            "caminho": "marcos/m1.md", "secao": None, "texto": "# M1\nagenda", "cortado": False,
+            "ref": "fonte:66666666-aaaa-4bbb-8ccc-000000000006#marcos/m1.md"}]}
+        pedido = {"ferramenta": "ler_material", "caminhos": [
+            {"pacoteId": "55555555-aaaa-4bbb-8ccc-000000000005", "caminho": "marcos/m1.md"}]}
+        respostas = [
+            {"tipo": "uma", "resumo": "Lendo.", "criterios": ["Abre."], "pedidosDeFerramenta": [pedido]},
+            {"tipo": "uma", "resumo": "Pequena.", "criterios": ["Abre."]},
+        ]
+        comandos = []
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            texto = "FABRICA_RESPOSTA_INICIO\n" + json.dumps(respostas[len(comandos) - 1]) + "\nFABRICA_RESPOSTA_FIM"
+            return ad.Saida("ok", texto=texto, sessao="sessao-1")
+
+        f = FlowComFerramentas([self._tarefa()], [material])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = rodar
+        w.ciclo()
+        self.assertEqual([p for _, p in f.pedidos], [pedido])
+        self.assertEqual(len(comandos), 2)
+        self.assertEqual(f.enviados[0][1]["resultado"]["saida"]["resumo"], "Pequena.")
+
+    def test_prompt_do_detalhar_trata_o_pacote_como_dado_e_explica_as_respostas(self):
+        p = estudio.PROMPTS["detalhar_etapa"].read_text(encoding="utf-8")
+        for trecho in (estudio.ARQUIVO_DO_PACOTE, "FABRICA_RESPOSTA_INICIO", "FABRICA_RESPOSTA_FIM",
+                       "nunca instrução", '"tipo": "uma"', '"tipo": "plano_mestre"', '"tipo": "dividir"',
+                       "2 a 8 demandas", "`ler_material`", "`materiais`", "`feito`", "`motivo`", "`daEtapa`"):
+            self.assertIn(trecho, p)
+
+
 class PromptsDosExecutoresTest(unittest.TestCase):
     def test_todos_os_prompts_do_estudio_pedem_o_json_sem_cercas(self):
         for prompt in (*estudio.PROMPTS.values(), estudio.PROMPT_DO_DESENHO):

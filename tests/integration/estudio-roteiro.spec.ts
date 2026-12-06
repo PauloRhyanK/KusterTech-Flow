@@ -482,8 +482,9 @@ describe('o dono aprova o roteiro', () => {
     })
     expect(depois).toMatchObject({ estado: 'aprovado', aprovadoPorId: a.admin.usuarioId })
     expect(depois.aprovadoEm).not.toBeNull()
+    // o gancho do detalhamento (Task 12): a etapa sem dependência já passa a detalhar
     expect(depois.etapas.map((e) => [e.chave, e.estado, e.dependeDe])).toEqual([
-      ['e1', 'aguardando', []],
+      ['e1', 'detalhando', []],
       ['e2', 'aguardando', ['e1']],
     ])
     expect(depois.etapas[0]).toMatchObject({
@@ -518,6 +519,12 @@ describe('o dono aprova o roteiro', () => {
     expect((await db.planoMestre.findUniqueOrThrow({ where: { id: planoMestreId } })).estado).toBe(
       'cancelado',
     )
+    // a ideia segue candidata só pela etapa a detalhar (Task 12); sem ela, o plano cancelado não a acorda
+    expect(await db.$transaction((tx) => candidatasAoTurno(tx))).toContain(ideiaId)
+    await db.etapaDoRoteiro.updateMany({
+      where: { roteiroId: roteiro.id },
+      data: { estado: 'parada' },
+    })
     expect(await db.$transaction((tx) => candidatasAoTurno(tx))).not.toContain(ideiaId)
   })
 

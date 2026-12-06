@@ -101,6 +101,7 @@ export const DO_ESTUDIO = [
   'especialista',
   'consolidar',
   'criticar_plano',
+  'detalhar_etapa',
 ] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
@@ -779,6 +780,14 @@ export async function candidatasAoTurno(tx: Tx): Promise<string[]> {
           JOIN "PlanoMestre" pm ON pm."ideiaId" = ro."ideiaId" AND pm."etapaId" IS NULL
           WHERE ro."ideiaId" = i."id" AND ro."estado" IN ('consolidando', 'criticando')
             AND pm."estado" <> 'cancelado'
+        )
+        -- etapa do roteiro aprovado para detalhar, ou com o plano dela se fechando (turno detalhar_etapa)
+        OR EXISTS (
+          SELECT 1 FROM "Roteiro" ro
+          JOIN "EtapaDoRoteiro" et ON et."roteiroId" = ro."id"
+          LEFT JOIN "PlanoMestre" pe ON pe."etapaId" = et."id"
+          WHERE ro."ideiaId" = i."id" AND ro."estado" = 'aprovado' AND et."estado" = 'detalhando'
+            AND (pe."id" IS NULL OR pe."estado" IN ('consolidando', 'em_critica'))
         )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (

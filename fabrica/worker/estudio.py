@@ -80,16 +80,19 @@ FERRAMENTAS_DO_DESENHO = ("Read", "Glob", "Grep", f"Write(./{ARQUIVO_DA_TELA})",
 PROMPT_DO_ESPECIALISTA = pathlib.Path(__file__).resolve().parent / "prompts" / "especialista.md"
 # turno `criticar_plano` (E15a): o crítico do plano mestre só lê (sem web, sem ferramentas do Flow, sem escrita)
 PROMPT_DO_CRITICO_DO_PLANO = pathlib.Path(__file__).resolve().parent / "prompts" / "criticar-plano-mestre.md"
+# turno `detalhar_etapa` (pacotes grandes): detalha uma etapa do roteiro aprovado, só leitura, como o consolidar
+PROMPT_DO_DETALHAR_ETAPA = pathlib.Path(__file__).resolve().parent / "prompts" / "detalhar-etapa.md"
 # o prompt de cada turno que roda pelo `turno`
 PROMPTS = {
     "conversar": PROMPT,
     "especialista": PROMPT_DO_ESPECIALISTA,
     "consolidar": PROMPT_DO_CONSOLIDAR,
     "criticar_plano": PROMPT_DO_CRITICO_DO_PLANO,
+    "detalhar_etapa": PROMPT_DO_DETALHAR_ETAPA,
 }
 
 # os turnos do Estúdio que Codex e Antigravity fazem (E22); planejar, criticar e revisar continuam só do Claude
-FINALIDADES = ("conversar", "especialista", "consolidar", "criticar_plano", "desenhar")
+FINALIDADES = ("conversar", "especialista", "consolidar", "criticar_plano", "detalhar_etapa", "desenhar")
 NOME_DO_EXECUTOR = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 # quem pode escrever no turno (desenhar, ou "Diagramas e Canvas" na conversa) sem afrouxar o isolamento
 ESCREVEM = ("claude", "codex")
@@ -632,7 +635,9 @@ def turno(tarefa: dict, ws, url, base, cabecalho, rodar_agente, claude: str, mod
         # só a conversa grava desenhos: o especialista e o consolidar nunca, mesmo com "diagramas_e_telas"
         desenhos = (prompt == PROMPT and not especialista and desenhos_liberados(conversa)
                     and executor in ESCREVEM)
-        limite = LIMITE_DA_SAIDA_DO_CONSOLIDAR if prompt == PROMPT_DO_CONSOLIDAR else planejamento.LIMITE_DA_SAIDA
+        # o detalhamento de uma etapa responde um plano mestre do mesmo tamanho do consolidar
+        grande = prompt in (PROMPT_DO_CONSOLIDAR, PROMPT_DO_DETALHAR_ETAPA)
+        limite = LIMITE_DA_SAIDA_DO_CONSOLIDAR if grande else planejamento.LIMITE_DA_SAIDA
         modo = "escrita" if desenhos else "leitura"
         # as mesmas opções (isolamento, web, MCP do navegador) em todas as rodadas; o crítico do plano mestre nunca
         # tem web nem navegador, diga o pacote o que disser

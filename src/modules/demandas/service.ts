@@ -26,6 +26,7 @@ import {
 import { hashDoTokenDaFabrica, validarNomeDaFonteDaFabrica } from '@/modules/fabrica/model'
 import { aplicarEventoDeParte, conferirPartesDaEtapa, criarParteDeEntrada } from './partes-service'
 import { fecharDemandaSeNoAr, travarDemandas } from './partes-no-ar'
+import { demandaDaEtapaEncerrada } from '@/modules/estudio/etapas-do-roteiro'
 import { EVENTOS_DA_RESSALVA, EVENTO_RESSALVA_EM_RESOLUCAO, ressalvaDaDemanda } from './ressalva'
 import { DESTINOS, NIVEIS, TIPOS, PREFIXO_DO_TOKEN_DE_DEMANDAS } from './contrato'
 import { LIMITE_DA_MENSAGEM as LIMITE_DA_MENSAGEM_DO_ANDAMENTO } from '@/modules/relatos/contrato'
@@ -792,6 +793,8 @@ export async function registrarEventoNa(
       data: { versao: r.estado.versaoDoDesenho },
     })
   }
+  // A filha do plano de uma etapa do roteiro se encerrou (no ar, cancelada): o roteiro anda junto (spec 3.4).
+  if (r.estado.encerrada && !estado.encerrada) await demandaDaEtapaEncerrada(tx, e.demandaId)
   // Entrou na etapa "No ar" com todas as partes já no ar: fecha na mesma transação.
   if (
     !r.estado.encerrada &&

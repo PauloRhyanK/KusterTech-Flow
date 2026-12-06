@@ -58,6 +58,7 @@ CAMPO_DO_PACOTE = {
     "especialista": "especialista",
     "consolidar": "consolidacao",
     "criticar_plano": "criticaDoPlano",
+    "detalhar_etapa": "detalhamento",
 }
 CONFERIR_CONTAS_S = 600
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
