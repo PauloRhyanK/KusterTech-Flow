@@ -280,17 +280,15 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="font-medium text-text-primary">{a.nome}</p>
-                    <p className="truncate text-sm text-text-secondary">{a.resumo}</p>
-                  </div>
-                  {a.portatil && (
-                    <span
-                      className={`flex-none rounded-full border px-2 py-0.5 text-[11px] ${
-                        a.estado === 'dormindo'
-                          ? 'border-atencao/50 text-atencao'
-                          : 'border-border text-text-tertiary'
-                      }`}
+                    <p
+                      className={`text-sm ${a.estado === 'dormindo' ? 'text-atencao' : 'text-text-secondary'}`}
                     >
-                      {a.estado === 'dormindo' ? 'dormindo' : 'portátil'}
+                      {a.resumo}
+                    </p>
+                  </div>
+                  {a.portatil && a.estado !== 'dormindo' && (
+                    <span className="flex-none rounded-full border border-border px-2 py-0.5 text-[11px] text-text-tertiary">
+                      portátil
                     </span>
                   )}
                 </div>
@@ -303,6 +301,7 @@ export function PainelDeOperacao({ painel }: { painel: Painel }) {
                           <span className="flex-none text-text-secondary">{m.nome}</span>
                         )}
                         <span
+                          title={m.texto}
                           className={`min-w-0 truncate ${
                             m.estado === 'fora_do_ar' ? 'text-text-tertiary' : 'text-text-primary'
                           }`}

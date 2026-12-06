@@ -206,9 +206,10 @@ describe('PainelDeOperacao', () => {
     expect(mac).toHaveAttribute('data-estado', 'dormindo')
     expect(within(mac).getByText(/^Dormindo · espera até \d\d:\d\d$/)).toBeInTheDocument()
     expect(within(mac).getByText('Parou em · filtro · Busca')).toBeInTheDocument()
-    expect(within(mac).getByText('dormindo')).toBeInTheDocument()
+    expect(within(mac).queryByText('portátil')).not.toBeInTheDocument()
     const oficina = screen.getByText('oficina').closest('li')!
     expect(within(oficina).getByText('oficina-1')).toBeInTheDocument()
+    expect(within(oficina).queryByText('portátil')).not.toBeInTheDocument()
     expect(within(oficina).getByText('1 worker · 0 trabalhando')).toBeInTheDocument()
   })
 })
