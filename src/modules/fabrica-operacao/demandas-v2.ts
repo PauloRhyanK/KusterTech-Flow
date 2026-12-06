@@ -75,8 +75,6 @@ export interface FotoDaDemandaV2 {
   travasEmitidas: number
   /** Há uma revisão nova do plano esperando validação, crítica ou o dono: a demanda espera. */
   replanejando?: boolean
-  /** Ninguém para assinar o pedido de publicação (aprovado pela política e demanda sem autor). */
-  semResponsavel?: boolean
   /** A etapa de desenho do plano (a primeira), quando há. */
   desenho?: {
     estado: EstadoDaEtapa

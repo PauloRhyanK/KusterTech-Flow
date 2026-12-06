@@ -66,7 +66,6 @@ describe('proximoPasso', () => {
     const p = proximoPasso(
       foto({
         marco: 'entregue',
-        semResponsavel: true,
         parte: { ...foto().parte, estado: 'FEITA', commitAlvo: SHA1 },
       }),
     )
@@ -97,7 +96,6 @@ describe('proximoPasso', () => {
     const p = proximoPasso(
       foto({
         marco: 'entregue',
-        semResponsavel: true,
         espera: 'travada',
         esperaMotivo:
           'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.',

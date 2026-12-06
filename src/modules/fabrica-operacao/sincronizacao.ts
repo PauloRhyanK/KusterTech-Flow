@@ -340,7 +340,6 @@ async function fotografar(demandaId: string): Promise<{
       ultimaTrava: trava?.idExterno.slice(`v2:${demandaId}:`.length) ?? null,
       travasEmitidas,
       replanejando: (d.planoOperacional?._count.revisoes ?? 0) > 0,
-      semResponsavel: (revisao?.aprovadaPorId ?? d.criadaPorId ?? null) === null,
       desenho: etapaDeDesenho
         ? {
             estado: etapaDeDesenho.estado as EstadoDaEtapa,
@@ -389,7 +388,12 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     // com o commit do merge; a demanda fecha pelo mesmo caminho da fila (`fecharDemandaSeNoAr`).
     if (config === null) {
       const { count } = await db.parteDaDemanda.updateMany({
-        where: { id: parteId, estado: { in: ['FEITA', 'PUBLICANDO'] } },
+        // NAO_CHEGOU sem pedido: a parte passou do prazo esperando (ex.: as telas à espera da conferência)
+        where: {
+          id: parteId,
+          estado: { in: ['FEITA', 'PUBLICANDO', 'NAO_CHEGOU'] },
+          pedidoId: null,
+        },
         data: {
           estado: 'NO_AR',
           noArEm: agora,

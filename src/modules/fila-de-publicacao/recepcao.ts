@@ -75,7 +75,6 @@ type Chegada =
   | { tipo: 'dispensado'; id: string; motivo: string; atendidoPor: string | null }
   | { tipo: 'recusado'; id: string; motivo: string }
 
-/** Quem pediu: uma fonte (token) ou uma pessoa ("Publicar agora"). */
 /**
  * Quem pede: uma fonte (token), um usuário, ou o próprio Flow (`sistema`), quando a Fábrica entrega uma demanda
  * sem responsável (PR de sessão com plano aprovado pela política). O pedido do sistema não tem usuário nem fonte e
@@ -230,6 +229,19 @@ async function ligarParte(
         ...(atual.commitAlvo === null && pedido.commit ? { commitAlvo: pedido.commit } : {}),
       },
     })
+    // a parte saiu do "não chegou" (o pedido foi feito agora): sem outra parte nesse estado, a demanda sai do
+    // grupo "Não chegou" em vez de ficar lá enquanto espera a publicação
+    if (atual.estado === 'NAO_CHEGOU') {
+      const restam = await tx.parteDaDemanda.count({
+        where: { demandaId: parte.demandaId, estado: 'NAO_CHEGOU' },
+      })
+      if (restam === 0) {
+        await tx.demanda.updateMany({
+          where: { id: parte.demandaId },
+          data: { naoChegouDesde: null },
+        })
+      }
+    }
   } else {
     return
   }

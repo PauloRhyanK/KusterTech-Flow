@@ -211,6 +211,67 @@ describe('sincronizarDemandasV2', () => {
     expect(pedido).toMatchObject({ commit: SHA, usuarioId: null, fonteId: null, estado: 'NA_FILA' })
   })
 
+  describe('parte que virou "não chegou" só por esperar o pedido de publicação', () => {
+    async function entregueSemPedido(comFila: boolean) {
+      if (comFila) {
+        await db.configuracaoDePublicacao.update({
+          where: { repositorioId },
+          data: { workflow: 'deploy.yml', deployAutomatico: false, urlDaVersao: null },
+        })
+      } else {
+        await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
+      }
+      const id = await demandaComPlano()
+      await sincronizarDemandasV2(AGORA)
+      // a demanda já está em "entregue", com a parte que passou do prazo sem pedido
+      await db.demanda.update({
+        where: { id },
+        data: {
+          etapaAtual: 'entregue',
+          concluidas: ['recebida', 'planejada', 'desenvolvida'],
+          naoChegouDesde: AGORA,
+        },
+      })
+      await db.etapaOperacional.updateMany({ data: { estado: 'mergeada', prUrl: PR } })
+      await db.parteDaDemanda.updateMany({
+        where: { demandaId: id },
+        data: {
+          estado: 'NAO_CHEGOU',
+          chegaAoAr: 'PUBLICACAO',
+          commitAlvo: SHA,
+          pedidoId: null,
+          feitaEm: AGORA,
+          naoChegouEm: AGORA,
+        },
+      })
+      return id
+    }
+
+    test('com fila de publicação: o pedido sai, a parte vai a publicando e a demanda sai do "Não chegou"', async () => {
+      const id = await entregueSemPedido(true)
+      await sincronizarDemandasV2(AGORA)
+      const d = await db.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { espera: true, naoChegouDesde: true, partes: true },
+      })
+      expect(d.espera).toBeNull()
+      expect(d.naoChegouDesde).toBeNull()
+      expect(d.partes[0]).toMatchObject({ estado: 'PUBLICANDO' })
+      expect(await db.pedidoDePublicacao.count({ where: { demandaId: id } })).toBe(1)
+      // o ciclo seguinte não pede de novo
+      await sincronizarDemandasV2(AGORA)
+      expect(await db.pedidoDePublicacao.count({ where: { demandaId: id } })).toBe(1)
+    })
+
+    test('sem publicação configurada: fica no ar ao mergear, sem parar em silêncio', async () => {
+      const id = await entregueSemPedido(false)
+      await sincronizarDemandasV2(AGORA)
+      const d = await demanda(id)
+      expect(d.partes[0]).toMatchObject({ estado: 'NO_AR', commitNoAr: SHA })
+      expect(d.espera).toBeNull()
+    })
+  })
+
   test('repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6)', async () => {
     await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
     const id = await demandaComPlano()
