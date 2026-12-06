@@ -81,3 +81,25 @@ describe('plano mestre: índice parcial por ideia sem etapa', () => {
     expect(e1!.origemId).toBeNull()
   })
 })
+
+describe('apagar com plano de etapa', () => {
+  test('apagar a ideia com roteiro, etapa e plano da etapa funciona (cascata)', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    const [e1] = await roteiroComEtapas(ideiaId, ['e1'])
+    await db.planoMestre.create({ data: { ...dadosDoPlano(ideiaId, a), etapaId: e1!.id } })
+    await db.ideia.delete({ where: { id: ideiaId } })
+    expect(await db.planoMestre.count({ where: { ideiaId } })).toBe(0)
+    expect(await db.etapaDoRoteiro.count({ where: { id: e1!.id } })).toBe(0)
+  })
+
+  test('apagar só a etapa com plano é recusado: o plano não vira o plano da ideia', async () => {
+    const ideiaId = await ideiaEmConversa(a)
+    const [e1] = await roteiroComEtapas(ideiaId, ['e1'])
+    const plano = await db.planoMestre.create({
+      data: { ...dadosDoPlano(ideiaId, a), etapaId: e1!.id },
+    })
+    await expect(db.etapaDoRoteiro.delete({ where: { id: e1!.id } })).rejects.toThrow()
+    expect(await planoMestreDaIdeia(db, ideiaId)).toBeNull()
+    expect((await planoMestreDaEtapa(db, e1!.id))?.id).toBe(plano.id)
+  })
+})
