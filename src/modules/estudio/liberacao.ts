@@ -14,10 +14,12 @@ import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { abrirDemanda, TRAVA_DOS_EVENTOS_SQL } from '@/modules/demandas/service'
+import type { EtapaParadaNaPilha } from '@/modules/decidir/model'
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import { respostaDaConsolidacaoSchema } from './contrato'
 import { nivelDaTela } from './model'
 import { liberacoes, seguradaPor, type FilhaNaFoto, type Liberacao } from './plano-mestre'
+import { textoDaParada } from './roteiro'
 import { consolidarNaTransacao, TRAVA_DA_IDEIA } from './service'
 
 type Tx = Prisma.TransactionClient
@@ -261,7 +263,8 @@ export async function liberarDemandasDosPlanos(
   let liberadas = 0
   for (const p of aprovados) liberadas += await liberarDoPlano(p.id, p.ideiaId, agora)
   const umas = await db.planoMestre.findMany({
-    where: { estado: 'uma_demanda', ideia: { estado: 'explorando' } },
+    // a `uma` de uma etapa do roteiro abre pela aprovação sozinha da etapa (`abrirEtapasAprovadas`), nunca aqui
+    where: { estado: 'uma_demanda', etapaId: null, ideia: { estado: 'explorando' } },
     select: { id: true, ideiaId: true },
     orderBy: { atualizadoEm: 'asc' },
   })
@@ -329,4 +332,44 @@ export async function filhasSegurasEsperandoODono(): Promise<PlanejamentoEsperan
     }
   }
   return cartoes
+}
+
+/**
+ * As etapas de roteiro paradas (spec 3.5): um cartão por etapa, com o motivo em português, até o dono retomar
+ * (`retomarEtapa`). Leitura interna do servidor (sem sujeito), como `filhasSegurasEsperandoODono`: quem expuser
+ * precisa autorizar.
+ */
+export async function etapasParadasEsperandoODono(): Promise<EtapaParadaNaPilha[]> {
+  const etapas = await db.etapaDoRoteiro.findMany({
+    where: {
+      estado: 'parada',
+      roteiro: { estado: 'aprovado', ideia: { estado: 'explorando' } },
+    },
+    orderBy: [{ paradaEm: 'asc' }, { chave: 'asc' }],
+    select: {
+      id: true,
+      chave: true,
+      titulo: true,
+      motivoDaParada: true,
+      paradaEm: true,
+      detalhandoDesde: true,
+      roteiro: {
+        select: {
+          aprovadoEm: true,
+          ideia: { select: { id: true, titulo: true, projeto: { select: { nome: true } } } },
+        },
+      },
+    },
+  })
+  return etapas.map((e) => ({
+    etapaId: e.id,
+    ideiaId: e.roteiro.ideia.id,
+    chave: e.chave,
+    titulo: e.titulo,
+    ideia: e.roteiro.ideia.titulo,
+    projeto: e.roteiro.ideia.projeto?.nome ?? null,
+    motivo: textoDaParada(e.motivoDaParada ?? ''),
+    // as paradas de antes do `paradaEm` (Task 12) ficam no instante mais próximo que se sabe
+    desde: e.paradaEm ?? e.detalhandoDesde ?? e.roteiro.aprovadoEm ?? new Date(0),
+  }))
 }

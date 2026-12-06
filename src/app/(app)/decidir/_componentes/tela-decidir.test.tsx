@@ -9,6 +9,7 @@ import {
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
+  retomarEtapaAcao,
 } from '../actions'
 import { TelaDecidir } from './tela-decidir'
 
@@ -24,6 +25,7 @@ vi.mock('../actions', () => ({
   pularAcao: vi.fn(async () => ({})),
   amanhaAcao: vi.fn(async () => ({})),
   trazerDeVoltaAcao: vi.fn(async () => ({})),
+  retomarEtapaAcao: vi.fn(async () => ({})),
 }))
 
 function item(n: number): ItemDaPilha {
@@ -409,6 +411,73 @@ describe('TelaDecidir', () => {
       expect(fetchMock).not.toHaveBeenCalled()
     },
   )
+
+  test('etapa parada: o motivo, o link da ideia e "Retomar etapa", sem conversa nem compositor', async () => {
+    const etapa: ItemDaPilha = {
+      ...item(8),
+      chave: 'etapa:et1:1795600000000',
+      tipo: 'etapa_parada',
+      titulo: 'Etapa e2: Painel da recepção',
+      pergunta: 'A etapa parou. Resolva o motivo e retome.',
+      projeto: 'Projeto Alfa',
+      repositorio: 'Estúdio',
+      linha: 'Estúdio · Agenda online · há 2 h',
+      planejamento: {
+        contexto: 'A etapa precisa de uma tela que ainda não foi aprovada.',
+        opcoes: [],
+        rotulo: 'POR QUE PAROU',
+      },
+      ref: { tipo: 'etapa', etapaId: 'et1', href: '/estudio/id1' },
+    }
+    vi.mocked(abrirItemAcao).mockClear()
+    vi.mocked(retomarEtapaAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[etapa, item(1)]}
+        guardados={[]}
+        conversas={{}}
+        inicial={null}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Etapa e2: Painel da recepção' }),
+    ).toBeVisible()
+    expect(
+      screen.getByText('A etapa precisa de uma tela que ainda não foi aprovada.'),
+    ).toBeVisible()
+    expect(screen.getByText('POR QUE PAROU')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Abrir a ideia' })).toHaveAttribute(
+      'href',
+      '/estudio/id1',
+    )
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(abrirItemAcao).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retomar etapa' }))
+    })
+    expect(retomarEtapaAcao).toHaveBeenCalledWith('et1')
+  })
+
+  test('etapa parada: o erro do Retomar aparece no cartão', async () => {
+    vi.mocked(retomarEtapaAcao).mockResolvedValueOnce({ erro: 'Esta etapa não está parada.' })
+    const etapa: ItemDaPilha = {
+      ...item(8),
+      chave: 'etapa:et1:1795600000000',
+      tipo: 'etapa_parada',
+      titulo: 'Etapa e2: Painel da recepção',
+      planejamento: { contexto: 'Motivo.', opcoes: [], rotulo: 'POR QUE PAROU' },
+      ref: { tipo: 'etapa', etapaId: 'et1', href: '/estudio/id1' },
+    }
+    render(<TelaDecidir itens={[etapa]} guardados={[]} conversas={{}} inicial={null} podeAgir />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retomar etapa' }))
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta etapa não está parada.')
+  })
 
   test('decisão da Fábrica: o cabeçalho usa a frase do corpo; o toque numa opção envia a resposta e pede o cartão, uma vez só', async () => {
     const decisao: ItemDaPilha = {

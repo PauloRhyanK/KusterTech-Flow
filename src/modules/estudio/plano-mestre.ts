@@ -99,6 +99,15 @@ export interface ContextoDoPlanoMestre {
 
 export const MOTIVO_DA_UMA_COM_PENDENCIA = 'Responda o que está esperando você antes de consolidar.'
 
+/** As telas das demandas sem desenho aprovado no contexto (ou com versão nova esperando o dono), ordenadas. */
+export function telasSemDesenho(
+  p: Pick<PlanoMestreProposto, 'demandas'>,
+  ctx: Pick<ContextoDoPlanoMestre, 'telasAprovadas'>,
+): string[] {
+  const sem = p.demandas.flatMap((d) => d.telas).filter((t) => !ctx.telasAprovadas.has(t))
+  return [...new Set(sem)].sort()
+}
+
 /** Problemas em português; [] = válido. */
 export function validarPlanoMestre(p: PlanoMestreProposto, ctx: ContextoDoPlanoMestre): string[] {
   const problemas: string[] = []
@@ -137,7 +146,7 @@ export function validarPlanoMestre(p: PlanoMestreProposto, ctx: ContextoDoPlanoM
   const telasUsadas = new Set<string>()
   let telaRepetida = false
   for (const d of p.demandas) {
-    if (d.telas.some((t) => !ctx.telasAprovadas.has(t))) {
+    if (telasSemDesenho({ demandas: [d] }, ctx).length > 0) {
       problemas.push(
         `A demanda ${d.chave} usa uma tela sem desenho aprovado (ou com versão nova esperando você).`,
       )

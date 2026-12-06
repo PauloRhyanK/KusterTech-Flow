@@ -2559,6 +2559,8 @@ model EtapaDoRoteiro {
   origemId         String?
   divisoes         Int          @default(0)
   motivoDaParada   String?
+  /// Quando a etapa parou (a chave do cartão no Decidir); `null` fora de `parada`.
+  paradaEm         DateTime?
   /// Quando a etapa entrou (de novo) em `detalhando`: as falhas do detalhamento contam a partir daqui.
   detalhandoDesde  DateTime?
   roteiro          Roteiro      @relation(fields: [roteiroId], references: [id], onDelete: Cascade)

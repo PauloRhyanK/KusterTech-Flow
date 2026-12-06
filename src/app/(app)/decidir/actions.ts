@@ -21,6 +21,7 @@ import {
   trazerDeVolta,
 } from '@/modules/decidir/service'
 import { ArmazenamentoNaoConfigurado } from '@/modules/demandas/arquivos'
+import { retomarEtapa } from '@/modules/estudio/roteiro-service'
 import { resumirErroParaLog } from '@/modules/github/model'
 
 export interface EstadoDoDecidir {
@@ -220,6 +221,20 @@ export async function resolverConflitoAcao(
     async (s) => {
       await resolverConflito(s, relacaoId, escolhaDoConflito.parse(escolha), texto, new Date())
       revalidatePath('/conhecimento', 'layout')
+      return {}
+    },
+  )
+}
+
+/** A etapa parada do roteiro do Estúdio volta a andar (spec 3.5); o cartão sai da pilha com ela. */
+export async function retomarEtapaAcao(etapaId: string): Promise<EstadoDoDecidir> {
+  exigirModulo('estudio')
+  return executar(
+    'retomar a etapa',
+    () => id.safeParse(etapaId).success,
+    async (s) => {
+      await retomarEtapa(s.usuarioId, etapaId, new Date())
+      revalidatePath('/estudio', 'layout')
       return {}
     },
   )

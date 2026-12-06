@@ -547,11 +547,170 @@ export const MENSAGEM_DA_APROVACAO =
   'Plano aprovado. A Fábrica recebeu a demanda 1; as outras começam sozinhas quando as anteriores estiverem no ar.'
 
 /**
+ * O núcleo da aprovação de um plano mestre, para o dono (`aprovarPlanoMestre`) e para o plano de uma etapa do
+ * roteiro aprovado pelo crítico (`abrirEtapasAprovadas`, `aprovadoPorId = null`): sobre a última revisão (quem chama
+ * já a conferiu), presas as telas do plano, lê as telas aprovadas agora (versão nova esperando: `TELA_MUDOU`), abre
+ * todas as filhas pelo `abrirDemanda` (motor v2) em ordem topológica, com as dependências por id, o escopo aprovado
+ * (a política das filhas lê dele, revisão do #381), os critérios, as telas e a fila de contas e os tetos herdados da
+ * ideia; libera quem não depende de nada e marca a revisão e o plano aprovados. Quem chama já segura, nesta ordem,
+ * a trava dos eventos, a da ideia, a linha da ideia e a do plano. Qualquer falha desfaz todas as filhas.
+ */
+export async function abrirFilhasDoPlano(
+  tx: Tx,
+  planoId: string,
+  aprovadoPorId: string | null,
+  agora: Date,
+  /** Quem fica como autor das filhas (sem ele, ninguém); por padrão, quem aprovou. */
+  criadaPorId: string | null = aprovadoPorId,
+): Promise<{ id: string; ordem: number; liberada: boolean }[]> {
+  const plano = await tx.planoMestre.findUniqueOrThrow({ where: { id: planoId } })
+  const ideiaId = plano.ideiaId
+  const ideia = await tx.ideia.findUniqueOrThrow({ where: { id: ideiaId } })
+  const revisao = await tx.revisaoDoPlanoMestre.findFirstOrThrow({
+    where: { planoMestreId: planoId },
+    orderBy: { numero: 'desc' },
+    include: { decisoes: true },
+  })
+  const conteudo = respostaDaConsolidacaoSchema.safeParse(revisao.conteudo)
+  if (!conteudo.success || conteudo.data.tipo !== 'plano_mestre') {
+    throw new ErroDeDominio(PODE_APROVAR.naoPronto)
+  }
+  // as telas do plano presas depois do plano mestre (ordem das travas; de novo na mesma transação não espera)
+  const telasDoPlano = [...new Set(conteudo.data.demandas.flatMap((d) => d.telas))].sort()
+  if (telasDoPlano.length > 0) {
+    await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join(telasDoPlano)}) ORDER BY id FOR UPDATE`
+  }
+  const { ctx } = await painelDoPlano(tx, ideiaId, plano)
+  const achados = achadosDaRevisao(
+    revisao.critica,
+    revisao.decisoes.map((d) => ({
+      indice: d.indice,
+      acao: d.acao as AcaoNoAchado,
+      nota: d.nota,
+      por: d.decididoPorId ?? '',
+      em: d.decididoEm,
+    })),
+  )
+
+  // as telas aprovadas lidas agora: cada uma tem de estar na base que o dono viu, sem versão nova esperando
+  const lidas = await telasParaConsolidar(tx, ideiaId)
+  const versaoDaTela = new Map<string, string>()
+  const naBase = new Set(lerBaseDoPainel(revisao.baseDoPainel).telas)
+  for (const t of lidas?.telas ?? []) {
+    if (t.resultado.ok && naBase.has(t.resultado.versaoId)) {
+      versaoDaTela.set(t.id, t.resultado.versaoId)
+    }
+  }
+  if (telasDoPlano.some((t) => !versaoDaTela.has(t))) throw new ErroDeDominio(TELA_MUDOU)
+
+  const painel = await tx.registroDaIdeia.findMany({
+    where: { ideiaId, tipo: 'decisao', estado: 'aprovada' },
+    orderBy: { criadoEm: 'asc' },
+    select: { texto: true },
+  })
+  const materiais = await tx.materialDaIdeia.findMany({
+    where: { ideiaId },
+    orderBy: { criadoEm: 'asc' },
+    select: { titulo: true },
+  })
+  const filhas = filhasDaAprovacao({
+    plano: conteudo.data,
+    tituloDaIdeia: plano.titulo,
+    pedidoDoCliente: ideia.pedidoDoCliente,
+    nivelDaIdeia: nivelDaTela(ideia.nivelDeExecucao),
+    decisoesAprovadas: painel.map((r) => r.texto),
+    materiais: materiais.map((m) => m.titulo),
+    riscosAceitos: achados
+      .filter((a) => a.classe === 'importante' && a.decisao?.acao === 'aceitar_risco')
+      .map((a) => a.texto),
+    pendenciasAbertas: ctx.pendenciasAbertas.map((p) => ({ id: p.id, texto: p.texto ?? '' })),
+  })
+  const ativos = new Set(ctx.repositorios)
+  const ids = new Map<string, string>()
+  const criadas: { id: string; ordem: number; liberada: boolean }[] = []
+  const herdada = await herdarFilaDaIdeia(tx, ideia)
+  for (const f of filhas) {
+    if (!ativos.has(f.repositorioId)) throw new ErroDeDominio(REPOSITORIO_SAIU(f.ordem))
+    const { id } = await abrirDemanda(
+      tx,
+      {
+        projetoId: plano.projetoId,
+        repositorioId: f.repositorioId,
+        titulo: f.titulo,
+        descricao: f.descricao,
+        tipo: null,
+        nivel: f.nivel,
+        planejamentoPesado: ideia.planejamentoPesado,
+        // o que o dono escolheu para a ideia vale para todas as filhas (Pergunta 10); vazio, a Fábrica escolhe
+        modeloEscolhido: ideia.modeloEscolhido,
+        // a fila de contas (sem as desligadas) e os tetos também; o gasto é de cada filha, do zero
+        filaDeContas: herdada.filaDeContas,
+        tetosApiUsd: herdada.tetosApiUsd,
+        temTela: f.temTela,
+        origem: 'flow',
+        ...(criadaPorId ? { usuarioId: criadaPorId } : {}),
+        ideiaId,
+      },
+      agora,
+    )
+    ids.set(f.chave, id)
+    await tx.demanda.update({
+      where: { id },
+      data: {
+        planoMestreId: plano.id,
+        ordemNoPlano: f.ordem,
+        dependeDe: f.dependeDe.map((c) => ids.get(c)!),
+        aguardaDecisao: f.aguarda,
+        criteriosDoPlano: f.criterios,
+        escopoDoPlano: {
+          ...f.escopo,
+          foraDoEscopo: f.foraDoEscopo,
+          // a política das filhas lê daqui (revisão do #381), não da ideia de agora
+          pedidoDoCliente: ideia.pedidoDoCliente,
+        },
+        telasAprovadas: f.telas.map((t) => versaoDaTela.get(t)!),
+        ...(f.liberadaNaAprovacao
+          ? {
+              liberadaEm: agora,
+              liberacao: {
+                em: agora.toISOString(),
+                motivo: 'aprovacao',
+                dependencias: [],
+                pendencias: [],
+              },
+            }
+          : {}),
+      },
+    })
+    criadas.push({ id, ordem: f.ordem, liberada: f.liberadaNaAprovacao })
+  }
+  await tx.revisaoDoPlanoMestre.update({
+    where: { id: revisao.id },
+    data: { estado: 'aprovada' },
+  })
+  await tx.planoMestre.update({
+    where: { id: plano.id },
+    data: {
+      estado: 'aprovado',
+      aprovadoPorId,
+      aprovadoEm: agora,
+      revisaoAprovadaId: revisao.id,
+      // o plano de uma etapa do roteiro, aprovado pelo crítico, abre sem o dono (spec 3.4)
+      aprovadoAutomaticamente: aprovadoPorId === null,
+    },
+  })
+  // o Canvas fica com o projeto (E10) e continua aberto para as próximas evoluções
+  await tx.canvas.updateMany({ where: { ideiaId }, data: { projetoId: plano.projetoId } })
+  return criadas
+}
+
+/**
  * O dono aprova o plano mestre (tela 8, decisão 9): confere de novo, dentro da transação e sob as travas, tudo o
  * que `podeAprovarPlanoMestre` confere (a revisão é a última, criticada, sem bloqueador aberto, importantes
  * decididos, mesmo painel, plano `pronto`, sem turno correndo, Fábrica 2.0 no projeto) e o **hash** do que a tela
- * mostrou; abre todas as filhas pelo `abrirDemanda` (motor v2), em ordem topológica, com as dependências por id, o
- * escopo aprovado, os critérios e as telas aprovadas lidas agora; libera quem não depende de nada. Qualquer falha
+ * mostrou; abre todas as filhas pelo núcleo comum (`abrirFilhasDoPlano`: `abrirDemanda` do motor v2, em ordem
+ * topológica, com as dependências por id, o escopo aprovado, os critérios e as telas aprovadas lidas agora; libera
+ * quem não depende de nada) e consolida a ideia. Qualquer falha
  * desfaz todas as filhas. Ordem das travas: eventos (compartilhada) → ideia → linha da ideia → plano mestre →
  * telas; sem a TRAVA_DO_PLANEJAMENTO (quem abre demanda nunca a pega). Clique duplo: o segundo espera a trava da
  * ideia e recebe "Este plano já foi aprovado.".
@@ -603,7 +762,7 @@ export async function aprovarPlanoMestre(
     if (telasDoPlano.length > 0) {
       await tx.$queryRaw`SELECT id FROM "TelaDoCanvas" WHERE id IN (${Prisma.join(telasDoPlano)}) ORDER BY id FOR UPDATE`
     }
-    const { ctx, base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
+    const { base: baseAgora } = await painelDoPlano(tx, ideiaId, plano)
     const turnos = await tx.turnoDePlanejamento.count({
       where: { ideiaId, encerradoEm: null, reservaExpiraEm: { gt: agora } },
     })
@@ -635,114 +794,7 @@ export async function aprovarPlanoMestre(
     })
     if (!pode.ok) throw new ErroDeDominio(pode.motivo)
     if (projeto.arquivadoEm !== null) throw new ErroDeDominio(PROJETO_ARQUIVADO)
-
-    // as telas aprovadas lidas agora: cada uma tem de estar na base que o dono viu, sem versão nova esperando
-    const lidas = await telasParaConsolidar(tx, ideiaId)
-    const versaoDaTela = new Map<string, string>()
-    const naBase = new Set(lerBaseDoPainel(revisao.baseDoPainel).telas)
-    for (const t of lidas?.telas ?? []) {
-      if (t.resultado.ok && naBase.has(t.resultado.versaoId)) {
-        versaoDaTela.set(t.id, t.resultado.versaoId)
-      }
-    }
-    if (telasDoPlano.some((t) => !versaoDaTela.has(t))) throw new ErroDeDominio(TELA_MUDOU)
-
-    const painel = await tx.registroDaIdeia.findMany({
-      where: { ideiaId, tipo: 'decisao', estado: 'aprovada' },
-      orderBy: { criadoEm: 'asc' },
-      select: { texto: true },
-    })
-    const materiais = await tx.materialDaIdeia.findMany({
-      where: { ideiaId },
-      orderBy: { criadoEm: 'asc' },
-      select: { titulo: true },
-    })
-    const filhas = filhasDaAprovacao({
-      plano: conteudo.data,
-      tituloDaIdeia: plano.titulo,
-      pedidoDoCliente: ideia.pedidoDoCliente,
-      nivelDaIdeia: nivelDaTela(ideia.nivelDeExecucao),
-      decisoesAprovadas: painel.map((r) => r.texto),
-      materiais: materiais.map((m) => m.titulo),
-      riscosAceitos: achados
-        .filter((a) => a.classe === 'importante' && a.decisao?.acao === 'aceitar_risco')
-        .map((a) => a.texto),
-      pendenciasAbertas: ctx.pendenciasAbertas.map((p) => ({ id: p.id, texto: p.texto ?? '' })),
-    })
-    const ativos = new Set(ctx.repositorios)
-    const ids = new Map<string, string>()
-    const criadas: { id: string; ordem: number; liberada: boolean }[] = []
-    const herdada = await herdarFilaDaIdeia(tx, ideia)
-    for (const f of filhas) {
-      if (!ativos.has(f.repositorioId)) throw new ErroDeDominio(REPOSITORIO_SAIU(f.ordem))
-      const { id } = await abrirDemanda(
-        tx,
-        {
-          projetoId: plano.projetoId,
-          repositorioId: f.repositorioId,
-          titulo: f.titulo,
-          descricao: f.descricao,
-          tipo: null,
-          nivel: f.nivel,
-          planejamentoPesado: ideia.planejamentoPesado,
-          // o que o dono escolheu para a ideia vale para todas as filhas (Pergunta 10); vazio, a Fábrica escolhe
-          modeloEscolhido: ideia.modeloEscolhido,
-          // a fila de contas (sem as desligadas) e os tetos também; o gasto é de cada filha, do zero
-          filaDeContas: herdada.filaDeContas,
-          tetosApiUsd: herdada.tetosApiUsd,
-          temTela: f.temTela,
-          origem: 'flow',
-          usuarioId: s.usuarioId,
-          ideiaId,
-        },
-        agora,
-      )
-      ids.set(f.chave, id)
-      await tx.demanda.update({
-        where: { id },
-        data: {
-          planoMestreId: plano.id,
-          ordemNoPlano: f.ordem,
-          dependeDe: f.dependeDe.map((c) => ids.get(c)!),
-          aguardaDecisao: f.aguarda,
-          criteriosDoPlano: f.criterios,
-          escopoDoPlano: {
-            ...f.escopo,
-            foraDoEscopo: f.foraDoEscopo,
-            // a política das filhas lê daqui (revisão do #381), não da ideia de agora
-            pedidoDoCliente: ideia.pedidoDoCliente,
-          },
-          telasAprovadas: f.telas.map((t) => versaoDaTela.get(t)!),
-          ...(f.liberadaNaAprovacao
-            ? {
-                liberadaEm: agora,
-                liberacao: {
-                  em: agora.toISOString(),
-                  motivo: 'aprovacao',
-                  dependencias: [],
-                  pendencias: [],
-                },
-              }
-            : {}),
-        },
-      })
-      criadas.push({ id, ordem: f.ordem, liberada: f.liberadaNaAprovacao })
-    }
-    await tx.revisaoDoPlanoMestre.update({
-      where: { id: revisao.id },
-      data: { estado: 'aprovada' },
-    })
-    await tx.planoMestre.update({
-      where: { id: plano.id },
-      data: {
-        estado: 'aprovado',
-        aprovadoPorId: s.usuarioId,
-        aprovadoEm: agora,
-        revisaoAprovadaId: revisao.id,
-      },
-    })
-    // o Canvas fica com o projeto (E10) e continua aberto para as próximas evoluções
-    await tx.canvas.updateMany({ where: { ideiaId }, data: { projetoId: plano.projetoId } })
+    const criadas = await abrirFilhasDoPlano(tx, plano.id, s.usuarioId, agora)
     await tx.turnoDePlanejamento.updateMany({
       where: { ideiaId, encerradoEm: null },
       data: {

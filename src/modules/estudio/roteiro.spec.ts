@@ -11,6 +11,9 @@ import {
   antecessoras,
   etapasProntas,
   MAX_DIVISOES,
+  MOTIVOS_DA_PARADA,
+  mensagemDaParada,
+  textoDaParada,
   validarRoteiro,
   type EtapaGuardada,
 } from './roteiro'
@@ -319,5 +322,35 @@ describe('antecessoras', () => {
   it('não entra em laço com ciclo', () => {
     const etapas = [g(etapa('e1', { dependeDe: ['e2'] })), g(etapa('e2', { dependeDe: ['e1'] }))]
     expect(antecessoras(etapas, 'e1')).toEqual(['e2'])
+  })
+})
+
+describe('textoDaParada', () => {
+  it('cada motivo tem uma frase curta, em português, diferente das outras', () => {
+    expect([...MOTIVOS_DA_PARADA].sort()).toEqual([
+      'base_nao_foi_ao_ar',
+      'critico_esgotado',
+      'divisoes_esgotadas',
+      'falhas_seguidas',
+      'pendencia_bloqueante',
+      'tela_nova',
+    ])
+    const textos = MOTIVOS_DA_PARADA.map(textoDaParada)
+    expect(new Set(textos).size).toBe(MOTIVOS_DA_PARADA.length)
+    for (const t of textos) {
+      expect(t.length).toBeGreaterThan(10)
+      expect(t.length).toBeLessThanOrEqual(90)
+      expect(t).not.toMatch(/_/)
+    }
+    expect(textoDaParada('critico_esgotado')).toMatch(/crítico/)
+    expect(textoDaParada('tela_nova')).toMatch(/tela/)
+  })
+  it('a mensagem na conversa diz qual etapa parou e por quê', () => {
+    expect(mensagemDaParada('e2', 'tela_nova')).toBe(
+      'A etapa e2 parou e espera você. A etapa precisa de uma tela que ainda não foi aprovada.',
+    )
+  })
+  it('motivo desconhecido (linha antiga) tem um texto genérico', () => {
+    expect(textoDaParada('outro')).toBe('A etapa parou e espera você.')
   })
 })

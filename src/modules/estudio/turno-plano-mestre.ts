@@ -69,6 +69,8 @@ import {
   type PacoteDaConversa,
 } from './turno'
 import { planoMestreDaIdeia } from './plano-mestre-leitura'
+import { pararEtapa } from './etapas-do-roteiro'
+import { mensagemDaParada, type MotivoDaParada } from './roteiro'
 import { turnoDaEtapa } from './turno-da-etapa'
 import {
   aplicarCriticaDoRoteiro,
@@ -857,6 +859,22 @@ export async function painelDoPlano(
   return { ctx, base }
 }
 
+/** Para a etapa do plano (a linha do roteiro já está presa por `travarIdeiaEPlano`) e avisa na conversa. */
+async function pararEtapaDoPlano(
+  tx: Tx,
+  etapaId: string,
+  motivo: MotivoDaParada,
+  agora: Date,
+): Promise<void> {
+  const etapa = await tx.etapaDoRoteiro.findUnique({
+    where: { id: etapaId },
+    select: { chave: true, estado: true, roteiro: { select: { ideiaId: true } } },
+  })
+  if (etapa?.estado !== 'detalhando') return
+  await pararEtapa(tx, etapaId, motivo, agora)
+  await avisar(tx, etapa.roteiro.ideiaId, mensagemDaParada(etapa.chave, motivo), agora)
+}
+
 export function semPedidosDeFerramenta(saida: unknown): unknown {
   if (typeof saida !== 'object' || saida === null || Array.isArray(saida)) return saida
   return Object.fromEntries(Object.entries(saida).filter(([k]) => k !== 'pedidosDeFerramenta'))
@@ -1156,6 +1174,12 @@ export async function aplicarDaCriticaDoPlano(
   })
   await avisar(tx, ideiaId, mensagemDaCritica(placar(achados)), agora)
   if (depois.aviso !== null) await avisar(tx, ideiaId, depois.aviso, agora)
+  // o plano de uma etapa do roteiro não espera a tela do plano: aprovado pelo crítico (`pronto`), a tarefa da
+  // liberação abre as filhas sozinha (`abrirEtapasAprovadas`, fora desta trava); sem a aprovação dele (bloqueador
+  // na 3ª rodada, ou importante que pediria a decisão do dono), a etapa para com o cartão no Decidir
+  if (plano.etapaId !== null && depois.estado === 'espera_o_dono') {
+    await pararEtapaDoPlano(tx, plano.etapaId, 'critico_esgotado', agora)
+  }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
     data: { resultado: json({ tipo: 'turno', modelo, revisao: revisao.numero, veredito }) },

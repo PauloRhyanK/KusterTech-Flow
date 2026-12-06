@@ -3,8 +3,8 @@
  * (`detalhando`, ver `etapas-do-roteiro.ts`) é detalhada sozinha, uma por vez por ideia, pelo mesmo parceiro do
  * `consolidar`. A resposta é um plano mestre (2–8 demandas), `uma` demanda ou `dividir` a etapa em 2 ou 3. O plano
  * da etapa nasce como um `PlanoMestre` com `etapaId` e segue o caminho de sempre (`gravarRevisaoDoPlano`, o crítico
- * `criticar_plano`); a aprovação sozinha depois do crítico é da Task 13. `dividir` só avisa o dono; a terceira
- * divisão da mesma origem para a etapa. O turno guarda a etapa no `motivo` (`etapa:<id>:<motivo>`).
+ * `criticar_plano`); aprovado pelo crítico, as filhas abrem sozinhas em `etapa-automatica.ts`. `dividir` só avisa
+ * o dono; a terceira divisão da mesma origem para a etapa. O turno guarda a etapa no `motivo` (`etapa:<id>:<motivo>`).
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import type { RotadaComChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
@@ -15,12 +15,20 @@ import { respostaDoDetalhamentoSchema, type EtapaDoRoteiro } from './contrato'
 import { comoGuardadas, etapasParaDetalhar, pararEtapa } from './etapas-do-roteiro'
 import {
   MOTIVOS_DA_CONSOLIDACAO,
+  telasSemDesenho,
   vezDoPlanoMestre,
   type MotivoDaConsolidacao,
   type VezDoPlanoMestre,
 } from './plano-mestre'
 import { planoMestreDaEtapa, planoMestreDaIdeia } from './plano-mestre-leitura'
-import { antecessoras, aplicarDivisao, MAX_DIVISOES, type EtapaGuardada } from './roteiro'
+import {
+  antecessoras,
+  aplicarDivisao,
+  MAX_DIVISOES,
+  mensagemDaParada,
+  type EtapaGuardada,
+  type MotivoDaParada,
+} from './roteiro'
 import type { PacoteNoTurno } from './indice-do-pacote'
 import { fontesEntregues } from './reunioes-da-ideia'
 import { falhasSemACota } from './turno'
@@ -205,6 +213,36 @@ async function travarRoteiroERelerEtapa(tx: Tx, etapa: LinhaDaEtapa): Promise<Li
   return tx.etapaDoRoteiro.findUnique({ where: { id: etapa.id } })
 }
 
+/** Alguma pendência do `aguarda` da etapa está aberta e bloqueia? */
+async function pendenciaQueBloqueia(tx: Tx, ideiaId: string, etapa: LinhaDaEtapa) {
+  if (etapa.aguarda.length === 0) return false
+  const abertas = await tx.registroDaIdeia.count({
+    where: {
+      ideiaId,
+      id: { in: etapa.aguarda },
+      tipo: 'pendencia',
+      estado: 'aberta',
+      bloqueia: true,
+    },
+  })
+  return abertas > 0
+}
+
+/** Para a etapa da vez sob as travas (ideia → planos → roteiro), relida, e avisa na conversa. */
+async function pararNaVez(
+  tx: Tx,
+  ideiaId: string,
+  etapa: LinhaDaEtapa,
+  motivo: MotivoDaParada,
+  agora: Date,
+): Promise<void> {
+  await travarIdeiaEPlano(tx, ideiaId)
+  const atual = await travarRoteiroERelerEtapa(tx, etapa)
+  if (atual?.estado !== 'detalhando') return
+  await pararEtapa(tx, etapa.id, motivo, agora)
+  await avisar(tx, ideiaId, mensagemDaParada(etapa.chave, motivo), agora)
+}
+
 // ---------------------------------------------------------------- pacote
 
 /** Marca no índice (ou nas pastas, em pacote grande) os caminhos dos `materiais` da etapa; `/` no fim é pasta. */
@@ -353,6 +391,11 @@ export async function turnoDaEtapa(
   const achada = await etapaDaVez(tx, ideia.id)
   if (achada === null) return null
   const { etapa, plano } = achada
+  // a pendência que bloqueia no `aguarda` da etapa para o detalhamento até o dono responder e retomar (spec 3.5)
+  if (!e.turnoEmCurso && (await pendenciaQueBloqueia(tx, ideia.id, etapa))) {
+    await pararNaVez(tx, ideia.id, etapa, 'pendencia_bloqueante', e.agora)
+    return 'pular'
+  }
   const vez = plano
     ? await vezDoPlano(
         tx,
@@ -364,14 +407,13 @@ export async function turnoDaEtapa(
     : await vezSemPlano(tx, ideia.id, etapa, e.turnoEmCurso, e.agora)
   if (vez === null) return null
   if (vez.tipo === 'avisar_dono') {
+    // 3 falhas seguidas ou 3 versões inválidas: o plano (se houver) espera o dono e a etapa para com o cartão
     if (plano) await avisarDoPlano(tx, plano, vez.texto, e.agora)
-    else {
-      await travarIdeiaEPlano(tx, ideia.id)
-      const atual = await travarRoteiroERelerEtapa(tx, etapa)
-      if (atual?.estado !== 'detalhando') return 'pular'
-      await pararEtapa(tx, etapa.id, 'falhas_seguidas')
-      await avisar(tx, ideia.id, vez.texto, e.agora)
-    }
+    else await travarIdeiaEPlano(tx, ideia.id)
+    const atual = await travarRoteiroERelerEtapa(tx, etapa)
+    if (atual?.estado !== 'detalhando') return 'pular'
+    await pararEtapa(tx, etapa.id, 'falhas_seguidas', e.agora)
+    if (!plano) await avisar(tx, ideia.id, vez.texto, e.agora)
     return 'pular'
   }
   if (vez.tipo === 'criticar_plano') {
@@ -518,6 +560,8 @@ export async function aplicarDetalhamento(
   }
   const r = respostaDoDetalhamentoSchema.safeParse(semPedidosDeFerramenta(saida))
   if (!r.success) return false
+  // retomada depois de esgotar as divisões: só `plano_mestre` ou `uma` valem (dividir conta como falha)
+  if (r.data.tipo === 'dividir' && etapa.motivoDaParada === 'divisoes_esgotadas') return false
   if (r.data.tipo === 'dividir') {
     await dividirEtapa(tx, turno, etapa, plano, r.data, { modelo, agora, ideiaId })
   } else {
@@ -532,6 +576,14 @@ export async function aplicarDetalhamento(
       motivo: lido.motivo,
       pendencias: etapa.aguarda,
     })
+    // o plano usa tela sem desenho aprovado: desenho antes (D74), a etapa para até o dono aprovar e retomar
+    if (r.data.tipo === 'plano_mestre') {
+      const { ctx } = await painelDoPlano(tx, ideiaId, doPlano)
+      if (telasSemDesenho(r.data, ctx).length > 0) {
+        await pararEtapa(tx, etapa.id, 'tela_nova', agora)
+        await avisar(tx, ideiaId, mensagemDaParada(etapa.chave, 'tela_nova'), agora)
+      }
+    }
   }
   await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   return true
@@ -565,7 +617,7 @@ async function dividirEtapa(
     depois = aplicarDivisao(comoGuardadas(linhas), etapa.chave, r.etapas)
   } catch (erro) {
     if (!(erro instanceof Error) || erro.message !== 'divisoes_esgotadas') throw erro
-    await pararEtapa(tx, etapa.id, 'divisoes_esgotadas')
+    await pararEtapa(tx, etapa.id, 'divisoes_esgotadas', e.agora)
     await avisar(tx, e.ideiaId, avisoDasDivisoesEsgotadas(etapa.chave), e.agora)
     await tx.turnoDePlanejamento.update({
       where: { id: turno.id },

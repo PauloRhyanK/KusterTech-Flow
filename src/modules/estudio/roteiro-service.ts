@@ -15,6 +15,7 @@ import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { ErroDeDominio } from '@/lib/erros'
 import { respostaDoCriticoSchema } from '@/modules/fabrica-operacao/contrato-do-planejamento'
 import { vereditoDaCritica } from '@/modules/fabrica-operacao/turnos'
+import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import { respostaDaConsolidacaoSchema, type RoteiroProposto } from './contrato'
 import {
   achadosDaRevisao,
@@ -371,5 +372,85 @@ export async function aprovarRoteiro(
     })
     await avisar(tx, ideiaId, `Roteiro aprovado: ${etapas.length} etapas.`, agora)
     await etapasParaDetalhar(tx, roteiroId, agora)
+  })
+}
+
+const ETAPA_NAO_PARADA = 'Esta etapa não está parada.'
+
+/**
+ * O dono retoma uma etapa parada (spec 3.5): mesma permissão e mesma conferência de leitor de `aprovarRoteiro`;
+ * só de `parada`, com o roteiro aprovado. A etapa volta a `detalhando` com `detalhandoDesde = agora` (as falhas
+ * contam do zero) e o plano dela que não chegou a ser aprovado recomeça (`consolidando`, rodadas do crítico do zero,
+ * as revisões em aberto `substituida`): o próximo `detalhar_etapa` é um início. A etapa que já tinha o plano
+ * aprovado (parou por uma demanda própria encerrada sem ir ao ar) volta a `em_execucao`. Depois de
+ * `divisoes_esgotadas`, o motivo fica guardado na etapa: `aplicarDetalhamento` recusa um novo `dividir` (o turno
+ * conta falha) e só `plano_mestre` ou `uma` valem. O cartão do Decidir sai com a parada. Travas: planejamento →
+ * ideia → planos → roteiro (a vez do plano muda).
+ */
+export async function retomarEtapa(
+  usuarioId: string,
+  etapaId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  const sujeito = await sujeitoDoUsuario(usuarioId)
+  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  if (!moduloAtivo('estudio')) throw new ErroDeDominio('Ideia não encontrada.')
+  const achada = await db.etapaDoRoteiro.findUnique({
+    where: { id: etapaId },
+    select: { roteiro: { select: { ideiaId: true } } },
+  })
+  const ideia = achada
+    ? await db.ideia.findUnique({
+        where: { id: achada.roteiro.ideiaId },
+        select: { id: true, clienteId: true, projetoId: true },
+      })
+    : null
+  const leitor = await escopoDoLeitor(sujeito, 'desenvolvimento.ler')
+  if (!achada || !ideia || !podeVerIdeia(ideia, leitor)) {
+    throw new ErroDeDominio('Ideia não encontrada.')
+  }
+  const ideiaId = ideia.id
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+    await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+    await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+    await tx.$executeRaw`SELECT 1 FROM "Roteiro" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
+    const etapa = await tx.etapaDoRoteiro.findUniqueOrThrow({
+      where: { id: etapaId },
+      include: { roteiro: { select: { estado: true } }, planoMestre: true },
+    })
+    if (etapa.estado !== 'parada' || etapa.roteiro.estado !== 'aprovado') {
+      throw new ErroDeDominio(ETAPA_NAO_PARADA)
+    }
+    const plano = etapa.planoMestre
+    const emExecucao = plano?.estado === 'aprovado'
+    if (plano && !emExecucao && plano.estado !== 'cancelado') {
+      await tx.revisaoDoPlanoMestre.updateMany({
+        where: { planoMestreId: plano.id, estado: { in: ['invalida', 'validada', 'criticada'] } },
+        data: { estado: 'substituida' },
+      })
+      await tx.planoMestre.update({
+        where: { id: plano.id },
+        // o aviso de agora zera as inválidas seguidas (`invalidasSeguidas` conta depois dele)
+        data: {
+          estado: 'consolidando',
+          rodadasSemODono: 0,
+          pedidoDoDono: null,
+          ultimoAvisoEm: agora,
+        },
+      })
+    }
+    await tx.etapaDoRoteiro.update({
+      where: { id: etapaId },
+      data: {
+        estado: emExecucao ? 'em_execucao' : 'detalhando',
+        detalhandoDesde: emExecucao ? etapa.detalhandoDesde : agora,
+        paradaEm: null,
+        motivoDaParada: etapa.motivoDaParada === 'divisoes_esgotadas' ? 'divisoes_esgotadas' : null,
+      },
+    })
+    await avisar(tx, ideiaId, `Você retomou a etapa ${etapa.chave}.`, agora)
+    await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   })
 }

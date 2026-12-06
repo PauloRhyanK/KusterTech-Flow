@@ -6,19 +6,31 @@
  */
 import type { Prisma } from '@prisma/client'
 import type { EtapaDoRoteiro } from './contrato'
-import { etapasProntas, type EstadoDaEtapa, type EtapaGuardada } from './roteiro'
+import {
+  etapasProntas,
+  type EstadoDaEtapa,
+  type EtapaGuardada,
+  type MotivoDaParada,
+} from './roteiro'
 
 type Tx = Prisma.TransactionClient
 type LinhaDaEtapa = Prisma.EtapaDoRoteiroGetPayload<object>
 
-/** Por que uma etapa parou e espera o dono (spec 3.5; o cartão e o `retomarEtapa` são da Task 13). */
-export type MotivoDaParada = 'base_nao_foi_ao_ar' | 'divisoes_esgotadas' | 'falhas_seguidas'
+export type { MotivoDaParada } from './roteiro'
 
-/** A etapa para e espera o dono: sai da vez do detalhamento até ser retomada. */
-export async function pararEtapa(tx: Tx, etapaId: string, motivo: MotivoDaParada): Promise<void> {
+/**
+ * A etapa para e espera o dono: sai da vez do detalhamento até ser retomada (`retomarEtapa`), e o Decidir mostra
+ * um cartão por etapa parada (`etapasParadasEsperandoODono`), com a chave no instante da parada.
+ */
+export async function pararEtapa(
+  tx: Tx,
+  etapaId: string,
+  motivo: MotivoDaParada,
+  agora: Date = new Date(),
+): Promise<void> {
   await tx.etapaDoRoteiro.update({
     where: { id: etapaId },
-    data: { estado: 'parada', motivoDaParada: motivo },
+    data: { estado: 'parada', motivoDaParada: motivo, paradaEm: agora },
   })
 }
 
@@ -94,7 +106,7 @@ export async function etapasParaDetalhar(
       data: { estado: 'detalhando', detalhandoDesde: agora },
     })
   }
-  for (const p of paradas) await pararEtapa(tx, idDe.get(p.chave)!, p.motivo)
+  for (const p of paradas) await pararEtapa(tx, idDe.get(p.chave)!, p.motivo, agora)
   const vivas = linhas.filter((l) => l.estado !== 'substituida')
   if (vivas.length > 0 && vivas.every((l) => l.estado === 'no_ar')) {
     await tx.roteiro.update({ where: { id: roteiroId }, data: { estado: 'concluido' } })

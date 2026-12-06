@@ -17,6 +17,37 @@ export const ESTADOS_DA_ETAPA = [
 ] as const
 export type EstadoDaEtapa = (typeof ESTADOS_DA_ETAPA)[number]
 
+/** Por que uma etapa parou e espera o dono (spec 3.5; `falhas_seguidas`: o detalhamento falhou 3 vezes seguidas). */
+export const MOTIVOS_DA_PARADA = [
+  'critico_esgotado',
+  'pendencia_bloqueante',
+  'tela_nova',
+  'divisoes_esgotadas',
+  'base_nao_foi_ao_ar',
+  'falhas_seguidas',
+] as const
+export type MotivoDaParada = (typeof MOTIVOS_DA_PARADA)[number]
+
+const TEXTO_DA_PARADA: Record<MotivoDaParada, string> = {
+  critico_esgotado: 'O crítico não aprovou o plano da etapa em três rodadas.',
+  pendencia_bloqueante: 'A etapa espera uma pendência que bloqueia. Responda no Estúdio.',
+  tela_nova: 'A etapa precisa de uma tela que ainda não foi aprovada.',
+  divisoes_esgotadas: 'A etapa pediu para ser dividida de novo, além do limite.',
+  base_nao_foi_ao_ar: 'Uma demanda da base foi encerrada sem ir ao ar.',
+  falhas_seguidas: 'Não consegui seguir com a etapa sozinho. Veja a conversa da ideia.',
+}
+
+/** O motivo da parada em português, para o cartão do Decidir. */
+export function textoDaParada(motivo: string): string {
+  return (MOTIVOS_DA_PARADA as readonly string[]).includes(motivo)
+    ? TEXTO_DA_PARADA[motivo as MotivoDaParada]
+    : 'A etapa parou e espera você.'
+}
+
+/** A mensagem de sistema na conversa da ideia quando a etapa para. */
+export const mensagemDaParada = (chave: string, motivo: MotivoDaParada) =>
+  `A etapa ${chave} parou e espera você. ${textoDaParada(motivo)}`
+
 /** Quantas vezes uma etapa de origem pode ser dividida (a terceira vira parada para o dono). */
 export const MAX_DIVISOES = 2
 

@@ -31,6 +31,7 @@ import {
   problemaDaUma,
   resumoDoPlanoMestre,
   rotuloDaLiberacao,
+  telasSemDesenho,
   validarPlanoMestre,
   vezDoPlanoMestre,
   type ContextoDoPlanoMestre,
@@ -120,6 +121,14 @@ describe('validarPlanoMestre', () => {
     const aprovadas = new Map(T.slice(0, 3).map((t) => [t, 'v']))
     expect(validarPlanoMestre(prototipo(), ctx({ telasAprovadas: aprovadas })).join(' ')).toMatch(
       /d3 usa uma tela sem desenho aprovado/,
+    )
+  })
+
+  it('telasSemDesenho: as telas das demandas sem desenho aprovado (a regra da validação)', () => {
+    expect(telasSemDesenho(prototipo(), ctx())).toEqual([])
+    const aprovadas = new Map([[T[0], 'v0']])
+    expect(telasSemDesenho(prototipo(), ctx({ telasAprovadas: aprovadas }))).toEqual(
+      [...prototipo().demandas.flatMap((d) => d.telas)].filter((t) => t !== T[0]).sort(),
     )
   })
 
