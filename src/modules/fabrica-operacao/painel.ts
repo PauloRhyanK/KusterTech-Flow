@@ -5,7 +5,7 @@
 import type { FaixaDeAviso } from './cotas'
 import type { EstadoDaEtapa } from './etapas'
 import { DURACAO_DA_RESERVA_MS, ESPERA_DO_PORTATIL_MS } from './reserva'
-import { categoriaDaTrava, type CategoriaDaTrava } from './trava'
+import { MOTIVO_AUSENTE, categoriaDaTrava, type CategoriaDaTrava } from './trava'
 
 export interface EtapaNoPainel {
   chave: string
@@ -368,7 +368,7 @@ function linhasDaSaude(
         problemas.push({
           nivel: 'erro',
           titulo: 'Configuração inválida',
-          detalhe: `${dm.projeto}: ${primeiraLinha(e.motivo) || 'sem motivo registrado'}`,
+          detalhe: `${dm.projeto}: ${primeiraLinha(e.motivo) || MOTIVO_AUSENTE}`,
           quem: MANUTENCAO,
         })
       } else if (c === 'ambiente') {

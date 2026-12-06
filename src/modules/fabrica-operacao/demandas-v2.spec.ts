@@ -742,3 +742,16 @@ describe('trava da máquina que vai ao dono', () => {
     expect(proximoPasso(travada(AO_DONO, `A etapa "a" travou: ${AO_DONO}`))).toBeNull()
   })
 })
+
+describe('etapa travada sem motivo', () => {
+  test.each([null, '', '  '])('o texto diz o estado da etapa (motivo %j)', (motivo) => {
+    const passo = proximoPasso(
+      foto({
+        etapas: [{ chave: 'a', estado: 'bloqueada', prUrl: null, motivo, tentativas: 1 }],
+      }),
+    )
+    expect(JSON.stringify(passo)).toContain(
+      'A etapa \\"a\\" travou: ela está no estado \\"bloqueada\\" e não informou o motivo',
+    )
+  })
+})

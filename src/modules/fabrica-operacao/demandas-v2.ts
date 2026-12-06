@@ -257,7 +257,9 @@ function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
     f.etapas.find((e) => e.estado === 'bloqueada' && e.chave === f.travaDaEtapa?.chave) ??
     f.etapas.find((e) => e.estado === 'bloqueada')
   if (bloqueada) {
-    const motivo = `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
+    const porque =
+      bloqueada.motivo?.trim() || `ela está no estado "${bloqueada.estado}" e não informou o motivo`
+    const motivo = `A etapa "${bloqueada.chave}" travou: ${porque}`
     const trava = f.travaDaEtapa?.chave === bloqueada.chave ? f.travaDaEtapa : null
     return trava ? { motivo, detalhe: detalheDaEtapa(trava) } : motivo
   }

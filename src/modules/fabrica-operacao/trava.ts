@@ -59,10 +59,13 @@ export function cortarTexto(texto: string, max: number): string {
   return texto.length <= max ? texto : semMeiaLetra(texto.slice(0, max))
 }
 
+/** O que se mostra quando a trava não tem motivo anotado. */
+export const MOTIVO_AUSENTE = 'a Fábrica não anotou por que parou'
+
 /** Corta guardando o fim (o erro costuma estar no fim do log), sem partir um emoji. */
 export function recortarMotivo(texto: string, max = 4000): string {
   const t = texto.trim()
-  if (t === '') return 'sem motivo registrado'
+  if (t === '') return MOTIVO_AUSENTE
   return t.length <= max ? t : `…${semMeiaLetra(t.slice(t.length - (max - 1)))}`
 }
 
