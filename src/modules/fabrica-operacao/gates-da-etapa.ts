@@ -125,3 +125,15 @@ export function proximaTarefaDeGate(e: {
   if (e.verificacao.codigo !== 0) return null
   return e.revisao === null ? 'revisar' : null
 }
+
+/** Rodadas em que o revisor pode pedir qualquer melhoria; daí em diante, só defeito segura o PR. */
+export const RODADAS_DE_MELHORIA_DA_REVISAO = 2
+
+/**
+ * O revisor não tinha limite: cada rodada trazia apontamentos novos (teste a mais, coluna, estilo) e custava uma
+ * volta inteira de correção e verificação; uma etapa chegou a seis. Depois de duas rodadas que pediram correções,
+ * a revisão seguinte só reprova por defeito (quebra o pedido, perde dado, regressão, risco de segurança); o resto
+ * vai como observação, sem segurar o PR.
+ */
+export const revisaoSoDeDefeitos = (rodadasComCorrecoes: number): boolean =>
+  rodadasComCorrecoes >= RODADAS_DE_MELHORIA_DA_REVISAO

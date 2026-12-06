@@ -25,7 +25,7 @@ import {
   type AvisoDaChave,
   type NovoAviso,
 } from './avisos-da-chave'
-import { proximaTarefaDeGate, verificacaoSemVeredito } from './gates-da-etapa'
+import { proximaTarefaDeGate, revisaoSoDeDefeitos, verificacaoSemVeredito } from './gates-da-etapa'
 import { guardarArquivo, registrarEventoNa } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import type { AprovadaNoTeste } from './contrato-do-planejamento'
@@ -1836,6 +1836,17 @@ async function oferecerGate(
     const { escolha } = rotada
     const contaAnterior = fila ? await contaAtualDaDemanda(tx, demanda.id) : null
     const tentativas = await tx.execucaoOperacional.count({ where: { etapaId: etapa.id } })
+    // quantas revisões desta etapa já pediram correções (em qualquer head): limita as rodadas de melhoria
+    const rodadasComCorrecoes =
+      finalidade === 'revisar'
+        ? await tx.execucaoOperacional.count({
+            where: {
+              etapaId: etapa.id,
+              finalidade: 'revisar',
+              resultado: { path: ['veredito', 'resultado'], equals: 'correcoes' },
+            },
+          })
+        : 0
     const execucao = await tx.execucaoOperacional.create({
       data: {
         etapaId: etapa.id,
@@ -1872,6 +1883,7 @@ async function oferecerGate(
       repo: etapa.repositorio.nomeCompleto,
       prUrl: etapa.prUrl,
       ...(etapa.branch ? { branch: etapa.branch } : {}),
+      ...(finalidade === 'revisar' ? { soDefeitos: revisaoSoDeDefeitos(rodadasComCorrecoes) } : {}),
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
       conta: escolha.conta,

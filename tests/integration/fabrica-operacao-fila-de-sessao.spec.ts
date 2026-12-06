@@ -235,6 +235,35 @@ describe('etapa externa (F2b)', () => {
     expect(revisar).toMatchObject({ etapaId: e.id, finalidade: 'revisar', branch: 'feat/sessao' })
   })
 
+  test('a revisão só barra defeito a partir da terceira rodada: as duas primeiras pedem o que quiserem', async () => {
+    const e = await externa()
+    const revisaoAnterior = (tentativa: number, resultado: 'correcoes' | 'aprovado') =>
+      db.execucaoOperacional.create({
+        data: {
+          etapaId: e.id,
+          tentativa,
+          papel: 'revisor',
+          finalidade: 'revisar',
+          sha: 'f'.repeat(40),
+          iniciadaEm: AGORA,
+          encerradaEm: AGORA,
+          resultado: { tipo: 'revisao', sha: 'f'.repeat(40), veredito: { resultado, achados: [] } },
+        },
+      })
+    await evidencia(e.id, 'verificacao', { codigo: 0 })
+    const pedir = async () => {
+      const t = await pegarTarefa(workerId, AGORA)
+      await db.execucaoOperacional.deleteMany({ where: { id: t!.execucaoId } })
+      return t as { finalidade: string; soDefeitos?: boolean }
+    }
+    expect(await pedir()).toMatchObject({ finalidade: 'revisar', soDefeitos: false })
+    await revisaoAnterior(10, 'correcoes')
+    await revisaoAnterior(11, 'aprovado')
+    expect((await pedir()).soDefeitos).toBe(false)
+    await revisaoAnterior(12, 'correcoes')
+    expect(await pedir()).toMatchObject({ finalidade: 'revisar', soDefeitos: true })
+  })
+
   test('a etapa da Fábrica não leva branch', async () => {
     const e = await demandaComEtapa('Comum')
     const t = await pegarTarefa(workerId, AGORA)

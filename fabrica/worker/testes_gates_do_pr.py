@@ -467,3 +467,18 @@ class ComandoDoFlowTest(unittest.TestCase):
         self.assertEqual(linhas[3], "PNPM [vitest] [related] [--run] [--passWithNoTests]" + esperado)
         self.assertTrue(linhas[4].endswith(esperado))
 
+
+class PedidoDaRevisaoTest(unittest.TestCase):
+    TAREFA = {"prUrl": "https://github.com/d/r/pull/1", "sha": "a" * 40, "repo": "d/r", "instrucoes": "Faça x."}
+
+    def test_revisao_comum_nao_fala_em_so_defeitos(self):
+        for tarefa in (self.TAREFA, {**self.TAREFA, "soDefeitos": False}, {**self.TAREFA, "soDefeitos": "sim"}):
+            self.assertNotIn("só por defeito", gates.montar_pedido_da_revisao(tarefa, "main"))
+
+    def test_a_partir_da_terceira_rodada_so_defeito_reprova_e_o_resto_vira_observacao(self):
+        pedido = gates.montar_pedido_da_revisao({**self.TAREFA, "soDefeitos": True}, "main")
+        self.assertIn("só por defeito", pedido)
+        self.assertIn("Observação:", pedido)
+        # o aviso vem antes do formato do veredito, que continua sendo a última coisa do pedido
+        self.assertLess(pedido.index("só por defeito"), pedido.index(gates.prompts.INICIO_VEREDITO))
+
