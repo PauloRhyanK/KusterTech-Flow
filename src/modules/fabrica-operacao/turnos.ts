@@ -100,6 +100,20 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
 }
 
 /**
+ * O estado da versão depois da crítica. Aprovada pelo crítico, espera o dono (ou a política). Reprovada, volta ao
+ * planejador; mas no limite de versões sem o dono ela para de dar voltas e fica para ele aprovar assim mesmo ou
+ * dizer o que mudar, com os apontamentos à vista.
+ */
+export function estadoDepoisDaCritica(
+  veredito: 'aprovado' | 'ajustar',
+  revisoesDesdeODono: number,
+): 'criticada' | 'validada' {
+  return veredito === 'aprovado' || revisoesDesdeODono >= MAX_REVISOES_SEM_O_DONO
+    ? 'criticada'
+    : 'validada'
+}
+
+/**
  * Política do crítico: só achado de gravidade alta pede outra versão. Médios e baixos não bloqueiam; ficam
  * na crítica como riscos que o dono vê ao aprovar. Vale o que os achados dizem, não o veredito do agente.
  */
@@ -192,6 +206,8 @@ interface PlanoParaAPolitica {
   critica: 'aprovado' | 'ajustar' | null
   /** Textos dos achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
   achadosMedios: string[]
+  /** Achados altos que o crítico manteve depois do limite de versões: o dono decide se aprova assim mesmo. */
+  achadosAltos?: string[]
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
 }
 
@@ -236,6 +252,9 @@ export function motivosParaODono(e: PlanoParaAPolitica): string[] {
     motivos.push(`O nível da demanda é “${NOME_DO_NIVEL[e.nivel]}”, não “Vai sozinho”.`)
   }
   if (e.critica !== 'aprovado') {
+    for (const texto of e.achadosAltos ?? []) {
+      motivos.push(`O crítico ainda vê um problema: ${texto}`)
+    }
     motivos.push(
       e.critica === 'ajustar'
         ? 'O crítico não aprovou o plano: pediu ajustes.'
