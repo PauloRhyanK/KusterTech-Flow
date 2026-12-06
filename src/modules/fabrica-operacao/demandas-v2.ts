@@ -3,6 +3,7 @@
  * eventos que o kit legado emitia (triagem, plano, parte feita, etapa concluída), agora decididos a partir
  * do estado do plano operacional. Função pura: um passo por vez; quem chama aplica e lê de novo.
  */
+import { MARCA_DA_MAQUINA_AO_DONO } from './falhas'
 import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
@@ -392,9 +393,14 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
     // já travada: troca a trava só quando a etapa escolhida mudou (a de negócio passa à frente da de manutenção)
     const etapaDe = (m: string | null | undefined) => /^A etapa "([^"]+)" travou/.exec(m ?? '')?.[1]
     const nova = etapaDe(typeof problema === 'string' ? problema : problema.motivo)
+    const texto = typeof problema === 'string' ? problema : problema.motivo
+    // a trava da máquina que foi ao dono: a mesma etapa, mas agora é item do Decidir (a anterior era da manutenção)
+    const foiAoDono =
+      texto.includes(MARCA_DA_MAQUINA_AO_DONO) &&
+      !(f.esperaMotivo ?? '').includes(MARCA_DA_MAQUINA_AO_DONO)
     return nova !== undefined &&
       etapaDe(f.esperaMotivo) !== undefined &&
-      nova !== etapaDe(f.esperaMotivo)
+      (nova !== etapaDe(f.esperaMotivo) || foiAoDono)
       ? travar(problema)
       : null
   }
