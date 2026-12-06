@@ -3,6 +3,7 @@
  * (`avaliarMerge`) e decide qual tarefa de gate falta. Verificação vermelha corrige direto, sem gastar
  * a revisão (LLM) num código que nem passa nos testes.
  */
+import { casaGlob } from './globs'
 import { avaliarMerge, type EstadoDoCi, type ResultadoDoGate } from './gates'
 import { ehArquivoSensivel, sensivelDeclarado, type EscopoDoPlanoMestre } from './turnos'
 
@@ -14,6 +15,27 @@ export const PROTEGIDOS_DA_ETAPA: readonly string[] = [
   '.env*',
   '**/.env*',
 ]
+
+/**
+ * No PR de sessão (etapa externa), o pacote de planejamento, os planos e as seeds não são protegidos: é o mesmo
+ * que o orquestrador já pode escrever (`PERMITIDOS_AO_PLANO` em `fabrica/scripts/demandas.py`), e o PR passou por
+ * verificação e revisão. O resto de `.fabrica/**` (config, equipes, orquestrador) e os `.env*` seguem com o dono.
+ */
+export const LIVRES_NA_SESSAO: readonly string[] = [
+  '.fabrica/planejamento/**',
+  '.fabrica/planos/**',
+  '.seeds/**',
+]
+
+const ENV: readonly string[] = ['.env*', '**/.env*']
+
+/** O que o gate confere contra os protegidos: na sessão, sem o que é livre nela (um `.env*` nunca é livre). */
+export function arquivosParaOsProtegidos(arquivos: string[], externa: boolean): string[] {
+  if (!externa) return arquivos
+  return arquivos.filter(
+    (a) => !LIVRES_NA_SESSAO.some((g) => casaGlob(a, g)) || ENV.some((g) => casaGlob(a, g)),
+  )
+}
 
 export interface EntradaDosGates {
   head: string
@@ -34,6 +56,8 @@ export interface EntradaDosGates {
    * (revisão do #381; as outras mudanças de dependências seguem declaráveis).
    */
   scriptsMudaram?: string[]
+  /** PR de sessão (`fila-de-sessao.ts`): o planejamento, os planos e as seeds não pedem o dono (`LIVRES_NA_SESSAO`). */
+  externa?: boolean
 }
 
 /** O motivo de uma verificação vermelha: o código e, se veio, o fim da saída, para quem corrige ver o erro. */
@@ -108,7 +132,7 @@ function decidirGatesSemAuditoria(e: EntradaDosGates): ResultadoDoGate {
     ci: e.ci,
     verificacao: e.verificacao && { sha: e.head, codigo: e.verificacao.codigo },
     veredito: e.revisao && { ...e.revisao, sha: e.head },
-    arquivos: e.arquivos,
+    arquivos: arquivosParaOsProtegidos(e.arquivos, e.externa === true),
     protegidos: [...PROTEGIDOS_DA_ETAPA],
     // os três projetos rodam sem CI obrigatório: a verificação em contêiner limpo é o mínimo
     ciOpcional: true,

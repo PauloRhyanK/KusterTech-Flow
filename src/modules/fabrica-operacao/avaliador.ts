@@ -218,6 +218,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       ? (lerEscopoDoPlano(l.revisao.plano.demanda.escopoDoPlano)?.toca ?? null)
       : null,
     scriptsMudaram: doPlanoMestre ? await scriptsQueMudaram(fonte, ref, pr) : [],
+    externa: l.externa,
   })
   if (r.decisao === 'aguardar') return false
   const verificacao = doHead('verificacao') as { codigo?: number; saida?: unknown } | null

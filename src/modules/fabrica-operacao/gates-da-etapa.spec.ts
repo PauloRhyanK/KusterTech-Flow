@@ -122,6 +122,42 @@ describe('decidirGates', () => {
     },
   )
 
+  describe('PR de sessão (etapa externa)', () => {
+    const plano = [
+      '.fabrica/planejamento/m1-nucleo/plano.md',
+      '.fabrica/planejamento/m1-nucleo/pacote.json',
+      '.fabrica/planos/m1-nucleo.json',
+      '.seeds/issues.jsonl',
+    ]
+
+    test('só pacote de planejamento, plano e seeds vai para mergear', () => {
+      expect(decidirGates({ ...base, arquivos: plano, externa: true })).toMatchObject({
+        decisao: 'mergear',
+        motivos: [],
+      })
+    })
+
+    test.each([
+      '.fabrica/config.json',
+      '.fabrica/equipes/revisor.md',
+      '.fabrica/orquestrador.md',
+      '.claude/settings.json',
+      '.warren/estado.json',
+      '.fabrica/planejamento/m1-nucleo/.env',
+    ])('com %s continua em humano', (arquivo) => {
+      const r = decidirGates({ ...base, arquivos: [...plano, arquivo], externa: true })
+      expect(r).toMatchObject({
+        decisao: 'humano',
+        motivos: [`toca arquivos protegidos: ${arquivo}`],
+      })
+    })
+
+    test('a etapa da Fábrica (não externa) segue protegendo o planejamento', () => {
+      expect(decidirGates({ ...base, arquivos: plano }).decisao).toBe('humano')
+      expect(decidirGates({ ...base, arquivos: plano, externa: false }).decisao).toBe('humano')
+    })
+  })
+
   test('CI vermelho corrige; CI pendente aguarda', () => {
     expect(decidirGates({ ...base, ci: 'vermelho' }).decisao).toBe('corrigir')
     expect(decidirGates({ ...base, ci: 'pendente' }).decisao).toBe('aguardar')
