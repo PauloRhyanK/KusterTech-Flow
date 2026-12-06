@@ -97,7 +97,14 @@ export type VoltaDaTravaDeAmbiente =
  * voltas sem sair do lugar, vai ao dono com um motivo de decisão. `null`: não é trava da máquina ou ainda é cedo.
  */
 export function voltaDaTravaDeAmbiente(
-  e: { motivo: string | null; temPr: boolean; bloqueadaEm: Date; externa?: boolean },
+  e: {
+    motivo: string | null
+    temPr: boolean
+    bloqueadaEm: Date
+    externa?: boolean
+    /** O PR de sessão estava com o agente resolvendo o conflito com a base: volta a ele como a etapa da Fábrica. */
+    resolvendoConflito?: boolean
+  },
   voltasFeitas: number,
   agora: Date,
 ): VoltaDaTravaDeAmbiente | null {
@@ -107,7 +114,7 @@ export function voltaDaTravaDeAmbiente(
   const estado = achado[1] && e.temPr ? 'aguardando_gates' : 'pendente'
   // o PR de sessão nunca volta ao agente: sem como voltar ao gate, é o dono que resolve, e na hora (esperar as
   // duas horas seria deixá-lo parado em silêncio sem nenhuma volta possível)
-  if (e.externa && estado === 'pendente') {
+  if (e.externa && estado === 'pendente' && e.resolvendoConflito !== true) {
     return {
       tipo: 'dono',
       motivo: `${MARCA_DA_MAQUINA_AO_DONO} e este PR de sessão não tem como voltar à verificação sozinho`,

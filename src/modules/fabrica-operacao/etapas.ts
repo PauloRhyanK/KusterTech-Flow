@@ -377,11 +377,11 @@ export const PEDIDO_DO_CONFLITO =
 
 /**
  * Conflito com a base (ou regra do repositório) no merge: volta ao agente sem gastar correção (o código foi
- * aprovado; quem mudou foi a base). Conta como falha técnica: na 3ª trava para o dono.
+ * aprovado; quem mudou foi a base). Conta como falha técnica: no teto trava para o dono. Vale também para o PR de
+ * sessão (06/12/2026): o conflito é da Fábrica resolver no ramo da sessão, nunca do dono.
  */
 export function aplicarConflitoComABase(etapa: Etapa, limites: Limites = LIMITES_PADRAO): Etapa {
   if (etapa.estado !== 'aguardando_gates') return etapa
-  if (etapa.externa) return reprovarExterna(etapa, 'conflito com o main')
   const falhasTecnicas = etapa.falhasTecnicas + 1
   if (falhasTecnicas >= limites.maxFalhasTecnicas) {
     return {
@@ -393,6 +393,23 @@ export function aplicarConflitoComABase(etapa: Etapa, limites: Limites = LIMITES
   }
   return { ...etapa, falhasTecnicas, estado: 'pendente', motivo: PEDIDO_DO_CONFLITO }
 }
+
+/**
+ * A etapa parada no Decidir cujo PR ficou em conflito com a base: volta ao agente para resolver (o dono nunca
+ * resolve conflito, e o "Aprovar e mergear" num PR em conflito o GitHub recusa). Depois ela passa de novo pela
+ * verificação e pela revisão; se ainda precisar do dono, volta ao Decidir já sem conflito. No teto de falhas
+ * técnicas fica como está.
+ */
+export function devolverPorConflito(etapa: Etapa, limites: Limites = LIMITES_PADRAO): Etapa {
+  if (etapa.estado !== 'bloqueada' || etapa.prUrl === null) return etapa
+  const falhasTecnicas = etapa.falhasTecnicas + 1
+  if (falhasTecnicas >= limites.maxFalhasTecnicas) return etapa
+  return { ...etapa, falhasTecnicas, estado: 'pendente', motivo: PEDIDO_DO_CONFLITO }
+}
+
+/** O agente roda na etapa: sempre na da Fábrica; no PR de sessão, só para resolver o conflito com a base. */
+export const rodaNoAgente = (e: { externa: boolean; pedidoDeCorrecao: string | null }): boolean =>
+  !e.externa || e.pedidoDeCorrecao === PEDIDO_DO_CONFLITO
 
 /** Começo do motivo da etapa externa reprovada (o comentário no PR leva o resto). */
 export const PREFIXO_DA_EXTERNA_REPROVADA = 'PR de sessão reprovado: '

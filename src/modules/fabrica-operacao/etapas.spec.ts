@@ -6,6 +6,9 @@ import {
   pedidoDaRetomada,
   textoDaRetomadaDoMerge,
   aplicarConflitoComABase,
+  devolverPorConflito,
+  rodaNoAgente,
+  PEDIDO_DO_CONFLITO,
   LIMITES_PADRAO,
   admitir,
   aplicarDecisaoDeGate,
@@ -461,12 +464,54 @@ describe('etapa externa (PR de sessão, F2b)', () => {
     })
   })
 
-  test('conflito com o main cancela, sem contar falha técnica', () => {
+  test('conflito com o main volta à Fábrica resolver no ramo da sessão, sem o dono', () => {
     expect(aplicarConflitoComABase(externa())).toMatchObject({
-      estado: 'cancelada',
-      falhasTecnicas: 0,
-      motivo: 'PR de sessão reprovado: conflito com o main',
+      estado: 'pendente',
+      falhasTecnicas: 1,
+      motivo: PEDIDO_DO_CONFLITO,
     })
+  })
+})
+
+describe('rodaNoAgente', () => {
+  test('etapa da Fábrica sempre; PR de sessão só para resolver o conflito com o main', () => {
+    expect(rodaNoAgente({ externa: false, pedidoDeCorrecao: null })).toBe(true)
+    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: null })).toBe(false)
+    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: 'CI vermelho' })).toBe(false)
+    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: PEDIDO_DO_CONFLITO })).toBe(true)
+  })
+})
+
+describe('devolverPorConflito', () => {
+  const parada = (extra: Partial<Etapa> = {}) =>
+    etapa('a', {
+      estado: 'bloqueada',
+      prUrl: 'https://github.com/o/r/pull/1',
+      motivo: 'toca arquivos protegidos: .env',
+      ...extra,
+    })
+
+  test('a etapa parada com o PR em conflito volta ao agente, contando falha técnica', () => {
+    for (const externa of [false, true]) {
+      expect(devolverPorConflito(parada({ externa, correcoes: 3 }))).toMatchObject({
+        estado: 'pendente',
+        correcoes: 3,
+        falhasTecnicas: 1,
+        motivo: PEDIDO_DO_CONFLITO,
+      })
+    }
+  })
+
+  test('no teto de falhas técnicas fica parada; sem PR ou fora da trava não muda', () => {
+    const e = parada({ falhasTecnicas: LIMITES_PADRAO.maxFalhasTecnicas - 1 })
+    expect(devolverPorConflito(e)).toBe(e)
+    const semPr = parada({ prUrl: null })
+    expect(devolverPorConflito(semPr)).toBe(semPr)
+    const nosGates = etapa('a', {
+      estado: 'aguardando_gates',
+      prUrl: 'https://github.com/o/r/pull/1',
+    })
+    expect(devolverPorConflito(nosGates)).toBe(nosGates)
   })
 })
 

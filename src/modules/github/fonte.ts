@@ -83,6 +83,11 @@ export interface PullRequestParaMerge {
   /** Caminhos novos e, nos renomeados, também os antigos. */
   arquivos: string[]
   urlHtml: string
+  /**
+   * O GitHub já calculou e o PR tem conflito com a base (`mergeable: false`, `mergeable_state: dirty`). Enquanto
+   * ele calcula (`mergeable: null`), false: o merge e o avaliador descobrem o conflito na hora.
+   */
+  emConflito?: boolean
 }
 
 /** F2b: PR aberto com um rótulo (o `fila` das sessões). */
@@ -301,6 +306,8 @@ const esquemaPullParaMerge = z.object({
   changed_files: z.number().int().nonnegative(),
   head: z.object({ sha: z.string().min(1) }),
   base: z.object({ ref: z.string().min(1), repo: z.object({ full_name: z.string().min(1) }) }),
+  mergeable: z.boolean().nullish(),
+  mergeable_state: z.string().nullish(),
 })
 
 const esquemaPrComRotulo = z.object({
@@ -363,6 +370,7 @@ export function mapearPullParaMerge(
     base: p.base.ref,
     arquivos,
     urlHtml: p.html_url,
+    emConflito: p.mergeable === false && p.mergeable_state === 'dirty',
   }
 }
 

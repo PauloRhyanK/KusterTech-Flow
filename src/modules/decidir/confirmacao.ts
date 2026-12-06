@@ -4,6 +4,7 @@ import {
 } from '@/modules/fabrica-operacao/modelo-forte-service'
 import { textoDaRetomadaDoMerge } from '@/modules/fabrica-operacao/etapas'
 import { SELO_DA_FILA } from '@/modules/fabrica-operacao/fila-do-main'
+import { devolverPrEmConflito } from '@/modules/fabrica-operacao/avaliador'
 import {
   descartarParteQueNaoSai,
   dividirParteQueNaoSai,
@@ -75,6 +76,9 @@ const SEM_APP = 'A GitHub App não está configurada.'
 const VERSAO_NOVA = 'Há uma versão mais nova do desenho.'
 const ETAPA_MUDOU = 'A etapa da demanda mudou. Confira de novo.'
 const NAO_MERGEAVEL = 'O GitHub recusou o merge. Abra o PR para ver o motivo.'
+/** O merge recusado por conflito não é do dono: o PR volta à Fábrica, que resolve e passa pelos gates de novo. */
+export const DEVOLVIDO_POR_CONFLITO =
+  'O PR tinha conflito com o main e voltou para a Fábrica resolver. Ela atualiza o ramo, verifica, revisa e mergeia sozinha.'
 
 /** Os campos que o Flow preenche a partir do item; nunca voltam ao `validarCartao` como proposta. */
 const CAMPOS_DO_FLOW = [
@@ -207,7 +211,13 @@ export async function encerrarConversa(
 
 type Aplicado =
   /** `depois`: o que a mensagem de fecho diz além do "Registrado por…" (a demanda nova, com link). */
-  | { ok: true; encerramento: Encerramento; depois?: string }
+  | {
+      ok: true
+      encerramento: Encerramento
+      depois?: string
+      /** O merge não aconteceu: o PR em conflito voltou à Fábrica (não há o que retomar). */
+      devolvido?: true
+    }
   | { ok: 'guardado' }
   | {
       ok: false
@@ -339,6 +349,8 @@ async function mergearPr(
     return { ok: false, erro: `O PR vai para ${pr.base}, e não para o ramo padrão (${padrao}).` }
   }
   if (av.jaMergeado) return { ok: true, encerramento: 'confirmada' }
+  // o GitHub recusaria: o conflito volta à Fábrica antes do selo e do merge
+  if (pr.emConflito === true) return devolverPorConflito(cartao)
 
   // F2b: o selo da fila antes de todo merge pela App; sem ele (permissão, rede) o merge segue, e com o
   // ruleset ligado o GitHub recusa e o dono vê o motivo
@@ -355,11 +367,24 @@ async function mergearPr(
   }
   const r = await fonte.mergearPullRequest(ref, cartao.numero, cartao.head)
   if (r.resultado === 'mergeado') return { ok: true, encerramento: 'confirmada' }
-  if (r.motivo === 'nao_mergeavel') return { ok: false, erro: NAO_MERGEAVEL }
+  if (r.motivo === 'nao_mergeavel') return devolverPorConflito(cartao)
   // 409: o head andou entre a leitura e o PUT.
   const novo = await fonte.lerPullRequestParaMerge(ref, cartao.numero)
   if (!novo || novo.head === cartao.head) return { ok: false, erro: headMudou(cartao.head) }
   return refazerComHeadNovo(fonte, ref, cartao, novo, feature, protegidosDoRepo)
+}
+
+/**
+ * O PR em conflito volta à Fábrica (a etapa parada dele vai ao agente resolver). Sem etapa do motor novo para
+ * devolver (PR do kit), o erro do GitHub de antes.
+ */
+async function devolverPorConflito(
+  cartao: Extract<Cartao, { acao: 'aprovar_e_mergear' }>,
+): Promise<Aplicado> {
+  const voltou = await devolverPrEmConflito(cartao.pr, cartao.head, new Date())
+  return voltou
+    ? { ok: true, encerramento: 'confirmada', depois: DEVOLVIDO_POR_CONFLITO, devolvido: true }
+    : { ok: false, erro: NAO_MERGEAVEL }
 }
 
 /**
@@ -466,7 +491,7 @@ async function aplicarEfeito(
         }
         if (alvo.cartao.acao !== 'aprovar_e_mergear') return { ok: false, erro: NAO_ENCONTRADO }
         const r = await mergearPr(fonte, ref, alvo.repositorio, alvo.cartao, efeito.feature)
-        if (r.ok === true && efeito.demandaId) {
+        if (r.ok === true && r.devolvido !== true && efeito.demandaId) {
           await retomarDepoisDoMerge(sujeito, efeito.demandaId, efeito.numero)
         }
         return r

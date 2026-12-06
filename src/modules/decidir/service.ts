@@ -214,6 +214,10 @@ function contextoSemGitHub(l: ItemLocalizado): ContextoDaConversa {
   return { pr: null, relato: relato ? relato.slice(0, LIMITE_DO_RELATO) : null }
 }
 
+/** O que o agente do Decidir lê sobre um PR em conflito: não é decisão do dono, e não há merge a propor. */
+export const EM_CONFLITO =
+  'Tem conflito com o main: não proponha merge; a Fábrica atualiza o ramo, resolve e o PR volta pela fila.'
+
 const DONO_E_NOME_DA_ISSUE = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/\d+$/
 
 /** Na decisão, o repositório é o da URL da issue (não o do plano); na demanda, o da demanda. */
@@ -290,6 +294,8 @@ async function lerPrDaTrava(
     const estado = `aberto, ${ROTULO_DO_CI[ci]}, ${plural(pr.arquivos.length, 'arquivo', 'arquivos')}.`
     // Só a trava da correção vira cartão de merge (`travaDeCorrecao`); nas outras, o link e o estado.
     if (ref.prDaTrava !== numero) return linha(estado)
+    // PR em conflito nunca vira cartão de merge: o GitHub recusaria, e o conflito é da Fábrica resolver
+    if (pr.emConflito === true) return linha(`${estado} ${EM_CONFLITO}`)
     const protegidosDoRepo = protegidosDaConfig(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
     if (protegidosDoRepo === null) {
       return linha(
@@ -389,6 +395,7 @@ async function lerContexto(l: ItemLocalizado, fonte: FonteGitHub | null): Promis
     // PR que já não está aberto não vira cartão de merge.
     if (pr.estado === 'MERGEADO') return vazio(`O PR #${numero} já foi mergeado.`, relato)
     if (pr.estado === 'FECHADO') return vazio(`O PR #${numero} foi fechado sem merge.`, relato)
+    if (pr.emConflito === true) return vazio(`O PR #${numero}: ${EM_CONFLITO}`, relato)
     const [checks, status] = await Promise.all([
       fonte.listarChecks(refRepo, pr.head),
       fonte.lerStatusCombinado(refRepo, pr.head),
