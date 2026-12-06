@@ -101,6 +101,9 @@ def _prazo_valido(prazo) -> bool:
     return isinstance(prazo, int) and not isinstance(prazo, bool) and 60 <= prazo <= 7200
 
 
+MAX_ARQUIVOS_NO_COMANDO = 400
+
+
 def comando_do_pr(texto_da_base: str | None, mudados: list[str]):
     """A verificação enxuta do PR: `verificacaoDoPr.comando` da config **da base** (o agente não afrouxa a própria
     verificação), com `$ARQUIVOS` trocado pelos arquivos que o PR muda. None sem a chave (vale o comando da etapa);
@@ -110,6 +113,9 @@ def comando_do_pr(texto_da_base: str | None, mudados: list[str]):
     except ValueError:
         return None
     if not isinstance(dados, dict) or "verificacaoDoPr" not in dados:
+        return None
+    # PR enorme: a lista não cabe num argumento do shell (128 KB no Linux); vale o comando da etapa
+    if len(mudados) > MAX_ARQUIVOS_NO_COMANDO:
         return None
     bloco = dados["verificacaoDoPr"]
     comando = bloco.get("comando") if isinstance(bloco, dict) else None
@@ -130,14 +136,14 @@ def verificar(
     try:
         if ws.head(copia) != tarefa["sha"]:
             return HEAD_MUDOU
-        if any(a == PASTA_DAS_TELAS or a.startswith(PASTA_DAS_TELAS + "/") for a in ws.arquivos_do_diff(copia, base)):
+        mudados = ws.arquivos_do_diff(copia, base)
+        if any(a == PASTA_DAS_TELAS or a.startswith(PASTA_DAS_TELAS + "/") for a in mudados):
             return {"tipo": "verificacao", "sha": tarefa["sha"], "codigo": 1, "saida": TELAS_NO_PR}
         conteiner = config_do_repo(copia.limpa).get("verificacao")
         if not isinstance(conteiner, dict):
             return {"tipo": "erro_de_configuracao", "motivo": "o repositório não tem `verificacao` em .fabrica/config.json"}
         config_da_base = ws.ler_na_base(copia, base, ".fabrica/config.json")
         conteiner = _com_o_prazo_da_base(conteiner, config_da_base)
-        mudados = ws.arquivos_do_diff(copia, base)
         # F2a da esteira: verifica o PR juntado com o main atual (sem push); o `shaBase` diz qual main foi usado
         sha_base = ws.sha_da_base(copia, base)
         alvo = tarefa["sha"]

@@ -377,8 +377,11 @@ class Workspace:
 
     def arquivos_do_diff(self, copia: Copia, base: str) -> list[str]:
         """Os caminhos que o PR muda (head contra o ponto em que saiu da base)."""
-        saida = self._git_limpa(copia, "diff", "--no-ext-diff", "--name-only", "--no-renames", f"refs/heads/{base}...HEAD")
-        return [linha for linha in saida.splitlines() if linha]
+        # -z: nome com acento ou espaço vem cru (sem aspas nem escape), para achar o arquivo depois
+        saida = self._git_limpa(
+            copia, "diff", "--no-ext-diff", "--name-only", "--no-renames", "-z", f"refs/heads/{base}...HEAD"
+        )
+        return [nome for nome in saida.split("\0") if nome]
 
     def excluir_do_git(self, copia: Copia, padrao: str) -> None:
         """Põe `padrao` no `info/exclude` do repositório da cópia (o comum do espelho: vale para todas as

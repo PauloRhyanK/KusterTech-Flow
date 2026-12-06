@@ -331,17 +331,22 @@ O prazo vai de 60 a 1800 s. Fora disso, a execução volta como `erro_de_configu
 
 ### Verificação enxuta do PR (`verificacaoDoPr`)
 
-A verificação do gate roda a cada head novo do PR, e de novo quando o main anda. Rodar a suíte inteira ali custava de 10 minutos a 1 hora por volta. Com `verificacaoDoPr` no `.fabrica/config.json` **da base**, o gate roda esse comando no lugar do comando da etapa (e no lugar do `verificacaoDaSessao`, no PR de sessão). `$ARQUIVOS` vira a lista dos arquivos que o PR muda e que existem depois de juntar o main, cada um entre aspas de shell.
+A verificação do gate roda a cada head novo do PR, e de novo quando o main anda. Rodar a suíte inteira ali custava de 10 minutos a 1 hora por volta, para qualquer mudança. Com `verificacaoDoPr` no `.fabrica/config.json` **da base**, o gate roda esse comando no lugar do comando da etapa (e no lugar do `verificacaoDaSessao`, no PR de sessão). `$ARQUIVOS` vira a lista dos arquivos que o PR muda e que existem depois de juntar o main, cada um entre aspas de shell.
 
 ```json
-"verificacaoDoPr": { "comando": "pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS" }
+"verificacaoDoPr": { "comando": "pnpm lint && pnpm typecheck && A=($ARQUIVOS) && pnpm vitest related --run --passWithNoTests \"${A[@]/#/./}\"" }
 ```
 
-- Sem a chave, vale o comando da etapa, como antes.
+- Sem a chave, vale o comando da etapa, como antes. Com ela, o comando da etapa fica só como registro do que o plano pediu.
 - A chave só vale se estiver na base: o PR não afrouxa a própria verificação.
 - Chave inválida volta como `erro_de_configuracao`.
+- PR com mais de 400 arquivos cai no comando da etapa (a lista não caberia no comando).
 - O contêiner, o `preparo`, os serviços e o prazo são os da `verificacao`.
-- A suíte inteira não roda mais em cada PR: fica para a rodada geral da noite.
+- Use os nomes pelo vetor do bash (`A=($ARQUIVOS)`) e com `./` na frente, como no exemplo: um arquivo chamado `--config=x.ts` não vira opção e um nome com espaço não vira dois.
+
+No Flow, o comando roda formatação, lint, tipos e os testes ligados aos arquivos mudados (`vitest related`), unitários e de integração. A integração inteira só roda quando o PR mexe em `prisma/`, no `pnpm-lock.yaml`, na config da integração ou num auxiliar de `tests/integration/`, que o `vitest related` não enxerga. Os testes Python do kit (`fabrica/worker`, `fabrica/scripts`) não rodam no gate, como já não rodavam: rode-os à mão antes de abrir o PR.
+
+A suíte inteira de todos os projetos numa rodada geral da noite é o passo seguinte; quando ela existir, a integração ligada pode sair do PR.
 
 Quando uma das duas falha, o problema volta ao agente na mesma execução, até 2 vezes. O Claude retoma a sessão; o Codex e o Antigravity recebem o pedido inteiro de novo. Se ainda falhar, nada é enviado e o resultado é `sem_pr` com o motivo:
 
