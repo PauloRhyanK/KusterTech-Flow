@@ -171,6 +171,46 @@ describe('sincronizarDemandasV2', () => {
     ).toBe(SHA)
   })
 
+  test('demanda sem responsável (PR de sessão, plano pela política): o Flow pede a publicação sozinho, sem travar', async () => {
+    // repositório com fila de publicação (como CAIS e Flow.ia), não o que se publica sozinho
+    await db.configuracaoDePublicacao.update({
+      where: { repositorioId },
+      data: { workflow: 'deploy.yml', deployAutomatico: false, urlDaVersao: null },
+    })
+    const id = await demandaComPlano()
+    await db.revisaoDoPlano.updateMany({
+      data: { aprovadaPorId: null, aprovadaPelaPolitica: true },
+    })
+    await db.demanda.update({ where: { id }, data: { criadaPorId: null } })
+    await sincronizarDemandasV2(AGORA)
+    await db.etapaOperacional.updateMany({ data: { estado: 'mergeada', prUrl: PR } })
+    await db.pullRequestGitHub.create({
+      data: {
+        repositorioId,
+        githubId: BigInt(79),
+        numero: 301,
+        titulo: 'fabrica: rodape',
+        estado: 'MERGEADO',
+        rascunho: false,
+        urlHtml: PR,
+        branch: 'fabrica/x',
+        shaHead: 'd'.repeat(40),
+        shaMerge: SHA,
+        issuesReferenciadas: [],
+        mergeadoNoGitHub: AGORA,
+        atualizadoNoGitHub: AGORA,
+        sincronizadoEm: AGORA,
+      } as never,
+    })
+    await sincronizarDemandasV2(AGORA)
+    const d = await demanda(id)
+    expect(d.espera).toBeNull()
+    expect(await eventos(id)).not.toContain('travada')
+    expect(d.partes[0]).toMatchObject({ estado: 'PUBLICANDO', commitAlvo: SHA })
+    const pedido = await db.pedidoDePublicacao.findFirstOrThrow({ where: { demandaId: id } })
+    expect(pedido).toMatchObject({ commit: SHA, usuarioId: null, fonteId: null, estado: 'NA_FILA' })
+  })
+
   test('repositório sem publicação configurada: no ar ao mergear (decisão do dono, M6)', async () => {
     await db.configuracaoDePublicacao.deleteMany({ where: { repositorioId } })
     const id = await demandaComPlano()

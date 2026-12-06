@@ -76,7 +76,12 @@ type Chegada =
   | { tipo: 'recusado'; id: string; motivo: string }
 
 /** Quem pediu: uma fonte (token) ou uma pessoa ("Publicar agora"). */
-export type OrigemDoPedido = { fonteId: string } | { usuarioId: string }
+/**
+ * Quem pede: uma fonte (token), um usuário, ou o próprio Flow (`sistema`), quando a Fábrica entrega uma demanda
+ * sem responsável (PR de sessão com plano aprovado pela política). O pedido do sistema não tem usuário nem fonte e
+ * segue o modo padrão do repositório, como o de uma fonte.
+ */
+export type OrigemDoPedido = { fonteId: string } | { usuarioId: string } | { sistema: true }
 
 // A trava por repositório torna "classificar e inserir" atômico: dois pedidos do mesmo commit
 // ao mesmo tempo viram um aceito e um dispensado.
@@ -134,7 +139,7 @@ export async function registrarChegada(
       descricao: pedido.descricao ?? null,
       demandaId,
       parteId,
-      ...origem,
+      ...('sistema' in origem ? {} : origem),
     } satisfies Partial<Prisma.PedidoDePublicacaoUncheckedCreateInput>
 
     if (decisao.resultado === 'aceito') {

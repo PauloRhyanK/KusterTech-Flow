@@ -399,11 +399,12 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
       })
       return count > 0
     }
-    // a fila registra o pedido em nome de quem aprovou; sem responsável, não pede
-    if (lido.aprovadaPorId === null) return false
+    // a fila registra o pedido em nome de quem aprovou. Sem responsável (PR de sessão, plano aprovado pela
+    // política), o pedido é do próprio Flow: antes a demanda travava em "ninguém responde pela publicação" e ia
+    // ao dono só para ele apertar "Retomar", que não resolvia
     await registrarChegada(
       repositorioId,
-      { usuarioId: lido.aprovadaPorId },
+      lido.aprovadaPorId === null ? { sistema: true } : { usuarioId: lido.aprovadaPorId },
       { commit: passo.commit, descricao: 'Entrega da Fábrica 2.0' },
       demandaId,
       config,
