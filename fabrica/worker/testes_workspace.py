@@ -312,6 +312,67 @@ class WorkspaceTest(unittest.TestCase):
                 self.preparar()
 
 
+class AgenteEmCaixaTest(unittest.TestCase):
+    def setUp(self):
+        self.agente = workspace.AgenteEmCaixa("fabrica-reserva", "/casa/contas", "fabrica-agente", "/raiz/w2", vaga=2)
+
+    def test_cada_chamada_e_um_docker_run_so_com_o_volume_e_o_login_da_conta(self):
+        chamadas = []
+
+        def espiar(args, *a, **k):
+            chamadas.append(list(args))
+            return subprocess.CompletedProcess(args, 0, b'{"login": true, "assinatura": true}', b"")
+
+        with mock.patch.object(workspace.subprocess, "run", espiar):
+            self.agente.conferir("claude")
+        comando = chamadas[0]
+        self.assertEqual(comando[:2], ["docker", "run"])
+        self.assertEqual(comando[-4:], ["fabrica-agente", "/usr/local/sbin/fabrica-agente", "conferir", "claude"])
+        self.assertEqual(comando[comando.index("--user") + 1], "fabrica-2")
+        montagens = [comando[i + 1] for i, a in enumerate(comando) if a == "-v"]
+        self.assertEqual(montagens, [
+            f"{self.agente.volume}:/srv/fabrica-agente-fabrica-2",
+            "/casa/contas/fabrica-reserva:/home/fabrica-2",
+        ])
+        # nada do aparelho além disso: sem privilégio, sem o socket do Docker, sem rede do host
+        for proibido in ("--privileged", "--network", "--pid", "--cap-add"):
+            self.assertNotIn(proibido, comando)
+        self.assertNotIn("docker.sock", " ".join(comando))
+        self.assertEqual(comando[comando.index("--cap-drop") + 1], "ALL")
+        self.assertIn("no-new-privileges", comando)
+
+    def test_o_comando_do_executor_passa_pela_caixa(self):
+        comando, cwd = self.agente.comando("11111111-1111-4111-8111-111111111111", ["/opt/claude/claude-2", "-p"])
+        self.assertEqual(cwd, "/")
+        self.assertEqual(comando[-4:], ["rodar", "11111111-1111-4111-8111-111111111111", "/opt/claude/claude-2", "-p"])
+        self.assertEqual(comando[:2], ["docker", "run"])
+
+    def test_workers_diferentes_tem_volume_e_rotulo_proprios_e_a_mesma_pasta_de_login(self):
+        outro = workspace.AgenteEmCaixa("fabrica-reserva", "/casa/contas", "fabrica-agente", "/raiz/w1", vaga=1)
+        self.assertNotEqual(outro.volume, self.agente.volume)
+        self.assertNotEqual(outro.rotulo, self.agente.rotulo)
+        self.assertEqual(outro.casa, self.agente.casa)
+
+    def test_matar_derruba_so_as_caixas_deste_worker(self):
+        chamadas = []
+
+        def espiar(args, *a, **k):
+            chamadas.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "abc\ndef\n" if args[1] == "ps" else "", "")
+
+        with mock.patch.object(workspace.subprocess, "run", espiar):
+            self.agente.matar()
+        self.assertEqual(chamadas, [
+            ["docker", "ps", "-q", "--filter", "label=fabrica.agente=/raiz/w2"],
+            ["docker", "kill", "abc", "def"],
+        ])
+
+    def test_conta_ou_vaga_invalida_e_recusada(self):
+        for conta, vaga in (("../x", 1), ("root; rm", 1), ("fabrica", 0), ("fabrica", 9)):
+            with self.assertRaises(ValueError):
+                workspace.AgenteEmCaixa(conta, "/casa/contas", "fabrica-agente", "/raiz", vaga=vaga)
+
+
 class AgenteIsoladoTest(unittest.TestCase):
     def setUp(self):
         self.chamadas = []

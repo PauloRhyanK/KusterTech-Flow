@@ -1262,6 +1262,17 @@ class EspecialistaNoWorkerTest(unittest.TestCase):
 
 
 class ContasDoAmbienteTest(unittest.TestCase):
+    def test_isolamento_e_vaga_do_aparelho(self):
+        self.assertEqual(cfg._isolamento({}), "usuario")
+        self.assertEqual(cfg._isolamento({"FABRICA_ISOLAMENTO": "caixa"}), "caixa")
+        with self.assertRaises(ValueError):
+            cfg._isolamento({"FABRICA_ISOLAMENTO": "nenhum"})
+        self.assertIsNone(cfg._vaga({}))
+        self.assertEqual(cfg._vaga({"FABRICA_VAGA": "3"}), 3)
+        for ruim in ("0", "9", "x", "1.5"):
+            with self.assertRaises(ValueError):
+                cfg._vaga({"FABRICA_VAGA": ruim})
+
     def test_sem_fabrica_contas_a_conta_e_o_usuario_do_agente(self):
         contas = cfg.contas_do_ambiente({"FABRICA_USUARIO_DO_AGENTE": "fabrica-reserva"}, "/opt/claude/claude-2")
         self.assertEqual(list(contas), ["fabrica-reserva"])
