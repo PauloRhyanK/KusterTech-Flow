@@ -904,7 +904,22 @@ class TestesJornada(Base):
         d.ciclo()
         self.assertEqual(self.forja.merges, [])
 
-    def test_gates_da_fabrica_param_mesmo_fora_da_config(self):
+    def test_credencial_para_mesmo_fora_da_config(self):
+        for arquivo in (".env", "apps/web/.env.local"):
+            with self.subTest(arquivo=arquivo):
+                self.setUp()
+                self.publicar(plano(raia("a")))
+                d = self.novo(config=dict(CONFIG, protegidos=["**/migrations/**"]))
+                d.iniciar()
+                d.ciclo()
+                self.abrir_pr(H1, arquivos=(arquivo,))
+                d.ciclo()
+                self.terminar_revisao(H1)
+                d.ciclo()
+                self.assertEqual(self.forja.merges, [])
+
+    def test_regras_da_fabrica_fora_da_config_mergeiam_com_os_gates_verdes(self):
+        """Desde 06/12/2026 só a credencial é fixa: `.fabrica/**`, `.warren/**` e `.claude/**` só param se a config os listar."""
         for arquivo in (".fabrica/config.json", ".warren/config.yaml", ".claude/settings.json"):
             with self.subTest(arquivo=arquivo):
                 self.setUp()
@@ -916,7 +931,7 @@ class TestesJornada(Base):
                 d.ciclo()
                 self.terminar_revisao(H1)
                 d.ciclo()
-                self.assertEqual(self.forja.merges, [])
+                self.assertEqual(self.forja.merges, [(PR, H1)])
 
     def test_revisor_sem_commit_vale_pelo_veredito(self):
         # O Warren reapa como falha o run sem commit num branch existente; o revisor não commita por desenho.
@@ -2380,13 +2395,13 @@ class TestesConfig(Base):
         d = self.novo(config=config)
         d.iniciar()
         d.ciclo()
-        self.abrir_pr(H1, arquivos=("src/a/x.ts", ".warren/config.yaml"))
+        self.abrir_pr(H1, arquivos=("src/a/x.ts", "apps/web/.env.local"))
         d.ciclo()
         self.terminar_revisao(H1)
         d.ciclo()
         self.assertEqual(self.forja.merges, [])
         ((_, corpo),) = self.forja.decisoes
-        self.assertIn(".warren/config.yaml", corpo)
+        self.assertIn("apps/web/.env.local", corpo)
 
     def test_plano_invalido_no_branch_nao_substitui_o_anterior(self):
         d = self.preparar_raia()

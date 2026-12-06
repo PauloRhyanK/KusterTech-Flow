@@ -2262,8 +2262,8 @@ class TestesTesteNoNavegador(BasePasso):
         self.passo(ClienteDeBusca(pagina(retrato("desenvolvida"), cursor="3")))
         return self.item()["runId"]
 
-    def test_correcao_que_mexe_em_caminho_fixo_da_fabrica_trava_sem_merge(self):
-        for i, caminho in enumerate((".fabrica/config.json", ".fabrica/equipes/qa.md", ".claude/settings.json", ".warren/config.yml", ".fabrica/demandas/%s/teste.json" % ID)):
+    def test_correcao_que_mexe_em_credencial_trava_sem_merge(self):
+        for caminho in (".env", "apps/web/.env.local"):
             with self.subTest(caminho=caminho):
                 self.setUp()
                 self.entregar_correcao(self.corrigir_depois_da_falha(), arquivos=("src/app/clientes/page.tsx", caminho))
@@ -2272,6 +2272,15 @@ class TestesTesteNoNavegador(BasePasso):
                 (evento,) = self.saida()
                 self.assertEqual(evento["dados"], {"motivo": "o PR da correção mexe em caminho protegido: %s" % caminho, "url": PR_C})
                 self.assertEqual(self.reservas(), {})
+
+    def test_correcao_que_mexe_na_fabrica_fora_da_config_mergeia(self):
+        """Desde 06/12/2026 só a credencial é fixa; o resto só para se a config do repositório o listar."""
+        for caminho in (".fabrica/config.json", ".fabrica/equipes/qa.md", ".claude/settings.json", ".warren/config.yml"):
+            with self.subTest(caminho=caminho):
+                self.setUp()
+                self.entregar_correcao(self.corrigir_depois_da_falha(), arquivos=("src/app/clientes/page.tsx", caminho))
+                self.passo(ClienteDeBusca())
+                self.assertEqual(self.forja.merges, [(PR_C, HEAD_C)])
 
     def test_correcao_le_os_protegidos_do_branch_padrao_e_nunca_do_head(self):
         self.forja.definir_arquivo(REPO, "main", ".fabrica/config.json", json.dumps({"protegidos": [".github/**"]}))

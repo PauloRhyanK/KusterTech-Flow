@@ -502,25 +502,21 @@ describe('gate da política do plano mestre (E14b, revisão do #381)', () => {
     })
   })
 
-  test('a seção scripts do package.json mudou: vai ao dono', async () => {
+  test('a seção scripts do package.json mudou: com os gates verdes mergeia (06/12/2026)', async () => {
     await comoFilha(DEPS)
     const f = fonte()
     f.pr = { ...f.pr!, arquivos: ['package.json'] }
     f.pacotes = { ['b'.repeat(40)]: pkg({ test: 'vitest' }), [SHA]: pkg({ test: 'true' }) }
     await evidencias(0, 'aprovado')
-    await avaliarEtapasEmGates(como(f), AGORA)
-    expect(f.merges).toEqual([])
-    expect((await etapa()).motivo).toMatch(/seção "scripts"/)
+    expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
   })
 
-  test('sensível não declarado ou do que verifica a demanda vai ao dono', async () => {
+  test('sensível não declarado: com os gates verdes mergeia (06/12/2026)', async () => {
     await comoFilha({ ...DEPS, infra: true })
     const f = fonte()
     f.pr = { ...f.pr!, arquivos: ['.github/workflows/ci.yml'] }
     await evidencias(0, 'aprovado')
-    await avaliarEtapasEmGates(como(f), AGORA)
-    expect(f.merges).toEqual([])
-    expect((await etapa()).motivo).toMatch(/arquivo sensível/)
+    expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
   })
 })
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   PROTEGIDOS_DA_ETAPA,
+  PROTEGIDOS_NO_MERGE,
   decidirGates,
   proximaTarefaDeGate,
   revisaoSoDeDefeitos,
@@ -12,58 +13,25 @@ const ok = { codigo: 0 }
 const aprovado = { resultado: 'aprovado', achados: [] }
 
 describe('decidirGates', () => {
-  test('plano aprovado pela política com arquivo sensível no PR real vai ao dono', () => {
-    const e = {
-      head: 'a'.repeat(40),
-      ci: 'ausente' as const,
-      verificacao: { codigo: 0 },
-      revisao: { resultado: 'aprovado', achados: [] },
-      arquivos: ['src/rodape/x.ts', 'src/lib/auth.ts'],
-    }
-    expect(decidirGates({ ...e, aprovadaPelaPolitica: true })).toMatchObject({ decisao: 'humano' })
-    expect(
-      decidirGates({ ...e, arquivos: ['vitest.config.ts'], aprovadaPelaPolitica: true }).decisao,
-    ).toBe('humano')
-    expect(decidirGates({ ...e, aprovadaPelaPolitica: false }).decisao).toBe('mergear')
-    expect(
-      decidirGates({ ...e, arquivos: ['src/rodape/x.ts'], aprovadaPelaPolitica: true }).decisao,
-    ).toBe('mergear')
-  })
-
-  test('política do plano mestre: sensível declarado no toca segue; .env e o não declarado vão ao dono (E14b)', () => {
+  test('arquivo sensível com gates verdes mergeia sozinho, com ou sem política (06/12/2026)', () => {
     const e = {
       head: H,
       ci: 'ausente' as const,
-      verificacao: { codigo: 0 },
-      revisao: { resultado: 'aprovado', achados: [] },
-      aprovadaPelaPolitica: true,
+      verificacao: ok,
+      revisao: aprovado,
     }
-    const toca = {
-      dados: 'migracao',
-      autorizacao: false,
-      dependencias: false,
-      infra: false,
-    } as const
-    const migracao = ['src/agenda.ts', 'prisma/schema.prisma', 'prisma/migrations/1/migration.sql']
-    expect(decidirGates({ ...e, arquivos: migracao, tocaDoPlanoMestre: toca }).decisao).toBe(
-      'mergear',
-    )
-    expect(decidirGates({ ...e, arquivos: migracao }).decisao).toBe('humano')
-    expect(
-      decidirGates({ ...e, arquivos: ['src/lib/auth.ts'], tocaDoPlanoMestre: toca }).decisao,
-    ).toBe('humano')
-    expect(
-      decidirGates({
-        ...e,
-        arquivos: ['.env.example'],
-        tocaDoPlanoMestre: {
-          dados: 'migracao',
-          autorizacao: true,
-          dependencias: true,
-          infra: true,
-        },
-      }).decisao,
-    ).toBe('humano')
+    for (const arquivos of [
+      ['src/rodape/x.ts', 'src/lib/auth.ts'],
+      ['vitest.config.ts', 'tsconfig.json', '.github/workflows/ci.yml'],
+      ['prisma/schema.prisma', 'prisma/migrations/1/migration.sql', 'package.json'],
+      ['fabrica/worker/worker.py', 'src/modules/fabrica-operacao/gates.ts'],
+    ]) {
+      for (const aprovadaPelaPolitica of [true, false]) {
+        expect(decidirGates({ ...e, arquivos, aprovadaPelaPolitica }).decisao, arquivos[0]).toBe(
+          'mergear',
+        )
+      }
+    }
   })
 
   const base = {
@@ -115,19 +83,44 @@ describe('decidirGates', () => {
     expect(r).toMatchObject({ decisao: 'corrigir', motivos: ['revisão pediu correções: a: b'] })
   })
 
-  test.each(['.env', 'apps/web/.env.local', '.fabrica/config.json', '.claude/settings.json'])(
+  test.each(['.env', '.env.example', 'apps/web/.env.local', '.fabrica/planejamento/x/.env'])(
     '%s no diff vai para humano',
     (arquivo) => {
-      expect(decidirGates({ ...base, arquivos: ['src/a.ts', arquivo] }).decisao).toBe('humano')
+      const r = decidirGates({
+        ...base,
+        arquivos: ['src/a.ts', arquivo],
+        aprovadaPelaPolitica: true,
+      })
+      expect(r).toMatchObject({
+        decisao: 'humano',
+        motivos: [`toca arquivos protegidos: ${arquivo}`],
+      })
     },
   )
+
+  test.each([
+    '.fabrica/planejamento/m1-nucleo/pacote.json',
+    '.fabrica/planos/m1-nucleo.json',
+    '.seeds/issues.jsonl',
+    '.fabrica/config.json',
+    '.fabrica/equipes/revisor.md',
+    '.fabrica/orquestrador.md',
+    '.claude/settings.json',
+    '.warren/estado.json',
+  ])('%s no diff mergeia sozinho com os gates verdes', (arquivo) => {
+    expect(decidirGates({ ...base, arquivos: ['src/a.ts', arquivo] })).toMatchObject({
+      decisao: 'mergear',
+      motivos: [],
+    })
+  })
 
   test('CI vermelho corrige; CI pendente aguarda', () => {
     expect(decidirGates({ ...base, ci: 'vermelho' }).decisao).toBe('corrigir')
     expect(decidirGates({ ...base, ci: 'pendente' }).decisao).toBe('aguardar')
   })
 
-  test('protegidos fixos', () => {
+  test('no merge só a credencial é protegida; no escopo do agente, a Fábrica também', () => {
+    expect(PROTEGIDOS_NO_MERGE).toEqual(['.env*', '**/.env*'])
     expect(PROTEGIDOS_DA_ETAPA).toEqual([
       '.fabrica/**',
       '.claude/**',
@@ -151,7 +144,7 @@ describe('proximaTarefaDeGate', () => {
   })
 })
 
-describe('gate da política do plano mestre: scripts e auditoria (revisão do #381)', () => {
+describe('gate da política do plano mestre: auditoria (revisão do #381)', () => {
   const e = {
     head: H,
     ci: 'ausente' as const,
@@ -165,13 +158,6 @@ describe('gate da política do plano mestre: scripts e auditoria (revisão do #3
       infra: false,
     } as const,
   }
-  test('package.json declarado segue; com a seção scripts mudada vai ao dono', () => {
-    const arquivos = ['package.json', 'pnpm-lock.yaml', 'src/a.ts']
-    expect(decidirGates({ ...e, arquivos }).decisao).toBe('mergear')
-    const r = decidirGates({ ...e, arquivos, scriptsMudaram: ['package.json'] })
-    expect(r.decisao).toBe('humano')
-    expect(r.motivos[0]).toMatch(/seção "scripts"/)
-  })
   test('os sensíveis que passaram pela declaração ficam na auditoria', () => {
     const r = decidirGates({
       ...e,
@@ -185,19 +171,6 @@ describe('gate da política do plano mestre: scripts e auditoria (revisão do #3
       decidirGates({ ...e, aprovadaPelaPolitica: false, arquivos: ['prisma/schema.prisma'] })
         .sensiveisDeclarados,
     ).toEqual([])
-  })
-  test('CI, configs de verificação e a Fábrica vão ao dono mesmo declarados', () => {
-    const tudo = { dados: 'migracao', autorizacao: true, dependencias: true, infra: true } as const
-    for (const a of [
-      '.github/workflows/ci.yml',
-      'vitest.config.ts',
-      'tsconfig.json',
-      'fabrica/worker/worker.py',
-    ]) {
-      expect(decidirGates({ ...e, tocaDoPlanoMestre: tudo, arquivos: [a] }).decisao, a).toBe(
-        'humano',
-      )
-    }
   })
 })
 
