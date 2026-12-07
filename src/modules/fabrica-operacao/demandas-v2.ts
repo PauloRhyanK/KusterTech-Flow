@@ -8,7 +8,7 @@ import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
-import { cortarTexto, detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
+import { detalheDaEtapa, detalheDoTeste, motivoParaGravar, type EtapaTravada } from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -378,7 +378,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
       evento: {
         tipo: 'travada',
         dados: {
-          motivo: cortarTexto(motivo, 300),
+          motivo: motivoParaGravar(motivo),
           // F2b: a trava do PR de sessão cita o PR (o Decidir oferece aprovar e mergear)
           url: detalhe?.externa ? detalhe.prUrl : null,
           ...(detalhe ? { detalhe } : {}),
