@@ -14,6 +14,7 @@ import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
 import {
   COMENTARIO_CONFIG_INVALIDA,
   COMENTARIO_DE_ENTRADA,
+  COMENTARIO_DE_ENTRADA_DIRETA,
   COMENTARIO_SEM_VERIFICACAO,
   receberPrsDeSessao,
 } from '@/modules/fabrica-operacao/fila-de-sessao'
@@ -99,8 +100,11 @@ class FonteFalsa {
   config: string | null = JSON.stringify({ verificacaoDaSessao: 'pnpm verifica' })
   comentarios: { numero: number; corpo: string }[] = []
   rotulosRemovidos: number[] = []
+  /** D89: com `direto`, o PR de sempre tem o rótulo `fila-direta` (e não o `fila`). */
+  direto = false
   async listarPrsComRotulo(_ref: unknown, rotulo: string) {
-    expect(rotulo).toBe('fila')
+    expect(['fila', 'fila-direta']).toContain(rotulo)
+    if ((rotulo === 'fila-direta') !== this.direto) return []
     if (this.rotulados) return this.rotulados
     return this.pr?.estado === 'ABERTO' ? [this.comRotulo()] : []
   }
@@ -937,5 +941,125 @@ describe('trava do PR de sessão no Decidir (F2b)', () => {
     await avaliarEtapasEmGates(como(f), AGORA)
     expect((await ler(etapaId)).estado).toBe('mergeada')
     expect(f.comentarios.filter((c) => c.corpo.startsWith('Saiu da fila'))).toEqual([])
+  })
+})
+
+describe('reserva para os gates e teto das correções de sessão', () => {
+  /** Uma etapa de demanda por pasta: não colidem entre si. */
+  async function comum(n: number) {
+    const e = await demandaComEtapa(`Comum ${n}`)
+    return db.etapaOperacional.update({ where: { id: e.id }, data: { arquivos: [`src/p${n}/**`] } })
+  }
+  /** PR de sessão que a revisão mandou corrigir: pendente, com o pedido. */
+  const emCorrecao = async (n: number) => {
+    const e = await externa({
+      estado: 'pendente',
+      correcoes: 1,
+      pedidoDeCorrecao: 'falta teste',
+      prUrl: `https://github.com/dono/repo/pull/${100 + n}`,
+      branch: `feat/sessao-${n}`,
+    })
+    return e
+  }
+  const workers = async (quantos: number) => {
+    const ids = [workerId]
+    for (let i = 2; i <= quantos; i++) ids.push((await criarWorker(admin, `oficina-${i}`)).id)
+    // todos vivos: pediram tarefa agora há pouco
+    await db.workerDaFabrica.updateMany({ data: { ultimoSinalEm: AGORA } })
+    return ids
+  }
+
+  test('com três workers o último livre não pega execução e fica para a revisão', async () => {
+    const [w1, w2, w3] = await workers(3)
+    await comum(1)
+    await comum(2)
+    const terceira = await comum(3)
+    expect(await pegarTarefa(w1!, AGORA)).toMatchObject({ finalidade: 'executar' })
+    expect(await pegarTarefa(w2!, AGORA)).toMatchObject({ finalidade: 'executar' })
+    expect(await pegarTarefa(w3!, AGORA)).toBeNull()
+    expect((await ler(terceira.id)).estado).toBe('pendente')
+    // o gate que aparece é dele na hora
+    const e = await externa()
+    await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    expect(await pegarTarefa(w3!, AGORA)).toMatchObject({ etapaId: e.id, finalidade: 'revisar' })
+  })
+
+  test('com um ou dois workers não há reserva: todos executam', async () => {
+    const [w1, w2] = await workers(2)
+    await comum(1)
+    await comum(2)
+    expect(await pegarTarefa(w1!, AGORA)).toMatchObject({ finalidade: 'executar' })
+    expect(await pegarTarefa(w2!, AGORA)).toMatchObject({ finalidade: 'executar' })
+  })
+
+  test('worker sem sinal há tempo não conta como vivo', async () => {
+    const [w1, w2] = await workers(3)
+    await db.workerDaFabrica.updateMany({
+      where: { id: { notIn: [w1!, w2!] } },
+      data: { ultimoSinalEm: new Date(AGORA.getTime() - 10 * 60_000) },
+    })
+    await comum(1)
+    await comum(2)
+    expect(await pegarTarefa(w1!, AGORA)).toMatchObject({ finalidade: 'executar' })
+    expect(await pegarTarefa(w2!, AGORA)).toMatchObject({ finalidade: 'executar' })
+  })
+
+  test('as correções de PR de sessão não tomam a frota: a etapa da demanda tem a vez', async () => {
+    const [w1, w2, w3, w4] = await workers(5) // teto de sessão: 1; reserva de gates: 1
+    const s1 = await emCorrecao(1)
+    await emCorrecao(2)
+    const daDemanda = await comum(1)
+    const primeira = await pegarTarefa(w1!, AGORA)
+    const segunda = await pegarTarefa(w2!, AGORA)
+    const pegas = [primeira, segunda].map((t) => t?.etapaId).sort()
+    // uma correção de sessão e a etapa da demanda; a segunda correção espera
+    expect(pegas).toEqual([s1.id, daDemanda.id].sort())
+    expect(await pegarTarefa(w3!, AGORA)).toBeNull()
+    expect(await pegarTarefa(w4!, AGORA)).toBeNull()
+  })
+})
+
+describe('rótulo fila-direta: a sessão já revisou (D89)', () => {
+  const revisoes = (etapaId: string) =>
+    db.evidenciaDaEtapa.findMany({ where: { etapaId, tipo: 'revisao' } })
+
+  test('entra com a revisão aprovada pela sessão e mergeia sem tarefa de revisão', async () => {
+    const f = new FonteFalsa()
+    f.direto = true
+    expect(await receberPrsDeSessao(como(f), AGORA)).toEqual({ entraram: 1 })
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    expect(await revisoes(e!.id)).toMatchObject([
+      { sha: SHA, dados: { resultado: 'aprovado', achados: [], origem: 'sessao' } },
+    ])
+    expect(f.comentarios).toEqual([{ numero: 12, corpo: COMENTARIO_DE_ENTRADA_DIRETA }])
+    // (os testes rodam com a verificação por PR ligada: ela já passou)
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    // nenhum worker é chamado para revisar
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+    expect((await ler(e!.id)).estado).toBe('mergeada')
+  })
+
+  test('o rótulo fila comum continua passando pelo revisor', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    expect(await revisoes(e!.id)).toEqual([])
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({ finalidade: 'revisar' })
+  })
+
+  test('push novo com o rótulo ainda lá: o head novo também vale como revisado, uma vez', async () => {
+    const f = new FonteFalsa()
+    f.direto = true
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    const NOVO = 'd4'.repeat(20)
+    f.pr = { ...f.pr!, head: NOVO }
+    await db.etapaOperacional.update({ where: { id: e!.id }, data: { headSha: NOVO } })
+    await receberPrsDeSessao(como(f), AGORA)
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await revisoes(e!.id)).map((r) => r.sha).sort()).toEqual([SHA, NOVO].sort())
   })
 })

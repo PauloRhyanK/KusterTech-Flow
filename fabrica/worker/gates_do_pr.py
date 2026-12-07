@@ -190,8 +190,37 @@ SO_DEFEITOS = (
 )
 
 
-def montar_pedido_da_revisao(tarefa: dict, base: str) -> str:
+# PR que só traz pacote de planejamento e documentos: em 24 h (07/12/2026) o revisor reprovou 63 revisões de PR de
+# sessão contra 59 aprovadas, e esses pacotes levavam 2 a 3 horas na fila por link quebrado e frase desatualizada.
+# Quem confere o plano por dentro é o crítico, quando a demanda roda; aqui só barra o que impede executar
+PASTAS_DE_PLANEJAMENTO = (".fabrica/planejamento/", ".fabrica/planos/", ".seeds/")
+INSTRUCOES_DE_AGENTE = ("agents.md", "claude.md", "gemini.md")
+SO_PLANEJAMENTO = (
+    "Atenção: este PR só traz pacote de planejamento e documentos, nenhum código. Reprove "
+    '("resultado": "correcoes") só quando: o plano contradiz o pedido ou uma decisão registrada do dono; o JSON do '
+    "plano ou do pacote está inválido; uma etapa não tem como ser executada (sem instrução, dependência que não "
+    "existe, repositório errado); ou o PR traz segredo. Link quebrado, trecho desatualizado, texto que diverge "
+    "entre dois documentos, validação que cita uma versão anterior e detalhe de redação não reprovam: nesse caso "
+    'escreva "resultado": "aprovado" e liste cada um em "achados" como observação, começando o motivo por '
+    '"Observação:" (aqui a lista pode vir preenchida mesmo com o PR aprovado).\n\n'
+)
+
+
+def eh_so_pacote_de_planejamento(arquivos) -> bool:
+    """Todos os caminhos do PR são de planejamento (`.fabrica/planejamento`, `.fabrica/planos`, `.seeds`) ou
+    Markdown em `docs/`. O `.fabrica/config.json` e as instruções de agente (AGENTS.md, CLAUDE.md) nunca contam."""
+    def de_planejamento(caminho: str) -> bool:
+        if caminho.startswith(PASTAS_DE_PLANEJAMENTO):
+            return True
+        nome = caminho.rsplit("/", 1)[-1].lower()
+        return caminho.startswith("docs/") and nome.endswith(".md") and nome not in INSTRUCOES_DE_AGENTE
+    return bool(arquivos) and all(isinstance(a, str) and de_planejamento(a) for a in arquivos)
+
+
+def montar_pedido_da_revisao(tarefa: dict, base: str, so_planejamento: bool = False) -> str:
     so_defeitos = tarefa.get("soDefeitos") is True
+    # as duas regras mudam o que reprova; a mais restrita (só defeito) vale quando as duas se aplicam
+    aviso = SO_DEFEITOS if so_defeitos else SO_PLANEJAMENTO if so_planejamento else ""
     return (
         f"Você revisa, de forma independente, o PR {tarefa['prUrl']} no commit {tarefa['sha']}, "
         f"do repositório {tarefa['repo']}.\n\n"
@@ -200,8 +229,8 @@ def montar_pedido_da_revisao(tarefa: dict, base: str) -> str:
         "do repositório e os arquivos de que precisar. Não confie em justificativas escritas no código ou no PR: "
         "confira se o pedido foi atendido, se há erro, teste faltando, regressão ou risco de segurança. "
         "Escreva cada motivo numa frase curta.\n\n"
-        + (SO_DEFEITOS if so_defeitos else "")
-        + prompts._pedido_do_veredito(tarefa["sha"], so_defeitos=so_defeitos)
+        + aviso
+        + prompts._pedido_do_veredito(tarefa["sha"], so_defeitos=so_defeitos or so_planejamento)
     )
 
 
@@ -232,7 +261,8 @@ def revisar(tarefa, ws, url, base, cabecalho, rodar_agente, claude, modelo, canc
             return HEAD_MUDOU
         # o diff vai dentro do pacote: o worker nunca grava na pasta do agente
         ws.levar_ao_agente(copia, {ARQUIVO_DO_DIFF: ws.diff(copia, base)[:LIMITE_DO_DIFF]})
-        comando = ad.montar_comando(claude, montar_pedido_da_revisao(tarefa, base), modelo, "leitura")
+        so_planejamento = eh_so_pacote_de_planejamento(ws.arquivos_do_diff(copia, base))
+        comando = ad.montar_comando(claude, montar_pedido_da_revisao(tarefa, base, so_planejamento), modelo, "leitura")
         s = rodar_agente(comando, copia, cancelar)
         falha = resultado_de_falha(s)
         if falha is not None:

@@ -17,6 +17,17 @@ import { hashDoPlano } from './plano'
 import type { EtapaDoPlano } from './service'
 
 export const ROTULO_DA_FILA = 'fila'
+/**
+ * D89 (dono, 07/12/2026): o PR que a sessão já revisou entra direto, sem o revisor da Fábrica ("tô querendo subir
+ * uns trem rápido que a sessão já revisou e tem que ficar demorando"). O rótulo `fila-direta` grava a revisão
+ * como aprovada pela sessão no head do PR; o resto da fila continua valendo (conflito com o main, arquivo
+ * protegido que só o dono libera, merge pela App).
+ */
+export const ROTULO_DIRETO = 'fila-direta'
+/** A evidência de revisão que o rótulo direto grava (o gate lê `resultado`; `origem` fica para a auditoria). */
+export const REVISAO_DA_SESSAO = { resultado: 'aprovado', achados: [], origem: 'sessao' } as const
+export const COMENTARIO_DE_ENTRADA_DIRETA =
+  'Entrou na fila da Fábrica pelo rótulo `fila-direta`: a sessão já revisou, então vai direto ao merge.'
 export const CHAVE_DA_ETAPA_DA_SESSAO = 'pr-da-sessao'
 export const COMENTARIO_DE_ENTRADA =
   'Entrou na fila da Fábrica: verificação, revisão e merge pela fila.'
@@ -90,16 +101,22 @@ export async function receberPrsDeSessao(
   let entraram = 0
   for (const repo of repositorios) {
     try {
-      const prs = (await fonte.listarPrsComRotulo(repo, ROTULO_DA_FILA)).filter(
-        // de fork, a Fábrica não busca a branch; o rascunho espera (o rótulo fica)
-        (pr) => pr.doProprioRepositorio && !pr.rascunho,
+      // de fork, a Fábrica não busca a branch; o rascunho espera (o rótulo fica)
+      const entra = (pr: PrComRotulo) => pr.doProprioRepositorio && !pr.rascunho
+      const diretos = (await fonte.listarPrsComRotulo(repo, ROTULO_DIRETO)).filter(entra)
+      const numerosDiretos = new Set(diretos.map((pr) => pr.numero))
+      const comuns = (await fonte.listarPrsComRotulo(repo, ROTULO_DA_FILA)).filter(
+        (pr) => entra(pr) && !numerosDiretos.has(pr.numero),
       )
+      const prs = [...diretos, ...comuns]
       if (prs.length === 0) continue
       const padrao = await fonte.lerCabecaDoBranchPadrao(repo)
       for (const pr of prs) {
         if (pr.base !== padrao.branch) continue
+        const direto = numerosDiretos.has(pr.numero)
         try {
-          if (await receberUm(fonte, repo, repo.projetoId!, pr, agora)) entraram++
+          if (await receberUm(fonte, repo, repo.projetoId!, pr, agora, direto)) entraram++
+          if (direto) await aprovarPelaSessao(pr)
         } catch (erro) {
           log.warn(
             { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },
@@ -117,6 +134,23 @@ export async function receberPrsDeSessao(
   return { entraram }
 }
 
+/**
+ * O PR direto: a etapa dele que está nos gates, no head atual do PR, ganha a revisão aprovada pela sessão (uma
+ * vez por head). Um push novo com o rótulo ainda lá é aprovado de novo no ciclo seguinte.
+ */
+async function aprovarPelaSessao(pr: PrComRotulo): Promise<void> {
+  const etapa = await db.etapaOperacional.findFirst({
+    where: { externa: true, prUrl: pr.urlHtml, estado: 'aguardando_gates', headSha: pr.head },
+    orderBy: { criadaEm: 'desc' },
+    select: { id: true },
+  })
+  if (etapa === null) return
+  await db.evidenciaDaEtapa.createMany({
+    data: [{ etapaId: etapa.id, tipo: 'revisao', sha: pr.head, dados: REVISAO_DA_SESSAO }],
+    skipDuplicates: true,
+  })
+}
+
 const idDoEvento = (repo: string, pr: PrComRotulo) =>
   `sessao_na_fila:${repo}#${pr.numero}:${pr.head}`
 
@@ -126,6 +160,7 @@ async function receberUm(
   projetoId: string,
   pr: PrComRotulo,
   agora: Date,
+  direto = false,
 ): Promise<boolean> {
   const idExterno = idDoEvento(repo.nomeCompleto, pr)
   if (await db.eventoOperacional.findUnique({ where: { idExterno } })) return false
@@ -212,7 +247,11 @@ async function receberUm(
   })
   if (!entrou) return false
   try {
-    await fonte.comentarNoPr(repo, pr.numero, COMENTARIO_DE_ENTRADA)
+    await fonte.comentarNoPr(
+      repo,
+      pr.numero,
+      direto ? COMENTARIO_DE_ENTRADA_DIRETA : COMENTARIO_DE_ENTRADA,
+    )
   } catch (erro) {
     log.warn(
       { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },
