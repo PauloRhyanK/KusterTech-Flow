@@ -789,3 +789,28 @@ describe('etapa travada sem motivo', () => {
     )
   })
 })
+
+describe('motivo longo da trava', () => {
+  test('guarda o começo e o fim, e a etapa continua reconhecida', () => {
+    const etapas = [
+      {
+        chave: 'x',
+        estado: 'bloqueada' as const,
+        prUrl: null,
+        motivo: `escalar: ${'a'.repeat(5000)}FIM`,
+        tentativas: 4,
+      },
+    ]
+    const passo = proximoPasso(foto({ marco: 'desenvolvida', etapas }))
+    if (passo?.tipo !== 'evento' || passo.evento.tipo !== 'travada') throw new Error('sem trava')
+    const motivo = String(passo.evento.dados.motivo)
+    expect(motivo.startsWith('A etapa "x" travou: escalar:')).toBe(true)
+    expect(motivo.endsWith('FIM')).toBe(true)
+    expect(motivo.length).toBeLessThanOrEqual(4000)
+    // etapaDe é interna: já travada nesta etapa, não emite de novo; vinda de outra etapa, troca
+    const travada = (esperaMotivo: string) =>
+      proximoPasso(foto({ marco: 'desenvolvida', etapas, espera: 'travada', esperaMotivo }))
+    expect(travada(motivo)).toBeNull()
+    expect(travada('A etapa "y" travou: z')).toMatchObject({ evento: { tipo: 'travada' } })
+  })
+})
