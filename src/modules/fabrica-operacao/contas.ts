@@ -18,6 +18,33 @@ export function lerContasDeclaradas(cabecalho: string | null): Set<string> {
   return contas
 }
 
+export interface ContasDeUmWorker {
+  id: string
+  contas: readonly string[]
+  /** Mandou o cabeçalho `X-Fabrica-Contas` (o worker antigo, sem ele, não disputa conta). */
+  explicita: boolean
+  /** Agente na caixa (`X-Fabrica-Isolamento: caixa`): o login é do aparelho e serve a vários workers. */
+  compartilha: boolean
+}
+
+/**
+ * As contas de cada worker, com os workers do mais antigo para o mais novo. Na oficina o agente é um usuário Unix
+ * e o auxiliar mata os processos dele: a conta declarada por dois fica com o mais antigo. Na caixa cada execução
+ * tem os próprios processos, então o worker fica com todas as que declarou.
+ */
+export function contasDeCadaWorker(workers: readonly ContasDeUmWorker[]): Map<string, Set<string>> {
+  const dona = new Map<string, string>()
+  for (const w of workers) {
+    if (w.explicita && !w.compartilha) for (const c of w.contas) if (!dona.has(c)) dona.set(c, w.id)
+  }
+  return new Map(
+    workers.map((w) => [
+      w.id,
+      new Set(w.compartilha ? w.contas : w.contas.filter((c) => (dona.get(c) ?? w.id) === w.id)),
+    ]),
+  )
+}
+
 /**
  * `'codex:gpt-6.2-astra'` → a primeira conta ligada (pela ordem) daquele executor que tem o modelo.
  * Formato inválido, executor sem conta ligada ou modelo fora da lista → null.
@@ -40,16 +67,19 @@ const NOME_DO_EXECUTOR: Record<ContaLigada['executor'], string> = {
 }
 
 /** Nome e nota de cada modelo liberado (D4); modelo novo sem nome aparece como veio. */
-const MODELOS: Record<string, { rotulo: string; nota: string }> = {
-  opus: { rotulo: 'Opus', nota: 'mais forte' },
-  sonnet: { rotulo: 'Sonnet', nota: 'o de sempre' },
-  haiku: { rotulo: 'Haiku', nota: 'leve' },
-  'gpt-6.2-sol': { rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
-  'gpt-6.2-astra': { rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
-  'gpt-6-luna': { rotulo: 'GPT-6 Luna', nota: 'leve' },
-  'gemini-4-neon-high': { rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
-  'gemini-4-carbon-high': { rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
-  'gemini-3.8-flash-medium': { rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
+export const MODELOS: Record<
+  string,
+  { executor: ContaLigada['executor']; rotulo: string; nota: string }
+> = {
+  opus: { executor: 'claude', rotulo: 'Opus', nota: 'mais forte' },
+  sonnet: { executor: 'claude', rotulo: 'Sonnet', nota: 'o de sempre' },
+  haiku: { executor: 'claude', rotulo: 'Haiku', nota: 'leve' },
+  'gpt-6.2-sol': { executor: 'codex', rotulo: 'GPT-6.2 Sol', nota: 'o de sempre' },
+  'gpt-6.2-astra': { executor: 'codex', rotulo: 'GPT-6.2 Astra', nota: 'mais forte' },
+  'gpt-6-luna': { executor: 'codex', rotulo: 'GPT-6 Luna', nota: 'leve' },
+  'gemini-4-neon-high': { executor: 'agy', rotulo: 'Gemini 4 Neon', nota: 'o de sempre' },
+  'gemini-4-carbon-high': { executor: 'agy', rotulo: 'Gemini 4 Carbon', nota: 'mais forte' },
+  'gemini-3.8-flash-medium': { executor: 'agy', rotulo: 'Gemini 3.8 Flash', nota: 'leve' },
 }
 
 export interface GrupoDeModelos {
@@ -110,13 +140,17 @@ export function situacaoDoModeloEscolhido(
   declaradas: ReadonlySet<string>,
   semCotaAte: ReadonlyMap<string, Date>,
   agora: Date,
+  /** A fila de contas da demanda; vazia, a chave de API não conta (o roteamento sem fila nunca a usa). */
+  fila: readonly string[] = [],
 ): SituacaoDoModelo | null {
   if (!valor) return null
   const rotulo = rotuloDoModeloEscolhido(valor)
   if (rotulo === null) return null
   const executor = valor.slice(0, valor.indexOf(':'))
   const modelo = valor.slice(valor.indexOf(':') + 1)
-  const doExecutor = ligadas.filter((c) => c.executor === executor)
+  const doExecutor = ligadas.filter(
+    (c) => c.executor === executor && (fila.length > 0 || c.tipo !== 'api'),
+  )
   if (doExecutor.length === 0) return { rotulo, estado: 'desligado', voltaEm: null }
   const comModelo = doExecutor.filter((c) => c.modelos.includes(modelo))
   if (comModelo.length === 0) return { rotulo, estado: 'modelo_fora', voltaEm: null }
@@ -131,4 +165,47 @@ export function situacaoDoModeloEscolhido(
     estado: 'sem_cota',
     voltaEm: new Date(Math.min(...voltas.map((d) => d!.getTime()))),
   }
+}
+
+/** Conta ligada com o rótulo que o dono vê (vem de `ContaDeExecucao.rotulo`). */
+export type ContaParaAFila = ContaLigada & { rotulo?: string }
+
+export interface OpcaoDaFila {
+  chave: string
+  rotulo: string
+  tipo: 'assinatura' | 'api'
+}
+
+/**
+ * O que pode entrar na fila de contas (campo "Contas, em ordem"): as contas do executor do modelo escolhido,
+ * na ordem das contas. Com o `modelo`, a assinatura que não o tem fica de fora (a fila a recusaria); a chave
+ * de API não depende da lista de modelos.
+ */
+export function opcoesDaFila(
+  contas: readonly ContaParaAFila[],
+  executor: ContaLigada['executor'],
+  modelo?: string,
+): OpcaoDaFila[] {
+  return [...contas]
+    .filter((c) => c.executor === executor)
+    .filter((c) => modelo === undefined || c.tipo === 'api' || c.modelos.includes(modelo))
+    .sort((a, b) => a.ordem - b.ordem)
+    .map((c) => ({ chave: c.chave, rotulo: c.rotulo ?? c.chave, tipo: c.tipo }))
+}
+
+/**
+ * O degrau acima na escada do modelo (D7 da spec das travas claras): o "mais forte" do mesmo executor na tabela
+ * `MODELOS`. Sem modelo registrado, parte do padrão da implementação (`claude:sonnet`). Já no mais forte, modelo
+ * desconhecido ou formato inválido: null.
+ */
+export function modeloMaisForte(atual: string | null): { valor: string; rotulo: string } | null {
+  const m = MODELO_ESCOLHIDO.exec(atual ?? 'claude:sonnet')
+  if (!m) return null
+  const [, executor, modelo] = m
+  if (!MODELOS[modelo!]) return null
+  const forte = Object.entries(MODELOS).find(
+    ([, v]) => v.executor === executor && v.nota === 'mais forte',
+  )
+  if (!forte || forte[0] === modelo) return null
+  return { valor: `${executor}:${forte[0]}`, rotulo: forte[1].rotulo }
 }

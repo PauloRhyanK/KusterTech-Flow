@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { conferirFilaParaSalvar } from '@/modules/fabrica-operacao/fila-do-banco'
+import { lerTetosDoBanco, type FilaDeContas } from '@/modules/fabrica-operacao/fila'
 import { moduloAtivo } from '@/lib/modulos'
 import {
   Prisma,
@@ -24,14 +26,17 @@ import {
 import { hashDoTokenDaFabrica, validarNomeDaFonteDaFabrica } from '@/modules/fabrica/model'
 import { aplicarEventoDeParte, conferirPartesDaEtapa, criarParteDeEntrada } from './partes-service'
 import { fecharDemandaSeNoAr, travarDemandas } from './partes-no-ar'
+import { demandaDaEtapaEncerrada } from '@/modules/estudio/etapas-do-roteiro'
 import { EVENTOS_DA_RESSALVA, EVENTO_RESSALVA_EM_RESOLUCAO, ressalvaDaDemanda } from './ressalva'
 import { DESTINOS, NIVEIS, TIPOS, PREFIXO_DO_TOKEN_DE_DEMANDAS } from './contrato'
+import { LIMITE_DA_MENSAGEM as LIMITE_DA_MENSAGEM_DO_ANDAMENTO } from '@/modules/relatos/contrato'
 import {
   retomadaComDesfecho,
   LIMITE_DA_DESCRICAO,
   LIMITE_DO_TITULO,
   descricaoDaFilha,
   estadoInicial,
+  triar,
   etapasComNoAr,
   tituloDaFilha,
   validarModelo,
@@ -208,6 +213,9 @@ export interface AberturaDeDemanda {
   usuarioId?: string
   /** Ideia do Estúdio que virou esta demanda. */
   ideiaId?: string
+  /** Fila de contas e tetos das chaves de API herdados da ideia do Estúdio (já validados quando o dono salvou). */
+  filaDeContas?: string[]
+  tetosApiUsd?: Record<string, number>
 }
 
 /**
@@ -244,7 +252,10 @@ export async function abrirDemanda(
 
   const modelo = await modeloDoProjetoCom(tx, e.projetoId)
   const nivel = e.nivel ?? paraOFio.nivel(projeto.nivelPadraoDeDemanda)
-  const estado = estadoInicial(modelo.etapas, e.temTela, nivel)
+  const motor = projeto.motorPadrao === 'v2' ? 'v2' : 'legado'
+  const inicial = estadoInicial(modelo.etapas, e.temTela, nivel)
+  // F4: no motor v2 o pedido de usuário espera a triagem; o legado segue como sempre
+  const estado = motor === 'v2' ? { ...inicial, espera: triar(e.origem) } : inicial
 
   const demanda = await tx.demanda.create({
     data: {
@@ -261,11 +272,13 @@ export async function abrirDemanda(
       chaveDaFonte: e.fonteId ? (e.chaveDaFonte ?? null) : null,
       criadaPorId: e.usuarioId ?? null,
       ideiaId: e.ideiaId ?? null,
+      filaDeContas: e.filaDeContas ?? [],
+      tetosApiUsd: e.tetosApiUsd ?? {},
       modeloId: modelo.modeloId,
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],
       // um motor por demanda, decidido na criação pelo projeto (Fábrica 2.0, M3)
-      motor: projeto.motorPadrao === 'v2' ? 'v2' : 'legado',
+      motor,
       ...colunasDoEstado(estado, null, null, agora),
     },
     select: { id: true },
@@ -345,6 +358,9 @@ export async function criarDemanda(
     resolve?: string | null
     /** Vinda do Estúdio: a ideia consolidada nesta demanda. */
     ideiaId?: string
+    /** Fila de contas e o teto em US$ de cada chave de API dela; vazia, a Fábrica escolhe como hoje. */
+    filaDeContas?: string[]
+    tetosApiUsd?: Record<string, number>
   },
   /** Roda na mesma transação, depois de abrir a demanda; qualquer falha desfaz a demanda. */
   naTransacao?: (tx: Prisma.TransactionClient, demandaId: string) => Promise<void>,
@@ -362,13 +378,17 @@ export async function criarDemanda(
   if (modeloEscolhido !== null && !moduloAtivo('fabrica-operacao')) {
     throw new ErroDeDominio('Escolher o modelo só vale com a Fábrica 2.0 ligada.')
   }
-  if (
-    modeloEscolhido !== null &&
-    lerModeloEscolhido(modeloEscolhido, await contasLigadas()) === null
-  ) {
+  const fila = e.filaDeContas ?? []
+  // o modelo precisa de uma conta de assinatura; a chave de API só vale se a fila desta entrada a tiver
+  const servem = (await contasLigadas()).filter((c) => c.tipo !== 'api' || fila.includes(c.chave))
+  if (modeloEscolhido !== null && lerModeloEscolhido(modeloEscolhido, servem) === null) {
     throw new ErroDeDominio(
       'Esse modelo não está disponível. Escolha outro ou deixe a Fábrica escolher.',
     )
+  }
+
+  if (fila.length > 0 && !moduloAtivo('fabrica-operacao')) {
+    throw new ErroDeDominio('A fila de contas só vale com a Fábrica 2.0 ligada.')
   }
 
   const projeto = await db.projeto.findUnique({
@@ -403,6 +423,12 @@ export async function criarDemanda(
 
   const { id } = await db.$transaction(async (tx) => {
     const agora = new Date()
+    // as contas ligadas valem as de agora: a conferência é feita dentro da transação
+    const tetosApiUsd = await conferirFilaParaSalvar(tx, {
+      contas: fila,
+      tetos: e.tetosApiUsd ?? {},
+      modeloEscolhido,
+    })
     // A trava da demanda com aviso vem antes da dos eventos, como em todo o módulo.
     if (e.resolve) await travarDemandas(tx, [e.resolve])
     const criada = await abrirDemanda(
@@ -420,6 +446,8 @@ export async function criarDemanda(
         origem: 'flow',
         usuarioId: sujeito.usuarioId,
         ...(e.ideiaId ? { ideiaId: e.ideiaId } : {}),
+        filaDeContas: fila,
+        tetosApiUsd,
       },
       agora,
     )
@@ -616,6 +644,8 @@ function colunasDoEvento(evento: EventoAplicavel, demanda: LinhaDaDemanda, agora
         triagem: evento.dados as unknown as Prisma.InputJsonValue,
         tipo: demanda.tipo ?? doFio.tipo(evento.dados.tipo),
       }
+    case 'triagem_aceita':
+      return evento.dados.descricao ? { descricao: evento.dados.descricao } : {}
     case 'plano_criado':
       return { planoCaminho: evento.dados.plano, planoPrUrl: evento.dados.prUrl }
     case 'plano_entregue':
@@ -763,6 +793,8 @@ export async function registrarEventoNa(
       data: { versao: r.estado.versaoDoDesenho },
     })
   }
+  // A filha do plano de uma etapa do roteiro se encerrou (no ar, cancelada): o roteiro anda junto (spec 3.4).
+  if (r.estado.encerrada && !estado.encerrada) await demandaDaEtapaEncerrada(tx, e.demandaId, e.em)
   // Entrou na etapa "No ar" com todas as partes já no ar: fecha na mesma transação.
   if (
     !r.estado.encerrada &&
@@ -911,15 +943,145 @@ export async function alternarUrgencia(
   }
 }
 
+/**
+ * O dono troca a fila de contas e o teto da chave de API da demanda. Vale com execução aberta (a que está
+ * rodando termina; a próxima decisão já usa a fila nova). Subir o teto de uma chave apaga os avisos `teto` e `chave_80` dela.
+ */
+export async function alterarFilaDaDemanda(
+  sujeito: Sujeito,
+  demandaId: string,
+  fila: FilaDeContas,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  await db.$transaction(async (tx) => {
+    // a linha travada serializa com quem acrescenta avisos da chave (o resultado do worker)
+    const travada = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+    if (travada.length === 0) throw new ErroDeDominio('Demanda não encontrada.')
+    const demanda = await tx.demanda.findUniqueOrThrow({
+      where: { id: demandaId },
+      select: { modeloEscolhido: true, tetosApiUsd: true, avisosDaChave: true },
+    })
+    const tetos = await conferirFilaParaSalvar(tx, {
+      contas: fila.contas,
+      tetos: fila.tetos,
+      modeloEscolhido: demanda.modeloEscolhido,
+    })
+    const anteriores = lerTetosDoBanco(demanda.tetosApiUsd)
+    // só as chaves cujo teto subiu (ou entraram agora) voltam a poder avisar `teto` e `chave_80`
+    const subiram = new Set(
+      Object.entries(tetos)
+        .filter(([conta, teto]) => anteriores[conta] === undefined || teto > anteriores[conta])
+        .map(([conta]) => conta),
+    )
+    const avisos = Array.isArray(demanda.avisosDaChave) ? demanda.avisosDaChave : []
+    const liberado = (a: unknown) => {
+      if (typeof a !== 'object' || a === null || !('tipo' in a)) return false
+      if (a.tipo !== 'teto' && a.tipo !== 'chave_80') return false
+      const conta = 'conta' in a && typeof a.conta === 'string' ? a.conta : 'fabrica-api'
+      return subiram.has(conta)
+    }
+    await tx.demanda.update({
+      where: { id: demandaId },
+      data: {
+        filaDeContas: [...fila.contas],
+        tetosApiUsd: tetos,
+        ...(subiram.size > 0
+          ? { avisosDaChave: avisos.filter((a) => !liberado(a)) as Prisma.InputJsonValue }
+          : {}),
+      },
+    })
+  })
+}
+
 /** O Paulo desiste da demanda: ela fica encerrada como `descartada` e a Fábrica para nela. */
 export async function encerrarDemanda(sujeito: Sujeito, demandaId: string): Promise<void> {
   await decisaoDoPaulo(sujeito, demandaId, { tipo: 'encerrada_pelo_paulo', dados: {} })
 }
 
+export const FORA_DA_TRIAGEM = 'A demanda não está na triagem.'
+export const PEDIDO_AJUSTADO_VAZIO = 'Escreva o texto ajustado do pedido.'
+import { RESPOSTA_PADRAO_DA_RECUSA } from './model'
+export { RESPOSTA_PADRAO_DA_RECUSA }
+
+/**
+ * F4: o dono aceita o pedido de usuário em triagem; com `descricao` (o "Ajustar e aceitar"), o texto dele vira
+ * a descrição da demanda. A espera sai e o planejamento começa.
+ */
+export async function aceitarPedido(
+  sujeito: Sujeito,
+  demandaId: string,
+  descricao?: string,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  let texto: string | undefined
+  if (descricao !== undefined) {
+    texto = descricao.trim()
+    if (texto === '') throw new ErroDeDominio(PEDIDO_AJUSTADO_VAZIO)
+    if (texto.length > LIMITE_DA_DESCRICAO) {
+      throw new ErroDeDominio(`O texto do pedido pode ter até ${LIMITE_DA_DESCRICAO} caracteres.`)
+    }
+  }
+  await decisaoDoPaulo(sujeito, demandaId, {
+    tipo: 'triagem_aceita',
+    dados: texto !== undefined ? { descricao: texto } : {},
+  })
+}
+
+/**
+ * F4: o dono recusa o pedido de usuário em triagem. A demanda é encerrada (descartada) e, se ela veio de um
+ * relato, a resposta vai a quem pediu pelo andamento (`recusado`); tudo na mesma transação.
+ */
+export async function recusarPedido(
+  sujeito: Sujeito,
+  demandaId: string,
+  resposta: string | null,
+  agora: Date,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  const mensagem = (resposta ?? '').trim() || RESPOSTA_PADRAO_DA_RECUSA
+  if (mensagem.length > LIMITE_DA_MENSAGEM_DO_ANDAMENTO) {
+    throw new ErroDeDominio(
+      `A resposta pode ter até ${LIMITE_DA_MENSAGEM_DO_ANDAMENTO} caracteres.`,
+    )
+  }
+  await db.$transaction(async (tx) => {
+    const travada = await tx.$queryRaw<{ espera: string | null; encerrada: string | null }[]>`
+      SELECT "espera", "encerrada" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+    if (travada.length === 0) throw new ErroDeDominio(DEMANDA_NAO_ENCONTRADA)
+    if (travada[0]!.encerrada !== null || travada[0]!.espera !== 'triagem') {
+      throw new ErroDeDominio(FORA_DA_TRIAGEM)
+    }
+    const r = await registrarEventoNa(tx, {
+      demandaId,
+      idExterno: randomUUID(),
+      evento: { tipo: 'encerrada_pelo_paulo', dados: {}, ator: 'paulo' },
+      origem: 'paulo',
+      em: agora,
+      usuarioId: sujeito.usuarioId,
+    })
+    if (r.resultado === 'recusado') throw new ErroDeDominio(r.motivo)
+    // sem relato (pedido de usuário aberto por outro caminho), só encerra
+    const relatos = await tx.relato.findMany({ where: { demandaId }, select: { id: true } })
+    if (relatos.length === 0) return
+    await tx.envioDeAndamento.createMany({
+      data: relatos.map((x) => ({
+        relatoId: x.id,
+        estado: 'recusado',
+        mensagem,
+        origem: 'paulo',
+        proximaTentativaEm: agora,
+        criadoEm: agora,
+      })),
+      skipDuplicates: true,
+    })
+  })
+}
+
 const TESTE_JA_DECIDIDO = 'A demanda não espera mais a decisão do teste.'
 
 /**
- * O teste falhou duas vezes e o Paulo entrega o que funciona: a demanda segue o caminho do teste
+ * O teste reprovou e o Paulo entrega o que funciona: a demanda segue o caminho do teste
  * que passa (a testada é concluída e a Fábrica faz a entrega) e o que faltou vira uma demanda nova
  * no mesmo projeto e repositório, aberta como qualquer demanda da tela. Tudo numa transação, com a
  * linha da demanda travada: o segundo clique encontra a demanda fora de `teste_falhou` e é recusado

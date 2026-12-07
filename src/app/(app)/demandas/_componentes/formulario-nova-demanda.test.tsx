@@ -58,8 +58,84 @@ describe('FormularioNovaDemanda', () => {
     await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
 
     const repo = screen.getByLabelText('Repositório')
-    expect(repo).toHaveValue('r-2')
+    expect(repo).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'Escolha o repositório' })).toBeDisabled()
     expect(screen.getByRole('option', { name: 'kustertech-exemplo/beta-web' })).toBeInTheDocument()
+  })
+
+  test('com 2 repositórios e nenhum escolhido, não cria e avisa junto ao campo', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    expect(criar).not.toHaveBeenCalled()
+    const repo = screen.getByLabelText('Repositório')
+    const aviso = document.getElementById(repo.getAttribute('aria-describedby')!)
+    expect(aviso).toHaveTextContent('Escolha o repositório')
+
+    await userEvent.selectOptions(repo, 'r-3')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+    expect((criar.mock.calls[0]![1] as FormData).get('repositorioId')).toBe('r-3')
+  })
+
+  test('o select de repositório continua vazio depois do aviso local, mesmo reenviando', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    expect(criar).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Repositório')).toHaveValue('')
+    expect(screen.getByRole('option', { name: 'kustertech-exemplo/beta-api' })).not.toHaveProperty(
+      'selected',
+      true,
+    )
+  })
+
+  test('o select de repositório mantém o valor escolhido depois de a ação voltar com erro', async () => {
+    const criar = vi.mocked(criarDemandaAction)
+    criar.mockClear()
+    criar.mockResolvedValueOnce({ erro: 'Falhou ao criar.' })
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.selectOptions(screen.getByLabelText('Repositório'), 'r-3')
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+
+    await screen.findAllByText('Falhou ao criar.')
+    expect(screen.getByLabelText('Repositório')).toHaveValue('r-3')
+    expect(screen.queryByText('Escolha o repositório', { selector: 'p' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    await waitFor(() => expect(criar).toHaveBeenCalledTimes(2))
+    expect((criar.mock.calls[1]![1] as FormData).get('repositorioId')).toBe('r-3')
+  })
+
+  test('trocar de projeto limpa o repositório escolhido', async () => {
+    const outros = [...PROJETOS, { ...PROJETOS[1]!, id: 'p-gama', nome: 'Projeto Gama' }]
+    render(<FormularioNovaDemanda projetos={outros} />)
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-beta')
+    await userEvent.selectOptions(screen.getByLabelText('Repositório'), 'r-3')
+    await userEvent.selectOptions(screen.getByLabelText('Projeto'), 'p-gama')
+    expect(screen.getByLabelText('Repositório')).toHaveValue('')
+  })
+
+  test('repete o erro da ação acima do botão', async () => {
+    vi.mocked(criarDemandaAction).mockResolvedValueOnce({ erro: 'Falhou ao criar.' })
+    render(<FormularioNovaDemanda projetos={PROJETOS} />)
+    await userEvent.type(screen.getByLabelText('O que você quer'), 'Nova tela')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+    const botao = screen.getByRole('button', { name: 'Criar demanda' })
+    const erros = await screen.findAllByText('Falhou ao criar.')
+    expect(erros).toHaveLength(2)
+    expect(erros[1]!.compareDocumentPosition(botao) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   test('o campo de arquivo aceita imagem, áudio e vídeo', () => {
@@ -268,6 +344,95 @@ describe('Resolver uma ressalva', () => {
       )
       // a ação volta (até com erro) e a escolha continua no campo
       expect(screen.getByLabelText('Quem faz o trabalho')).toHaveValue('codex:gpt-6.2-astra')
+    })
+
+    describe('fila de contas', () => {
+      const CONTAS = [
+        {
+          chave: 'fabrica-reserva',
+          executor: 'claude' as const,
+          tipo: 'assinatura' as const,
+          ordem: 2,
+          modeloPadrao: 'sonnet',
+          modelos: ['opus', 'sonnet'],
+          rotulo: 'Claude reserva',
+        },
+        {
+          chave: 'fabrica-api',
+          executor: 'claude' as const,
+          tipo: 'api' as const,
+          ordem: 9,
+          modeloPadrao: 'sonnet',
+          modelos: [],
+          rotulo: 'Chave de API',
+        },
+        {
+          chave: 'fabrica-codex',
+          executor: 'codex' as const,
+          tipo: 'assinatura' as const,
+          ordem: 3,
+          modeloPadrao: 'gpt-6.2-sol',
+          modelos: ['gpt-6.2-astra'],
+          rotulo: 'Codex',
+        },
+      ]
+      const formulario = () =>
+        render(
+          <FormularioNovaDemanda projetos={PROJETOS} modelos={MODELOS} contasDaFila={CONTAS} />,
+        )
+      const adicionar = (rotulo: string) =>
+        userEvent.selectOptions(screen.getByLabelText('Adicionar conta'), rotulo)
+
+      test('sem modelo escolhido, o campo é igual ao de hoje e não envia fila', async () => {
+        const criar = vi.mocked(criarDemandaAction)
+        criar.mockClear()
+        formulario()
+        expect(screen.queryByText('Contas, em ordem')).toBeNull()
+        expect(screen.queryByLabelText('Adicionar conta')).toBeNull()
+        await userEvent.type(screen.getByLabelText('O que você quer'), 'Sem fila')
+        await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+        await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+        const form = criar.mock.calls[0]![1] as FormData
+        expect(form.getAll('contas')).toEqual([])
+        expect(form.get('teto:fabrica-api')).toBeNull()
+      })
+
+      test('lista só as contas do executor do modelo', async () => {
+        formulario()
+        await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
+        const adicionar = screen.getByLabelText('Adicionar conta')
+        expect(adicionar).toHaveTextContent('Claude reserva')
+        expect(adicionar).toHaveTextContent('Chave de API')
+        expect(adicionar).not.toHaveTextContent('Codex')
+      })
+
+      test('o teto só aparece com a chave de API na fila', async () => {
+        formulario()
+        await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
+        await adicionar('Claude reserva')
+        expect(screen.queryByLabelText('Teto de Chave de API')).toBeNull()
+        await adicionar('Chave de API')
+        expect(screen.getByLabelText('Teto de Chave de API')).toBeRequired()
+        await userEvent.click(screen.getByRole('button', { name: 'Tirar Chave de API' }))
+        expect(screen.queryByLabelText('Teto de Chave de API')).toBeNull()
+      })
+
+      test('reordenar muda a ordem enviada', async () => {
+        const criar = vi.mocked(criarDemandaAction)
+        criar.mockClear()
+        formulario()
+        await userEvent.type(screen.getByLabelText('O que você quer'), 'Com fila')
+        await userEvent.selectOptions(screen.getByLabelText('Quem faz o trabalho'), 'claude:opus')
+        await adicionar('Claude reserva')
+        await adicionar('Chave de API')
+        await userEvent.type(screen.getByLabelText('Teto de Chave de API'), '50')
+        await userEvent.click(screen.getByRole('button', { name: 'Subir Chave de API' }))
+        await userEvent.click(screen.getByRole('button', { name: 'Criar demanda' }))
+        await waitFor(() => expect(criar).toHaveBeenCalledTimes(1))
+        const form = criar.mock.calls[0]![1] as FormData
+        expect(form.getAll('contas')).toEqual(['fabrica-api', 'fabrica-reserva'])
+        expect(form.get('teto:fabrica-api')).toBe('50')
+      })
     })
   })
 })

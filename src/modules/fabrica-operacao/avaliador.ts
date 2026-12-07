@@ -10,16 +10,19 @@ import { estadoDoCi } from '@/modules/decidir/cartao'
 import type { FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
 import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
+  PREFIXO_DA_EXTERNA_REPROVADA,
+  aplicarConflitoComABase,
   aplicarDecisaoDeGate,
   confirmarMerge,
   type EstadoDaEtapa,
   type Etapa,
   type TipoDaEtapa,
 } from './etapas'
-import { decidirGates } from './gates-da-etapa'
+import { arquivosQueARevisaoPede, decidirGates } from './gates-da-etapa'
+import { ROTULO_DA_FILA } from './fila-de-sessao'
+import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
-import { jsonCanonico } from '@/modules/demandas/transicoes'
 import type { DefinicaoDaEtapa } from './plano'
 
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -52,12 +55,15 @@ function paraEtapa(l: Linha): Etapa {
     correcoes: l.correcoes,
     prUrl: l.prUrl,
     motivo: l.motivo,
+    externa: l.externa,
   }
 }
 
 /**
  * Aplica a decisão uma vez só por rodada, com a etapa travada e ainda no mesmo head. A rodada é o número de
- * correções: uma etapa que volta aos gates no mesmo head (correção sem push) é decidida de novo.
+ * execuções do agente na etapa: cada volta aos gates vem de uma, então a etapa que volta no mesmo head
+ * (correção sem push, ou retomada pelo dono depois de escalar) é decidida de novo; repetir o ciclo sem
+ * execução nova não aplica a mesma decisão duas vezes.
  */
 async function aplicar(
   etapaId: string,
@@ -67,6 +73,8 @@ async function aplicar(
   agora: Date,
   /** Auditoria do gate (por exemplo, os sensíveis que passaram pela declaração do plano mestre). */
   extra: Record<string, unknown> = {},
+  /** Arquivos fora do alcance que a revisão mandou corrigir: entram no alcance junto com o pedido. */
+  alcanceNovo: string[] = [],
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EtapaOperacional" WHERE "id" = ${etapaId} FOR UPDATE`
@@ -85,7 +93,14 @@ async function aplicar(
       },
     })
     if (l.estado !== 'aguardando_gates' || l.headSha !== head) return false
-    const rodada = l.correcoes
+    const rodada = await tx.execucaoOperacional.count({
+      where: { etapaId, finalidade: 'executar' },
+    })
+    const nova = transformar(paraEtapa(l))
+    const ampliar =
+      decisao === 'corrigir' && nova.estado === 'pendente'
+        ? alcanceNovo.filter((a) => !l.arquivos.includes(a))
+        : []
     const { count } = await tx.eventoOperacional.createMany({
       data: [
         {
@@ -94,14 +109,17 @@ async function aplicar(
           entidadeId: etapaId,
           tipo: `gate_${decisao}`,
           origem: 'flow',
-          dados: { head, ...extra } as Prisma.InputJsonValue,
+          dados: {
+            head,
+            ...extra,
+            ...(ampliar.length > 0 ? { alcanceAmpliado: ampliar } : {}),
+          } as Prisma.InputJsonValue,
           em: agora,
         },
       ],
       skipDuplicates: true,
     })
     if (count === 0) return false
-    const nova = transformar(paraEtapa(l))
     await tx.etapaOperacional.update({
       where: { id: etapaId },
       data: {
@@ -109,9 +127,12 @@ async function aplicar(
         correcoes: nova.correcoes,
         motivo: nova.motivo,
         // o que o gate pediu fica guardado à parte: falhas técnicas depois não apagam
-        ...(decisao === 'corrigir' && nova.estado === 'pendente'
+        falhasTecnicas: nova.falhasTecnicas,
+        ...((decisao === 'corrigir' || decisao === 'nao_mergeavel') && nova.estado === 'pendente'
           ? { pedidoDeCorrecao: nova.motivo }
           : {}),
+        // o revisor apontou arquivo fora do alcance: a etapa passa a poder mudá-lo, em vez de repetir o pedido
+        ...(ampliar.length > 0 ? { arquivos: [...l.arquivos, ...ampliar] } : {}),
       },
     })
     return true
@@ -119,47 +140,6 @@ async function aplicar(
 }
 
 const bloquear = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'bloqueada' as const, motivo })
-
-const PACKAGE_JSON = /(^|\/)package\.json$/i
-
-/** A seção `"scripts"` do arquivo, canônica; sem arquivo, `{}`; JSON inválido lança. */
-function scriptsDe(bytes: Uint8Array | null): string {
-  if (bytes === null) return '{}'
-  const json = JSON.parse(new TextDecoder().decode(bytes)) as { scripts?: unknown }
-  return jsonCanonico(json.scripts ?? {})
-}
-
-/**
- * Os `package.json` do PR cuja seção `"scripts"` difere da do branch padrão (revisão do #381: a filha não muda
- * como ela mesma é verificada). Sem conseguir conferir (base que não é o branch padrão, leitura ou JSON com
- * problema), conta como mudado: vai ao dono.
- */
-async function scriptsQueMudaram(
-  fonte: FonteGitHub,
-  ref: RefRepositorio,
-  pr: { head: string; base: string; arquivos: string[] },
-): Promise<string[]> {
-  const pacotes = [...new Set(pr.arquivos.filter((a) => PACKAGE_JSON.test(a)))]
-  if (pacotes.length === 0) return []
-  let base: { branch: string; sha: string } | null = null
-  try {
-    base = await fonte.lerCabecaDoBranchPadrao(ref)
-  } catch {
-    return pacotes
-  }
-  if (base.branch !== pr.base) return pacotes
-  const mudaram: string[] = []
-  for (const caminho of pacotes) {
-    try {
-      const antes = scriptsDe(await fonte.lerArquivoBinario(ref, caminho, base.sha))
-      const depois = scriptsDe(await fonte.lerArquivoBinario(ref, caminho, pr.head))
-      if (antes !== depois) mudaram.push(caminho)
-    } catch {
-      mudaram.push(caminho)
-    }
-  }
-  return mudaram
-}
 
 async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<boolean> {
   const casa = PR.exec(l.prUrl ?? '')
@@ -207,9 +187,19 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     tocaDoPlanoMestre: doPlanoMestre
       ? (lerEscopoDoPlano(l.revisao.plano.demanda.escopoDoPlano)?.toca ?? null)
       : null,
-    scriptsMudaram: doPlanoMestre ? await scriptsQueMudaram(fonte, ref, pr) : [],
   })
   if (r.decisao === 'aguardar') return false
+  const verificacao = doHead('verificacao') as { codigo?: number; saida?: unknown } | null
+  if (
+    r.decisao === 'corrigir' &&
+    typeof verificacao?.saida === 'string' &&
+    verificacao.saida.startsWith(PREFIXO_DO_CONFLITO_COM_O_MAIN)
+  ) {
+    // a verificação juntou o main e deu conflito: é o mesmo caso do merge recusado (não gasta correção)
+    await sairDaFilaDaEtapa(l.id, 'conflito com o main')
+    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
+    return false
+  }
   if (r.decisao === 'corrigir' || r.decisao === 'humano') {
     await aplicar(
       l.id,
@@ -217,13 +207,25 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       r.decisao,
       (e) => aplicarDecisaoDeGate(e, r.decisao, r.motivos),
       agora,
+      {},
+      // só quando quem reprovou foi a revisão (verificação verde): o alcance cresce com o que ela apontou
+      r.decisao === 'corrigir' && verificacao?.codigo === 0
+        ? arquivosQueARevisaoPede(
+            doHead('revisao') as { resultado?: unknown; achados?: unknown } | null,
+            l.arquivos,
+          )
+        : [],
     )
     return false
   }
   // mudança no meio do caminho: versão aprovada depois que tirou ou refez a etapa (a linha não foi
   // aproveitada) não deixa o PR entrar; versão pendente que a redefine segura o merge até a aprovação
   const mudanca = await seguradaPelaMudanca(l.revisaoId, l.chave)
-  if (mudanca === 'segurada') return false
+  if (mudanca === 'segurada') {
+    // segurada até a nova aprovação: não ocupa a vez do repositório (pode levar dias)
+    await sairDaFilaDaEtapa(l.id, 'segurada pela versão pendente do plano')
+    return false
+  }
   if (mudanca !== null) {
     await aplicar(
       l.id,
@@ -234,22 +236,210 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     )
     return false
   }
+  // F2a: o PR aprovado entra na fila do main; só o da vez de cada repositório mergeia, e só sobre o main
+  // que a verificação usou (o main andou: a verificação velha sai e o PR é verificado de novo)
+  const item = await entrarNaFila(l.id, l.repositorioId, numero, l.prUrl!, pr.head, l.externa)
+  if (item.estado !== 'na_vez') return false
+  const main = await fonte.lerCabecaDoBranchPadrao(ref)
+  const naVez = decidirNaVez({
+    headDoPr: pr.head,
+    headDoItem: item.headSha,
+    estadoDoPr: pr.estado,
+    mainAtual: main.sha,
+    verificacao: doHead('verificacao') as { codigo: number; shaBase?: string } | null,
+  })
+  if (naVez === 'reverificar') {
+    await db.evidenciaDaEtapa.deleteMany({
+      where: { etapaId: l.id, tipo: 'verificacao', sha: pr.head },
+    })
+    return false
+  }
+  if (naVez !== 'mergear') {
+    if (naVez !== 'aguardar')
+      await sairDaFila(item.id, naVez === 'devolver' ? 'devolvido' : 'cancelado', naVez)
+    return false
+  }
+  await gravarSelo(fonte, ref, pr.head, l.id)
   const merge = await fonte.mergearPullRequest(ref, numero, pr.head)
   if (merge.resultado === 'mergeado') {
     const auditoria =
       r.sensiveisDeclarados.length > 0 ? { sensiveisDeclarados: r.sensiveisDeclarados } : {}
+    await sairDaFila(item.id, 'mergeado', null)
+    await comentarObservacoesDaRevisao(fonte, ref, numero, l.id, pr.head)
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
   }
   if (merge.motivo === 'nao_mergeavel') {
-    await aplicar(
-      l.id,
-      pr.head,
-      'nao_mergeavel',
-      bloquear('o GitHub recusou o merge (conflito com a base ou regra do repositório)'),
-      agora,
-    )
+    // a base andou: o agente atualiza o branch e resolve (o worker junta a base antes de rodá-lo)
+    await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
+    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+/** O comentário com as observações de uma revisão que aprovou (a partir da terceira rodada, melhoria não reprova). */
+export function comentarioDasObservacoes(achados: unknown): string | null {
+  if (!Array.isArray(achados)) return null
+  const linhas = achados
+    .map((a) => {
+      const x = (typeof a === 'object' && a !== null ? a : {}) as Record<string, unknown>
+      const motivo =
+        typeof x.motivo === 'string' ? x.motivo.trim().replace(/^Observação:\s*/i, '') : ''
+      const arquivo = typeof x.arquivo === 'string' ? x.arquivo.trim() : ''
+      return motivo === '' ? null : `- ${arquivo ? `\`${arquivo}\`: ` : ''}${motivo}`
+    })
+    .filter((l): l is string => l !== null)
+  if (linhas.length === 0) return null
+  const texto = `A revisão aprovou este PR e deixou observações que não seguraram o merge:\n\n${linhas.join('\n')}`
+  return texto.slice(0, 6000)
+}
+
+/** Depois do merge: as observações do revisor ficam no PR. Uma falha aqui não muda nada do merge. */
+async function comentarObservacoesDaRevisao(
+  fonte: FonteGitHub,
+  ref: RefRepositorio,
+  numero: number,
+  etapaId: string,
+  sha: string,
+) {
+  try {
+    const revisao = await db.evidenciaDaEtapa.findUnique({
+      where: { etapaId_tipo_sha: { etapaId, tipo: 'revisao', sha } },
+      select: { dados: true },
+    })
+    const dados = revisao?.dados as { resultado?: unknown; achados?: unknown } | null | undefined
+    if (dados?.resultado !== 'aprovado') return
+    const comentario = comentarioDasObservacoes(dados.achados)
+    if (comentario !== null) await fonte.comentarNoPr(ref, numero, comentario)
+  } catch (erro) {
+    log.warn(
+      { etapaId, erro: resumirErroParaLog(erro) },
+      'gates: falha ao comentar as observações da revisão',
+    )
+  }
+}
+
+/**
+ * F2b: o status `fabrica/fila` no head, logo antes do merge (o ruleset do repositório o exige). Uma falha não
+ * impede o merge: sem ruleset ele passa; com ruleset o GitHub recusa e o item volta na próxima rodada.
+ */
+async function gravarSelo(fonte: FonteGitHub, ref: RefRepositorio, sha: string, etapaId: string) {
+  try {
+    await fonte.gravarStatus(
+      ref,
+      sha,
+      SELO_DA_FILA.estado,
+      SELO_DA_FILA.contexto,
+      SELO_DA_FILA.descricao,
+    )
+  } catch (erro) {
+    log.warn({ etapaId, erro: resumirErroParaLog(erro) }, 'gates: falha ao gravar o selo da fila')
+  }
+}
+
+/** Começo da saída da verificação quando o PR tem conflito com o main (`fabrica/worker/gates_do_pr.py`). */
+export const PREFIXO_DO_CONFLITO_COM_O_MAIN = 'o PR tem conflito com o main'
+
+async function sairDaFilaDaEtapa(etapaId: string, motivo: string) {
+  await db.itemDaFila.updateMany({
+    where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado: 'cancelado', motivo },
+  })
+}
+
+const TRAVA_DA_FILA = Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('fabrica-fila-do-main'))`
+
+/** Põe o PR da etapa na fila (um item aberto por etapa) e promove o da vez do repositório. */
+async function entrarNaFila(
+  etapaId: string,
+  repositorioId: string,
+  prNumero: number,
+  prUrl: string,
+  headSha: string,
+  externa: boolean,
+): Promise<{ id: string; estado: string; headSha: string }> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_FILA)
+    const aberto = await tx.itemDaFila.findFirst({
+      where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+    })
+    if (aberto && aberto.headSha !== headSha) {
+      await tx.itemDaFila.update({
+        where: { id: aberto.id },
+        data: { estado: 'cancelado', motivo: 'head mudou' },
+      })
+    }
+    if (!aberto || aberto.headSha !== headSha) {
+      await tx.itemDaFila.create({
+        data: {
+          repositorioId,
+          prNumero,
+          prUrl,
+          etapaId,
+          headSha,
+          origem: externa ? 'sessao' : 'etapa',
+        },
+      })
+    }
+    await promoverNaFila(tx, repositorioId)
+    return tx.itemDaFila.findFirstOrThrow({
+      where: { etapaId, estado: { in: ['aguardando', 'na_vez'] } },
+      select: { id: true, estado: true, headSha: true },
+    })
+  })
+}
+
+async function promoverNaFila(tx: Prisma.TransactionClient, repositorioId: string) {
+  const itens = await tx.itemDaFila.findMany({
+    where: { repositorioId, estado: { in: ['aguardando', 'na_vez'] } },
+    select: { id: true, repositorioId: true, estado: true, entrouEm: true },
+  })
+  const ids = promover(itens)
+  if (ids.length > 0) {
+    await tx.itemDaFila.updateMany({ where: { id: { in: ids } }, data: { estado: 'na_vez' } })
+  }
+}
+
+async function sairDaFila(
+  id: string,
+  estado: 'mergeado' | 'devolvido' | 'cancelado',
+  motivo: string | null,
+) {
+  await db.itemDaFila.updateMany({
+    where: { id, estado: { in: ['aguardando', 'na_vez'] } },
+    data: { estado, motivo },
+  })
+}
+
+/**
+ * Item aberto cuja etapa saiu dos gates (correção, trava, merge por fora) ou mudou de head não segura a fila
+ * do repositório: sai como cancelado, e o próximo da fila é promovido.
+ */
+export async function limparFila(): Promise<number> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_FILA)
+    const abertos = await tx.itemDaFila.findMany({
+      // o PR de sessão também tem etapa (externa, F2b)
+      where: { estado: { in: ['aguardando', 'na_vez'] }, etapaId: { not: null } },
+      select: {
+        id: true,
+        repositorioId: true,
+        headSha: true,
+        etapa: { select: { estado: true, headSha: true } },
+      },
+    })
+    const velhos = abertos.filter(
+      (i) => !i.etapa || i.etapa.estado !== 'aguardando_gates' || i.etapa.headSha !== i.headSha,
+    )
+    if (velhos.length === 0) return 0
+    await tx.itemDaFila.updateMany({
+      where: { id: { in: velhos.map((i) => i.id) } },
+      data: { estado: 'cancelado', motivo: 'a etapa saiu dos gates' },
+    })
+    for (const repositorioId of new Set(velhos.map((i) => i.repositorioId))) {
+      await promoverNaFila(tx, repositorioId)
+    }
+    return velhos.length
+  })
 }
 
 /**
@@ -311,8 +501,23 @@ export async function avaliarEtapasEmGates(
   agora: Date,
 ): Promise<{ avaliadas: number; mergeadas: number }> {
   if (fonte === null) return { avaliadas: 0, mergeadas: 0 }
+  try {
+    await limparFila()
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao limpar a fila do main')
+  }
+  try {
+    await fecharPrsOrfaos(fonte, agora)
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao fechar PRs órfãos')
+  }
   const etapas = await db.etapaOperacional.findMany({
-    where: { estado: 'aguardando_gates', prUrl: { not: null } },
+    // demanda encerrada não mergeia mais nada (o ciclo cancela a etapa e fecha o PR)
+    where: {
+      estado: 'aguardando_gates',
+      prUrl: { not: null },
+      revisao: { plano: { demanda: { encerrada: null } } },
+    },
     orderBy: { atualizadaEm: 'asc' },
     include: {
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
@@ -335,5 +540,136 @@ export async function avaliarEtapasEmGates(
       log.warn({ etapaId: l.id, erro: resumirErroParaLog(erro) }, 'gates: falha ao avaliar a etapa')
     }
   }
+  // F2b: o PR de sessão reprovado nesta rodada já sai com o comentário (antes de a sessão pôr o rótulo de novo)
+  try {
+    await tirarDaFilaOsReprovados(fonte, agora)
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao tirar da fila os PRs de sessão')
+  }
   return { avaliadas: etapas.length, mergeadas }
+}
+
+const SUPERADA = /^a versão (\d+) do plano tirou ou refez esta etapa/
+
+/** O comentário do PR que não entra; null quando a etapa parou por outro motivo (o PR fica aberto). */
+export function comentarioDoPrOrfao(estado: string, motivo: string | null): string | null {
+  if (estado === 'cancelada') return 'Etapa cancelada; este PR não entra.'
+  const superada = estado === 'bloqueada' ? SUPERADA.exec(motivo ?? '') : null
+  return superada ? `Substituído pela versão ${superada[1]} do plano; este PR não entra.` : null
+}
+
+/**
+ * F2a: PR de etapa cancelada ou superada é fechado, uma vez só (evento `pr_fechado:<etapa>`). O PR de sessão
+ * (externa, F2b) nunca: ele é da sessão, que corrige e põe o rótulo de novo.
+ */
+async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
+  const candidatas = await db.etapaOperacional.findMany({
+    where: { prUrl: { not: null }, estado: { in: ['cancelada', 'bloqueada'] }, externa: false },
+    select: {
+      id: true,
+      estado: true,
+      motivo: true,
+      prUrl: true,
+      repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
+    },
+  })
+  for (const e of candidatas) {
+    const comentario = comentarioDoPrOrfao(e.estado, e.motivo)
+    const casa = PR.exec(e.prUrl ?? '')
+    if (!comentario || !casa) continue
+    const idExterno = `pr_fechado:${e.id}`
+    if (await db.eventoOperacional.findUnique({ where: { idExterno } })) continue
+    // uma tentativa só: PR que já não está aberto (merge ou fechamento à mão) não recebe comentário, e uma
+    // falha não repete o comentário a cada ciclo
+    let resultado: string
+    try {
+      const pr = await fonte.lerPullRequestParaMerge(e.repositorio, Number(casa[2]))
+      if (pr?.estado === 'ABERTO') {
+        await fonte.comentarEFecharIssue(e.repositorio, Number(casa[2]), comentario, {
+          jaComentado: false,
+        })
+        resultado = 'fechado'
+      } else {
+        resultado = pr ? `ja_${pr.estado.toLowerCase()}` : 'sumiu'
+      }
+    } catch (erro) {
+      resultado = 'falhou'
+      log.warn(
+        { etapaId: e.id, erro: resumirErroParaLog(erro) },
+        'gates: falha ao fechar o PR órfão',
+      )
+    }
+    await db.eventoOperacional.createMany({
+      data: [
+        {
+          idExterno,
+          entidade: 'etapa',
+          entidadeId: e.id,
+          tipo: 'pr_fechado',
+          origem: 'flow',
+          dados: { prUrl: e.prUrl, comentario, resultado } as Prisma.InputJsonValue,
+          em: agora,
+        },
+      ],
+      skipDuplicates: true,
+    })
+  }
+}
+
+/** O comentário no PR de sessão reprovado. */
+export const comentarioDaSaida = (motivos: string) =>
+  `Saiu da fila: ${motivos}. Corrija e ponha o rótulo fila de novo.`
+
+/**
+ * F2b: o PR de sessão reprovado (etapa externa cancelada pelos gates) recebe o comentário com os motivos e perde
+ * o rótulo `fila`, uma vez por head (evento `pr_saiu_da_fila:<etapa>:<head>`). O PR fica aberto: é da sessão.
+ */
+async function tirarDaFilaOsReprovados(fonte: FonteGitHub, agora: Date): Promise<void> {
+  const reprovadas = await db.etapaOperacional.findMany({
+    where: {
+      externa: true,
+      estado: 'cancelada',
+      prUrl: { not: null },
+      motivo: { startsWith: PREFIXO_DA_EXTERNA_REPROVADA },
+    },
+    select: {
+      id: true,
+      motivo: true,
+      prUrl: true,
+      headSha: true,
+      repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
+    },
+  })
+  for (const e of reprovadas) {
+    const casa = PR.exec(e.prUrl ?? '')
+    if (!casa) continue
+    const idExterno = `pr_saiu_da_fila:${e.id}:${e.headSha ?? 'sem-head'}`
+    // uma tentativa só: o evento vem antes, e uma falha no GitHub não repete o comentário a cada ciclo
+    const { count } = await db.eventoOperacional.createMany({
+      data: [
+        {
+          idExterno,
+          entidade: 'etapa',
+          entidadeId: e.id,
+          tipo: 'pr_saiu_da_fila',
+          origem: 'flow',
+          dados: { prUrl: e.prUrl, motivo: e.motivo } as Prisma.InputJsonValue,
+          em: agora,
+        },
+      ],
+      skipDuplicates: true,
+    })
+    if (count === 0) continue
+    const numero = Number(casa[2])
+    const motivos = (e.motivo ?? '').slice(PREFIXO_DA_EXTERNA_REPROVADA.length)
+    try {
+      await fonte.comentarNoPr(e.repositorio, numero, comentarioDaSaida(motivos))
+      await fonte.removerRotulo(e.repositorio, numero, ROTULO_DA_FILA)
+    } catch (erro) {
+      log.warn(
+        { etapaId: e.id, erro: resumirErroParaLog(erro) },
+        'gates: falha ao tirar da fila o PR de sessão',
+      )
+    }
+  }
 }

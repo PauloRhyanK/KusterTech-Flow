@@ -31,10 +31,12 @@ class Conta:
     executor: str
     binario: str
     modelos: tuple[str, ...]
+    # `api`: a chave de API da Anthropic (só Claude, F2); vale só aqui, o Flow lê o tipo do banco
+    tipo: str = "assinatura"
 
 
 def contas_do_ambiente(env, claude: str) -> dict[str, "Conta"]:
-    """`FABRICA_CONTAS` (JSON `{chave: {executor, binario, modelos}}`); sem ela, a conta é o usuário do agente
+    """`FABRICA_CONTAS` (JSON `{chave: {executor, binario, modelos[, tipo]}}`); sem ela, a conta é o usuário do agente
     (ou `fabrica`), com o Claude da config. Cada conta é de um worker só: o auxiliar mata os processos dela."""
     if not env.get("FABRICA_CONTAS"):
         chave = env.get("FABRICA_USUARIO_DO_AGENTE") or "fabrica"
@@ -49,17 +51,23 @@ def contas_do_ambiente(env, claude: str) -> dict[str, "Conta"]:
             raise ValueError(f"conta inválida em FABRICA_CONTAS: {chave!r}")
         if c.get("executor") not in EXECUTORES or not c.get("binario") or not c.get("modelos"):
             raise ValueError(f"a conta {chave} precisa de executor (claude, codex ou agy), binario e modelos")
-        contas[chave] = Conta(chave, c["executor"], str(c["binario"]), tuple(str(m) for m in c["modelos"]))
+        tipo = c.get("tipo", "assinatura")
+        if tipo not in ("assinatura", "api"):
+            raise ValueError(f"a conta {chave} tem tipo inválido (assinatura ou api)")
+        if tipo == "api" and c["executor"] != "claude":
+            raise ValueError(f"a conta {chave} é de chave de API: só o executor claude aceita (F2)")
+        contas[chave] = Conta(chave, c["executor"], str(c["binario"]), tuple(str(m) for m in c["modelos"]), tipo)
     conta_padrao(contas)
     return contas
 
 
 def conta_padrao(contas: dict) -> str:
-    """A primeira conta do Claude: é dela a busca com IA, a extração e o conserto (só rodam no Claude)."""
+    """A primeira conta de assinatura do Claude: é dela a busca com IA, a extração e o conserto (só rodam no Claude).
+    Nunca a conta `api`: a chave paga só roda tarefa de demanda com orçamento."""
     for chave, conta in contas.items():
-        if conta.executor == "claude":
+        if conta.executor == "claude" and conta.tipo != "api":
             return chave
-    raise ValueError("o worker precisa de ao menos uma conta do Claude")
+    raise ValueError("o worker precisa de ao menos uma conta de assinatura do Claude")
 
 
 @dataclasses.dataclass
@@ -98,6 +106,13 @@ class Config:
     extracao_max_usd: float = 2.0
     # contas de execução (P3c); vazio: a do usuário do agente (ou `fabrica`) com o Claude acima
     contas: dict = dataclasses.field(default_factory=dict)
+    # aparelhos fora da oficina: `caixa` roda o agente num contêiner (o login das contas é do aparelho e serve a
+    # todos os workers dele); `usuario` é a oficina (usuário Unix por conta, via sudo)
+    isolamento: str = "usuario"
+    # a vaga deste worker no aparelho (1 a 8): com ela, o token é o do aparelho e o Flow registra `<aparelho>-<vaga>`
+    vaga: int | None = None
+    pasta_das_contas: pathlib.Path = pathlib.Path("~/.fabrica/contas")
+    imagem_do_agente: str = "fabrica-agente"
 
     def contas_efetivas(self) -> dict[str, "Conta"]:
         if self.contas:
@@ -107,6 +122,28 @@ class Config:
 
     def modelo(self, papel: str) -> str:
         return self.modelos.get(papel) or self.modelos["_"]
+
+
+ISOLAMENTOS = ("usuario", "caixa")
+
+
+def _isolamento(env) -> str:
+    valor = env.get("FABRICA_ISOLAMENTO") or "usuario"
+    if valor not in ISOLAMENTOS:
+        raise ValueError("FABRICA_ISOLAMENTO precisa ser usuario ou caixa")
+    return valor
+
+
+def _vaga(env) -> int | None:
+    if not env.get("FABRICA_VAGA"):
+        return None
+    try:
+        vaga = int(env["FABRICA_VAGA"])
+    except ValueError:
+        vaga = 0
+    if not 1 <= vaga <= 8:
+        raise ValueError("FABRICA_VAGA precisa ser um número de 1 a 8")
+    return vaga
 
 
 def _ler(arquivo: str) -> str:
@@ -140,4 +177,8 @@ def do_ambiente(env=os.environ) -> Config:
         janela_da_transcricao=env.get("FABRICA_JANELA_DA_TRANSCRICAO", "22-6"),
         extracao_max_usd=float(env.get("FABRICA_EXTRACAO_MAX_USD", "2.0")),
         contas=contas_do_ambiente(env, env.get("FABRICA_CLAUDE", "claude")),
+        isolamento=_isolamento(env),
+        vaga=_vaga(env),
+        pasta_das_contas=pathlib.Path(env.get("FABRICA_PASTA_DAS_CONTAS", "~/.fabrica/contas")).expanduser(),
+        imagem_do_agente=env.get("FABRICA_IMAGEM_DO_AGENTE") or "fabrica-agente",
     )

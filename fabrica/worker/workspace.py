@@ -12,6 +12,7 @@ A credencial do GitHub vai só no ambiente do `git fetch`/`git push` (`GIT_CONFI
 """
 import json
 import base64
+import hashlib
 import dataclasses
 import os
 import pathlib
@@ -43,6 +44,10 @@ class Copia:
 
 class ErroDoAgente(Exception):
     pass
+
+
+class ChaveNoPacote(Exception):
+    """O pacote que o agente devolveu contém a chave de API da tarefa: nada dele chega à cópia nem ao commit."""
 
 
 def cabecalho_do_token(token: str) -> str:
@@ -178,9 +183,13 @@ class AgenteIsolado:
         return [*self._prefixo(), "rodar", execucao_id, *comando], "/"
 
     def conferir(self, executor: str) -> dict:
-        """Login e assinatura da conta (P3), sem ver o conteúdo do login."""
+        """Login e assinatura da conta (P3) e se ela está na lista das contas de API, sem ver o conteúdo do login."""
         dados = json.loads(self._chamar("conferir", executor))
-        return {"login": dados.get("login") is True, "assinatura": dados.get("assinatura") is True}
+        return {
+            "login": dados.get("login") is True,
+            "assinatura": dados.get("assinatura") is True,
+            "api": dados.get("api") is True,
+        }
 
     def matar(self) -> None:
         try:
@@ -195,10 +204,68 @@ class AgenteIsolado:
             pass
 
 
+class AgenteEmCaixa(AgenteIsolado):
+    """O agente roda num contêiner (aparelhos fora da oficina: o Mac, uma VPS). Cada chamada do auxiliar é um
+    `docker run` da imagem `fabrica-agente`, que traz o mesmo `fabrica_agente.py` e os executores em `/opt`, todos
+    do root. A caixa só enxerga duas coisas de fora: o volume das execuções deste worker e a pasta do login da conta
+    (a "casa real" do agente). Nada do usuário do aparelho, nenhum token e nenhum acesso ao Docker.
+
+    Cada vaga do aparelho tem o seu usuário dentro da imagem (`fabrica-<vaga>`): o limite de processos é por
+    usuário, e duas execuções ao mesmo tempo não dividem o mesmo. O login é da conta, não da vaga: a mesma pasta
+    serve a todos os workers do aparelho.
+    """
+
+    AUXILIAR = "/usr/local/sbin/fabrica-agente"
+
+    def __init__(self, conta: str, pasta_das_contas, imagem: str, raiz, vaga: int = 1, docker: str = "docker"):
+        if not fabrica_agente._USUARIO.fullmatch(conta or "") or not 1 <= int(vaga) <= 8:
+            raise ValueError("conta ou vaga inválida para o agente na caixa")
+        super().__init__(f"fabrica-{int(vaga)}", auxiliar=self.AUXILIAR)
+        self.conta = conta
+        self.casa = pathlib.Path(pasta_das_contas).expanduser() / conta
+        self.imagem = imagem
+        self.docker = docker
+        # o rótulo acha (para matar) só as caixas deste worker; o volume guarda as pastas das execuções dele
+        self.rotulo = f"fabrica.agente={pathlib.Path(raiz)}"
+        self.volume = f"fabrica-agente-{hashlib.sha256(str(pathlib.Path(raiz)).encode()).hexdigest()[:12]}"
+
+    def _prefixo(self, executor: bool = False) -> list[str]:
+        # só a caixa do executor leva o rótulo: o `matar` não derruba um `conferir` que roda fora da trava do agente
+        return [
+            self.docker, "run", "--rm", "-i", "--init",
+            "--user", self.usuario,
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--pids-limit", "1024",
+            *(["--label", self.rotulo] if executor else []),
+            "-v", f"{self.volume}:{fabrica_agente.base_do_usuario(self.usuario)}",
+            "-v", f"{self.casa}:/home/{self.usuario}",
+            self.imagem, self.auxiliar,
+        ]
+
+    def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
+        return [*self._prefixo(executor=True), "rodar", execucao_id, *comando], "/"
+
+    def matar(self) -> None:
+        """Derruba as caixas deste worker (o `matar` do auxiliar só alcançaria a caixa nova em que ele roda)."""
+        try:
+            ids = subprocess.run(
+                [self.docker, "ps", "-q", "--filter", f"label={self.rotulo}"], capture_output=True, text=True,
+                timeout=PRAZO_DO_GIT_S, env=_ambiente(None),
+            ).stdout.split()
+            if ids:
+                subprocess.run(
+                    [self.docker, "kill", *ids], capture_output=True, timeout=PRAZO_DO_GIT_S, env=_ambiente(None),
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 class Workspace:
     def __init__(self, raiz, agente=None):
         self.raiz = pathlib.Path(raiz)
         self.agente = agente or AgenteLocal(self.raiz / "agente")
+        self.segredo: str | None = None  # a chave de API da tarefa em curso (o worker define e limpa)
+        self.achou_segredo = False  # o pacote do agente trouxe o segredo; o worker lê e zera
 
     def _espelho(self, repo: str) -> pathlib.Path:
         return self.raiz / "espelhos" / (repo.replace("/", "__") + ".git")
@@ -240,6 +307,46 @@ class Workspace:
     def _git_limpa(self, copia: Copia, *args, cabecalho: str | None = None) -> str:
         return _git("--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa), *args, cwd=copia.limpa, cabecalho=cabecalho)
 
+    def ler_na_base(self, copia: Copia, base: str, caminho: str) -> str | None:
+        """Texto de `caminho` na ponta da base (None quando o arquivo não existe lá)."""
+        try:
+            return self._git_limpa(copia, "show", f"refs/heads/{base}:{caminho}")
+        except ErroDeGit:
+            return None
+
+    def juntar_base(self, copia: Copia, base: str) -> list[str]:
+        """Junta a base no head da cópia sem commitar (o commit da entrega fecha o merge). Devolve os arquivos em
+        conflito, que ficam com os marcadores para o agente resolver; base já contida não muda nada."""
+        nome, email = AUTOR  # o merge pede identidade mesmo sem commitar; a oficina não tem uma configurada
+        try:
+            p = subprocess.run(
+                ["git", *_SEGURO, "-c", f"user.name={nome}", "-c", f"user.email={email}",
+                 "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+                 "merge", "--no-commit", "--no-ff", "-q", f"refs/heads/{base}"],
+                cwd=copia.limpa, capture_output=True, text=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+            )
+        except subprocess.TimeoutExpired:
+            raise ErroDeGit(f"git merge passou de {PRAZO_DO_GIT_S} s") from None
+        # -z: nome com acento ou espaço vem cru (sem aspas nem escape), para achar o arquivo depois
+        saida = self._git_limpa(copia, "diff", "--name-only", "-z", "--diff-filter=U")
+        conflitos = [a for a in saida.split("\0") if a]
+        if p.returncode != 0 and not conflitos:
+            raise ErroDeGit(f"git merge da base falhou (código {p.returncode})")
+        return conflitos
+
+    def conflitos_restantes(self, copia: Copia, arquivos: list[str]) -> list[str]:
+        """Dos arquivos que tiveram conflito, os que ainda têm marcador (depois de `tem_mudancas` trazer o agente)."""
+        restantes = []
+        for nome in arquivos:
+            caminho = copia.limpa / nome
+            if caminho.is_symlink() or not caminho.is_file():
+                continue  # apagado pelo agente: resolveu removendo
+            linhas = caminho.read_text(errors="replace").splitlines()
+            # só as pontas: "=======" sozinho é sublinhado de título em Markdown
+            if any(linha.startswith(("<<<<<<< ", ">>>>>>> ")) for linha in linhas):
+                restantes.append(nome)
+        return restantes
+
     def levar_ao_agente(self, copia: Copia, extras: dict[str, str] | None = None) -> None:
         self.agente.receber(copia.execucao_id, fabrica_agente.empacotar(str(copia.limpa), extras or {}))
 
@@ -252,7 +359,11 @@ class Workspace:
         shutil.rmtree(recebido, ignore_errors=True)
         recebido.mkdir(parents=True)
         try:
-            fabrica_agente.desempacotar(self.agente.entregar(copia.execucao_id), str(recebido))
+            pacote = self.agente.entregar(copia.execucao_id)
+            if self.segredo and self.segredo.encode("utf-8") in pacote:
+                self.achou_segredo = True
+                raise ChaveNoPacote("pacote com a chave de API")
+            fabrica_agente.desempacotar(pacote, str(recebido))
             _sincronizar(recebido, copia.limpa)
         finally:
             shutil.rmtree(recebido, ignore_errors=True)
@@ -266,8 +377,11 @@ class Workspace:
 
     def arquivos_do_diff(self, copia: Copia, base: str) -> list[str]:
         """Os caminhos que o PR muda (head contra o ponto em que saiu da base)."""
-        saida = self._git_limpa(copia, "diff", "--no-ext-diff", "--name-only", "--no-renames", f"refs/heads/{base}...HEAD")
-        return [linha for linha in saida.splitlines() if linha]
+        # -z: nome com acento ou espaço vem cru (sem aspas nem escape), para achar o arquivo depois
+        saida = self._git_limpa(
+            copia, "diff", "--no-ext-diff", "--name-only", "--no-renames", "-z", f"refs/heads/{base}...HEAD"
+        )
+        return [nome for nome in saida.split("\0") if nome]
 
     def excluir_do_git(self, copia: Copia, padrao: str) -> None:
         """Põe `padrao` no `info/exclude` do repositório da cópia (o comum do espelho: vale para todas as
@@ -285,13 +399,64 @@ class Workspace:
         self._trazer_do_agente(copia)
         return self._git_limpa(copia, "status", "--porcelain", "--untracked-files=all") != ""
 
-    def entregar(self, copia: Copia, branch: str, mensagem: str, url: str, cabecalho: str | None = None) -> str:
-        """Commit e push do que já foi trazido por `tem_mudancas` (a cópia limpa é só do worker)."""
+    def arquivos_mudados(self, copia: Copia, base: str) -> list[str]:
+        """Os caminhos que o PR muda: o que a entrega levaria (`add -A`) contra a ponta da base; o que veio do
+        merge da base não conta e renomear lista o antigo e o novo. Chame depois de `tem_mudancas`."""
+        self._git_limpa(copia, "add", "-A")  # a entrega faz o mesmo; o merge em andamento continua
+        # -z deixa o caminho cru (acento e espaço sem aspas)
+        # com o merge da base em andamento, a ponta da base; sem ele, o ponto em que a branch saiu da base (a base
+        # pode ter andado depois de um push sem PR, e o que ela trouxe não é desta etapa)
+        if (copia.gitdir / "MERGE_HEAD").is_file():
+            contra = f"refs/heads/{base}"
+        else:
+            contra = self._git_limpa(copia, "merge-base", "HEAD", f"refs/heads/{base}")
+        saida = self._git_limpa(copia, "diff", "--cached", "--name-only", "-z", "--no-renames", contra)
+        return [c for c in saida.split("\0") if c]
+
+    def sha_da_base(self, copia: Copia, base: str) -> str:
+        return self._git_limpa(copia, "rev-parse", f"refs/heads/{base}")
+
+    def contem(self, copia: Copia, sha: str) -> bool:
+        """O HEAD da cópia já contém `sha` (a base não traria nada)."""
+        p = subprocess.run(
+            ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "merge-base", "--is-ancestor", sha, "HEAD"],
+            cwd=copia.limpa, capture_output=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+        )
+        return p.returncode == 0
+
+    def mudou_desde_o_head(self, copia: Copia) -> bool:
+        """O índice (depois do `add -A` de `arquivos_mudados`) difere do HEAD: há o que commitar. Uma correção em
+        que o agente desfez tudo o que mudou não tem, mesmo com o PR mudando arquivos contra a base."""
+        p = subprocess.run(
+            ["git", *_SEGURO, "--git-dir", str(copia.gitdir), "--work-tree", str(copia.limpa),
+             "diff", "--cached", "--quiet", "HEAD"],
+            cwd=copia.limpa, capture_output=True, env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+        )
+        return p.returncode != 0 or (copia.gitdir / "MERGE_HEAD").is_file()
+
+    def commitar_local(self, copia: Copia, mensagem: str) -> str:
+        """Commit do que já foi trazido por `tem_mudancas`, sem push (a cópia limpa é só do worker)."""
         self._git_limpa(copia, "add", "-A")
         nome, email = AUTOR
         self._git_limpa(copia, "-c", f"user.name={nome}", "-c", f"user.email={email}", "commit", "-q", "--no-verify", "-m", mensagem)
-        sha = self._git_limpa(copia, "rev-parse", "HEAD")
+        return self._git_limpa(copia, "rev-parse", "HEAD")
+
+    def desfazer_commit_local(self, copia: Copia) -> None:
+        """Tira o último commit local; os arquivos ficam como estavam (a checagem rápida roda sobre ele). Se ele
+        fechava o merge da base, o merge volta a ficar em andamento: a entrega continua sendo o merge."""
+        pais = self._git_limpa(copia, "rev-list", "--parents", "-n1", "HEAD").split()[1:]
+        self._git_limpa(copia, "reset", "-q", "--soft", "HEAD~1")
+        if len(pais) > 1:
+            # o git recusa `update-ref` em pseudo-ref; o MERGE_HEAD é só um arquivo no gitdir da worktree
+            (copia.gitdir / "MERGE_HEAD").write_text(pais[1] + "\n")
+
+    def enviar(self, copia: Copia, branch: str, url: str, cabecalho: str | None = None) -> None:
         self._git_limpa(copia, "push", "-q", "--no-verify", url, f"HEAD:refs/heads/{branch}", cabecalho=cabecalho)
+
+    def entregar(self, copia: Copia, branch: str, mensagem: str, url: str, cabecalho: str | None = None) -> str:
+        """Commit e push do que já foi trazido por `tem_mudancas`."""
+        sha = self.commitar_local(copia, mensagem)
+        self.enviar(copia, branch, url, cabecalho)
         return sha
 
     def limpar(self, copia: Copia) -> None:

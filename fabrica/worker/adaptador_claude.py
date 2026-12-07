@@ -31,7 +31,14 @@ PREFIXO_DO_PEDIDO = "Pedido da Fábrica:\n"
 AMBIENTE_PERMITIDO = ("PATH", "HOME", "LANG", "TERM", "CLAUDE_CONFIG_DIR")
 ESPERA_DO_SIGKILL_S = 20
 
-_LIMITE = re.compile(r"usage limit|rate limit|limit reached|hit your limit|\b429\b", re.IGNORECASE)
+_LIMITE = re.compile(
+    r"usage limit|rate limit|limit reached|hit your limit|\b429\b|credit balance is too low|insufficient_quota",
+    re.IGNORECASE,
+)
+# o teto de `--max-budget-usd` estourou (suposição: subtype `error_max_budget_usd` ou texto com "maximum budget"):
+# é o fim do orçamento da demanda, não da conta; nunca `limite_de_uso`, que marcaria a chave inteira sem cota
+_ORCAMENTO = re.compile(r"max[_ -]?budget|maximum budget|budget (?:exceeded|limit)", re.IGNORECASE)
+MOTIVO_DO_ORCAMENTO = "orçamento da chave esgotado"
 _MODELO = re.compile(r"selected model|model .*(not exist|not found|invalid)", re.IGNORECASE)
 _EPOCA = re.compile(r"\|(\d{10})\b")
 
@@ -48,14 +55,18 @@ class Saida:
     ferramentas: dict | None = None
 
 
+# F1 da esteira: a volta ao agente retoma a sessão (`sessao`) em vez de repetir o pedido inteiro
+RETOMA_SESSAO = True
+
 def montar_comando(
     claude: str, pedido: str, modelo: str, modo: str, sessao: str | None = None, bloquear: tuple[str, ...] = (),
     isolar: bool = False, permitir: tuple[str, ...] = (), mcp_config: str | None = None,
-    escrita_permitida: tuple[str, ...] | None = None,
+    escrita_permitida: tuple[str, ...] | None = None, max_custo_usd: float | None = None,
 ) -> list[str]:
     """`isolar`: ignora configuração (hooks, permissões, MCP) do repositório e da conta e qualquer MCP fora de
     `mcp_config` (a config do próprio worker); `permitir`: ferramentas liberadas além das do modo;
-    `escrita_permitida`: troca as ferramentas do modo escrita e nega o shell (o Estúdio escreve só arquivos)."""
+    `escrita_permitida`: troca as ferramentas do modo escrita e nega o shell (o Estúdio escreve só arquivos);
+    `max_custo_usd`: o orçamento da chave de API para esta chamada (`--max-budget-usd`), sem ele não há limite."""
     if modo not in ("leitura", "escrita"):
         raise ValueError(f"modo desconhecido: {modo!r}")
     # o pedido vem logo depois de -p (opções de lista engoliriam um posicional no fim) e sempre começa com
@@ -63,6 +74,8 @@ def montar_comando(
     comando = [claude, "-p", PREFIXO_DO_PEDIDO + pedido, "--model", modelo, "--output-format", "stream-json", "--verbose"]
     if sessao:
         comando += ["--resume", sessao]
+    if max_custo_usd is not None:
+        comando += ["--max-budget-usd", str(max_custo_usd)]
     if isolar:
         comando += ["--setting-sources", "", "--strict-mcp-config"]
     if mcp_config:
@@ -81,6 +94,11 @@ def montar_comando(
         modo_de_permissao = "acceptEdits" if escrita_permitida is None else "dontAsk"
         comando += ["--permission-mode", modo_de_permissao, "--allowedTools", *permitidas, *permitir]
     return comando
+
+
+def com_orcamento(comando: list[str], max_custo_usd: float) -> list[str]:
+    """O mesmo comando com `--max-budget-usd` logo depois do pedido (quem monta o comando não sabe o orçamento)."""
+    return [*comando[:3], "--max-budget-usd", str(max_custo_usd), *comando[3:]]
 
 
 def ambiente_do_agente(base: dict) -> dict:
@@ -165,6 +183,8 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
     if not falhou:
         # o texto de uma execução boa pode falar de "rate limit" ou de "model": não classifica por ele
         return Saida("ok", texto=texto, **base)
+    if _ORCAMENTO.search(f"{mensagem}\n{(fim or {}).get('subtype') or ''}"):
+        return Saida("falha_tecnica", texto=texto, motivo=MOTIVO_DO_ORCAMENTO, **base)
     if _LIMITE.search(mensagem):
         return Saida("limite_de_uso", texto=texto, retorno_em=_retorno(mensagem, agora), **base)
     if _MODELO.search(mensagem):
@@ -177,53 +197,102 @@ def classificar(codigo: int, saida: str, erro: str, agora: datetime) -> Saida:
 
 def rodar(
     comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora=lambda: datetime.now(timezone.utc), ao_encerrar=None,
-    classificar=None, entrada: str | None = None,
+    classificar=None, entrada: str | None = None, segredo: str | None = None,
 ) -> Saida:
     """`ao_encerrar` roda no fim, em qualquer caso: com o agente em outro usuário, o `killpg` não alcança os
     filhos dele (o `sudo` não repassa SIGKILL), então quem chama mata o que sobrou. `classificar`: o do
     adaptador do executor (P3d); sem ele, o do Claude. `entrada`: o texto que vai pela entrada padrão (o pedido do
-    Codex no Estúdio, que não cabe com folga como argumento)."""
-    try:
-        return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"],
-                      entrada)
-    finally:
-        if ao_encerrar is not None:
+    Codex no Estúdio, que não cabe com folga como argumento).
+    `segredo` (a chave de API): vai como a primeira linha da entrada padrão, por um pipe, antes da `entrada`;
+    nunca por argumento, ambiente ou arquivo (o auxiliar lê a linha e deixa o resto para o processo filho)."""
+    feito = []
+
+    def encerrar() -> None:  # uma vez só: o `_rodar` chama antes de esperar a escritora, este cobre o resto
+        if ao_encerrar is not None and not feito:
+            feito.append(True)
             ao_encerrar()
 
+    try:
+        return _rodar(comando, cwd, ambiente, prazo_s, cancelar, agora, classificar or globals()["classificar"],
+                      entrada, segredo, encerrar)
+    finally:
+        encerrar()
 
-def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar, entrada=None) -> Saida:
+
+def _alimentar(fd: int, dados: bytes) -> None:
+    """Escreve no pipe e fecha a ponta. Se o filho saiu (ou foi morto), a escrita falha com `BrokenPipeError`
+    e a thread termina: ninguém espera por ela para sempre."""
+    try:
+        with os.fdopen(fd, "wb") as ponta:
+            ponta.write(dados)
+    except OSError:
+        pass
+
+
+def _rodar(comando, cwd, ambiente, prazo_s, cancelar: threading.Event, agora, classificar, entrada=None,
+           segredo=None, encerrar=None) -> Saida:
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out, tempfile.TemporaryFile(
         "w+", encoding="utf-8", errors="replace"
     ) as err, tempfile.TemporaryFile("w+", encoding="utf-8") as pedido:
-        # a entrada vai por um arquivo (nunca um pipe que o worker precise esvaziar enquanto espera)
-        if entrada is not None:
-            pedido.write(entrada)
-            pedido.seek(0)
-        proc = subprocess.Popen(
-            comando, cwd=cwd, env=ambiente, stdout=out, stderr=err,
-            stdin=pedido if entrada is not None else subprocess.DEVNULL, text=True, start_new_session=True,
-        )
-        limite = time.monotonic() + prazo_s
-        while True:
-            try:
-                proc.wait(timeout=0.5)
-                break
-            except subprocess.TimeoutExpired:
-                pass
-            if cancelar.is_set():
-                _encerrar(proc)
-                return Saida("cancelada", motivo="cancelada")
-            if time.monotonic() >= limite:
-                _encerrar(proc)
-                return Saida("falha_tecnica", motivo=f"prazo de {prazo_s} s estourado")
-        # o agente pode ter deixado filhos no grupo: nada sobrevive à execução
+        escritor = None
+        leitura = None
+        if segredo is not None:
+            # nada da chave (nem da entrada) toca o disco: pipe com uma thread escritora
+            leitura, escrita = os.pipe()
+            escritor = threading.Thread(
+                target=_alimentar, args=(escrita, f"{segredo}\n{entrada or ''}".encode("utf-8")), daemon=True,
+            )
+            stdin = leitura
+        else:
+            # a entrada vai por um arquivo (nunca um pipe que o worker precise esvaziar enquanto espera)
+            if entrada is not None:
+                pedido.write(entrada)
+                pedido.seek(0)
+            stdin = pedido if entrada is not None else subprocess.DEVNULL
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        out.seek(0)
-        err.seek(0)
-        return classificar(proc.returncode, out.read(), err.read()[-2000:], agora())
+            try:
+                proc = subprocess.Popen(
+                    comando, cwd=cwd, env=ambiente, stdout=out, stderr=err, stdin=stdin, text=True,
+                    start_new_session=True,
+                )
+            except BaseException:
+                if escritor is not None:
+                    os.close(escrita)
+                raise
+            finally:
+                if leitura is not None:
+                    os.close(leitura)  # só o filho fica com a ponta de leitura: sem ele, a escrita falha
+            if escritor is not None:
+                escritor.start()
+            limite = time.monotonic() + prazo_s
+            while True:
+                try:
+                    proc.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if cancelar.is_set():
+                    _encerrar(proc)
+                    return Saida("cancelada", motivo="cancelada")
+                if time.monotonic() >= limite:
+                    _encerrar(proc)
+                    return Saida("falha_tecnica", motivo=f"prazo de {prazo_s} s estourado")
+            # o agente pode ter deixado filhos no grupo: nada sobrevive à execução
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            out.seek(0)
+            err.seek(0)
+            saida, erro = out.read(), err.read()
+            if segredo:  # antes de qualquer corte: um pedaço da chave não casaria mais
+                saida, erro = saida.replace(segredo, "[chave]"), erro.replace(segredo, "[chave]")
+            return classificar(proc.returncode, saida, erro[-2000:], agora())
+        finally:
+            if escritor is not None and escritor.is_alive():
+                if encerrar is not None:
+                    encerrar()  # o auxiliar mata o que sobrou e solta a escritora, em vez de esperar o prazo
+                escritor.join(timeout=5)
 
 
 def tokens(saida: Saida) -> int:

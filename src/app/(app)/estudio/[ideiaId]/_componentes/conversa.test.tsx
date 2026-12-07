@@ -185,6 +185,22 @@ const corpoEnviado = (enviar: ReturnType<typeof vi.fn>) => {
 }
 
 describe('Conversa', () => {
+  test('a raiz tem altura fixa; a lista de mensagens e o painel rolam por dentro', () => {
+    const { container } = render(<Conversa tela={TELA} />)
+    const raiz = container.firstElementChild!
+    expect(raiz).toHaveClass('h-[calc(100dvh-3.5rem)]', 'md:h-dvh', 'overflow-hidden')
+    expect(raiz).not.toHaveClass('min-h-[calc(100dvh-3.5rem)]', 'md:min-h-dvh')
+    const lista = screen.getByText('Vejo dois caminhos.').closest('article')!.parentElement!
+    expect(lista).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto')
+    expect(lista.parentElement).toHaveClass('min-h-0')
+    const caixa = screen.getByLabelText('Mensagem').closest('section > div')!
+    expect(caixa).toHaveClass('shrink-0')
+    expect(caixa).not.toHaveClass('sticky')
+    expect(screen.getByRole('complementary', { name: 'Painel do planejamento' })).toHaveClass(
+      'overflow-y-auto',
+    )
+  })
+
   test('mostra o chip do parceiro e a autonomia, que levam à configuração', () => {
     render(<Conversa tela={TELA} />)
     const parceiro = screen.getByRole('link', { name: /Claude · Opus planejando/ })
@@ -575,5 +591,65 @@ describe('crítico na conversa (E15b)', () => {
     expect(screen.getAllByText('Fuso.')).toHaveLength(2)
     expect(erro.mock.calls.flat().join(' ')).not.toMatch(/same key/)
     erro.mockRestore()
+  })
+})
+
+describe('pacote na conversa', () => {
+  test('a mensagem do pacote mostra "N arquivos" e abre a lista de caminhos e do que não entrou', async () => {
+    const tela: TelaDaConversa = {
+      ...TELA,
+      mensagens: [
+        {
+          ...TELA.mensagens[0]!,
+          id: 'mp',
+          texto: 'Anexei o pacote CAIS-V2 (2 arquivos).',
+          pacote: {
+            titulo: 'CAIS-V2',
+            total: 2,
+            caminhos: ['00-INDEX.md', '11-MILESTONES/M2.md'],
+            naoEntraram: [{ caminho: 'logo.png', motivo: 'tipo_nao_aceito' }],
+          },
+        },
+      ],
+    }
+    render(<Conversa tela={tela} />)
+    const resumo = screen.getByText(/CAIS-V2 · 2 arquivos/)
+    expect(resumo).toHaveTextContent('1 não entrou')
+    await userEvent.click(resumo)
+    expect(screen.getByText('11-MILESTONES/M2.md')).toBeVisible()
+    expect(screen.getByText(/logo\.png · tipo não aceito/)).toBeVisible()
+  })
+})
+
+describe('cobertura do turno', () => {
+  const comCobertura = (cobertura: { texto: string; tom: 'neutro' | 'aviso' }): TelaDaConversa => ({
+    ...TELA,
+    mensagens: [{ ...TELA.mensagens[1]!, texto: 'Resposta do turno.', cobertura }],
+  })
+
+  test('a linha aparece abaixo da resposta do turno', () => {
+    render(
+      <Conversa
+        tela={comCobertura({ texto: 'Leu 4 arquivos; os outros 33 pelo índice', tom: 'neutro' })}
+      />,
+    )
+    const linha = screen.getByText('Leu 4 arquivos; os outros 33 pelo índice')
+    const resposta = screen.getByText('Resposta do turno.')
+    expect(resposta.compareDocumentPosition(linha) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(linha).toHaveAttribute('data-tom', 'neutro')
+  })
+
+  test('o aviso usa o tom de aviso do kit', () => {
+    render(
+      <Conversa tela={comCobertura({ texto: 'Não achei: 11-MILESTONES/M9.md', tom: 'aviso' })} />,
+    )
+    const linha = screen.getByText('Não achei: 11-MILESTONES/M9.md')
+    expect(linha).toHaveAttribute('data-tom', 'aviso')
+    expect(linha.className).toContain('text-atencao')
+  })
+
+  test('sem cobertura, nenhuma linha', () => {
+    render(<Conversa tela={TELA} />)
+    expect(screen.queryByTestId('cobertura-do-turno')).toBeNull()
   })
 })

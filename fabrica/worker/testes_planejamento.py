@@ -32,7 +32,7 @@ class ExtrairRespostaTest(unittest.TestCase):
             self.assertIsNone(planejamento.extrair_resposta(texto))
 
     def test_prompts_existem_e_pedem_os_marcadores(self):
-        for finalidade in ("planejar", "criticar"):
+        for finalidade in ("planejar", "criticar", "atender", "analisar_pedido"):
             p = planejamento.montar_pedido({"finalidade": finalidade})
             self.assertIn(planejamento.INICIO, p)
             self.assertIn(planejamento.ARQUIVO_DO_PACOTE, p)
@@ -84,5 +84,75 @@ class TurnoNoWorkerTest(unittest.TestCase):
         return tw.git("branch", "--list", cwd=self.remoto)
 
 
+
+ATENDIMENTO = {
+    "item": {"titulo": "Exportar pessoas", "pergunta": "Posso tentar com o Opus?", "fatos": [], "pedido": None},
+    "trava": None,
+    "acoes": [{"chave": "encerrar", "rotulo": "Encerrar a demanda"}],
+    "mensagens": [{"autor": "dono", "texto": "isso quebra algo?"}],
+}
+
+
+class AtenderTest(unittest.TestCase):
+    """D8: o atendente do Decidir roda como o planejador (cópia só de leitura), com o pacote do atendimento."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def test_prompt_diz_o_formato_e_que_so_sugere_as_acoes_do_pacote(self):
+        p = planejamento.montar_pedido({"finalidade": "atender"})
+        self.assertIn("acaoSugerida", p)
+        self.assertIn("acoes", p)
+        self.assertIn("português", p)
+
+    def test_atender_le_o_pacote_do_atendimento_e_devolve_a_mensagem(self):
+        t = tw.tarefa(
+            finalidade="atender", papel="atendente", tipoDaEtapa="leitura", etapaChave="atendimento",
+            instrucoes="", verificacao="", atendimento=ATENDIMENTO,
+        )
+        f = tw.FlowFalso([t])
+        self.worker(f).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertIn("Exportar pessoas", r["saida"]["mensagem"])
+        self.assertEqual(r["saida"]["acaoSugerida"], "encerrar")
+
+
+ANALISE = {
+    "titulo": "A tela de pedidos não abre",
+    "descricao": "Clico em Pedidos e aparece erro 500.",
+    "relato": {"texto": "Clico em Pedidos e aparece erro 500.", "anexos": ["print.png"]},
+    "projeto": "Projeto Alfa",
+    "regrasConhecidas": [{"titulo": "Pedidos", "texto": "Todo usuário vê os próprios pedidos."}],
+}
+
+
+class AnalisarPedidoTest(unittest.TestCase):
+    """F4 (E2): a Fábrica analisa o pedido do usuário e recomenda; roda como o crítico (só leitura, Sonnet)."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def test_prompt_diz_o_formato_a_definicao_de_bug_claro_e_na_duvida_pedido(self):
+        p = planejamento.montar_pedido({"finalidade": "analisar_pedido"})
+        for trecho in ("bug_claro", "recomendacao", "textoAjustado", "respostaAoUsuario", "Na dúvida, `pedido`", "português"):
+            self.assertIn(trecho, p)
+        self.assertEqual(planejamento.PAPEL["analisar_pedido"], "analista")
+
+    def test_analisar_pedido_le_o_pacote_da_analise_e_devolve_o_json(self):
+        t = tw.tarefa(
+            finalidade="analisar_pedido", papel="analista", tipoDaEtapa="leitura", etapaChave="analise",
+            instrucoes="", verificacao="", analise=ANALISE, modelo="sonnet",
+        )
+        f = tw.FlowFalso([t])
+        self.worker(f).ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual((r["tipo"], r["modelo"]), ("turno", "sonnet"))
+        self.assertEqual(r["saida"]["classe"], "pedido")
+        self.assertEqual(r["saida"]["recomendacao"], "aceitar")
+        self.assertIn("A tela de pedidos não abre", r["saida"]["analise"])
+
+
 if __name__ == "__main__":
     unittest.main()
+

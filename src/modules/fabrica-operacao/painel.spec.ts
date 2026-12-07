@@ -252,6 +252,24 @@ describe('máquinas', () => {
   })
 })
 
+describe('máquina com problema (D2)', () => {
+  test('o problema passa para a máquina em qualquer estado; sem problema não aparece', () => {
+    const problema = 'o docker não respondeu a tempo (run)'
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          { nome: 'Oficina 1', ultimoSinalEm: minAtras(0.5), tarefa: 'Busca', problema },
+          { nome: 'Oficina 2', ultimoSinalEm: minAtras(1), tarefa: null, problema },
+          { nome: 'Oficina 3', ultimoSinalEm: null, tarefa: null, problema },
+          { nome: 'Oficina 4', ultimoSinalEm: minAtras(1), tarefa: null, problema: null },
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas.map((m) => m.problema)).toEqual([problema, problema, problema, undefined])
+  })
+})
+
 describe('cota (M5a)', () => {
   test('máquina livre com a conta sem cota mostra quando a cota volta', () => {
     const p = montarPainel(
@@ -301,5 +319,269 @@ describe('contas e cotas (P3f)', () => {
 
   test('sem aviso → null', () => {
     expect(montarPainel({ demandas: [], maquinas: [], noArHoje: [] }, AGORA).aviso).toBeNull()
+  })
+})
+
+describe('Saúde da Fábrica (F3)', () => {
+  const maquina = (nome: string, extra: Partial<DadosDoPainel['maquinas'][number]> = {}) => ({
+    nome,
+    ultimoSinalEm: minAtras(0.5),
+    tarefa: null,
+    ...extra,
+  })
+  const demanda = (etapas: EtapaNoPainel[]) => ({
+    id: 'd1',
+    titulo: 'Exportar pessoas',
+    projeto: 'CAIS v2',
+    etapas,
+  })
+
+  test('com tudo bem, fica só "Máquinas · tudo certo"', () => {
+    const p = montarPainel(
+      dados({ maquinas: [maquina('a'), maquina('b'), maquina('c', { ultimoSinalEm: null })] }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      { nivel: 'ok', titulo: 'Máquinas', detalhe: '2 workers ativos', quem: 'tudo certo' },
+    ])
+  })
+
+  test('máquina com problema: linha de erro, e a linha verde some', () => {
+    const p = montarPainel(
+      dados({ maquinas: [maquina('a'), maquina('b', { problema: 'disco cheio' })] }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      { nivel: 'erro', titulo: 'Máquinas', detalhe: 'b: disco cheio', quem: 'a manutenção cuida' },
+    ])
+  })
+
+  test('esperando a máquina há mais de 1 h: linha de atenção; menos de 1 h, nada', () => {
+    const esperando = (min: number) =>
+      montarPainel(
+        dados({
+          maquinas: [maquina('a')],
+          demandas: [
+            demanda([etapa('exportar', { falhasDeAmbiente: 3, atualizadaEm: minAtras(min) })]),
+          ],
+        }),
+        AGORA,
+      )
+    expect(esperando(80).saude).toEqual([
+      {
+        nivel: 'atencao',
+        titulo: 'Esperando a máquina há 1 h 20 min',
+        detalhe: 'etapa “exportar” (CAIS v2): a máquina falhou 3 vezes seguidas',
+        quem: 'a manutenção cuida',
+      },
+    ])
+    expect(esperando(30).saude.map((l) => l.nivel)).toEqual(['ok'])
+  })
+
+  test('configuração inválida: linha de erro, fora do Travou', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [maquina('a')],
+        demandas: [
+          demanda([
+            etapa('exportar', {
+              estado: 'bloqueada',
+              motivo: 'verificador: config de contêiner inválida: imagem vazia',
+            }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      {
+        nivel: 'erro',
+        titulo: 'Configuração inválida',
+        detalhe: 'CAIS v2: verificador: config de contêiner inválida: imagem vazia',
+        quem: 'a manutenção cuida',
+      },
+    ])
+    expect(p.travadas).toEqual([])
+    expect(p.situacao.tipo).toBe('andando')
+  })
+
+  test('erro de configuração no último resultado também é configuração', () => {
+    const p = montarPainel(
+      dados({
+        demandas: [
+          demanda([
+            etapa('exportar', {
+              estado: 'bloqueada',
+              motivo: 'sem endereço',
+              ultimoResultado: { tipo: 'erro_de_configuracao', motivo: 'x' },
+            }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.saude.map((l) => l.titulo)).toEqual(['Configuração inválida'])
+  })
+
+  test('parada pela máquina (teto de falhas de ambiente): vai para a Saúde', () => {
+    const p = montarPainel(
+      dados({
+        demandas: [
+          demanda([
+            etapa('exportar', {
+              estado: 'bloqueada',
+              motivo: 'a máquina falhou 10 vezes seguidas: prazo de 60 s estourado',
+            }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.saude).toEqual([
+      {
+        nivel: 'erro',
+        titulo: 'Parada pela máquina',
+        detalhe:
+          'etapa “exportar” (CAIS v2): a máquina falhou 10 vezes seguidas: prazo de 60 s estourado',
+        quem: 'a manutenção cuida',
+      },
+    ])
+    expect(p.travadas).toEqual([])
+  })
+
+  test('o topo e o Travou contam só as travas de negócio; orçamento a Fábrica refaz sozinha', () => {
+    const p = montarPainel(
+      dados({
+        demandas: [
+          demanda([
+            etapa('a', { estado: 'bloqueada', motivo: 'toca arquivos protegidos: .env' }),
+            etapa('b', { estado: 'bloqueada', motivo: 'humano: toca .env' }),
+            etapa('c', {
+              estado: 'bloqueada',
+              motivo: 'parte que não sai: 8 execuções em 6.2 h depois de refazer o plano',
+            }),
+            etapa('d', {
+              estado: 'bloqueada',
+              motivo:
+                'orçamento estourado: 8 execuções em 6.2 h; a Fábrica vai refazer o plano desta parte',
+            }),
+            // recuo depois de falha da máquina: não é trava de negócio
+            etapa('e', { proximaTentativaEm: minDepois(10), falhasDeAmbiente: 1 }),
+          ]),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.travadas.map((t) => t.etapa)).toEqual(['a', 'b', 'c'])
+    expect(p.situacao.titulo).toBe('Uma coisa travou')
+  })
+
+  test('tudo andando: nada precisa do dono', () => {
+    const p = montarPainel(
+      dados({ demandas: [demanda([etapa('a', { estado: 'executando' })])] }),
+      AGORA,
+    )
+    expect(p.situacao).toEqual({
+      tipo: 'andando',
+      titulo: 'Tudo andando',
+      frase: 'Nada precisa de você agora.',
+    })
+  })
+})
+
+describe('aparelhos', () => {
+  const mac = { nome: 'mac', portatil: true }
+  const oficina = { nome: 'oficina', portatil: false }
+  const w = (nome: string, extra: Partial<DadosDoPainel['maquinas'][number]> = {}) => ({
+    nome,
+    ultimoSinalEm: AGORA,
+    tarefa: null,
+    ...extra,
+  })
+
+  test('um cartão por aparelho, com os workers dentro; worker sem aparelho é o próprio aparelho', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('oficina-1', { aparelho: oficina, tarefa: 'a · Busca' }),
+          w('oficina-2', { aparelho: oficina }),
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro' }),
+          w('avulso'),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.aparelhos.map((a) => [a.nome, a.portatil, a.estado, a.resumo])).toEqual([
+      ['oficina', false, 'normal', '2 workers · 1 trabalhando'],
+      ['mac', true, 'normal', '1 worker · 1 trabalhando'],
+      ['avulso', false, 'normal', '1 worker · 0 trabalhando'],
+    ])
+    expect(p.aparelhos[0]!.workers.map((x) => x.nome)).toEqual(['oficina-1', 'oficina-2'])
+  })
+
+  test('portátil sem sinal com tarefa, dentro dos 15 min: dormindo, com a hora até quando a Fábrica espera', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(5) }),
+          w('mac-2', { aparelho: mac, ultimoSinalEm: minAtras(5) }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas.map((m) => [m.estado, m.texto])).toEqual([
+      ['dormindo', 'Parou em · b · Filtro'],
+      ['fora_do_ar', 'Fora do ar'],
+    ])
+    // último sinal às 15:55 de Brasília + 15 min
+    expect(p.aparelhos[0]).toMatchObject({
+      estado: 'dormindo',
+      resumo: 'Dormindo · espera até 16:10',
+    })
+  })
+
+  test('portátil depois da espera, sem tarefa ou que nunca se conectou: fora do ar, sem alarme', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(20) }),
+          w('mac-2', { aparelho: mac, ultimoSinalEm: null }),
+          w('oficina-1', { aparelho: oficina }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas.slice(0, 2).map((m) => m.estado)).toEqual(['fora_do_ar', 'fora_do_ar'])
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'fora_do_ar', resumo: 'Fora do ar há 20 min' })
+    expect(p.saude).toEqual([
+      { nivel: 'ok', titulo: 'Máquinas', detalhe: '1 worker ativo', quem: 'tudo certo' },
+    ])
+  })
+
+  test('aparelho fixo sem sinal continua como hoje', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('oficina-1', { aparelho: oficina }),
+          w('oficina-2', { aparelho: oficina, ultimoSinalEm: minAtras(12), tarefa: 'a · Busca' }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.maquinas[1]).toMatchObject({ estado: 'sem_sinal', texto: 'Sem sinal há 12 min' })
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 1 sem sinal' })
+  })
+
+  test('um worker do portátil parado com o outro vivo não é o aparelho dormindo', () => {
+    const p = montarPainel(
+      dados({
+        maquinas: [
+          w('mac-1', { aparelho: mac, tarefa: 'b · Filtro', ultimoSinalEm: minAtras(5) }),
+          w('mac-2', { aparelho: mac }),
+        ],
+      }),
+      AGORA,
+    )
+    expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 0 trabalhando' })
   })
 })

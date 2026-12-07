@@ -28,6 +28,7 @@ const AGENDA = {
 }
 
 const COM_PROJETO: DadosDaConsolidacao = {
+  demandaId: null,
   tituloPadrao: 'Agenda online da Clínica Exemplo',
   temTela: null,
   projetoDaIdeia: { id: PORTAL.id, nome: PORTAL.nome },
@@ -35,6 +36,7 @@ const COM_PROJETO: DadosDaConsolidacao = {
   telas: null,
 }
 const SEM_PROJETO: DadosDaConsolidacao = {
+  demandaId: null,
   tituloPadrao: 'Agenda online da Clínica Exemplo',
   temTela: null,
   projetoDaIdeia: null,
@@ -49,6 +51,19 @@ beforeEach(() => {
 })
 
 describe('Consolidar', () => {
+  test('ideia que nasceu de uma demanda: a folha não pede projeto, repositório nem tela', async () => {
+    const dados = { ...SEM_PROJETO, demandaId: 'd-1', projetos: [PORTAL, AGENDA] }
+    render(<Consolidar ideiaId={ID} motivo={null} dados={dados} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
+    expect(screen.queryByLabelText('Projeto')).toBeNull()
+    expect(screen.queryByLabelText('Repositório')).toBeNull()
+    expect(screen.queryByLabelText('Título da demanda')).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Consolidar' }))
+    await waitFor(() => expect(consolidarAction).toHaveBeenCalled())
+    expect(enviado().get('ideiaId')).toBe(ID)
+  })
+
   test('abre a folha "Consolidar plano" com o título da ideia, "Tem tela?" e a nota do plano', async () => {
     render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} />)
     await userEvent.click(screen.getByRole('button', { name: 'Consolidar plano' }))
@@ -81,6 +96,27 @@ describe('Consolidar', () => {
     expect(screen.getByRole('link', { name: 'Plano mestre' })).toHaveAttribute(
       'href',
       `/estudio/${ID}/plano`,
+    )
+  })
+
+  test('com o roteiro aprovado, nada de consolidar: o link do roteiro em andamento (C1)', () => {
+    render(
+      <Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} planoMestre roteiro="aprovado" />,
+    )
+    expect(screen.queryByRole('button', { name: 'Consolidar plano' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Plano mestre' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Roteiro em andamento' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/aprovar`,
+    )
+  })
+
+  test('com o roteiro concluído, o link diz que concluiu', () => {
+    render(<Consolidar ideiaId={ID} motivo={null} dados={COM_PROJETO} roteiro="concluido" />)
+    expect(screen.queryByRole('button', { name: 'Consolidar plano' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Roteiro concluído' })).toHaveAttribute(
+      'href',
+      `/estudio/${ID}/aprovar`,
     )
   })
 

@@ -136,6 +136,8 @@ journalctl --user -u fabrica-worker -n 100
 
 No Flow, a aba **Fábrica → Operação** mostra o andamento. Ela depende do módulo `fabrica-operacao` (abaixo).
 
+A Fábrica mergeia um PR por vez em cada repositório, sempre verificado sobre o main atual. A Fábrica só abre PR que passou na checagem rápida e que mexe só nos arquivos da etapa. Quando não passa, o agente corrige na hora, até 2 vezes. Se ainda assim não der, nada vai para o GitHub e a execução registra o motivo (ver `fabrica/worker/README.md`, seção "Checagem rápida e escopo").
+
 Quando uma demanda do motor novo trava porque uma etapa bloqueou, o botão "Tentar de novo" na página da demanda manda a etapa de volta. No próximo ciclo, o worker do Flow (não o fabrica-worker da oficina) volta a etapa para a fila e zera as falhas técnicas dela; as correções continuam contando. Se a etapa bloquear de novo, a demanda trava outra vez.
 
 ### Ligar o módulo no Flow
@@ -156,6 +158,14 @@ Resumo; siga o [README do worker](../../fabrica/worker/README.md).
 - **Ligar:** `systemctl --user enable --now fabrica-worker`.
 - **Desligar:** `systemctl --user disable --now fabrica-worker`. Uma execução em andamento é cancelada.
 - **Desfazer:** desligue, revogue o token no Flow (`worker-revogar oficina-1`), apague `/etc/sudoers.d/fabrica-worker`, `/usr/local/sbin/fabrica-agente`, `/srv/fabrica-agente` e `~devops/fabrica-2`, e tire `fabrica` de `/etc/cron.deny` e `/etc/at.deny`.
+
+### PR de sessão pela fila (F2b)
+
+Sessões do Claude não mergeiam: abrem o PR e põem o rótulo `fila`. A cada 30 s o Flow lê esses PRs (repositórios do catálogo com motor v2, base no branch padrão, sem fork), cria uma demanda de sessão e põe o PR nos gates e na fila do main, como os da Fábrica; o merge é da App, com o selo `fabrica/fila`. Reprovado, o PR recebe o comentário com os motivos e perde o rótulo; a sessão corrige, dá push e põe o rótulo de novo. Ao reiniciar, cada worker apaga só as verificações que ele deixou órfãs (rótulo `fabrica.dono`), sem tocar nas dos outros workers da máquina.
+
+### Triagem do pedido de usuário (F4)
+
+No motor v2, a demanda que chega de um relato de usuário nasce em `triagem` e não planeja sozinha. Um worker pega o turno `analisar_pedido` (Sonnet, só leitura do repositório) e devolve a classe: o defeito claro segue direto para o planejamento; o resto vira um item no Decidir ("Um usuário pediu isto. Seguimos?") com a análise e três botões, a recomendada primeiro: **Aceitar**, **Ajustar e aceitar** (o texto do dono vira a descrição) e **Recusar** (encerra a demanda e manda a resposta, editável, ao relato pelo andamento). Se a análise falhar três vezes, o item aparece sem recomendação, com o aviso. Demandas do dono, de sessão e do GlitchTip seguem direto, e o motor legado não muda. Os workers só pegam o turno depois do `git pull` do kit e do restart dos três. A limpeza única das demandas de teste paradas em "recebida" roda na imagem, como os [comandos na imagem](#comandos-na-imagem): `web node scripts/encerrar-demandas-de-teste.mjs` só lista; mostre a lista ao dono e só então rode de novo com `--confirmar`.
 
 ## Problemas comuns e soluções
 
@@ -194,13 +204,10 @@ Na página da demanda, o botão se chama "Tentar de novo". O cartão da tela Dec
 
 **Reprovação (`falhou`)**
 
-- Depois da primeira, a demanda fica parada em `desenvolvida`. Nenhum teste novo roda.
-- A conversa é recusada. "Tentar de novo" também é recusado ("A demanda não está parada.").
-- A única ação conhecida é "Encerrar demanda" e abrir outra.
-- Isso parece defeito do motor e pede uma demanda própria.
-- Não há caminho conhecido para a demanda voltar a `testada`.
-- Pela regra do código, a segunda reprovação (`LIMITE_DE_FALHAS_DO_TESTE = 2`) pararia a demanda em `teste_falhou`, com "O teste no navegador falhou duas vezes". Não conte que ela venha sozinha.
-- Nesse caso, "Tentar de novo" fica na faixa da página da demanda e não zera a contagem. "Entregar o que funciona" fica no cartão da tela Decidir. Para encerrar, use o cartão ou "Encerrar demanda" na página.
+- A demanda fica na etapa `testada`, esperando o dono (`teste_falhou`), com o resumo do teste. Vale desde a primeira reprovação.
+- "Tentar de novo" roda o teste outra vez no mesmo código: serve quando a falha foi passageira. Ele não conserta nada.
+- "Entregar o que funciona" segue para a entrega como está e abre uma demanda com o que faltou. "Encerrar" fecha como está.
+- A Fábrica ainda não cria sozinha a etapa de conserto depois de uma reprovação: quando o defeito é real, entregue o que funciona ou abra a demanda do conserto.
 
 **Falhas técnicas**
 
@@ -255,7 +262,7 @@ Nos dois últimos casos, corrija a causa. Se mudou o `worker.env`, reinicie o wo
    - Causa: a captura não sai. Uma captura acima de 4 MB é descartada em silêncio. Um `passou` sem captura de computador e de celular é recusado pelo Flow e vira `saida_invalida`.
    - O que fazer: veja qual dos dois caminhos é.
      - Falha técnica (`saida_invalida`, `a resposta do agente não está no formato pedido`): a nova tentativa é automática e conta para o limite de três.
-     - Reprovação (`falhou`, com a lista de problemas, como `não deu para capturar a tela` ou `faltaram capturas`): o teste não se repete e a demanda fica parada em `desenvolvida`, como descrito acima. A regra das duas reprovações só valeria se ela voltasse a `testada`.
+     - Reprovação (`falhou`, com a lista de problemas, como `não deu para capturar a tela` ou `faltaram capturas`): a demanda espera o dono na etapa `testada`, como descrito acima.
 
 ## Limpeza diária
 

@@ -20,6 +20,7 @@ import { modosDasFerramentas } from './ferramentas'
 import { lerEscopo, podeVerIdeia } from './model'
 import { pedirRevisaoDoCritico } from './plano-mestre-service'
 import { TRAVA_DA_IDEIA } from './service'
+import { planoMestreDaIdeia } from './plano-mestre-leitura'
 
 export const MAX_PERGUNTA_AO_ESPECIALISTA = 500
 
@@ -103,8 +104,7 @@ async function criarPedido(
     if (e.papel === 'critico') {
       // ideia → linha da ideia → linha do plano mestre: o plano que nasceu enquanto o pedido esperava a trava vale
       await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
-      const plano = await tx.planoMestre.findUnique({
-        where: { ideiaId },
+      const plano = await planoMestreDaIdeia(tx, ideiaId, {
         select: {
           estado: true,
           revisoes: {
@@ -132,7 +132,9 @@ async function criarPedido(
       if (aberto) return { destino: 'conversa' as const, pedidoId: aberto.id }
     }
     const modelo = e.modelo(ideia.parceiro)
-    if (lerModeloDoEspecialista(modelo, await contasLigadas(tx)) === null) {
+    // o modelo do especialista precisa de uma conta de assinatura (a chave só entra pela fila)
+    const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+    if (lerModeloDoEspecialista(modelo, assinaturas) === null) {
       throw new ErroDeDominio('Esse modelo não está disponível.')
     }
     const abertos = await tx.pedidoDeEspecialista.count({

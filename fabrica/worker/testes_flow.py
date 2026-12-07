@@ -34,6 +34,20 @@ class ClienteFlowTest(unittest.TestCase):
         self.assertEqual(headers["X-Fabrica-Capacidades"], "planejamento,estudio")
         self.assertNotIn("X-Fabrica-Toolkit", headers)
 
+    def test_worker_de_aparelho_manda_o_token_com_a_vaga_e_o_isolamento(self):
+        t = TransporteFalso([(200, {"tarefa": None}), (200, {"resultado": "renovado"})])
+        c = flow.ClienteFlow("http://flow.local/", "fa_abc", transporte=t, vaga=2, isolamento="caixa")
+        c.pedir_tarefa(contas="fabrica")
+        c.sinal("e1", 1)
+        self.assertEqual(t.chamadas[0][2]["Authorization"], "Bearer fa_abc.2")
+        self.assertEqual(t.chamadas[0][2]["X-Fabrica-Isolamento"], "caixa")
+        self.assertEqual(t.chamadas[1][2]["Authorization"], "Bearer fa_abc.2")
+
+    def test_worker_antigo_nao_manda_o_isolamento(self):
+        c, t = cliente((200, {"tarefa": None}))
+        c.pedir_tarefa()
+        self.assertNotIn("X-Fabrica-Isolamento", t.chamadas[0][2])
+
     def test_pedir_tarefa_manda_o_toolkit_conferido(self):
         c, t = cliente((200, {"tarefa": None}))
         c.pedir_tarefa("verificador:docker")

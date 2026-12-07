@@ -7,6 +7,7 @@
 import type { EventoAplicavel } from '@/modules/demandas/transicoes'
 import { fecharDemandaSeNoAr } from '@/modules/demandas/partes-no-ar'
 import { db } from '@/lib/db'
+import { categoriaDaTrava, ehTravaDeNegocio } from './trava'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
 import { proporAprendizadoDaEntrega } from '@/modules/conhecimento/service'
@@ -14,11 +15,18 @@ import { registrarEvento } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { parteDoTeste } from './teste'
+import { ehEtapaDescartada } from './etapas'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
+import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
 import { decidirDesenhoDaEtapa, devolverDesenho } from './service'
 import { REVISOES_PENDENTES } from './plano'
-import type { EstadoDaEtapa } from './etapas'
+import {
+  ehInstrucaoDoDono,
+  pedidoDaRetomada,
+  retomadaDaExterna,
+  type EstadoDaEtapa,
+} from './etapas'
 
 const PASSOS_POR_CICLO = 6
 const PR = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/
@@ -45,6 +53,7 @@ async function fotografar(demandaId: string): Promise<{
       etapaAtual: true,
       etapas: true,
       espera: true,
+      esperaMotivo: true,
       encerrada: true,
       tipo: true,
       criadaPorId: true,
@@ -53,6 +62,7 @@ async function fotografar(demandaId: string): Promise<{
       versaoDoDesenho: true,
       desenhoAprovado: true,
       telasAprovadas: true,
+      modeloEscolhido: true,
       partes: {
         orderBy: { ordem: 'asc' },
         select: {
@@ -92,8 +102,14 @@ async function fotografar(demandaId: string): Promise<{
               aprovadaPelaPolitica: true,
               etapas: {
                 select: {
+                  id: true,
                   chave: true,
                   tipo: true,
+                  instrucoes: true,
+                  falhasTecnicas: true,
+                  correcoes: true,
+                  modeloForcado: true,
+                  externa: true,
                   estado: true,
                   prUrl: true,
                   motivo: true,
@@ -156,6 +172,66 @@ async function fotografar(demandaId: string): Promise<{
     orderBy: { seq: 'desc' },
     select: { idExterno: true },
   })
+  // a primeira etapa bloqueada leva as execuções: os fatos da trava para o Decidir (D3)
+  // a trava de negócio vem antes da de manutenção: uma máquina travada não esconde uma decisão do dono
+  const bloqueadas = revisao?.etapas.filter((e) => e.estado === 'bloqueada') ?? []
+  const bloqueada =
+    bloqueadas.find((e) => ehTravaDeNegocio(categoriaDaTrava(e.motivo, null))) ??
+    bloqueadas[0] ??
+    null
+  const travaDaEtapa = bloqueada
+    ? {
+        chave: bloqueada.chave,
+        tipo: bloqueada.tipo,
+        instrucoes: bloqueada.instrucoes,
+        motivo: bloqueada.motivo,
+        prUrl: bloqueada.prUrl,
+        falhasTecnicas: bloqueada.falhasTecnicas,
+        correcoes: bloqueada.correcoes,
+        externa: bloqueada.externa,
+        execucoes: await db.execucaoOperacional.findMany({
+          where: { etapaId: bloqueada.id, encerradaEm: { not: null } },
+          orderBy: { encerradaEm: 'desc' },
+          take: 6,
+          select: {
+            finalidade: true,
+            encerradaEm: true,
+            resultado: true,
+            executor: true,
+            modelo: true,
+          },
+        }),
+        // o modelo em que a etapa roda (D7), com a mesma regra de "Tentar com o modelo mais forte"
+        modeloAtual: await (async () => {
+          const ultima = await db.execucaoOperacional.findFirst({
+            where: {
+              etapaId: bloqueada.id,
+              finalidade: 'executar',
+              encerradaEm: { not: null },
+              modelo: { not: null },
+            },
+            orderBy: { encerradaEm: 'desc' },
+            select: { executor: true, modelo: true },
+          })
+          return ultima
+            ? `${ultima.executor}:${ultima.modelo}`
+            : (bloqueada.modeloForcado ?? d.modeloEscolhido)
+        })(),
+      }
+    : null
+  const falhasDoTeste =
+    testavel.commitAlvo === null
+      ? []
+      : await db.turnoDePlanejamento.findMany({
+          where: {
+            demandaId,
+            finalidade: 'testar',
+            motivo: `commit:${testavel.commitAlvo}`,
+            falhou: true,
+            iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
+          },
+          select: { falhou: true, resultado: true, iniciadoEm: true },
+        })
   const conteudo = (revisao?.conteudo ?? {}) as Record<string, unknown>
   // desenho: a primeira etapa de desenho do plano, se o arquivo dela já foi para a demanda, e o último ajuste
   const etapaDeDesenho =
@@ -200,6 +276,7 @@ async function fotografar(demandaId: string): Promise<{
     foto: {
       marco,
       espera: d.espera,
+      esperaMotivo: d.esperaMotivo,
       encerrada: d.encerrada !== null,
       tipo: d.tipo?.toLowerCase() ?? null,
       revisao: revisao
@@ -211,15 +288,18 @@ async function fotografar(demandaId: string): Promise<{
             aprovadaPelaPolitica: revisao.aprovadaPelaPolitica,
           }
         : null,
-      etapas: (revisao?.etapas ?? []).map((e) => ({
-        chave: e.chave,
-        estado: e.estado as EstadoDaEtapa,
-        prUrl: e.prUrl,
-        motivo: e.motivo,
-        tentativas: e._count.execucoes,
-        repositorio: e.repositorio.nomeCompleto,
-        tipo: e.tipo,
-      })),
+      // a parte que o dono descartou (e quem dependia dela) saiu do plano: a demanda segue com as outras
+      etapas: (revisao?.etapas ?? [])
+        .filter((e) => !ehEtapaDescartada(e))
+        .map((e) => ({
+          chave: e.chave,
+          estado: e.estado as EstadoDaEtapa,
+          prUrl: e.prUrl,
+          motivo: e.motivo,
+          tentativas: e._count.execucoes,
+          repositorio: e.repositorio.nomeCompleto,
+          tipo: e.tipo,
+        })),
       partes: d.partes.map((p) => ({
         chave: p.chave,
         repositorio: p.repositorio.nomeCompleto,
@@ -260,7 +340,6 @@ async function fotografar(demandaId: string): Promise<{
       ultimaTrava: trava?.idExterno.slice(`v2:${demandaId}:`.length) ?? null,
       travasEmitidas,
       replanejando: (d.planoOperacional?._count.revisoes ?? 0) > 0,
-      semResponsavel: (revisao?.aprovadaPorId ?? d.criadaPorId ?? null) === null,
       desenho: etapaDeDesenho
         ? {
             estado: etapaDeDesenho.estado as EstadoDaEtapa,
@@ -273,18 +352,11 @@ async function fotografar(demandaId: string): Promise<{
       telasAprovadas: d.telasAprovadas.length,
       teste: {
         possivel: doTeste !== null && Array.isArray(conteudo.qa) && conteudo.qa.length > 0,
-        esgotado:
-          testavel.commitAlvo !== null &&
-          (await db.turnoDePlanejamento.count({
-            where: {
-              demandaId,
-              finalidade: 'testar',
-              motivo: `commit:${testavel.commitAlvo}`,
-              falhou: true,
-              iniciadoEm: { gt: await inicioDasTentativas(db, demandaId) },
-            },
-          })) >= MAX_FALHAS_DO_TESTE,
+        // falha da máquina não gasta tentativa, até o teto de segurança (D2)
+        esgotado: testavel.commitAlvo !== null && testeEsgotado(falhasDoTeste, MAX_FALHAS_DO_TESTE),
+        falhas: falhasDoTeste.map((t) => ({ em: t.iniciadoEm, resultado: t.resultado })),
       },
+      travaDaEtapa,
       ultimoAjuste:
         typeof dadosDoAjuste?.versao === 'number' && typeof dadosDoAjuste.texto === 'string'
           ? { versao: dadosDoAjuste.versao, texto: dadosDoAjuste.texto }
@@ -316,7 +388,12 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
     // com o commit do merge; a demanda fecha pelo mesmo caminho da fila (`fecharDemandaSeNoAr`).
     if (config === null) {
       const { count } = await db.parteDaDemanda.updateMany({
-        where: { id: parteId, estado: { in: ['FEITA', 'PUBLICANDO'] } },
+        // NAO_CHEGOU sem pedido: a parte passou do prazo esperando (ex.: as telas à espera da conferência)
+        where: {
+          id: parteId,
+          estado: { in: ['FEITA', 'PUBLICANDO', 'NAO_CHEGOU'] },
+          pedidoId: null,
+        },
         data: {
           estado: 'NO_AR',
           noArEm: agora,
@@ -326,11 +403,12 @@ async function aplicarPasso(demandaId: string, agora: Date): Promise<boolean> {
       })
       return count > 0
     }
-    // a fila registra o pedido em nome de quem aprovou; sem responsável, não pede
-    if (lido.aprovadaPorId === null) return false
+    // a fila registra o pedido em nome de quem aprovou. Sem responsável (PR de sessão, plano aprovado pela
+    // política), o pedido é do próprio Flow: antes a demanda travava em "ninguém responde pela publicação" e ia
+    // ao dono só para ele apertar "Retomar", que não resolvia
     await registrarChegada(
       repositorioId,
-      { usuarioId: lido.aprovadaPorId },
+      lido.aprovadaPorId === null ? { sistema: true } : { usuarioId: lido.aprovadaPorId },
       { commit: passo.commit, descricao: 'Entrega da Fábrica 2.0' },
       demandaId,
       config,
@@ -424,23 +502,57 @@ export async function conferirVersoesAutomaticas(
 
 /**
  * "Tentar de novo" do dono vale para as etapas: as que bloquearam antes da última retomada voltam a
- * pendente, com as falhas técnicas zeradas (as correções continuam contando). Bloqueio depois dela trava.
+ * pendente com as falhas técnicas, as correções e o orçamento zerados (uma nova chance inteira). Bloqueio depois dela trava.
  */
 async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   const retomada = await db.eventoDaDemanda.findFirst({
     where: { demandaId, tipo: 'retomada' },
     orderBy: { seq: 'desc' },
-    select: { em: true },
+    select: { em: true, dados: true },
   })
   if (!retomada) return
-  await db.etapaOperacional.updateMany({
+  const travadas = await db.etapaOperacional.findMany({
     where: {
       estado: 'bloqueada',
       atualizadaEm: { lt: retomada.em },
       revisao: { estado: 'aprovada', plano: { demandaId } },
     },
-    data: { estado: 'pendente', falhasTecnicas: 0, motivo: null, proximaTentativaEm: null },
+    select: { id: true, motivo: true, pedidoDeCorrecao: true, externa: true },
   })
+  // o texto do dono ao retomar vira a instrução da próxima tentativa (D6)
+  const resposta = (retomada.dados as { resposta?: unknown } | null)?.resposta
+  for (const e of travadas) {
+    if (e.externa) {
+      // F2b: o PR de sessão nunca volta ao agente
+      const destino = retomadaDaExterna(typeof resposta === 'string' ? resposta : null)
+      await db.etapaOperacional.updateMany({
+        where: { id: e.id, estado: 'bloqueada' },
+        data: { ...destino, proximaTentativaEm: null },
+      })
+      continue
+    }
+    const pedido = pedidoDaRetomada(typeof resposta === 'string' ? resposta : null, e.motivo)
+    await db.etapaOperacional.updateMany({
+      where: { id: e.id, estado: 'bloqueada' },
+      data: {
+        estado: 'pendente',
+        falhasTecnicas: 0,
+        falhasDeAmbiente: 0,
+        correcoes: 0,
+        // a chance é inteira: o orçamento recomeça aqui, senão a etapa que já gastou o dela bloqueia de novo
+        // no ciclo seguinte e a retomada do dono não vale nada
+        orcamentoDesde: retomada.em,
+        motivo: null,
+        proximaTentativaEm: null,
+        // sem instrução nova, a instrução antiga não vai de novo (o pedido de um gate fica)
+        ...(pedido
+          ? { pedidoDeCorrecao: pedido }
+          : ehInstrucaoDoDono(e.pedidoDeCorrecao)
+            ? { pedidoDeCorrecao: null }
+            : {}),
+      },
+    })
+  }
 }
 
 export async function sincronizarDemandasV2(

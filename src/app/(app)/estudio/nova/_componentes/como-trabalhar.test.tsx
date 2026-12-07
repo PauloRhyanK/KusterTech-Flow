@@ -24,6 +24,7 @@ const PROPS: PropsDoComoTrabalhar = {
       conhecimento: 'auto',
       demandas_parecidas: 'auto',
       ler_projeto: 'auto',
+      ler_material: 'auto',
       diagramas_e_telas: 'auto',
       auditoria_seguranca: 'manual',
     },

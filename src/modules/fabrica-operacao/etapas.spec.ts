@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import {
+  PREFIXO_SEM_PR,
+  pedidoDaTentativaSemPr,
+  levaPedido,
+  pedidoDaRetomada,
+  textoDaRetomadaDoMerge,
+  aplicarConflitoComABase,
   LIMITES_PADRAO,
   admitir,
   aplicarDecisaoDeGate,
@@ -11,6 +17,20 @@ import {
   iniciarExecucao,
   type Etapa,
 } from './etapas'
+
+/** O teto de antes da F3 (o padrão agora é o orçamento); os testes do mecanismo de teto usam este. */
+const TETO_ANTIGO = { maxCorrecoes: 2, maxFalhasTecnicas: 3 }
+
+test('o padrão deixa o orçamento ser o teto (F3)', () => {
+  expect(LIMITES_PADRAO).toEqual({ maxCorrecoes: 50, maxFalhasTecnicas: 50 })
+})
+
+test('desenho e leitura ficam fora do orçamento: continuam travando na 3ª falha técnica', () => {
+  for (const tipo of ['desenho', 'leitura'] as const) {
+    const e = etapa('d', { estado: 'executando', tipo, falhasTecnicas: 2 })
+    expect(aplicarResultado(e, { tipo: 'falha_tecnica', motivo: 'rede' }).estado).toBe('bloqueada')
+  }
+})
 
 function etapa(id: string, extra: Partial<Etapa> = {}): Etapa {
   return {
@@ -120,11 +140,11 @@ describe('aplicarResultado', () => {
 
   test('falha técnica volta a pendente até o teto, depois bloqueia', () => {
     const r = { tipo: 'falha_tecnica', motivo: 'rede' } as const
-    expect(aplicarResultado(executando({ falhasTecnicas: 1 }), r)).toMatchObject({
+    expect(aplicarResultado(executando({ falhasTecnicas: 1 }), r, TETO_ANTIGO)).toMatchObject({
       estado: 'pendente',
       falhasTecnicas: 2,
     })
-    expect(aplicarResultado(executando({ falhasTecnicas: 2 }), r)).toMatchObject({
+    expect(aplicarResultado(executando({ falhasTecnicas: 2 }), r, TETO_ANTIGO)).toMatchObject({
       estado: 'bloqueada',
       falhasTecnicas: 3,
     })
@@ -207,6 +227,24 @@ describe('aplicarDecisaoDeGate', () => {
     expect(
       aplicarDecisaoDeGate(emGates(), 'humano', ['toca arquivos protegidos: a']),
     ).toMatchObject({ estado: 'bloqueada', motivo: 'toca arquivos protegidos: a' })
+  })
+
+  test.each([[[]], [['']], [['  ', '']]])(
+    'humano sem motivos (%j) grava a decisão do gate',
+    (m) => {
+      expect(aplicarDecisaoDeGate(emGates(), 'humano', m)).toMatchObject({
+        estado: 'bloqueada',
+        motivo: 'a revisão pediu o dono sem dizer o motivo',
+      })
+    },
+  )
+
+  test('escalar sem motivos grava a decisão do gate', () => {
+    const e = emGates({ correcoes: LIMITES_PADRAO.maxCorrecoes })
+    expect(aplicarDecisaoDeGate(e, 'corrigir', [])).toMatchObject({
+      estado: 'bloqueada',
+      motivo: 'escalar: a revisão pediu correção sem dizer o motivo',
+    })
   })
 
   test('aguardar não muda nada', () => {
@@ -395,5 +433,238 @@ describe('etapa de desenho', () => {
     }
     expect(etapasElegiveis([desenho({ estado: 'aguardando_dono' }), codigo])).toEqual([])
     expect(etapasElegiveis([desenho({ estado: 'concluida' }), codigo])).toEqual(['c1'])
+  })
+})
+
+describe('etapa externa (PR de sessão, F2b)', () => {
+  const externa = (extra: Partial<Etapa> = {}) =>
+    etapa('a', {
+      estado: 'aguardando_gates',
+      prUrl: 'https://github.com/o/r/pull/1',
+      externa: true,
+      ...extra,
+    })
+
+  test('corrigir cancela com o motivo da reprovação, sem voltar ao agente', () => {
+    expect(
+      aplicarDecisaoDeGate(externa(), 'corrigir', ['CI vermelho', 'falta teste']),
+    ).toMatchObject({
+      estado: 'cancelada',
+      correcoes: 0,
+      motivo: 'PR de sessão reprovado: CI vermelho; falta teste',
+    })
+  })
+
+  test('humano continua indo ao dono', () => {
+    expect(aplicarDecisaoDeGate(externa(), 'humano', ['sensível'])).toMatchObject({
+      estado: 'bloqueada',
+    })
+  })
+
+  test('conflito com o main cancela, sem contar falha técnica', () => {
+    expect(aplicarConflitoComABase(externa())).toMatchObject({
+      estado: 'cancelada',
+      falhasTecnicas: 0,
+      motivo: 'PR de sessão reprovado: conflito com o main',
+    })
+  })
+})
+
+describe('aplicarConflitoComABase', () => {
+  const nos = (extra: Partial<Etapa> = {}) =>
+    etapa('a', { estado: 'aguardando_gates', prUrl: 'https://github.com/o/r/pull/1', ...extra })
+
+  test('volta ao agente sem gastar correção, contando falha técnica', () => {
+    expect(aplicarConflitoComABase(nos({ correcoes: 2 }))).toMatchObject({
+      estado: 'pendente',
+      correcoes: 2,
+      falhasTecnicas: 1,
+      motivo: expect.stringMatching(/conflito com a base/),
+    })
+  })
+
+  test('na 3ª vez trava com o motivo do GitHub', () => {
+    expect(aplicarConflitoComABase(nos({ falhasTecnicas: 2 }), TETO_ANTIGO)).toMatchObject({
+      estado: 'bloqueada',
+      motivo: expect.stringMatching(/recusou o merge/),
+    })
+  })
+
+  test('fora dos gates não muda nada', () => {
+    const e = etapa('a', { estado: 'pendente' })
+    expect(aplicarConflitoComABase(e)).toBe(e)
+  })
+})
+
+describe('levaPedido', () => {
+  test('correção, PR existente ou desenho levam o pedido; etapa nova sem PR não', () => {
+    expect(levaPedido({ correcoes: 0, prUrl: null, tipo: 'implementacao' })).toBe(false)
+    expect(levaPedido({ correcoes: 1, prUrl: null, tipo: 'implementacao' })).toBe(true)
+    expect(
+      levaPedido({ correcoes: 0, prUrl: 'https://github.com/o/r/pull/1', tipo: 'implementacao' }),
+    ).toBe(true)
+    // desenho retomado pelo dono (correções zeradas) ainda leva o último ajuste pedido
+    expect(levaPedido({ correcoes: 0, prUrl: null, tipo: 'desenho' })).toBe(true)
+  })
+
+  test('a instrução do dono na retomada vai mesmo sem PR nem correção (D6)', () => {
+    const pedido = pedidoDaRetomada('use o campo de busca novo', 'escalar: CI vermelho')!
+    expect(
+      levaPedido({ correcoes: 0, prUrl: null, tipo: 'implementacao', pedidoDeCorrecao: pedido }),
+    ).toBe(true)
+    expect(
+      levaPedido({
+        correcoes: 0,
+        prUrl: null,
+        tipo: 'implementacao',
+        pedidoDeCorrecao: 'motivo velho',
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('pedidoDaRetomada (D6)', () => {
+  test('a instrução e o motivo da trava; sem texto, nada', () => {
+    expect(pedidoDaRetomada('  use o campo novo ', 'escalar: CI vermelho')).toBe(
+      'Instrução do dono ao retomar: use o campo novo\n\nPor que a etapa travou: escalar: CI vermelho',
+    )
+    expect(pedidoDaRetomada('faça X', null)).toBe('Instrução do dono ao retomar: faça X')
+    expect(pedidoDaRetomada('   ', 'm')).toBeNull()
+    expect(pedidoDaRetomada(undefined, 'm')).toBeNull()
+    // o registro da retomada depois do merge não é instrução
+    expect(pedidoDaRetomada(textoDaRetomadaDoMerge(42), 'm')).toBeNull()
+  })
+
+  test('cabe em 2000', () => {
+    expect(pedidoDaRetomada('x'.repeat(1500), 'y'.repeat(1500))!.length).toBeLessThanOrEqual(2000)
+  })
+})
+
+describe('falha de ambiente (D2)', () => {
+  const daMaquina = {
+    tipo: 'falha_tecnica',
+    motivo: 'erro no worker: OSError: [Errno 28] No space left on device',
+  } as const
+  const rodando = (extra: Partial<Etapa> = {}) => etapa('a', { estado: 'executando', ...extra })
+
+  test('cinco seguidas não contam para o teto nem travam a etapa', () => {
+    let e = rodando()
+    for (let i = 0; i < 5; i++) e = iniciarExecucao(aplicarResultado(e, daMaquina))
+    const depois = aplicarResultado(e, daMaquina)
+    expect(depois).toMatchObject({ estado: 'pendente', falhasTecnicas: 0, falhasDeAmbiente: 6 })
+    expect(depois.motivo).toBe(`esperando a máquina: ${daMaquina.motivo}`)
+  })
+
+  test('na correção de um PR, mantém o PR e volta a pendente', () => {
+    const pr = 'https://github.com/o/r/pull/1'
+    expect(aplicarResultado(rodando({ prUrl: pr, correcoes: 1 }), daMaquina)).toMatchObject({
+      estado: 'pendente',
+      prUrl: pr,
+      correcoes: 1,
+      falhasTecnicas: 0,
+      falhasDeAmbiente: 1,
+    })
+  })
+
+  test('outro resultado zera a sequência de ambiente', () => {
+    expect(
+      aplicarResultado(rodando({ falhasDeAmbiente: 2 }), {
+        tipo: 'pr_aberto',
+        prUrl: 'https://github.com/o/r/pull/2',
+      }).falhasDeAmbiente,
+    ).toBe(0)
+    expect(
+      aplicarResultado(rodando({ falhasDeAmbiente: 2 }), { tipo: 'falha_tecnica', motivo: 'x' }),
+    ).toMatchObject({ falhasTecnicas: 1, falhasDeAmbiente: 0 })
+  })
+
+  test('o teto de segurança trava na 10ª seguida, com o motivo claro', () => {
+    const e = aplicarResultado(rodando({ falhasDeAmbiente: 9 }), daMaquina)
+    expect(e).toMatchObject({ estado: 'bloqueada', falhasTecnicas: 0, falhasDeAmbiente: 10 })
+    expect(e.motivo).toBe(`a máquina falhou 10 vezes seguidas: ${daMaquina.motivo}`)
+  })
+
+  test('limite de uso, cancelamento e incerto não zeram a sequência', () => {
+    const r = [
+      { tipo: 'limite_de_uso', retornoEm: null },
+      { tipo: 'cancelada' },
+      { tipo: 'incerto' },
+    ] as const
+    for (const x of r)
+      expect(aplicarResultado(rodando({ falhasDeAmbiente: 3 }), x).falhasDeAmbiente).toBe(3)
+  })
+
+  test('falha de código continua travando na terceira', () => {
+    let e = rodando()
+    for (let i = 0; i < 3; i++)
+      e = aplicarResultado(
+        iniciarExecucao(e.estado === 'executando' ? { ...e, estado: 'pendente' } : e),
+        {
+          tipo: 'falha_tecnica',
+          motivo: 'teste vermelho',
+        },
+        TETO_ANTIGO,
+      )
+    expect(e).toMatchObject({ estado: 'bloqueada', falhasTecnicas: 3 })
+  })
+})
+
+describe('sem_pr com motivo (F1 da esteira)', () => {
+  const executando = (extra: Partial<Etapa> = {}) => etapa('a', { estado: 'executando', ...extra })
+  const comPr = () => executando({ prUrl: 'https://x/pull/1', correcoes: 1 })
+
+  test('checagem_vermelha numa etapa com PR volta a pendente, sem ir aos gates', () => {
+    const depois = aplicarResultado(comPr(), {
+      tipo: 'sem_pr',
+      motivo: 'checagem_vermelha',
+      resumo: 'erro X',
+    })
+    expect(depois.estado).toBe('pendente')
+    expect(depois.falhasTecnicas).toBe(1)
+    expect(depois.motivo).toBe('a checagem rápida ficou vermelha: erro X')
+  })
+
+  test('fora_do_escopo sem PR é falha técnica com a lista no motivo', () => {
+    const depois = aplicarResultado(executando(), {
+      tipo: 'sem_pr',
+      motivo: 'fora_do_escopo',
+      resumo: '- fora.txt',
+    })
+    expect(depois).toMatchObject({ estado: 'pendente', falhasTecnicas: 1 })
+    expect(depois.motivo).toContain('fora da etapa')
+    expect(depois.motivo).toContain('fora.txt')
+  })
+
+  test('sem motivo (worker antigo) e sem_mudancas seguem o comportamento de hoje', () => {
+    expect(aplicarResultado(comPr(), { tipo: 'sem_pr' }).estado).toBe('aguardando_gates')
+    expect(aplicarResultado(comPr(), { tipo: 'sem_pr', motivo: 'sem_mudancas' }).estado).toBe(
+      'aguardando_gates',
+    )
+    expect(aplicarResultado(executando(), { tipo: 'sem_pr', motivo: 'sem_mudancas' }).motivo).toBe(
+      'execução terminou sem PR',
+    )
+  })
+
+  test('pedidoDaTentativaSemPr junta ao anterior e corta em 4000 guardando o fim', () => {
+    const p = pedidoDaTentativaSemPr('corrija Y', 'checagem_vermelha', 'z'.repeat(5000))
+    expect(p.length).toBe(4000)
+    expect(p.endsWith('z')).toBe(true)
+    expect(pedidoDaTentativaSemPr(null, 'fora_do_escopo', 'a.txt')).toBe(
+      `${PREFIXO_SEM_PR} (o agente mexeu em arquivos fora da etapa):\na.txt`,
+    )
+    expect(pedidoDaTentativaSemPr('corrija Y', 'checagem_vermelha', 'erro')).toMatch(
+      /^corrija Y\n\nA última tentativa não chegou ao PR/,
+    )
+  })
+
+  test('levaPedido: etapa nova com o pedido da tentativa sem PR leva o pedido', () => {
+    const base = { correcoes: 0, prUrl: null, tipo: 'implementacao' as const }
+    expect(
+      levaPedido({
+        ...base,
+        pedidoDeCorrecao: pedidoDaTentativaSemPr(null, 'checagem_vermelha', 'y'),
+      }),
+    ).toBe(true)
+    expect(levaPedido({ ...base, pedidoDeCorrecao: null })).toBe(false)
   })
 })

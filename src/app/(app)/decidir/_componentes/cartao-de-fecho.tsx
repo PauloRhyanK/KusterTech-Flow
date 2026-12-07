@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
   ACOES_POR_TIPO,
+  SO_NO_CARTAO_DA_TRAVA,
   cabeNaEspera,
   cabeNoDesfecho,
   type Acao,
@@ -41,13 +42,20 @@ export const ROTULO_DA_ACAO: Record<Acao, string> = {
   aprovar_e_mergear: 'Aprovar e mergear o PR',
   pedir_mudanca: 'Pedir mudança',
   retomar: 'Retomar a demanda',
+  retomar_mais_forte: 'Tentar com o modelo mais forte',
   entregar_parcial: 'Entregar o que funciona',
   encerrar: 'Encerrar a demanda',
   concluir: 'Concluir a etapa',
+  dividir: 'Dividir mais',
+  descartar: 'Descartar a parte',
+  explicar: 'Explicar de novo',
+  aceitar_pedido: 'Aceitar',
+  ajustar_pedido: 'Ajustar e aceitar',
+  recusar_pedido: 'Recusar',
 }
 
-const resposta = (r: string | null): Linha[] =>
-  r ? [{ rotulo: 'Resposta a quem pediu', valor: r }] : []
+const resposta = (r: string | null, instrucao = false): Linha[] =>
+  r ? [{ rotulo: instrucao ? 'Instrução para o agente' : 'Resposta a quem pediu', valor: r }] : []
 
 const ROTULO_NA_TRAVA_DE_PUBLICACAO: Partial<Record<Acao, string>> = {
   retomar: 'Publicar mesmo assim',
@@ -55,7 +63,12 @@ const ROTULO_NA_TRAVA_DE_PUBLICACAO: Partial<Record<Acao, string>> = {
 }
 
 /** Uma linha por campo do cartão, no texto que o Paulo confirma. */
-export function linhasDoCartao(c: Cartao, travaDePublicacao = false): Linha[] {
+export function linhasDoCartao(
+  c: Cartao,
+  travaDePublicacao = false,
+  /** Trava v2 com cartão: o texto da retomada é a instrução da próxima tentativa (D6). */
+  instrucaoNaRetomada = false,
+): Linha[] {
   // Publicar não tem volta: a confirmação diz com todas as letras.
   if (travaDePublicacao && c.acao === 'retomar') {
     return [{ rotulo: 'Ação', valor: 'publicar mesmo assim (vai ao ar)' }, ...resposta(c.resposta)]
@@ -115,7 +128,15 @@ export function linhasDoCartao(c: Cartao, travaDePublicacao = false): Linha[] {
         { rotulo: 'Comentário', valor: c.texto },
       ]
     case 'retomar':
-      return [{ rotulo: 'Ação', valor: 'retomar a demanda' }, ...resposta(c.resposta)]
+      return [
+        { rotulo: 'Ação', valor: 'retomar a demanda' },
+        ...resposta(c.resposta, instrucaoNaRetomada),
+      ]
+    case 'retomar_mais_forte':
+      return [
+        { rotulo: 'Ação', valor: 'retomar com o modelo mais forte do mesmo executor' },
+        ...resposta(c.resposta, true),
+      ]
     case 'entregar_parcial':
       return [
         { rotulo: 'Ação', valor: 'entregar o que funciona; a demanda segue para a entrega' },
@@ -131,12 +152,40 @@ export function linhasDoCartao(c: Cartao, travaDePublicacao = false): Linha[] {
       ]
     case 'concluir':
       return [{ rotulo: 'Ação', valor: `concluir a etapa ${c.etapa}` }]
+    case 'dividir':
+      return [
+        { rotulo: 'Ação', valor: 'pedir ao planejador para dividir a parte em partes menores' },
+        ...(c.resposta ? [{ rotulo: 'Como dividir', valor: c.resposta }] : []),
+      ]
+    case 'descartar':
+      return [
+        { rotulo: 'Ação', valor: 'descartar a parte' },
+        { rotulo: 'Depois', valor: 'a parte é cancelada e o PR dela é fechado' },
+      ]
+    case 'explicar':
+      return [
+        { rotulo: 'Ação', valor: 'mandar a sua explicação para o planejamento da demanda' },
+        { rotulo: 'Explicação', valor: c.texto },
+      ]
+    case 'aceitar_pedido':
+      return [{ rotulo: 'Ação', valor: 'aceitar o pedido; a Fábrica começa o planejamento' }]
+    case 'ajustar_pedido':
+      return [
+        { rotulo: 'Ação', valor: 'aceitar com o texto ajustado, que vira a descrição da demanda' },
+        { rotulo: 'Texto do pedido', valor: c.texto },
+      ]
+    case 'recusar_pedido':
+      return [
+        { rotulo: 'Ação', valor: 'recusar o pedido; a demanda é encerrada' },
+        ...(c.resposta ? [{ rotulo: 'Resposta ao usuário', valor: c.resposta }] : []),
+      ]
   }
 }
 
 /** "Pronto para registrar": confirmar envia o id deste cartão (um trocado depois é recusado). */
 export function CartaoDeFecho({
   travaDePublicacao = false,
+  instrucaoNaRetomada = false,
   cartao,
   erro,
   pendente,
@@ -145,6 +194,7 @@ export function CartaoDeFecho({
   onAjustar,
 }: {
   travaDePublicacao?: boolean
+  instrucaoNaRetomada?: boolean
   cartao: CartaoNaTela
   erro: string | null
   pendente: boolean
@@ -162,7 +212,7 @@ export function CartaoDeFecho({
     >
       <p className="text-[11px] font-bold tracking-[0.08em] text-sucesso">PRONTO PARA REGISTRAR</p>
       <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed">
-        {linhasDoCartao(cartao.conteudo, travaDePublicacao).map((l) => (
+        {linhasDoCartao(cartao.conteudo, travaDePublicacao, instrucaoNaRetomada).map((l) => (
           <li
             key={l.rotulo}
             className={cn('break-words', l.atencao ? 'text-atencao' : 'text-text-primary')}
@@ -247,10 +297,15 @@ function camposDaAcao(acao: Acao, v: Valores): Record<string, unknown> {
       }
     case 'recusar':
     case 'retomar':
+    case 'retomar_mais_forte':
+    case 'dividir':
+    case 'recusar_pedido':
       return { acao, resposta: v.resposta }
     case 'ajustar_desenho':
     case 'responder':
     case 'pedir_mudanca':
+    case 'explicar':
+    case 'ajustar_pedido':
       return { acao, texto: v.texto }
     default:
       return { acao }
@@ -261,7 +316,8 @@ const CAMPO =
   'w-full rounded-compacto border border-border-strong bg-surface px-3 py-2 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring'
 const ROTULO = 'text-[12.5px] font-[600] text-text-secondary'
 
-const LIMITE: Record<'escopo' | 'resposta' | 'ajuste' | 'comentario', number> = {
+const LIMITE: Record<'escopo' | 'resposta' | 'ajuste' | 'comentario' | 'pedido', number> = {
+  pedido: 4000,
   escopo: 500,
   resposta: 1000,
   ajuste: 500,
@@ -271,6 +327,7 @@ const LIMITE: Record<'escopo' | 'resposta' | 'ajuste' | 'comentario', number> = 
 /** "Ajustar": os campos editáveis do cartão; o Flow valida de novo ao salvar. */
 export function FormularioDoCartao({
   travaDePublicacao = false,
+  instrucaoNaRetomada = false,
   tipoDoItem,
   espera = null,
   desfecho = null,
@@ -281,6 +338,8 @@ export function FormularioDoCartao({
   onCancelar,
 }: {
   travaDePublicacao?: boolean
+  /** Trava v2 com cartão: o texto da retomada é a instrução para o agente (D6). */
+  instrucaoNaRetomada?: boolean
   tipoDoItem: TipoDeItem
   /** A espera da demanda do item: algumas ações só cabem nela (entregar o que funciona). */
   espera?: Espera | null
@@ -294,7 +353,11 @@ export function FormularioDoCartao({
 }) {
   const base = useId()
   const acoes = ACOES_POR_TIPO[tipoDoItem].filter(
-    (a) => cabeNaEspera(a, espera) && cabeNoDesfecho(a, desfecho),
+    (a) =>
+      // os botões do cartão da trava (o mais forte, dividir, descartar, explicar) só aparecem quando são a ação escolhida
+      (!SO_NO_CARTAO_DA_TRAVA.includes(a) || inicial.acao === a) &&
+      cabeNaEspera(a, espera) &&
+      cabeNoDesfecho(a, desfecho),
   )
   const [acao, setAcao] = useState<Acao>(inicial.acao)
   const [v, setV] = useState<Valores>({
@@ -407,9 +470,19 @@ export function FormularioDoCartao({
         </div>
       )}
       {acao === 'destino' && texto('escopo', 'Escopo', LIMITE.escopo)}
-      {(acao === 'destino' || acao === 'recusar' || acao === 'retomar') &&
+      {(acao === 'destino' || acao === 'recusar') &&
         texto('resposta', 'Resposta a quem pediu', LIMITE.resposta)}
+      {(acao === 'retomar' || acao === 'retomar_mais_forte') &&
+        texto(
+          'resposta',
+          instrucaoNaRetomada ? 'Instrução para o agente (opcional)' : 'Resposta a quem pediu',
+          LIMITE.resposta,
+        )}
+      {acao === 'dividir' && texto('resposta', 'Como dividir (opcional)', LIMITE.resposta)}
       {acao === 'ajustar_desenho' && texto('texto', 'Ajuste', LIMITE.ajuste)}
+      {acao === 'explicar' && texto('texto', 'O que a Fábrica deve fazer', LIMITE.comentario)}
+      {acao === 'ajustar_pedido' && texto('texto', 'Texto do pedido ajustado', LIMITE.pedido)}
+      {acao === 'recusar_pedido' && texto('resposta', 'Resposta ao usuário', LIMITE.resposta)}
       {(acao === 'responder' || acao === 'pedir_mudanca') &&
         texto('texto', 'Comentário', LIMITE.comentario)}
       {erro && (

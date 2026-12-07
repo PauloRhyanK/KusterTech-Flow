@@ -10,6 +10,7 @@ import {
   PERGUNTAS,
   RESPOSTAS_DO_FLOW,
   chaveDaPublicacao,
+  chaveDaEtapaParada,
   chaveValida,
   montarPilha,
   numeroDoPrDaTrava,
@@ -22,6 +23,7 @@ import {
   tipoDaDemanda,
   type DecisaoDoRetrato,
   type AvisoDaPublicacaoNaPilha,
+  type EtapaParadaNaPilha,
   type DemandaEsperando,
   type MarcaDaConversa,
 } from './model'
@@ -273,6 +275,7 @@ describe('montarPilha', () => {
 describe('chaves', () => {
   it('chaveValida aceita só os dois formatos', () => {
     expect(chaveValida(chaveDaDemanda('d1', 'travada', new Date(1000)))).toBe(true)
+    expect(chaveValida(chaveDaDemanda('d1', 'triagem', new Date(1000)))).toBe(true)
     expect(chaveValida(chaveDaIssue('https://github.com/a/b/issues/3'))).toBe(true)
     expect(chaveValida('issue:https://github.com/a/b/pull/1')).toBe(false)
     expect(chaveValida('demanda:x')).toBe(false)
@@ -460,7 +463,7 @@ describe('motivosDaIssue', () => {
 describe('textoDaTrava', () => {
   it('teste que falhou explica o que cada botão faz, depois do resumo do teste', () => {
     expect(textoDaTrava('teste_falhou', 'Quase tudo funciona.\n')).toBe(
-      'Quase tudo funciona.\n\nRetomar: um agente corrige o que falhou e o teste roda de novo.\n' +
+      'Quase tudo funciona.\n\nRetomar: o teste roda outra vez no mesmo código (serve quando a falha foi passageira).\n' +
         'Entregar o que funciona: a demanda segue para a entrega como está, e o que faltou vira uma demanda nova.\n' +
         'Encerrar a demanda: ela fecha como está, sem correção.',
     )
@@ -543,6 +546,109 @@ describe('travaDeCorrecao', () => {
         .ref
     expect(trava('PR de correção sem CI: revise e faça o merge')).toMatchObject({ prDaTrava: 500 })
     expect(trava('o PR do plano foi recusado')).toMatchObject({ prDaTrava: null })
+  })
+})
+
+describe('trava do PR de sessão (F2b)', () => {
+  it('a trava da etapa externa leva o número do PR, como a da correção', () => {
+    const pr = 'https://github.com/kustertech-exemplo/alfa/pull/500'
+    const ref = pilha({
+      demandas: [
+        demanda({
+          espera: 'travada',
+          esperaMotivo: 'A etapa "pr-da-sessao" travou: precisa do dono',
+          urlDaTrava: pr,
+          detalheDaTrava: {
+            etapa: 'pr-da-sessao',
+            tipoDaEtapa: 'implementacao',
+            categoria: 'decisao',
+            motivo: 'precisa do dono',
+            tentativas: [],
+            prUrl: pr,
+            falhasTecnicas: 0,
+            correcoes: 0,
+            externa: true,
+          },
+        }),
+      ],
+    }).itens[0]!.ref
+    expect(ref).toMatchObject({ prDaTrava: 500 })
+  })
+})
+
+describe('cartão da trava (D4)', () => {
+  const detalheDaTrava = {
+    etapa: 'exportar-pessoas',
+    tipoDaEtapa: 'implementacao',
+    categoria: 'codigo' as const,
+    motivo: 'escalar: CI vermelho',
+    tentativas: [],
+    prUrl: null,
+    falhasTecnicas: 0,
+    correcoes: 2,
+  }
+  const item = (o: Partial<DemandaEsperando>) =>
+    pilha({ demandas: [demanda({ espera: 'travada', esperaMotivo: 'x', detalheDaTrava, ...o })] })
+      .itens[0]!
+
+  it('a trava com detalhe ganha o cartão, e a pergunta do item é a dele', () => {
+    const i = item({})
+    expect(i.trava?.acoes[0]).toEqual({ chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' })
+    expect(i.pergunta).toBe(i.trava?.pergunta)
+  })
+
+  it('sem detalhe, com desfecho, publicação ou conferir telas: sem cartão', () => {
+    expect(item({ detalheDaTrava: null }).trava).toBeUndefined()
+    expect(item({ desfecho: { resultado: 'duplicada', de: null } }).trava).toBeUndefined()
+    expect(item({ esperaMotivo: MOTIVO_CONFERIR_TELAS }).trava).toBeUndefined()
+    expect(item({ espera: 'teste_falhou' }).trava).toBeUndefined()
+  })
+
+  it('a trava da demanda inteira (sem detalhe) ganha o cartão claro, sem os fatos da triagem', () => {
+    const i = item({
+      detalheDaTrava: null,
+      esperaMotivo: 'O plano terminou sem nenhuma mudança de código para publicar.',
+    })
+    expect(i.pergunta).toBe(
+      'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+    )
+    expect(i.trava?.acoes.map((a) => a.chave)).toEqual(['explicar', 'encerrar'])
+    expect(i.fatos).toEqual([])
+    // um motivo sem cartão fica como estava: pergunta genérica e os fatos da triagem
+    const outro = item({ detalheDaTrava: null, esperaMotivo: 'o PR do plano foi recusado' })
+    expect(outro.trava).toBeUndefined()
+    expect(outro.pergunta).toBe('Qual caminho seguimos?')
+    expect(outro.fatos.map((f) => f.rotulo)).toEqual(['Tamanho', 'Mexe em'])
+  })
+
+  it('Decidir só com negócio (F3): ambiente, configuração e orçamento não viram item', () => {
+    const com = (categoria: string) =>
+      pilha({
+        demandas: [
+          demanda({
+            espera: 'travada',
+            esperaMotivo: 'x',
+            detalheDaTrava: { ...detalheDaTrava, categoria } as never,
+          }),
+        ],
+      }).itens
+    expect(com('ambiente')).toEqual([])
+    expect(com('configuracao')).toEqual([])
+    expect(com('orcamento')).toEqual([])
+    expect(com('decisao')).toHaveLength(1)
+    expect(com('codigo')).toHaveLength(1)
+    expect(com('parte_que_nao_sai')).toHaveLength(1)
+    // o teste no navegador esgotado não tem linha na Saúde: continua no Decidir
+    const teste = pilha({
+      demandas: [
+        demanda({
+          espera: 'travada',
+          esperaMotivo: 'x',
+          detalheDaTrava: { ...detalheDaTrava, categoria: 'ambiente', tipoDaEtapa: 'teste' },
+        }),
+      ],
+    }).itens
+    expect(teste).toHaveLength(1)
   })
 })
 
@@ -687,6 +793,7 @@ describe('planejamento na pilha', () => {
       numero: 3,
       objetivo: 'Avisar por e-mail.',
       mudanca: null,
+      porQue: ['A demanda tem tela.', 'O crítico não aprovou o plano: pediu ajustes.'],
       desde: DESDE,
     },
   }
@@ -740,14 +847,54 @@ describe('planejamento na pilha', () => {
     ])
   })
 
-  it('na aprovação, pergunta pela versão e usa o objetivo como contexto, sem opções', () => {
+  it('na aprovação, pergunta pela versão e mostra o objetivo e por que voltou para o dono', () => {
     const { itens } = pilha({ planejamentos: [naAprovacao] })
     expect(itens[0]).toMatchObject({
       pergunta: 'Aprovo a versão 3 do plano?',
-      planejamento: { contexto: 'Avisar por e-mail.', opcoes: [] },
+      planejamento: {
+        contexto:
+          'Avisar por e-mail.\n\nPor que voltou para você:\n- A demanda tem tela.\n- O crítico não aprovou o plano: pediu ajustes.',
+        opcoes: [],
+      },
       ref: { momento: 'aprovar', href: '/fabrica/planejar/d2' },
     })
     expect(PERGUNTAS.planejamento).not.toBe('')
+  })
+
+  it('na aprovação sem motivos, o contexto é só o objetivo', () => {
+    const semMotivos: PlanejamentoEsperandoODono = {
+      ...naAprovacao,
+      espera: {
+        momento: 'aprovar',
+        numero: 3,
+        objetivo: 'Avisar por e-mail.',
+        mudanca: null,
+        porQue: [],
+        desde: DESDE,
+      },
+    }
+    const { itens } = pilha({ planejamentos: [semMotivos] })
+    expect(itens[0]).toMatchObject({ planejamento: { contexto: 'Avisar por e-mail.' } })
+  })
+
+  it('no aviso (planejamento que não fechou), pergunta o aviso e mostra os problemas', () => {
+    const noAviso: PlanejamentoEsperandoODono = {
+      ...naAprovacao,
+      espera: {
+        momento: 'aviso',
+        texto: 'Não consegui fechar um plano válido em três tentativas.',
+        contexto: 'Etapa 1: verificação longa demais.',
+        desde: DESDE,
+      },
+    }
+    const { itens } = pilha({ planejamentos: [noAviso] })
+    expect(itens[0]).toMatchObject({
+      chave: `planejamento:d2:aviso:${DESDE.getTime()}`,
+      pergunta: 'Não consegui fechar um plano válido em três tentativas.',
+      planejamento: { contexto: 'Etapa 1: verificação longa demais.', opcoes: [] },
+      ref: { momento: 'aviso', href: '/fabrica/planejar/d2' },
+    })
+    expect(chaveValida(itens[0]!.chave)).toBe(true)
   })
 
   it('mudança no meio do caminho: pergunta pela mudança e mostra onde ela entra', () => {
@@ -860,5 +1007,113 @@ describe('reuniões na pilha (K2)', () => {
       chave: 'conflito:r1',
       pergunta: 'Qual das duas vale daqui para frente?',
     })
+  })
+})
+
+describe('item da triagem (F4)', () => {
+  const agora = new Date('2026-11-21T13:00:00Z')
+  const pilhaDe = (d: DemandaEsperando) =>
+    montarPilha({ demandas: [d], decisoes: [], marcas: [], agora, nomeDoProjeto: () => null })
+
+  it('antes da análise o pedido não aparece', () => {
+    expect(
+      pilhaDe(demanda({ espera: 'triagem', origem: 'usuario', analiseDoPedido: null })).itens,
+    ).toEqual([])
+  })
+
+  it('com a análise: a pergunta, o pedido, a análise e os botões com a recomendada primeiro', () => {
+    const [item] = pilhaDe(
+      demanda({
+        espera: 'triagem',
+        origem: 'usuario',
+        tipo: null,
+        triagem: null,
+        descricao: 'Quero exportar a lista.',
+        analiseDoPedido: {
+          classe: 'pedido',
+          analise: 'Pede exportar em CSV.',
+          recomendacao: 'ajustar',
+          textoAjustado: 'Exportar a lista em CSV.',
+        },
+      }),
+    ).itens
+    expect(item).toMatchObject({
+      tipo: 'triagem',
+      pergunta: 'Um usuário pediu isto. Seguimos?',
+      pedido: 'Quero exportar a lista.',
+      analiseDoPedido: {
+        analise: 'Pede exportar em CSV.',
+        textoAjustado: 'Exportar a lista em CSV.',
+      },
+    })
+    expect(item!.chave).toBe(chaveDaDemanda('d1', 'triagem', new Date('2026-11-21T12:00:00Z')))
+    expect(respostasDoItem(item!).map((r) => r.rotulo)).toEqual([
+      'Ajustar e aceitar',
+      'Aceitar',
+      'Recusar',
+    ])
+  })
+
+  it('a análise que falhou: o item vem sem recomendação', () => {
+    const [item] = pilhaDe(
+      demanda({ espera: 'triagem', origem: 'usuario', analiseDoPedido: { falhou: true } }),
+    ).itens
+    expect(item!.analiseDoPedido).toMatchObject({ falhou: true, recomendacao: null })
+    expect(respostasDoItem(item!).map((r) => r.chave)).toEqual([
+      'aceitar_pedido',
+      'ajustar_pedido',
+      'recusar_pedido',
+    ])
+  })
+})
+
+describe('etapa parada do roteiro (pacotes grandes, spec 3.5)', () => {
+  const DESDE = new Date('2026-11-21T12:00:00Z')
+  const parada: EtapaParadaNaPilha = {
+    etapaId: 'et1',
+    ideiaId: 'id1',
+    chave: 'e2',
+    titulo: 'Painel da recepção',
+    ideia: 'Agenda online',
+    projeto: 'Projeto Alfa',
+    motivo: 'O crítico não aprovou o plano da etapa em três rodadas.',
+    desde: DESDE,
+  }
+  const chave = chaveDaEtapaParada('et1', DESDE)
+
+  it('a chave leva a etapa e o instante da parada, e é válida', () => {
+    expect(chave).toBe(`etapa:et1:${DESDE.getTime()}`)
+    expect(chaveValida(chave)).toBe(true)
+    expect(chaveValida('etapa:et1')).toBe(false)
+    expect(chaveValida('etapa:e t1:5')).toBe(false)
+  })
+
+  it('entra depois do planejamento, com o motivo, o link da ideia e nenhuma resposta rápida', () => {
+    expect(ORDEM_DOS_ITENS.indexOf('etapa_parada')).toBe(
+      ORDEM_DOS_ITENS.indexOf('planejamento') + 1,
+    )
+    const { itens } = pilha({ etapas: [parada] })
+    expect(itens).toEqual([
+      {
+        chave,
+        tipo: 'etapa_parada',
+        titulo: 'Etapa e2: Painel da recepção',
+        pergunta: PERGUNTAS.etapa_parada,
+        projeto: 'Projeto Alfa',
+        repositorio: 'Estúdio',
+        linha: 'Estúdio · Agenda online · há 3 h',
+        desde: DESDE,
+        fatos: [],
+        relato: null,
+        planejamento: { contexto: parada.motivo, opcoes: [], rotulo: 'POR QUE PAROU' },
+        ref: { tipo: 'etapa', etapaId: 'et1', href: '/estudio/id1' },
+      },
+    ])
+    expect(respostasDoItem(itens[0]!)).toEqual([])
+  })
+
+  it('a marca de encerrada tira a etapa da pilha', () => {
+    const { itens } = pilha({ etapas: [parada], marcas: [marca(chave, { encerrada: true })] })
+    expect(itens).toEqual([])
   })
 })

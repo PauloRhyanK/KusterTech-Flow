@@ -29,6 +29,7 @@ import {
 } from './canvas'
 import { urlPublicaDoDoop } from './doop'
 import { podeVerIdeia } from './model'
+import { retomarEtapasComTelasAprovadas } from './etapas-do-roteiro'
 import { TRAVA_DA_IDEIA } from './service'
 
 type Tx = Prisma.TransactionClient
@@ -461,6 +462,8 @@ export async function aprovarVersaoDaTela(
         agora,
       )
     }
+    // a etapa do roteiro parada por tela nova segue sozinha com as telas aprovadas (spec 3.5)
+    await retomarEtapasComTelasAprovadas(tx, ideiaId, agora)
     return { numero: r.numero }
   })
 }
@@ -507,6 +510,8 @@ export async function manterVersaoAprovada(
         criadaEm: agora,
       },
     })
+    // sem a versão nova esperando, a aprovada volta a valer para a etapa parada por tela nova
+    await retomarEtapasComTelasAprovadas(tx, ideiaId, agora)
     return { numero: aprovada.numero }
   })
 }
@@ -566,6 +571,8 @@ export async function aprovarTodas(
           criadaEm: agora,
         },
       })
+      // a etapa do roteiro parada por tela nova segue sozinha com as telas aprovadas (spec 3.5)
+      await retomarEtapasComTelasAprovadas(tx, canvas.ideiaId, agora)
     }
     return { aprovadas }
   })

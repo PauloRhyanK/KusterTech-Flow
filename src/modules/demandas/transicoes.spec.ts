@@ -587,19 +587,19 @@ describe('teste', () => {
     expect(ap(naTestada(), teste('passou', [A]), 'fabrica', duas).ok).toBe(false)
   })
 
-  test('falhas: volta a desenvolvida, depois espera teste_falhou; retomada limpa', () => {
+  test('reprovação: vai ao dono na primeira vez, sem sair da testada; retomada limpa e tenta de novo', () => {
     const a = ok(ap(naTestada(), teste('falhou'), 'fabrica'))
-    expect(a.etapaAtual).toBe('desenvolvida')
-    expect(a.concluidas).not.toContain('desenvolvida')
+    expect(a.etapaAtual).toBe('testada')
     expect(a.falhasDoTeste).toBe(1)
-    const b0 = ok(
-      ap({ ...a, etapaAtual: 'testada', concluidas: ['desenvolvida'] }, teste('falhou'), 'fabrica'),
-    )
-    expect(b0.espera).toBe('teste_falhou')
-    expect(b0.esperaMotivo).toBe('r')
-    const r = ok(ap(b0, { tipo: 'retomada', dados: {} }, 'paulo'))
+    expect(a.espera).toBe('teste_falhou')
+    expect(a.esperaMotivo).toBe('r')
+    const r = ok(ap(a, { tipo: 'retomada', dados: {} }, 'paulo'))
     expect(r.espera).toBeNull()
-    expect(r.falhasDoTeste).toBe(2)
+    expect(r.etapaAtual).toBe('testada')
+    // reprovou de novo depois da retomada: volta ao dono
+    const b = ok(ap(r, teste('falhou'), 'fabrica'))
+    expect(b.espera).toBe('teste_falhou')
+    expect(b.falhasDoTeste).toBe(2)
     expect(ap(est(), { tipo: 'retomada', dados: {} }, 'paulo').ok).toBe(false)
   })
 
@@ -900,5 +900,33 @@ describe('retenção das mídias de relatos', () => {
     expect(anexoDeRelatoVencido(inicio, new Date('2026-10-30T00:00:00Z'))).toBe(false)
     expect(anexoDeRelatoVencido(inicio, new Date('2026-10-30T00:00:01Z'))).toBe(true)
     expect(anexoDeRelatoVencido(null, new Date('2030-01-01'))).toBe(false)
+  })
+})
+
+describe('triagem do pedido de usuário (F4)', () => {
+  const naTriagem = est({ espera: 'triagem' })
+
+  test('bug claro: a Fábrica tira a espera e a demanda segue para o planejamento', () => {
+    const r = ok(ap(naTriagem, { tipo: 'triagem_bug_claro', dados: {} }, 'fabrica'))
+    expect(r).toMatchObject({ espera: null, esperaMotivo: null, etapaAtual: naTriagem.etapaAtual })
+    expect(ap(naTriagem, { tipo: 'triagem_bug_claro', dados: {} }, 'paulo').ok).toBe(false)
+  })
+
+  test('o dono aceita (com ou sem texto novo): a espera sai', () => {
+    expect(ok(ap(naTriagem, { tipo: 'triagem_aceita', dados: {} }, 'paulo')).espera).toBeNull()
+    expect(
+      ok(ap(naTriagem, { tipo: 'triagem_aceita', dados: { descricao: 'Exportar CSV.' } }, 'paulo'))
+        .espera,
+    ).toBeNull()
+    expect(ap(naTriagem, { tipo: 'triagem_aceita', dados: {} }, 'fabrica').ok).toBe(false)
+  })
+
+  test('fora da triagem os dois são recusados', () => {
+    const fora = est()
+    expect(ap(fora, { tipo: 'triagem_aceita', dados: {} }, 'paulo')).toEqual({
+      ok: false,
+      motivo: 'A demanda não está na triagem.',
+    })
+    expect(ap(fora, { tipo: 'triagem_bug_claro', dados: {} }, 'fabrica').ok).toBe(false)
   })
 })

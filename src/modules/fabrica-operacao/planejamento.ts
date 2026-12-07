@@ -4,6 +4,7 @@
  * execuções). A decisão de quem fala é `turnos.ts`; o plano é gravado e aprovado pelas mesmas funções de
  * `service.ts` (validação, versão exata, mudança material).
  */
+import { MOTIVO_ORCAMENTO } from './orcamento'
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import type { Andamento } from './mudanca'
@@ -24,7 +25,9 @@ import {
   type ItemParaOPlanejador,
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
-import { proximaTentativa } from './agenda'
+import { comChave } from './chave-para-o-worker'
+import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
+import { contaParaOTetoDoTeste, ehFalhaDeAmbiente, testeEsgotado } from './falhas'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
 import {
   historicoDasVersoes,
@@ -58,6 +61,7 @@ import {
   aplicarDaConsolidacao,
   aplicarDaCriticaDoPlano,
 } from '@/modules/estudio/turno-plano-mestre'
+import { aplicarDetalhamento } from '@/modules/estudio/turno-da-etapa'
 import { mascararTextos } from '@/modules/estudio/especialistas'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
@@ -67,13 +71,26 @@ import { resumirErroParaLog } from '@/modules/github/model'
 import {
   andamentoDaDemanda,
   aprovarRevisaoNa,
+  avisarTetoDaFila,
+  avisarTrocaNaFila,
+  contaAtualDaDemanda,
+  filaDaDemanda,
   pedidoNaoLidoPelaVersao,
   proporRevisaoNa,
-  rotaDoWorker,
-  type Rota,
+  rotaNaFilaDoWorker,
+  type RotaNaFila,
   type TarefaParaWorker,
 } from './service'
 import { parteDoTeste } from './teste'
+import { ESPERA_DO_ATENDENTE_MS } from '@/modules/decidir/atendente-v2'
+import {
+  FINALIDADE_DO_ATENDIMENTO,
+  aplicarDoAtendente,
+  depoisDaFalhaDoAtendimento,
+  pegarAtendimento,
+} from './atendimento'
+import { FINALIDADE_DA_ANALISE } from './analise'
+import { aplicarDaAnalise, depoisDaFalhaDaAnalise, pegarAnalise } from './analise-service'
 import {
   MAX_PERGUNTAS,
   aprovavelPelaPolitica,
@@ -86,6 +103,8 @@ import {
   type EstadoDaRevisao,
   type FotoDoPlanejamento,
   type NivelDaDemanda,
+  MAX_REVISOES_SEM_O_DONO,
+  estadoDepoisDaCritica,
 } from './turnos'
 
 type Tx = Prisma.TransactionClient
@@ -150,6 +169,11 @@ export interface PacoteDoTurno {
   reunioes: ReuniaoNoPacote[]
   /** Com o plano aprovado: a situação de cada etapa (pronta, em andamento, não começou, travada). */
   andamento: Andamento[] | null
+  /**
+   * F3: turno com o motivo `orcamento`: a parte que estourou e o que deu errado nas últimas tentativas. O
+   * planejador refaz ou divide só ela; o resto do plano fica.
+   */
+  etapaEstourada?: EtapaEstourada
   /**
    * Demanda consolidada no Estúdio (E6): as decisões que o dono aprovou na conversa, as pendências que
    * ficaram abertas (nenhuma bloqueia) e os materiais da ideia. `null` para as demais demandas.
@@ -265,7 +289,12 @@ async function demandasEmPlanejamento(tx: Tx) {
       motor: 'v2',
       encerrada: null,
       entregueEm: null,
-      OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }],
+      AND: [
+        { OR: [{ planoMestreId: null }, { liberadaEm: { not: null } }] },
+        // o pedido de usuário em triagem só planeja depois da análise e do sim do dono (F4); `espera` é
+        // nula na maioria, e `not` sozinho deixaria as nulas de fora
+        { OR: [{ espera: null }, { espera: { not: 'triagem' } }] },
+      ],
     },
     orderBy: { criadaEm: 'asc' },
     select: { id: true },
@@ -345,6 +374,16 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
   const ultimo = turnos[0]
   const revisao = d.planoOperacional?.revisoes[0] ?? null
   const critica = (revisao?.critica as { veredito?: unknown } | null)?.veredito
+  // F3: etapa do plano aprovado bloqueada por orçamento estourado (a Fábrica refaz a parte)
+  const etapaEstourada =
+    revisao?.estado === 'aprovada' &&
+    (await tx.etapaOperacional.count({
+      where: {
+        revisaoId: revisao.id,
+        estado: 'bloqueada',
+        motivo: { startsWith: MOTIVO_ORCAMENTO },
+      },
+    })) > 0
   return {
     nivel: nivelDe(d.nivel),
     encerrada: d.encerrada !== null || d.entregueEm !== null,
@@ -356,6 +395,7 @@ async function fotografar(tx: Tx, demandaId: string): Promise<FotoDoPlanejamento
         }
       : null,
     donoNaoLido,
+    etapaEstourada,
     perguntasFeitas,
     revisao: revisao
       ? {
@@ -496,9 +536,70 @@ async function pacote(
         ).map((m) => m.fonteId!),
       ),
       andamento: await andamentoDaDemanda(tx, demandaId),
+      // o turno do orçamento e os ajustes que vêm depois dele (crítico, plano inválido) veem a parte estourada
+      ...(decisao.tipo === 'planejar'
+        ? { etapaEstourada: await etapaEstourada(tx, demandaId) }
+        : {}),
       estudio: await estudioDaDemanda(tx, d.ideiaId),
       ...(d.planoMestreId !== null ? { planoMestre: await planoMestreDaFilha(tx, d) } : {}),
     },
+  }
+}
+
+export type EtapaEstourada = {
+  chave: string
+  instrucoes: string
+  arquivos: string[]
+  motivo: string | null
+  /** Os porquês das últimas tentativas (motivo, fim da verificação, achados da revisão), cada um cortado. */
+  tentativas: string[]
+}
+
+const TENTATIVAS_NO_PACOTE = 6
+const CORTE_DA_TENTATIVA = 500
+
+async function etapaEstourada(tx: Tx, demandaId: string): Promise<EtapaEstourada | undefined> {
+  const e = await tx.etapaOperacional.findFirst({
+    where: {
+      revisao: { plano: { demandaId }, estado: 'aprovada' },
+      estado: 'bloqueada',
+      motivo: { startsWith: MOTIVO_ORCAMENTO },
+    },
+    select: {
+      chave: true,
+      instrucoes: true,
+      arquivos: true,
+      motivo: true,
+      execucoes: {
+        where: { encerradaEm: { not: null } },
+        orderBy: { iniciadaEm: 'desc' },
+        take: TENTATIVAS_NO_PACOTE,
+        select: { finalidade: true, resultado: true },
+      },
+    },
+  })
+  if (!e) return undefined
+  const tentativas = e.execucoes.map((x) => {
+    const r = (x.resultado ?? {}) as {
+      motivo?: unknown
+      saida?: unknown
+      resumo?: unknown
+      veredito?: { achados?: { motivo?: unknown }[] }
+    }
+    const partes = [
+      r.motivo,
+      r.resumo,
+      r.saida,
+      ...(r.veredito?.achados ?? []).map((a) => a.motivo),
+    ].filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+    return `${x.finalidade}: ${partes.join(' | ') || 'sem detalhe'}`.slice(0, CORTE_DA_TENTATIVA)
+  })
+  return {
+    chave: e.chave,
+    instrucoes: e.instrucoes,
+    arquivos: e.arquivos,
+    motivo: e.motivo,
+    tentativas,
   }
 }
 
@@ -565,8 +666,16 @@ export async function pegarTurno(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
     await encerrarVencidos(tx, agora)
-    let rotaLida: Rota | null = null
-    const rota = async () => (rotaLida ??= await rotaDoWorker(tx, workerId, agora))
+    let rotaLida: RotaNaFila | null = null
+    const rota = async () => (rotaLida ??= await rotaNaFilaDoWorker(tx, workerId, agora))
+    // o atendente do Decidir antes de tudo: o dono está esperando a resposta (D8); as ferramentas são as do crítico
+    if (planeja && !bloqueado('critico')) {
+      const atendimento = await pegarAtendimento(tx, workerId, agora, rota)
+      if (atendimento) return atendimento
+      // o pedido de usuário em triagem (F4): a análise vem antes do planejamento (e é curta)
+      const analise = await pegarAnalise(tx, workerId, agora, rota)
+      if (analise) return analise
+    }
     for (const { id } of planeja ? await demandasEmPlanejamento(tx) : []) {
       const foto = await fotografar(tx, id)
       if (foto === null) continue
@@ -579,10 +688,26 @@ export async function pegarTurno(
       // este worker não tem as ferramentas do perfil: deixa para outro
       if (bloqueado(decisao.tipo === 'planejar' ? 'planejador' : 'critico')) continue
       // quem pensa é escolhido pela regra; sem conta Claude com cota neste worker, a vez espera (planejar
-      // e criticar nunca saem do Claude, D1); o risco só sai do plano que vai nascer
-      const rotada = (await rota())(decisao.tipo, { risco: 'medio' })
+      // e criticar nunca saem do Claude, D1); o risco só sai do plano que vai nascer. Com fila na demanda, a
+      // conta sai dela (F4), com o orçamento da chave
+      const demanda = await tx.demanda.findUniqueOrThrow({
+        where: { id },
+        select: { id: true, modeloEscolhido: true, filaDeContas: true, tetosApiUsd: true },
+      })
+      const fila = await filaDaDemanda(tx, demanda)
+      const roteamento = fila
+        ? (await rota())(decisao.tipo, { risco: 'medio' }, demanda.modeloEscolhido, fila)
+        : (await rota())(decisao.tipo, { risco: 'medio' })
+      if (fila && roteamento.esperaDaFila?.motivo === 'teto') {
+        await avisarTetoDaFila(tx, id, fila, agora)
+      }
+      const semChave = roteamento.rotada
+      if (semChave === null) continue
+      // chave de API que não abre: como sem conta livre, o turno espera
+      const rotada = await comChave(semChave)
       if (rotada === null) continue
       const { escolha } = rotada
+      const contaAnterior = fila ? await contaAtualDaDemanda(tx, id) : null
       const { pacote: p, repo, ateSeq } = await pacote(tx, id, decisao, foto.perguntasFeitas, agora)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
@@ -603,6 +728,9 @@ export async function pegarTurno(
         },
         select: { id: true },
       })
+      if (fila && escolha.conta !== null) {
+        await avisarTrocaNaFila(tx, id, contaAnterior, escolha.conta, agora)
+      }
       return {
         execucaoId: turno.id,
         etapaId: turno.id,
@@ -623,6 +751,8 @@ export async function pegarTurno(
         modelo: escolha.modelo,
         conta: escolha.conta,
         executor: escolha.executor,
+        orcamentoUsd: rotada.orcamentoUsd ?? null,
+        ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
       }
     }
     return testa || testaTemporario
@@ -718,10 +848,11 @@ async function oferecerTeste(
     const anteriores = await tx.turnoDePlanejamento.findMany({
       where: { demandaId: d.id, finalidade: 'testar', motivo, iniciadoEm: { gt: desde } },
       orderBy: { iniciadoEm: 'desc' },
-      select: { encerradoEm: true, falhou: true, tentarDepoisDe: true },
+      select: { encerradoEm: true, falhou: true, tentarDepoisDe: true, resultado: true },
     })
     if (anteriores.some((t) => t.encerradoEm === null || !t.falhou)) continue // em curso ou já testado
-    if (anteriores.length >= MAX_FALHAS_DO_TESTE) continue // a sincronização trava para o dono
+    // a sincronização trava para o dono; falha da máquina não gasta tentativa (D2)
+    if (testeEsgotado(anteriores, MAX_FALHAS_DO_TESTE)) continue
     const ultimo = anteriores[0]
     if (ultimo?.tentarDepoisDe && ultimo.tentarDepoisDe > agora) continue
     // comparação visual (E20): a versão aprovada vigente de cada rota com tela, lida agora
@@ -938,10 +1069,16 @@ async function falhar(
       select: { criadaEm: true },
     })
     desde = doDono?.criadaEm ?? null
-    doMesmoAssunto = {
-      demandaId,
-      finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
-    }
+    doMesmoAssunto =
+      turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+        ? // cada mensagem do dono conta as falhas dela
+          { finalidade: FINALIDADE_DO_ATENDIMENTO, motivo: turno.motivo }
+        : turno.finalidade === FINALIDADE_DA_ANALISE
+          ? { demandaId, finalidade: FINALIDADE_DA_ANALISE }
+          : {
+              demandaId,
+              finalidade: turno.finalidade === 'testar' ? 'testar' : { in: [...DO_PLANEJAMENTO] },
+            }
   }
   const recentes = await tx.turnoDePlanejamento.findMany({
     where: {
@@ -952,12 +1089,18 @@ async function falhar(
     },
     orderBy: { iniciadoEm: 'desc' },
     take: 10,
-    select: { falhou: true },
+    select: { falhou: true, resultado: true },
   })
   let anteriores = 0
   for (const t of recentes) {
     if (!t.falhou) break
     anteriores++
+  }
+  // teste no navegador: a falha da máquina espera pela própria sequência (D2), sem gastar tentativa
+  let deAmbiente = 0
+  for (const t of recentes) {
+    if (contaParaOTetoDoTeste(t) || !t.falhou) break
+    deAmbiente++
   }
   await tx.turnoDePlanejamento.update({
     where: { id: turno.id },
@@ -966,14 +1109,25 @@ async function falhar(
       reservaExpiraEm: null,
       falhou: true,
       tentarDepoisDe:
-        turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
-          ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
-          : proximaTentativa(resultado, anteriores + 1, agora),
+        // o atendente: o dono está esperando na conversa (D8)
+        turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+          ? new Date(agora.getTime() + ESPERA_DO_ATENDENTE_MS)
+          : turno.finalidade === 'testar' && resultado.tipo === 'erro_de_configuracao'
+            ? new Date(agora.getTime() + ESPERA_DA_CONFIGURACAO_DO_TESTE_MS)
+            : turno.finalidade === 'testar' && ehFalhaDeAmbiente(resultado)
+              ? proximaTentativaDeAmbiente(deAmbiente + 1, agora)
+              : proximaTentativa(resultado, anteriores + 1, agora),
       resultado: resultado as Prisma.InputJsonValue,
     },
   })
   // o pedido de mudança do turno volta à fila (ou falha na terceira, com o aviso ao dono)
   if (turno.finalidade === 'desenhar') await devolverPedidosParados(tx, agora)
+  // o atendente: na terceira falha da mesma mensagem, o Flow avisa na conversa (D8)
+  if (turno.finalidade === FINALIDADE_DO_ATENDIMENTO) {
+    await depoisDaFalhaDoAtendimento(tx, turno, resultado, agora)
+  }
+  // a análise do pedido (F4): na terceira falha a demanda vai ao Decidir sem a análise
+  if (turno.finalidade === FINALIDADE_DA_ANALISE) await depoisDaFalhaDaAnalise(tx, turno, agora)
   // o pedido de especialista também (E12)
   if (turno.finalidade === 'especialista') await devolverPedidosDeEspecialistaParados(tx, agora)
 }
@@ -1026,6 +1180,7 @@ async function aplicarDoPlanejador(
       origem: 'planejador',
       modeloPlanejador: modelo,
       conhecimentoConsultado: consultados,
+      ...(turno.motivo === 'orcamento' ? { motivo: 'orcamento' } : {}),
     },
     agora,
   )
@@ -1064,6 +1219,18 @@ function riscosMedios(achados: readonly { gravidade: string; texto: string }[]):
   if (medios.length === 0) return ''
   const n = medios.length === 1 ? '1 risco médio' : `${medios.length} riscos médios`
   return ` Aprovado pelo plano mestre com ${n}: ${medios.join('; ')}`
+}
+
+/** Versões do plano desde a última mensagem do dono (a mesma conta da foto do planejamento). */
+async function revisoesDesdeODono(tx: Tx, demandaId: string): Promise<number> {
+  const ultimaDoDono = await tx.mensagemDoPlanejamento.findFirst({
+    where: { demandaId, autor: 'dono' },
+    orderBy: { seq: 'desc' },
+    select: { criadaEm: true },
+  })
+  return tx.revisaoDoPlano.count({
+    where: { plano: { demandaId }, criadaEm: { gt: ultimaDoDono?.criadaEm ?? new Date(0) } },
+  })
 }
 
 async function aplicarDoCritico(
@@ -1109,13 +1276,15 @@ async function aplicarDoCritico(
   })
   // o planejador já mandou outra versão: a crítica desta fica só registrada no turno
   if (revisao.estado !== 'validada') return true
+  // no limite de versões sem o dono, a reprovada para de dar voltas: fica para ele aprovar assim mesmo ou ajustar
+  const estado = estadoDepoisDaCritica(
+    critica.veredito,
+    await revisoesDesdeODono(tx, revisao.plano.demandaId),
+  )
+  const paraODonoDecidir = critica.veredito !== 'aprovado' && estado === 'criticada'
   await tx.revisaoDoPlano.update({
     where: { id: revisao.id },
-    data: {
-      critica: critica as Prisma.InputJsonValue,
-      modeloCritico: modelo,
-      estado: critica.veredito === 'aprovado' ? 'criticada' : 'validada',
-    },
+    data: { critica: critica as Prisma.InputJsonValue, modeloCritico: modelo, estado },
   })
   // pedido do dono que esta versão não leu: a política não aprova; o planejador volta com a resposta dele
   const pedidoPendente = await pedidoNaoLidoPelaVersao(tx, revisao.plano.demandaId, revisao.id)
@@ -1133,7 +1302,7 @@ async function aplicarDoCritico(
       temTela: revisao.plano.demanda.temTela,
       conteudo: revisao.conteudo,
       critica: critica.veredito,
-      achadosMedios: critica.achados.filter((a) => a.gravidade === 'media').length,
+      achadosMedios: critica.achados.filter((a) => a.gravidade === 'media').map((a) => a.texto),
       etapas: (revisao.etapasPropostas ?? []) as {
         arquivos: string[]
         verificacao: string
@@ -1180,7 +1349,9 @@ async function aplicarDoCritico(
         ? `O crítico conferiu a versão ${revisao.numero}; vou incluir o que você pediu numa versão nova.`
         : critica.veredito === 'aprovado'
           ? `O plano (versão ${revisao.numero}) passou pela crítica e está pronto para você aprovar.`
-          : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
+          : paraODonoDecidir
+            ? `O crítico ainda vê problemas na versão ${revisao.numero}, depois de ${MAX_REVISOES_SEM_O_DONO} versões. Você pode aprovar assim mesmo ou me dizer o que mudar.`
+            : `O crítico pediu ajustes na versão ${revisao.numero}; estou refazendo.`
   await tx.mensagemDoPlanejamento.create({
     data: {
       demandaId: revisao.plano.demandaId,
@@ -1196,7 +1367,7 @@ async function aplicarDoCritico(
 
 /**
  * O teste no navegador terminou: vira o evento `teste` da demanda (passou com capturas de computador e
- * celular conclui "testada"; falhou volta para "desenvolvida" pela regra do Flow). Evento recusado (por
+ * celular conclui "testada"; falhou fica na "testada" esperando o dono, pela regra do Flow). Evento recusado (por
  * exemplo, sem as duas capturas) conta como falha do turno.
  */
 async function aplicarDoTeste(
@@ -1281,6 +1452,8 @@ export async function receberResultadoDoTurno(
     geracao: number
     resultado: ResultadoDoTurno
     tokens?: number
+    /** Custo em US$ que o executor informou; ausente, `custoUsd` do turno fica nulo (conta como zero no gasto). */
+    custoUsd?: number
   },
   agora: Date,
 ): Promise<'aplicado' | 'repetido' | 'conflito' | 'obsoleto'> {
@@ -1325,27 +1498,38 @@ export async function receberResultadoDoTurno(
           conversa ||
           turno.finalidade === 'especialista' ||
           turno.finalidade === 'consolidar' ||
-          turno.finalidade === 'criticar_plano'
+          turno.finalidade === 'criticar_plano' ||
+          turno.finalidade === 'detalhar_etapa'
         const aplicar = conversa
           ? aplicarDaConversa
-          : turno.finalidade === 'especialista'
-            ? aplicarDoEspecialista
-            : turno.finalidade === 'desenhar'
-              ? aplicarDoDesenho
-              : turno.finalidade === 'consolidar'
-                ? aplicarDaConsolidacao
-                : turno.finalidade === 'criticar_plano'
-                  ? aplicarDaCriticaDoPlano
-                  : turno.finalidade === 'planejar'
-                    ? aplicarDoPlanejador
-                    : turno.finalidade === 'testar'
-                      ? aplicarDoTeste
-                      : aplicarDoCritico
+          : turno.finalidade === FINALIDADE_DO_ATENDIMENTO
+            ? aplicarDoAtendente
+            : turno.finalidade === FINALIDADE_DA_ANALISE
+              ? aplicarDaAnalise
+              : turno.finalidade === 'especialista'
+                ? aplicarDoEspecialista
+                : turno.finalidade === 'desenhar'
+                  ? aplicarDoDesenho
+                  : turno.finalidade === 'consolidar'
+                    ? aplicarDaConsolidacao
+                    : turno.finalidade === 'criticar_plano'
+                      ? aplicarDaCriticaDoPlano
+                      : turno.finalidade === 'detalhar_etapa'
+                        ? aplicarDetalhamento
+                        : turno.finalidade === 'planejar'
+                          ? aplicarDoPlanejador
+                          : turno.finalidade === 'testar'
+                            ? aplicarDoTeste
+                            : aplicarDoCritico
         // revisão do #384: o agente do Estúdio pode ter lido um segredo (código do projeto, reunião) e copiado na
         // resposta; todo texto livre sai mascarado antes de gravar (o HTML de tela e os arquivos ficam como vieram)
-        const saida = (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)
-          ? mascararTextos(r.saida)
-          : r.saida
+        // o atendente leu o repositório: a resposta dele também sai mascarada
+        const saida =
+          (DO_ESTUDIO as readonly string[]).includes(turno.finalidade) ||
+          turno.finalidade === FINALIDADE_DO_ATENDIMENTO ||
+          turno.finalidade === FINALIDADE_DA_ANALISE
+            ? mascararTextos(r.saida)
+            : r.saida
         const ok = await aplicar(tx, turno, r.modelo, saida, agora, r.arquivos)
         if (ok) {
           await tx.turnoDePlanejamento.update({
@@ -1370,11 +1554,14 @@ export async function receberResultadoDoTurno(
       if (r.tipo === 'turno' && (DO_ESTUDIO as readonly string[]).includes(turno.finalidade)) {
         await gravarFerramentasDoCli(tx, turno.id, envio.resultado)
       }
-      // tokens gastos contam mesmo quando o turno falhou
-      if (envio.tokens) {
+      // tokens e custo gastos contam mesmo quando o turno falhou
+      if (envio.tokens || envio.custoUsd !== undefined) {
         await tx.turnoDePlanejamento.update({
           where: { id: turno.id },
-          data: { tokens: envio.tokens },
+          data: {
+            ...(envio.tokens ? { tokens: envio.tokens } : {}),
+            ...(envio.custoUsd !== undefined ? { custoUsd: envio.custoUsd } : {}),
+          },
         })
       }
       await tx.eventoOperacional.create({
@@ -1405,11 +1592,16 @@ export async function receberResultadoDoTurno(
 /** A mensagem do dono quando ele só anexou a reunião (a mesma no Estúdio, E16). */
 export { textoDoAnexo }
 
+/**
+ * `naTransacao`: grava dentro da transação de quem chama (que já tem a TRAVA_DO_PLANEJAMENTO, a primeira da
+ * ordem das travas), para a resposta e o resto da escrita confirmarem ou desfazerem juntos.
+ */
 export async function responderNoPlanejamento(
   sujeito: Sujeito,
   demandaId: string,
   entrada: unknown,
   agora: Date = new Date(),
+  naTransacao?: Prisma.TransactionClient,
 ): Promise<{ mensagemId: string }> {
   exigirPermissao(sujeito, 'configuracoes.gerenciar')
   const lida = respostaDoDonoSchema.safeParse(entrada)
@@ -1418,15 +1610,14 @@ export async function responderNoPlanejamento(
   // a reunião anexada (K2): do projeto da demanda, visível para quem anexa e já transcrita
   let anexo: { titulo: string; data: Date } | null = null
   if (fonteId !== null) {
-    const projeto = await db.demanda.findUnique({
+    const projeto = await (naTransacao ?? db).demanda.findUnique({
       where: { id: demandaId },
       select: { projetoId: true },
     })
     if (!projeto) throw new ErroDeDominio('Demanda não encontrada.')
     anexo = await reuniaoParaAnexar(sujeito, projeto.projetoId, fonteId)
   }
-  return db.$transaction(async (tx) => {
-    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+  const gravar = async (tx: Prisma.TransactionClient) => {
     const d = await tx.demanda.findUnique({
       where: { id: demandaId },
       select: { motor: true, encerrada: true, entregueEm: true },
@@ -1465,5 +1656,10 @@ export async function responderNoPlanejamento(
       select: { id: true },
     })
     return { mensagemId: m.id }
+  }
+  if (naTransacao) return gravar(naTransacao)
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+    return gravar(tx)
   })
 }

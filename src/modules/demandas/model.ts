@@ -1,3 +1,7 @@
+/** A resposta ao usuário na recusa quando o dono não escreveu nenhuma (o relato sempre recebe um retorno). */
+export const RESPOSTA_PADRAO_DA_RECUSA =
+  'Analisamos o seu pedido e, por enquanto, não vamos fazer esta mudança.'
+
 export type Nivel = 'planejar_comigo' | 'aprovar_desenho' | 'vai_sozinho'
 export type Destino =
   'urgente' | 'lote_da_noite' | 'fila_de_agentes' | 'decisao_do_paulo' | 'orientada'
@@ -26,6 +30,8 @@ export type Espera =
   | 'concluir_etapa'
   | 'travada'
   | 'teste_falhou'
+  /** F4: o pedido de um usuário espera a análise da Fábrica e o sim do dono antes do planejamento. */
+  | 'triagem'
 
 /**
  * A trava da etapa "Testada" num projeto que ainda não tem teste no navegador (ambiente de teste
@@ -130,7 +136,6 @@ export const MODELO_PADRAO: readonly EtapaDefinida[] = [
 ]
 
 export const LIMITE_DE_RECUSAS_DO_DESENHO = 3
-export const LIMITE_DE_FALHAS_DO_TESTE = 2
 export const FABRICA_SEM_BUSCAR_MS = 10 * 60_000
 /** Espera do Paulo que passa disto ganha destaque de alerta. */
 export const LIMITE_DA_ESPERA_LONGA_MS = 2 * 60 * 60_000
@@ -242,6 +247,14 @@ export function esperaAoEntrar(
   if (etapa.marco === 'desenho' && espera && temVersao) return 'aprovar_desenho'
   if (etapa.marco === null && etapa.quemConclui === 'paulo') return 'concluir_etapa'
   return null
+}
+
+/**
+ * A espera com que uma demanda do motor v2 nasce (F4, decisão E2): o pedido de um usuário passa pela
+ * triagem (análise da Fábrica e sim do dono); o que vem do dono, do GlitchTip ou da Fábrica segue direto.
+ */
+export function triar(origem: Origem): Espera | null {
+  return origem === 'usuario' ? 'triagem' : null
 }
 
 export function estadoInicial(

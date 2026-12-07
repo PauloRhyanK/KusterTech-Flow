@@ -144,10 +144,10 @@ describe('Central do Estúdio', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Conte a ideia ou grave um áudio.')
   })
 
-  test('lista Continuar com selo e parceiro', () => {
+  test('lista Conversas com selo e parceiro', () => {
     render(<Central ideias={IDEIAS} />)
-    const continuar = within(screen.getByRole('region', { name: 'Continuar' }))
-    const agenda = continuar.getByRole('link', { name: /Agenda online da Clínica Exemplo/ })
+    const conversas = within(screen.getByRole('region', { name: 'Conversas' }))
+    const agenda = conversas.getByRole('link', { name: /Agenda online da Clínica Exemplo/ })
     expect(agenda).toHaveAttribute('href', '/estudio/i-1')
     expect(within(agenda).getByText('Ideia · sem projeto ainda')).toBeInTheDocument()
     expect(within(agenda).getByText('1 decisão aprovada')).toBeInTheDocument()
@@ -155,11 +155,19 @@ describe('Central do Estúdio', () => {
     expect(within(agenda).getByText('2 pendências')).toHaveAttribute('data-tom', 'atencao')
     expect(within(agenda).getByText('Claude · Opus')).toBeInTheDocument()
 
-    const portal = continuar.getByRole('link', { name: /Relatórios mensais/ })
+    const portal = conversas.getByRole('link', { name: /Relatórios mensais/ })
     // rascunho ainda não escolheu como trabalhar
     expect(portal).toHaveAttribute('href', '/estudio/nova?ideia=i-2')
     expect(within(portal).getByText('Evolução · Portal Exemplo')).toBeInTheDocument()
     expect(within(portal).getByText('Claude · Sonnet')).toBeInTheDocument()
+  })
+
+  test('ideia ligada a uma demanda mostra o título dela junto da origem', () => {
+    render(<Central ideias={[{ ...IDEIAS[0]!, demandaTitulo: 'Agendamento pelo site' }]} />)
+    const conversas = within(screen.getByRole('region', { name: 'Conversas' }))
+    const titulo = conversas.getByText('Agendamento pelo site')
+    expect(titulo).toHaveClass('truncate')
+    expect(titulo.parentElement).toContainElement(conversas.getByText('Ideia · sem projeto ainda'))
   })
 
   test('sem ideias mostra o estado vazio', () => {
@@ -211,6 +219,111 @@ describe('Central do Estúdio', () => {
     expect(vi.mocked(criarIdeiaAction).mock.calls.length).toBe(criadas)
   })
 
+  test('Central com zip cria a ideia e envia o pacote', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-zip' })
+    const enviar = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ pacoteId: 'p1', fontes: 3, naoEntraram: [] }), {
+          status: 201,
+        }),
+    )
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    const zip = new File(['PK'], 'AgroFlow-Planejamento.zip', { type: 'application/zip' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
+    expect(await screen.findByText('AgroFlow-Planejamento.zip')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-zip'))
+    const [url, init] = enviar.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/estudio/ideias/ideia-zip/pacote')
+    expect((init.body as FormData).getAll('arquivos')).toHaveLength(1)
+  })
+
+  test('Central com vários arquivos envia um pacote só', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-varios' })
+    const enviar = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ pacoteId: 'p2', fontes: 2, naoEntraram: [] }), {
+          status: 201,
+        }),
+    )
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    const a = new File(['# A'], 'a.md', { type: 'text/markdown' })
+    const b = new File(['# B'], 'b.md', { type: 'text/markdown' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), [a, b])
+    expect(await screen.findByText('2 arquivos')).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-varios'))
+    const [url, init] = enviar.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/estudio/ideias/ideia-varios/pacote')
+    expect((init.body as FormData).getAll('arquivos')).toHaveLength(2)
+  })
+
+  test('pacote recusado mostra o motivo e tentar de novo não cria outra ideia', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-ruim' })
+    const enviar = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ motivo: 'zip_invalido' }), { status: 422 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ pacoteId: 'p3', fontes: 1, naoEntraram: [] }), {
+          status: 201,
+        }),
+      )
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    const zip = new File(['x'], 'quebrado.zip', { type: 'application/zip' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não consegui abrir esse zip.')
+    const criadas = vi.mocked(criarIdeiaAction).mock.calls.length
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    await waitFor(() => expect(empurrar).toHaveBeenCalledWith('/estudio/nova?ideia=ideia-ruim'))
+    expect(vi.mocked(criarIdeiaAction).mock.calls.length).toBe(criadas)
+  })
+
+  test('pacote sem nenhum arquivo aceito mostra o motivo e o que ficou de fora', async () => {
+    vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-vazia' })
+    const enviar = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            motivo: 'vazio',
+            naoEntraram: [{ caminho: 'plano/logo.png', motivo: 'tipo_nao_aceito' }],
+          }),
+          { status: 422 },
+        ),
+    )
+    vi.stubGlobal('fetch', enviar)
+    const usuario = userEvent.setup()
+    render(<Central ideias={[]} />)
+    const zip = new File(['PK'], 'so-imagens.zip', { type: 'application/zip' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), zip)
+    await usuario.click(screen.getByRole('button', { name: /Começar/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Nenhum arquivo do pacote pôde entrar.',
+    )
+    expect(screen.getByText('plano/logo.png · tipo não aceito')).toBeInTheDocument()
+    expect(empurrar).not.toHaveBeenCalled()
+  })
+
+  test('várias imagens são recusadas sem criar ideia', async () => {
+    const usuario = userEvent.setup({ applyAccept: false })
+    render(<Central ideias={[]} />)
+    const a = new File(['x'], 'a.png', { type: 'image/png' })
+    const b = new File(['y'], 'b.jpg', { type: 'image/jpeg' })
+    await usuario.upload(screen.getByLabelText('Arquivo para anexar'), [a, b])
+    expect(await screen.findByRole('alert')).toHaveTextContent('Imagens ainda não entram')
+    expect(screen.queryByText('2 arquivos')).toBeNull()
+    expect(criarIdeiaAction).not.toHaveBeenCalled()
+  })
+
   test('anexo de áudio pede quem autorizou', async () => {
     vi.mocked(criarIdeiaAction).mockResolvedValueOnce({ ideiaId: 'ideia-3' })
     const enviar = vi.fn(async () => new Response('{}', { status: 201 }))
@@ -243,5 +356,35 @@ describe('Central do Estúdio', () => {
       'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.',
     )
     expect(screen.queryByText('foto.png')).toBeNull()
+  })
+})
+
+describe('Em andamento na Central', () => {
+  test('vem depois de Conversas, vazio por padrão', () => {
+    render(<Central ideias={IDEIAS} />)
+    const conversas = screen.getByRole('region', { name: 'Conversas' })
+    const andamento = screen.getByRole('region', { name: 'Em andamento' })
+    expect(conversas.compareDocumentPosition(andamento)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(within(andamento).getByText('Nada em andamento.')).toBeInTheDocument()
+  })
+
+  test('repassa as demandas recebidas', () => {
+    render(
+      <Central
+        ideias={IDEIAS}
+        emAndamento={[
+          {
+            id: 'd-9',
+            titulo: 'Demanda Exemplo',
+            projeto: 'Portal Exemplo',
+            situacao: { texto: 'Trabalhando', tom: 'execucao' },
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByRole('link', { name: /Demanda Exemplo/ })).toHaveAttribute(
+      'href',
+      '/estudio/demandas/d-9',
+    )
   })
 })

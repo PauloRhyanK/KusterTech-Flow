@@ -7,6 +7,7 @@ import { podeLer, type EscopoDoLeitor } from '@/modules/conhecimento/escopo'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { desenhosDaIdeia, type DesenhosDaConversa } from './canvas-queries'
 import type { FerramentaNaMensagem } from './contrato'
+import type { NaoEntrou } from './pacote'
 import { FERRAMENTAS_DO_PARCEIRO, modosDasFerramentas } from './ferramentas'
 import { AUDIO_A_NOITE, fotografar, textoDoAudio } from './turno'
 import { telasParaConsolidar } from './canvas-consolidacao'
@@ -25,6 +26,7 @@ import {
   type PapelNaFolha,
 } from './especialistas'
 import { achadosDaRevisao, rotuloDaPendenciaNoPlano, type ClasseDoAchado } from './plano-mestre'
+import { lerCobertura, resumoDaCobertura } from './cobertura'
 import { fontesCitadasNaIdeia, type FonteCitada } from './reunioes-da-ideia'
 import type { GastoDaIdeia } from './gasto'
 import {
@@ -281,6 +283,13 @@ export interface RegistroNoPainel {
   fonte?: FonteCitada | null
 }
 
+/** A linha da cobertura do turno; sem nada a dizer (ou turno antigo), nada aparece. */
+function coberturaNaMensagem(v: unknown): Pick<MensagemNaConversa, 'cobertura'> {
+  const c = lerCobertura(v)
+  const resumo = c ? resumoDaCobertura(c) : null
+  return resumo && resumo.texto !== '' ? { cobertura: resumo } : {}
+}
+
 export interface MensagemNaConversa {
   id: string
   autor: 'dono' | 'parceiro' | 'sistema' | 'especialista' | 'critico'
@@ -302,6 +311,10 @@ export interface MensagemNaConversa {
   aberta: boolean
   /** As fontes citadas no cartão de ferramentas (E16), pela `ref`: "reunião 12/11 · min 14" e o trecho. */
   citacoes?: Record<string, FonteCitada>
+  /** Pacote de especificação anexado (zip ou vários arquivos): o que entrou e o que ficou de fora. */
+  pacote?: { titulo: string; total: number; caminhos: string[]; naoEntraram: NaoEntrou[] }
+  /** O que o agente viu neste turno (pacotes grandes): a linha discreta sob a resposta; `aviso` só quando algo ficou sem cobertura. */
+  cobertura?: { texto: string; tom: 'neutro' | 'aviso' }
   /** Crítico da conversa (E15b): os achados, que a tela agrupa em bloqueadores, importantes e sugestões. */
   achados?: { classe: ClasseDoAchado; titulo: string; detalhe: string }[]
 }
@@ -378,6 +391,24 @@ const HORA = new Intl.DateTimeFormat('pt-BR', {
 
 const objeto = (v: unknown): Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+
+const MOTIVOS_QUE_NAO_ENTRARAM: readonly string[] = [
+  'tipo_nao_aceito',
+  'caminho_invalido',
+  'grande_demais',
+]
+
+/** O `Json` do banco como lista de `NaoEntrou`; o que não tem o formato é descartado. */
+function naoEntraramDe(v: unknown): NaoEntrou[] {
+  if (!Array.isArray(v)) return []
+  return v.filter(
+    (x): x is NaoEntrou =>
+      typeof x === 'object' &&
+      x !== null &&
+      typeof (x as NaoEntrou).caminho === 'string' &&
+      MOTIVOS_QUE_NAO_ENTRARAM.includes((x as NaoEntrou).motivo),
+  )
+}
 
 function perguntaDe(v: unknown): MensagemNaConversa['pergunta'] {
   const o = objeto(v)
@@ -482,7 +513,14 @@ export async function obterConversa(
     db.materialDaIdeia.findMany({ where: { ideiaId }, orderBy: { criadoEm: 'asc' } }),
     db.turnoDePlanejamento.findMany({
       where: { ideiaId, finalidade: { in: ['conversar', 'especialista'] } },
-      select: { id: true, modelo: true, conta: true, contaPrevista: true, resultado: true },
+      select: {
+        id: true,
+        modelo: true,
+        conta: true,
+        contaPrevista: true,
+        resultado: true,
+        cobertura: true,
+      },
     }),
     fotografar(db, ideia),
     db.pedidoDeEspecialista.findMany({
@@ -518,6 +556,30 @@ export async function obterConversa(
     },
   })
   const fontes = new Map(fontesLidas.map((f) => [f.id, f.duracaoSeg ?? 0]))
+  const idsDosPacotes = mensagens.map((m) => m.pacoteId).filter((p): p is string => !!p)
+  const pacotesLidos =
+    idsDosPacotes.length === 0
+      ? []
+      : await db.pacoteDaIdeia.findMany({
+          where: { ideiaId, id: { in: idsDosPacotes } },
+          select: {
+            id: true,
+            titulo: true,
+            naoEntraram: true,
+            fontes: { select: { caminho: true }, orderBy: { caminho: 'asc' } },
+          },
+        })
+  const pacotes = new Map(
+    pacotesLidos.map((p) => [
+      p.id,
+      {
+        titulo: p.titulo,
+        total: p.fontes.length,
+        caminhos: p.fontes.map((f) => f.caminho ?? ''),
+        naoEntraram: naoEntraramDe(p.naoEntraram),
+      },
+    ]),
+  )
   const aNoite = new Set(
     fontesLidas
       .filter((f) => !ehAudioCurto(f.duracaoSeg, f.revisoes[0]?.tamanho ?? 0))
@@ -621,8 +683,12 @@ export async function obterConversa(
       audio,
       ferramentas,
       ...(Object.keys(citacoes).length > 0 ? { citacoes } : {}),
+      ...(m.pacoteId !== null && pacotes.has(m.pacoteId)
+        ? { pacote: pacotes.get(m.pacoteId)! }
+        : {}),
       pergunta: autor === 'parceiro' ? perguntaDe(m.pergunta) : null,
       aberta: m.id === ultimaPergunta?.id && !respondida,
+      ...(autor === 'parceiro' || papel !== null ? coberturaNaMensagem(doTurno?.cobertura) : {}),
       ...(papel === 'critico'
         ? { achados: achadosDoCritico(doTurno ? objeto(doTurno.resultado).achados : undefined) }
         : {}),
@@ -772,6 +838,8 @@ function achadosDoCritico(v: unknown): NonNullable<MensagemNaConversa['achados']
 // ---------------------------------------------------------------- consolidar
 
 export interface DadosDaConsolidacao {
+  /** A ideia nasceu de uma demanda: consolidar volta para ela, sem pedir projeto, repositório nem tela. */
+  demandaId: string | null
   tituloPadrao: string
   /** "Tem tela?" dito no formulário de demanda; `null`: a folha começa em "Sim". */
   temTela: boolean | null
@@ -805,6 +873,7 @@ export async function obterConsolidacao(
       projetoId: true,
       escopo: true,
       temTela: true,
+      demandaId: true,
       projeto: { select: { id: true, nome: true } },
     },
   })
@@ -831,6 +900,7 @@ export async function obterConsolidacao(
   })
   const doCanvas = await telasParaConsolidar(db, ideiaId)
   return {
+    demandaId: ideia.demandaId,
     tituloPadrao: ideia.titulo,
     temTela: ideia.temTela,
     telas:

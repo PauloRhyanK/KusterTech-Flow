@@ -113,7 +113,7 @@ def prompt_revisor_da_correcao(*, demanda: dict, resumo: str, sha: str, pr_url: 
     return "\n".join(partes) + "\n" + _pedido_do_veredito(sha)
 
 
-def _pedido_do_veredito(sha: str) -> str:
+def _pedido_do_veredito(sha: str, so_defeitos: bool = False) -> str:
     """O fim do prompt de todo revisor: não commitar e o bloco do veredito (lido por `extrair_veredito`)."""
     exemplo = json.dumps(
         {
@@ -132,9 +132,15 @@ def _pedido_do_veredito(sha: str) -> str:
         f"{INICIO_VEREDITO}\n"
         f"{exemplo}\n"
         f"{FIM_VEREDITO}\n"
-        'Com problemas, mantenha "resultado": "correcoes" e liste um achado por problema,\n'
-        'cada um como {"arquivo": "...", "motivo": "..."}.\n'
-        'Se tudo estiver certo, escreva "resultado": "aprovado" e "achados": [].'
+        + (
+            'Com defeito, mantenha "resultado": "correcoes" e liste só os defeitos, um achado por defeito,\n'
+            'cada um como {"arquivo": "...", "motivo": "..."}.\n'
+            'Sem defeito, escreva "resultado": "aprovado"; "achados" leva as observações (ou []).'
+            if so_defeitos else
+            'Com problemas, mantenha "resultado": "correcoes" e liste um achado por problema,\n'
+            'cada um como {"arquivo": "...", "motivo": "..."}.\n'
+            'Se tudo estiver certo, escreva "resultado": "aprovado" e "achados": [].'
+        )
     )
 
 

@@ -14,6 +14,7 @@ import { NIVEIS } from '@/modules/demandas/contrato'
 import { criarDemanda } from '@/modules/demandas/service'
 import { criarIdeiaDaDemanda } from '@/modules/estudio/service'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { lerTetos } from '@/modules/fabrica-operacao/fila'
 
 export interface EstadoDaNovaDemanda {
   erro?: string
@@ -45,6 +46,8 @@ const schema = z.object({
     .string({ error: DADOS_INVALIDOS })
     .regex(/^(claude|codex|agy):[A-Za-z0-9._-]{1,64}$/, DADOS_INVALIDOS)
     .nullable(),
+  // Fila de contas (na ordem); o teto de cada chave vem em `teto:<conta>` e o service confere tudo.
+  contas: z.array(z.string().trim().min(1, 'Conta inválida.')).max(10, 'Fila grande demais.'),
   // Vinda do "Resolver".
   resolver: z.uuid({ error: DADOS_INVALIDOS }).nullable(),
 })
@@ -67,9 +70,11 @@ export async function criarDemandaAction(
     temTela: form.get('temTela'),
     planejamentoPesado: form.get('planejamentoPesado'),
     modeloEscolhido: form.get('modeloEscolhido') || null,
+    contas: form.getAll('contas').map(String),
     resolver: form.get('resolver'),
   })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? DADOS_INVALIDOS }
+  const tetos = lerTetos(form, parse.data.contas)
 
   // Campo de arquivo vazio chega como um arquivo sem nome e sem bytes.
   const anexos = form.getAll('anexos').filter((a): a is File => a instanceof File && a.size > 0)
@@ -92,6 +97,8 @@ export async function criarDemandaAction(
         temTela: parse.data.temTela === 'sim',
         planejamentoPesado: parse.data.planejamentoPesado === 'sim',
         modeloEscolhido: parse.data.modeloEscolhido,
+        filaDeContas: parse.data.contas,
+        tetosApiUsd: tetos,
       }))
     } catch (erro) {
       if (erro instanceof ErroDeAutorizacao) return { erro: MENSAGEM_SEM_PERMISSAO }
@@ -113,6 +120,8 @@ export async function criarDemandaAction(
       nivel: parse.data.nivel,
       planejamentoPesado: parse.data.planejamentoPesado === 'sim',
       modeloEscolhido: parse.data.modeloEscolhido,
+      filaDeContas: parse.data.contas,
+      tetosApiUsd: tetos,
       temTela: parse.data.temTela === 'sim',
       anexos,
       resolve: parse.data.resolver,

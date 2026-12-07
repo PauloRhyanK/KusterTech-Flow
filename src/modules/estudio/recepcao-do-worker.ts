@@ -8,6 +8,7 @@
  * `ler_projeto` só autoriza (ref do projeto inteiro). Depois de ler, o worker manda `{ leitura }` no mesmo
  * endpoint com os caminhos que leu de fato: só os que foram pedidos naquela chamada viram ref de arquivo.
  */
+import { lerCobertura, registrarLeitura, type Cobertura } from './cobertura'
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
@@ -23,8 +24,13 @@ import { executarFerramenta, MAX_CHAMADAS_POR_TURNO } from './ferramentas-do-flo
 import { escopoPermitido, lerEscopo } from './model'
 import { lerFerramentasDoTurno } from './turno'
 
-/** Turnos do Estúdio que pedem ferramenta ao Flow: a conversa e o `consolidar` do plano mestre (E13a). */
-const TURNOS_COM_FERRAMENTAS: readonly string[] = ['conversar', 'especialista', 'consolidar']
+/** Turnos do Estúdio que pedem ferramenta ao Flow: a conversa, o `consolidar` (E13a) e o `detalhar_etapa`. */
+const TURNOS_COM_FERRAMENTAS: readonly string[] = [
+  'conversar',
+  'especialista',
+  'consolidar',
+  'detalhar_etapa',
+]
 
 type Status = 200 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 500
 
@@ -59,6 +65,7 @@ export async function usarFerramenta(
           encerradoEm: true,
           finalidade: true,
           ferramentas: true,
+          cobertura: true,
         },
       })
       if (
@@ -82,10 +89,13 @@ export async function usarFerramenta(
       const anteriores: Record<string, unknown>[] = Array.isArray(guardado.chamadas)
         ? guardado.chamadas
         : []
-      const gravar = (chamadas: Record<string, unknown>[]) =>
+      const gravar = (chamadas: Record<string, unknown>[], cobertura?: Cobertura) =>
         tx.turnoDePlanejamento.update({
           where: { id: turnoId },
-          data: { ferramentas: { ...guardado, chamadas } as Prisma.InputJsonValue },
+          data: {
+            ferramentas: { ...guardado, chamadas } as Prisma.InputJsonValue,
+            ...(cobertura ? { cobertura: cobertura as unknown as Prisma.InputJsonValue } : {}),
+          },
         })
 
       if ('leitura' in corpo) {
@@ -139,10 +149,17 @@ export async function usarFerramenta(
       // E21: tempo da ferramenta medido aqui, no servidor
       const ms = msDaFerramenta(performance.now() - inicio)
 
-      await gravar([
-        ...anteriores,
-        { nome: pedido.ferramenta, em: agora.toISOString(), refs: r.refs, ms, ...r.extras },
-      ])
+      // o que o agente pediu com `ler_material` entra na cobertura do turno (turno antigo, sem cobertura, não)
+      const cobertura = lerCobertura(turno.cobertura)
+      await gravar(
+        [
+          ...anteriores,
+          { nome: pedido.ferramenta, em: agora.toISOString(), refs: r.refs, ms, ...r.extras },
+        ],
+        cobertura !== null && r.resultado.ferramenta === 'ler_material'
+          ? registrarLeitura(cobertura, r.resultado.arquivos)
+          : undefined,
+      )
       await tx.consultaDeConhecimento.create({
         data: { finalidade: 'estudio', termos: r.termos, resultados: r.refs, criadaEm: agora },
       })

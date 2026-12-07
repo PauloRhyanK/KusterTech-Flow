@@ -127,6 +127,8 @@ describe('criarDemandaAction: Planejar comigo e o Estúdio (E6)', () => {
       temTela: false,
       planejamentoPesado: true,
       modeloEscolhido: 'codex:gpt-6.2-astra',
+      filaDeContas: [],
+      tetosApiUsd: {},
     })
     expect(criarDemandaMock).not.toHaveBeenCalled()
   })
@@ -190,4 +192,91 @@ describe('criarDemandaAction: quem faz o trabalho (P3e)', () => {
     expect(r.erro).toBeTruthy()
     expect(criarDemandaMock).not.toHaveBeenCalled()
   })
+})
+
+describe('criarDemandaAction: fila de contas', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    obterSessaoMock.mockResolvedValue(sessao)
+    criarDemandaMock.mockResolvedValue({ id: 'd1' })
+    criarIdeiaMock.mockResolvedValue({ ideiaId: 'i1' })
+    moduloAtivoMock.mockReturnValue(false)
+  })
+
+  const comFila = (extra: Record<string, string> = {}) => {
+    const form = formulario({
+      modeloEscolhido: 'claude:opus',
+      'teto:fabrica-api': '50,5',
+      ...extra,
+    })
+    form.append('contas', 'fabrica-api')
+    form.append('contas', 'fabrica-reserva')
+    return form
+  }
+
+  test('sem fila, vai vazia e sem teto', async () => {
+    await expect(criarDemandaAction({}, formulario())).rejects.toThrow('NEXT_REDIRECT')
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ filaDeContas: [], tetosApiUsd: {} }),
+    )
+  })
+
+  test('repassa a fila na ordem e os tetos por conta à demanda', async () => {
+    await expect(criarDemandaAction({}, comFila())).rejects.toThrow('NEXT_REDIRECT:/demandas/d1')
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({
+        filaDeContas: ['fabrica-api', 'fabrica-reserva'],
+        tetosApiUsd: { 'fabrica-api': 50.5 },
+      }),
+    )
+  })
+
+  test('repassa a fila e os tetos à ideia do Estúdio', async () => {
+    moduloAtivoMock.mockImplementation((id: string) => id === 'estudio')
+    await expect(criarDemandaAction({}, comFila({ nivel: 'planejar_comigo' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/estudio/nova?ideia=i1',
+    )
+    expect(criarIdeiaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({
+        filaDeContas: ['fabrica-api', 'fabrica-reserva'],
+        tetosApiUsd: { 'fabrica-api': 50.5 },
+      }),
+    )
+  })
+
+  test('duas chaves: cada uma leva o seu teto', async () => {
+    const form = comFila({ 'teto:fabrica-api-2': '20' })
+    form.append('contas', 'fabrica-api-2')
+    await expect(criarDemandaAction({}, form)).rejects.toThrow('NEXT_REDIRECT:/demandas/d1')
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ tetosApiUsd: { 'fabrica-api': 50.5, 'fabrica-api-2': 20 } }),
+    )
+  })
+
+  test('teto vazio no campo chega ao service como teto que falta', async () => {
+    await expect(criarDemandaAction({}, comFila({ 'teto:fabrica-api': '' }))).rejects.toThrow(
+      'NEXT_REDIRECT:/demandas/d1',
+    )
+    expect(criarDemandaMock).toHaveBeenCalledWith(
+      sujeito,
+      expect.objectContaining({ tetosApiUsd: {} }),
+    )
+  })
+
+  test.each(['muito', 'Infinity', 'NaN'])(
+    'teto %j no campo chega ao service como valor inválido (o service recusa)',
+    async (valor) => {
+      await expect(criarDemandaAction({}, comFila({ 'teto:fabrica-api': valor }))).rejects.toThrow(
+        'NEXT_REDIRECT:/demandas/d1',
+      )
+      const entrada = criarDemandaMock.mock.calls.at(-1)![1] as {
+        tetosApiUsd: Record<string, number>
+      }
+      expect(Number.isFinite(entrada.tetosApiUsd['fabrica-api'])).toBe(false)
+    },
+  )
 })

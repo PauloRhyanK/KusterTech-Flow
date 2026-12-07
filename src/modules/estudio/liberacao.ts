@@ -9,14 +9,18 @@
  * eventos → ideia → linha da ideia → plano mestre, sem a TRAVA_DO_PLANEJAMENTO.
  */
 import { Prisma } from '@prisma/client'
+import { herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { abrirDemanda, TRAVA_DOS_EVENTOS_SQL } from '@/modules/demandas/service'
+import type { EtapaParadaNaPilha } from '@/modules/decidir/model'
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import { respostaDaConsolidacaoSchema } from './contrato'
 import { nivelDaTela } from './model'
 import { liberacoes, seguradaPor, type FilhaNaFoto, type Liberacao } from './plano-mestre'
+import { filhasDescontadas, importantesAbertos } from './etapas-do-roteiro'
+import { textoDaParada } from './roteiro'
 import { consolidarNaTransacao, TRAVA_DA_IDEIA } from './service'
 
 type Tx = Prisma.TransactionClient
@@ -32,7 +36,17 @@ const lista = (ns: readonly number[]) =>
         .join(', ')} e a ${ns.at(-1)}`
 
 /** "A demanda 2 foi liberada: a 1 está no ar." / "…: a 2 e a 3 estão no ar." / "…: o que ela esperava foi respondido." */
-export function mensagemDaLiberacao(ordem: number, anteriores: readonly number[]): string {
+export function mensagemDaLiberacao(
+  ordem: number,
+  anteriores: readonly number[],
+  seguiuSem: readonly number[] = [],
+): string {
+  if (seguiuSem.length > 0) {
+    const sem = `você seguiu sem ${lista([...seguiuSem].sort((a, b) => a - b))}`
+    if (anteriores.length === 0) return `A demanda ${ordem} foi liberada: ${sem}.`
+    const verbo = anteriores.length === 1 ? 'está' : 'estão'
+    return `A demanda ${ordem} foi liberada: ${lista([...anteriores].sort((a, b) => a - b))} ${verbo} no ar e ${sem}.`
+  }
   if (anteriores.length === 0) {
     return `A demanda ${ordem} foi liberada: o que ela esperava foi respondido.`
   }
@@ -89,7 +103,12 @@ async function liberarDoPlano(
     const filhas = (
       await tx.demanda.findMany({ where: { planoMestreId }, select: SELECAO_DA_FILHA })
     ).map(naFoto)
-    const r = liberacoes(filhas, await pendenciasAbertas(tx, ideiaId))
+    // filha de etapa retomada: as anteriores que o dono deixou para trás contam cumpridas (Ruling 24)
+    const r = liberacoes(
+      filhas,
+      await pendenciasAbertas(tx, ideiaId),
+      await filhasDescontadas(tx, planoMestreId, filhas),
+    )
     const ordem = new Map(filhas.map((f) => [f.id, f.ordem]))
     let gravadas = 0
     for (const l of r) if (await gravarLiberacao(tx, ideiaId, l, ordem, agora)) gravadas++
@@ -120,6 +139,7 @@ async function gravarLiberacao(
           noArEm: d.noArEm.toISOString(),
         })),
         pendencias: l.pendencias,
+        ...(l.seguiuSem ? { seguiuSem: l.seguiuSem } : {}),
       },
     },
   })
@@ -131,6 +151,7 @@ async function gravarLiberacao(
       texto: mensagemDaLiberacao(
         ordem.get(l.id) ?? 0,
         l.dependencias.map((d) => ordem.get(d.demandaId) ?? 0),
+        (l.seguiuSem ?? []).map((id) => ordem.get(id) ?? 0),
       ),
       criadaEm: agora,
     },
@@ -183,6 +204,7 @@ async function abrirAUma(planoMestreId: string, ideiaId: string, agora: Date): P
       if (repositorioId === null || !ativos.includes(repositorioId)) {
         throw new ErroDeDominio('Escolha o repositório da demanda.')
       }
+      const herdada = await herdarFilaDaIdeia(tx, ideia)
       const { id } = await abrirDemanda(
         tx,
         {
@@ -194,6 +216,9 @@ async function abrirAUma(planoMestreId: string, ideiaId: string, agora: Date): P
           nivel: nivelDaTela(ideia.nivelDeExecucao),
           planejamentoPesado: ideia.planejamentoPesado,
           modeloEscolhido: ideia.modeloEscolhido,
+          // a fila de contas e os tetos da ideia seguem (sem as contas desligadas); o gasto começa do zero
+          filaDeContas: herdada.filaDeContas,
+          tetosApiUsd: herdada.tetosApiUsd,
           temTela: plano.temTela || plano.telas.length > 0,
           origem: 'flow',
           ...(plano.pedidoPorId ? { usuarioId: plano.pedidoPorId } : {}),
@@ -256,7 +281,8 @@ export async function liberarDemandasDosPlanos(
   let liberadas = 0
   for (const p of aprovados) liberadas += await liberarDoPlano(p.id, p.ideiaId, agora)
   const umas = await db.planoMestre.findMany({
-    where: { estado: 'uma_demanda', ideia: { estado: 'explorando' } },
+    // a `uma` de uma etapa do roteiro abre pela aprovação sozinha da etapa (`abrirEtapasAprovadas`), nunca aqui
+    where: { estado: 'uma_demanda', etapaId: null, ideia: { estado: 'explorando' } },
     select: { id: true, ideiaId: true },
     orderBy: { atualizadoEm: 'asc' },
   })
@@ -274,6 +300,8 @@ export async function filhasSegurasEsperandoODono(): Promise<PlanejamentoEsperan
   const planos = await db.planoMestre.findMany({
     where: {
       estado: 'aprovado',
+      // o plano de uma etapa do roteiro tem o cartão da etapa parada (Ruling 21: um sinal só para o dono)
+      etapaId: null,
       projeto: { arquivadoEm: null },
       demandas: { some: { encerrada: { not: null }, noArEm: null } },
     },
@@ -324,4 +352,51 @@ export async function filhasSegurasEsperandoODono(): Promise<PlanejamentoEsperan
     }
   }
   return cartoes
+}
+
+/**
+ * As etapas de roteiro paradas (spec 3.5): um cartão por etapa, com o motivo em português, até o dono retomar
+ * (`retomarEtapa`). Leitura interna do servidor (sem sujeito), como `filhasSegurasEsperandoODono`: quem expuser
+ * precisa autorizar.
+ */
+export async function etapasParadasEsperandoODono(): Promise<EtapaParadaNaPilha[]> {
+  const etapas = await db.etapaDoRoteiro.findMany({
+    where: {
+      estado: 'parada',
+      roteiro: { estado: 'aprovado', ideia: { estado: 'explorando' } },
+    },
+    orderBy: [{ paradaEm: 'asc' }, { chave: 'asc' }],
+    select: {
+      id: true,
+      chave: true,
+      titulo: true,
+      motivoDaParada: true,
+      paradaEm: true,
+      detalhandoDesde: true,
+      planoMestre: { select: { id: true } },
+      roteiro: {
+        select: {
+          aprovadoEm: true,
+          ideia: { select: { id: true, titulo: true, projeto: { select: { nome: true } } } },
+        },
+      },
+    },
+  })
+  const importantes = new Map<string, number>()
+  for (const e of etapas) {
+    if (e.motivoDaParada === 'importantes_sem_decisao' && e.planoMestre) {
+      importantes.set(e.id, (await importantesAbertos(db, e.planoMestre.id)).length)
+    }
+  }
+  return etapas.map((e) => ({
+    etapaId: e.id,
+    ideiaId: e.roteiro.ideia.id,
+    chave: e.chave,
+    titulo: e.titulo,
+    ideia: e.roteiro.ideia.titulo,
+    projeto: e.roteiro.ideia.projeto?.nome ?? null,
+    motivo: textoDaParada(e.motivoDaParada ?? '', importantes.get(e.id) ?? 0),
+    // as paradas de antes do `paradaEm` (Task 12) ficam no instante mais próximo que se sabe
+    desde: e.paradaEm ?? e.detalhandoDesde ?? e.roteiro.aprovadoEm ?? new Date(0),
+  }))
 }

@@ -255,7 +255,7 @@ const RESUMO_DO_TESTE =
   'Funcionou:\n- o chat responde\n' +
   'Não funcionou:\n- o tutorial guiado não abre'
 
-/** Uma demanda "vai sozinho" com tela que falhou duas vezes no teste: espera `teste_falhou`. */
+/** Uma demanda "vai sozinho" com tela que o teste no navegador reprovou: espera `teste_falhou`. */
 async function demandaComTesteQueFalhou(titulo: string) {
   const { id } = await criarDemanda(admin, {
     projetoId,
@@ -274,20 +274,19 @@ async function demandaComTesteQueFalhou(titulo: string) {
   })
   expect(plano.resultado).toBe('aplicado')
   await enviarDesenho(id)
-  for (const resumo of ['O chat não abre.', RESUMO_DO_TESTE]) {
-    const dev = await daFabrica(id, {
-      tipo: 'etapa_concluida',
-      ator: 'fabrica',
-      dados: { marco: 'desenvolvida' },
-    })
-    expect(dev.resultado).toBe('aplicado')
-    const t = await daFabrica(id, {
-      tipo: 'teste',
-      ator: 'fabrica',
-      dados: { resultado: 'falhou', resumo, capturas: [] },
-    })
-    expect(t.resultado).toBe('aplicado')
-  }
+  const dev = await daFabrica(id, {
+    tipo: 'etapa_concluida',
+    ator: 'fabrica',
+    dados: { marco: 'desenvolvida' },
+  })
+  expect(dev.resultado).toBe('aplicado')
+  // a reprovação vai ao dono na primeira vez
+  const t = await daFabrica(id, {
+    tipo: 'teste',
+    ator: 'fabrica',
+    dados: { resultado: 'falhou', resumo: RESUMO_DO_TESTE, capturas: [] },
+  })
+  expect(t.resultado).toBe('aplicado')
   const d = await db.demanda.findUniqueOrThrow({ where: { id } })
   expect(d.espera).toBe('teste_falhou')
   return { id, chave: await chaveAtual(id) }
@@ -576,13 +575,40 @@ describe('decidir / confirmação (integração)', () => {
 
     const r = await confirmarCartao(admin, cartao.id, AGORA, { fonte: f })
     expect(r.resultado).toBe('confirmado')
-    expect(f.escritas).toEqual([{ tipo: 'mergear', repositorio: REPO, numero: 412 }])
+    // o selo da fila (F2b) antes do merge: o ruleset do main exige em todo merge pela App
+    expect(f.escritas).toEqual([
+      { tipo: 'status', repositorio: REPO, sha: (cartao.conteudo as { head: string }).head },
+      { tipo: 'mergear', repositorio: REPO, numero: 412 },
+    ])
     const ev = await db.eventoDaDemanda.findFirstOrThrow({
       where: { demandaId: id, tipo: 'retomada' },
     })
     expect(ev).toMatchObject({ origem: 'paulo', usuarioId: admin.usuarioId })
     expect(JSON.stringify(ev.dados)).toContain('PR #412 mergeado pelo Flow.')
     expect((await db.demanda.findUniqueOrThrow({ where: { id } })).espera).not.toBe('travada')
+  })
+
+  test('trava com o PR da correção: falha ao gravar o selo não impede o merge', async () => {
+    const id = await novaDemanda('Suporte por IA')
+    expect((await daFabrica(id, triagem('fila_de_agentes'))).resultado).toBe('aplicado')
+    const pr = `https://github.com/${REPO}/pull/412`
+    await daFabrica(id, {
+      tipo: 'travada',
+      ator: 'fabrica',
+      dados: { motivo: 'PR de correção sem CI: revise e faça o merge', url: pr },
+    })
+    const base = criarFonteFixtures()
+    const f = {
+      ...base,
+      gravarStatus: async () => {
+        throw new Error('sem permissão de status')
+      },
+    }
+    const { conversaId } = await abrirItem(admin, await chaveAtual(id), AGORA, { fonte: () => f })
+    const cartao = await cartaoProposto(conversaId)
+    const r = await confirmarCartao(admin, cartao.id, AGORA, { fonte: f })
+    expect(r.resultado).toBe('confirmado')
+    expect(base.escritas).toEqual([{ tipo: 'mergear', repositorio: REPO, numero: 412 }])
   })
 
   test('trava com o PR da correção: a trava nova sem o PR recusa o cartão velho; protegido da config na hora do merge recusa', async () => {
@@ -797,7 +823,7 @@ describe('decidir / confirmação (integração)', () => {
 
     const r = await confirmarCartao(admin, cartao.id, AGORA, { fonte: f })
     expect(r.resultado).toBe('confirmado')
-    expect(f.escritas).toEqual([{ tipo: 'mergear', repositorio: REPO, numero: 412 }])
+    expect(f.escritas.map((e) => e.tipo)).toEqual(['status', 'mergear'])
     expect((await db.cartaoDeFecho.findUniqueOrThrow({ where: { id: cartao.id } })).estado).toBe(
       'CONFIRMADO',
     )
@@ -856,7 +882,7 @@ describe('decidir / confirmação (integração)', () => {
       resultado: 'recusado',
       erro: 'O PR mudou desde a conferência (head c0ffee0). Confira de novo.',
     })
-    expect(f.escritas).toEqual([])
+    expect(f.escritas.filter((e) => e.tipo !== 'status')).toEqual([])
     expect((await cartaoProposto(conversaId)).conteudo).toMatchObject({ head: HEAD_ANTIGO })
   })
 
@@ -924,7 +950,7 @@ describe('decidir / confirmação (integração)', () => {
     const c = await db.cartaoDeFecho.findUniqueOrThrow({ where: { id: cartao.id } })
     expect(c).toMatchObject({ estado: 'PROPOSTO', erro: mensagemDeFalha('sem-permissao') })
     expect(await localizarItem(chaveDaIssue(ISSUE_41), AGORA)).not.toBeNull()
-    expect(f.escritas).toEqual([])
+    expect(f.escritas.filter((e) => e.tipo !== 'status')).toEqual([])
   })
 
   // -------------------------------------------------------------------------------------------

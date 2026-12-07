@@ -62,15 +62,49 @@ describe('proximoPasso', () => {
     ).toBeNull()
   })
 
-  test('entregue sem ninguém para assinar a publicação: trava com motivo, não some', () => {
+  test('entregue sem ninguém para assinar a publicação (PR de sessão, plano pela política): pede a publicação, não trava', () => {
     const p = proximoPasso(
       foto({
         marco: 'entregue',
-        semResponsavel: true,
         parte: { ...foto().parte, estado: 'FEITA', commitAlvo: SHA1 },
       }),
     )
+    expect(p).toEqual({ tipo: 'publicar', commit: SHA1, parte: 'kustertech-flow' })
+  })
+
+  test('parte que ficou "não chegou" só porque ninguém pediu a publicação: o pedido sai agora, sem travar', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        parte: { ...foto().parte, estado: 'NAO_CHEGOU', pedidoId: null, commitAlvo: SHA1 },
+      }),
+    )
+    expect(p).toEqual({ tipo: 'publicar', commit: SHA1, parte: 'kustertech-flow' })
+  })
+
+  test('parte que não chegou depois de publicada (com pedido) continua pedindo o dono', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        parte: { ...foto().parte, estado: 'NAO_CHEGOU', pedidoId: 'p1', commitAlvo: SHA1 },
+      }),
+    )
     expect(p).toMatchObject({ tipo: 'evento', evento: { tipo: 'travada' } })
+  })
+
+  test('quem já estava travada por "ninguém responde pela publicação" é destravada e segue', () => {
+    const p = proximoPasso(
+      foto({
+        marco: 'entregue',
+        espera: 'travada',
+        esperaMotivo:
+          'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.',
+        ultimaTrava: 'travada:rev1:1',
+        travasEmitidas: 1,
+        parte: { ...foto().parte, estado: 'FEITA', commitAlvo: SHA1 },
+      }),
+    )
+    expect(p).toMatchObject({ tipo: 'evento', evento: { tipo: 'destravada' } })
   })
 
   test('replanejando (revisão nova esperando o dono): nada, nem com tudo pronto', () => {
@@ -268,6 +302,77 @@ describe('proximoPasso', () => {
 
   test('no ar: a fila fecha sozinha', () => {
     expect(proximoPasso(foto({ marco: 'no_ar' }))).toBeNull()
+  })
+
+  test('a trava da etapa leva o detalhe estruturado (D3); sem a foto da etapa, só o motivo', () => {
+    const etapas = [
+      {
+        chave: 'a',
+        estado: 'bloqueada' as const,
+        prUrl: PR1,
+        motivo: 'escalar: verificação falhou (código 1)',
+        tentativas: 3,
+      },
+    ]
+    const travaDaEtapa = {
+      chave: 'a',
+      tipo: 'implementacao',
+      instrucoes: 'Exportar a lista.',
+      motivo: 'escalar: verificação falhou (código 1)',
+      prUrl: PR1,
+      falhasTecnicas: 0,
+      correcoes: 2,
+      execucoes: [
+        {
+          finalidade: 'verificar',
+          encerradaEm: new Date('2026-12-04T10:00:00Z'),
+          resultado: { tipo: 'verificacao', sha: 'a', codigo: 1 },
+        },
+      ],
+    }
+    const passo = proximoPasso(foto({ marco: 'desenvolvida', etapas, travaDaEtapa }))
+    expect(passo).toMatchObject({
+      evento: {
+        tipo: 'travada',
+        dados: {
+          detalhe: {
+            etapa: 'a',
+            categoria: 'codigo',
+            objetivo: 'Exportar a lista.',
+            prUrl: PR1,
+            correcoes: 2,
+            tentativas: [{ acao: 'verificar', resultado: 'A verificação falhou (código 1)' }],
+          },
+        },
+      },
+    })
+    const sem = proximoPasso(foto({ marco: 'desenvolvida', etapas }))
+    expect(sem).toMatchObject({ evento: { tipo: 'travada' } })
+    expect((sem as { evento: { dados: object } }).evento.dados).not.toHaveProperty('detalhe')
+  })
+
+  test('o teste no navegador esgotado leva os motivos dos turnos no detalhe', () => {
+    const passo = proximoPasso(
+      foto({
+        marco: 'testada',
+        teste: {
+          possivel: true,
+          esgotado: true,
+          falhas: [
+            {
+              em: new Date('2026-12-04T10:00:00Z'),
+              resultado: { tipo: 'falha_tecnica', motivo: 'o navegador falhou: X' },
+            },
+          ],
+        },
+      }),
+    )
+    expect(passo).toMatchObject({
+      evento: {
+        tipo: 'travada',
+        dados: { detalhe: { etapa: 'teste no navegador', motivo: 'o navegador falhou: X' } },
+      },
+    })
   })
 
   test('etapa bloqueada trava a demanda para o dono; ao destravar, volta', () => {
@@ -634,5 +739,53 @@ describe('telas aprovadas no Estúdio (E10)', () => {
       chave: 'desenho:arq1',
       evento: { tipo: 'desenho_pronto', dados: { arquivoId: 'arq1' } },
     })
+  })
+})
+
+describe('trava da máquina que vai ao dono', () => {
+  const DA_MAQUINA =
+    'a máquina falhou 10 vezes seguidas na verificação: a verificação estourou o tempo'
+  const AO_DONO =
+    'precisa do dono: a máquina continua falhando depois de 3 voltas automáticas (a verificação estourou o tempo)'
+  const travada = (motivoDaEtapa: string, esperaMotivo: string) =>
+    foto({
+      marco: 'planejada',
+      espera: 'travada',
+      esperaMotivo,
+      ultimaTrava: 'travada:rev1:1',
+      travasEmitidas: 1,
+      etapas: [
+        { chave: 'a', estado: 'bloqueada', prUrl: null, motivo: motivoDaEtapa, tentativas: 3 },
+      ],
+    })
+
+  test('a mesma etapa com o mesmo motivo não trava de novo', () => {
+    expect(proximoPasso(travada(DA_MAQUINA, `A etapa "a" travou: ${DA_MAQUINA}`))).toBeNull()
+  })
+
+  test('quando a trava da máquina vai ao dono, a trava é emitida de novo com o motivo novo', () => {
+    const passo = proximoPasso(travada(AO_DONO, `A etapa "a" travou: ${DA_MAQUINA}`))
+    expect(passo).toMatchObject({
+      tipo: 'evento',
+      chave: 'travada:rev1:2',
+      evento: { tipo: 'travada' },
+    })
+  })
+
+  test('já emitida com o motivo do dono: não repete', () => {
+    expect(proximoPasso(travada(AO_DONO, `A etapa "a" travou: ${AO_DONO}`))).toBeNull()
+  })
+})
+
+describe('etapa travada sem motivo', () => {
+  test.each([null, '', '  '])('o texto diz o estado da etapa (motivo %j)', (motivo) => {
+    const passo = proximoPasso(
+      foto({
+        etapas: [{ chave: 'a', estado: 'bloqueada', prUrl: null, motivo, tentativas: 1 }],
+      }),
+    )
+    expect(JSON.stringify(passo)).toContain(
+      'A etapa \\"a\\" travou: ela está no estado \\"bloqueada\\" e não informou o motivo',
+    )
   })
 })

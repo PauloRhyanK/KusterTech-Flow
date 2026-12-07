@@ -9,7 +9,11 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { MAX_TEXTO_DA_MENSAGEM, MAX_TITULO } from '@/modules/estudio/service'
-import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
+import {
+  consolidarNaDemanda,
+  ideiaNasceuDeDemanda,
+  pedirConsolidacao,
+} from '@/modules/estudio/plano-mestre-service'
 import {
   decidirRegistro,
   liberarWeb,
@@ -23,6 +27,7 @@ import {
   pedirEspecialista,
 } from '@/modules/estudio/especialista-service'
 import { PAPEIS_DO_CHIP } from '@/modules/estudio/especialistas'
+import { retomarEtapa } from '@/modules/estudio/roteiro-service'
 import { anexarReuniaoNaIdeia } from '@/modules/estudio/reunioes-da-ideia'
 import { resumirErroParaLog } from '@/modules/github/model'
 
@@ -267,6 +272,12 @@ const consolidarSchema = z.object({
   telas: z.array(z.uuid({ error: 'Tela inválida.' })).max(200, { error: 'Telas demais.' }),
 })
 
+/** O id da ideia quando ela nasceu de uma demanda (a folha dela não pede projeto, repositório nem tela). */
+async function ideiaDeDemanda(bruto: FormDataEntryValue | null): Promise<string | null> {
+  const lido = id.safeParse(bruto)
+  return lido.success && (await ideiaNasceuDeDemanda(lido.data)) ? lido.data : null
+}
+
 const opcional = (v: FormDataEntryValue | null) => (typeof v === 'string' && v !== '' ? v : null)
 
 /**
@@ -278,6 +289,18 @@ export async function consolidarAction(
   form: FormData,
 ): Promise<EstadoDaConversa> {
   const sessao = await exigirSessao()
+  const daDemanda = await ideiaDeDemanda(form.get('ideiaId'))
+  if (daDemanda) {
+    let demandaId: string
+    try {
+      ;({ demandaId } = await consolidarNaDemanda(sessao.sujeito, daDemanda))
+    } catch (erro) {
+      return traduzirErro(erro, 'consolidar a ideia na demanda')
+    }
+    revalidatePath(`/estudio/${daDemanda}`)
+    revalidatePath('/estudio')
+    redirect(`/demandas/${demandaId}`)
+  }
   const lido = consolidarSchema.safeParse({
     ideiaId: form.get('ideiaId'),
     titulo: form.get('titulo') ?? '',
@@ -296,4 +319,31 @@ export async function consolidarAction(
   revalidatePath(`/estudio/${ideiaId}`)
   revalidatePath('/estudio')
   redirect(`/estudio/${ideiaId}/plano`)
+}
+
+const retomarSchema = z.object({
+  ideiaId: z.uuid({ error: 'Ideia inválida.' }),
+  etapaId: z.uuid({ error: 'Etapa inválida.' }),
+})
+
+/** "Retomar" da faixa do roteiro: a etapa parada volta a andar (o service confere permissão e estado). */
+export async function retomarEtapaAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = retomarSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    etapaId: form.get('etapaId'),
+  })
+  if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
+  try {
+    await retomarEtapa(sessao.sujeito.usuarioId, lido.data.etapaId)
+  } catch (erro) {
+    return traduzirErro(erro, 'retomar a etapa')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  revalidatePath('/estudio')
+  revalidatePath('/decidir')
+  return { enviadoEm: Date.now() }
 }

@@ -55,6 +55,76 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(sorted(arquivos), ["LEIA.md", "novo.txt"])
         self.assertEqual(git("log", "-1", "--format=%an", "fabrica/abc", cwd=self.remoto), "Fábrica KusterTech")
 
+    def test_arquivos_mudados_inclui_novo_apagado_e_renomeado(self):
+        (self.remoto.parent / "semente" / "a.txt").write_text("a\n")
+        semente = self.remoto.parent / "semente"
+        git("add", "a.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.preparar()
+        (self.agente(c) / "novo.txt").write_text("x\n")
+        (self.agente(c) / "velho.txt").unlink()
+        (self.agente(c) / "b").mkdir()
+        (self.agente(c) / "a.txt").rename(self.agente(c) / "b" / "ç d.txt")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(
+            set(self.ws.arquivos_mudados(c, "main")), {"novo.txt", "velho.txt", "a.txt", "b/ç d.txt"}
+        )
+
+    def test_commit_local_e_desfazer(self):
+        c = self.preparar()
+        antes = self.ws.head(c)
+        (self.agente(c) / "novo.txt").write_text("x\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        sha = self.ws.commitar_local(c, "teste")
+        self.assertEqual(self.ws.head(c), sha)
+        self.assertNotEqual(sha, antes)
+        self.ws.desfazer_commit_local(c)
+        self.assertEqual(self.ws.head(c), antes)
+        self.assertEqual(self.ws.arquivos_mudados(c, "main"), ["novo.txt"])
+        self.assertEqual(git("branch", "--list", "fabrica/abc", cwd=self.remoto), "")  # nada saiu da máquina
+
+    def test_branch_sem_pr_com_a_base_andando_so_lista_o_que_a_etapa_mudou(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/abc", cwd=semente)
+        (semente / "etapa.txt").write_text("e\n")
+        git("add", "etapa.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/abc", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / "base.txt").write_text("b\n")
+        git("add", "base.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.preparar()  # a branch existe (sobrou de um push sem PR); não há merge da base
+        (self.agente(c) / "etapa.txt").write_text("mudou\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.arquivos_mudados(c, "main"), ["etapa.txt"])
+
+    def test_desfazer_commit_local_mantem_o_merge_da_base(self):
+        semente = self.remoto.parent / "semente"
+        git("checkout", "-qb", "fabrica/abc", cwd=semente)
+        (semente / "etapa.txt").write_text("e\n")
+        git("add", "etapa.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "etapa", cwd=semente)
+        git("push", "-q", "origin", "fabrica/abc", cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+        (semente / "base.txt").write_text("b\n")
+        git("add", "base.txt", cwd=semente)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base", cwd=semente)
+        git("push", "-q", "origin", "main", cwd=semente)
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+        self.ws.levar_ao_agente(c)
+        (self.agente(c) / "etapa.txt").write_text("mudou\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.ws.commitar_local(c, "checagem")
+        self.ws.desfazer_commit_local(c)
+        self.assertNotIn("base.txt", self.ws.arquivos_mudados(c, "main"))  # o que veio da base não vira mudança da etapa
+        sha = self.ws.entregar(c, "fabrica/abc", "entrega", self.url)
+        pais = git("rev-list", "--parents", "-n1", sha, cwd=self.remoto).split()
+        self.assertEqual(len(pais), 3)  # a entrega continua sendo o merge com a base
+
     def test_repositorio_aninhado_criado_pelo_agente_nao_entra(self):
         c = self.preparar()
         (self.agente(c) / "sub" / ".git").mkdir(parents=True)
@@ -116,6 +186,86 @@ class WorkspaceTest(unittest.TestCase):
         c2 = self.preparar(EX2)
         self.assertTrue((self.agente(c2) / "a.txt").exists())
 
+    def _divergir(self, no_branch: dict, na_base: dict):
+        """Branch `fabrica/abc` com `no_branch` e a base `main` andando com `na_base`, as duas no remoto."""
+        trabalho = pathlib.Path(tempfile.mkdtemp()) / "t"
+        git("clone", "-q", str(self.remoto), str(trabalho), cwd=trabalho.parent)
+        cfg = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("checkout", "-qb", "fabrica/abc", cwd=trabalho)
+        for nome, texto in no_branch.items():
+            (trabalho / nome).write_text(texto)
+        git("add", "-A", cwd=trabalho)
+        git(*cfg, "commit", "-qm", "branch", cwd=trabalho)
+        git("push", "-q", "origin", "fabrica/abc", cwd=trabalho)
+        git("checkout", "-q", "main", cwd=trabalho)
+        if not na_base:
+            return
+        for nome, texto in na_base.items():
+            (trabalho / nome).write_text(texto)
+        git("add", "-A", cwd=trabalho)
+        git(*cfg, "commit", "-qm", "base", cwd=trabalho)
+        git("push", "-q", "origin", "main", cwd=trabalho)
+
+    def _base_no_branch(self) -> bool:
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "main", "fabrica/abc"], cwd=self.remoto
+        ).returncode == 0
+
+    def test_juntar_base_sem_conflito_entra_na_entrega(self):
+        self._divergir({"etapa.txt": "e\n"}, {"base.txt": "b\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+        self.ws.levar_ao_agente(c)
+        self.assertTrue((self.agente(c) / "base.txt").exists())
+        self.assertTrue(self.ws.tem_mudancas(c))  # a base juntada, mesmo sem o agente mudar nada
+        self.ws.entregar(c, "fabrica/abc", "fabrica: atualiza com a base", self.url)
+        self.assertTrue(self._base_no_branch())
+        self.assertEqual(self.ws.arquivos_do_diff(c, "main"), ["etapa.txt"])
+
+    def test_juntar_base_com_conflito_entrega_os_marcadores_e_aceita_a_resolucao(self):
+        self._divergir({"LEIA.md": "do branch\n"}, {"LEIA.md": "da base\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), ["LEIA.md"])
+        self.ws.levar_ao_agente(c)
+        self.assertIn("<<<<<<<", (self.agente(c) / "LEIA.md").read_text())
+        (self.agente(c) / "LEIA.md").write_text("da base e do branch\n")
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.conflitos_restantes(c, ["LEIA.md"]), [])
+        self.ws.entregar(c, "fabrica/abc", "fabrica: resolve o conflito", self.url)
+        self.assertTrue(self._base_no_branch())
+        self.assertEqual(git("show", "fabrica/abc:LEIA.md", cwd=self.remoto), "da base e do branch")
+
+    def test_conflito_em_arquivo_com_acento_e_apontado_pelo_nome_real(self):
+        self._divergir({"ação.md": "do branch\n"}, {"ação.md": "da base\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        conflitos = self.ws.juntar_base(c, "main")
+        self.assertEqual(conflitos, ["ação.md"])
+        self.ws.levar_ao_agente(c)
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.conflitos_restantes(c, conflitos), ["ação.md"])
+
+    def test_conflito_sem_resolver_e_apontado(self):
+        self._divergir({"LEIA.md": "do branch\n"}, {"LEIA.md": "da base\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        conflitos = self.ws.juntar_base(c, "main")
+        self.ws.levar_ao_agente(c)
+        self.assertTrue(self.ws.tem_mudancas(c))
+        self.assertEqual(self.ws.conflitos_restantes(c, conflitos), ["LEIA.md"])
+
+    def test_juntar_base_numa_maquina_sem_identidade_do_git(self):
+        # a oficina não tem user.name/email e o git recusa adivinhar: o merge tem que levar o AUTOR, como o commit
+        self._divergir({"etapa.txt": "e\n"}, {"base.txt": "b\n"})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        git("config", "user.useConfigOnly", "true", cwd=self.ws._espelho("dono/repo"))
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+
+    def test_juntar_base_ja_em_dia_nao_muda_nada(self):
+        self._divergir({"etapa.txt": "e\n"}, {})
+        c = self.ws.preparar(self.url, "dono/repo", "fabrica/abc", "main", EX1)
+        self.assertEqual(self.ws.juntar_base(c, "main"), [])
+        self.ws.levar_ao_agente(c)
+        self.assertFalse(self.ws.tem_mudancas(c))
+
     def test_limpar_e_limpar_tudo(self):
         c = self.preparar()
         self.ws.limpar(c)
@@ -162,6 +312,70 @@ class WorkspaceTest(unittest.TestCase):
                 self.preparar()
 
 
+class AgenteEmCaixaTest(unittest.TestCase):
+    def setUp(self):
+        self.agente = workspace.AgenteEmCaixa("fabrica-reserva", "/casa/contas", "fabrica-agente", "/raiz/w2", vaga=2)
+
+    def test_cada_chamada_e_um_docker_run_so_com_o_volume_e_o_login_da_conta(self):
+        chamadas = []
+
+        def espiar(args, *a, **k):
+            chamadas.append(list(args))
+            return subprocess.CompletedProcess(args, 0, b'{"login": true, "assinatura": true}', b"")
+
+        with mock.patch.object(workspace.subprocess, "run", espiar):
+            self.agente.conferir("claude")
+        comando = chamadas[0]
+        self.assertEqual(comando[:2], ["docker", "run"])
+        self.assertEqual(comando[-4:], ["fabrica-agente", "/usr/local/sbin/fabrica-agente", "conferir", "claude"])
+        self.assertEqual(comando[comando.index("--user") + 1], "fabrica-2")
+        montagens = [comando[i + 1] for i, a in enumerate(comando) if a == "-v"]
+        self.assertEqual(montagens, [
+            f"{self.agente.volume}:/srv/fabrica-agente-fabrica-2",
+            "/casa/contas/fabrica-reserva:/home/fabrica-2",
+        ])
+        # nada do aparelho além disso: sem privilégio, sem o socket do Docker, sem rede do host
+        for proibido in ("--privileged", "--network", "--pid", "--cap-add"):
+            self.assertNotIn(proibido, comando)
+        self.assertNotIn("docker.sock", " ".join(comando))
+        self.assertEqual(comando[comando.index("--cap-drop") + 1], "ALL")
+        self.assertIn("no-new-privileges", comando)
+
+    def test_o_comando_do_executor_passa_pela_caixa(self):
+        comando, cwd = self.agente.comando("11111111-1111-4111-8111-111111111111", ["/opt/claude/claude-2", "-p"])
+        self.assertEqual(cwd, "/")
+        self.assertEqual(comando[-4:], ["rodar", "11111111-1111-4111-8111-111111111111", "/opt/claude/claude-2", "-p"])
+        self.assertEqual(comando[:2], ["docker", "run"])
+        # só a caixa do executor leva o rótulo que o `matar` procura
+        self.assertEqual(comando[comando.index("--label") + 1], "fabrica.agente=/raiz/w2")
+        self.assertNotIn("--label", self.agente._prefixo())
+
+    def test_workers_diferentes_tem_volume_e_rotulo_proprios_e_a_mesma_pasta_de_login(self):
+        outro = workspace.AgenteEmCaixa("fabrica-reserva", "/casa/contas", "fabrica-agente", "/raiz/w1", vaga=1)
+        self.assertNotEqual(outro.volume, self.agente.volume)
+        self.assertNotEqual(outro.rotulo, self.agente.rotulo)
+        self.assertEqual(outro.casa, self.agente.casa)
+
+    def test_matar_derruba_so_as_caixas_deste_worker(self):
+        chamadas = []
+
+        def espiar(args, *a, **k):
+            chamadas.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "abc\ndef\n" if args[1] == "ps" else "", "")
+
+        with mock.patch.object(workspace.subprocess, "run", espiar):
+            self.agente.matar()
+        self.assertEqual(chamadas, [
+            ["docker", "ps", "-q", "--filter", "label=fabrica.agente=/raiz/w2"],
+            ["docker", "kill", "abc", "def"],
+        ])
+
+    def test_conta_ou_vaga_invalida_e_recusada(self):
+        for conta, vaga in (("../x", 1), ("root; rm", 1), ("fabrica", 0), ("fabrica", 9)):
+            with self.assertRaises(ValueError):
+                workspace.AgenteEmCaixa(conta, "/casa/contas", "fabrica-agente", "/raiz", vaga=vaga)
+
+
 class AgenteIsoladoTest(unittest.TestCase):
     def setUp(self):
         self.chamadas = []
@@ -178,10 +392,19 @@ class AgenteIsoladoTest(unittest.TestCase):
 
         reserva = workspace.AgenteIsolado("fabrica-reserva", auxiliar="/usr/local/sbin/fabrica-agente")
         with mock.patch.object(workspace.subprocess, "run", responder):
-            self.assertEqual(reserva.conferir("claude"), {"login": True, "assinatura": False})
+            self.assertEqual(reserva.conferir("claude"), {"login": True, "assinatura": False, "api": False})
         self.assertEqual(
             self.chamadas, [["sudo", "-n", "-u", "fabrica-reserva", "/usr/local/sbin/fabrica-agente", "conferir", "claude"]]
         )
+
+    def test_conferir_repassa_o_api_do_auxiliar(self):
+        """Revisão final C1: sem o `api`, a conta da chave nunca seria declarada no agente isolado."""
+        def responder(args, *a, **k):
+            return subprocess.CompletedProcess(args, 0, b'{"login": false, "assinatura": false, "api": true}', b"")
+
+        conta_api = workspace.AgenteIsolado("fabrica-api", auxiliar="/usr/local/sbin/fabrica-agente")
+        with mock.patch.object(workspace.subprocess, "run", responder):
+            self.assertEqual(conta_api.conferir("claude"), {"login": False, "assinatura": False, "api": True})
 
     def test_tudo_passa_pelo_auxiliar_via_sudo(self):
         with mock.patch.object(workspace.subprocess, "run", self.espiar):

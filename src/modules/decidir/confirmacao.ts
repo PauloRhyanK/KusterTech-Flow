@@ -1,3 +1,14 @@
+import {
+  gravarModeloForcado,
+  planejarModeloMaisForte,
+} from '@/modules/fabrica-operacao/modelo-forte-service'
+import { textoDaRetomadaDoMerge } from '@/modules/fabrica-operacao/etapas'
+import { SELO_DA_FILA } from '@/modules/fabrica-operacao/fila-do-main'
+import {
+  descartarParteQueNaoSai,
+  dividirParteQueNaoSai,
+} from '@/modules/fabrica-operacao/parte-que-nao-sai'
+import { responderNoPlanejamento } from '@/modules/fabrica-operacao/planejamento'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
@@ -6,12 +17,14 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import { lerRetratoMaisRecente } from '@/modules/fabrica/queries'
 import {
+  aceitarPedido,
   aprovarDesenho,
   concluirEtapaPeloPaulo,
   decidirDestino,
   encerrarDemanda,
   entregarOQueFunciona,
   pedirAjuste,
+  recusarPedido,
   retomarDemanda,
 } from '@/modules/demandas/service'
 import { jsonCanonico } from '@/modules/demandas/transicoes'
@@ -82,8 +95,12 @@ const EVENTO_DO_EFEITO: Partial<Record<Cartao['acao'], string>> = {
   aprovar_desenho: 'desenho_aprovado',
   ajustar_desenho: 'ajuste_pedido',
   retomar: 'retomada',
+  retomar_mais_forte: 'retomada',
   entregar_parcial: 'entrega_parcial',
   concluir: 'etapa_concluida_pelo_paulo',
+  aceitar_pedido: 'triagem_aceita',
+  ajustar_pedido: 'triagem_aceita',
+  recusar_pedido: 'encerrada_pelo_paulo',
 }
 
 const HORA = new Intl.DateTimeFormat('pt-BR', {
@@ -323,6 +340,19 @@ async function mergearPr(
   }
   if (av.jaMergeado) return { ok: true, encerramento: 'confirmada' }
 
+  // F2b: o selo da fila antes de todo merge pela App; sem ele (permissão, rede) o merge segue, e com o
+  // ruleset ligado o GitHub recusa e o dono vê o motivo
+  try {
+    await fonte.gravarStatus(
+      ref,
+      cartao.head,
+      SELO_DA_FILA.estado,
+      SELO_DA_FILA.contexto,
+      SELO_DA_FILA.descricao,
+    )
+  } catch (erro) {
+    log.warn({ pr: cartao.pr, erro: resumirErroParaLog(erro) }, 'decidir: falha ao gravar o selo')
+  }
   const r = await fonte.mergearPullRequest(ref, cartao.numero, cartao.head)
   if (r.resultado === 'mergeado') return { ok: true, encerramento: 'confirmada' }
   if (r.motivo === 'nao_mergeavel') return { ok: false, erro: NAO_MERGEAVEL }
@@ -338,7 +368,7 @@ async function mergearPr(
  */
 async function retomarDepoisDoMerge(sujeito: Sujeito, demandaId: string, numero: number) {
   try {
-    await retomarDemanda(sujeito, demandaId, `PR #${numero} mergeado pelo Flow.`)
+    await retomarDemanda(sujeito, demandaId, textoDaRetomadaDoMerge(numero))
   } catch (erro) {
     if (!(erro instanceof ErroDeDominio)) throw erro
     log.info({ demandaId, motivo: erro.message }, 'decidir: retomada depois do merge não coube')
@@ -375,15 +405,55 @@ async function aplicarEfeito(
       case 'pedir_ajuste':
         await pedirAjuste(sujeito, efeito.demandaId, efeito.versao, efeito.texto)
         return { ok: true, encerramento: 'confirmada' }
-      case 'retomar':
+      case 'retomar': {
+        // o modelo mais forte (D7): conferido antes (sem conta que o rode, a retomada nem acontece) e gravado só
+        // depois que a retomada passou
+        const forte = efeito.maisForte
+          ? await planejarModeloMaisForte(sujeito, efeito.demandaId)
+          : null
         await retomarDemanda(sujeito, efeito.demandaId, efeito.resposta)
+        if (forte) await gravarModeloForcado(forte)
         return { ok: true, encerramento: 'confirmada' }
+      }
       case 'entregar_parcial': {
         const { filhaId } = await entregarOQueFunciona(sujeito, efeito.demandaId)
         return { ok: true, encerramento: 'confirmada', depois: depoisDaEntregaParcial(filhaId) }
       }
       case 'concluir_etapa':
         await concluirEtapaPeloPaulo(sujeito, efeito.demandaId, efeito.chave)
+        return { ok: true, encerramento: 'confirmada' }
+      case 'dividir_parte':
+        await dividirParteQueNaoSai(sujeito, efeito.demandaId, efeito.resposta, new Date())
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'O planejador vai propor a parte dividida em uma versão nova do plano.',
+        }
+      case 'descartar_parte':
+        await descartarParteQueNaoSai(sujeito, efeito.demandaId, new Date())
+        return { ok: true, encerramento: 'confirmada' }
+      case 'explicar_de_novo':
+        // a mensagem do dono na conversa de planejamento: o planejador propõe uma versão nova do plano
+        await responderNoPlanejamento(
+          sujeito,
+          efeito.demandaId,
+          { texto: efeito.texto },
+          new Date(),
+        )
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'A Fábrica vai ler a sua explicação e propor uma versão nova do plano.',
+        }
+      case 'aceitar_pedido':
+        await aceitarPedido(sujeito, efeito.demandaId, efeito.descricao)
+        return {
+          ok: true,
+          encerramento: 'confirmada',
+          depois: 'A Fábrica começa o planejamento do pedido.',
+        }
+      case 'recusar_pedido':
+        await recusarPedido(sujeito, efeito.demandaId, efeito.resposta ?? null, new Date())
         return { ok: true, encerramento: 'confirmada' }
       case 'responder_issue':
       case 'mergear_pr': {

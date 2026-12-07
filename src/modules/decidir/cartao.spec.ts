@@ -1,3 +1,4 @@
+import { RESPOSTA_DA_RECUSA_DA_SESSAO } from '@/modules/fabrica-operacao/etapas'
 import { describe, expect, it } from 'vitest'
 import { ErroDeDominio } from '@/lib/erros'
 import {
@@ -86,14 +87,26 @@ describe('ACOES_POR_TIPO', () => {
     expect(ACOES_POR_TIPO).toEqual({
       pedido: ['destino', 'guardar', 'recusar'],
       nao_classificada: ['destino', 'guardar', 'recusar'],
+      triagem: ['aceitar_pedido', 'ajustar_pedido', 'recusar_pedido'],
       desenho: ['aprovar_desenho', 'ajustar_desenho'],
       decisao_da_fabrica: ['responder'],
       fim_de_fase: ['aprovar_e_mergear', 'pedir_mudanca'],
-      trava: ['retomar', 'entregar_parcial', 'encerrar', 'aprovar_e_mergear'],
+      trava: [
+        'retomar',
+        'retomar_mais_forte',
+        'entregar_parcial',
+        'encerrar',
+        'aprovar_e_mergear',
+        'dividir',
+        'descartar',
+        'explicar',
+      ],
       concluir_etapa: ['concluir'],
       // O aviso da publicação não fecha por cartão: resolve-se na tela Publicação.
       publicacao: [],
       planejamento: [],
+      // A etapa parada do Estúdio retoma no próprio cartão.
+      etapa_parada: [],
       // Reunião e conflito (K2) respondem-se no próprio cartão, sem conversa.
       reuniao: [],
       conflito: [],
@@ -228,7 +241,7 @@ describe('trava com o PR da correção', () => {
     })
   })
 
-  it('no PR da demanda, fora do permitido é só o caminho protegido da Fábrica', () => {
+  it('no PR da demanda, fora do permitido é só a credencial (06/12/2026)', () => {
     expect(
       arquivosForaDoPermitido(
         [
@@ -236,12 +249,14 @@ describe('trava com o PR da correção', () => {
           '.fabrica/config.json',
           '.claude/x.md',
           '.warren/y',
+          '.env',
+          'apps/web/.env.local',
           'front/a.ts',
           '.github/ci.yml',
         ],
         null,
       ),
-    ).toEqual(['.fabrica/config.json', '.claude/x.md', '.warren/y'])
+    ).toEqual(['.env', 'apps/web/.env.local'])
   })
 
   it('avaliarMerge da demanda aceita CI ausente e cobra o protegido não dito', () => {
@@ -259,8 +274,11 @@ describe('trava com o PR da correção', () => {
     }
     expect(avaliarMerge(base)).toEqual({ ok: true, jaMergeado: false })
     expect(
+      avaliarMerge({ ...base, pr: { ...base.pr, arquivos: ['front/a.ts', '.env.local'] } }),
+    ).toEqual({ ok: false, motivo: 'O PR mexe em .env.local e o cartão não disse.' })
+    expect(
       avaliarMerge({ ...base, pr: { ...base.pr, arquivos: ['front/a.ts', '.claude/x.md'] } }),
-    ).toEqual({ ok: false, motivo: 'O PR mexe em .claude/x.md e o cartão não disse.' })
+    ).toEqual({ ok: true, jaMergeado: false })
   })
 })
 
@@ -813,8 +831,10 @@ describe('casaGlob (como globs.casa_glob da Fábrica)', () => {
 describe('protegidos do repositório no PR da trava', () => {
   it('arquivosForaDoPermitido soma os fixos da Fábrica e os da config do repositório', () => {
     expect(
-      arquivosForaDoPermitido(['front/a.ts', 'infra/deploy.sh', '.claude/x.md'], null, ['infra/']),
-    ).toEqual(['infra/deploy.sh', '.claude/x.md'])
+      arquivosForaDoPermitido(['front/a.ts', 'infra/deploy.sh', '.env', '.claude/x.md'], null, [
+        'infra/',
+      ]),
+    ).toEqual(['infra/deploy.sh', '.env'])
   })
 
   it('avaliarMerge cobra o protegido da config que o cartão não disse', () => {
@@ -850,5 +870,277 @@ describe('protegidosDaConfig (como config_do_repo da Fábrica)', () => {
     expect(protegidosDaConfig('[]')).toBeNull()
     expect(protegidosDaConfig('{"protegidos": "infra/"}')).toBeNull()
     expect(protegidosDaConfig('{"protegidos": ["", "a"]}')).toBeNull()
+  })
+})
+
+describe('ações do cartão da trava v2 (D5, D6, D7)', () => {
+  const comCartao = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada' }),
+    trava: {
+      pergunta: 'p',
+      recomendacao: null,
+      acoes: [
+        { chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' },
+        { chave: 'retomar_com_instrucao', rotulo: 'Tentar de novo com uma instrução' },
+        { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+      ],
+      prUrl: null,
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+  const SEM_PR: ContextoDoItem = { pr: null }
+
+  it('"com uma instrução" pede o texto e monta o cartão de retomar', () => {
+    expect(cartaoDaRespostaRapida(comCartao(), SEM_PR, 'retomar_com_instrucao')).toEqual({
+      faltam: ['resposta'],
+      base: { acao: 'retomar' },
+    })
+    const r = validarCartao(comCartao(), SEM_PR, { acao: 'retomar', resposta: ' use X ' })
+    expect(r).toEqual({ ok: true, cartao: { acao: 'retomar', resposta: 'use X' } })
+  })
+
+  it('"modelo mais forte" vira a retomada que força o modelo', () => {
+    const r = cartaoDaRespostaRapida(comCartao(), SEM_PR, 'retomar_mais_forte')
+    expect(r).toEqual({ cartao: { acao: 'retomar_mais_forte', resposta: null } })
+    expect(
+      efeitoDoCartao(comCartao(), { acao: 'retomar_mais_forte', resposta: 'cuidado com Y' }),
+    ).toEqual({ tipo: 'retomar', demandaId: 'd1', resposta: 'cuidado com Y', maisForte: true })
+  })
+
+  it('o mais forte só vale onde o cartão o oferece', () => {
+    const legado = itemDeDemanda('trava', { espera: 'travada' })
+    expect(validarCartao(legado, SEM_PR, { acao: 'retomar_mais_forte' }).ok).toBe(false)
+    const semForte = comCartao()
+    semForte.trava!.acoes = semForte.trava!.acoes.filter((a) => a.chave !== 'retomar_mais_forte')
+    expect(validarCartao(semForte, SEM_PR, { acao: 'retomar_mais_forte' }).ok).toBe(false)
+    expect(() => efeitoDoCartao(semForte, { acao: 'retomar_mais_forte', resposta: null })).toThrow(
+      ErroDeDominio,
+    )
+  })
+})
+
+describe('ações do cartão do PR de sessão (F2b)', () => {
+  const sessao = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada', prDaTrava: 7 }),
+    trava: {
+      pergunta: 'p',
+      recomendacao: null,
+      acoes: [
+        { chave: 'aprovar_e_mergear', rotulo: 'Aprovar e mergear' },
+        { chave: 'recusar_sessao', rotulo: 'Recusar' },
+      ],
+      prUrl: 'https://github.com/o/r/pull/7',
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+  const COM_PR: ContextoDoItem = {
+    pr: {
+      url: 'https://github.com/o/r/pull/7',
+      numero: 7,
+      head: 'a'.repeat(40),
+      fora: [],
+      ci: 'ausente',
+    },
+  }
+
+  it('aprovar e mergear monta o merge do PR lido', () => {
+    expect(cartaoDaRespostaRapida(sessao(), COM_PR, 'aprovar_e_mergear')).toEqual({
+      cartao: {
+        acao: 'aprovar_e_mergear',
+        pr: 'https://github.com/o/r/pull/7',
+        numero: 7,
+        head: 'a'.repeat(40),
+        protegidos: [],
+      },
+    })
+  })
+
+  it('recusar vira a retomada com a recusa do dono', () => {
+    expect(cartaoDaRespostaRapida(sessao(), COM_PR, 'recusar_sessao')).toEqual({
+      cartao: { acao: 'retomar', resposta: RESPOSTA_DA_RECUSA_DA_SESSAO },
+    })
+  })
+
+  it('o mais forte, dividir e explicar não valem', () => {
+    for (const acao of ['retomar_mais_forte', 'dividir', 'explicar']) {
+      expect(validarCartao(sessao(), COM_PR, { acao, texto: 'x' }).ok, acao).toBe(false)
+    }
+  })
+})
+
+describe('ações do cartão "Esta parte não sai" (F3)', () => {
+  const parte = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada' }),
+    trava: {
+      pergunta: 'Esta parte não sai. Como seguimos?',
+      recomendacao: 'Recomendo: dividir em partes menores.',
+      acoes: [
+        { chave: 'dividir', rotulo: 'Dividir mais' },
+        { chave: 'adiar', rotulo: 'Adiar' },
+        { chave: 'descartar', rotulo: 'Descartar' },
+      ],
+      prUrl: null,
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+
+  it('"Dividir mais" pede o texto opcional e vira o pedido ao planejador', () => {
+    expect(cartaoDaRespostaRapida(parte(), SEM_PR, 'dividir')).toEqual({
+      faltam: ['resposta'],
+      base: { acao: 'dividir' },
+    })
+    expect(validarCartao(parte(), SEM_PR, { acao: 'dividir', resposta: '  ' })).toEqual({
+      ok: true,
+      cartao: { acao: 'dividir', resposta: null },
+    })
+    expect(efeitoDoCartao(parte(), { acao: 'dividir', resposta: 'tela antes' })).toEqual({
+      tipo: 'dividir_parte',
+      demandaId: 'd1',
+      resposta: 'tela antes',
+    })
+    expect(efeitoDoCartao(parte(), { acao: 'dividir', resposta: null })).toEqual({
+      tipo: 'dividir_parte',
+      demandaId: 'd1',
+    })
+  })
+
+  it('"Descartar" vira o descarte da parte', () => {
+    expect(cartaoDaRespostaRapida(parte(), SEM_PR, 'descartar')).toEqual({
+      cartao: { acao: 'descartar' },
+    })
+    expect(efeitoDoCartao(parte(), { acao: 'descartar' })).toEqual({
+      tipo: 'descartar_parte',
+      demandaId: 'd1',
+    })
+  })
+
+  it('dividir e descartar só valem onde o cartão os oferece; o agente legado não os propõe', () => {
+    const legado = itemDeDemanda('trava', { espera: 'travada' })
+    expect(validarCartao(legado, SEM_PR, { acao: 'dividir' }).ok).toBe(false)
+    expect(validarCartao(legado, SEM_PR, { acao: 'descartar' }).ok).toBe(false)
+    expect(() => efeitoDoCartao(legado, { acao: 'descartar' })).toThrow(ErroDeDominio)
+    expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('dividir')
+    expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('descartar')
+  })
+})
+
+describe('"Explicar de novo" na trava da demanda inteira', () => {
+  const SEM_PR: ContextoDoItem = { pr: null }
+  const travada = (): ItemDaPilha => ({
+    ...itemDeDemanda('trava', { espera: 'travada' }),
+    trava: {
+      pergunta: 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?',
+      recomendacao: null,
+      acoes: [
+        { chave: 'explicar', rotulo: 'Explicar de novo' },
+        { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+      ],
+      prUrl: null,
+      fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+      tecnico: 'b',
+    },
+  })
+
+  it('pede o texto, que é obrigatório, e vira a mensagem do dono no planejamento', () => {
+    expect(cartaoDaRespostaRapida(travada(), SEM_PR, 'explicar')).toEqual({
+      faltam: ['texto'],
+      base: { acao: 'explicar' },
+    })
+    expect(validarCartao(travada(), SEM_PR, { acao: 'explicar', texto: ' falta a tela ' })).toEqual(
+      { ok: true, cartao: { acao: 'explicar', texto: 'falta a tela' } },
+    )
+    expect(efeitoDoCartao(travada(), { acao: 'explicar', texto: 'falta a tela' })).toEqual({
+      tipo: 'explicar_de_novo',
+      demandaId: 'd1',
+      texto: 'falta a tela',
+    })
+  })
+
+  it('texto vazio é recusado com um motivo claro', () => {
+    expect(validarCartao(travada(), SEM_PR, { acao: 'explicar', texto: '   ' })).toEqual({
+      ok: false,
+      motivo: 'Escreva o que a Fábrica deve fazer.',
+    })
+    expect(validarCartao(travada(), SEM_PR, { acao: 'explicar' }).ok).toBe(false)
+  })
+
+  it('só vale onde o cartão o oferece; o agente legado não o propõe', () => {
+    const legado = itemDeDemanda('trava', { espera: 'travada' })
+    expect(validarCartao(legado, SEM_PR, { acao: 'explicar', texto: 'x' }).ok).toBe(false)
+    expect(acoesDoItem('trava', SEM_PR, 'travada')).not.toContain('explicar')
+  })
+})
+
+describe('pedido de usuário em triagem (F4)', () => {
+  const triagem = () => ({
+    ...itemDeDemanda('triagem', { espera: 'triagem' }),
+    analiseDoPedido: {
+      analise: 'a',
+      falhou: false,
+      recomendacao: 'Recomendo aceitar o pedido como veio.',
+      acoes: [
+        { chave: 'aceitar_pedido' as const, rotulo: 'Aceitar' },
+        { chave: 'ajustar_pedido' as const, rotulo: 'Ajustar e aceitar' },
+        { chave: 'recusar_pedido' as const, rotulo: 'Recusar' },
+      ],
+      textoAjustado: null,
+      respostaAoUsuario: 'Já existe.',
+    },
+  })
+
+  it('aceitar fecha direto; ajustar pede o texto; recusar pede a resposta (editável)', () => {
+    expect(cartaoDaRespostaRapida(triagem(), SEM_PR, 'aceitar_pedido')).toEqual({
+      cartao: { acao: 'aceitar_pedido' },
+    })
+    expect(cartaoDaRespostaRapida(triagem(), SEM_PR, 'ajustar_pedido')).toEqual({
+      faltam: ['texto'],
+      base: { acao: 'ajustar_pedido' },
+    })
+    expect(cartaoDaRespostaRapida(triagem(), SEM_PR, 'recusar_pedido')).toEqual({
+      faltam: ['resposta'],
+      base: { acao: 'recusar_pedido' },
+    })
+  })
+
+  it('ajustar com texto vazio é recusado com a mensagem clara', () => {
+    for (const texto of [undefined, '', '   ']) {
+      expect(validarCartao(triagem(), SEM_PR, { acao: 'ajustar_pedido', texto })).toEqual({
+        ok: false,
+        motivo: 'Escreva o texto ajustado do pedido.',
+      })
+    }
+    expect(
+      validarCartao(triagem(), SEM_PR, { acao: 'ajustar_pedido', texto: 'a'.repeat(4001) }),
+    ).toEqual({ ok: false, motivo: LIMITE })
+  })
+
+  it('os efeitos: aceitar, aceitar com a descrição nova e recusar com a resposta', () => {
+    const item = triagem()
+    expect(efeitoDoCartao(item, { acao: 'aceitar_pedido' })).toEqual({
+      tipo: 'aceitar_pedido',
+      demandaId: 'd1',
+    })
+    expect(efeitoDoCartao(item, { acao: 'ajustar_pedido', texto: 'CSV' })).toEqual({
+      tipo: 'aceitar_pedido',
+      demandaId: 'd1',
+      descricao: 'CSV',
+    })
+    expect(efeitoDoCartao(item, { acao: 'recusar_pedido', resposta: 'Já existe.' })).toEqual({
+      tipo: 'recusar_pedido',
+      demandaId: 'd1',
+      resposta: 'Já existe.',
+    })
+    expect(efeitoDoCartao(item, { acao: 'recusar_pedido', resposta: null })).toEqual({
+      tipo: 'recusar_pedido',
+      demandaId: 'd1',
+    })
+    // as ações da triagem não valem em outro item
+    expect(validarCartao(itemDeDemanda('pedido'), SEM_PR, { acao: 'aceitar_pedido' })).toEqual({
+      ok: false,
+      motivo: NAO_VALE,
+    })
   })
 })

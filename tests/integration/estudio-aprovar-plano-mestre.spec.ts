@@ -21,6 +21,7 @@ import {
   repositorio,
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
+import { cifraDeTeste } from './chave-de-teste'
 
 const modulos = vi.hoisted(() => ({ fabrica: true }))
 vi.mock('@/lib/modulos', async (original) => {
@@ -105,6 +106,51 @@ describe('aprovar o plano mestre (E14a)', () => {
     expect(ultima).toMatchObject({ autor: 'sistema', texto: MENSAGEM_DA_APROVACAO })
     // o evento `criada` de cada filha (motor v2 pelo `abrirDemanda`)
     expect(await db.eventoDaDemanda.count({ where: { tipo: 'criada' } })).toBe(4)
+  })
+
+  test('as filhas herdam a fila de contas e os tetos da ideia', async () => {
+    await db.contaDeExecucao.create({
+      data: {
+        chave: 'fabrica-api',
+        tipo: 'api',
+        chaveApiCifrada: cifraDeTeste(),
+        executor: 'claude',
+        rotulo: 'Chave de API',
+        ordem: 9,
+        ligada: true,
+        modeloPadrao: 'sonnet',
+        modelos: ['opus', 'sonnet', 'haiku'],
+      },
+    })
+    const p = await planoPronto(a)
+    await db.ideia.update({
+      where: { id: p.ideiaId },
+      data: {
+        filaDeContas: ['fabrica-reserva', 'fabrica-api'],
+        tetosApiUsd: { 'fabrica-api': 12.5 },
+      },
+    })
+    await aprovar(p)
+    const fs = await filhas(p.planoMestreId)
+    expect(fs).toHaveLength(4)
+    for (const f of fs) {
+      expect(f.filaDeContas).toEqual(['fabrica-reserva', 'fabrica-api'])
+      expect(f.tetosApiUsd).toEqual({ 'fabrica-api': 12.5 })
+    }
+  })
+
+  test('conta da fila que não está mais ligada sai da herança das filhas', async () => {
+    const p = await planoPronto(a)
+    await db.ideia.update({
+      where: { id: p.ideiaId },
+      data: { filaDeContas: ['fabrica-reserva', 'fabrica'], tetosApiUsd: { 'fabrica-api': 12.5 } },
+    })
+    await db.contaDeExecucao.update({ where: { chave: 'fabrica' }, data: { ligada: false } })
+    await aprovar(p)
+    for (const f of await filhas(p.planoMestreId)) {
+      expect(f.filaDeContas).toEqual(['fabrica-reserva'])
+      expect(f.tetosApiUsd).toEqual({})
+    }
   })
 
   test('só a 1 nasce liberada, com o registro da aprovação', async () => {

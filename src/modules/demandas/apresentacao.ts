@@ -156,6 +156,7 @@ export const TEXTO_DA_ESPERA: Record<Exclude<Espera, 'concluir_etapa'>, string> 
   decidir_destino: 'Decidir destino',
   travada: 'Travada',
   teste_falhou: 'Teste falhou',
+  triagem: 'Triagem do pedido',
 }
 
 const TEXTO_DO_MARCO: Record<Marco, string> = {
@@ -967,9 +968,15 @@ export function faixaDaEspera(d: DemandaEmEspera, agora: Date): FaixaDaEspera | 
         ...(pergunta ? { responder: true as const } : {}),
       }
     }
+    case 'triagem':
+      return {
+        titulo: 'Pedido de usuário em triagem',
+        contexto: 'A Fábrica analisa o pedido; a decisão de seguir ou não aparece no Decidir.',
+        acoes: [],
+      }
     case 'teste_falhou':
       return {
-        titulo: 'O teste no navegador falhou duas vezes',
+        titulo: 'O teste no navegador reprovou',
         contexto: d.esperaMotivo ?? '',
         acoes: ['retomar'],
       }
@@ -1073,6 +1080,8 @@ const TEXTO_DO_EVENTO: Record<string, string> = {
   anexo: 'Anexo recebido',
   triagem: 'Triagem feita',
   triagem_falhou: 'A triagem falhou',
+  triagem_bug_claro: 'A Fábrica viu um defeito claro e seguiu para o planejamento',
+  triagem_aceita: 'Pedido aceito por você',
   destino_decidido: 'Destino escolhido',
   plano_criado: 'Plano criado',
   plano_entregue: 'Plano entregue',
@@ -1126,6 +1135,10 @@ export function textoDoEvento(tipo: string, dados: unknown): string {
     return `Retomada com resposta: ${curta}`
   }
   if (tipo === 'migrada' && typeof d.texto === 'string') return d.texto
+  // a análise que fez o pedido seguir sem o dono fica na página da demanda (spec 4.13)
+  if (tipo === 'triagem_bug_claro' && typeof d.analise === 'string' && d.analise.trim()) {
+    return `${TEXTO_DO_EVENTO.triagem_bug_claro}: ${d.analise.trim()}`
+  }
   if (tipo === 'urgencia_alterada') {
     return d.urgente === true ? 'Marcada como urgente' : 'Voltou à fila normal'
   }

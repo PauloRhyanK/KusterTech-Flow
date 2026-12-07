@@ -1,3 +1,4 @@
+import { lerAnaliseGravada } from '@/modules/fabrica-operacao/analise'
 import { autorizar, exigirPermissao, ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
@@ -9,9 +10,13 @@ import { lerRetratoMaisRecente, obterRetratoMaisRecente } from '@/modules/fabric
 import { avisosParaODecidir } from '@/modules/fila-de-publicacao/queries'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { PLANO_EM_CURSO } from '@/modules/inicio/model'
-import { triagemSchema } from '@/modules/demandas/contrato'
+import { detalheDaTravaSchema, triagemSchema } from '@/modules/demandas/contrato'
+import { contarResolvidosSozinhos, inicioDoDiaEmSaoPaulo } from '@/modules/fabrica-operacao/falhas'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
-import { filhasSegurasEsperandoODono } from '@/modules/estudio/liberacao'
+import {
+  etapasParadasEsperandoODono,
+  filhasSegurasEsperandoODono,
+} from '@/modules/estudio/liberacao'
 import {
   reunioesParaODecidir,
   type ConflitoDeReunioes,
@@ -34,6 +39,7 @@ import {
   chaveValida,
   montarPilha,
   type AvisoDaPublicacaoNaPilha,
+  type EtapaParadaNaPilha,
   type DecisaoDoRetrato,
   type DemandaEsperando,
   type ItemDaPilha,
@@ -65,6 +71,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       etapas: true,
       descricao: true,
       triagem: true,
+      analiseDoPedido: true,
       projeto: { select: { nome: true } },
       repositorio: { select: { nomeCompleto: true } },
       _count: { select: { arquivos: { where: { tipo: 'ANEXO', apagadoEm: null } } } },
@@ -88,6 +95,15 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
     }),
   )
   const desfecho = new Map(eventos.map((e) => [e.demandaId, desfechoDaTrava(e.dados)] as const))
+  // os fatos da trava do motor v2 (D3); torto ou ausente, a trava aparece como antes
+  const detalhe = new Map(
+    eventos.map((e) => {
+      const lido = detalheDaTravaSchema.safeParse(
+        (e.dados as { detalhe?: unknown } | null)?.detalhe,
+      )
+      return [e.demandaId, lido.success ? lido.data : null] as const
+    }),
+  )
   return linhas.map((d) => {
     const triagem = triagemSchema.safeParse(d.triagem)
     return {
@@ -102,6 +118,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       esperaMotivo: d.esperaMotivo,
       urlDaTrava: urlDaTrava.get(d.id) ?? null,
       desfecho: desfecho.get(d.id) ?? null,
+      detalheDaTrava: detalhe.get(d.id) ?? null,
       esperaDesde: d.esperaDesde ?? d.atualizadaEm,
       versaoDoDesenho: d.versaoDoDesenho,
       etapaAtual: d.etapaAtual,
@@ -119,6 +136,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
             plano: triagem.data.plano ?? null,
           }
         : null,
+      analiseDoPedido: lerAnaliseGravada(d.analiseDoPedido),
     }
   })
 }
@@ -195,6 +213,20 @@ export async function planejamentosNaPilha(
 }
 
 /**
+ * As etapas paradas dos roteiros do Estúdio (spec 3.5), com o módulo ativo. `null` quando a leitura falhou: a
+ * pilha segue sem elas.
+ */
+export async function etapasNaPilha(): Promise<EtapaParadaNaPilha[] | null> {
+  if (!moduloAtivo('estudio')) return []
+  try {
+    return await etapasParadasEsperandoODono()
+  } catch (erro) {
+    log.error({ erro: resumirErroParaLog(erro) }, 'decidir: etapas paradas não lidas')
+    return null
+  }
+}
+
+/**
  * O que saiu das reuniões (K2) e espera o dono: decisões e regras por reunião e os conflitos entre reuniões. Só
  * com o módulo do conhecimento e para quem lê o conhecimento; falha de leitura não derruba a pilha.
  */
@@ -247,6 +279,7 @@ export async function localizarItem(
   const planejamentos = chave.startsWith('planejamento:')
     ? ((await planejamentosNaPilha(agora)) ?? [])
     : []
+  const etapas = chave.startsWith('etapa:') ? ((await etapasNaPilha()) ?? []) : []
   const nomes = await nomesDosProjetos([...new Set(decisoes.map((d) => d.repo))])
   // Só a marca de encerrada tira o item; ela já foi conferida acima.
   const { itens, ocultos } = montarPilha({
@@ -254,6 +287,7 @@ export async function localizarItem(
     decisoes,
     publicacoes,
     planejamentos,
+    etapas,
     marcas: [],
     agora,
     nomeDoProjeto: (repo) => nomes.get(repo.toLowerCase()) ?? null,
@@ -297,21 +331,44 @@ export interface PilhaDoDecidir {
   conversas: Record<string, string>
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias (do último retrato). */
   resolvidasSemVoce: number
+  /** Etapas com falha da máquina hoje que a Fábrica resolveu tentando de novo (D9). */
+  resolvidosSozinhosHoje: number
+}
+
+/** D9: as execuções encerradas hoje; a regra pura acha as falhas da máquina seguidas de sucesso. */
+export async function resolvidosSozinhosHoje(agora: Date): Promise<number> {
+  const execucoes = await db.execucaoOperacional.findMany({
+    where: { encerradaEm: { gte: inicioDoDiaEmSaoPaulo(agora) } },
+    select: { etapaId: true, resultado: true, encerradaEm: true },
+  })
+  return contarResolvidosSozinhos(
+    execucoes.flatMap((x) => (x.encerradaEm ? [{ ...x, encerradaEm: x.encerradaEm }] : [])),
+  )
 }
 
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
-  const [demandas, recebido, lidas, planejamentosLidos, { reunioes, conflitos }] =
-    await Promise.all([
-      demandasEsperando(),
-      obterRetratoMaisRecente(sujeito),
-      publicacoesNaPilha(agora),
-      planejamentosNaPilha(agora),
-      reunioesNaPilha(sujeito),
-    ])
+  const [
+    demandas,
+    recebido,
+    lidas,
+    planejamentosLidos,
+    { reunioes, conflitos },
+    sozinhos,
+    etapasLidas,
+  ] = await Promise.all([
+    demandasEsperando(),
+    obterRetratoMaisRecente(sujeito),
+    publicacoesNaPilha(agora),
+    planejamentosNaPilha(agora),
+    reunioesNaPilha(sujeito),
+    resolvidosSozinhosHoje(agora),
+    etapasNaPilha(),
+  ])
   const publicacoes = lidas ?? []
   const planejamentos = planejamentosLidos ?? []
+  const etapas = etapasLidas ?? []
   const decisoes = decisoesDoRetrato(recebido?.retrato ?? null)
   const nomes = await nomesDosProjetos([...new Set(decisoes.map((d) => d.repo))])
   const nomeDoProjeto = (repo: string) => nomes.get(repo.toLowerCase()) ?? null
@@ -324,6 +381,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     planejamentos,
     reunioes,
     conflitos,
+    etapas,
     marcas: [],
     agora,
     nomeDoProjeto,
@@ -353,6 +411,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     planejamentos,
     reunioes,
     conflitos,
+    etapas,
     marcas: linhas.map((c) => ({
       chave: c.chave,
       encerrada: c.encerradaEm !== null,
@@ -373,6 +432,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     guardados,
     conversas,
     resolvidasSemVoce: resolvidasNaSemana(recebido?.retrato.arbitragens, agora),
+    resolvidosSozinhosHoje: sozinhos,
   }
 }
 

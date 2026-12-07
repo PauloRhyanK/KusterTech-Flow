@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fila de contas (desenho)</title>
+    <style>
+      /* Tokens do tema escuro (src/app/globals.css). Só o desenho. */
+      :root {
+        --background: #0b1120; --surface: #121a2c; --surface-subtle: #0f1728; --surface-elevated: #1a2338;
+        --text-primary: #e8efff; --text-secondary: #a7b4c9; --text-tertiary: #7e8da6;
+        --border: #26334a; --border-strong: #34445f; --tech: #5b8ff9; --sucesso: #72d9a2;
+        --atencao: #f2b85b; --erro: #f28b82; --execucao: #b49ae8;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--background); color: var(--text-primary); font: 14px/1.5 Inter, system-ui, sans-serif; padding: 28px 16px 64px; }
+      .quadro { max-width: 1080px; margin: 0 auto 56px; }
+      .rotulo { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-tertiary); margin: 0 0 12px; }
+      .lado { display: grid; grid-template-columns: 1fr 360px; gap: 24px; align-items: start; }
+      .cartao { border-radius: 16px; border: 1px solid var(--border); background: var(--surface); padding: 18px; margin-bottom: 14px; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      h2 { font-size: 15px; margin: 0 0 10px; }
+      .meta { font-size: 12px; color: var(--text-tertiary); }
+      .ajuda { font-size: 12px; color: var(--text-secondary); margin: 4px 0 0; }
+      .campo-rotulo { font-size: 13px; font-weight: 600; margin: 16px 0 6px; display: block; }
+      .entrada { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--text-secondary); font-size: 14px; }
+      .seletor { display: flex; justify-content: space-between; align-items: center; }
+      .seletor::after { content: "▾"; color: var(--text-tertiary); }
+      .fila { border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface-subtle); padding: 6px; }
+      .item { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; }
+      .item + .item { border-top: 1px solid var(--border); }
+      .ordem { color: var(--text-tertiary); font-size: 12px; text-align: center; }
+      .acoes { display: flex; gap: 4px; }
+      .acao { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); color: var(--text-tertiary); display: grid; place-items: center; font-size: 13px; }
+      .adicionar { margin-top: 6px; padding: 8px 10px; color: var(--tech); font-size: 13px; }
+      .selo { font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text-secondary); white-space: nowrap; }
+      .selo.chave { border-color: color-mix(in srgb, var(--atencao) 60%, var(--border)); color: var(--atencao); }
+      .selo.agora { border-color: color-mix(in srgb, var(--sucesso) 60%, var(--border)); color: var(--sucesso); }
+      .teto { display: grid; grid-template-columns: auto 120px; gap: 10px; align-items: center; margin-top: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--atencao) 45%, var(--border)); background: color-mix(in srgb, var(--atencao) 8%, var(--surface)); }
+      .botao { padding: 9px 16px; border-radius: 10px; background: var(--tech); color: #0b1120; font-weight: 600; font-size: 13px; border: 0; margin-top: 18px; }
+      .linha { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; }
+      .linha + .linha { border-top: 1px solid var(--border); }
+      .barra { height: 6px; border-radius: 99px; background: var(--surface-elevated); overflow: hidden; margin-top: 8px; }
+      .barra > i { display: block; height: 100%; width: 25%; background: var(--atencao); }
+      .aviso { display: flex; gap: 10px; font-size: 13px; color: var(--text-secondary); padding: 6px 0; }
+      .aviso b { color: var(--text-primary); font-weight: 500; }
+      .aviso time { color: var(--text-tertiary); margin-left: auto; white-space: nowrap; }
+      .nota { border-left: 3px solid var(--tech); padding: 8px 12px; color: var(--text-secondary); font-size: 13px; background: var(--surface-subtle); border-radius: 0 10px 10px 0; }
+      .celular { width: 360px; border-radius: 28px; border: 1px solid var(--border-strong); background: var(--background); padding: 18px 14px; }
+      @media (max-width: 900px) { .lado { grid-template-columns: 1fr; } .celular { width: 100%; } }
+    </style>
+  </head>
+  <body>
+    <!-- 1. Nova demanda / ideia do Estúdio -->
+    <section class="quadro">
+      <p class="rotulo">1 · Nova demanda (e ideia do Estúdio) — a fila aparece depois que um modelo é escolhido</p>
+      <div class="lado">
+        <div class="cartao">
+          <h1>Nova demanda</h1>
+          <span class="campo-rotulo">Quem faz o trabalho</span>
+          <div class="entrada seletor">Claude · Opus</div>
+
+          <span class="campo-rotulo">Contas, em ordem</span>
+          <div class="fila">
+            <div class="item">
+              <span class="ordem">1</span><span>Claude reserva</span><span class="selo">assinatura</span>
+              <span class="acoes"><span class="acao">↑</span><span class="acao">↓</span><span class="acao">✕</span></span>
+            </div>
+            <div class="item">
+              <span class="ordem">2</span><span>Chave de API</span><span class="selo chave">paga por uso</span>
+              <span class="acoes"><span class="acao">↑</span><span class="acao">↓</span><span class="acao">✕</span></span>
+            </div>
+          </div>
+          <div class="adicionar">+ Adicionar conta</div>
+          <p class="ajuda">Usa a primeira com cota. Quando ela volta, volta para ela.</p>
+
+          <div class="teto">
+            <span>Gastar até <span class="meta">(chave de API)</span></span>
+            <div class="entrada">US$ 50</div>
+          </div>
+
+          <button class="botao">Criar demanda</button>
+        </div>
+
+        <div>
+          <p class="meta" style="margin:0 0 8px">Sem modelo escolhido ("A Fábrica escolhe"): o bloco de contas não aparece — igual a hoje.</p>
+          <p class="meta" style="margin:0 0 8px">"Adicionar conta" lista só as contas ligadas do mesmo executor do modelo.</p>
+          <p class="meta" style="margin:0 0 8px">O campo do teto só aparece com a chave na fila, e é obrigatório.</p>
+          <div class="nota">Sem fila (lista vazia), tudo continua como hoje e a chave nunca é usada.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Tela da demanda -->
+    <section class="quadro">
+      <p class="rotulo">2 · Tela da demanda — cartão "Contas" na coluna lateral</p>
+      <div class="lado">
+        <div class="cartao">
+          <h2>Contas</h2>
+          <div class="linha">
+            <span>Rodando agora: Chave de API</span>
+            <span class="selo agora">ativa</span>
+          </div>
+          <div class="linha" style="display:block">
+            <div style="display:flex;justify-content:space-between"><span>Chave de API · US$ 12,40 de 50</span><span class="meta">Mudar</span></div>
+            <div class="barra"><i></i></div>
+          </div>
+          <div class="linha" style="display:block">
+            <span class="meta">Fila: Claude reserva → Chave de API</span>
+          </div>
+          <div class="linha" style="display:block">
+            <div class="aviso"><b>Passou para a chave de API</b><span>reserva sem cota até 15h</span><time>13:02</time></div>
+            <div class="aviso"><b>Voltou para Claude reserva</b><time>ontem 18:40</time></div>
+          </div>
+        </div>
+
+        <div>
+          <p class="meta" style="margin:0 0 8px">Outros estados da primeira linha:</p>
+          <div class="cartao" style="padding:12px 14px">
+            <div class="linha"><span>Rodando agora: Claude reserva</span><span class="selo agora">ativa</span></div>
+            <div class="linha"><span>Esperando: chave chegou ao teto</span><span class="selo chave">teto</span></div>
+            <div class="linha"><span>Esperando a cota voltar às 15h</span><span class="selo">sem cota</span></div>
+          </div>
+          <div class="nota">"Mudar" abre o mesmo bloco de contas e teto da criação. Subir o teto destrava a demanda que esperava.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Celular -->
+    <section class="quadro">
+      <p class="rotulo">3 · Celular — mesmo cartão, empilhado</p>
+      <div class="celular">
+        <div class="cartao">
+          <h2>Contas</h2>
+          <div class="linha"><span>Rodando agora: Chave de API</span><span class="selo agora">ativa</span></div>
+          <div class="linha" style="display:block">
+            <div>US$ 12,40 de 50</div>
+            <div class="barra"><i></i></div>
+          </div>
+          <div class="aviso"><b>Passou para a chave de API</b><time>13:02</time></div>
+        </div>
+      </div>
+    </section>
+  </body>
+</html>

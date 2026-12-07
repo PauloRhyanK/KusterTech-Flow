@@ -4,6 +4,7 @@
  * curso e das revisões do plano. Função pura; a página só desenha.
  */
 import type { EstadoDaRevisao } from './turnos'
+import { avisoQuePara, type AvisoQuePara } from './avisos-do-planejamento'
 
 export type PassoDaTrilha = 'entender' | 'decidir' | 'plano' | 'critica' | 'aprovar'
 export const PASSOS: readonly PassoDaTrilha[] = [
@@ -95,6 +96,8 @@ export interface Tela {
   respondidas: { pergunta: string; resposta: string }[]
   pergunta: (MensagemLida & { pergunta: NonNullable<MensagemLida['pergunta']> }) | null
   ultimoAviso: string | null
+  /** O aviso que para o planejamento até o dono responder; null quando o último aviso só informa. */
+  avisoQuePara: AvisoQuePara | null
   pensando: boolean
   plano: PlanoNaTela | null
   /** O dono pode aprovar esta versão exata. */
@@ -223,7 +226,10 @@ export function montarTela(e: EntradaDaTela): Tela {
   const pensando =
     !e.encerrada &&
     (e.turnoEmCurso !== null ||
-      (pergunta === null && aprovar === null && ultimoAviso === null && passo !== 'aprovado'))
+      (pergunta === null &&
+        aprovar === null &&
+        avisoQuePara(ultimoAviso) === null &&
+        passo !== 'aprovado'))
   return {
     passo,
     encerrada: e.encerrada === true,
@@ -231,6 +237,7 @@ export function montarTela(e: EntradaDaTela): Tela {
     respondidas,
     pergunta,
     ultimoAviso,
+    avisoQuePara: avisoQuePara(ultimoAviso),
     pensando,
     plano,
     aprovar,
@@ -252,13 +259,25 @@ export type EsperaDoDono =
       objetivo: string | null | undefined
       /** Versão com mudança no meio do caminho: onde ela entra. */
       mudanca: string | null
+      /** Por que a versão voltou para o dono em vez de seguir sozinha (motivos da política). */
+      porQue: string[]
+      desde: Date
+    }
+  | {
+      /** O planejamento parou e avisou (falhas seguidas, versões inválidas, crítico insatisfeito). */
+      momento: 'aviso'
+      texto: string
+      /** Os problemas da última versão, quando a conferência automática apontou algum. */
+      contexto: string
       desde: Date
     }
 
 /** O que a conversa espera do dono agora e desde quando; null quando não espera nada dele. */
 export function esperaDoDono(
   tela: Tela,
-  datas: { pergunta: Date | null; revisao: Date | null },
+  datas: { pergunta: Date | null; revisao: Date | null; aviso?: Date | null },
+  /** Calculado por quem lê o banco (precisa das etapas e dos achados com gravidade). */
+  porQue: string[] = [],
 ): EsperaDoDono | null {
   // `pensando` é a vez da Fábrica (inclui o turno em curso, quando a pergunta ainda está na tela)
   if (tela.encerrada || tela.pensando) return null
@@ -273,12 +292,28 @@ export function esperaDoDono(
       desde: datas.pergunta,
     }
   }
-  if (tela.aprovar === null || datas.revisao === null) return null
+  if (tela.aprovar === null || datas.revisao === null) {
+    // só o aviso que para o planejamento espera o dono; o que só informa não entra
+    if (tela.ultimoAviso === null || tela.avisoQuePara === null || !datas.aviso) return null
+    const contexto =
+      tela.avisoQuePara === 'invalido'
+        ? (tela.plano?.problemas ?? [])
+        : tela.avisoQuePara === 'critico'
+          ? (tela.plano?.achados ?? [])
+          : []
+    return {
+      momento: 'aviso',
+      texto: tela.ultimoAviso,
+      contexto: contexto.join('\n'),
+      desde: datas.aviso,
+    }
+  }
   return {
     momento: 'aprovar',
     numero: tela.aprovar.numero,
     objetivo: tela.plano?.objetivo,
     mudanca: tela.plano?.mudanca ?? null,
+    porQue,
     desde: datas.revisao,
   }
 }

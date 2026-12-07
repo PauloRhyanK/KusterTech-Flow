@@ -38,6 +38,19 @@ LIMITE_LEITURA_BYTES = 65536
 IDADE_MAXIMA_RESIDUO_S = 2 * 60 * 60
 ROTULO = "fabrica.verif=1"
 PREFIXO_ROTULO_ID = "fabrica.verif.id="
+# F2b: o worker que chama a verificação grava aqui a raiz dele; na partida ele remove só o que tem o rótulo dele
+VARIAVEL_DONO = "FABRICA_DONO_DA_VERIFICACAO"
+PREFIXO_ROTULO_DONO = "fabrica.dono="
+# Cache de pacotes por repositório (npm, pnpm, pip, corepack, yarn): o worker grava aqui a pasta do repositório; sem ela,
+# cada verificação baixa todas as dependências do zero. Os gerenciadores conferem a integridade pelo lockfile.
+VARIAVEL_CACHE = "FABRICA_CACHE_DA_VERIFICACAO"
+ENV_DO_CACHE = (
+    "npm_config_cache=/cache/npm",
+    "npm_config_store_dir=/cache/pnpm-store",
+    "PIP_CACHE_DIR=/cache/pip",
+    "COREPACK_HOME=/cache/corepack",
+    "YARN_CACHE_FOLDER=/cache/yarn",
+)
 HOSTS_NEUTRALIZADOS = ("host.docker.internal:127.0.0.1", "gateway.docker.internal:127.0.0.1")
 LIMITE_AVISOS = 1000
 TIMEOUT_DOCKER_S = 120
@@ -58,7 +71,7 @@ _CPUS = re.compile(r"[0-9]{1,2}(\.[0-9]{1,2})?")
 # Qualquer posição da chave conta (substring), não só o começo.
 _PROIBIDAS_SEMPRE = ("GH_", "GITHUB_", "WARREN", "ANTHROPIC")
 _PROIBIDAS_FORA_DE_SERVICO = ("TOKEN", "SECRET", "PASSWORD")
-_CHAVES_DO_CONTEINER = {"imagem", "env", "servicos", "memoria", "cpus", "pids", "shell", "rede", "preparo"}
+_CHAVES_DO_CONTEINER = {"imagem", "env", "servicos", "memoria", "cpus", "pids", "shell", "rede", "preparo", "prazo"}
 
 
 class _ConfigInvalida(Exception):
@@ -112,6 +125,10 @@ def _validar_conteiner(conteiner) -> dict:
     rede = conteiner.get("rede", "internet")
     if rede not in ("internet", "isolada"):
         raise _ConfigInvalida("rede")
+    # segundos que a verificação do repositório pode levar (None: o padrão de quem chama)
+    prazo = conteiner.get("prazo")
+    if prazo is not None and (not isinstance(prazo, int) or isinstance(prazo, bool) or not 60 <= prazo <= 7200):
+        raise _ConfigInvalida("prazo")
     env = _env_valido(conteiner.get("env", {}), "env", False)
     # preparo do repositório (instalar dependências etc.), roda antes de todo comando de verificação
     preparo = conteiner.get("preparo", "")
@@ -152,6 +169,7 @@ def _validar_conteiner(conteiner) -> dict:
         "shell": shell,
         "rede": rede,
         "preparo": preparo.strip(),
+        "prazo": prazo,
     }
 
 
@@ -327,13 +345,26 @@ def _env_flags(env: dict) -> list[str]:
     return flags
 
 
+def _cache() -> list[str]:
+    """O volume e as variáveis do cache de pacotes, quando o worker indicou uma pasta que existe."""
+    pasta = os.environ.get(VARIAVEL_CACHE, "").strip()
+    if not pasta or not os.path.isdir(pasta):
+        return []
+    flags = ["-v", "%s:/cache" % pasta]
+    for par in ENV_DO_CACHE:
+        flags += ["-e", par]
+    return flags
+
+
 def _usuario() -> str:
     """`uid:gid` do despachante: os arquivos gravados em /w ficam com o dono dele."""
     return "%d:%d" % (os.getuid(), os.getgid())
 
 
 def _rotulos(ident: str) -> list[str]:
-    return ["--label", ROTULO, "--label", PREFIXO_ROTULO_ID + ident]
+    rotulos = ["--label", ROTULO, "--label", PREFIXO_ROTULO_ID + ident]
+    dono = os.environ.get(VARIAVEL_DONO, "").strip()
+    return rotulos + (["--label", PREFIXO_ROTULO_DONO + dono] if dono else [])
 
 
 # Leitura em streaming com buffer limitado
@@ -408,6 +439,7 @@ def verificar(
         config = _validar_conteiner(conteiner)
     except _ConfigInvalida as erro:
         return _resposta(sha, CODIGO_ENTRADA_INVALIDA, "config de contêiner inválida: %s" % erro, interno=True)
+    timeout_s = config["prazo"] or timeout_s
 
     avisos: list[str] = []
     ambiente_git = _exportar.ambiente_git()
@@ -511,6 +543,7 @@ def verificar(
                 + ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
                 + ["--pids-limit", str(config["pids"]), "--memory", config["memoria"], "--cpus", config["cpus"]]
                 + ["--tmpfs", "/tmp:rw,exec", "-e", "CI=1", "-e", "HOME=/tmp/home", "-e", "LANG=C.UTF-8", "-e", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"]
+                + _cache()
                 + _env_flags(config["env"])
                 + ["-v", "%s:/w" % src, "-w", "/w", config["imagem"], config["shell"], "-lc"]
                 + ['mkdir -p "$HOME" && ' + (config["preparo"] + " || exit $?\n" if config["preparo"] else "") + comando]

@@ -3,6 +3,7 @@ import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
 import { montarPainel, type DadosDoPainel, type Painel } from './painel'
+import { FALHAS_PARA_O_PROBLEMA_DA_MAQUINA, problemaDaMaquina } from './falhas'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
 import { voltaDaCotaClaude } from './roteamento'
 import { contextoDeContas, semCotaAte } from './service'
@@ -46,9 +47,13 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
                     estado: true,
                     motivo: true,
                     proximaTentativaEm: true,
+                    falhasDeAmbiente: true,
+                    atualizadaEm: true,
+                    // a aberta (se houver) e a última encerrada (a categoria da trava olha para ela)
                     execucoes: {
-                      where: { encerradaEm: null },
-                      select: { iniciadaEm: true },
+                      orderBy: { iniciadaEm: 'desc' },
+                      take: 3,
+                      select: { iniciadaEm: true, encerradaEm: true, resultado: true },
                     },
                   },
                 },
@@ -65,6 +70,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         nome: true,
         ultimoSinalEm: true,
         toolkit: true,
+        aparelho: { select: { nome: true, portatil: true } },
         execucoes: {
           where: { encerradaEm: null },
           take: 1,
@@ -100,6 +106,20 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
     semCotaAte(db, agora),
   ])
   const executores = new Map(cartoes.map((c) => [c.chave, c.executor]))
+  // as últimas execuções encerradas de cada máquina: falhas de ambiente seguidas a marcam com problema (D2)
+  const problemas = new Map(
+    await Promise.all(
+      workers.map(async (w) => {
+        const ultimas = await db.execucaoOperacional.findMany({
+          where: { worker: { nome: w.nome }, encerradaEm: { not: null } },
+          orderBy: { encerradaEm: 'desc' },
+          take: FALHAS_PARA_O_PROBLEMA_DA_MAQUINA,
+          select: { resultado: true },
+        })
+        return [w.nome, problemaDaMaquina(ultimas.map((u) => u.resultado))] as const
+      }),
+    ),
+  )
 
   const dados: DadosDoPainel = {
     demandas: demandas.map((d) => ({
@@ -112,7 +132,15 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         estado: e.estado as EstadoDaEtapa,
         motivo: e.motivo,
         proximaTentativaEm: e.proximaTentativaEm,
-        execucaoDesde: e.execucoes[0]?.iniciadaEm ?? null,
+        execucaoDesde: e.execucoes.find((x) => x.encerradaEm === null)?.iniciadaEm ?? null,
+        ultimoResultado:
+          e.execucoes
+            .filter((x) => x.encerradaEm !== null)
+            .sort((a, b) => b.encerradaEm!.getTime() - a.encerradaEm!.getTime())[0]?.resultado ??
+          null,
+        falhasDeAmbiente: e.falhasDeAmbiente,
+        // não há o instante da primeira falha de ambiente: vale a última mudança da etapa
+        atualizadaEm: e.atualizadaEm,
       })),
     })),
     maquinas: workers.map((w) => {
@@ -127,6 +155,8 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
           : null,
         toolkit: resumoDoToolkit(lerToolkitGuardado(w.toolkit)),
         troca: ex ? etiquetaDaTroca(ex.conta, ex.contaPrevista, executores) : null,
+        problema: problemas.get(w.nome) ?? null,
+        aparelho: w.aparelho,
       }
     }),
     noArHoje: noAr,

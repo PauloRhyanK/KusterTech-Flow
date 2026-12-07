@@ -17,7 +17,7 @@ export async function obterModeloDaDemanda(
 ): Promise<ModeloDaDemanda | null> {
   const d = await db.demanda.findUnique({
     where: { id: demandaId },
-    select: { modeloEscolhido: true },
+    select: { modeloEscolhido: true, filaDeContas: true },
   })
   if (!d?.modeloEscolhido) return null
   // o mesmo recorte do roteamento: ligadas no Flow e, delas, as declaradas por algum worker ativo
@@ -34,6 +34,13 @@ export async function obterModeloDaDemanda(
     }),
   ])
   const declaradas = new Set(todas.map((c) => c.chave))
-  const situacao = situacaoDoModeloEscolhido(d.modeloEscolhido, ligadas, declaradas, semCota, agora)
+  const situacao = situacaoDoModeloEscolhido(
+    d.modeloEscolhido,
+    ligadas,
+    declaradas,
+    semCota,
+    agora,
+    d.filaDeContas,
+  )
   return situacao && { situacao, temEtapaEsperando: pendentes > 0 }
 }

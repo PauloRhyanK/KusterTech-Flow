@@ -30,11 +30,17 @@ import {
   AnexoPendente,
   ehGravacao,
   enviarAnexo,
+  enviarPacote,
   IMAGEM_RECUSADA,
+  ListaDoQueNaoEntrou,
   lerDuracao,
   mimeDoArquivo,
   type Anexo,
+  vaiParaPacote,
 } from './anexo'
+import type { NaoEntrou } from '@/modules/estudio/pacote'
+import type { DemandaNoPainel } from '@/modules/estudio/painel-queries'
+import { EmAndamento } from './em-andamento'
 
 export interface IdeiaDaCentral {
   id: string
@@ -42,6 +48,8 @@ export interface IdeiaDaCentral {
   origem: string
   estado: EstadoDaIdeia
   projeto: string | null
+  /** Título da demanda ligada à ideia, se houver. */
+  demandaTitulo?: string | null
   /** Já no rótulo da tela ("Claude · Opus"). */
   parceiro: string
   selo: { texto: string; tom: TomDeEstado }
@@ -119,7 +127,13 @@ function origemDaIdeia(i: IdeiaDaCentral): string {
   return `${origem} · ${i.projeto ?? 'sem projeto ainda'}`
 }
 
-export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
+export function Central({
+  ideias,
+  emAndamento = [],
+}: {
+  ideias: IdeiaDaCentral[]
+  emAndamento?: DemandaNoPainel[]
+}) {
   const [estado, acao, enviando] = useActionState<EstadoDaCentral, FormData>(criarIdeiaAction, {})
   const [origem, setOrigem] = useState<Origem>('ideia')
   const caixa = useRef<HTMLTextAreaElement>(null)
@@ -129,20 +143,29 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
   const [anexo, setAnexo] = useState<Anexo | null>(null)
   const [consentimento, setConsentimento] = useState('')
   const [erroDoAnexo, setErroDoAnexo] = useState<string | null>(null)
+  // o que o servidor recusou num pacote que não entrou (mostrado com o erro)
+  const [foraDoPacote, setForaDoPacote] = useState<NaoEntrou[]>([])
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
   // ideia já criada cujo anexo não subiu: tentar de novo só reenvia o arquivo
   const [ideiaCriada, setIdeiaCriada] = useState<string | null>(null)
   const ocupado = enviando || enviandoAnexo
   const erro = erroDoAnexo ?? estado.erro
 
-  const escolherArquivo = async (f: File | undefined) => {
+  const escolherArquivos = async (fs: File[]) => {
+    const f = fs[0]
     if (!f) return
     setErroDoAnexo(null)
-    const mime = mimeDoArquivo(f)
-    if (mime.startsWith('image/')) {
+    setForaDoPacote([])
+    if (fs.every((x) => mimeDoArquivo(x).startsWith('image/'))) {
       setErroDoAnexo(IMAGEM_RECUSADA)
       return
     }
+    // um .zip ou vários arquivos viram um pacote da ideia, como na conversa
+    if (vaiParaPacote(fs)) {
+      setAnexo({ tipo: 'pacote', arquivos: fs })
+      return
+    }
+    const mime = mimeDoArquivo(f)
     const duracaoSeg = ehGravacao(mime) ? await lerDuracao(f) : null
     setAnexo({ tipo: 'arquivo', arquivo: f, mime, duracaoSeg })
   }
@@ -170,7 +193,14 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         ideiaId = r.ideiaId
         setIdeiaCriada(ideiaId)
       }
-      const falha = await enviarAnexo(ideiaId, anexo, consentimento)
+      let falha: string | null
+      if (anexo.tipo === 'pacote') {
+        const r = await enviarPacote(ideiaId, anexo.arquivos)
+        falha = r.erro
+        setForaDoPacote(r.erro === null ? [] : r.naoEntraram)
+      } else {
+        falha = await enviarAnexo(ideiaId, anexo, consentimento)
+      }
       if (falha !== null) {
         setErroDoAnexo(falha)
         return
@@ -225,6 +255,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
               aoTirar={() => {
                 setAnexo(null)
                 setErroDoAnexo(null)
+                setForaDoPacote([])
               }}
             />
           ) : null}
@@ -233,11 +264,12 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
               ref={seletor}
               type="file"
               accept={ACEITOS}
+              multiple
               aria-label="Arquivo para anexar"
               className="sr-only"
               tabIndex={-1}
               onChange={(e) => {
-                void escolherArquivo(e.target.files?.[0])
+                void escolherArquivos([...(e.target.files ?? [])])
                 e.target.value = ''
               }}
             />
@@ -278,6 +310,7 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
             {erro}
           </p>
         ) : null}
+        {erroDoAnexo !== null ? <ListaDoQueNaoEntrou naoEntraram={foraDoPacote} /> : null}
       </form>
 
       <div
@@ -301,9 +334,9 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
         </Link>
       </div>
 
-      <section aria-labelledby="estudio-continuar" className="mt-[22px]">
-        <h2 id="estudio-continuar" className="text-base font-semibold text-text-primary">
-          Continuar
+      <section aria-labelledby="estudio-conversas" className="mt-[22px]">
+        <h2 id="estudio-conversas" className="text-base font-semibold text-text-primary">
+          Conversas
         </h2>
         {ideias.length === 0 ? (
           <EstadoVazio
@@ -327,6 +360,11 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
                   </span>
                   <span className="flex flex-wrap gap-x-2.5 gap-y-1 text-xs text-text-secondary sm:col-start-1">
                     <span>{origemDaIdeia(i)}</span>
+                    {i.demandaTitulo ? (
+                      <span className="max-w-[28ch] truncate" title={i.demandaTitulo}>
+                        {i.demandaTitulo}
+                      </span>
+                    ) : null}
                     <span>{i.linha}</span>
                     <span>{i.ha}</span>
                   </span>
@@ -340,6 +378,8 @@ export function Central({ ideias }: { ideias: IdeiaDaCentral[] }) {
           </ul>
         )}
       </section>
+
+      <EmAndamento demandas={emAndamento} />
     </div>
   )
 }

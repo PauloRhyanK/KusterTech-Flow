@@ -1,0 +1,13 @@
+# Rodada da noite da Fábrica (unit de usuário do devops). Ver "Rodada da noite" em fabrica/worker/README.md.
+# Usa o token e a config do worker principal; os repositórios vêm de ~/fabrica-2/rodada.env (FABRICA_RODADA_REPOS).
+[Unit]
+Description=Rodada da noite da Fábrica (suíte inteira sobre o main)
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/fabrica-2/worker.env
+EnvironmentFile=-%h/fabrica-2/rodada.env
+ExecStart=/usr/bin/python3 -I -B %h/fabrica-2/kit/fabrica/worker/rodada_da_noite.py
+# várias suítes em fila, cada uma com o prazo da própria config (e uma segunda vez quando fica vermelha)
+TimeoutStartSec=12h

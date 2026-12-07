@@ -56,9 +56,15 @@ def _baixar_urllib(url, headers, destino, timeout=300):
 
 
 class ClienteFlow:
-    def __init__(self, base_url: str, token: str, transporte=None, baixar=None):
+    def __init__(
+        self, base_url: str, token: str, transporte=None, baixar=None, vaga: int | None = None,
+        isolamento: str | None = None,
+    ):
+        """`vaga`: o token é o do aparelho e este worker é a vaga dele (`<token>.<vaga>`). `isolamento`: `caixa`
+        avisa o Flow de que o login das contas é do aparelho (vários workers usam a mesma conta)."""
         self.base = base_url.rstrip("/")
-        self._token = token
+        self._token = f"{token}.{vaga}" if vaga else token
+        self._isolamento = isolamento
         self._transporte = transporte or _transporte_urllib
         self._baixar = baixar or _baixar_urllib
 
@@ -122,6 +128,8 @@ class ClienteFlow:
             extras["X-Fabrica-Toolkit"] = toolkit
         if contas is not None:
             extras["X-Fabrica-Contas"] = contas
+        if self._isolamento:
+            extras["X-Fabrica-Isolamento"] = self._isolamento
         _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)
         tarefa = r.get("tarefa")
         return tarefa if isinstance(tarefa, dict) else None
@@ -220,6 +228,24 @@ class ClienteFlow:
         if 400 <= status < 500 and status not in TRANSITORIOS:
             raise ResultadoRecusado(f"POST resultado do conserto: HTTP {status}")
         raise FlowIndisponivel(f"POST resultado do conserto: HTTP {status}")
+
+    # ------------------------------------------------------------ rodada da noite
+
+    def enviar_rodada(self, envio: dict) -> dict:
+        """`{repo, sha, codigo, comando, saida}` da suíte inteira sobre o main. Devolve `{resultado, demandaId}`."""
+        status, r = self._chamar("POST", "/api/fabrica/operacao/rodadas", envio)
+        if status == 200 and isinstance(r, dict):
+            return r
+        if 400 <= status < 500 and status not in TRANSITORIOS:
+            raise ResultadoRecusado(f"POST rodada da noite: HTTP {status}")
+        raise FlowIndisponivel(f"POST rodada da noite: HTTP {status}")
+
+    def rodadas_vermelhas(self) -> list[dict]:
+        """`[{repo, sha}]`: os repositórios cuja última rodada ficou vermelha e o commit que falhou."""
+        status, r = self._chamar("GET", "/api/fabrica/operacao/rodadas")
+        if status == 200 and isinstance(r, dict) and isinstance(r.get("vermelhas"), list):
+            return [v for v in r["vermelhas"] if isinstance(v, dict) and isinstance(v.get("repo"), str)]
+        raise FlowIndisponivel(f"GET rodadas vermelhas: HTTP {status}")
 
     # ------------------------------------------------------------ conhecimento (K2)
 

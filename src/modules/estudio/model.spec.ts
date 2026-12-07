@@ -3,6 +3,7 @@ import type { ContaLigada } from '@/modules/fabrica-operacao/roteamento'
 import {
   siteParaAbrir,
   configuracaoAberta,
+  contasDoTurno,
   descricaoDaIdeia,
   ehOrigemExterna,
   ehPedidoDoCliente,
@@ -20,6 +21,8 @@ import {
   parceirosDaTela,
   podeLerOEscopoMarcado,
   podeConsolidar,
+  podeLevarAoEstudio,
+  textoDaIdeiaDaDemanda,
   projetoServeAoEscopo,
   resumoDaIdeia,
   vezDoDesenho,
@@ -36,6 +39,7 @@ const depois = (min: number) => new Date(AGORA.getTime() + min * 60_000)
 const CLAUDE: ContaLigada = {
   chave: 'fabrica',
   executor: 'claude',
+  tipo: 'assinatura',
   ordem: 1,
   modeloPadrao: 'sonnet',
   modelos: ['opus', 'sonnet', 'haiku'],
@@ -43,6 +47,7 @@ const CLAUDE: ContaLigada = {
 const CODEX: ContaLigada = {
   chave: 'fabrica-codex',
   executor: 'codex',
+  tipo: 'assinatura',
   ordem: 3,
   modeloPadrao: 'gpt-6.2-sol',
   modelos: ['gpt-6.2-sol', 'gpt-6.2-astra'],
@@ -50,6 +55,7 @@ const CODEX: ContaLigada = {
 const AGY: ContaLigada = {
   chave: 'fabrica-agy',
   executor: 'agy',
+  tipo: 'assinatura',
   ordem: 4,
   modeloPadrao: 'gemini-4-neon-high',
   modelos: ['gemini-4-neon-high'],
@@ -84,6 +90,45 @@ describe('lerParceiro', () => {
     expect(lerParceiro('antigravity:gemini', [AGY])).toBeNull()
     expect(lerParceiro('claude:opus', [])).toBeNull()
     expect(lerParceiro('', [CLAUDE])).toBeNull()
+  })
+})
+
+describe('contasDoTurno (fila de contas)', () => {
+  // a chave de API com ordem menor que a da assinatura: sem fila, nunca a conta prevista
+  const API: ContaLigada = { ...CLAUDE, chave: 'fabrica-api', tipo: 'api', ordem: 0 }
+  const ligadas = [API, CLAUDE, CODEX]
+  const ideia = (o: { filaDeContas?: string[]; modeloEscolhido?: string | null } = {}) => ({
+    filaDeContas: [],
+    modeloEscolhido: null,
+    parceiro: 'claude:opus',
+    ...o,
+  })
+
+  it('sem fila: só as contas de assinatura; a prevista do parceiro é a assinatura', () => {
+    const r = contasDoTurno('claude:opus', ideia(), ligadas)
+    expect(r).toEqual({ contas: [CLAUDE, CODEX], pelaFila: false })
+    expect(lerParceiro('claude:opus', r.contas)?.conta).toBe('fabrica')
+  })
+
+  it('fila do executor do turno: todas as ligadas e a fila vale', () => {
+    expect(
+      contasDoTurno('claude:opus', ideia({ filaDeContas: ['fabrica', 'fabrica-api'] }), ligadas),
+    ).toEqual({ contas: ligadas, pelaFila: true })
+  })
+
+  it('a fila é do executor de modeloEscolhido; sem ele, do parceiro', () => {
+    const fila = { filaDeContas: ['fabrica-codex'], modeloEscolhido: 'codex:gpt-6.2-sol' }
+    // o parceiro Claude conversa fora da fila do Codex
+    expect(contasDoTurno('claude:opus', ideia(fila), ligadas)).toEqual({
+      contas: [CLAUDE, CODEX],
+      pelaFila: false,
+    })
+    // o especialista do Codex usa a fila
+    expect(contasDoTurno('codex:gpt-6.2-astra', ideia(fila), ligadas).pelaFila).toBe(true)
+    // especialista de outro executor que o parceiro (sem modeloEscolhido): fora da fila
+    expect(
+      contasDoTurno('codex:gpt-6.2-sol', ideia({ filaDeContas: ['fabrica'] }), ligadas).pelaFila,
+    ).toBe(false)
   })
 })
 
@@ -629,6 +674,12 @@ describe('parceirosDaTela', () => {
     ])
     for (const p of tela) expect(lerParceiro(p.valor, contas)).not.toBeNull()
   })
+  it('a chave de API não liga parceiro: só com ela, Opus e Sonnet aparecem desligados', () => {
+    const api: ContaLigada = { ...CLAUDE, chave: 'fabrica-api', tipo: 'api' }
+    const tela = parceirosDaTela([api, CODEX])
+    expect(tela[0]).toMatchObject({ valor: 'claude:opus', ligado: false })
+    expect(tela[1]).toMatchObject({ valor: 'claude:sonnet', ligado: false })
+  })
   it('sem conta Claude ligada, Opus e Sonnet aparecem desligados', () => {
     const tela = parceirosDaTela([CODEX])
     expect(tela[0]).toMatchObject({ valor: 'claude:opus', ligado: false })
@@ -774,5 +825,48 @@ describe('siteParaAbrir (chip Abrir site, E17)', () => {
     }
     expect(siteParaAbrir([{ tipo: 'PROD', url: 'http://172.32.0.1' }])).toBe('http://172.32.0.1')
     expect(siteParaAbrir([{ tipo: 'PROD', url: null }])).toBeNull()
+  })
+})
+
+describe('textoDaIdeiaDaDemanda', () => {
+  it('junta título, descrição, objetivo e entregas da última revisão do plano', () => {
+    const texto = textoDaIdeiaDaDemanda({
+      titulo: 'Página Custos',
+      descricao: 'Ver o custo por cliente.',
+      revisao: { objetivo: 'Mostrar custos', entregas: ['Tabela', 'Filtro'] },
+    })
+    expect(texto).toBe(
+      'Página Custos\n\nVer o custo por cliente.\n\nObjetivo: Mostrar custos\n\nEntregas:\n- Tabela\n- Filtro',
+    )
+  })
+
+  it('sem descrição nem revisão, é só o título', () => {
+    expect(textoDaIdeiaDaDemanda({ titulo: '  Algo  ', descricao: null, revisao: null })).toBe(
+      'Algo',
+    )
+  })
+
+  it('ignora objetivo vazio e entregas vazias ou que não sejam texto', () => {
+    expect(
+      textoDaIdeiaDaDemanda({
+        titulo: 'T',
+        descricao: '  ',
+        revisao: { objetivo: ' ', entregas: ['', 3, 'A'] as unknown[] },
+      }),
+    ).toBe('T\n\nEntregas:\n- A')
+  })
+})
+
+describe('podeLevarAoEstudio', () => {
+  const base = { motor: 'v2', encerrada: null, entregueEm: null }
+  it('vale para demanda v2 aberta e não entregue', () => {
+    expect(podeLevarAoEstudio(base)).toBe(true)
+  })
+  it.each([
+    ['legada', { motor: 'legado' }],
+    ['encerrada', { encerrada: 'descartada' }],
+    ['entregue', { entregueEm: new Date() }],
+  ])('não vale para demanda %s', (_n, mudanca) => {
+    expect(podeLevarAoEstudio({ ...base, ...mudanca })).toBe(false)
   })
 })

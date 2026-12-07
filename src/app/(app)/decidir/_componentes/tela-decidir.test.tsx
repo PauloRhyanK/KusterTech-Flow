@@ -1,11 +1,15 @@
+import { RESPOSTA_PADRAO_DA_RECUSA } from '@/modules/demandas/model'
+import { inicialDaResposta } from './tela-decidir'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import {
   abrirItemAcao,
+  amanhaAcao,
   confirmarCartaoAcao,
   enviarMensagemAcao,
   responderRapidoAcao,
+  retomarEtapaAcao,
 } from '../actions'
 import { TelaDecidir } from './tela-decidir'
 
@@ -21,6 +25,7 @@ vi.mock('../actions', () => ({
   pularAcao: vi.fn(async () => ({})),
   amanhaAcao: vi.fn(async () => ({})),
   trazerDeVoltaAcao: vi.fn(async () => ({})),
+  retomarEtapaAcao: vi.fn(async () => ({})),
 }))
 
 function item(n: number): ItemDaPilha {
@@ -407,6 +412,73 @@ describe('TelaDecidir', () => {
     },
   )
 
+  test('etapa parada: o motivo, o link da ideia e "Retomar etapa", sem conversa nem compositor', async () => {
+    const etapa: ItemDaPilha = {
+      ...item(8),
+      chave: 'etapa:et1:1795600000000',
+      tipo: 'etapa_parada',
+      titulo: 'Etapa e2: Painel da recepção',
+      pergunta: 'A etapa parou. Resolva o motivo e retome.',
+      projeto: 'Projeto Alfa',
+      repositorio: 'Estúdio',
+      linha: 'Estúdio · Agenda online · há 2 h',
+      planejamento: {
+        contexto: 'A etapa precisa de uma tela que ainda não foi aprovada.',
+        opcoes: [],
+        rotulo: 'POR QUE PAROU',
+      },
+      ref: { tipo: 'etapa', etapaId: 'et1', href: '/estudio/id1' },
+    }
+    vi.mocked(abrirItemAcao).mockClear()
+    vi.mocked(retomarEtapaAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[etapa, item(1)]}
+        guardados={[]}
+        conversas={{}}
+        inicial={null}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Etapa e2: Painel da recepção' }),
+    ).toBeVisible()
+    expect(
+      screen.getByText('A etapa precisa de uma tela que ainda não foi aprovada.'),
+    ).toBeVisible()
+    expect(screen.getByText('POR QUE PAROU')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Abrir a ideia' })).toHaveAttribute(
+      'href',
+      '/estudio/id1',
+    )
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(abrirItemAcao).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retomar etapa' }))
+    })
+    expect(retomarEtapaAcao).toHaveBeenCalledWith('et1')
+  })
+
+  test('etapa parada: o erro do Retomar aparece no cartão', async () => {
+    vi.mocked(retomarEtapaAcao).mockResolvedValueOnce({ erro: 'Esta etapa não está parada.' })
+    const etapa: ItemDaPilha = {
+      ...item(8),
+      chave: 'etapa:et1:1795600000000',
+      tipo: 'etapa_parada',
+      titulo: 'Etapa e2: Painel da recepção',
+      planejamento: { contexto: 'Motivo.', opcoes: [], rotulo: 'POR QUE PAROU' },
+      ref: { tipo: 'etapa', etapaId: 'et1', href: '/estudio/id1' },
+    }
+    render(<TelaDecidir itens={[etapa]} guardados={[]} conversas={{}} inicial={null} podeAgir />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retomar etapa' }))
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta etapa não está parada.')
+  })
+
   test('decisão da Fábrica: o cabeçalho usa a frase do corpo; o toque numa opção envia a resposta e pede o cartão, uma vez só', async () => {
     const decisao: ItemDaPilha = {
       ...item(9),
@@ -469,10 +541,288 @@ describe('TelaDecidir', () => {
     expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('responder_com_mensagem')
   })
 
+  test('trava com cartão: os botões ficam só no cartão e o toque responde pela conversa', async () => {
+    const trava: ItemDaPilha = {
+      ...item(7),
+      chave: 'demanda:d7:travada:7',
+      tipo: 'trava',
+      pergunta: 'Tento de novo?',
+      trava: {
+        pergunta: 'Tento de novo?',
+        recomendacao: 'Recomendo tentar de novo.',
+        acoes: [
+          { chave: 'retomar', rotulo: 'Tentar de novo' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(7).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify(
+            corpo({
+              mensagens: [
+                {
+                  ...corpo().mensagens[0],
+                  respostasRapidas: ['Retomar', 'Encerrar a demanda'],
+                  texto: 'A etapa travou.',
+                },
+              ],
+              aguardaAgenteDesde: '2026-11-21T10:00:00.000Z',
+            }),
+          ),
+          { status: 200 },
+        ),
+    )
+    vi.mocked(responderRapidoAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-7' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getAllByRole('button', { name: 'Encerrar a demanda' })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Retomar' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![0]).toBe('conv-7')
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('retomar')
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(corpo()), { status: 200 }))
+  })
+
+  test('"Adiar" da parte que não sai deixa o item para amanhã, sem passar pela conversa (F3)', async () => {
+    const parte: ItemDaPilha = {
+      ...item(9),
+      chave: 'demanda:d9:travada:9',
+      tipo: 'trava',
+      pergunta: 'Esta parte não sai. Como seguimos?',
+      trava: {
+        pergunta: 'Esta parte não sai. Como seguimos?',
+        recomendacao: 'Recomendo: dividir em partes menores.',
+        acoes: [
+          { chave: 'dividir', rotulo: 'Dividir mais' },
+          { chave: 'adiar', rotulo: 'Adiar' },
+          { chave: 'descartar', rotulo: 'Descartar' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(9).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(amanhaAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[parte]}
+        guardados={[]}
+        conversas={{ [parte.chave]: 'conv-9' }}
+        inicial={parte.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Adiar' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(amanhaAcao).toHaveBeenCalledWith(parte.chave)
+    expect(responderRapidoAcao).not.toHaveBeenCalled()
+  })
+
+  test('"Tentar de novo com uma instrução" abre o cartão de retomar pedindo a instrução (D6)', async () => {
+    const trava: ItemDaPilha = {
+      ...item(8),
+      chave: 'demanda:d8:travada:8',
+      tipo: 'trava',
+      pergunta: 'O que eu mudo?',
+      trava: {
+        pergunta: 'O que eu mudo?',
+        recomendacao: null,
+        acoes: [
+          { chave: 'retomar_com_instrucao', rotulo: 'Tentar de novo com uma instrução' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(8).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockResolvedValueOnce({ faltam: ['resposta'] })
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-8' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo com uma instrução' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByLabelText('Instrução para o agente (opcional)')).toBeInTheDocument()
+  })
+
+  test('a trava da demanda inteira mostra a pergunta e "Explicar de novo" pede o texto', async () => {
+    const pergunta = 'A Fábrica terminou o plano sem mudar código. O pedido já está atendido?'
+    const trava: ItemDaPilha = {
+      ...item(7),
+      chave: 'demanda:d7:travada:7',
+      tipo: 'trava',
+      pergunta,
+      fatos: [],
+      trava: {
+        pergunta,
+        recomendacao: 'Leia na conversa do planejamento o que a Fábrica concluiu.',
+        acoes: [
+          { chave: 'explicar', rotulo: 'Explicar de novo' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: {
+          oQueE: 'a',
+          oQueAconteceu: 'O plano terminou sem nenhuma mudança de código para publicar.',
+          oQueJaTentei: [],
+        },
+        tecnico: 'O plano terminou sem nenhuma mudança de código para publicar.',
+      },
+      ref: { ...item(7).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(responderRapidoAcao).mockResolvedValueOnce({ faltam: ['texto'] })
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-7' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getAllByText(pergunta).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Explicar de novo' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('explicar')
+    expect(screen.getByLabelText('O que a Fábrica deve fazer')).toBeInTheDocument()
+  })
+
+  test('o botão que o atendente sugere na trava com cartão chama a ação (D8)', async () => {
+    const trava: ItemDaPilha = {
+      ...item(9),
+      chave: 'demanda:d9:travada:9',
+      tipo: 'trava',
+      pergunta: 'Tento de novo?',
+      trava: {
+        pergunta: 'Tento de novo?',
+        recomendacao: null,
+        acoes: [
+          { chave: 'retomar_mais_forte', rotulo: 'Tentar com o Opus' },
+          { chave: 'encerrar', rotulo: 'Encerrar a demanda' },
+        ],
+        prUrl: null,
+        fatos: { oQueE: 'a', oQueAconteceu: 'b', oQueJaTentei: [] },
+        tecnico: 'b',
+      },
+      ref: { ...item(9).ref, espera: 'travada' } as ItemDaPilha['ref'],
+    }
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify(
+            corpo({
+              mensagens: [
+                {
+                  ...corpo().mensagens[0],
+                  id: 'm2',
+                  seq: '2',
+                  autor: 'agente',
+                  texto: 'O Opus costuma resolver esse tipo de teste.',
+                  respostasRapidas: ['Tentar com o Opus'],
+                },
+              ],
+            }),
+          ),
+          { status: 200 },
+        ),
+    )
+    vi.mocked(responderRapidoAcao).mockClear()
+    vi.mocked(enviarMensagemAcao).mockClear()
+    render(
+      <TelaDecidir
+        itens={[trava]}
+        guardados={[]}
+        conversas={{ [trava.chave]: 'conv-9' }}
+        inicial={trava.chave}
+        podeAgir
+      />,
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const botoes = screen.getAllByRole('button', { name: 'Tentar com o Opus' })
+    expect(botoes).toHaveLength(2) // o do cartão e o sugerido na mensagem
+    fireEvent.click(botoes[1]!)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(vi.mocked(responderRapidoAcao).mock.calls[0]![2]).toBe('retomar_mais_forte')
+    expect(enviarMensagemAcao).not.toHaveBeenCalled()
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(corpo()), { status: 200 }))
+  })
+
   test('pilha vazia mostra "Nada esperando por você." com "Voltar ao Início"', () => {
     render(<TelaDecidir itens={[]} guardados={[]} conversas={{}} inicial={null} podeAgir />)
     expect(screen.getByText('Nada esperando por você.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Voltar ao Início' })).toHaveAttribute('href', '/')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('pedido de usuário: o que vem preenchido (revisão da F4)', () => {
+  const base = {
+    tipo: 'triagem',
+    pedido: 'curto…',
+    pedidoCompleto: 'o pedido inteiro, sem corte',
+    analiseDoPedido: { analise: 'x', falhou: false, recomendacao: 'aceitar', acoes: [] },
+    ref: { tipo: 'demanda', nivel: null },
+  } as unknown as Parameters<typeof inicialDaResposta>[0]
+
+  test('ajustar parte da descrição inteira, não da cortada', () => {
+    expect(inicialDaResposta(base, 'ajustar_pedido')).toEqual({
+      acao: 'ajustar_pedido',
+      texto: 'o pedido inteiro, sem corte',
+    })
+  })
+
+  test('recusar sem resposta proposta já mostra a padrão que o usuário vai receber', () => {
+    expect(inicialDaResposta(base, 'recusar_pedido')).toEqual({
+      acao: 'recusar_pedido',
+      resposta: RESPOSTA_PADRAO_DA_RECUSA,
+    })
   })
 })

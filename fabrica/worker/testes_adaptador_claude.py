@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 import adaptador_claude as ad
@@ -20,6 +21,13 @@ class MontarComandoTest(unittest.TestCase):
         self.assertEqual(c[:3], ["claude", "-p", "Pedido da Fábrica:\nfaça x"])
         self.assertEqual(c[c.index("--model") + 1], "sonnet")
         self.assertEqual(c[c.index("--output-format") + 1], "stream-json")
+
+    def test_max_custo_usd_so_entra_quando_informado(self):
+        com = ad.montar_comando("claude", "x", "opus", "escrita", max_custo_usd=40.0)
+        self.assertEqual(com[com.index("--max-budget-usd") + 1], "40.0")
+        self.assertEqual(com[:3], ["claude", "-p", "Pedido da Fábrica:\nx"])
+        self.assertNotIn("--max-budget-usd", ad.montar_comando("claude", "x", "opus", "escrita", max_custo_usd=None))
+        self.assertNotIn("--max-budget-usd", ad.montar_comando("claude", "x", "opus", "leitura"))
 
     def test_pedido_que_parece_opcao_nao_vira_opcao(self):
         c = ad.montar_comando("claude", "--settings=/tmp/x.json", "m", "escrita")
@@ -148,6 +156,100 @@ class RodarTest(unittest.TestCase):
         self.assertEqual(s.custo_usd, 0.0123)
         self.assertTrue(s.texto.startswith("pronto"))
 
+    def _leitor(self, tamanho_extra=False):
+        # lê a primeira linha da entrada (a chave) e depois o resto; imprime os tamanhos como o `result` do Claude
+        codigo = (
+            "import sys,json;l=sys.stdin.buffer.readline();r=sys.stdin.buffer.read();"
+            "print(json.dumps({'type':'result','is_error':False,'result':f'{len(l)}:{len(r)}','session_id':'s'}))"
+        )
+        return [sys.executable, "-c", codigo]
+
+    def test_segredo_vai_pelo_pipe_e_nao_por_argumento_ambiente_nem_arquivo(self):
+        chave = "sk-ant-teste-" + "a" * 24
+        escritos, chamadas = [], []
+
+        class Espia:
+            def __init__(self, f):
+                self.f = f
+
+            def write(self, dados):
+                escritos.append(dados)
+                return self.f.write(dados)
+
+            def __getattr__(self, nome):
+                return getattr(self.f, nome)
+
+            def __enter__(self):
+                self.f.__enter__()
+                return self
+
+            def __exit__(self, *a):
+                return self.f.__exit__(*a)
+
+        original_tf, original_popen = tempfile.TemporaryFile, subprocess.Popen
+
+        def popen(*a, **kw):
+            chamadas.append((a, kw))
+            return original_popen(*a, **kw)
+
+        with mock.patch.object(ad.tempfile, "TemporaryFile", lambda *a, **kw: Espia(original_tf(*a, **kw))), \
+                mock.patch.object(ad.subprocess, "Popen", popen):
+            s = ad.rodar(self._leitor(), self.cwd, {"PATH": os.environ["PATH"]}, 30, threading.Event(),
+                         agora=lambda: self.agora, segredo=chave, entrada="pedido")
+        self.assertEqual((s.tipo, s.texto), ("ok", f"{len(chave) + 1}:{len('pedido')}"))
+        (args, kw), = chamadas
+        self.assertNotIn(chave, " ".join(args[0]))
+        self.assertNotIn(chave, "".join(f"{k}={v}" for k, v in kw["env"].items()))
+        self.assertNotIn(chave, "".join(escritos))
+        self.assertNotIn("pedido", "".join(escritos))
+
+    def test_segredo_com_entrada_de_1_mb_chega_inteiro_sem_travar(self):
+        chave = "sk-ant-teste-" + "a" * 24
+        grande = "x" * 1_000_000
+        t0 = time.monotonic()
+        s = ad.rodar(self._leitor(), self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo=chave, entrada=grande)
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertEqual(s.texto, f"{len(chave) + 1}:{len(grande)}")
+
+    def test_filho_que_sai_sem_ler_a_entrada_nao_trava_a_thread_escritora(self):
+        antes = threading.active_count()
+        s = ad.rodar([sys.executable, "-c", "pass"], self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000)
+        self.assertEqual(s.tipo, "falha_tecnica")
+        self.assertLessEqual(threading.active_count(), antes)
+
+    def test_segredo_com_cancelamento_e_prazo_encerra_a_escritora(self):
+        antes = threading.active_count()
+        cancelar = threading.Event()
+        cancelar.set()
+        dorme = [sys.executable, "-c", "import time;time.sleep(60)"]
+        s = ad.rodar(dorme, self.cwd, {"PATH": os.environ["PATH"]}, 10, cancelar, agora=lambda: self.agora,
+                     segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000)
+        self.assertEqual(s.tipo, "cancelada")
+        s = ad.rodar(dorme, self.cwd, {"PATH": os.environ["PATH"]}, 1, threading.Event(), agora=lambda: self.agora,
+                     segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000)
+        self.assertEqual(s.tipo, "falha_tecnica")
+        self.assertLessEqual(threading.active_count(), antes)
+
+    def test_chave_cortada_pelo_fim_do_erro_nao_deixa_pedaco(self):
+        chave = "sk-ant-" + "Zq9_" * 8
+        # o erro tem mais de 2000 caracteres e o corte dos últimos 2000 cairia 10 caracteres dentro da chave (sobram 29 dela)
+        codigo = f"import sys,json;print(json.dumps({{'type':'result','is_error':True,'result':''}}));sys.stderr.write('e'*5+{chave!r}+'f'*(2000-29));sys.exit(1)"
+        s = ad.rodar([sys.executable, "-c", codigo], self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo=chave)
+        visto = json.dumps(s.__dict__)
+        for i in range(len(chave) - 19):  # nenhum trecho de 20+ caracteres da chave, de onde começar
+            self.assertNotIn(chave[i:i + 20], visto)
+
+    def test_ao_encerrar_roda_uma_vez_e_antes_de_esperar_a_escritora(self):
+        ordem = []
+        s = ad.rodar([sys.executable, "-c", "pass"], self.cwd, {"PATH": os.environ["PATH"]}, 10, threading.Event(),
+                     agora=lambda: self.agora, segredo="sk-ant-teste-" + "a" * 24, entrada="y" * 5_000_000,
+                     ao_encerrar=lambda: ordem.append("encerrou"))
+        self.assertEqual(ordem, ["encerrou"])
+        self.assertEqual(s.tipo, "falha_tecnica")
+
     def test_escreve_no_workspace(self):
         self.assertEqual(self.rodar("ESCREVE").tipo, "ok")
         self.assertTrue((pathlib.Path(self.cwd) / "feito.txt").exists())
@@ -156,6 +258,24 @@ class RodarTest(unittest.TestCase):
         s = self.rodar("LIMITE")
         self.assertEqual(s.tipo, "limite_de_uso")
         self.assertEqual(s.retorno_em, "2026-11-28T14:00:00+00:00")
+
+    def test_credito_acabado_da_chave_de_api_e_limite_de_uso(self):
+        for texto in ("Credit balance is too low", '{"type":"insufficient_quota"}'):
+            with self.subTest(texto=texto):
+                s = ad.classificar(1, json.dumps({"type": "result", "is_error": True, "result": texto}), "", self.agora)
+                self.assertEqual(s.tipo, "limite_de_uso")
+
+    def test_orcamento_estourado_e_falha_tecnica_com_custo_e_nunca_limite_de_uso(self):
+        # suposição: a CLI encerra com subtype `error_max_budget_usd` (sem referência no repositório)
+        saida = json.dumps({"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "result": "",
+                            "total_cost_usd": 3.2})
+        s = ad.classificar(1, saida, "", self.agora)
+        self.assertEqual((s.tipo, s.motivo, s.custo_usd), ("falha_tecnica", "orçamento da chave esgotado", 3.2))
+        for texto in ("Reached maximum budget ($40.00)", "exceeded --max-budget-usd"):
+            with self.subTest(texto=texto):
+                s = ad.classificar(1, json.dumps({"type": "result", "is_error": True, "result": texto}), "", self.agora)
+                self.assertEqual((s.tipo, s.motivo), ("falha_tecnica", "orçamento da chave esgotado"))
+                self.assertIsNone(ad._LIMITE.search(texto))
 
     def test_resultado_ok_que_fala_de_rate_limit_continua_ok(self):
         s = ad.classificar(0, '{"type":"result","is_error":false,"result":"adicionei rate limit 429 e selected model"}', "", self.agora)

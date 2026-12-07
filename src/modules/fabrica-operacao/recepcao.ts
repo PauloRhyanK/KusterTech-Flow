@@ -3,6 +3,7 @@
  * Sem sessão de usuário: o token é a autorização.
  */
 import { z } from 'zod'
+import { MOTIVOS_SEM_PR } from './etapas'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { guardarArquivo } from '@/modules/demandas/service'
@@ -86,7 +87,11 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
       .max(300)
       .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/),
   }),
-  z.strictObject({ tipo: z.literal('sem_pr') }),
+  z.strictObject({
+    tipo: z.literal('sem_pr'),
+    motivo: z.enum(MOTIVOS_SEM_PR).optional(),
+    resumo: texto(1000).optional(),
+  }),
   z.strictObject({ tipo: z.literal('falha_tecnica'), motivo: texto(500) }),
   z.strictObject({
     tipo: z.literal('limite_de_uso'),
@@ -101,6 +106,8 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
     sha: SHA,
     codigo: z.number().int(),
     saida: saidaDaVerificacao.optional(),
+    /** O main usado na verificação (F2a): o PR foi verificado juntado com ele. Worker antigo não manda. */
+    shaBase: SHA.optional(),
   }),
   // etapa de desenho: o HTML vem no envio e vira arquivo da demanda antes de virar resultado
   z.strictObject({ tipo: z.literal('desenho'), html: z.string().min(1).max(LIMITE_DO_DESENHO) }),
@@ -145,11 +152,15 @@ export const resultadoDoTurnoSchema = z.discriminatedUnion('tipo', [
 /** Tokens que o agente usou na execução (opcional; painel de Desempenho). */
 const tokens = z.number().int().min(0).max(1e9).optional()
 
+/** Custo em US$ que a CLI informou (opcional: sem ele, o custo da execução ou do turno fica nulo). */
+const custoUsd = z.number().min(0).max(1e6).optional()
+
 const envioDoTurnoSchema = z.strictObject({
   idExterno: texto(100),
   geracao,
   resultado: resultadoDoTurnoSchema,
   tokens,
+  custoUsd,
 })
 
 const envioSchema = z.strictObject({
@@ -157,6 +168,7 @@ const envioSchema = z.strictObject({
   geracao,
   resultado: resultadoSchema,
   tokens,
+  custoUsd,
 })
 const sinalSchema = z.strictObject({ geracao })
 
@@ -203,6 +215,8 @@ export async function pedirTarefa(
   toolkit: string | null = null,
   /** `X-Fabrica-Contas` (P3): contas com login conferido neste worker; sem ele, só a principal. */
   contas: string | null = null,
+  /** `X-Fabrica-Isolamento`: `caixa` quando o agente roda em contêiner (o login do aparelho serve a vários workers). */
+  isolamento: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
@@ -217,7 +231,7 @@ export async function pedirTarefa(
     // `X-Fabrica-Toolkit`: perfis sem ferramenta neste worker (M4e); fica guardado para a Operação
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
-    await registrarContas(worker.id, contas, agora)
+    await registrarContas(worker.id, contas, agora, isolamento)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     // `estudio`: o worker roda o turno de conversa do Estúdio; ele vem antes de tudo (o dono está na
     // conversa), mas nada em execução é interrompido (decisão 4)
@@ -345,7 +359,10 @@ async function limiteDoTurno(turnoId: string): Promise<number> {
     select: { finalidade: true, ferramentas: true },
   })
   if (turno?.finalidade === 'desenhar') return LIMITE_DO_CORPO_DO_DESENHO
-  if (turno?.finalidade === 'consolidar') return LIMITE_DO_CORPO_DO_CONSOLIDAR
+  // o detalhamento de uma etapa responde um plano mestre do mesmo tamanho
+  if (turno?.finalidade === 'consolidar' || turno?.finalidade === 'detalhar_etapa') {
+    return LIMITE_DO_CORPO_DO_CONSOLIDAR
+  }
   if (turno?.finalidade !== 'conversar') return LIMITE_DO_CORPO_DO_TURNO
   const liberadas = (turno.ferramentas as { liberadas?: unknown } | null)?.liberadas
   return Array.isArray(liberadas) && liberadas.includes('diagramas_e_telas')

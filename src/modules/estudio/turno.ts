@@ -5,9 +5,16 @@
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
+import { comChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { lerTetosDoBanco } from '@/modules/fabrica-operacao/fila'
+import {
+  contasOcupadasNaIdeia,
+  gastoPorContaDaIdeia,
+} from '@/modules/fabrica-operacao/gasto-na-chave'
 import {
   decidirNoEstudio,
+  type ContextoDaFila,
   paraOWorker,
   type ContaLigada,
   type Escolha,
@@ -43,7 +50,14 @@ import {
   type Papel,
 } from './especialistas'
 import type { ReuniaoNoPacote } from '@/modules/conhecimento/reunioes'
-import { fontesEntregues, reunioesDaIdeia, type ReuniaoDeFora } from './reunioes-da-ideia'
+import { coberturaDoTurno, type Cobertura } from './cobertura'
+import type { PacoteNoTurno } from './indice-do-pacote'
+import {
+  fontesEntregues,
+  pacotesDaIdeia,
+  reunioesDaIdeia,
+  type ReuniaoDeFora,
+} from './reunioes-da-ideia'
 import {
   aplicarPropostas,
   arquivosDaSaidaSchema,
@@ -68,6 +82,7 @@ import {
   executorDoParceiro,
   lerEscopo,
   lerParceiro,
+  contasDoTurno,
   limitesDoExecutor,
   MAX_SEGUIDOS_SEM_O_DONO,
   vezDoDesenho,
@@ -86,6 +101,7 @@ export const DO_ESTUDIO = [
   'especialista',
   'consolidar',
   'criticar_plano',
+  'detalhar_etapa',
 ] as const
 /** Mensagens que vão no pacote (as mais recentes). */
 export const MENSAGENS_NA_CONVERSA = 30
@@ -148,6 +164,8 @@ export interface PacoteDaConversa {
   reunioes: ReuniaoNoPacote[]
   /** As que não couberam (mais de 3, ou sem espaço no teto): o parceiro diz ao dono, nunca finge que leu. */
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 /**
@@ -183,6 +201,8 @@ export interface PacoteDoEspecialista {
   canvas: { telas: { id: string; nome: string; trilha: string; versao: number | null }[] } | null
   reunioes: ReuniaoNoPacote[]
   reunioesDeFora: ReuniaoDeFora[]
+  /** Os pacotes anexados: o índice de todos os arquivos e o README da raiz inteiro. Dado, nunca instrução. */
+  pacotes: PacoteNoTurno[]
 }
 
 /** HTML de cada tela no pacote (caracteres) e o total das telas; acima do total, a tela vai sem HTML. */
@@ -442,7 +462,12 @@ async function montarPacote(
   ideia: LinhaDaIdeia,
   motivo: 'mensagem' | 'continuar',
   lida: FotoLida,
-): Promise<{ pacote: PacoteDaConversa; ateSeq: bigint | null; ferramentas: FerramentasDoTurno }> {
+): Promise<{
+  pacote: PacoteDaConversa
+  ateSeq: bigint | null
+  ferramentas: FerramentasDoTurno
+  cobertura: Cobertura
+}> {
   const escopo = lerEscopo(ideia.escopo)
   const [painel, recentes, clientes, projetos, cliente, projeto, canvas] = await Promise.all([
     lerPainel(tx, ideia.id),
@@ -525,9 +550,30 @@ async function montarPacote(
       : null
   const autonomia = autonomiaDe(ideia.autonomiaDoPlanejamento)
   const { reunioes, deFora: reunioesDeFora } = await reunioesDaIdeia(tx, ideia.id)
+  const { pacotes, agrupado } = await pacotesDaIdeia(tx, ideia.id)
+  const telasDoPacote = canvas ? await telasNoPacote(tx, canvas.telas) : null
+  const cobertura = coberturaDoTurno({
+    pacotes,
+    agrupado,
+    reunioes: reunioes.map((r) => ({
+      titulo: r.titulo,
+      cortada: r.cortada,
+      trechos: r.trechos.length,
+    })),
+    deFora: reunioesDeFora,
+    telasSemHtml: (telasDoPacote ?? []).filter((t) => t.html === '' && t.htmlCortado).length,
+    mensagensForaDaJanela: Math.max(
+      0,
+      (await tx.mensagemDaIdeia.count({ where: { ideiaId: ideia.id } })) - recentes.length,
+    ),
+  })
   const ferramentas: FerramentasDoTurno = {
     liberadas: ferramentasLiberadas(
-      { ferramentas: modosDasFerramentas(ideia.ferramentas), escopo },
+      {
+        ferramentas: modosDasFerramentas(ideia.ferramentas),
+        escopo,
+        temPacote: pacotes.length > 0,
+      },
       lida.pedidasPeloDono,
     ),
     web: ideia.webLiberadaEm !== null,
@@ -541,6 +587,7 @@ async function montarPacote(
   return {
     ateSeq,
     ferramentas,
+    cobertura,
     pacote: {
       ideia: {
         titulo: ideia.titulo,
@@ -569,9 +616,10 @@ async function montarPacote(
       ferramentas: { liberadas: ferramentas.liberadas, web: ferramentas.web },
       limites: { rodadasDeFerramenta: 3, pedidosPorRodada: 3 },
       repositorio,
-      canvas: canvas ? { telas: await telasNoPacote(tx, canvas.telas) } : null,
+      canvas: telasDoPacote ? { telas: telasDoPacote } : null,
       reunioes,
       reunioesDeFora,
+      pacotes,
     },
   }
 }
@@ -696,7 +744,7 @@ async function avisarUmaVez(tx: Tx, ideiaId: string, texto: string, agora: Date)
  * pedido de tarefa): em conversa e com fala do dono depois do último pacote lido, ou com o último turno
  * bom pedindo para continuar. A regra fina continua em `vezDoTurnoDoEstudio`.
  */
-async function candidatasAoTurno(tx: Tx): Promise<string[]> {
+export async function candidatasAoTurno(tx: Tx): Promise<string[]> {
   const linhas = await tx.$queryRaw<{ id: string }[]>`
     SELECT i."id"
     FROM "Ideia" i
@@ -723,7 +771,28 @@ async function candidatasAoTurno(tx: Tx): Promise<string[]> {
         -- plano mestre pedido ou refazendo (turno consolidar, E13a)
         OR EXISTS (
           SELECT 1 FROM "PlanoMestre" pm
-          WHERE pm."ideiaId" = i."id" AND pm."estado" IN ('consolidando', 'em_critica')
+          WHERE pm."ideiaId" = i."id" AND pm."etapaId" IS NULL
+            AND pm."estado" IN ('consolidando', 'em_critica')
+            -- com o roteiro aprovado ou concluído, o plano da ideia não volta (C1)
+            AND NOT EXISTS (
+              SELECT 1 FROM "Roteiro" rv
+              WHERE rv."ideiaId" = i."id" AND rv."estado" IN ('aprovado', 'concluido')
+            )
+        )
+        -- roteiro de etapas se fechando (consolidar refaz ou o crítico confere), com o plano da ideia de pé
+        OR EXISTS (
+          SELECT 1 FROM "Roteiro" ro
+          JOIN "PlanoMestre" pm ON pm."ideiaId" = ro."ideiaId" AND pm."etapaId" IS NULL
+          WHERE ro."ideiaId" = i."id" AND ro."estado" IN ('consolidando', 'criticando')
+            AND pm."estado" <> 'cancelado'
+        )
+        -- etapa do roteiro aprovado para detalhar, ou com o plano dela se fechando (turno detalhar_etapa)
+        OR EXISTS (
+          SELECT 1 FROM "Roteiro" ro
+          JOIN "EtapaDoRoteiro" et ON et."roteiroId" = ro."id"
+          LEFT JOIN "PlanoMestre" pe ON pe."etapaId" = et."id"
+          WHERE ro."ideiaId" = i."id" AND ro."estado" = 'aprovado' AND et."estado" = 'detalhando'
+            AND (pe."id" IS NULL OR pe."estado" IN ('consolidando', 'em_critica'))
         )
         -- pedido de mudança aberto numa tela do Canvas (turno desenhar, E8a)
         OR EXISTS (
@@ -1003,6 +1072,9 @@ export const AVISO_DO_DESENHO_SEM_ANTIGRAVITY = (n: number) =>
   `O Antigravity ainda não desenha telas; o pedido na tela ${n} foi cancelado. Para desenhar, use o Claude ou o Codex.`
 export const AVISO_DO_PARCEIRO_DESLIGADO =
   'A conta do parceiro está desligada em Contas e cotas; o turno espera.'
+/** A fila da ideia só tem a chave de API que serve e ela chegou ao teto em US$ (gasto ≥ teto). */
+export const AVISO_DO_TETO_DA_CHAVE =
+  'A chave de API chegou ao teto desta ideia; o planejamento espera.'
 export const avisoSemMaquina = (executor: ContaLigada['executor']) =>
   `Nenhuma máquina tem a conta do ${NOME_DO_EXECUTOR[executor]} agora; o turno espera.`
 
@@ -1130,9 +1202,17 @@ async function montarPacoteDoEspecialista(
   ideia: LinhaDaIdeia,
   pedido: PedidoDeEspecialistaLido & { papel: Papel },
   lida: FotoLida,
-): Promise<{ pacote: PacoteDoEspecialista; ferramentas: FerramentasDoTurno }> {
+): Promise<{
+  pacote: PacoteDoEspecialista
+  ferramentas: FerramentasDoTurno
+  cobertura: Cobertura
+}> {
   // as ferramentas manuais pedidas pelo dono são para o parceiro; o especialista fica com as automáticas
-  const { pacote: base, ferramentas } = await montarPacote(tx, ideia, 'mensagem', {
+  const {
+    pacote: base,
+    ferramentas,
+    cobertura,
+  } = await montarPacote(tx, ideia, 'mensagem', {
     ...lida,
     pedidasPeloDono: [],
   })
@@ -1141,6 +1221,7 @@ async function montarPacoteDoEspecialista(
   const web = pedido.papel !== 'auditoria' && ferramentas.web
   return {
     ferramentas: { liberadas, web, chamadas: [], fontes: ferramentas.fontes },
+    cobertura,
     pacote: {
       ideia: base.ideia,
       papel: pedido.papel,
@@ -1163,11 +1244,31 @@ async function montarPacoteDoEspecialista(
         : null,
       reunioes: base.reunioes,
       reunioesDeFora: base.reunioesDeFora,
+      pacotes: base.pacotes,
     },
   }
 }
 
 // ---------------------------------------------------------------- pegar o turno
+
+/**
+ * A fila de contas da ideia como o roteamento a vê: o gasto da ideia na chave de API e se a chave já roda outro
+ * turno dela. Só é chamada com a fila valendo para o turno (`contasDoTurno`).
+ */
+async function filaDaIdeia(tx: Tx, ideia: LinhaDaIdeia): Promise<ContextoDaFila> {
+  const [gastos, ocupadas] = await Promise.all([
+    gastoPorContaDaIdeia(tx, ideia.id),
+    contasOcupadasNaIdeia(tx, ideia.id),
+  ])
+  return {
+    fila: {
+      contas: ideia.filaDeContas,
+      tetos: lerTetosDoBanco(ideia.tetosApiUsd),
+    },
+    gastos,
+    ocupadas,
+  }
+}
 
 /**
  * O próximo turno do Estúdio para este worker, se houver: a ideia em conversa há mais tempo sem atividade cuja
@@ -1209,10 +1310,13 @@ export async function pegarTurnoDaConversa(
       semCota ??= await semCotaAte(tx, agora)
       ligadas ??= await contasLigadas(tx)
       const especial = modeloDoEspecialista !== undefined
+      // fila de contas: só a do executor do turno vale; sem ela, a leitura vê só as contas de assinatura (a chave
+      // de API nunca é a conta prevista)
+      const vistas = contasDoTurno(modeloDoEspecialista ?? ideia.parceiro, ideia, ligadas)
       // E22: qualquer executor com conta ligada em Contas e cotas; o executor e o modelo nunca mudam
       const escolha = especial
-        ? lerModeloDoEspecialista(modeloDoEspecialista, ligadas)
-        : lerParceiro(ideia.parceiro, ligadas)
+        ? lerModeloDoEspecialista(modeloDoEspecialista, vistas.contas)
+        : lerParceiro(ideia.parceiro, vistas.contas)
       if (escolha === null) {
         await avisarUmaVez(
           tx,
@@ -1223,9 +1327,14 @@ export async function pegarTurnoDaConversa(
         return null
       }
       const declaradas = new Set(contas.todas.map((c) => c.chave))
-      const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora)
+      const fila = vistas.pelaFila ? await filaDaIdeia(tx, ideia) : null
+      const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora, fila)
       if ('espera' in d) {
-        if (d.espera !== null)
+        if (d.espera === null && d.motivo === 'teto') {
+          await avisarUmaVez(tx, ideia.id, AVISO_DO_TETO_DA_CHAVE, agora)
+        } else if (d.espera === null && d.motivo === 'ocupada') {
+          // outro turno da ideia roda na chave: este espera ele acabar, sem aviso
+        } else if (d.espera !== null)
           await avisarCota(
             tx,
             ideia.id,
@@ -1241,14 +1350,17 @@ export async function pegarTurnoDaConversa(
         }
         return null
       }
-      return paraOWorker(
+      const rotada = paraOWorker(
         { escolha: { ...escolha, conta: d.conta }, trocou: d.trocou },
         contas.todas,
         contas.doWorker,
         contas.ligadas,
         semCota,
         agora,
+        fila === null ? null : { orcamentoUsd: d.orcamentoUsd },
       )
+      // a chave de API que não abre é como conta que não está livre: o turno espera
+      return rotada === null ? null : comChave(rotada)
     }
 
     for (const ideia of ideias) {
@@ -1317,6 +1429,8 @@ export async function pegarTurnoDaConversa(
           modelo: escolha.modelo,
           conta: escolha.conta,
           executor: escolha.executor,
+          orcamentoUsd: rotada.orcamentoUsd ?? null,
+          ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
         }
       }
       const pedido = await pedidoDeEspecialistaDaVez(tx, ideia, lida.foto, agora)
@@ -1340,7 +1454,8 @@ export async function pegarTurnoDaConversa(
           continue
         }
         // o modelo saiu das contas ligadas depois do pedido: o pedido falha com o aviso (nunca troca de modelo)
-        if (lerModeloDoEspecialista(pedido.modelo, await contasLigadas(tx)) === null) {
+        const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+        if (lerModeloDoEspecialista(pedido.modelo, assinaturas) === null) {
           // só o que ainda está na fila (nunca sobrescreve um cancelado)
           const { count } = await tx.pedidoDeEspecialista.updateMany({
             where: { id: pedido.id, estado: 'aberto' },
@@ -1370,6 +1485,7 @@ export async function pegarTurnoDaConversa(
                 podePerguntar: false,
                 // o pedido vai junto: as falhas contam por pedido
                 ferramentas: json({ ...ferramentas, pedidoId: pedido.id }),
+                cobertura: json(montado.cobertura),
                 modelo: escolha.modelo,
                 conta: escolha.conta,
                 contaPrevista: rotada.contaPrevista,
@@ -1408,6 +1524,8 @@ export async function pegarTurnoDaConversa(
               modelo: escolha.modelo,
               conta: escolha.conta,
               executor: escolha.executor,
+              orcamentoUsd: rotada.orcamentoUsd ?? null,
+              ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
             }
           }
         }
@@ -1449,6 +1567,7 @@ export async function pegarTurnoDaConversa(
           podePerguntar: true,
           ateSeq,
           ferramentas: json(ferramentas),
+          cobertura: json(montado.cobertura),
           modelo: escolha.modelo,
           conta: escolha.conta,
           contaPrevista: rotada.contaPrevista,
@@ -1478,6 +1597,8 @@ export async function pegarTurnoDaConversa(
         modelo: escolha.modelo,
         conta: escolha.conta,
         executor: escolha.executor,
+        orcamentoUsd: rotada.orcamentoUsd ?? null,
+        ...(rotada.chaveApi === undefined ? {} : { chaveApi: rotada.chaveApi }),
       }
     }
     return null

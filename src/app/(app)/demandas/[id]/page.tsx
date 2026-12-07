@@ -7,13 +7,16 @@ import { SemPermissao } from '@/lib/ui/sem-permissao'
 import { diaEMes } from '@/modules/demandas/apresentacao'
 import { obterPaginaDaDemanda } from '@/modules/demandas/queries'
 import { obterMudancaDaDemanda } from '@/modules/fabrica-operacao/queries-do-planejamento'
+import { obterFilaDaDemanda } from '@/modules/fabrica-operacao/queries-da-fila'
 import { obterModeloDaDemanda } from '@/modules/fabrica-operacao/queries-do-modelo'
 import { moduloAtivo } from '@/lib/modulos'
 import { AcrescentarOuMudar } from '@/app/(app)/fabrica/_componentes/acrescentar-ou-mudar'
 import { OndeEntraAMudanca } from '@/app/(app)/fabrica/_componentes/onde-entra-a-mudanca'
 import { CanvasDoDesenho } from '../_componentes/canvas-do-desenho'
 import { ComparacaoVisual } from '../_componentes/comparacao-visual'
+import { ContasDaDemanda } from '../_componentes/contas-da-demanda'
 import { DesfazerConferencia } from '../_componentes/desfazer-conferencia'
+import { LevarAoEstudio } from '../_componentes/levar-ao-estudio'
 import { EncerrarDemanda } from '../_componentes/encerrar-demanda'
 import { EntregaLadoALado } from '../_componentes/entrega-lado-a-lado'
 import { FaixaDaEspera } from '../_componentes/faixa-da-espera'
@@ -54,8 +57,16 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
   const modelo = moduloAtivo('fabrica-operacao')
     ? await obterModeloDaDemanda(p.id, new Date())
     : null
+  // a fila de contas e o gasto na chave de API (só com a Fábrica 2.0)
+  const fila = moduloAtivo('fabrica-operacao') ? await obterFilaDaDemanda(p.id, new Date()) : null
   const podeMudar =
     Boolean(comFabrica) &&
+    p.aberta &&
+    !p.entrega &&
+    autorizar(sessao.sujeito, 'configuracoes.gerenciar')
+  const podeLevarAoEstudio =
+    moduloAtivo('estudio') &&
+    p.planejamento &&
     p.aberta &&
     !p.entrega &&
     autorizar(sessao.sujeito, 'configuracoes.gerenciar')
@@ -113,6 +124,15 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       {/* só enquanto há etapa do modelo escolhido esperando (o plano e a revisão são do Claude) */}
       {modelo?.temEtapaEsperando && p.aberta && !p.entrega && (
         <EsperaDoModelo situacao={modelo.situacao} agora={new Date()} />
+      )}
+
+      {fila && (
+        <ContasDaDemanda
+          demandaId={p.id}
+          fila={fila}
+          agora={new Date()}
+          podeMudar={p.aberta && !p.entrega && autorizar(sessao.sujeito, 'projetos.gerenciar')}
+        />
       )}
 
       {p.descartada && (
@@ -180,6 +200,8 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
       <ComparacaoVisual demandaId={p.id} telas={p.comparacoes} />
 
       <HistoricoDaDemanda eventos={p.historico} />
+
+      {podeLevarAoEstudio && <LevarAoEstudio demandaId={p.id} />}
 
       {p.podeEncerrar && !p.faixa?.encerrar && <EncerrarDemanda demandaId={p.id} />}
     </div>

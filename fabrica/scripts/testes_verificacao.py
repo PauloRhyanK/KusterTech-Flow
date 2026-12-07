@@ -455,6 +455,22 @@ class TestesVerificarComFalso(unittest.TestCase):
         self.assertIn("rede-rm", fake.tipos())
         self.assertFalse(src_do_principal(fake).parent.exists())
 
+    def test_prazo_do_repositorio_vale_no_lugar_do_padrao(self):
+        # a suíte do Flow passou de 30 min: o repositório diz quanto a verificação dele pode levar
+        fake = DockerFalso()
+        fake.respostas["principal"] = subprocess.TimeoutExpired(["docker"], 3600, output="", stderr="")
+        r, _ = self.verificar(fake=fake, conteiner={"imagem": IMAGEM, "prazo": 3600})
+        self.assertEqual(r["codigo"], 124)
+        self.assertIn("tempo esgotado após 3600 s", r["saida"][:60])
+
+    def test_prazo_fora_da_faixa_e_config_invalida(self):
+        for prazo in (59, 7201, "3600", True, 1.5):
+            fake = DockerFalso()
+            r, fake = self.verificar(fake=fake, conteiner={"imagem": IMAGEM, "prazo": prazo})
+            self.assertTrue(r.get("interno"), repr(prazo))
+            self.assertIn("prazo", r["saida"])
+            self.assertNotIn("principal", fake.tipos())
+
     def test_timeout_com_bytes_e_none(self):
         for out, err in ((b"bytes", b"x"), (None, None), ("t", None)):
             fake = DockerFalso()
@@ -783,6 +799,38 @@ class TestesVerificarComFalso(unittest.TestCase):
         for argv in (fake.argv("rede-create"), fake.argv("principal"), fake.argv("servico")):
             pares = [(argv[i], argv[i + 1]) for i, a in enumerate(argv) if a == "--label"]
             self.assertEqual(pares, [("--label", "fabrica.verif=1"), ("--label", "fabrica.verif.id=" + ID)], argv)
+
+    def test_rotulo_do_dono_em_rede_principal_e_servicos_quando_a_variavel_existe(self):
+        cfg = {"imagem": IMAGEM, "servicos": [{"nome": "db", "imagem": "postgres:16"}]}
+        with mock.patch.dict(os.environ, {"FABRICA_DONO_DA_VERIFICACAO": "/srv/fabrica-a"}):
+            _, fake = self.verificar(conteiner=cfg)
+        for argv in (fake.argv("rede-create"), fake.argv("principal"), fake.argv("servico")):
+            pares = [(argv[i], argv[i + 1]) for i, a in enumerate(argv) if a == "--label"]
+            self.assertEqual(
+                pares,
+                [("--label", "fabrica.verif=1"), ("--label", "fabrica.verif.id=" + ID), ("--label", "fabrica.dono=/srv/fabrica-a")],
+                argv,
+            )
+
+    def test_cache_de_pacotes_montado_quando_a_variavel_existe(self):
+        pasta = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"FABRICA_CACHE_DA_VERIFICACAO": pasta}):
+            _, fake = self.verificar(conteiner={"imagem": IMAGEM})
+        argv = fake.argv("principal")
+        self.assertIn("%s:/cache" % pasta, argv)
+        for env in ("npm_config_cache=/cache/npm", "npm_config_store_dir=/cache/pnpm-store",
+                    "PIP_CACHE_DIR=/cache/pip", "COREPACK_HOME=/cache/corepack", "YARN_CACHE_FOLDER=/cache/yarn"):
+            self.assertIn(env, argv)
+
+    def test_sem_a_variavel_ou_com_pasta_que_nao_existe_nao_ha_cache(self):
+        for valor in ("", "/nao/existe/fabrica-cache"):
+            with mock.patch.dict(os.environ, {"FABRICA_CACHE_DA_VERIFICACAO": valor}):
+                _, fake = self.verificar(conteiner={"imagem": IMAGEM})
+            self.assertFalse(any(a.endswith(":/cache") for a in fake.argv("principal")))
+
+    def test_sem_a_variavel_nao_ha_rotulo_do_dono(self):
+        with mock.patch.dict(os.environ, {"FABRICA_DONO_DA_VERIFICACAO": ""}):
+            self.assertEqual(verificacao._rotulos(ID), ROTULOS)
 
     def test_servicos_recebem_pids_e_memoria_mas_mantem_as_capabilities(self):
         cfg = {

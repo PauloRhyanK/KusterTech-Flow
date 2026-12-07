@@ -1,4 +1,4 @@
-import type { PlanoDaTriagem } from '@/modules/demandas/contrato'
+import type { DetalheDaTrava, PlanoDaTriagem } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import {
   rotuloDoDesfecho,
@@ -14,6 +14,9 @@ import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecim
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
+import { cartaoDaTrava, cartaoDaTravaDaDemanda, type CartaoDaTrava } from './trava'
+import { cartaoDaTriagem, type CartaoDaTriagem } from './triagem'
+import type { AnaliseGravada } from '@/modules/fabrica-operacao/analise'
 
 export type TipoDeItem =
   | 'trava'
@@ -22,9 +25,13 @@ export type TipoDeItem =
   | 'desenho'
   | 'nao_classificada'
   | 'pedido'
+  /** F4: o pedido de um usuário, com a análise da Fábrica (aceitar, ajustar ou recusar). */
+  | 'triagem'
   | 'concluir_etapa'
   | 'publicacao'
   | 'planejamento'
+  /** Uma etapa do roteiro do Estúdio parou e espera o dono (pacotes grandes, spec 3.5). */
+  | 'etapa_parada'
   | 'conflito'
   | 'reuniao'
 
@@ -34,9 +41,11 @@ export const ORDEM_DOS_ITENS: readonly TipoDeItem[] = [
   'fim_de_fase',
   'decisao_da_fabrica',
   'planejamento',
+  'etapa_parada',
   'conflito',
   'desenho',
   'nao_classificada',
+  'triagem',
   'pedido',
   'reuniao',
   'concluir_etapa',
@@ -56,6 +65,8 @@ export interface DemandaEsperando {
   urlDaTrava: string | null
   /** O desfecho do último `travada` (o orquestrador concluiu que não há plano); só na `travada`. */
   desfecho: Desfecho | null
+  /** Os fatos do último `travada` do motor v2 (D3); sem eles, a trava antiga. */
+  detalheDaTrava?: DetalheDaTrava | null
   esperaDesde: Date
   versaoDoDesenho: number
   etapaAtual: string
@@ -69,6 +80,8 @@ export interface DemandaEsperando {
     destino: string
     plano?: PlanoDaTriagem | null
   } | null
+  /** F4: a análise do pedido de usuário (`Demanda.analiseDoPedido`, lida); `null` antes dela. */
+  analiseDoPedido?: AnaliseGravada | null
 }
 
 export interface DecisaoDoRetrato {
@@ -93,6 +106,20 @@ export interface AvisoDaPublicacaoNaPilha {
   desde: Date
   projeto: string
   repositorio: string
+}
+
+/** Uma etapa do roteiro do Estúdio parada (spec 3.5), com o motivo já em português. */
+export interface EtapaParadaNaPilha {
+  etapaId: string
+  ideiaId: string
+  /** e1, e2…: a chave da etapa no roteiro. */
+  chave: string
+  titulo: string
+  /** O título da ideia do roteiro. */
+  ideia: string
+  projeto: string | null
+  motivo: string
+  desde: Date
 }
 
 export interface MarcaDaConversa {
@@ -144,6 +171,13 @@ export type RefDoItem =
       href: string
     }
   | {
+      /** A etapa parada do roteiro: o motivo no cartão e o "Retomar" dele (`retomarEtapa`). */
+      tipo: 'etapa'
+      etapaId: string
+      /** A ideia no Estúdio, onde o roteiro e a conversa estão. */
+      href: string
+    }
+  | {
       /** Decisões e regras que saíram de uma reunião (K2): uma por vez, respondidas aqui. */
       tipo: 'reuniao'
       fonte: ReuniaoComPropostas['fonte']
@@ -179,6 +213,12 @@ export interface ItemDaPilha {
     /** Rótulo do contexto quando não é o padrão (mudança no meio do caminho). */
     rotulo?: string
   }
+  /** O cartão por regra da trava do motor v2 (D4): pergunta, recomendação, ações e fatos. */
+  trava?: CartaoDaTrava
+  /** F4: a análise da Fábrica, a recomendação e as três respostas do pedido de usuário. */
+  analiseDoPedido?: CartaoDaTriagem
+  /** F4: a descrição inteira do pedido (o `pedido` do cartão é cortado); o "Ajustar e aceitar" parte dela. */
+  pedidoCompleto?: string | null
   ref: RefDoItem
 }
 
@@ -189,9 +229,11 @@ export const PERGUNTAS: Record<TipoDeItem, string> = {
   desenho: 'O desenho está bom para seguir?',
   nao_classificada: 'Que tipo de demanda é esta, e para onde vai?',
   pedido: 'Fazemos isso agora, depois, ou não fazemos?',
+  triagem: 'Um usuário pediu isto. Seguimos?',
   concluir_etapa: 'Posso marcar esta etapa como concluída?',
   publicacao: 'Confira o que aconteceu na tela Publicação.',
   planejamento: 'A Fábrica espera você na conversa de planejamento.',
+  etapa_parada: 'A etapa parou. Resolva o motivo e retome.',
   reuniao: 'Isto foi decidido na reunião?',
   conflito: 'Qual das duas vale daqui para frente?',
 }
@@ -207,6 +249,8 @@ const RESPOSTAS_DE_PEDIDO = [
 export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rotulo: string }[]> = {
   pedido: RESPOSTAS_DE_PEDIDO,
   nao_classificada: RESPOSTAS_DE_PEDIDO,
+  // a ordem do item vem da recomendação (`analiseDoPedido.acoes`)
+  triagem: cartaoDaTriagem({ falhou: true }).acoes,
   desenho: [
     { chave: 'aprovar_desenho', rotulo: 'Aprovar' },
     { chave: 'ajustar_desenho', rotulo: 'Pedir ajuste' },
@@ -226,6 +270,8 @@ export const RESPOSTAS_DO_FLOW: Record<TipoDeItem, readonly { chave: string; rot
   publicacao: [],
   // Responde-se na própria conversa de planejamento.
   planejamento: [],
+  // O "Retomar" fica no próprio cartão (sem conversa).
+  etapa_parada: [],
   // Respondem-se no próprio cartão (sem conversa).
   reuniao: [],
   conflito: [],
@@ -244,11 +290,15 @@ const SO_NO_TESTE_QUE_FALHOU = ['entregar_parcial']
 
 /** As respostas rápidas do item: "Entregar o que funciona" só na espera `teste_falhou`. */
 export function respostasDoItem(
-  item: Pick<ItemDaPilha, 'tipo' | 'ref'>,
+  item: Pick<ItemDaPilha, 'tipo' | 'ref' | 'trava' | 'analiseDoPedido'>,
 ): readonly { chave: string; rotulo: string }[] {
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.desfecho) {
     return [{ chave: 'encerrar', rotulo: `Encerrar como ${rotuloDoDesfecho(item.ref.desfecho)}` }]
   }
+  // a trava v2 com cartão: as respostas são os botões dele (o rótulo na conversa é o do botão)
+  if (item.trava) return item.trava.acoes
+  // o pedido de usuário (F4): a recomendada primeiro
+  if (item.analiseDoPedido) return item.analiseDoPedido.acoes
   // conferir as telas é na página da demanda (o "Tentar de novo" só travaria de novo)
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.conferirTelas) return []
   if (item.tipo === 'trava' && item.ref.tipo === 'demanda' && item.ref.travaDePublicacao) {
@@ -261,7 +311,7 @@ export function respostasDoItem(
 }
 
 const BOTOES_DO_TESTE_QUE_FALHOU =
-  'Retomar: um agente corrige o que falhou e o teste roda de novo.\n' +
+  'Retomar: o teste roda outra vez no mesmo código (serve quando a falha foi passageira).\n' +
   'Entregar o que funciona: a demanda segue para a entrega como está, e o que faltou vira uma demanda nova.\n' +
   'Encerrar a demanda: ela fecha como está, sem correção.'
 
@@ -340,6 +390,10 @@ export function chaveDoPlanejamento(
   return `planejamento:${demandaId}:${momento}:${desde.getTime()}`
 }
 
+export function chaveDaEtapaParada(etapaId: string, desde: Date): string {
+  return `etapa:${etapaId}:${desde.getTime()}`
+}
+
 export function chaveDaReuniao(fonteId: string): string {
   return `reuniao:${fonteId}`
 }
@@ -348,17 +402,19 @@ export function chaveDoConflito(relacaoId: string): string {
   return `conflito:${relacaoId}`
 }
 
-const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar):\d+$/
+const CHAVE_DO_PLANEJAMENTO = /^planejamento:[^:\s]+:(pergunta|aprovar|aviso):\d+$/
 const CHAVE_DA_PUBLICACAO = /^publicacao:[A-Za-z0-9-]+:\d+$/
+const CHAVE_DA_ETAPA_PARADA = /^etapa:[A-Za-z0-9-]+:\d+$/
 
 const URL_DE_ISSUE = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/issues\/([1-9][0-9]*)$/
 const CHAVE_DE_DEMANDA =
-  /^demanda:[^:\s]+:(decidir_destino|planejar_comigo|aprovar_desenho|concluir_etapa|travada|teste_falhou):\d+$/
+  /^demanda:[^:\s]+:(decidir_destino|planejar_comigo|aprovar_desenho|concluir_etapa|travada|teste_falhou|triagem):\d+$/
 
 export function chaveValida(chave: string): boolean {
   if (chave.startsWith('issue:')) return URL_DE_ISSUE.test(chave.slice('issue:'.length))
   if (chave.startsWith('publicacao:')) return CHAVE_DA_PUBLICACAO.test(chave)
   if (chave.startsWith('planejamento:')) return CHAVE_DO_PLANEJAMENTO.test(chave)
+  if (chave.startsWith('etapa:')) return CHAVE_DA_ETAPA_PARADA.test(chave)
   return CHAVE_DE_DEMANDA.test(chave)
 }
 
@@ -411,6 +467,9 @@ export function tipoDaDemanda(d: DemandaEsperando): TipoDeItem | null {
       return d.triagem !== null && d.tipo !== null ? 'pedido' : 'nao_classificada'
     case 'planejar_comigo':
       return null
+    // a triagem só vira item depois da análise da Fábrica (ou da desistência dela) (F4)
+    case 'triagem':
+      return d.analiseDoPedido ? 'triagem' : null
   }
 }
 
@@ -490,8 +549,24 @@ const ROTULO_DO_TAMANHO: Record<string, string> = {
   grande: 'grande',
 }
 
+/**
+ * Decidir só com negócio (F3): a trava da máquina ou da configuração é da manutenção (aparece na Saúde da
+ * Fábrica), e o primeiro estouro do orçamento a Fábrica refaz sozinha. Nenhuma delas vira item.
+ */
+const CATEGORIAS_DA_MANUTENCAO: readonly string[] = ['ambiente', 'configuracao', 'orcamento']
+
+export function travaDaManutencao(d: DemandaEsperando): boolean {
+  return (
+    d.espera === 'travada' &&
+    !!d.detalheDaTrava &&
+    // o teste no navegador esgotado ainda não tem linha na Saúde: fica no Decidir
+    d.detalheDaTrava.tipoDaEtapa !== 'teste' &&
+    CATEGORIAS_DA_MANUTENCAO.includes(d.detalheDaTrava.categoria)
+  )
+}
+
 function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): ItemDaPilha {
-  const fatos =
+  const triagem =
     d.triagem !== null
       ? [
           { rotulo: 'Tamanho', valor: ROTULO_DO_TAMANHO[d.triagem.tamanho] ?? d.triagem.tamanho },
@@ -499,11 +574,27 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
         ]
       : []
   const rotuloDoTipo = d.tipo ? ROTULO_DO_TIPO[d.tipo] : 'Sem tipo ainda'
+  const travaDePublicacao = d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo)
+  const conferirTelas = d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS
+  // as travas com botões próprios (desfecho, publicação, conferir telas) ficam como estão
+  const comCartao = d.espera === 'travada' && !d.desfecho && !travaDePublicacao && !conferirTelas
+  // a trava da demanda inteira (sem etapa) tem o cartão dela; os fatos da triagem velha não dizem nada ali
+  const daDemanda =
+    comCartao && !d.detalheDaTrava
+      ? (cartaoDaTravaDaDemanda(d.esperaMotivo ?? '', d.titulo) ?? undefined)
+      : undefined
+  const trava =
+    comCartao && d.detalheDaTrava ? cartaoDaTrava(d.detalheDaTrava, d.titulo) : daDemanda
+  const fatos = daDemanda ? [] : triagem
+  const analiseDoPedido =
+    tipo === 'triagem' && d.analiseDoPedido ? cartaoDaTriagem(d.analiseDoPedido) : undefined
   return {
     chave: chaveDaDemanda(d.id, d.espera, d.esperaDesde),
     tipo,
     titulo: d.titulo,
-    pergunta: PERGUNTAS[tipo],
+    pergunta: trava?.pergunta ?? PERGUNTAS[tipo],
+    ...(trava ? { trava } : {}),
+    ...(analiseDoPedido ? { analiseDoPedido, pedidoCompleto: d.descricao } : {}),
     projeto: d.projeto,
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,
@@ -522,12 +613,13 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
       etapaAtual: d.etapaAtual,
       rotuloDaEtapa: d.rotuloDaEtapa,
       prDaTrava:
-        d.espera === 'travada' && travaDeCorrecao(d.esperaMotivo)
+        d.espera === 'travada' &&
+        (travaDeCorrecao(d.esperaMotivo) || d.detalheDaTrava?.externa === true)
           ? numeroDoPrDaTrava(d.urlDaTrava, d.repositorio)
           : null,
       desfecho: d.espera === 'travada' ? d.desfecho : null,
-      travaDePublicacao: d.espera === 'travada' && ehTravaDePublicacao(d.esperaMotivo),
-      conferirTelas: d.espera === 'travada' && d.esperaMotivo === MOTIVO_CONFERIR_TELAS,
+      travaDePublicacao,
+      conferirTelas,
     },
   }
 }
@@ -600,6 +692,14 @@ function itemDaPublicacao(a: AvisoDaPublicacaoNaPilha, agora: Date): ItemDaPilha
   }
 }
 
+/** O objetivo e, abaixo, por que a versão voltou para o dono (sem lista quando não há motivo). */
+function objetivoComMotivos(objetivo: string | null | undefined, porQue: string[]): string {
+  const base = objetivo ?? ''
+  if (porQue.length === 0) return base
+  const lista = ['Por que voltou para você:', ...porQue.map((m) => `- ${m}`)].join('\n')
+  return base === '' ? lista : `${base}\n\n${lista}`
+}
+
 function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaPilha {
   const { espera } = p
   const naPergunta = espera.momento === 'pergunta'
@@ -607,11 +707,12 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     chave: chaveDoPlanejamento(p.demandaId, espera.momento, espera.desde),
     tipo: 'planejamento',
     titulo: p.titulo,
-    pergunta: naPergunta
-      ? espera.texto
-      : espera.mudanca
-        ? `Mudança no plano: aprovo a versão ${espera.numero}?`
-        : `Aprovo a versão ${espera.numero} do plano?`,
+    pergunta:
+      espera.momento !== 'aprovar'
+        ? espera.texto
+        : espera.mudanca
+          ? `Mudança no plano: aprovo a versão ${espera.numero}?`
+          : `Aprovo a versão ${espera.numero} do plano?`,
     projeto: p.projeto,
     repositorio: p.repositorio,
     linha: `Planejamento · ${formatarIdade(espera.desde, agora)}`,
@@ -620,15 +721,34 @@ function itemDoPlanejamento(p: PlanejamentoEsperandoODono, agora: Date): ItemDaP
     relato: null,
     planejamento: naPergunta
       ? { contexto: espera.contexto, opcoes: espera.opcoes }
-      : espera.mudanca
-        ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
-        : { contexto: espera.objetivo ?? '', opcoes: [] },
+      : espera.momento === 'aviso'
+        ? { contexto: espera.contexto, opcoes: [] }
+        : espera.mudanca
+          ? { contexto: espera.mudanca, opcoes: [], rotulo: 'ONDE ENTRA A MUDANÇA' }
+          : { contexto: objetivoComMotivos(espera.objetivo, espera.porQue), opcoes: [] },
     ref: {
       tipo: 'planejamento',
       demandaId: p.demandaId,
       momento: espera.momento,
       href: `/fabrica/planejar/${p.demandaId}`,
     },
+  }
+}
+
+function itemDaEtapaParada(e: EtapaParadaNaPilha, agora: Date): ItemDaPilha {
+  return {
+    chave: chaveDaEtapaParada(e.etapaId, e.desde),
+    tipo: 'etapa_parada',
+    titulo: `Etapa ${e.chave}: ${e.titulo}`,
+    pergunta: PERGUNTAS.etapa_parada,
+    projeto: e.projeto,
+    repositorio: 'Estúdio',
+    linha: `Estúdio · ${e.ideia} · ${formatarIdade(e.desde, agora)}`,
+    desde: e.desde,
+    fatos: [],
+    relato: null,
+    planejamento: { contexto: e.motivo, opcoes: [], rotulo: 'POR QUE PAROU' },
+    ref: { tipo: 'etapa', etapaId: e.etapaId, href: `/estudio/${e.ideiaId}` },
   }
 }
 
@@ -692,6 +812,8 @@ export function montarPilha(e: {
   reunioes?: readonly ReuniaoComPropostas[]
   /** Reuniões que discordam (AC22). */
   conflitos?: readonly ConflitoDeReunioes[]
+  /** As etapas paradas dos roteiros do Estúdio; sem o módulo, nenhuma. */
+  etapas?: readonly EtapaParadaNaPilha[]
   marcas: readonly MarcaDaConversa[]
   agora: Date
   nomeDoProjeto: (repo: string) => string | null
@@ -699,7 +821,7 @@ export function montarPilha(e: {
   const todos: ItemDaPilha[] = []
   for (const d of e.demandas) {
     const tipo = tipoDaDemanda(d)
-    if (tipo !== null) todos.push(itemDaDemanda(d, tipo, e.agora))
+    if (tipo !== null && !travaDaManutencao(d)) todos.push(itemDaDemanda(d, tipo, e.agora))
   }
   const vistas = new Set<string>()
   for (const d of e.decisoes) {
@@ -713,6 +835,7 @@ export function montarPilha(e: {
   for (const r of e.reunioes ?? [])
     if (r.propostas.length > 0) todos.push(itemDaReuniao(r, e.agora))
   for (const c of e.conflitos ?? []) todos.push(itemDoConflito(c, e.agora))
+  for (const x of e.etapas ?? []) todos.push(itemDaEtapaParada(x, e.agora))
 
   const marcas = new Map(e.marcas.map((m) => [m.chave, m]))
   const itens: ItemDaPilha[] = []

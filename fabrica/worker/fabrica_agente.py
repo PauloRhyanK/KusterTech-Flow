@@ -9,14 +9,21 @@ saída padrão, lido e escrito aqui com os privilégios do próprio agente (que 
     fabrica-agente entregar <id>            > pacote.tar   empacota a pasta, sem `.git` nem arquivos especiais
     fabrica-agente rodar <id> <binário> ...                roda o Claude, o Codex ou o agy de /opt na pasta,
                                                            com uma casa (HOME) nova
-    fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool}, sem conteúdo
+    fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool, "api": bool},
+                                                           sem conteúdo
     fabrica-agente limpar <id>                             apaga a pasta e a casa da execução
     fabrica-agente limpar-tudo                             apaga tudo o que houver na pasta-mãe
     fabrica-agente matar                                   mata todos os outros processos do agente e limpa /tmp
 
+A conta `api` (chave de API da Anthropic, só Claude) é a do usuário listado em `/etc/fabrica/contas-api` (root:root,
+0644, um usuário por linha). A chave não fica em disco da oficina: o worker a manda como PRIMEIRA linha da entrada
+padrão do `rodar`; o auxiliar a lê byte a byte (o resto da entrada segue para o Claude) e a passa só em
+`ANTHROPIC_API_KEY` do processo do Claude. Os outros usuários continuam recusando a chave paga (P3).
+
 Cada execução tem uma casa descartável (`casa-<id>`) com só a credencial do executor: o que o agente plantar
 na configuração (hooks, MCP, CLAUDE.md, .bashrc) some com ela.
 """
+import errno
 import io
 import json
 import os
@@ -29,6 +36,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 
 BASE = "/srv/fabrica-agente"
@@ -66,6 +74,15 @@ NEGADOS_DA_WEB_AO_AGY = (
 
 class Recusado(Exception):
     pass
+
+
+# as contas `api`: a lista do dono (o caminho nunca vem de argumento); a chave chega pela entrada padrão do `rodar`
+CONTAS_API = "/etc/fabrica/contas-api"
+MAX_LISTA_DE_CONTAS = 64 * 1024
+VARIAVEL_DA_CHAVE = "ANTHROPIC_API_KEY"
+FORMATO_DA_CHAVE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{20,}$")
+MAX_LINHA_DA_CHAVE = 300
+FD_ENTRADA = 0
 
 
 _USUARIO = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
@@ -304,8 +321,86 @@ def _json(caminho: str) -> dict:
         return {}
 
 
+AVISO_DA_LISTA_INSEGURA = "fabrica-agente: lista de contas de API insegura; ignorada"
+
+
+def _lista_insegura() -> bool:
+    """A lista não concede nada (a chave só vem do worker): insegura vale como "fora da lista", com um aviso fixo.
+    Assim a conta de assinatura não depende dela, e a `fabrica-api` (sem login de assinatura) segue recusada."""
+    print(AVISO_DA_LISTA_INSEGURA, file=sys.stderr)
+    return False
+
+
+def conta_de_api() -> bool:
+    """O usuário atual está em `CONTAS_API`? O arquivo é aberto sem seguir atalho e conferido no próprio descritor:
+    arquivo comum, um nome só, dono e grupo root e modo 0644. Sem arquivo, não está; inseguro, também não (com aviso)."""
+    nome = pwd.getpwuid(os.getuid()).pw_name
+    if not isinstance(nome, str) or not _USUARIO.fullmatch(nome) or nome == "root":
+        return False
+    try:
+        fd = os.open(CONTAS_API, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as erro:
+        # sem arquivo ou ilegível para ele: não há chave, e a assinatura segue; atalho (ELOOP) e o resto, inseguro
+        if erro.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES):
+            return False
+        return _lista_insegura()
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_gid != 0
+                or stat.S_IMODE(info.st_mode) != 0o644):
+            return _lista_insegura()
+        bruto = os.read(fd, MAX_LISTA_DE_CONTAS + 1)
+    finally:
+        os.close(fd)
+    return len(bruto) <= MAX_LISTA_DE_CONTAS and nome.encode() in [l.strip() for l in bruto.splitlines()]
+
+
+def ler_chave_da_entrada() -> str:
+    """A primeira linha da entrada padrão, lida byte a byte (nada além dela é consumido: o resto segue para o
+    processo), terminada em `\n`, no máximo `MAX_LINHA_DA_CHAVE` bytes e no formato da chave. Fora disso, `Recusado` de mensagem fixa."""
+    bruto = b""
+    while len(bruto) < MAX_LINHA_DA_CHAVE:
+        byte = os.read(FD_ENTRADA, 1)
+        if byte == b"\n":
+            break
+        if byte == b"":  # fim da entrada sem a quebra de linha
+            bruto = None
+            break
+        bruto += byte
+    else:
+        bruto = None
+    chave = None
+    if bruto is not None:
+        try:
+            chave = bruto.decode("ascii").strip()
+        except UnicodeDecodeError:
+            chave = None
+    if chave is None or not FORMATO_DA_CHAVE.fullmatch(chave):
+        raise Recusado("chave de API inválida")
+    return chave
+
+
+MARCA_DA_CHAVE = b"[chave]"
+# depois que o processo sai, quanto os leitores da saída ainda têm para esvaziar o que ficou no pipe
+PRAZO_DOS_LEITORES_S = 5
+
+
+def _repassar(origem, destino, chave: str) -> None:
+    """Copia `origem` para `destino` linha a linha, já com o valor da chave trocado (ele não tem quebra de linha)."""
+    valor = chave.encode()
+    with origem:
+        for linha in iter(origem.readline, b""):
+            destino.write(linha.replace(valor, MARCA_DA_CHAVE))
+            destino.flush()
+
+
+def _tem_chave_de_api(executor: str) -> bool:
+    return executor == "claude" and conta_de_api()
+
+
 def conferir(executor: str) -> dict:
-    """Há login, e ele é de assinatura? Nunca chave de API paga (P3). Lê só a presença das chaves."""
+    """Há login, e ele é de assinatura? Nunca chave de API paga na casa (P3). Lê só a presença das chaves. `api` diz
+    se este usuário está na lista de contas de API (só o Claude); a chave nunca passa por aqui."""
     if executor not in CREDENCIAIS:
         raise Recusado("executor desconhecido")
     real = pwd.getpwuid(os.getuid()).pw_dir
@@ -313,14 +408,14 @@ def conferir(executor: str) -> dict:
     assinatura = credencial_de_assinatura(executor, credencial)
     if executor == "claude":
         paga = bool(_json(os.path.join(real, ".claude.json")).get("primaryApiKey"))
-        return {"login": assinatura or paga, "assinatura": assinatura and not paga}
+        return {"login": assinatura or paga, "assinatura": assinatura and not paga, "api": _tem_chave_de_api(executor)}
     if executor == "codex":
         auth = _json(credencial)
-        return {"login": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "assinatura": assinatura}
+        return {"login": bool(auth.get("tokens") or auth.get("OPENAI_API_KEY")), "assinatura": assinatura, "api": False}
     login = assinatura
     ajustes = _json(os.path.join(real, ".gemini", "antigravity-cli", "settings.json"))
     paga = ajustes.get("modelProvider") == "gemini" or ajustes.get("useG1Credits") is True
-    return {"login": login, "assinatura": login and not paga}
+    return {"login": login, "assinatura": login and not paga, "api": False}
 
 
 def _limites() -> None:
@@ -363,6 +458,8 @@ def principal(args: list[str], base: str = BASE) -> int:
         desempacotar(pacote, pasta)
         return 0
     if comando == "entregar":
+        # a barreira contra a chave dentro do pacote é do worker, que compara os bytes exatos da chave que ele mandou;
+        # aqui o pacote sai igual para todos (um arquivo de teste com cara de chave não pode barrar a execução)
         empacotar(pasta, saida=sys.stdout.buffer)
         return 0
     if comando == "limpar":
@@ -375,7 +472,14 @@ def principal(args: list[str], base: str = BASE) -> int:
         executor = executor_do_binario(resto[1])
         binario = os.path.realpath(resto[1])
         exigir_do_root(binario)
-        if not conferir(executor)["assinatura"]:
+        # usuário da lista: só o Claude, e a chave vem na primeira linha da entrada; os outros seguem na assinatura
+        # (sem ler a entrada)
+        chave = None
+        if conta_de_api():
+            if executor != "claude":
+                raise Recusado("a conta de API só roda o Claude")
+            chave = ler_chave_da_entrada()
+        elif not conferir(executor)["assinatura"]:
             raise Recusado("a conta não tem login de assinatura deste executor")
         casa = _casa(base, resto[0])
         # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
@@ -387,8 +491,27 @@ def principal(args: list[str], base: str = BASE) -> int:
             "TMPDIR": os.path.join(casa, "tmp"),
             "LANG": "C.UTF-8",
         }
-        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites)
-        codigo = processo.wait()
+        if chave is not None:
+            ambiente[VARIAVEL_DA_CHAVE] = chave
+        if chave is None:
+            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+                                       stdin=FD_ENTRADA)
+            codigo = processo.wait()
+        else:
+            # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
+            # roda), com o valor trocado por `[chave]`
+            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+                                        stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            leitores = [
+                threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
+                for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
+            ]
+            for leitor in leitores:
+                leitor.start()
+            # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
+            codigo = processo.wait()
+            for leitor in leitores:
+                leitor.join(PRAZO_DOS_LEITORES_S)
         _devolver_credencial(casa, real, executor)
         return codigo
     raise Recusado(f"comando desconhecido: {comando}")

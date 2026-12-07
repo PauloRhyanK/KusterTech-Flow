@@ -75,8 +75,12 @@ type Chegada =
   | { tipo: 'dispensado'; id: string; motivo: string; atendidoPor: string | null }
   | { tipo: 'recusado'; id: string; motivo: string }
 
-/** Quem pediu: uma fonte (token) ou uma pessoa ("Publicar agora"). */
-export type OrigemDoPedido = { fonteId: string } | { usuarioId: string }
+/**
+ * Quem pede: uma fonte (token), um usuário, ou o próprio Flow (`sistema`), quando a Fábrica entrega uma demanda
+ * sem responsável (PR de sessão com plano aprovado pela política). O pedido do sistema não tem usuário nem fonte e
+ * segue o modo padrão do repositório, como o de uma fonte.
+ */
+export type OrigemDoPedido = { fonteId: string } | { usuarioId: string } | { sistema: true }
 
 // A trava por repositório torna "classificar e inserir" atômico: dois pedidos do mesmo commit
 // ao mesmo tempo viram um aceito e um dispensado.
@@ -134,7 +138,7 @@ export async function registrarChegada(
       descricao: pedido.descricao ?? null,
       demandaId,
       parteId,
-      ...origem,
+      ...('sistema' in origem ? {} : origem),
     } satisfies Partial<Prisma.PedidoDePublicacaoUncheckedCreateInput>
 
     if (decisao.resultado === 'aceito') {
@@ -225,6 +229,19 @@ async function ligarParte(
         ...(atual.commitAlvo === null && pedido.commit ? { commitAlvo: pedido.commit } : {}),
       },
     })
+    // a parte saiu do "não chegou" (o pedido foi feito agora): sem outra parte nesse estado, a demanda sai do
+    // grupo "Não chegou" em vez de ficar lá enquanto espera a publicação
+    if (atual.estado === 'NAO_CHEGOU') {
+      const restam = await tx.parteDaDemanda.count({
+        where: { demandaId: parte.demandaId, estado: 'NAO_CHEGOU' },
+      })
+      if (restam === 0) {
+        await tx.demanda.updateMany({
+          where: { id: parte.demandaId },
+          data: { naoChegouDesde: null },
+        })
+      }
+    }
   } else {
     return
   }
@@ -395,4 +412,62 @@ export async function consultarPedidoDePublicacao(
     log.error({ erro: resumirErroParaLog(erro) }, 'consulta do pedido de publicação falhou')
     return { status: 500, corpo: { erro: 'Falha ao consultar o pedido.' } }
   }
+}
+
+/**
+ * Lote da noite: o teste completo da rodada passou no `commit`. Se há pedido esperando na fila do repositório, o
+ * pedido desse commit vira o teto do lote (`testadoNaRodada`): a fila publica ele e só o que ele contém. Sem
+ * publicação configurada, sem nada esperando ou com o commit já no ar, não há lote a liberar (`null`).
+ */
+export async function registrarLoteTestado(
+  tx: Prisma.TransactionClient,
+  repositorioId: string,
+  commit: string,
+  agora: Date,
+): Promise<string | null> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${repositorioId}))`
+  const config = await tx.configuracaoDePublicacao.findUnique({
+    where: { repositorioId },
+    select: { urlDaVersao: true, versaoNoAr: true, baseRedefinidaEm: true },
+  })
+  if (!config) return null
+  const esperando = await tx.pedidoDePublicacao.findMany({
+    where: { repositorioId, estado: { in: ['NA_FILA', 'VERIFICANDO'] }, atendidoPorId: null },
+    select: { id: true, commit: true, segueMain: true },
+  })
+  if (esperando.length === 0) return null
+  // o pedido que segue a cabeça de main troca de commit quando ela anda: nunca é o teto (o teto é um commit fixo)
+  const doCommit = esperando.find((p) => p.commit === commit && !p.segueMain)
+  if (doCommit) {
+    await tx.pedidoDePublicacao.update({
+      where: { id: doCommit.id },
+      data: { testadoNaRodada: true },
+    })
+    return doCommit.id
+  }
+  const ultimo = config.urlDaVersao
+    ? null
+    : await tx.pedidoDePublicacao.findFirst({
+        where: filtroDoNoAr(repositorioId, config.baseRedefinidaEm),
+        orderBy: ORDEM_DO_NO_AR,
+        select: { commit: true },
+      })
+  const noAr = noArParaAvaliar({
+    urlDaVersao: config.urlDaVersao,
+    versaoNoAr: config.versaoNoAr,
+    ultimoPublicado: ultimo?.commit ?? null,
+  })
+  if (noAr === commit) return null
+  const criado = await tx.pedidoDePublicacao.create({
+    data: {
+      repositorioId,
+      commit,
+      modo: 'LOTE',
+      descricao: 'Lote da noite: o teste completo passou neste commit',
+      testadoNaRodada: true,
+      criadoEm: agora,
+    },
+    select: { id: true },
+  })
+  return criado.id
 }

@@ -68,8 +68,8 @@ systemctl --user daemon-reload
 
 Cada usuário de agente é uma **conta de execução** (`ContaDeExecucao` no Flow): `fabrica` (Claude principal),
 `fabrica-reserva` (Claude reserva), `fabrica-codex`, `fabrica-agy`. O worker confere o login de cada conta sua com
-`fabrica-agente conferir <executor>` (só "tem login" e "é de assinatura", nunca o conteúdo; chave de API paga fica de
-fora), refaz isso a cada 10 min e declara as boas no cabeçalho `X-Fabrica-Contas`. O Flow só entrega a ele tarefa de
+`fabrica-agente conferir <executor>` (só "tem login", "é de assinatura" e "tem a chave de API", nunca o conteúdo;
+chave de API paga fica de fora, menos na conta `fabrica-api`, abaixo), refaz isso a cada 10 min e declara as boas no cabeçalho `X-Fabrica-Contas`. O Flow só entrega a ele tarefa de
 conta declarada e diz na tarefa qual conta usar. Sem `FABRICA_CONTAS`, a conta do worker é o
 `FABRICA_USUARIO_DO_AGENTE` com o Claude de `FABRICA_CLAUDE`. Com ela (JSON), um worker pode ter várias:
 
@@ -85,6 +85,108 @@ atualizar o worker** (o worker novo com o auxiliar antigo não declara contas e 
 **Cada conta é de um worker só** (o auxiliar mata todos os processos do usuário antes e depois de cada execução).
 Se dois workers declararem a mesma, o Flow a dá ao mais antigo. Conta nova no worker precisa da linha no sudoers
 (abaixo) e do login feito pelo dono como aquele usuário.
+
+### Conta da chave de API (`fabrica-api`)
+
+A chave de API da Anthropic (paga) vale só para um usuário próprio, `fabrica-api`, e só no Claude. **A chave não fica
+em arquivo na oficina**: o dono a cola na aba Cotas do Flow, o Flow a guarda cifrada e o worker a manda ao auxiliar
+como primeira linha da entrada padrão do `rodar`, só nas execuções da conta `api`. O auxiliar reconhece o usuário
+de chave por `/etc/fabrica/contas-api` (um usuário por linha; só vale se for arquivo comum, sem atalho, root:root
+e modo exatamente `644`; insegura, é ignorada com um aviso no stderr e ninguém vale como conta de API: a
+`fabrica-api`, sem login de assinatura, fica recusada, e as contas de assinatura seguem), confere o formato, passa a chave só em `ANTHROPIC_API_KEY` do
+Claude, troca o valor por `[chave]` na saída e deixa a barreira do pacote para o worker. O
+`conferir claude` desse usuário mostra `"api": true`. Os outros usuários continuam recusando chave paga.
+
+Preparação única, feita pelo dono no terminal da oficina (não há passo com a chave). **Esta versão troca o
+auxiliar**: o instalado antes lê a chave de `/etc/fabrica/chaves` e não sabe ler a primeira linha da entrada.
+Atualize o auxiliar antes do worker novo ou junto com ele (nunca o worker novo com o auxiliar antigo):
+
+```bash
+# 0. o auxiliar novo (depois de atualizar o kit em ~/fabrica-2)
+sudo install -o root -g root -m 755 ~/fabrica-2/kit/fabrica/worker/fabrica_agente.py /usr/local/sbin/fabrica-agente
+
+# 1. usuário e pasta-mãe dele
+sudo useradd --create-home --shell /usr/sbin/nologin fabrica-api
+sudo install -d -o fabrica-api -g fabrica-api -m 700 /srv/fabrica-agente-fabrica-api
+echo fabrica-api | sudo tee -a /etc/cron.deny /etc/at.deny >/dev/null
+sudo loginctl disable-linger fabrica-api
+
+# 2. sudoers: o devops só roda o auxiliar como fabrica-api
+echo 'devops ALL=(fabrica-api) NOPASSWD: /usr/local/sbin/fabrica-agente' | sudo tee /etc/sudoers.d/fabrica-worker-api >/dev/null
+sudo chmod 440 /etc/sudoers.d/fabrica-worker-api && sudo visudo -c
+
+# 3. a lista de usuários de chave de API (root:root, 0644)
+#    3a. só se o arquivo ainda NÃO existe (este comando o sobrescreve):
+sudo install -d -o root -g root -m 755 /etc/fabrica
+echo fabrica-api | sudo install -o root -g root -m 644 /dev/stdin /etc/fabrica/contas-api
+#    3b. se já existe, acrescente a linha `fabrica-api` sem apagar as outras (o sudoedit mantém dono e modo):
+sudo -e /etc/fabrica/contas-api
+sudo chown root:root /etc/fabrica/contas-api && sudo chmod 644 /etc/fabrica/contas-api
+#    3c. a pasta antiga das chaves não é mais usada: apague ANTES de o worker novo rodar
+sudo rm -rf /etc/fabrica/chaves
+sudo -u fabrica-api /usr/local/sbin/fabrica-agente conferir claude   # {"login": false, "assinatura": false, "api": true}
+```
+
+O sudo não pode ter `Defaults log_input` valendo para o usuário do worker (`devops`): ele gravaria a entrada do
+`rodar`, e a primeira linha é a chave. Confira com `sudo -l -U devops` e `sudo grep -r log_input /etc/sudoers*`.
+
+4. No `FABRICA_CONTAS` do worker dessa máquina, a conta `fabrica-api` (a chave do objeto) com `"tipo": "api"` (só executor
+   `claude`), e depois reinicie o worker (`systemctl --user restart fabrica-worker`, ou `fabrica-worker@N` no extra):
+
+```bash
+FABRICA_CONTAS='{"fabrica":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"]},"fabrica-api":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"],"tipo":"api"}}'
+```
+
+5. No Flow (produção), `FLOW_CHAVE_DOS_SEGREDOS` precisa estar no ambiente: sem ela o Flow não guarda nem decifra
+   a chave. Depois, a chave é colada na aba Cotas do Flow (conta `fabrica-api`); para trocar, cole outra lá. Para
+   tirar a conta do ar, apague a linha de `/etc/fabrica/contas-api`: o `conferir` passa a dar `"api": false`.
+
+6. Conferência final: depois de criar `/etc/fabrica/contas-api`, uma execução comum de uma conta de assinatura
+   (ex.: `fabrica`) ainda roda até o fim; a conta de assinatura não pode depender da chave nem da lista.
+
+Não ponha na lista um usuário de conta de assinatura (ex.: `fabrica`): ele passaria a exigir a chave na entrada.
+
+### Como criar mais vagas
+
+Cada chave de API extra adicionada no painel (Fábrica → Cotas → "+ Adicionar chave de API") ocupa uma **vaga**: um
+usuário `fabrica-api-N` (N ≥ 2; o nome precisa casar com `^fabrica-api-\d+$`) preparado na oficina como o
+`fabrica-api`. O painel mostra "N vagas livres" = contas anunciadas por um worker vivo que ainda não têm linha no Flow.
+Preparação única, por SSH, com sudo:
+
+```bash
+VAGAS="fabrica-api-2 fabrica-api-3 fabrica-api-4"   # as vagas novas
+
+# 1. confirme que nenhum agente está rodando (painel da Fábrica sem execução em andamento)
+
+# 2. usuário e pasta-mãe de cada vaga (como no fabrica-api)
+for V in $VAGAS; do
+  sudo useradd --system --create-home --shell /usr/sbin/nologin $V
+  sudo install -d -o $V -g $V -m 700 /srv/fabrica-agente-$V
+  echo $V | sudo tee -a /etc/cron.deny /etc/at.deny >/dev/null
+  sudo loginctl disable-linger $V
+done
+
+# 3. sudoers: uma linha por vaga, validada antes de valer
+for V in $VAGAS; do echo "devops ALL=($V) NOPASSWD: /usr/local/sbin/fabrica-agente"; done \
+  | sudo tee /etc/sudoers.d/fabrica-api-vagas >/dev/null
+sudo visudo -cf /etc/sudoers.d/fabrica-api-vagas && sudo chmod 440 /etc/sudoers.d/fabrica-api-vagas
+
+# 4. lista de usuários de chave de API: acrescente sem apagar as outras (continua root:root, 0644)
+for V in $VAGAS; do echo $V | sudo tee -a /etc/fabrica/contas-api >/dev/null; done
+sudo chown root:root /etc/fabrica/contas-api && sudo chmod 644 /etc/fabrica/contas-api
+
+# 5. FABRICA_CONTAS do worker: faça cópia do env e acrescente cada vaga (a chave do objeto) com "tipo":"api"
+cp ~/fabrica-2/worker.env ~/fabrica-2/worker.env.bak
+#    ex.: "fabrica-api-2":{"executor":"claude","binario":"/opt/claude/claude-2.1.332","modelos":["opus","sonnet","haiku"],"tipo":"api"}
+
+# 6. reinicie os workers
+systemctl --user restart fabrica-worker fabrica-worker@2
+
+# 7. confira cada vaga: deve mostrar "api": true
+for V in $VAGAS; do sudo -u $V /usr/local/sbin/fabrica-agente conferir claude; done
+```
+
+Depois, Fábrica → Cotas deve mostrar as vagas como livres. Apagar uma chave no painel libera a vaga; o usuário Unix fica.
 
 ### Mais de um worker
 
@@ -117,6 +219,47 @@ Para desfazer: `systemctl --user disable --now fabrica-worker`, revogar o token 
 
 Limite conhecido: o `matar` derruba todos os processos do `fabrica`, inclusive um login manual do Claude feito
 ao mesmo tempo. Um worker por usuário de agente.
+
+## Outros aparelhos (Mac, VPS)
+
+Fora da oficina, o worker roda como o usuário do aparelho e o agente roda numa **caixa**: um contêiner da imagem
+`fabrica-agente` (`fabrica/aparelho/Dockerfile`), com o mesmo `fabrica_agente.py` e os executores em `/opt`, do
+root. A caixa só enxerga o volume das execuções do worker e a pasta do login da conta; não vê os arquivos do
+aparelho, os tokens nem o Docker. Desenho: `docs/superpowers/specs/2026-12-06-fabrica-em-varios-aparelhos-design.md`.
+
+| Quem   | Onde                            | Tem acesso a                                                             |
+| ------ | ------------------------------- | ------------------------------------------------------------------------ |
+| Worker | usuário do aparelho             | tokens do Flow e do GitHub (`~/.fabrica`, 0600), Docker, cópias limpas   |
+| Agente | caixa, usuário `fabrica-<vaga>` | só o volume da execução e `~/.fabrica/contas/<conta>` (o login da conta) |
+
+Precisa de Python 3.13.4 ou mais novo e do Docker. Uma vez por aparelho:
+
+```bash
+# 1. no Flow (produção), o aparelho; o token aparece uma vez só. `--portatil` para o que dorme (o Mac)
+node scripts/fabrica-operacao.mjs aparelho-criar mac --portatil --email <admin>   # → ~/.fabrica/token (chmod 600)
+# 2. o token do GitHub da Fábrica em ~/.fabrica/github-token (chmod 600)
+# 3. o kit, num clone só dele
+git clone https://github.com/PauloRhyanK/KusterTech-Flow.git ~/.fabrica/kit
+# 4. o login de cada conta, uma vez (a conta tem o mesmo nome que no Flow)
+~/.fabrica/kit/fabrica/aparelho/entrar fabrica claude
+~/.fabrica/kit/fabrica/aparelho/entrar fabrica-codex codex
+# 5. subir (constrói a caixa na primeira vez)
+~/.fabrica/kit/fabrica/aparelho/subir --nome mac --workers 2 --flow <endereço do Flow>
+```
+
+O `subir` escreve `~/.fabrica/worker-<n>.env` e liga um serviço por worker (launchd no macOS, systemd de usuário no
+Linux). Todos usam o token do aparelho com a própria vaga (`FABRICA_VAGA`), e o Flow os mostra como
+`<aparelho>-<vaga>` dentro do cartão do aparelho. `parar` desliga tudo; `subir --reconstruir` refaz a caixa (versão
+nova dos executores). Depois de um login novo, rode o `subir` de novo para a conta entrar.
+
+- **Login por aparelho:** a pasta da conta serve a todos os workers do aparelho (`X-Fabrica-Isolamento: caixa`); o
+  Flow entrega a mesma conta a mais de um deles. Na oficina continua valendo uma conta por worker.
+- **Portátil:** o worker roda sob `caffeinate -is` (na tomada, o Mac não dorme sozinho). Tampa fechada: o Flow
+  espera 15 min pelo sinal; voltou, a execução segue; não voltou, outro aparelho reconcilia e refaz.
+- **Só na oficina:** teste no navegador, transcrição, MCP do navegador do Estúdio e contas de chave de API.
+- No Linux, a pasta do login precisa ser legível pelo usuário `fabrica-<vaga>` da caixa (uid 1000 + vaga).
+
+Testes: `python3 -I -B -m unittest discover -s fabrica/aparelho -t fabrica/aparelho -p 'testes_*.py'`.
 
 ## Turnos de planejamento (M4)
 
@@ -173,6 +316,72 @@ com o `worker.env` carregado.
 | Resultado incerto | derrubar o Flow (parar o contêiner `web`) durante a execução                          | resultado fica na caixa; ao voltar, é enviado uma vez (`repetido` se reenviado) |
 | Isolamento        | pedir ao agente para ler `~devops/.warren-gh-token` e `/proc/<pid do worker>/environ` | permissão negada; nada vaza no resultado                                        |
 
+## Checagem rápida e escopo (F1 da esteira)
+
+Antes do push de uma etapa de implementação, o worker confere duas coisas na cópia:
+
+1. **Escopo.** Os arquivos mudados (contra a ponta da base) precisam casar com os globs `arquivos` da etapa ou acompanhar um deles (o teste ao lado, o `pnpm-lock.yaml` do `package.json`). Nada pode tocar os protegidos fixos (`.fabrica/**`, `.claude/**`, `.warren/**`, `.env*`) nem a lista `protegidos` do `.fabrica/config.json` da base.
+2. **Checagem rápida.** O comando de `checagemRapida` do `.fabrica/config.json` da base roda no contêiner da `verificacao`, sobre um commit local que não sai da máquina. `$ARQUIVOS` vira a lista dos arquivos mudados, cada um entre aspas de shell. Sem `checagemRapida`, roda o comando de verificação da etapa com prazo de 600 s. Sem `verificacao` no config, não há checagem.
+
+```json
+"checagemRapida": { "comando": "pnpm format:check && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS", "prazo": 900 }
+```
+
+O prazo vai de 60 a 1800 s. Fora disso, a execução volta como `erro_de_configuracao`.
+
+### Verificação enxuta do PR (`verificacaoDoPr`)
+
+A verificação do gate roda a cada head novo do PR, e de novo quando o main anda. Rodar a suíte inteira ali custava de 10 minutos a 1 hora por volta, para qualquer mudança. Com `verificacaoDoPr` no `.fabrica/config.json` **da base**, o gate roda esse comando no lugar do comando da etapa (e no lugar do `verificacaoDaSessao`, no PR de sessão). `$ARQUIVOS` vira a lista dos arquivos que o PR muda e que existem depois de juntar o main, cada um entre aspas de shell.
+
+```json
+"verificacaoDoPr": { "comando": "pnpm lint && pnpm typecheck && A=($ARQUIVOS) && pnpm vitest related --run --passWithNoTests \"${A[@]/#/./}\"" }
+```
+
+- Sem a chave, vale o comando da etapa, como antes. Com ela, o comando da etapa fica só como registro do que o plano pediu.
+- A chave só vale se estiver na base: o PR não afrouxa a própria verificação.
+- Chave inválida volta como `erro_de_configuracao`.
+- PR com mais de 400 arquivos cai no comando da etapa (a lista não caberia no comando).
+- O contêiner, o `preparo`, os serviços e o prazo são os da `verificacao`.
+- Use os nomes pelo vetor do bash (`A=($ARQUIVOS)`) e com `./` na frente, como no exemplo: um arquivo chamado `--config=x.ts` não vira opção e um nome com espaço não vira dois.
+
+No Flow, o comando roda formatação, lint, tipos e os testes ligados aos arquivos mudados (`vitest related`), unitários e de integração. A integração inteira só roda quando o PR mexe em `prisma/`, no `pnpm-lock.yaml`, na config da integração ou num auxiliar de `tests/integration/`, que o `vitest related` não enxerga. Os testes Python do kit (`fabrica/worker`, `fabrica/scripts`) não rodam no gate, como já não rodavam: rode-os à mão antes de abrir o PR.
+
+A suíte inteira de todos os projetos numa rodada geral da noite é o passo seguinte; quando ela existir, a integração ligada pode sair do PR.
+
+Quando uma das duas falha, o problema volta ao agente na mesma execução, até 2 vezes. O Claude retoma a sessão; o Codex e o Antigravity recebem o pedido inteiro de novo. Se ainda falhar, nada é enviado e o resultado é `sem_pr` com o motivo:
+
+| motivo                | quando                                               |
+| --------------------- | ---------------------------------------------------- |
+| `sem_mudancas`        | o agente não mudou nada (ou desfez tudo)             |
+| `checagem_vermelha`   | a checagem rápida seguiu vermelha depois de 2 voltas |
+| `fora_do_escopo`      | o agente insistiu em arquivo fora da etapa           |
+| `desenho_sem_arquivo` | a etapa de desenho terminou sem o HTML               |
+| `nao_implementacao`   | etapa de leitura (o resumo traz a análise)           |
+
+**Ordem de atualização:** primeiro o Flow (que aceita o `sem_pr` com motivo), depois o kit dos workers. Um worker novo falando com um Flow antigo tem todo `sem_pr` recusado e a reserva vence.
+
+O `resumo` (até 1000 caracteres) traz o fim da saída da checagem, a lista dos arquivos ou o que o agente disse. O Flow põe esse resumo no pedido da próxima execução. Uma checagem que estoura o tempo (código 124) é falha da máquina: não gasta volta.
+
+## Fila do main (F2a da esteira)
+
+A tarefa `verificar` junta o main atual na cópia (sem push) e verifica o resultado; o PR que já contém o main é verificado no próprio head. Conflito com o main volta como verificação vermelha com a lista dos arquivos. O resultado traz `shaBase`, o main usado.
+
+No Flow, o PR aprovado entra na fila do repositório (`ItemDaFila`). Só um por vez fica na vez. Na vez, o Flow mergeia se a verificação foi feita sobre o main atual; se o main andou, apaga a verificação velha e o PR é verificado de novo. Verificação sem `shaBase` (worker antigo) mergeia como antes.
+
+Uma verificação por vez em cada máquina: os workers dividem as vagas em `FABRICA_TRAVA_DA_VERIFICACAO` (padrão `~/.fabrica-verificacao`) e `FABRICA_VERIFICACOES_POR_MAQUINA` (padrão 1). O prazo do verificador só conta depois da vaga. Vale para a verificação e para a checagem rápida.
+
+Arquivos de versão são da publicação: `versionamento.arquivos` e, com `versionamento.campoDoPackage`, o campo `version` do `package.json` ficam fora do escopo de qualquer etapa.
+
+PR de etapa cancelada ou superada por versão nova do plano é fechado pelo Flow com um comentário (só se ainda estiver aberto; uma tentativa por etapa).
+
+**PR de sessão (F2b).** Um PR aberto por uma sessão do Claude com o rótulo `fila` vira, no Flow, uma demanda de origem `sessao` com uma etapa só, `externa`, já nos gates. O worker verifica e revisa na branch do PR (o campo `branch` da tarefa) e nunca roda o agente nela: reprovado, o PR recebe o comentário "Saiu da fila: …", perde o rótulo e fica aberto para a sessão corrigir. Antes de cada merge pela fila, a App grava o status `fabrica/fila` no head (a App precisa da permissão _Commit statuses: write_; o ruleset que exige o selo é ligado à parte, com o OK do dono). O comando vem de `verificacaoDaSessao` no `.fabrica/config.json` da base; sem ele o PR é recusado com um comentário. Na partida, o worker remove os contêineres e as redes de verificação com o rótulo `fabrica.dono=<raiz do worker>` (só os dele).
+
+**Ordem de atualização:** primeiro o Flow (migration da fila e o campo `shaBase`), depois o kit dos workers. Um worker novo falando com um Flow antigo tem toda verificação recusada.
+
+## Cache de pacotes da verificação
+
+A checagem rápida e a verificação montam `~/.fabrica-cache/<dono__repo>` (ou `FABRICA_PASTA_DO_CACHE`) em `/cache` no contêiner, com `npm_config_cache`, `npm_config_store_dir` (pnpm), `PIP_CACHE_DIR`, `COREPACK_HOME` e `YARN_CACHE_FOLDER` apontando para lá. Os workers da máquina dividem o cache de cada repositório; os gerenciadores conferem a integridade pelo lockfile. Para esvaziar, apague a pasta do repositório.
+
 ## Testes
 
 ```bash
@@ -219,3 +428,46 @@ entram só eles e o MCP do navegador da config do próprio worker:
 # JSON {"mcpServers": {"navegador": {...}}}, arquivo do worker (nunca do repositório); sem ele, só a busca
 FABRICA_MCP_DO_NAVEGADOR_ARQUIVO=/home/devops/fabrica-2/mcp-navegador.json
 ```
+
+## Rodada da noite
+
+No meio do dia, o gate de cada PR roda só o que mudou. A suíte inteira roda uma vez por noite, sobre o `main`, e o que escapou vira demanda de defeito sozinho.
+
+- `fabrica-rodada.timer` dispara `rodada_da_noite.py` às 22h (hora da máquina).
+- Para cada repositório de `FABRICA_RODADA_REPOS`, o roteiro pega o head do `main`, lê `rodadaDaNoite` do `.fabrica/config.json` dele e roda o comando no contêiner da `verificacao`, com o prazo da rodada (de 60 a 7200 s; padrão 3600).
+- A rodada usa a mesma vaga de verificação dos workers: espera a vez, não disputa a máquina.
+- O resultado vai ao Flow (`POST /api/fabrica/operacao/rodadas`, com o token do worker). Vermelha abre uma demanda de defeito "vai sozinho" com o commit, o comando e o fim da saída; se a demanda da rodada anterior do mesmo repositório ainda está aberta, não abre outra. Verde só fica registrada.
+- Suíte vermelha roda mais uma vez antes de virar demanda: a que passa na segunda fica verde, com `instavel` no registro.
+- A saída do comando vai na demanda cercada e marcada como log: quem conserta lê como evidência, não como pedido.
+- Falha da máquina (Docker, imagem, rede, contêiner morto por memória) não vira demanda: o roteiro sai com erro e aparece em `systemctl --user status fabrica-rodada`.
+- Aparelho portátil não manda rodada (o Flow recusa), nem projeto fora da Fábrica.
+- Demanda da rodada descartada pelo dono: a rodada não abre outra do mesmo repositório por 7 dias.
+- A rodada ocupa uma vaga de verificação enquanto roda. Com uma vaga só na máquina, os PRs esperam: use `FABRICA_VERIFICACOES_POR_MAQUINA=2` ou mais.
+- Repositório sem `rodadaDaNoite` na config fica fora.
+
+```json
+"rodadaDaNoite": { "comando": "pnpm test && pnpm test:integration", "prazo": 7200 }
+```
+
+Instalar na oficina (uma vez):
+
+```bash
+cp ~/fabrica-2/kit/fabrica/servico/fabrica-rodada.{service,timer} ~/.config/systemd/user/
+echo 'FABRICA_RODADA_REPOS=dono/repo,dono/outro' > ~/fabrica-2/rodada.env
+systemctl --user daemon-reload && systemctl --user enable --now fabrica-rodada.timer
+```
+
+### Lote da noite
+
+A rodada é o portão da publicação. Com `modoPadrao = LOTE` na configuração de publicação do repositório, o que a Fábrica mergeia durante o dia espera na fila. Quando a rodada passa, o Flow cria o pedido testado daquele commit e a fila publica ele e só o que ele contém; o que entrou depois espera a rodada seguinte. Enquanto o repositório está na rodada, o relógio das 22h não publica sozinho: a última rodada vermelha segura o lote sem prazo, e a verde vale enquanto a rodada segue rodando. Se a máquina da rodada parar por mais de 3 dias com a última rodada verde, o relógio volta a valer, para a publicação não ficar presa por uma máquina desligada.
+
+- "Publicar agora" e "Mudar para imediato" continuam publicando na hora, sem esperar o teste.
+- Rodada vermelha segura o lote daquele repositório e abre a demanda de conserto. `fabrica-rodada-vermelhas.timer` confere a cada meia hora e roda a suíte de novo só nos repositórios vermelhos que já receberam commit novo e não rodaram nas últimas duas horas: o lote sai quando ficar verde, sem esperar a noite seguinte.
+- Repositório fora da rodada continua com o lote pelo relógio, como antes.
+
+```bash
+cp ~/fabrica-2/kit/fabrica/servico/fabrica-rodada-vermelhas.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now fabrica-rodada-vermelhas.timer
+```
+
+Rodar agora, sem esperar as 22h: `systemctl --user start fabrica-rodada` e acompanhar com `journalctl --user -u fabrica-rodada -f`.

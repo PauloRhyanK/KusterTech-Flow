@@ -14,6 +14,8 @@ export async function contasLigadas(
     .map((l) => ({
       chave: l.chave,
       executor: l.executor as ContaLigada['executor'],
+      tipo: l.tipo === 'api' ? 'api' : 'assinatura',
+      temChave: l.chaveApiCifrada !== null,
       ordem: l.ordem,
       modeloPadrao: l.modeloPadrao,
       modelos: Array.isArray(l.modelos)

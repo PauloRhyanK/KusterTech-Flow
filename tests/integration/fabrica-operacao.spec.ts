@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { resolvidosSozinhosHoje } from '@/modules/decidir/queries'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import {
   pedirTarefa,
@@ -11,6 +12,7 @@ import { obterPainelDeOperacao } from '@/modules/fabrica-operacao/queries'
 import { DURACAO_DA_RESERVA_MS } from '@/modules/fabrica-operacao/reserva'
 import {
   autenticarWorker,
+  cancelarEtapasDeDemandasEncerradas,
   criarWorker,
   pegarTarefa,
   receberResultado,
@@ -283,6 +285,45 @@ describe('receberResultado', () => {
     expect(await estadoDa('a')).toBe('executando')
   })
 
+  test('sem_pr com checagem vermelha: guarda o porquê e a próxima execução o recebe com os arquivos', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).toMatchObject({ arquivos: ['src/a/**'], correcao: null })
+    const resultado = {
+      tipo: 'sem_pr' as const,
+      motivo: 'checagem_vermelha' as const,
+      resumo: 'src/a/x.ts: erro de tipo',
+    }
+    expect(
+      await receberResultado(
+        w1,
+        { idExterno: 'r1', execucaoId: t!.execucaoId, geracao: 1, resultado },
+        AGORA,
+      ),
+    ).toBe('aplicado')
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'pendente', falhasTecnicas: 1 })
+    expect(e.motivo).toBe('a checagem rápida ficou vermelha: src/a/x.ts: erro de tipo')
+    expect(e.pedidoDeCorrecao).toContain('A última tentativa não chegou ao PR')
+    const ex = await db.execucaoOperacional.findUniqueOrThrow({ where: { id: t!.execucaoId } })
+    expect(ex.resultado).toMatchObject(resultado)
+    const segunda = await pegarTarefa(w1, depois(120 * MIN))
+    expect(segunda).toMatchObject({ etapaChave: 'a', arquivos: ['src/a/**'] })
+    expect(segunda!.correcao).toContain('src/a/x.ts: erro de tipo')
+  })
+
+  test('sem_pr sem motivo (worker antigo) não deixa pedido', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    await receberResultado(
+      w1,
+      { idExterno: 'r1', execucaoId: t!.execucaoId, geracao: 1, resultado: { tipo: 'sem_pr' } },
+      AGORA,
+    )
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ motivo: 'execução terminou sem PR', pedidoDeCorrecao: null })
+  })
+
   test('outro worker não pode enviar resultado da execução', async () => {
     await plano([etapa('a')])
     const t = await pegarTarefa(w1, AGORA)
@@ -358,6 +399,22 @@ describe('recepção HTTP do worker', () => {
     [
       'campo a mais',
       { idExterno: 'x', geracao: 1, resultado: { tipo: 'sem_pr', x: 1 } },
+      'application/json',
+      422,
+    ],
+    [
+      'shaBase inválido',
+      {
+        idExterno: 'x',
+        geracao: 1,
+        resultado: { tipo: 'verificacao', sha: 'a'.repeat(40), codigo: 0, shaBase: 'curto' },
+      },
+      'application/json',
+      422,
+    ],
+    [
+      'motivo do sem_pr fora da lista',
+      { idExterno: 'x', geracao: 1, resultado: { tipo: 'sem_pr', motivo: 'outro' } },
       'application/json',
       422,
     ],
@@ -522,6 +579,17 @@ describe('gates do PR', () => {
   const enviar = (t: { execucaoId: string }, resultado: never, id = 'g1', quando = AGORA) =>
     receberResultado(w1, { idExterno: id, execucaoId: t.execucaoId, geracao: 1, resultado }, quando)
 
+  test('a verificação guarda o main usado (shaBase)', async () => {
+    const id = await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    const base = 'c'.repeat(40)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 0, shaBase: base } as never)
+    const ev = await db.evidenciaDaEtapa.findFirstOrThrow({
+      where: { etapaId: id, tipo: 'verificacao' },
+    })
+    expect(ev.dados).toEqual({ codigo: 0, shaBase: base })
+  })
+
   test('sem head não oferece gate', async () => {
     await emGates(null)
     expect(await pegarTarefa(w1, AGORA)).toBeNull()
@@ -612,6 +680,29 @@ describe('gates do PR', () => {
     expect(e.motivo).toMatch(/verificação falhou 3 vezes/)
   })
 
+  test('falha de ambiente no gate trava só no teto de segurança; a verificação boa zera a sequência', async () => {
+    await emGates()
+    let quando = AGORA
+    const falhar = async (i: number) => {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar' })
+      const motivo = 'verificador: o docker não respondeu'
+      await enviar(v!, { tipo: 'falha_tecnica', motivo } as never, `s${i}`, quando)
+      quando = depois(i * 120 * MIN)
+    }
+    for (let i = 1; i <= 3; i++) await falhar(i)
+    const v = await pegarTarefa(w1, quando)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 0 } as never, 'ok', quando)
+    expect(
+      (await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })).falhasDeAmbiente,
+    ).toBe(0)
+    await db.evidenciaDaEtapa.deleteMany()
+    for (let i = 4; i <= 13; i++) await falhar(i)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'bloqueada', falhasDeAmbiente: 10 })
+    expect(e.motivo).toMatch(/^a máquina falhou 10 vezes seguidas na verificação: verificador:/)
+  })
+
   test('head novo pede verificação nova', async () => {
     await emGates()
     const v = await pegarTarefa(w1, AGORA)
@@ -678,6 +769,13 @@ describe('gates do PR', () => {
     )
   })
 
+  test('a instrução do dono ao retomar vai ao agente mesmo sem PR nem correção (D6)', async () => {
+    await plano([etapa('a')])
+    const pedido = 'Instrução do dono ao retomar: use o campo novo'
+    await db.etapaOperacional.updateMany({ data: { pedidoDeCorrecao: pedido } })
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ finalidade: 'executar', correcao: pedido })
+  })
+
   test('a correção vem do pedido guardado, não do último motivo', async () => {
     const id = await emGates()
     await db.etapaOperacional.update({
@@ -693,7 +791,176 @@ describe('gates do PR', () => {
     expect(await pegarTarefa(w1, AGORA)).toMatchObject({ correcao: 'CI vermelho' })
   })
 
+  test('verificação que estoura o tempo é da máquina: verifica de novo, sem correção e sem travar', async () => {
+    await emGates()
+    let quando = AGORA
+    const esperas = [5, 15, 30, 60, 60]
+    for (let i = 1; i <= 5; i++) {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar', sha: SHA })
+      const tempo = {
+        tipo: 'verificacao',
+        sha: SHA,
+        codigo: 124,
+        saida: 'tempo esgotado após 1800 s',
+      }
+      await enviar(v!, tempo as never, `t${i}`, quando)
+      expect(await db.evidenciaDaEtapa.count()).toBe(0)
+      const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+      expect(e.proximaTentativaEm).toEqual(new Date(quando.getTime() + esperas[i - 1]! * MIN))
+      quando = e.proximaTentativaEm!
+    }
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'aguardando_gates', correcoes: 0, falhasDeAmbiente: 5 })
+    expect(e.motivo).toMatch(/^esperando a máquina: a verificação estourou o tempo/)
+  })
+
+  test('falha do verificador no gate nunca trava a etapa', async () => {
+    await emGates()
+    let quando = AGORA
+    for (let i = 1; i <= 5; i++) {
+      const v = await pegarTarefa(w1, quando)
+      expect(v).toMatchObject({ finalidade: 'verificar' })
+      const motivo = 'verificador: o docker não respondeu'
+      await enviar(v!, { tipo: 'falha_tecnica', motivo } as never, `d${i}`, quando)
+      quando = depois(i * 120 * MIN)
+    }
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    expect(e).toMatchObject({ estado: 'aguardando_gates', falhasDeAmbiente: 5 })
+  })
+
+  test('correção que não muda nada depois de verificação vermelha verifica de novo o mesmo SHA', async () => {
+    const id = await emGates()
+    const v = await pegarTarefa(w1, AGORA)
+    await enviar(v!, { tipo: 'verificacao', sha: SHA, codigo: 1, saida: 'FAIL' } as never)
+    // o avaliador pediu a correção (o head fica gravado)
+    await db.etapaOperacional.update({
+      where: { id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'verificação falhou (código 1)' },
+    })
+    const c = await pegarTarefa(w1, AGORA)
+    expect(c).toMatchObject({ finalidade: 'executar' })
+    expect(await enviar(c!, { tipo: 'sem_pr' } as never, 'c1')).toBe('aplicado')
+    expect(await estadoDa('a')).toBe('aguardando_gates')
+    expect(await db.evidenciaDaEtapa.count({ where: { tipo: 'verificacao' } })).toBe(0)
+    expect(await pegarTarefa(w1, AGORA)).toMatchObject({ finalidade: 'verificar', sha: SHA })
+  })
+
+  test('correção que não muda nada depois da revisão mantém a verificação verde', async () => {
+    const id = await emGates()
+    await db.evidenciaDaEtapa.createMany({
+      data: [
+        { etapaId: id, tipo: 'verificacao', sha: SHA, dados: { codigo: 0 } },
+        { etapaId: id, tipo: 'revisao', sha: SHA, dados: { resultado: 'correcoes', achados: [] } },
+      ],
+    })
+    await db.etapaOperacional.update({
+      where: { id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'revisão pediu correções' },
+    })
+    const c = await pegarTarefa(w1, AGORA)
+    await enviar(c!, { tipo: 'sem_pr' } as never, 'c1')
+    expect(await estadoDa('a')).toBe('aguardando_gates')
+    expect(await db.evidenciaDaEtapa.count()).toBe(2)
+  })
+
   test('implementação sem verificação é recusada no plano', async () => {
     await expect(plano([etapa('z', { verificacao: '' })])).rejects.toThrow(/verificação/)
+  })
+})
+
+describe('resolvidos sozinhos hoje (D9)', () => {
+  test('conta a etapa em que a falha da máquina de hoje foi seguida de um sucesso', async () => {
+    await plano([etapa('a'), etapa('b'), etapa('c')])
+    const ids = Object.fromEntries(
+      (await db.etapaOperacional.findMany({ select: { id: true, chave: true } })).map((e) => [
+        e.chave,
+        e.id,
+      ]),
+    )
+    const agora = new Date()
+    const antes = (min: number) => new Date(agora.getTime() - min * 60_000)
+    const execucao = (etapaId: string, tentativa: number, resultado: object, encerradaEm: Date) =>
+      db.execucaoOperacional.create({
+        data: { etapaId, tentativa, papel: 'engenheiro', resultado, encerradaEm },
+      })
+    const maquina = { tipo: 'falha_tecnica', motivo: 'o docker não respondeu a tempo (run)' }
+    await execucao(ids.a!, 1, maquina, antes(3))
+    await execucao(
+      ids.a!,
+      2,
+      { tipo: 'pr_aberto', prUrl: 'https://github.com/exemplo/flow/pull/1' },
+      antes(2),
+    )
+    // ainda esperando a máquina
+    await execucao(ids.b!, 1, maquina, antes(2))
+    // a falha de ontem não conta; depois dela veio código
+    await execucao(ids.c!, 1, maquina, new Date(agora.getTime() - 2 * 86_400_000))
+    await execucao(ids.c!, 2, { tipo: 'sem_pr' }, antes(1))
+    expect(await resolvidosSozinhosHoje(agora)).toBe(1)
+  })
+})
+
+describe('demanda encerrada para as etapas', () => {
+  test('o worker não pega etapa de demanda encerrada e o ciclo cancela as abertas', async () => {
+    await plano([etapa('a'), etapa('b')])
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(2)
+    const estados = (await db.etapaOperacional.findMany({ orderBy: { chave: 'asc' } })).map((e) => [
+      e.chave,
+      e.estado,
+      e.motivo,
+    ])
+    expect(estados).toEqual([
+      ['a', 'cancelada', 'demanda encerrada'],
+      ['b', 'cancelada', 'demanda encerrada'],
+    ])
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
+  })
+
+  test('etapa executando só é cancelada depois que a execução termina', async () => {
+    await plano([etapa('a')])
+    const t = await pegarTarefa(w1, AGORA)
+    expect(t).not.toBeNull()
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
+    expect(await estadoDa('a')).toBe('executando')
+  })
+
+  test('gate de demanda encerrada não é oferecido e o item da fila sai', async () => {
+    await plano([etapa('a')])
+    const linha = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'a' } })
+    await db.etapaOperacional.update({
+      where: { id: linha.id },
+      data: {
+        estado: 'aguardando_gates',
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        headSha: 'a'.repeat(40),
+      },
+    })
+    const item = await db.itemDaFila.create({
+      data: {
+        repositorioId: linha.repositorioId,
+        prNumero: 7,
+        prUrl: 'https://github.com/exemplo/flow/pull/7',
+        etapaId: linha.id,
+        headSha: 'a'.repeat(40),
+        estado: 'na_vez',
+      },
+    })
+    await db.demanda.update({ where: { id: demandaId }, data: { encerrada: 'descartada' } })
+    expect(await pegarTarefa(w1, AGORA)).toBeNull()
+    await cancelarEtapasDeDemandasEncerradas()
+    expect(await db.itemDaFila.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({
+      estado: 'cancelado',
+      motivo: 'demanda encerrada',
+    })
+  })
+
+  test('demanda aberta não é tocada', async () => {
+    await plano([etapa('a')])
+    expect(await cancelarEtapasDeDemandasEncerradas()).toBe(0)
+    expect(await estadoDa('a')).toBe('pendente')
   })
 })

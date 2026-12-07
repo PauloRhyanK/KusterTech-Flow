@@ -326,7 +326,12 @@ async function lerContexto(l: ItemLocalizado, fonte: FonteGitHub | null): Promis
   }
 
   // O contexto do planejamento já vem no item; nada a ler no GitHub. Reunião e conflito (K2) não têm conversa.
-  if (ref.tipo === 'planejamento' || ref.tipo === 'reuniao' || ref.tipo === 'conflito') {
+  if (
+    ref.tipo === 'planejamento' ||
+    ref.tipo === 'etapa' ||
+    ref.tipo === 'reuniao' ||
+    ref.tipo === 'conflito'
+  ) {
     return {
       contexto: { pr: null, relato: l.item.planejamento?.contexto || null },
       corpo: null,
@@ -436,6 +441,11 @@ function mensagemDeAbertura(l: ItemLocalizado, leitura: Leitura): Abertura {
           : 'A triagem não conseguiu classificar esta demanda.',
       )
     }
+    case 'triagem': {
+      const a = item.analiseDoPedido
+      if (!a || a.falhou) return flow(a?.aviso ?? item.pergunta)
+      return flow([a.analise, a.recomendacao].filter(Boolean).join('\n\n'))
+    }
     case 'desenho': {
       const versao = item.ref.tipo === 'demanda' ? item.ref.versaoDoDesenho : 0
       return flow(`O desenho da versão ${versao} está pronto. Abra para conferir antes de aprovar.`)
@@ -484,6 +494,7 @@ ${leitura.prDaTrava}`
     case 'publicacao':
       return flow(`${item.relato?.resumo ?? item.titulo}. ${item.pergunta}`)
     case 'planejamento':
+    case 'etapa_parada':
       return flow([item.planejamento?.contexto, item.pergunta].filter(Boolean).join('\n\n'))
     case 'reuniao':
     case 'conflito':

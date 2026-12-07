@@ -1,3 +1,6 @@
+import { cancelarEtapasDeDemandasEncerradas } from '@/modules/fabrica-operacao/service'
+import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
+import { voltarTravasDeAmbiente } from '@/modules/fabrica-operacao/ambiente-service'
 import { log } from '@/lib/log'
 import { modulosAtivos, type ModuloId } from '@/lib/modulos'
 import { sincronizarExecucoesWarren } from '@/modules/desenvolvimento/sincronizacao'
@@ -14,8 +17,10 @@ import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/d
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
 import { INTERVALO_DA_SINCRONIA_MS, sincronizarCanvases } from '@/modules/estudio/canvas-sincronia'
 import { clienteDoop, doopConfigurado, type ClienteDoop } from '@/modules/estudio/doop'
+import { abrirEtapasAprovadas } from '@/modules/estudio/etapa-automatica'
 import { INTERVALO_DA_LIBERACAO_MS, liberarDemandasDosPlanos } from '@/modules/estudio/liberacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
+import { receberPrsDeSessao } from '@/modules/fabrica-operacao/fila-de-sessao'
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import {
   enviarAndamentoDosRelatos,
@@ -76,10 +81,29 @@ export function criarTarefasDoCiclo(d: {
       nome: 'avaliar-gates-da-fabrica',
       modulo: 'fabrica-operacao',
       async executar(agora) {
+        // demanda encerrada não recebe mais trabalho: as etapas abertas dela saem antes de qualquer merge
+        const canceladas = await cancelarEtapasDeDemandasEncerradas()
+        if (canceladas > 0)
+          log.info(
+            { tarefa: 'avaliar-gates-da-fabrica', canceladas },
+            'etapas de demanda encerrada',
+          )
+        // F2b: PR de sessão com o rótulo `fila` entra na mesma fila que os da Fábrica
+        const sessoes = await receberPrsDeSessao(d.obterFonte(), agora)
+        if (sessoes.entraram > 0)
+          log.info({ tarefa: 'avaliar-gates-da-fabrica', ...sessoes }, 'PRs de sessão na fila')
         // Fábrica 2.0: decide e mergeia pelo SHA as etapas com PR aberto e evidências completas.
         const r = await avaliarEtapasEmGates(d.obterFonte(), agora)
         if (r.mergeadas > 0)
           log.info({ tarefa: 'avaliar-gates-da-fabrica', ...r }, 'gates da Fábrica')
+        // F3: a etapa que estourou o orçamento para; o planejamento a refaz ou o dono decide
+        const estouradas = await aplicarOrcamentos(agora)
+        if (estouradas > 0)
+          log.info({ tarefa: 'avaliar-gates-da-fabrica', estouradas }, 'orçamento por etapa')
+        // a trava da máquina não tem quem a retome: volta sozinha depois de um tempo, ou vai ao dono
+        const ambiente = await voltarTravasDeAmbiente(agora)
+        if (ambiente.voltaram + ambiente.aoDono > 0)
+          log.info({ tarefa: 'avaliar-gates-da-fabrica', ...ambiente }, 'travas da máquina')
       },
     },
     {
@@ -345,6 +369,14 @@ export function criarTarefasDoCiclo(d: {
               const r = await liberarDemandasDosPlanos(agora)
               if (r.liberadas + r.umas > 0) {
                 log.info({ tarefa: 'liberar-demandas-do-plano', ...r }, 'filhas do plano liberadas')
+              }
+              // o plano de etapa do roteiro aprovado pelo crítico abre as filhas sozinho (pacotes grandes)
+              const etapas = await abrirEtapasAprovadas(agora)
+              if (etapas > 0) {
+                log.info(
+                  { tarefa: 'liberar-demandas-do-plano', etapas },
+                  'etapas do roteiro abertas',
+                )
               }
             },
           },

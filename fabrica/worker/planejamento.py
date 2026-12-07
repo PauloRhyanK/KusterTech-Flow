@@ -1,4 +1,5 @@
-"""Turnos de planejamento do worker: o planejador pergunta ou propõe o plano; o crítico confere.
+"""Turnos de planejamento do worker: o planejador pergunta ou propõe o plano; o crítico confere; o atendente
+responde ao dono no Decidir (D8); o analista lê o pedido de um usuário e recomenda ao dono (F4).
 
 Os dois rodam numa cópia só para leitura do repositório da demanda (na branch padrão), sem credencial e sem
 entregar nada. O pacote do Flow vai num arquivo dentro do pacote do agente; a resposta é o JSON do último
@@ -18,12 +19,20 @@ FIM = "FABRICA_RESPOSTA_FIM"
 # o Flow aceita até 64 KB no envio do turno; sobra espaço para o envelope
 LIMITE_DA_SAIDA = 60_000
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
-PAPEL = {"planejar": "planejador", "criticar": "critico"}
+# `atender` (D8): o atendente do Decidir roda como o planejador, com o pacote do atendimento
+# `analisar_pedido` (F4): o analista lê o pedido de um usuário e recomenda ao dono (só leitura, como o crítico)
+PAPEL = {"planejar": "planejador", "criticar": "critico", "atender": "atendente", "analisar_pedido": "analista"}
+PROMPT = {
+    "planejar": "planejar.md",
+    "criticar": "criticar.md",
+    "atender": "atender.md",
+    "analisar_pedido": "analisar_pedido.md",
+}
+CAMPO_DO_PACOTE = {"atender": "atendimento", "analisar_pedido": "analise"}
 
 
 def montar_pedido(tarefa: dict) -> str:
-    nome = "planejar.md" if tarefa["finalidade"] == "planejar" else "criticar.md"
-    return (PROMPTS / nome).read_text(encoding="utf-8")
+    return (PROMPTS / PROMPT[tarefa["finalidade"]]).read_text(encoding="utf-8")
 
 
 def extrair_resposta(texto: str) -> dict | None:
@@ -50,7 +59,8 @@ def turno(tarefa, ws, url, base, cabecalho, rodar_agente, claude, modelo, cancel
     """`rodar_agente(comando, copia, cancelar)` roda o Claude na pasta do agente (isolada ou local)."""
     copia = ws.preparar(url, tarefa["repo"], base, base, tarefa["execucaoId"], cabecalho)
     try:
-        pacote = json.dumps(tarefa.get("planejamento") or {}, ensure_ascii=False, indent=2)
+        campo = CAMPO_DO_PACOTE.get(tarefa["finalidade"], "planejamento")
+        pacote = json.dumps(tarefa.get(campo) or {}, ensure_ascii=False, indent=2)
         ws.levar_ao_agente(copia, {ARQUIVO_DO_PACOTE: pacote})
         comando = ad.montar_comando(claude, montar_pedido(tarefa), modelo, "leitura")
         s = rodar_agente(comando, copia, cancelar)

@@ -1,0 +1,12 @@
+# Roda de novo a suíte dos repositórios cuja última rodada ficou vermelha e que já receberam commit novo no main.
+# Ver "Rodada da noite" em fabrica/worker/README.md.
+[Unit]
+Description=Rodada da Fábrica: repete as que ficaram vermelhas
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/fabrica-2/worker.env
+EnvironmentFile=-%h/fabrica-2/rodada.env
+ExecStart=/usr/bin/python3 -I -B %h/fabrica-2/kit/fabrica/worker/rodada_da_noite.py --vermelhas
+TimeoutStartSec=12h

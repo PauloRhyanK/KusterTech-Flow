@@ -1593,6 +1593,25 @@ body,
 .op-luz[data-estado='sem_sinal'] {
   background: var(--cor-atencao);
 }
+.op-ponto {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.op-ponto[data-estado='ocupada'] {
+  background: var(--cor-execucao);
+}
+.op-ponto[data-estado='livre'] {
+  background: var(--cor-sucesso);
+}
+.op-ponto[data-estado='sem_sinal'] {
+  background: var(--cor-erro);
+}
+.op-ponto[data-estado='dormindo'] {
+  background: var(--cor-atencao);
+}
 .op-visto {
   color: var(--cor-sucesso);
 }
@@ -1620,6 +1639,9 @@ body,
 }
 .cota-cartao[data-estado='desligada'] .cota-estado {
   color: var(--text-tertiary);
+}
+.cota-cartao[data-estado='sem_chave'] .cota-estado {
+  color: var(--cor-atencao);
 }
 .cota-estado i {
   background: currentColor;

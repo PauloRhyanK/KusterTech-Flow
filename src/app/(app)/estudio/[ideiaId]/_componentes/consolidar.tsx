@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/sheet'
 import { MOTIVO_SEM_PROJETO } from '@/modules/estudio/model'
 import type { DadosDaConsolidacao } from '@/modules/estudio/queries'
+import { BOTAO } from './estilos-do-plano'
 
 const CAMPO =
   'w-full rounded-compacto border border-border bg-surface px-3 py-2 text-sm text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface'
@@ -31,6 +32,8 @@ export interface PropsDoConsolidar {
   dados: DadosDaConsolidacao | null
   /** A ideia já tem plano mestre (E13b): o botão leva a ele em vez de abrir a folha. */
   planoMestre?: boolean
+  /** O roteiro aprovado (ou concluído) vale no lugar do plano: só o link dele, nada de consolidar (C1). */
+  roteiro?: 'aprovado' | 'concluido' | null
 }
 
 /**
@@ -38,8 +41,21 @@ export interface PropsDoConsolidar {
  * não tem), repositório (quando há mais de um), telas e "Tem tela?". O turno `consolidar` decide entre uma
  * demanda só e um plano mestre; a tela 6 acompanha. A ideia sem projeto não bloqueia: a folha pede.
  */
-export function Consolidar({ ideiaId, motivo, dados, planoMestre = false }: PropsDoConsolidar) {
+export function Consolidar({
+  ideiaId,
+  motivo,
+  dados,
+  planoMestre = false,
+  roteiro = null,
+}: PropsDoConsolidar) {
   const [aberta, setAberta] = useState(false)
+  if (roteiro !== null) {
+    return (
+      <Link href={`/estudio/${ideiaId}/aprovar`} className={BOTAO}>
+        {roteiro === 'aprovado' ? 'Roteiro em andamento' : 'Roteiro concluído'}
+      </Link>
+    )
+  }
   if (planoMestre) {
     return (
       <Link
@@ -50,7 +66,8 @@ export function Consolidar({ ideiaId, motivo, dados, planoMestre = false }: Prop
       </Link>
     )
   }
-  const pedeProjeto = dados !== null && dados.projetoDaIdeia === null
+  const daDemanda = dados !== null && dados.demandaId !== null
+  const pedeProjeto = dados !== null && !daDemanda && dados.projetoDaIdeia === null
   const bloqueio =
     motivo === MOTIVO_SEM_PROJETO && pedeProjeto
       ? dados.projetos.length === 0
@@ -78,11 +95,38 @@ export function Consolidar({ ideiaId, motivo, dados, planoMestre = false }: Prop
                 As decisões aprovadas, os desenhos e o que ficou em aberto vão para o plano.
               </SheetDescription>
             </SheetHeader>
-            <Folha ideiaId={ideiaId} dados={dados} pedeProjeto={pedeProjeto} />
+            {daDemanda ? (
+              <FolhaDaDemanda ideiaId={ideiaId} />
+            ) : (
+              <Folha ideiaId={ideiaId} dados={dados} pedeProjeto={pedeProjeto} />
+            )}
           </SheetContent>
         </Sheet>
       ) : null}
     </>
+  )
+}
+
+/** A ideia que nasceu de uma demanda volta para ela: só o botão, sem projeto, repositório nem tela. */
+function FolhaDaDemanda({ ideiaId }: { ideiaId: string }) {
+  const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(consolidarAction, {})
+  return (
+    <form action={acao} className="space-y-5">
+      <input type="hidden" name="ideiaId" value={ideiaId} />
+      {estado.erro ? (
+        <p role="alert" className="text-sm text-erro">
+          {estado.erro}
+        </p>
+      ) : null}
+      <div className="space-y-2">
+        <Button type="submit" aria-busy={enviando} disabled={enviando}>
+          Consolidar
+        </Button>
+        <p className="text-xs text-text-secondary">
+          O que foi decidido volta para a demanda de origem; nenhuma demanda nova é criada.
+        </p>
+      </div>
+    </form>
   )
 }
 

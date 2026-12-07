@@ -7,10 +7,13 @@ import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { escopoDoLeitor } from '@/modules/conhecimento/leitor'
 import { removerFonte } from '@/modules/conhecimento/fontes'
+import { lerArquivo } from '@/modules/demandas/arquivos'
 import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
+import { cancelarRoteiroAberto, recusarComRoteiroAprovado } from './roteiro-service'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
+import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import {
   ehFerramentaDaConfiguracao,
@@ -35,7 +38,9 @@ import {
   nivelDoBanco,
   podeConsolidar,
   podeLerOEscopoMarcado,
+  podeLevarAoEstudio,
   projetoServeAoEscopo,
+  textoDaIdeiaDaDemanda,
   podeVerIdeia,
   type AprovacaoVisual,
   type Autonomia,
@@ -248,7 +253,9 @@ export async function configurarIdeia(
 
   await db.$transaction(async (tx) => {
     // o parceiro é o `executor:modelo` de uma conta ligada agora em Contas e cotas (E22), conferido na transação
-    if (lerParceiro(e.parceiro, await contasLigadas(tx)) === null) {
+    // a chave de API nunca é parceiro (só entra pela fila da ideia)
+    const assinaturas = (await contasLigadas(tx)).filter((c) => c.tipo !== 'api')
+    if (lerParceiro(e.parceiro, assinaturas) === null) {
       throw new ErroDeDominio('Escolha um parceiro ligado.')
     }
     const ideia = await tx.ideia.findUnique({
@@ -580,7 +587,7 @@ export interface Consolidacao {
 }
 
 /** O que a consolidação confere e o que a descrição da demanda leva, lidos com a mesma conexão. */
-async function fotoDaConsolidacao(
+export async function fotoDaConsolidacao(
   tx: Tx | typeof db,
   ideiaId: string,
   projetoId: string,
@@ -655,9 +662,13 @@ export async function consolidarIdeia(
       nivelDeExecucao: true,
       planejamentoPesado: true,
       modeloEscolhido: true,
+      filaDeContas: true,
+      tetosApiUsd: true,
     },
   })
   if (!ideia || !podeVerIdeia(ideia, leitor)) throw new ErroDeDominio('Ideia não encontrada.')
+  // o roteiro aprovado vale no lugar do plano: a ideia não vira uma demanda só (C1)
+  await recusarComRoteiroAprovado(db, ideiaId)
   if (ideia.projetoId !== null && e.projetoId !== null && e.projetoId !== ideia.projetoId) {
     throw new ErroDeDominio('O projeto desta ideia já foi escolhido.')
   }
@@ -678,6 +689,8 @@ export async function consolidarIdeia(
   const telasAntes = versoesEscolhidas(await telasParaConsolidar(db, ideiaId), escolhidas)
   if (!telasAntes.ok) throw new ErroDeDominio(telasAntes.motivo)
   const titulo = (e.titulo ?? ideia.titulo).trim().slice(0, MAX_TITULO)
+  // a demanda confere a fila de novo na transação; aqui só saem as contas que não estão mais ligadas
+  const herdada = await herdarFilaDaIdeia(db, ideia)
 
   const { id } = await criarDemanda(
     s,
@@ -690,19 +703,24 @@ export async function consolidarIdeia(
       planejamentoPesado: ideia.planejamentoPesado,
       // o que o dono escolheu no formulário segue; vazio, a Fábrica escolhe (o parceiro não decide)
       modeloEscolhido: ideia.modeloEscolhido,
+      // a fila de contas e os tetos da ideia seguem para a demanda (sem as contas desligadas); o gasto da
+      // demanda começa do zero
+      filaDeContas: herdada.filaDeContas,
+      tetosApiUsd: herdada.tetosApiUsd,
       temTela: e.temTela || escolhidas.length > 0,
       anexos: [],
       ideiaId,
     },
-    (tx, demandaId) =>
-      consolidarNaTransacao(tx, demandaId, {
+    async (tx, demandaId) => {
+      await consolidarNaTransacao(tx, demandaId, {
         ideiaId,
         projetoId,
         ideiaTinhaProjeto: ideia.projetoId !== null,
         descricaoLida: antes.descricao,
         escolhidas,
         agora,
-      }),
+      })
+    },
   )
   return { demandaId: id }
 }
@@ -747,13 +765,19 @@ export async function consolidarNaTransacao(
   // volta `obsoleto` e nada grava.
   await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
   await tx.$executeRaw`SELECT 1 FROM "Ideia" WHERE "id" = ${ideiaId} FOR NO KEY UPDATE`
+  await recusarComRoteiroAprovado(tx, ideiaId)
   // a linha do plano mestre vem depois da linha da ideia (ordem das travas, P2): consolidar direto deixa o
   // plano em andamento cancelado (o resultado tardio do turno volta obsoleto); a `uma` demanda é a dele mesmo
   await tx.$executeRaw`SELECT 1 FROM "PlanoMestre" WHERE "ideiaId" = ${ideiaId} FOR UPDATE`
   await tx.planoMestre.updateMany({
-    where: { ideiaId, estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] } },
+    where: {
+      ideiaId,
+      etapaId: null,
+      estado: { in: ['consolidando', 'em_critica', 'espera_o_dono', 'pronto'] },
+    },
     data: { estado: 'cancelado' },
   })
+  await cancelarRoteiroAberto(tx, ideiaId)
   const agoraNaTrava = await fotoDaConsolidacao(tx, ideiaId, projetoId, agora)
   if (!agoraNaTrava.pode.ok) throw new ErroDeDominio(agoraNaTrava.pode.motivo)
   // o escopo pode ter mudado em "Como vamos trabalhar" desde a primeira conferência
@@ -819,6 +843,7 @@ async function semProjeto(ideiaId: string, agora: Date) {
 // ---------------------------------------------------------------- Planejar comigo
 
 export const CONSENTIMENTO_DO_FORMULARIO = 'Enviado pelo dono no formulário'
+export const CONSENTIMENTO_DA_DEMANDA = 'Anexado pelo dono na demanda'
 export const IMAGEM_NO_FORMULARIO =
   'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.'
 
@@ -840,6 +865,13 @@ export async function criarIdeiaDaDemanda(
     planejamentoPesado: boolean
     /** "Quem faz o trabalho" (P3e): vai para a demanda consolidada; vazio, a Fábrica escolhe. */
     modeloEscolhido?: string | null
+    /** Fila de contas e o teto de cada chave de API (só com `modeloEscolhido`); vão para a demanda consolidada. */
+    filaDeContas?: string[]
+    /** "Levar ao Estúdio": a demanda de onde a ideia nasce. */
+    demandaId?: string
+    /** Primeira mensagem do dono, pronta (substitui título + descrição). */
+    texto?: string
+    tetosApiUsd?: Record<string, number>
   },
   agora: Date = new Date(),
 ): Promise<{ ideiaId: string }> {
@@ -847,7 +879,7 @@ export async function criarIdeiaDaDemanda(
   const titulo = e.titulo.trim()
   if (titulo === '') throw new ErroDeDominio('Informe o que você quer.')
   const descricao = e.descricao.trim()
-  const texto = descricao === '' ? titulo : `${titulo}\n\n${descricao}`
+  const texto = e.texto ?? (descricao === '' ? titulo : `${titulo}\n\n${descricao}`)
   if (texto.length > MAX_TEXTO_DA_MENSAGEM) {
     throw new ErroDeDominio('O texto passou do limite; anexe como documento.')
   }
@@ -864,6 +896,11 @@ export async function criarIdeiaDaDemanda(
   await conferirEscopoDaIdeia(s, escopo)
 
   const ideia = await db.$transaction(async (tx) => {
+    const tetosApiUsd = await conferirFilaParaSalvar(tx, {
+      contas: e.filaDeContas ?? [],
+      tetos: e.tetosApiUsd ?? {},
+      modeloEscolhido: e.modeloEscolhido || null,
+    })
     const criada = await tx.ideia.create({
       data: {
         titulo: titulo.length > MAX_TITULO ? `${titulo.slice(0, MAX_TITULO - 1)}…` : titulo,
@@ -871,8 +908,11 @@ export async function criarIdeiaDaDemanda(
         temTela: e.temTela,
         planejamentoPesado: e.planejamentoPesado,
         modeloEscolhido: e.modeloEscolhido || null,
+        filaDeContas: e.filaDeContas ?? [],
+        tetosApiUsd,
         clienteId: clientes.length === 1 ? clientes[0]! : null,
         projetoId: e.projetoId,
+        demandaId: e.demandaId ?? null,
         escopo: { ...escopo },
         ferramentas: FERRAMENTAS_PADRAO,
         criadaPorId: s.usuarioId,
@@ -909,6 +949,108 @@ export async function criarIdeiaDaDemanda(
     throw erro
   }
   return { ideiaId: ideia.id }
+}
+
+/**
+ * "Levar ao Estúdio" (página da demanda): a ideia aberta que já nasceu desta demanda é reaberta; sem ela, nasce uma
+ * de evolução do projeto com o texto da demanda (título, descrição, objetivo e entregas do plano) e os anexos dela
+ * que não são imagem. Só demanda da Fábrica 2.0, aberta e não entregue.
+ */
+export async function levarDemandaAoEstudio(
+  s: Sujeito,
+  demandaId: string,
+  agora: Date = new Date(),
+): Promise<{ ideiaId: string; reaberta: boolean }> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  const demanda = await db.demanda.findUnique({
+    where: { id: demandaId },
+    select: {
+      projetoId: true,
+      titulo: true,
+      descricao: true,
+      motor: true,
+      encerrada: true,
+      entregueEm: true,
+      temTela: true,
+      planejamentoPesado: true,
+      projeto: { select: { arquivadoEm: true, clientes: { select: { clienteId: true } } } },
+      planoOperacional: {
+        select: {
+          revisoes: { orderBy: { numero: 'desc' }, take: 1, select: { conteudo: true } },
+        },
+      },
+      arquivos: {
+        where: { tipo: 'ANEXO', apagadoEm: null },
+        orderBy: { criadoEm: 'asc' },
+        select: { id: true, nome: true, conteudo: true },
+      },
+    },
+  })
+  if (!demanda) throw new ErroDeDominio('Demanda não encontrada.')
+  if (!podeLevarAoEstudio(demanda)) {
+    throw new ErroDeDominio('Só uma demanda da Fábrica 2.0, aberta e não entregue vai ao Estúdio.')
+  }
+  if (demanda.projeto.arquivadoEm !== null) throw new ErroDeDominio('Projeto não encontrado.')
+  // o escopo da ideia é o do projeto da demanda: quem não pode ler o projeto não leva a demanda
+  const escopo = lerEscopo({
+    clientes: demanda.projeto.clientes.map((c) => c.clienteId),
+    projetos: [demanda.projetoId],
+    padroes: false,
+  })
+  await conferirEscopoDaIdeia(s, escopo)
+
+  const aberta = await db.ideia.findFirst({
+    where: { demandaId, estado: { in: ['rascunho', 'explorando'] } },
+    orderBy: { criadaEm: 'desc' },
+    select: { id: true },
+  })
+  if (aberta) return { ideiaId: aberta.id, reaberta: true }
+
+  const revisao = demanda.planoOperacional?.revisoes[0]?.conteudo
+  const texto = textoDaIdeiaDaDemanda({
+    titulo: demanda.titulo,
+    descricao: demanda.descricao,
+    revisao: revisao !== null && typeof revisao === 'object' ? (revisao as object) : null,
+  })
+  const { ideiaId } = await criarIdeiaDaDemanda(
+    s,
+    {
+      projetoId: demanda.projetoId,
+      titulo: demanda.titulo,
+      descricao: '',
+      texto,
+      anexos: [],
+      temTela: demanda.temTela,
+      planejamentoPesado: demanda.planejamentoPesado,
+      demandaId,
+    },
+    agora,
+  )
+  try {
+    for (const arquivo of demanda.arquivos) {
+      if (arquivo.conteudo.toLowerCase().startsWith('image/')) continue
+      const stream = await lerArquivo(demandaId, arquivo.id)
+      if (stream === null) continue
+      await anexarNaIdeia(
+        s,
+        ideiaId,
+        {
+          mime: arquivo.conteudo,
+          stream,
+          nome: arquivo.nome,
+          duracaoSeg: null,
+          gravadoNoEstudio: false,
+          consentimento: CONSENTIMENTO_DA_DEMANDA,
+          comoMensagem: false,
+        },
+        agora,
+      )
+    }
+  } catch (erro) {
+    await removerIdeiaQueNaoNasceu(s, ideiaId)
+    throw erro
+  }
+  return { ideiaId, reaberta: false }
 }
 
 /** Desfaz a ideia recém-criada (e as fontes de áudio que já entraram) quando um anexo falha. */

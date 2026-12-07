@@ -3,11 +3,13 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useActionState, useEffect, useState } from 'react'
-import { BookOpen, Mic, PanelRight, Scale, Shield } from 'lucide-react'
+import { BookOpen, FolderArchive, Mic, PanelRight, Scale, Shield } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
+import { ListaDoQueNaoEntrou } from '@/app/(app)/estudio/_componentes/anexo'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { cn } from '@/lib/utils'
+import type { FaixaDoRoteiro as DadosDaFaixa } from '@/modules/estudio/roteiro-queries'
 import type {
   DadosDaConsolidacao,
   MensagemNaConversa,
@@ -18,6 +20,7 @@ import { Compositor } from './compositor'
 import { Consolidar } from './consolidar'
 import { PedidoNaFilaLinha } from './folha-do-especialista'
 import { BotaoCanvas } from './desenhos'
+import { FaixaDoRoteiro } from './faixa-do-roteiro'
 import { Painel } from './painel'
 
 /** Enquanto o parceiro pensa ou a conversa está na fila, a tela se atualiza sozinha. */
@@ -35,6 +38,7 @@ const NOME_DA_FERRAMENTA: Record<string, string> = {
   conhecimento: 'a base de conhecimento',
   demandas_parecidas: 'as demandas parecidas',
   ler_projeto: 'o projeto',
+  ler_material: 'o material do pacote',
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
@@ -115,6 +119,34 @@ function AchadosDoCritico({ achados }: { achados: NonNullable<MensagemNaConversa
   )
 }
 
+/** "N arquivos" do pacote que o dono anexou; abre a lista de caminhos e do que ficou de fora. */
+function PacoteAnexado({ pacote }: { pacote: NonNullable<MensagemNaConversa['pacote']> }) {
+  return (
+    <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
+      <summary className="cursor-pointer text-text-secondary">
+        <FolderArchive aria-hidden="true" className="mr-1 inline size-3.5" />
+        {pacote.titulo} · {plural(pacote.total, 'arquivo', 'arquivos')}
+        {pacote.naoEntraram.length > 0
+          ? ` · ${pacote.naoEntraram.length} ${pacote.naoEntraram.length === 1 ? 'não entrou' : 'não entraram'}`
+          : ''}
+      </summary>
+      <ul className="mt-2 grid gap-0.5 text-text-primary">
+        {pacote.caminhos.map((c) => (
+          <li key={c} className="break-all">
+            {c}
+          </li>
+        ))}
+      </ul>
+      {pacote.naoEntraram.length > 0 ? (
+        <div className="mt-2 text-text-secondary">
+          Não entraram:
+          <ListaDoQueNaoEntrou naoEntraram={pacote.naoEntraram} />
+        </div>
+      ) : null}
+    </details>
+  )
+}
+
 function Mensagem({
   ideiaId,
   m,
@@ -189,6 +221,7 @@ function Mensagem({
                 : 'sem transcrição'}
           </p>
         ) : null}
+        {m.pacote ? <PacoteAnexado pacote={m.pacote} /> : null}
         {consultas.length > 0 ? (
           <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
             <summary className="cursor-pointer text-text-secondary">
@@ -223,6 +256,18 @@ function Mensagem({
             {m.texto}
           </div>
         ) : null}
+        {m.cobertura ? (
+          <p
+            data-testid="cobertura-do-turno"
+            data-tom={m.cobertura.tom}
+            className={cn(
+              'mt-1.5 text-xs',
+              m.cobertura.tom === 'aviso' ? 'text-atencao' : 'text-text-secondary',
+            )}
+          >
+            {m.cobertura.texto}
+          </p>
+        ) : null}
         {desenhos ? (
           <CartoesDeDesenho ideiaId={ideiaId} desenhos={desenhos} canvas={canvas} />
         ) : null}
@@ -238,6 +283,8 @@ export function Conversa({
   consolidacao = null,
   reunioes = null,
   planoMestre = false,
+  roteiro = null,
+  faixa = null,
 }: {
   tela: TelaDaConversa
   consolidacao?: DadosDaConsolidacao | null
@@ -245,6 +292,10 @@ export function Conversa({
   reunioes?: readonly ReuniaoNaLista[] | null
   /** A ideia tem plano mestre (E13b): "Consolidar plano" vira o link do plano. */
   planoMestre?: boolean
+  /** O roteiro da ideia já aprovado ou concluído (C1): "Consolidar plano" vira o link do roteiro. */
+  roteiro?: 'aprovado' | 'concluido' | null
+  /** O roteiro aprovado da ideia, em etapas; `null` sem roteiro. */
+  faixa?: DadosDaFaixa | null
 }) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
@@ -269,8 +320,8 @@ export function Conversa({
   const fechada = ideia.estado === 'consolidada' || ideia.estado === 'arquivada'
 
   return (
-    <div className="-m-6 flex min-h-[calc(100dvh-3.5rem)] [contain:inline-size] md:min-h-dvh">
-      <section className="flex min-w-0 flex-1 flex-col">
+    <div className="-m-6 flex h-[calc(100dvh-3.5rem)] overflow-hidden [contain:inline-size] md:h-dvh">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-4 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[17px] font-semibold text-text-primary sm:text-[19px]">
@@ -302,10 +353,12 @@ export function Conversa({
             motivo={tela.consolidar.ok ? null : tela.consolidar.motivo}
             dados={consolidacao}
             planoMestre={planoMestre}
+            roteiro={roteiro}
           />
         </header>
 
-        <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
+          <FaixaDoRoteiro ideiaId={ideia.id} faixa={faixa} />
           {tela.mensagens.map((m) => (
             <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}
@@ -316,7 +369,7 @@ export function Conversa({
               ))}
         </div>
 
-        <div className="sticky bottom-0 z-10">
+        <div className="z-10 shrink-0">
           {tela.espera ? (
             <p
               role="status"
@@ -342,7 +395,7 @@ export function Conversa({
 
       <aside
         aria-label="Painel do planejamento"
-        className="hidden w-[340px] shrink-0 border-l border-border bg-surface px-4 py-3 lg:block"
+        className="hidden w-[340px] shrink-0 border-l border-border bg-surface px-4 py-3 lg:block overflow-y-auto"
       >
         <Painel ideiaId={ideia.id} painel={painel} desenhos={tela.canvas} />
       </aside>

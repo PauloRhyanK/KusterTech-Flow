@@ -3,9 +3,12 @@
  * eventos que o kit legado emitia (triagem, plano, parte feita, etapa concluída), agora decididos a partir
  * do estado do plano operacional. Função pura: um passo por vez; quem chama aplica e lê de novo.
  */
+import { MARCA_DA_MAQUINA_AO_DONO } from './falhas'
 import { TIPOS, triagemSchema } from '@/modules/demandas/contrato'
 import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
+import type { DetalheDaTrava } from '@/modules/demandas/contrato'
 import type { EstadoDaEtapa } from './etapas'
+import { cortarTexto, detalheDaEtapa, detalheDoTeste, type EtapaTravada } from './trava'
 
 export interface ParteNaFoto {
   chave: string
@@ -25,6 +28,8 @@ export interface FotoDaDemandaV2 {
   /** Marco da etapa atual da demanda (recebida, planejada, desenvolvida, entregue, no_ar…). */
   marco: string | null
   espera: string | null
+  /** O motivo da espera atual (com a trava, diz qual etapa travou). */
+  esperaMotivo?: string | null
   encerrada: boolean
   tipo: string | null
   /** A última revisão aprovada do plano operacional; `triagem` vem do conteúdo aprovado. */
@@ -70,8 +75,6 @@ export interface FotoDaDemandaV2 {
   travasEmitidas: number
   /** Há uma revisão nova do plano esperando validação, crítica ou o dono: a demanda espera. */
   replanejando?: boolean
-  /** Ninguém para assinar o pedido de publicação (aprovado pela política e demanda sem autor). */
-  semResponsavel?: boolean
   /** A etapa de desenho do plano (a primeira), quando há. */
   desenho?: {
     estado: EstadoDaEtapa
@@ -89,7 +92,14 @@ export interface FotoDaDemandaV2 {
   ultimoAjuste?: { versao: number; texto: string } | null
   /** Teste no navegador (M5b): dá para fazer aqui (repositório que se publica sozinho e plano com telas)
    *  e se já falhou tecnicamente o limite de vezes neste commit. */
-  teste?: { possivel: boolean; esgotado: boolean }
+  teste?: {
+    possivel: boolean
+    esgotado: boolean
+    /** Os turnos do teste que falharam neste commit: vão no detalhe da trava (D3). */
+    falhas?: { em: Date; resultado: unknown }[]
+  }
+  /** A primeira etapa bloqueada com as execuções: os fatos da trava para o Decidir (D3). */
+  travaDaEtapa?: EtapaTravada | null
 }
 
 export type DecisaoDoDesenho = { tipo: 'aprovado' } | { tipo: 'ajuste'; texto: string }
@@ -234,10 +244,31 @@ function soDesenhoAprovado(f: FotoDaDemandaV2): boolean {
   )
 }
 
-function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
-  const bloqueada = f.etapas.find((e) => e.estado === 'bloqueada')
-  if (bloqueada)
-    return `A etapa "${bloqueada.chave}" travou: ${bloqueada.motivo ?? 'sem motivo registrado'}`
+interface Problema {
+  motivo: string
+  detalhe?: DetalheDaTrava
+}
+
+/** Parte entregue que virou "não chegou" sem nunca ter tido pedido de publicação (passou do prazo esperando). */
+const nuncaPedida = (f: FotoDaDemandaV2, p: ParteNaFoto) =>
+  f.marco === 'entregue' &&
+  p.estado === 'NAO_CHEGOU' &&
+  p.chegaAoAr === 'PUBLICACAO' &&
+  p.pedidoId === null &&
+  p.commitAlvo !== null
+
+function problemaDaDemanda(f: FotoDaDemandaV2): Problema | string | null {
+  // a etapa que a foto escolheu (a trava de negócio vem antes da de manutenção); senão, a primeira
+  const bloqueada =
+    f.etapas.find((e) => e.estado === 'bloqueada' && e.chave === f.travaDaEtapa?.chave) ??
+    f.etapas.find((e) => e.estado === 'bloqueada')
+  if (bloqueada) {
+    const porque =
+      bloqueada.motivo?.trim() || `ela está no estado "${bloqueada.estado}" e não informou o motivo`
+    const motivo = `A etapa "${bloqueada.chave}" travou: ${porque}`
+    const trava = f.travaDaEtapa?.chave === bloqueada.chave ? f.travaDaEtapa : null
+    return trava ? { motivo, detalhe: detalheDaEtapa(trava) } : motivo
+  }
   if (f.marco === 'desenho' && !f.desenho && !temTelasDoEstudio(f)) {
     return 'O plano não tem etapa de desenho; esta demanda precisa do dono.'
   }
@@ -245,22 +276,16 @@ function problemaDaDemanda(f: FotoDaDemandaV2): string | null {
     return MOTIVO_CONFERIR_TELAS
   }
   if (f.marco === 'testada' && f.teste?.esgotado) {
-    return 'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.'
+    const motivo =
+      'O teste no navegador falhou 3 vezes por problema técnico; esta demanda precisa do dono.'
+    const falhas = f.teste.falhas ?? []
+    return falhas.length > 0 ? { motivo, detalhe: detalheDoTeste(falhas) } : motivo
   }
-  if (
-    f.semResponsavel === true &&
-    f.marco === 'entregue' &&
-    partesDa(f).some(
-      (p) =>
-        p.chegaAoAr === 'PUBLICACAO' &&
-        p.pedidoId === null &&
-        p.estado === 'FEITA' &&
-        p.semPublicacao !== true,
-    )
-  ) {
-    return 'Ninguém responde pela publicação (plano aprovado pela política, demanda sem autor); publique pela fila.'
-  }
-  const perdida = partesDa(f).find((p) => p.estado === 'DESCARTADA' || p.estado === 'NAO_CHEGOU')
+  // a parte que ficou "não chegou" só porque ninguém pediu a publicação (nunca teve pedido) não está perdida: o
+  // passo `publicar` faz o pedido agora
+  const perdida = partesDa(f).find(
+    (p) => p.estado === 'DESCARTADA' || (p.estado === 'NAO_CHEGOU' && !nuncaPedida(f, p)),
+  )
   if (perdida) {
     return `A parte "${perdida.chave}" está "${perdida.estado.toLowerCase()}"; o motor novo não a retoma sozinho.`
   }
@@ -345,13 +370,39 @@ function passoDasTelasDoEstudio(
 export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
   if (f.encerrada || f.revisao === null || f.replanejando === true) return null
   const r = f.revisao
-  const travar = (motivo: string): PassoDaDemanda => ({
-    tipo: 'evento',
-    chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
-    evento: { tipo: 'travada', dados: { motivo: motivo.slice(0, 300), url: null } },
-  })
+  const travar = (p: Problema | string): PassoDaDemanda => {
+    const { motivo, detalhe } = typeof p === 'string' ? { motivo: p, detalhe: undefined } : p
+    return {
+      tipo: 'evento',
+      chave: `travada:${r.id}:${f.travasEmitidas + 1}`,
+      evento: {
+        tipo: 'travada',
+        dados: {
+          motivo: cortarTexto(motivo, 300),
+          // F2b: a trava do PR de sessão cita o PR (o Decidir oferece aprovar e mergear)
+          url: detalhe?.externa ? detalhe.prUrl : null,
+          ...(detalhe ? { detalhe } : {}),
+        },
+      },
+    }
+  }
   const problema = problemaDaDemanda(f)
-  if (problema !== null) return f.espera === 'travada' ? null : travar(problema)
+  if (problema !== null) {
+    if (f.espera !== 'travada') return travar(problema)
+    // já travada: troca a trava só quando a etapa escolhida mudou (a de negócio passa à frente da de manutenção)
+    const etapaDe = (m: string | null | undefined) => /^A etapa "([^"]+)" travou/.exec(m ?? '')?.[1]
+    const nova = etapaDe(typeof problema === 'string' ? problema : problema.motivo)
+    const texto = typeof problema === 'string' ? problema : problema.motivo
+    // a trava da máquina que foi ao dono: a mesma etapa, mas agora é item do Decidir (a anterior era da manutenção)
+    const foiAoDono =
+      texto.includes(MARCA_DA_MAQUINA_AO_DONO) &&
+      !(f.esperaMotivo ?? '').includes(MARCA_DA_MAQUINA_AO_DONO)
+    return nova !== undefined &&
+      etapaDe(f.esperaMotivo) !== undefined &&
+      (nova !== etapaDe(f.esperaMotivo) || foiAoDono)
+      ? travar(problema)
+      : null
+  }
   // o desenho depois dos problemas: uma etapa travada aparece para o dono mesmo com desenho pendente
   const doDesenho = passoDoDesenho(f) ?? passoDasTelasDoEstudio(f, r)
   if (doDesenho !== null) return doDesenho
@@ -467,7 +518,7 @@ export function proximoPasso(f: FotoDaDemandaV2): PassoDaDemanda | null {
         (p) =>
           p.chegaAoAr === 'PUBLICACAO' &&
           p.pedidoId === null &&
-          (p.estado === 'FEITA' || p.estado === 'PUBLICANDO'),
+          (p.estado === 'FEITA' || p.estado === 'PUBLICANDO' || nuncaPedida(f, p)),
       )
       const proxima = semPedido.find((p) => p.commitAlvo)
       if (proxima) return { tipo: 'publicar', commit: proxima.commitAlvo!, parte: proxima.chave }

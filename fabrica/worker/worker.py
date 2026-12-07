@@ -6,11 +6,13 @@ commit, o push e abre o PR depois que ele termina. Merge não existe aqui (é do
 
     python3 -I -B fabrica/worker/worker.py      # lê a configuração do ambiente (config.py)
 """
+import dataclasses
 import json
 import os
 import pathlib
 import re
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -27,6 +29,9 @@ import estudio  # noqa: E402
 import config as config_  # noqa: E402
 import flow as flow_  # noqa: E402
 import gates_do_pr  # noqa: E402
+import checagem  # noqa: E402
+import vaga as vaga_  # noqa: E402
+import escopo  # noqa: E402
 import ambiente  # noqa: E402
 import planejamento  # noqa: E402
 import qa  # noqa: E402
@@ -42,6 +47,10 @@ REGRAS_DE_ESCRITA = (
     "de terminar e corrija o que falhar."
 )
 REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivos."
+REGRA_DA_VERSAO = "Não mude número de versão, CHANGELOG nem a pasta versoes/: isso é da publicação."
+# F1 da esteira: o agente corrige o que o escopo e a checagem rápida apontam até 2 vezes na mesma execução
+MAX_VOLTAS = 2
+LIMITE_DO_RESUMO = 1000
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 # turnos do Estúdio que rodam pelo `estudio.turno` e o campo da tarefa onde vem o pacote de cada um
 CAMPO_DO_PACOTE = {
@@ -49,8 +58,15 @@ CAMPO_DO_PACOTE = {
     "especialista": "especialista",
     "consolidar": "consolidacao",
     "criticar_plano": "criticaDoPlano",
+    "detalhar_etapa": "detalhamento",
 }
 CONFERIR_CONTAS_S = 600
+MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
+MOTIVO_CHAVE_SEM_ISOLAMENTO = "chave de API exige agente isolado"
+MOTIVO_SEM_CHAVE = "tarefa da chave de API sem a chave"
+MOTIVO_CHAVE_NO_PACOTE = "pacote com a chave de API"
+MOTIVO_CHAVE_EM_CONTA_COMUM = "chave de API em conta que não é de API"
+FORMATO_DA_CHAVE = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")
 ARQUIVO_DO_DESENHO = "_FABRICA_DESENHO.html"
 PROMPTS = pathlib.Path(__file__).resolve().parent / "prompts"
 LIMITE_DO_DESENHO = 250_000
@@ -89,7 +105,7 @@ def _pedido_das_telas(telas: list[dict]) -> str:
     )
 
 
-def montar_pedido(tarefa: dict) -> str:
+def montar_pedido(tarefa: dict, conflitos: list[str] | None = None) -> str:
     tipo = tarefa["tipoDaEtapa"]
     regras = {"implementacao": REGRAS_DE_ESCRITA, "desenho": REGRAS_DO_DESENHO}.get(tipo, REGRAS_DE_LEITURA)
     partes = [tarefa["instrucoes"].strip()]
@@ -100,10 +116,56 @@ def montar_pedido(tarefa: dict) -> str:
             "Correção pedida pela revisão e pelos testes da Fábrica (o PR desta etapa já existe; corrija nele):\n"
             + tarefa["correcao"].strip()
         )
+    if conflitos:
+        partes.append(
+            "O branch desta etapa foi atualizado com a base e estes arquivos ficaram em conflito (marcadores "
+            "<<<<<<<, ======= e >>>>>>>). Resolva cada um mantendo o que a base trouxe e o que esta etapa precisa, "
+            "sem deixar nenhum marcador:\n" + "\n".join(f"- {a}" for a in conflitos)
+        )
     telas = _telas(tarefa)
     if telas:
         partes.append(_pedido_das_telas(telas))
+    if tipo == "implementacao":
+        if (tarefa.get("verificacao") or "").strip():
+            partes.append(f"A Fábrica confere a entrega com: `{tarefa['verificacao'].strip()}`. Rode antes de terminar.")
+        if tarefa.get("arquivos"):
+            partes.append(
+                "O plano previu a mudança nestes arquivos (globs):\n"
+                + "\n".join(f"- {a}" for a in tarefa["arquivos"])
+                + "\nComece por eles. Se a entrega só fecha mexendo em outro arquivo (um teste que passou a "
+                "falhar, um tipo, uma consulta que a tela usa), mexa: entregue funcionando, sem mudar o que não "
+                "tem a ver com o pedido."
+            )
+        partes.append(REGRA_DA_VERSAO)
     return "\n\n".join([*partes, regras])
+
+
+def sem_pr(motivo: str, resumo: str | None = None) -> dict:
+    """O `sem_pr` do contrato com o motivo; o resumo é o fim do texto (o agente ou a checagem dizem ali o porquê)."""
+    resultado = {"tipo": "sem_pr", "motivo": motivo}
+    texto = (resumo or "").strip()
+    if texto:
+        resultado["resumo"] = _motivo(texto[-LIMITE_DO_RESUMO:], LIMITE_DO_RESUMO)
+    return resultado
+
+
+def pedido_da_volta(problema: dict) -> str:
+    if problema["motivo"] == "fora_do_escopo":
+        return (
+            "Você mudou arquivos que a Fábrica nunca aceita numa etapa (protegidos ou da publicação). Desfaça a "
+            "mudança nestes arquivos e não mexa neles:\n"
+            + problema["resumo"]
+        )
+    return (
+        "A checagem rápida da Fábrica falhou. Corrija o que for preciso (inclusive teste que ficou desatualizado) e rode a checagem antes de "
+        "terminar. Fim da saída:\n" + problema["resumo"]
+    )
+
+
+def pedido_seguinte(tarefa: dict, conflitos: list[str], problema: dict, retoma: bool) -> str:
+    """Retomando a sessão, o agente já tem o pedido: vai só a volta. Sem retomar, o pedido inteiro e a volta."""
+    volta = pedido_da_volta(problema)
+    return volta if retoma else montar_pedido(tarefa, conflitos) + "\n\n" + volta
 
 
 def _desistiu(motivo: str) -> dict:
@@ -119,6 +181,33 @@ def pedido_do_conserto(c: dict) -> str:
         repositorio=c["repositorio"], commit=c["commit"], execucao=c.get("execucaoUrl") or "sem link",
         parte=parte, log=log,
     ) + "\n\n" + REGRAS_DE_ESCRITA
+
+
+def mascarar(texto: str, segredo: str | None) -> str:
+    """Troca a chave de API por `[chave]` (nada que ela tenha tocado sai do worker com o valor)."""
+    if not segredo or not isinstance(texto, str):
+        return texto
+    return texto.replace(segredo, "[chave]")
+
+
+def _mascarar_tudo(valor, segredo: str | None):
+    """O mesmo em qualquer estrutura (o resultado inteiro que vai ao Flow)."""
+    if not segredo:
+        return valor
+    if isinstance(valor, str):
+        return mascarar(valor, segredo)
+    if isinstance(valor, dict):
+        return {_mascarar_tudo(k, segredo): _mascarar_tudo(v, segredo) for k, v in valor.items()}
+    if isinstance(valor, (list, tuple)):
+        return type(valor)(_mascarar_tudo(v, segredo) for v in valor)
+    return valor
+
+
+def _chave_da_tarefa(valor) -> str | None:
+    """A chave só vale no formato combinado (uma linha, sem espaço): outra coisa é como se não viesse."""
+    if isinstance(valor, str) and FORMATO_DA_CHAVE.fullmatch(valor.strip()):
+        return valor.strip()
+    return None
 
 
 def _motivo(texto: str, limite: int = LIMITE_DO_MOTIVO) -> str:
@@ -148,6 +237,9 @@ class Worker:
         self.toolkit = toolkit  # toolkit_.Conferencia; None: não confere (testes)
         self.parar = threading.Event()
         self._tokens: int | None = None
+        self._custo: float | None = None  # US$ da execução (`total_cost_usd` das chamadas do Claude)
+        self._orcamento: float | None = None  # o que resta da chave de API para a tarefa; None fora dela
+        self._chave: str | None = None  # a chave de API da tarefa (vai por pipe ao agente); None fora dela
         self._cancelar_atual: threading.Event | None = None
         self._conserto_pendente: tuple[str, dict] | None = None  # resultado que ainda não chegou ao Flow
         # a busca com IA roda como o agente isolado: o `matar` antes de uma tarefa espera ela acabar
@@ -195,19 +287,33 @@ class Worker:
         batimento = threading.Thread(target=self._sinalizar, args=(tarefa, cancelar, fim_do_sinal), daemon=True)
         batimento.start()
         self._tokens = None
+        self._custo = None
+        orcamento = tarefa.get("orcamentoUsd")
+        self._orcamento = float(orcamento) if isinstance(orcamento, (int, float)) and not isinstance(orcamento, bool) else None
+        self._definir_chave(_chave_da_tarefa(tarefa.get("chaveApi")))
+        resultado: dict = {"tipo": "falha_tecnica", "motivo": "erro no worker: interrompido"}
         try:
             with self.trava_do_agente:  # a tarefa inteira (pasta, execução e entrega): a busca com IA espera
                 resultado = self.executar(tarefa, cancelar)
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira falha técnica, sem detalhe sensível
-            resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {erro}")}
+            # mascara antes de truncar: um corte no meio da chave deixaria um pedaço que não casa mais
+            detalhe = mascarar(str(erro), self._chave)
+            resultado = {"tipo": "falha_tecnica", "motivo": _motivo(f"erro no worker: {type(erro).__name__}: {detalhe}")}
         finally:
             fim_do_sinal.set()
             batimento.join(timeout=5)
             self._cancelar_atual = None
+            custo, self._custo, self._orcamento = self._custo, None, None  # nada vaza para a tarefa nem o conserto seguintes
+            # a chave só vive na tarefa: mascara o resultado inteiro antes de zerá-la
+            if self._chave:
+                resultado = _mascarar_tudo(resultado, self._chave)
+            self._definir_chave(None)
 
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
         if self._tokens:
             envio["tokens"] = self._tokens
+        if custo is not None:
+            envio["custoUsd"] = round(custo, 4)
         try:
             self.caixa.guardar(tarefa["execucaoId"], envio)
         except OSError as erro:  # disco cheio: segue para o envio direto; a reconciliação cobre a perda
@@ -217,6 +323,11 @@ class Worker:
         except flow_.FlowIndisponivel:
             pass  # fica na caixa; o próximo ciclo reenvia
         return "executou"
+
+    def _definir_chave(self, chave: str | None) -> None:
+        self._chave = chave
+        self.workspace.segredo = chave
+        self.workspace.achou_segredo = False
 
     def _sinalizar(self, tarefa: dict, cancelar: threading.Event, fim: threading.Event) -> None:
         while not fim.wait(self.config.intervalo_do_sinal_s):
@@ -246,10 +357,12 @@ class Worker:
                 except Exception as erro:  # noqa: BLE001 - conta sem conferência fica fora, com aviso curto
                     print(f"conta {chave} sem conferência: {type(erro).__name__}", file=sys.stderr)
                     continue
-                if r.get("login") and r.get("assinatura"):
+                # Tarefa 8: a conta `api` vale só pela chave (o login não conta); a de assinatura, como sempre
+                if (r.get("api") is True) if conta.tipo == "api" else bool(r.get("login") and r.get("assinatura")):
                     boas.append(chave)
                 else:
-                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')}", file=sys.stderr)
+                    print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')},"
+                          f" api {r.get('api')}", file=sys.stderr)
             self._contas_declaradas = ",".join(boas) if responderam else None
             self._contas_boas = frozenset(boas) if responderam else frozenset(self.contas)
             self._contas_conferidas_em = time.monotonic()
@@ -265,7 +378,15 @@ class Worker:
             if conta is None or agente is None:
                 return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} não está neste worker")}
             if chave not in self._contas_boas:
-                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem login de assinatura")}
+                falta = "a chave de API" if conta.tipo == "api" else "login de assinatura"
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(f"a conta {chave} está sem {falta}")}
+            if conta.tipo == "api" and self._orcamento is None:
+                # a chave de API só roda com limite de gasto: sem orçamento, nada roda (revisão final I1)
+                return {"tipo": "erro_de_configuracao", "motivo": MOTIVO_SEM_ORCAMENTO}
+            if conta.tipo == "api" and self._chave is None:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_SEM_CHAVE}
+            if conta.tipo != "api" and self._chave is not None:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_EM_CONTA_COMUM}
             # Codex e Antigravity fazem a etapa (D1) e os turnos do Estúdio (E22); planejar, criticar e revisar são
             # sempre do Claude. O Antigravity não desenha: a escrita dele libera shell (isolamento menor que o do Claude)
             finalidade = tarefa.get("finalidade", "executar")
@@ -282,7 +403,12 @@ class Worker:
             self._conta = conta or self.contas[self.conta_padrao]
             self.workspace.agente = agente or anterior
             try:
-                return self._executar(tarefa, cancelar)
+                resultado = self._executar(tarefa, cancelar)
+                if self.workspace.achou_segredo:  # nada que o agente devolveu com a chave segue adiante
+                    return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_NO_PACOTE}
+                return resultado
+            except workspace_.ChaveNoPacote:
+                return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_NO_PACOTE}
             finally:
                 self.workspace.agente = anterior
                 self._conta = self.contas[self.conta_padrao]
@@ -298,6 +424,12 @@ class Worker:
 
     def _executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         repo = tarefa["repo"]
+        # a checagem rápida e a verificação deste repositório reaproveitam os pacotes já baixados
+        try:
+            indicar_cache_do_repositorio(repo)
+        except OSError as erro:
+            os.environ.pop(ambiente.verificacao.VARIAVEL_CACHE, None)
+            print(f"cache da verificação indisponível: {erro}", file=sys.stderr)
         branch = f"fabrica/{tarefa['etapaId'][:8]}"
         if tarefa["tipo"] == "reconciliar":
             # nunca roda o agente de novo: confere o que ficou no GitHub
@@ -338,11 +470,15 @@ class Worker:
                 self._conta.binario, modelo, cancelar,
             )
         if finalidade == "verificar":
-            return gates_do_pr.verificar(
-                tarefa, self.workspace, url, base, cabecalho, self.verificador,
-                # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
-                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
-            )
+            try:
+                return gates_do_pr.verificar(
+                    tarefa, self.workspace, url, base, cabecalho, self.verificador,
+                    # o cabeçalho inteiro e o base64 dele sozinho (um log pode mostrar só o valor)
+                    segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                    vaga=lambda: vaga_.vaga_de_verificacao(cancelar),
+                )
+            except vaga_.VagaCancelada:
+                return {"tipo": "cancelada"}
         if finalidade == "revisar":
             return gates_do_pr.revisar(
                 tarefa, self.workspace, url, base, cabecalho, self._rodar_agente,
@@ -353,16 +489,18 @@ class Worker:
             return telas
         copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho)
         try:
+            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
+            # correção num PR que já existe: o branch alcança a base antes (resolve o conflito que travou o merge)
+            conflitos = self.workspace.juntar_base(copia, base) if implementacao and tarefa.get("prUrl") else []
             if telas:
                 # as telas vão no pacote do agente; o exclude as deixa fora do commit (o gate do PR confere)
                 self.workspace.excluir_do_git(copia, PASTA_DAS_TELAS + "/")
             self.workspace.levar_ao_agente(copia, telas or None)
-            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
             desenho = tarefa["tipoDaEtapa"] == "desenho"
             adaptador = executores.ADAPTADORES[self._conta.executor]
             comando = adaptador.montar_comando(
                 self._conta.binario,
-                montar_pedido(tarefa),
+                montar_pedido(tarefa, conflitos),
                 modelo,
                 "escrita" if implementacao or desenho else "leitura",
             )
@@ -374,8 +512,52 @@ class Worker:
                 return falha
             if desenho:
                 return self._ler_desenho(copia)
-            if not implementacao or not self.workspace.tem_mudancas(copia):
-                return {"tipo": "sem_pr"}
+            if not implementacao:
+                return sem_pr("nao_implementacao", saida.texto)
+            if not self.workspace.tem_mudancas(copia):
+                return sem_pr("sem_mudancas", saida.texto)
+            config_da_base = self.workspace.ler_na_base(copia, base, ".fabrica/config.json")
+            protegidos = [*escopo.PROTEGIDOS_FIXOS, *escopo.protegidos_da_config(config_da_base)]
+            # F2a: versão, CHANGELOG e notas são da publicação, nunca da etapa
+            versao_nunca, campo_da_versao = escopo.versionamento_da_config(config_da_base)
+            versao_da_base = (
+                escopo.versao_do_package(self.workspace.ler_na_base(copia, base, "package.json"))
+                if campo_da_versao else None
+            )
+            checar = checagem.checagem_da_config(config_da_base, tarefa.get("verificacao") or "")
+            if isinstance(checar, str):
+                return {"tipo": "erro_de_configuracao", "motivo": _motivo(checar)}
+            volta = 0
+            while True:
+                restantes = self.workspace.conflitos_restantes(copia, conflitos)
+                if restantes:
+                    return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
+                mudados = self.workspace.arquivos_mudados(copia, base)
+                if not mudados or not self.workspace.mudou_desde_o_head(copia):
+                    return sem_pr("sem_mudancas", saida.texto)
+                problema = self._problema_antes_do_push(
+                    tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
+                )
+                if problema is None:
+                    break
+                if "falha" in problema:
+                    return problema["falha"]
+                if volta == MAX_VOLTAS:
+                    return sem_pr(problema["motivo"], problema["resumo"])
+                volta += 1
+                retoma = bool(getattr(adaptador, "RETOMA_SESSAO", False) and saida.sessao)
+                comando = adaptador.montar_comando(
+                    self._conta.binario, pedido_seguinte(tarefa, conflitos, problema, retoma), modelo, "escrita",
+                    sessao=saida.sessao if retoma else None,
+                )
+                saida = self._rodar_agente(comando, copia, cancelar, adaptador)
+                falha = gates_do_pr.resultado_de_falha(saida)
+                if falha is not None:
+                    if "motivo" in falha:
+                        falha["motivo"] = _motivo(falha["motivo"])
+                    return falha
+                if not self.workspace.tem_mudancas(copia):
+                    return sem_pr("sem_mudancas", saida.texto)
             if cancelar.is_set():  # a reserva deixou de ser nossa: outro worker reconcilia
                 return {"tipo": "cancelada"}
             self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
@@ -405,6 +587,8 @@ class Worker:
             c = self.flow.pegar_conserto()
             if c is None:
                 return "sem_tarefa"
+            self._orcamento = self._custo = None  # o conserto nunca herda o orçamento de uma tarefa
+            self._definir_chave(None)  # nem a chave
             cancelar = threading.Event()
             self._cancelar_atual = cancelar
             try:
@@ -543,7 +727,7 @@ class Worker:
         self.workspace.tem_mudancas(copia)
         arquivo = copia.limpa / ARQUIVO_DO_DESENHO
         if arquivo.is_symlink() or not arquivo.is_file():
-            return {"tipo": "sem_pr"}
+            return sem_pr("desenho_sem_arquivo")
         grande = {"tipo": "saida_invalida", "motivo": "o desenho está vazio ou passou do tamanho aceito"}
         tamanho = arquivo.stat().st_size  # antes de ler: o agente não decide quanto o worker carrega
         if tamanho == 0 or tamanho > LIMITE_DO_DESENHO:
@@ -559,9 +743,31 @@ class Worker:
 
     def _rodar_agente(self, comando, copia, cancelar, adaptador=adaptador_claude, prazo_s=None, entrada=None):
         agente = self.workspace.agente
+        if self._conta.tipo == "api" and self._orcamento is None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_ORCAMENTO)
+        if self._conta.tipo == "api" and self._chave is None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_SEM_CHAVE)
+        if self._conta.tipo != "api" and self._chave is not None:
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_EM_CONTA_COMUM)
+        if self._chave is not None and adaptador is not adaptador_claude:
+            return adaptador_claude.Saida("falha_tecnica", motivo="a chave de API só vale para o Claude")
+        if self._chave is not None and not agente.isolado:
+            # a primeira linha da entrada só é consumida (e tirada do alcance do agente) pelo auxiliar isolado
+            return adaptador_claude.Saida("falha_tecnica", motivo=MOTIVO_CHAVE_SEM_ISOLAMENTO)
+        if self._orcamento is not None and adaptador is not adaptador_claude:
+            return adaptador_claude.Saida("falha_tecnica", motivo="orçamento só vale para a chave do Claude")
+        if self._orcamento is not None:
+            # chave de API: o que já foi gasto nesta tarefa sai do orçamento de cada chamada. Esgotado não é
+            # `limite_de_uso` (marcaria a conta inteira sem cota); o Flow barra a demanda pelo gasto >= teto
+            restante = round(self._orcamento - (self._custo or 0.0), 4)
+            if restante <= 0:
+                return adaptador_claude.Saida("falha_tecnica", motivo=adaptador_claude.MOTIVO_DO_ORCAMENTO)
+            comando = adaptador_claude.com_orcamento(comando, restante)
         extra = {"classificar": adaptador.classificar} if adaptador is not adaptador_claude else {}
         if entrada is not None:
             extra["entrada"] = entrada  # o pedido pela entrada padrão (Codex no Estúdio)
+        if self._chave is not None:
+            extra["segredo"] = self._chave  # a primeira linha da entrada, por pipe (nunca argumento nem ambiente)
         # a trava fica com a execução inteira: a busca com IA (que roda como o mesmo agente) nunca roda junto
         with self.trava_do_agente:
             if agente.isolado:
@@ -573,11 +779,48 @@ class Worker:
                 cancelar,
                 **extra,
             )
+        if self._chave is not None and dataclasses.is_dataclass(saida):
+            saida = dataclasses.replace(
+                saida, texto=mascarar(saida.texto, self._chave), motivo=mascarar(saida.motivo, self._chave)
+            )
         # tokens da execução, para o painel de Desempenho (M5d), na conta de cada executor
         tokens = adaptador.tokens(saida) if hasattr(saida, "uso") else 0
         if tokens > 0:
             self._tokens = (self._tokens or 0) + tokens
+        custo = getattr(saida, "custo_usd", None)
+        if isinstance(custo, (int, float)) and not isinstance(custo, bool) and custo >= 0:
+            self._custo = (self._custo or 0.0) + custo
         return saida
+
+    def _problema_antes_do_push(
+        self, tarefa, copia, mudados, protegidos, checar, cabecalho, nunca=(), campo_da_versao=False, versao_da_base=None,
+    ) -> dict | None:
+        """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta."""
+        # o alcance do plano orienta o agente, não o barra: barrar deixava a etapa sem saída quando o conserto
+        # passava por um arquivo vizinho (teste desatualizado, consulta da tela). Protegidos e publicação seguem valendo
+        fora = escopo.fora_do_escopo(mudados, [], protegidos, nunca)
+        if campo_da_versao and "package.json" in mudados:
+            pacote = copia.limpa / "package.json"
+            atual = escopo.versao_do_package(pacote.read_text(errors="replace") if pacote.is_file() else None)
+            if atual != versao_da_base:
+                fora.append("package.json (campo version)")
+        if fora:
+            return {"motivo": "fora_do_escopo", "resumo": "\n".join(f"- {a}" for a in fora)}
+        if checar is None:
+            return None
+        try:
+            r = checagem.rodar_checagem(
+                self.workspace, copia, self.verificador or gates_do_pr.verificacao_do_kit.verificar, checar, mudados,
+                segredos=(self.config.token_do_github, cabecalho, cabecalho.split()[-1]),
+                vaga=lambda: vaga_.vaga_de_verificacao(self._cancelar_atual),
+            )
+        except vaga_.VagaCancelada:
+            return {"falha": {"tipo": "cancelada"}}
+        if r.get("ok"):
+            return None
+        if "falha" in r:
+            return {"falha": r["falha"]}
+        return {"motivo": "checagem_vermelha", "resumo": r["saida"]}
 
     def _abrir_pr(self, tarefa: dict, branch: str, base: str) -> str:
         return self.github.abrir_pr(
@@ -593,22 +836,77 @@ def linha_da_busca(busca, parar: threading.Event, intervalo_s: float = buscador_
         if busca.passo() != "respondeu":
             parar.wait(intervalo_s)
 
+PASTA_DO_CACHE_PADRAO = "~/.fabrica-cache"
+
+
+def indicar_cache_do_repositorio(repo: str) -> pathlib.Path:
+    """A pasta do cache de pacotes deste repositório (dividida pelos workers da máquina), indicada à verificação.
+
+    O nome vem do repositório sem separadores de caminho: nada escapa da pasta base.
+    """
+    base = pathlib.Path(os.environ.get("FABRICA_PASTA_DO_CACHE") or PASTA_DO_CACHE_PADRAO).expanduser()
+    nome = re.sub(r"[^A-Za-z0-9._-]", "_", repo.replace("/", "__")).lstrip(".") or "repo"
+    pasta = base / nome
+    pasta.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.environ[ambiente.verificacao.VARIAVEL_CACHE] = str(pasta)
+    return pasta
+
+
+def dono_da_verificacao(raiz: pathlib.Path) -> str:
+    """O rótulo `fabrica.dono` das verificações deste worker: a raiz dele, resolvida."""
+    return str(pathlib.Path(raiz).expanduser().resolve())
+
+
+def limpar_verificacoes_orfas(dono: str, executar=subprocess.run) -> None:
+    """Na partida: remove os contêineres e as redes de verificação com o rótulo deste worker.
+
+    Só o rótulo do dono: a verificação de outro worker da mesma máquina continua. Falha do docker
+    não impede o worker de subir.
+    """
+    if not dono:
+        return
+    filtro = ["--filter", "label=fabrica.dono=" + dono]
+    for listar, remover in ((["ps", "-aq"], ["rm", "-f"]), (["network", "ls", "-q"], ["network", "rm"])):
+        try:
+            listagem = executar(["docker"] + listar + filtro, capture_output=True, text=True, timeout=60)
+            ids = (listagem.stdout or "").split() if listagem.returncode == 0 else []
+            if ids:
+                executar(["docker"] + remover + ids, capture_output=True, text=True, timeout=120)
+        except Exception as erro:  # noqa: BLE001 - a limpeza é de cortesia
+            print(f"limpeza das verificações órfãs: {listar[0]} falhou ({type(erro).__name__})", file=sys.stderr)
+
+
 def main() -> int:
     config = config_.do_ambiente()
     contas = config.contas_efetivas()
-    if config.usuario_do_agente:
+    if config.isolamento == "caixa":
+        agentes = {
+            chave: workspace_.AgenteEmCaixa(
+                chave, config.pasta_das_contas, config.imagem_do_agente, config.raiz, config.vaga or 1,
+            )
+            for chave in contas
+        }
+    elif config.usuario_do_agente:
         agentes = {chave: workspace_.AgenteIsolado(chave) for chave in contas}
     else:
         agentes = {chave: workspace_.AgenteLocal(config.pasta_do_agente or config.raiz / "agente") for chave in contas}
     claude = contas[config_.conta_padrao(contas)].binario
     padrao = agentes[config_.conta_padrao(contas)]
+    # na caixa o Claude está dentro da imagem do agente: é lá que a conferência do toolkit o procura
+    claude_do_toolkit = (
+        ["docker", "run", "--rm", "--entrypoint", claude, config.imagem_do_agente]
+        if config.isolamento == "caixa" else claude
+    )
     w = Worker(
-        flow_.ClienteFlow(config.flow_url, config.token_do_worker),
+        flow_.ClienteFlow(
+            config.flow_url, config.token_do_worker, vaga=config.vaga,
+            isolamento="caixa" if config.isolamento == "caixa" else None,
+        ),
         caixa_.CaixaDeSaida(config.raiz / "caixa.json"),
         github_.GitHub(config.token_do_github),
         workspace_.Workspace(config.raiz, padrao),
         config,
-        toolkit=toolkit_.Conferencia(claude),
+        toolkit=toolkit_.Conferencia(claude_do_toolkit),
         agentes=agentes,
     )
 
@@ -626,6 +924,10 @@ def main() -> int:
     if config.qa_temporario:
         ambiente.limpar_restos()
     ambiente.verificacao.limpar_residuos()
+    # F2b: as verificações deste worker levam o rótulo dele; as que uma queda deixou saem agora
+    dono = dono_da_verificacao(config.raiz)
+    os.environ[ambiente.verificacao.VARIAVEL_DONO] = dono
+    limpar_verificacoes_orfas(dono)
     busca = buscador_.Buscador(
         w.flow, config.modelo("buscador"), config.busca_max_usd, binario=claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,

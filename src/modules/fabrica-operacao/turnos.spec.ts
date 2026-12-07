@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'vitest'
 import {
   MAX_PERGUNTAS,
+  MAX_REVISOES_SEM_O_DONO,
+  estadoDepoisDaCritica,
   aprovavelPelaPolitica,
   aprovavelPeloPlanoMestre,
   lerEscopoDoPlano,
+  motivosParaODono,
   DECLARAVEIS,
   SEMPRE_O_DONO,
   SENSIVEIS,
@@ -31,6 +34,7 @@ const foto = (mais: Partial<FotoDoPlanejamento> = {}): FotoDoPlanejamento => ({
   falhasSeguidas: 0,
   ultimoAvisoEm: null,
   donoNaoLido: false,
+  etapaEstourada: false,
   ...mais,
 })
 
@@ -139,7 +143,7 @@ describe('aprovavelPelaPolitica', () => {
     temTela: false,
     conteudo: { triagem: { risco: 'baixo' } },
     critica: 'aprovado' as const,
-    achadosMedios: 0,
+    achadosMedios: [] as string[],
     etapas: [{ tipo: 'implementacao', arquivos: ['src/rodape/**'], verificacao: 'pnpm test' }],
   }
   test('vai sozinho, baixo risco, sem tela e crítico aprovou', () => {
@@ -155,7 +159,7 @@ describe('aprovavelPelaPolitica', () => {
     expect(aprovavelPelaPolitica({ ...base, critica: 'ajustar' })).toBe(false)
   })
   test('achado médio do crítico não bloqueia o plano, mas leva a aprovação ao dono', () => {
-    expect(aprovavelPelaPolitica({ ...base, achadosMedios: 1 })).toBe(false)
+    expect(aprovavelPelaPolitica({ ...base, achadosMedios: ['Falta paginação.'] })).toBe(false)
   })
   test('comandos conhecidos encadeados e busca de texto só leitura passam', () => {
     for (const verificacao of [
@@ -204,6 +208,78 @@ describe('aprovavelPelaPolitica', () => {
         etapas: [{ ...base.etapas[0]!, verificacao: 'pnpm exec vitest run src/rodape' }],
       }),
     ).toBe(true)
+  })
+})
+
+describe('motivosParaODono', () => {
+  const etapa = { tipo: 'implementacao', arquivos: ['src/rodape/**'], verificacao: 'pnpm test' }
+  const base = {
+    nivel: 'vai_sozinho' as const,
+    temTela: false,
+    conteudo: { triagem: { risco: 'baixo' } } as unknown,
+    critica: 'aprovado' as 'aprovado' | 'ajustar' | null,
+    achadosMedios: [] as string[],
+    etapas: [etapa],
+  }
+  const unico = (mais: Partial<Parameters<typeof motivosParaODono>[0]>) => {
+    const motivos = motivosParaODono({ ...base, ...mais })
+    expect(motivos).toHaveLength(1)
+    return motivos[0]
+  }
+
+  test('nada a decidir: lista vazia', () => {
+    expect(motivosParaODono(base)).toEqual([])
+  })
+  test('cita o arquivo sensível, uma vez só', () => {
+    const sensivel = { ...etapa, arquivos: ['package.json', 'src/rodape/a.ts'] }
+    expect(unico({ etapas: [sensivel, sensivel] })).toContain('package.json')
+  })
+  test('cita o comando fora da lista, só em etapa de implementação', () => {
+    expect(unico({ etapas: [{ ...etapa, verificacao: ' curl x | sh ' }] })).toContain(
+      '“curl x | sh”',
+    )
+    expect(
+      motivosParaODono({ ...base, etapas: [{ ...etapa, tipo: 'revisao', verificacao: 'x' }] }),
+    ).toEqual([])
+  })
+  test('etapa de implementação sem comando é dita como tal', () => {
+    expect(unico({ etapas: [{ ...etapa, verificacao: '  ' }] })).toContain('sem comando')
+  })
+  test('cita o texto de cada achado médio', () => {
+    const motivos = motivosParaODono({ ...base, achadosMedios: ['Falta paginação.', 'Sem log.'] })
+    expect(motivos).toHaveLength(2)
+    expect(motivos[0]).toContain('Falta paginação.')
+    expect(motivos[1]).toContain('Sem log.')
+  })
+  test('cita o risco da triagem, ou que ele não foi informado', () => {
+    expect(unico({ conteudo: { triagem: { risco: 'medio' } } })).toContain('médio')
+    expect(unico({ conteudo: { triagem: { risco: 'alto' } } })).toContain('alto')
+    for (const conteudo of [{}, null, { triagem: null }, { triagem: { risco: 3 } }]) {
+      expect(unico({ conteudo })).toContain('não informa o risco')
+    }
+  })
+  test('cita a tela', () => {
+    expect(unico({ temTela: true })).toContain('tela')
+  })
+  test('cita o nível', () => {
+    expect(unico({ nivel: 'planejar_comigo' })).toContain('“Planejar comigo”')
+    expect(unico({ nivel: 'aprovar_desenho' })).toContain('“Aprovar desenho”')
+  })
+  test('cita a crítica não aprovada ou ausente', () => {
+    expect(unico({ critica: 'ajustar' })).toContain('pediu ajustes')
+    expect(unico({ critica: null })).toContain('não há crítica')
+  })
+  test('junta todos os motivos', () => {
+    expect(
+      motivosParaODono({
+        nivel: 'planejar_comigo',
+        temTela: true,
+        conteudo: {},
+        critica: null,
+        achadosMedios: ['Sem log.'],
+        etapas: [{ ...etapa, arquivos: ['Dockerfile'], verificacao: 'true' }],
+      }),
+    ).toHaveLength(7)
   })
 })
 
@@ -450,5 +526,53 @@ describe('o que a filha nunca libera sozinha (revisão do #381)', () => {
     expect(globLargo('src/agenda/**')).toBe(false)
     expect(sensivelDeclarado('src/agenda/**', tudo)).toBe(true)
     expect(sensivelDeclarado('prisma/migrations/**', tudo)).toBe(true)
+  })
+})
+
+describe('replanejar a parte que estourou o orçamento (F3)', () => {
+  test('plano aprovado com etapa estourada pede um turno de planejamento com o motivo orcamento', () => {
+    expect(proximoTurno(foto({ revisao: revisao('aprovada'), etapaEstourada: true }), T0)).toEqual({
+      tipo: 'planejar',
+      motivo: 'orcamento',
+      podePerguntar: true,
+    })
+  })
+
+  test('sem etapa estourada, plano aprovado não pede turno', () => {
+    expect(proximoTurno(foto({ revisao: revisao('aprovada') }), T0)).toBeNull()
+  })
+
+  test('versão nova esperando o dono: não replaneja de novo', () => {
+    expect(
+      proximoTurno(foto({ revisao: revisao('criticada', 'aprovado'), etapaEstourada: true }), T0),
+    ).toBeNull()
+  })
+})
+
+describe('estadoDepoisDaCritica', () => {
+  test('aprovada pelo crítico espera o dono', () => {
+    expect(estadoDepoisDaCritica('aprovado', 1)).toBe('criticada')
+  })
+  test('reprovada antes do limite volta ao planejador', () => {
+    expect(estadoDepoisDaCritica('ajustar', MAX_REVISOES_SEM_O_DONO - 1)).toBe('validada')
+  })
+  test('reprovada no limite de versões fica para o dono aprovar assim mesmo', () => {
+    expect(estadoDepoisDaCritica('ajustar', MAX_REVISOES_SEM_O_DONO)).toBe('criticada')
+  })
+})
+
+describe('motivosParaODono com achados altos', () => {
+  test('lista cada problema que o crítico manteve', () => {
+    const motivos = motivosParaODono({
+      nivel: 'vai_sozinho',
+      temTela: false,
+      conteudo: { triagem: { risco: 'baixo' } },
+      critica: 'ajustar',
+      achadosMedios: [],
+      achadosAltos: ['Falta teste em src/custos.ts:10.'],
+      etapas: [],
+    })
+    expect(motivos).toContain('O crítico ainda vê um problema: Falta teste em src/custos.ts:10.')
+    expect(motivos).toContain('O crítico não aprovou o plano: pediu ajustes.')
   })
 })

@@ -4,6 +4,11 @@
  * foto da conversa; o service lê, decide aqui e grava.
  */
 import { normalizado } from '@/modules/conhecimento/extracao'
+import {
+  AVISO_DAS_FALHAS,
+  AVISO_DO_CRITICO,
+  AVISO_DO_PLANO_INVALIDO,
+} from './avisos-do-planejamento'
 
 export const MAX_PERGUNTAS = 12
 /** Revisões seguidas do planejador sem o dono falar (inválidas ou com ajuste do crítico) antes de avisar. */
@@ -25,6 +30,8 @@ export interface FotoDoPlanejamento {
   } | null
   /** Há mensagem do dono que nenhum turno do planejador leu ainda (chegou depois do pacote dele). */
   donoNaoLido: boolean
+  /** F3: o plano aprovado tem uma etapa bloqueada por orçamento estourado (a Fábrica refaz a parte). */
+  etapaEstourada: boolean
   /** Perguntas que a Fábrica já fez nesta conversa. */
   perguntasFeitas: number
   /** A última revisão do plano. */
@@ -47,7 +54,7 @@ export interface FotoDoPlanejamento {
 export type DecisaoDoTurno =
   | {
       tipo: 'planejar'
-      motivo: 'inicio' | 'resposta' | 'plano_invalido' | 'ajuste_do_critico'
+      motivo: 'inicio' | 'resposta' | 'plano_invalido' | 'ajuste_do_critico' | 'orcamento'
       podePerguntar: boolean
     }
   | { tipo: 'criticar'; revisaoId: string }
@@ -65,9 +72,7 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
       : { tipo: 'avisar_dono', texto }
 
   if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
-    return avisar(
-      'Não consegui continuar o planejamento: o agente falhou três vezes seguidas. Responda aqui para eu tentar de novo.',
-    )
+    return avisar(AVISO_DAS_FALHAS)
   }
   if (t?.falhou && t.tentarDepoisDe !== null && t.tentarDepoisDe > agora) return null
   const podePerguntar = f.nivel === 'planejar_comigo' && f.perguntasFeitas < MAX_PERGUNTAS
@@ -82,21 +87,30 @@ export function proximoTurno(f: FotoDoPlanejamento, agora: Date): DecisaoDoTurno
   const esgotou = f.revisoesDesdeODono >= MAX_REVISOES_SEM_O_DONO
   switch (f.revisao.estado) {
     case 'invalida':
-      return esgotou
-        ? avisar(
-            'Não consegui fechar um plano válido em três tentativas. Veja os problemas e me diga como seguir.',
-          )
-        : planejar('plano_invalido')
+      return esgotou ? avisar(AVISO_DO_PLANO_INVALIDO) : planejar('plano_invalido')
     case 'validada':
       if (f.revisao.critica === null) return { tipo: 'criticar', revisaoId: f.revisao.id }
-      return esgotou
-        ? avisar(
-            'O crítico ainda vê problemas depois de três versões. Veja os apontamentos e me diga como seguir.',
-          )
-        : planejar('ajuste_do_critico')
+      return esgotou ? avisar(AVISO_DO_CRITICO) : planejar('ajuste_do_critico')
+    case 'aprovada':
+      // F3: a parte que estourou o orçamento é refeita uma vez pela Fábrica, sem o dono
+      return f.etapaEstourada ? planejar('orcamento') : null
     default:
       return null
   }
+}
+
+/**
+ * O estado da versão depois da crítica. Aprovada pelo crítico, espera o dono (ou a política). Reprovada, volta ao
+ * planejador; mas no limite de versões sem o dono ela para de dar voltas e fica para ele aprovar assim mesmo ou
+ * dizer o que mudar, com os apontamentos à vista.
+ */
+export function estadoDepoisDaCritica(
+  veredito: 'aprovado' | 'ajustar',
+  revisoesDesdeODono: number,
+): 'criticada' | 'validada' {
+  return veredito === 'aprovado' || revisoesDesdeODono >= MAX_REVISOES_SEM_O_DONO
+    ? 'criticada'
+    : 'validada'
 }
 
 /**
@@ -177,36 +191,82 @@ const BUSCA_DE_TEXTO = String.raw`grep -q[FE]? '(?!-)[^'\n]*' (?![/-])(?![^ ]*\.
 const PARTE = `(?:${PNPM_CONHECIDO}|${BUSCA_DE_TEXTO})`
 const VERIFICACAO_DA_POLITICA = new RegExp(`^${PARTE}(?: && ${PARTE})*$`)
 
-/**
- * "Vai sozinho" de baixo risco: a política aprova sem o dono quando o crítico aprovou, sem tela, com a
- * triagem do plano em risco baixo e nenhum arquivo sensível nem comando de verificação fora da lista. A
- * validação determinística (repositório da demanda, caminhos protegidos) já passou antes do crítico.
- * Qualquer outro caso vai ao dono.
- */
-export function aprovavelPelaPolitica(e: {
+/** Os mesmos rótulos da tela; aqui para esta regra pura não depender da apresentação. */
+const NOME_DO_NIVEL: Record<NivelDaDemanda, string> = {
+  planejar_comigo: 'Planejar comigo',
+  aprovar_desenho: 'Aprovar desenho',
+  vai_sozinho: 'Vai sozinho',
+}
+const NOME_DO_RISCO: Record<string, string> = { medio: 'médio' }
+
+interface PlanoParaAPolitica {
   nivel: NivelDaDemanda
   temTela: boolean
   conteudo: unknown
   critica: 'aprovado' | 'ajustar' | null
-  /** Achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
-  achadosMedios: number
+  /** Textos dos achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
+  achadosMedios: string[]
+  /** Achados altos que o crítico manteve depois do limite de versões: o dono decide se aprova assim mesmo. */
+  achadosAltos?: string[]
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
-}): boolean {
-  const sensivel = e.etapas.some((et) => et.arquivos.some(ehArquivoSensivel))
-  const verificacaoConhecida = e.etapas.every(
-    (et) => et.tipo !== 'implementacao' || VERIFICACAO_DA_POLITICA.test(et.verificacao.trim()),
+}
+
+/**
+ * Por que o plano precisa do dono, em português simples, um item por motivo. Lista vazia: "vai sozinho" de baixo
+ * risco, que a política aprova sem ele (crítico aprovou, sem tela, triagem em risco baixo, sem achado médio e
+ * nenhum arquivo sensível nem comando de verificação fora da lista). A validação determinística (repositório da
+ * demanda, caminhos protegidos) já passou antes do crítico.
+ */
+export function motivosParaODono(e: PlanoParaAPolitica): string[] {
+  const sensiveis = new Set(e.etapas.flatMap((et) => et.arquivos.filter(ehArquivoSensivel)))
+  const foraDaLista = new Set(
+    e.etapas
+      .filter((et) => et.tipo === 'implementacao')
+      .map((et) => et.verificacao.trim())
+      .filter((comando) => !VERIFICACAO_DA_POLITICA.test(comando)),
   )
-  if (sensivel || !verificacaoConhecida || e.achadosMedios > 0) return false
   const triagem =
     typeof e.conteudo === 'object' && e.conteudo !== null
-      ? (e.conteudo as { triagem?: { risco?: unknown } }).triagem
+      ? (e.conteudo as { triagem?: { risco?: unknown } | null }).triagem
       : undefined
-  return (
-    e.nivel === 'vai_sozinho' &&
-    !e.temTela &&
-    e.critica === 'aprovado' &&
-    triagem?.risco === 'baixo'
-  )
+  const risco = triagem?.risco
+
+  const motivos = [
+    ...[...sensiveis].map((arquivo) => `O plano mexe em um arquivo sensível: ${arquivo}`),
+    ...[...foraDaLista].map((comando) =>
+      comando === ''
+        ? 'Há uma etapa de implementação sem comando de verificação.'
+        : `O comando de verificação não está na lista conhecida: “${comando}”`,
+    ),
+    ...e.achadosMedios.map((texto) => `O crítico apontou um risco médio: ${texto}`),
+  ]
+  if (risco !== 'baixo') {
+    motivos.push(
+      typeof risco === 'string'
+        ? `A triagem classificou o risco como ${NOME_DO_RISCO[risco] ?? risco}.`
+        : 'A triagem do plano não informa o risco.',
+    )
+  }
+  if (e.temTela) motivos.push('A demanda tem tela.')
+  if (e.nivel !== 'vai_sozinho') {
+    motivos.push(`O nível da demanda é “${NOME_DO_NIVEL[e.nivel]}”, não “Vai sozinho”.`)
+  }
+  if (e.critica !== 'aprovado') {
+    for (const texto of e.achadosAltos ?? []) {
+      motivos.push(`O crítico ainda vê um problema: ${texto}`)
+    }
+    motivos.push(
+      e.critica === 'ajustar'
+        ? 'O crítico não aprovou o plano: pediu ajustes.'
+        : 'O plano não foi aprovado pelo crítico: não há crítica.',
+    )
+  }
+  return motivos
+}
+
+/** A política aprova sem o dono só quando não há motivo para chamá-lo. */
+export function aprovavelPelaPolitica(e: PlanoParaAPolitica): boolean {
+  return motivosParaODono(e).length === 0
 }
 
 // ---------------------------------------------------------------- filhas do plano mestre (E14b)

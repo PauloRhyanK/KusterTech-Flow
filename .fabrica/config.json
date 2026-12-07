@@ -9,14 +9,7 @@
   "warren": {
     "prepararAutomatico": true
   },
-  "protegidos": [
-    ".warren/**",
-    ".claude/**",
-    ".fabrica/orquestrador.md",
-    ".fabrica/equipes/**",
-    ".fabrica/config.json",
-    ".env*"
-  ],
+  "protegidos": [".env*"],
   "modelos": {
     "orquestrador": {
       "agente": "claude-code",
@@ -123,7 +116,20 @@
         }
       }
     ],
-    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate"
+    "preparo": "mkdir -p \"$HOME/bin\" && corepack enable --install-directory \"$HOME/bin\" && export PATH=\"$HOME/bin:$PATH\" && pnpm install --frozen-lockfile && pnpm db:generate",
+    "prazo": 3600
+  },
+  "verificacaoDaSessao": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+  "verificacaoDoPr": {
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && A=($ARQUIVOS) && A=(\"${A[@]/#/./}\") && pnpm vitest related --run --passWithNoTests \"${A[@]}\""
+  },
+  "checagemRapida": {
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS",
+    "prazo": 900
+  },
+  "rodadaDaNoite": {
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration",
+    "prazo": 7200
   },
   "qa": {
     "imagem": "node:22-bookworm",

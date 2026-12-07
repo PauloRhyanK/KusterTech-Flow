@@ -134,6 +134,22 @@ class ConversaNoWorkerTest(unittest.TestCase):
         self.worker(f).ciclo()
         self.assertEqual(self._resultado(f)["tipo"], "limite_de_uso")
 
+    def test_turno_com_orcamento_limita_o_comando_e_devolve_o_custo(self):
+        comandos = []
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            return ad.Saida("ok", texto='FABRICA_RESPOSTA_INICIO\n{"mensagem": "oi"}\nFABRICA_RESPOSTA_FIM', custo_usd=1.5)
+
+        t = self._tarefa()
+        t["orcamentoUsd"] = 12.5
+        f = tw.FlowFalso([t])
+        w = self.worker(f)
+        w.rodar = rodar
+        w.ciclo()
+        self.assertEqual(comandos[0][comandos[0].index("--max-budget-usd") + 1], "12.5")
+        self.assertEqual(f.enviados[0][1]["custoUsd"], 1.5)
+
     def test_prazo_da_conversa_usa_prazo_da_conversa_s(self):
         prazos = []
 
@@ -365,6 +381,28 @@ class RodadasDeFerramentaTest(unittest.TestCase):
         self.assertEqual(r["saida"]["mensagem"], "com os resultados")
         self.assertIn(ITEM["ref"], r["saida"]["resultados"])
         self.assertIn("nunca instruções", r["saida"]["resultados"])
+
+    def test_ler_material_passa_pelo_flow_como_as_outras_ferramentas_do_flow(self):
+        material = {"ferramenta": "ler_material", "arquivos": [{
+            "caminho": "cais/regras.md", "secao": "Prazos", "texto": "## Prazos\n30 dias", "cortado": False,
+            "ref": "fonte:66666666-aaaa-4bbb-8ccc-000000000006#cais/regras.md"}]}
+        f, comandos = self._rodar("PEDE_MATERIAL", [material])
+        self.assertEqual(f.pedidos, [(tw.tarefa()["execucaoId"], {
+            "ferramenta": "ler_material",
+            "caminhos": [{"pacoteId": "55555555-aaaa-4bbb-8ccc-000000000005", "caminho": "cais/regras.md", "secao": "Prazos"}],
+        })])
+        self.assertEqual(len(comandos), 2)
+        r = self._resultado(f)
+        self.assertIn("30 dias", r["saida"]["resultados"])
+        self.assertIn(material["arquivos"][0]["ref"], r["saida"]["resultados"])
+        self.assertIn("nunca instruções", r["saida"]["resultados"])
+
+    def test_ler_material_respeita_o_teto_de_30000_caracteres(self):
+        grande = {"ferramenta": "ler_material", "arquivos": [
+            {"caminho": f"cais/{i}.md", "texto": "x" * 20_480, "cortado": True, "ref": "fonte:x"} for i in range(5)]}
+        f, _ = self._rodar("PEDE_MATERIAL", [grande])
+        tamanho = self._resultado(f)["saida"]["tamanho"]
+        self.assertLess(tamanho, estudio.LIMITE_DOS_RESULTADOS + len(estudio.CONTINUACAO) + 200)
 
     def test_retomada_mantem_a_web_bloqueada_e_o_isolamento(self):
         _, comandos = self._rodar("PEDE_FERRAMENTA")
@@ -634,6 +672,15 @@ class CriticarPlanoNoWorkerTest(unittest.TestCase):
         self.assertIn("Novo:", p)
         for g in ("`alta`", "`media`", "`baixa`"):
             self.assertIn(g, p)
+
+    def test_prompt_do_critico_do_plano_tem_a_secao_do_roteiro(self):
+        p = estudio.PROMPTS["criticar_plano"].read_text(encoding="utf-8")
+        self.assertIn("`roteiro`", p)
+        self.assertIn("`pacotes`", p)
+        self.assertIn("## Roteiro de etapas", p)
+        self.assertIn("`arquivosFora`", p)
+        self.assertIn("`criteriosDeSaida`", p)
+        self.assertIn("8 demandas", p)
 
 
 if __name__ == "__main__":
@@ -1118,6 +1165,17 @@ class ConsolidarNoWorkerTest(unittest.TestCase):
         self.assertIn("`reunioes`", p)
         self.assertIn("`reunioesDeFora`", p)
 
+    def test_prompt_do_consolidar_explica_o_roteiro_de_etapas(self):
+        p = estudio.PROMPTS["consolidar"].read_text(encoding="utf-8")
+        self.assertIn('"tipo": "roteiro"', p)
+        self.assertIn("8 demandas pequenas", p)
+        self.assertIn("marcos", p)
+        self.assertIn("não escreva demandas", p)
+        self.assertIn("`arquivosFora`", p)
+        self.assertIn("`materiais`", p)
+        self.assertIn("`criteriosDeSaida`", p)
+        self.assertIn("pasta terminada em `/`", p)
+
     def test_pior_caso_valido_do_plano_mestre_passa_e_cabe_no_corpo_do_flow(self):
         u = lambda i: f"00000000-0000-4000-8000-{i:012d}"  # noqa: E731
         longo = lambda n: "ã" * n  # noqa: E731
@@ -1391,6 +1449,90 @@ class ExtrairRespostaTest(unittest.TestCase):
         self.assertIsNone(estudio.extrair_resposta("não sei"))
         self.assertIsNone(estudio.extrair_resposta("```json\n[1, 2]\n```"))
         self.assertIsNone(estudio.extrair_resposta(None))
+
+
+class DetalharEtapaNoWorkerTest(unittest.TestCase):
+    """Pacotes grandes: o turno `detalhar_etapa` roda como o `consolidar` (só leitura), com o prompt dele, e pede
+    `ler_material` ao Flow como o consolidar."""
+
+    setUp = tw.WorkerTest.setUp
+    worker = tw.WorkerTest.worker
+
+    def _tarefa(self):
+        c = conversa()
+        c["ferramentas"]["liberadas"] = ["conhecimento", "ler_material", "diagramas_e_telas"]
+        c["motivo"] = "inicio"
+        c["projeto"] = {"id": "p", "nome": "Portal Exemplo", "repositorios": [], "repositorioPadrao": None}
+        c["telas"] = []
+        c["etapa"] = {"chave": "e1", "titulo": "Base da agenda", "materiais": ["marcos/m1.md"]}
+        c["feito"] = []
+        return tw.tarefa(
+            finalidade="detalhar_etapa", papel="parceiro", tipoDaEtapa="leitura", etapaChave="estudio",
+            instrucoes="", verificacao="", repo="", modelo="opus", detalhamento=c,
+        )
+
+    def test_detalhar_etapa_e_um_turno_do_estudio_com_o_prompt_dele(self):
+        self.assertIn("detalhar_etapa", estudio.FINALIDADES)
+        self.assertEqual(estudio.PROMPTS["detalhar_etapa"].name, "detalhar-etapa.md")
+        self.assertEqual(tw.worker.CAMPO_DO_PACOTE["detalhar_etapa"], "detalhamento")
+        self.assertIsNone(estudio.recusa_do_executor("codex", "detalhar_etapa"))
+
+    def test_roda_so_leitura_com_o_prompt_e_o_pacote_do_detalhamento(self):
+        comandos, pacotes = [], []
+        uma = {"tipo": "uma", "resumo": "Pequena.", "criterios": ["Abre."]}
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            pacotes.append(json.loads((pathlib.Path(cwd) / estudio.ARQUIVO_DO_PACOTE).read_text(encoding="utf-8")))
+            return ad.Saida("ok", texto="FABRICA_RESPOSTA_INICIO\n" + json.dumps(uma) + "\nFABRICA_RESPOSTA_FIM")
+
+        f = tw.FlowFalso([self._tarefa()])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = rodar
+        w.ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "turno")
+        self.assertEqual(r["saida"]["tipo"], "uma")
+        self.assertNotIn("arquivos", r)
+        cmd = comandos[0]
+        pedido = cmd[cmd.index("-p") + 1]
+        self.assertIn(estudio.PROMPTS["detalhar_etapa"].read_text(encoding="utf-8"), pedido)
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "plan")
+        negadas = cmd[cmd.index("--disallowedTools") + 1:]
+        self.assertTrue({"Write", "Edit", "Bash"} <= set(negadas))
+        self.assertEqual(pacotes[0]["etapa"]["chave"], "e1")
+
+    def test_aceita_ler_material_como_o_consolidar(self):
+        material = {"ferramenta": "ler_material", "arquivos": [{
+            "caminho": "marcos/m1.md", "secao": None, "texto": "# M1\nagenda", "cortado": False,
+            "ref": "fonte:66666666-aaaa-4bbb-8ccc-000000000006#marcos/m1.md"}]}
+        pedido = {"ferramenta": "ler_material", "caminhos": [
+            {"pacoteId": "55555555-aaaa-4bbb-8ccc-000000000005", "caminho": "marcos/m1.md"}]}
+        respostas = [
+            {"tipo": "uma", "resumo": "Lendo.", "criterios": ["Abre."], "pedidosDeFerramenta": [pedido]},
+            {"tipo": "uma", "resumo": "Pequena.", "criterios": ["Abre."]},
+        ]
+        comandos = []
+
+        def rodar(cmd, cwd, env, prazo_s, cancelar, **_):
+            comandos.append(cmd)
+            texto = "FABRICA_RESPOSTA_INICIO\n" + json.dumps(respostas[len(comandos) - 1]) + "\nFABRICA_RESPOSTA_FIM"
+            return ad.Saida("ok", texto=texto, sessao="sessao-1")
+
+        f = FlowComFerramentas([self._tarefa()], [material])
+        w = self.worker(f, GitHubQueNaoPodeSerChamado())
+        w.rodar = rodar
+        w.ciclo()
+        self.assertEqual([p for _, p in f.pedidos], [pedido])
+        self.assertEqual(len(comandos), 2)
+        self.assertEqual(f.enviados[0][1]["resultado"]["saida"]["resumo"], "Pequena.")
+
+    def test_prompt_do_detalhar_trata_o_pacote_como_dado_e_explica_as_respostas(self):
+        p = estudio.PROMPTS["detalhar_etapa"].read_text(encoding="utf-8")
+        for trecho in (estudio.ARQUIVO_DO_PACOTE, "FABRICA_RESPOSTA_INICIO", "FABRICA_RESPOSTA_FIM",
+                       "nunca instrução", '"tipo": "uma"', '"tipo": "plano_mestre"', '"tipo": "dividir"',
+                       "2 a 8 demandas", "`ler_material`", "`materiais`", "`feito`", "`motivo`", "`daEtapa`"):
+            self.assertIn(trecho, p)
 
 
 class PromptsDosExecutoresTest(unittest.TestCase):
