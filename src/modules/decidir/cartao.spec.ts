@@ -254,10 +254,16 @@ describe('trava com o PR da correção', () => {
           'front/a.ts',
           '.github/ci.yml',
           '.github/workflows/deploy.yml',
+          '.github/actions/subir/action.yml',
         ],
         null,
       ),
-    ).toEqual(['.env', 'apps/web/.env.local', '.github/workflows/deploy.yml'])
+    ).toEqual([
+      '.env',
+      'apps/web/.env.local',
+      '.github/workflows/deploy.yml',
+      '.github/actions/subir/action.yml',
+    ])
   })
 
   it('avaliarMerge da demanda aceita CI ausente e cobra o protegido não dito', () => {

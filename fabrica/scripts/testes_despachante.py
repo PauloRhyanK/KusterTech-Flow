@@ -906,7 +906,7 @@ class TestesJornada(Base):
 
     def test_credencial_para_mesmo_fora_da_config(self):
         # o workflow do CI usa os segredos de deploy: é credencial (Paulo, 06/12/2026)
-        for arquivo in (".env", "apps/web/.env.local", ".github/workflows/ci.yml"):
+        for arquivo in (".env", "apps/web/.env.local", ".github/workflows/ci.yml", ".github/actions/subir/action.yml"):
             with self.subTest(arquivo=arquivo):
                 self.setUp()
                 self.publicar(plano(raia("a")))

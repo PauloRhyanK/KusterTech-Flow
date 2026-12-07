@@ -89,6 +89,7 @@ describe('decidirGates', () => {
     'apps/web/.env.local',
     '.fabrica/planejamento/x/.env',
     '.github/workflows/ci.yml',
+    '.github/actions/subir/action.yml',
   ])('%s no diff vai para humano', (arquivo) => {
     const r = decidirGates({
       ...base,
@@ -123,7 +124,12 @@ describe('decidirGates', () => {
   })
 
   test('no merge só a credencial é protegida; no escopo do agente, a Fábrica também', () => {
-    expect(PROTEGIDOS_NO_MERGE).toEqual(['.env*', '**/.env*', '.github/workflows/**'])
+    expect(PROTEGIDOS_NO_MERGE).toEqual([
+      '.env*',
+      '**/.env*',
+      '.github/workflows/**',
+      '.github/actions/**',
+    ])
     expect(PROTEGIDOS_DA_ETAPA).toEqual([
       '.fabrica/**',
       '.claude/**',
