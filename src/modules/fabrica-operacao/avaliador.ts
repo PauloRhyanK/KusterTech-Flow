@@ -11,6 +11,7 @@ import type { FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
 import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
   MOTIVO_DA_SESSAO_FECHADA,
+  comentarioDaSaida,
   PREFIXO_DA_EXTERNA_REPROVADA,
   aplicarConflitoComABase,
   devolverPorConflito,
@@ -657,14 +658,7 @@ async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
   }
 }
 
-/** O comentário no PR de sessão reprovado. */
-export const comentarioDaSaida = (motivos: string, pedido: string | null = null) =>
-  `Saiu da fila: ${motivos}.${
-    // a Fábrica desistiu da correção: o que a revisão tinha pedido vai junto, para a sessão saber o que falta
-    pedido?.trim() && motivos.startsWith('a Fábrica tentou corrigir')
-      ? ` O que a revisão pediu: ${pedido.trim()}.`
-      : ''
-  } Corrija e ponha o rótulo fila de novo.`
+export { comentarioDaSaida }
 
 /**
  * F2b: o PR de sessão reprovado (etapa externa cancelada pelos gates) recebe o comentário com os motivos e perde

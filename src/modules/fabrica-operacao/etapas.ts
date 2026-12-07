@@ -188,9 +188,23 @@ function devolverASessao(nova: Etapa): Etapa {
   if (nova.falhasTecnicas < MAX_FALHAS_NA_CORRECAO_DA_SESSAO) return nova
   return reprovarExterna(
     nova,
-    `a Fábrica tentou corrigir ${nova.falhasTecnicas} vezes e não conseguiu (${nova.motivo ?? 'sem motivo'})`,
+    `${COMECO_DA_DESISTENCIA} ${nova.falhasTecnicas} vezes e não conseguiu (${nova.motivo ?? 'sem motivo'})`,
   )
 }
+
+/** Começo do motivo quando a Fábrica desiste de corrigir o PR de sessão (o comentário de saída depende dele). */
+const COMECO_DA_DESISTENCIA = 'a Fábrica tentou corrigir'
+
+/**
+ * O comentário no PR de sessão que saiu da fila. Quando a Fábrica desistiu da correção, o que a revisão tinha
+ * pedido vai junto, para a sessão saber o que falta (o motivo só diz o que impediu a correção).
+ */
+export const comentarioDaSaida = (motivos: string, pedido: string | null = null) =>
+  `Saiu da fila: ${motivos}.${
+    pedido?.trim() && motivos.startsWith(COMECO_DA_DESISTENCIA)
+      ? ` O que a revisão pediu: ${pedido.trim()}.`
+      : ''
+  } Corrija e ponha o rótulo fila de novo.`
 
 function aplicarResultadoDaExecucao(etapa: Etapa, r: ResultadoDaExecucao, limites: Limites): Etapa {
   if (etapa.tipo === 'desenho' && (r.tipo === 'pr_aberto' || r.tipo === 'sem_pr')) {
@@ -329,6 +343,9 @@ export function aplicarDecisaoDeGate(
         ...etapa,
         estado: 'pendente',
         correcoes: etapa.correcoes + 1,
+        // no PR de sessão cada correção pedida tem as suas três execuções: o que falhou antes (conflitos
+        // resolvidos, correções anteriores) não conta contra esta
+        ...(etapa.externa ? { falhasTecnicas: 0 } : {}),
         // sem texto a etapa externa ficaria pendente sem pedido: nenhum worker a pegaria
         motivo: texto || MOTIVO_DA_CORRECAO_SEM_TEXTO,
       }

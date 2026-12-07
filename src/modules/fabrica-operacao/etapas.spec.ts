@@ -13,6 +13,8 @@ import {
   aplicarConflitoComABase,
   devolverPorConflito,
   MAX_CORRECOES_DA_SESSAO,
+  PREFIXO_DA_EXTERNA_REPROVADA,
+  comentarioDaSaida,
   rodaNoAgente,
   PEDIDO_DO_CONFLITO,
   LIMITES_PADRAO,
@@ -500,6 +502,43 @@ describe('etapa externa (PR de sessão, F2b)', () => {
       motivo:
         'PR de sessão reprovado: a Fábrica tentou corrigir 3 vezes e não conseguiu (a checagem rápida ficou vermelha: teste x falhou)',
     })
+  })
+
+  test('cada correção pedida recomeça a conta: conflitos resolvidos antes não contam contra ela', () => {
+    const comConflitos = externa({ falhasTecnicas: 2 })
+    const pedida = aplicarDecisaoDeGate(comConflitos, 'corrigir', ['falta teste'])
+    expect(pedida).toMatchObject({ estado: 'pendente', correcoes: 1, falhasTecnicas: 0 })
+    const falha = { tipo: 'sem_pr', motivo: 'checagem_vermelha' } as const
+    expect(aplicarResultado({ ...pedida, estado: 'executando' }, falha)).toMatchObject({
+      estado: 'pendente',
+      falhasTecnicas: 1,
+    })
+    // a etapa da Fábrica mantém a conta dela
+    expect(
+      aplicarDecisaoDeGate(
+        etapa('a', { estado: 'aguardando_gates', falhasTecnicas: 2 }),
+        'corrigir',
+        ['x'],
+      ),
+    ).toMatchObject({
+      falhasTecnicas: 2,
+    })
+  })
+
+  test('o comentário de saída leva o pedido da revisão quando a Fábrica desistiu da correção', () => {
+    const corrigindo = externa({ estado: 'executando', correcoes: 1, falhasTecnicas: 2 })
+    const desistiu = aplicarResultado(corrigindo, { tipo: 'sem_pr', motivo: 'checagem_vermelha' })
+    const motivos = desistiu.motivo!.slice(PREFIXO_DA_EXTERNA_REPROVADA.length)
+    expect(comentarioDaSaida(motivos, ' falta teste em a.ts ')).toBe(
+      `Saiu da fila: ${motivos}. O que a revisão pediu: falta teste em a.ts. Corrija e ponha o rótulo fila de novo.`,
+    )
+    expect(comentarioDaSaida(motivos, null)).toBe(
+      `Saiu da fila: ${motivos}. Corrija e ponha o rótulo fila de novo.`,
+    )
+    // reprovado pelo gate: o motivo já é o pedido, não repete
+    expect(comentarioDaSaida('falta teste', 'pedido antigo')).toBe(
+      'Saiu da fila: falta teste. Corrija e ponha o rótulo fila de novo.',
+    )
   })
 
   test('resolvendo só o conflito (sem correção pedida) o teto da sessão não vale', () => {
