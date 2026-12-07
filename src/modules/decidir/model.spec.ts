@@ -1122,7 +1122,7 @@ describe('etapa parada do roteiro (pacotes grandes, spec 3.5)', () => {
 
 describe('explicarTrava', () => {
   it.each([
-    ['escalar: CI vermelho', /não conseguiu resolver sozinho: CI vermelho\n\nPróximo passo: /],
+    ['escalar: CI vermelho', /não conseguiu resolver sozinha: CI vermelho\n\nPróximo passo: /],
     ['resultado incerto', /se a execução terminou.*\n\nPróximo passo: /],
     ['execução terminou sem PR', /sem abrir um PR.*\n\nPróximo passo: /],
     ['reconciliação falhou 5 vezes: conferir sessão, commits e PR', /5 vezes.*\n\nPróximo passo: /],
@@ -1149,6 +1149,16 @@ describe('explicarTrava', () => {
     'conta da chave de API sem orçamento',
     'verificador: config de contêiner inválida: env.X',
     'verificador: comando inválido',
+    'modelo fora da lista do worker: modelo-x',
+    'verificador: docker pull node:99: manifest unknown',
+    'verificador: Error response from daemon: pull access denied for x',
+    'verificador: repository does not exist or may require login',
+    'sem endereço de QA para org/repo',
+    'credenciais do QA: KeyError',
+    'o usuário de QA não conseguiu entrar no site',
+    'auditoria de segurança sem repositório no pacote',
+    'o turno desenhar veio sem a tela',
+    'a demanda está sem espaço para as capturas do teste (limite de 100 MB)',
   ])('traduz o erro de configuração real: %s', (motivo) => {
     const texto = explicarTrava(`A etapa "x" travou: ${motivo}`)
     expect(texto).toBe(
@@ -1160,6 +1170,7 @@ describe('explicarTrava', () => {
     'O revisor da Fábrica reprovou a correção: o teste não cobre comando inválido',
     'a revisão pediu correção: tratar o caso de orçamento da chave esgotado',
     'o teste falhou: unknown model no formulário',
+    'o teste falhou: manifest unknown na tela',
     'a máquina falhou 10 vezes seguidas: verificador: sem espaço',
   ])('não confunde com configuração o texto no meio do motivo: %s', (motivo) => {
     expect(explicarTrava(motivo)).toBe(motivo)

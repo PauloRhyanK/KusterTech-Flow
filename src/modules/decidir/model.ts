@@ -8,6 +8,7 @@ import {
   type Origem,
   type TipoDeDemanda,
 } from '@/modules/demandas/model'
+import { comecaComoConfiguracao } from '@/modules/fabrica-operacao/falhas'
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import type { EsperaDoDono } from '@/modules/fabrica-operacao/tela-do-planejamento'
 import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecimento/reunioes'
@@ -350,8 +351,8 @@ function textoDoDesfecho(d: Desfecho): string {
 const PREFIXO_DA_ETAPA = /^A etapa "[^"]*" travou: /
 
 /**
- * Como começam os erros de configuração que o worker grava (`fabrica/worker` e o verificador). Só no começo:
- * o mesmo texto no meio de uma reprovação fala do código, não da configuração.
+ * Erros de configuração do worker que não entram na classificação de `falhas.ts` (o worker já os marca com o
+ * tipo `erro_de_configuracao`, que não chega ao motivo gravado). Só no começo do motivo.
  */
 const COMECOS_DE_CONFIGURACAO: readonly RegExp[] = [
   // modelo recusado pelo Claude, Codex e Antigravity (vem o texto do próprio CLI)
@@ -363,13 +364,14 @@ const COMECOS_DE_CONFIGURACAO: readonly RegExp[] = [
   /^o (projeto|repositório) não tem `(qa|verificacao)` em \.fabrica\/config\.json/,
   /^config `qa` inválida/,
   /^(verificacaoDoPr|checagemRapida(\.\w+)?) inválid[ao] em \.fabrica\/config\.json/,
-  /^(verificador: )?(config de contêiner inválida|comando inválido$)/,
-  // conta, chave de API, orçamento e executor
+  /^modelo fora da lista do worker:/,
+  // conta, executor e turno do Estúdio
   /^a conta \S+ (não está neste worker|está sem )/,
-  /^(orçamento da chave esgotado|conta da chave de API sem orçamento)/,
-  /^(chave de API (exige agente isolado|em conta que não é de API)|tarefa da chave de API sem a chave)/,
-  /^(pacote com a chave de API|a chave de API só vale|orçamento só vale para a chave)/,
   /^o (executor \S+ não faz|Codex .*não roda o Estúdio|Antigravity não )/,
+  /^(auditoria de segurança sem repositório|o turno desenhar veio sem a tela)/,
+  // teste no navegador
+  /^(sem endereço de QA para|credenciais do QA:|o usuário de QA não conseguiu entrar)/,
+  /^a demanda está sem espaço para as capturas/,
 ]
 
 /**
@@ -382,7 +384,7 @@ export function explicarTrava(motivo: string): string {
   const escalada = /^escalar:\s*/.exec(m)
   if (escalada) {
     return explicar(
-      `A Fábrica não conseguiu resolver sozinho: ${m.slice(escalada[0].length)}`,
+      `A Fábrica não conseguiu resolver sozinha: ${m.slice(escalada[0].length)}`,
       'diga o que mudar e retome, ou encerre a demanda.',
     )
   }
@@ -406,7 +408,7 @@ export function explicarTrava(motivo: string): string {
     )
   }
   const configuracao = /^erro de configuração:?\s*/i.exec(m)
-  if (configuracao || COMECOS_DE_CONFIGURACAO.some((p) => p.test(m))) {
+  if (configuracao || comecaComoConfiguracao(m) || COMECOS_DE_CONFIGURACAO.some((p) => p.test(m))) {
     const detalhe = m.slice(configuracao?.[0].length ?? 0)
     return explicar(
       `A Fábrica parou num erro de configuração${detalhe ? `: ${detalhe}` : '.'}`,
