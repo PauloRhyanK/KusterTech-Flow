@@ -295,7 +295,8 @@ claude setup-token
 
 Com o arquivo presente, o `fabrica-agente` roda o Claude com `CLAUDE_CODE_OAUTH_TOKEN`, sem copiar o
 `.credentials.json` para a casa descartável e sem devolver nada a ele; o `conferir` conta o token como login de
-assinatura, e o valor sai trocado por `[chave]` na saída do Claude. Só o formato do `setup-token` é aceito: uma chave
+assinatura, e o valor sai trocado por `[chave]` na saída do Claude. Uma entrega que traga o token em algum arquivo é
+recusada inteira, como a da chave de API (o auxiliar confere no `entregar`; no aparelho, o worker também). Só o formato do `setup-token` é aceito: uma chave
 de API (`sk-ant-api…`) é recusada pelo `entrar` e ignorada pelo auxiliar. O `.credentials.json` antigo pode ficar: sem o
 token ele volta a valer. Para trocar o token (ao vencer, em um ano, ou se vazar), gere outro e rode o `entrar … --token`
 de novo; para voltar ao login comum, apague `~/.fabrica/contas/fabrica/claude-oauth-token`. Vale também na oficina: o

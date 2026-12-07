@@ -807,6 +807,22 @@ class TokenDeLongaDuracaoTest(unittest.TestCase):
     def _token(self, valor=TOKEN_FALSO):
         (self.real / "claude-oauth-token").write_text(valor + "\n")
 
+    def test_entregar_recusa_o_pacote_com_o_token_sem_escrever_nada(self):
+        self._token()
+        base = self.real.parent / "base-entrega"
+        pasta = pathlib.Path(fa.pasta_da_execucao(str(base), ID))
+        pasta.mkdir(parents=True)
+        (pasta / "ambiente.txt").write_text(f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN_FALSO}\n")
+        saida = io.TextIOWrapper(io.BytesIO())
+        ler = fa.token_do_claude  # a casa real do teste no lugar da casa do usuário
+        casa = mock.patch.object(fa, "token_do_claude", lambda _: ler(str(self.real)))
+        with casa, mock.patch.object(fa.sys, "stdout", saida):
+            self.assertEqual(fa.principal(["entregar", ID], base=str(base)), fa.CODIGO_SEGREDO_NO_PACOTE)
+            self.assertEqual(saida.buffer.getvalue(), b"")
+            (pasta / "ambiente.txt").write_text("limpo\n")
+            self.assertEqual(fa.principal(["entregar", ID], base=str(base)), 0)
+        self.assertEqual(tarfile.open(fileobj=io.BytesIO(saida.buffer.getvalue())).getnames(), ["ambiente.txt"])
+
     def test_conferir_aceita_o_token_como_login_de_assinatura(self):
         self._token()
         with self._casa_real():

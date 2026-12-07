@@ -59,6 +59,7 @@ TOKEN_DO_CLAUDE = "claude-oauth-token"
 VARIAVEL_DO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 FORMATO_DO_TOKEN = re.compile(r"^sk-ant-oat[0-9]*-[A-Za-z0-9_-]{20,}$")
 MAX_TOKEN = 1024
+CODIGO_SEGREDO_NO_PACOTE = 3  # saída do `entregar` quando a pasta traz o token: o worker recusa a entrega
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITE_DO_PACOTE = 512 * 1024 * 1024
 MAX_ARQUIVOS = 50_000
@@ -496,9 +497,17 @@ def principal(args: list[str], base: str = BASE) -> int:
         desempacotar(pacote, pasta)
         return 0
     if comando == "entregar":
-        # a barreira contra a chave dentro do pacote é do worker, que compara os bytes exatos da chave que ele mandou;
-        # aqui o pacote sai igual para todos (um arquivo de teste com cara de chave não pode barrar a execução)
-        empacotar(pasta, saida=sys.stdout.buffer)
+        # a barreira contra a chave de API é do worker, que compara os bytes exatos da chave que ele mandou. O token
+        # só é legível aqui na oficina (a casa é do agente), então o auxiliar também o compara. Só o valor exato
+        # barra: um arquivo de teste com cara de chave não pode barrar a execução
+        token = token_do_claude(pwd.getpwuid(os.getuid()).pw_dir)
+        if token is None:
+            empacotar(pasta, saida=sys.stdout.buffer)
+            return 0
+        pacote = empacotar(pasta)
+        if token.encode() in pacote:
+            return CODIGO_SEGREDO_NO_PACOTE
+        sys.stdout.buffer.write(pacote)
         return 0
     if comando == "limpar":
         shutil.rmtree(pasta, ignore_errors=True)

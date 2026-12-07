@@ -370,6 +370,15 @@ class AgenteEmCaixaTest(unittest.TestCase):
             ["docker", "kill", "abc", "def"],
         ])
 
+    def test_token_da_conta_vem_da_pasta_dela(self):
+        valor = "sk-ant-oat01-" + "t" * 40
+        with tempfile.TemporaryDirectory() as contas:
+            agente = workspace.AgenteEmCaixa("fabrica", contas, "fabrica-agente", "/raiz")
+            self.assertIsNone(agente.token())
+            agente.casa.mkdir()
+            (agente.casa / "claude-oauth-token").write_text(valor + "\n")
+            self.assertEqual(agente.token(), valor)
+
     def test_vaga_ate_o_teto_do_aparelho(self):
         agente = workspace.AgenteEmCaixa("fabrica", "/casa/contas", "fabrica-agente", "/raiz", vaga=12)
         self.assertEqual(agente.usuario, "fabrica-12")
@@ -431,6 +440,12 @@ class AgenteIsoladoTest(unittest.TestCase):
         cmd, cwd = self.agente.comando(EX1, ["/opt/claude/claude-2", "-p", "x"])
         self.assertEqual(cmd[:7], ["sudo", "-n", "-u", "fabrica", "/usr/local/sbin/fabrica-agente", "rodar", EX1])
         self.assertEqual(cwd, "/")
+
+    def test_auxiliar_que_achou_o_token_no_pacote_vira_chave_no_pacote(self):
+        codigo = workspace.fabrica_agente.CODIGO_SEGREDO_NO_PACOTE
+        with mock.patch.object(workspace.subprocess, "run", return_value=subprocess.CompletedProcess([], codigo, b"", b"")):
+            with self.assertRaises(workspace.ChaveNoPacote):
+                self.agente.entregar(EX1)
 
     def test_falha_do_auxiliar_vira_erro_sem_detalhe(self):
         with mock.patch.object(
