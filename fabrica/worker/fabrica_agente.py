@@ -9,6 +9,9 @@ saída padrão, lido e escrito aqui com os privilégios do próprio agente (que 
     fabrica-agente entregar <id>            > pacote.tar   empacota a pasta, sem `.git` nem arquivos especiais
     fabrica-agente rodar <id> <binário> ...                roda o Claude, o Codex ou o agy de /opt na pasta,
                                                            com uma casa (HOME) nova
+    fabrica-agente sessao <ideia> <binário> ...            a sessão contínua de uma ideia do Estúdio: pasta e casa
+                                                           da ideia, que ficam; `saida/` aponta para
+                                                           /run/estudio/saida e o pacote vem de /run/estudio
     fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool, "api": bool},
                                                            sem conteúdo
     fabrica-agente limpar <id>                             apaga a pasta e a casa da execução
@@ -426,7 +429,7 @@ def _limites() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def _rodar(resto: list[str], pasta: str, casa: str) -> int:
+def _rodar(resto: list[str], pasta: str, casa: str, umask: int | None = None) -> int:
     if len(resto) < 2:
         raise Recusado("falta o binário")
     executor = executor_do_binario(resto[1])
@@ -452,14 +455,20 @@ def _rodar(resto: list[str], pasta: str, casa: str) -> int:
     }
     if chave is not None:
         ambiente[VARIAVEL_DA_CHAVE] = chave
+
+    def preparar_filho() -> None:
+        _limites()
+        if umask is not None:
+            os.umask(umask)
+
     if chave is None:
-        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=preparar_filho,
                                    stdin=FD_ENTRADA)
         codigo = processo.wait()
     else:
         # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
         # roda), com o valor trocado por `[chave]`
-        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=preparar_filho,
                                     stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         leitores = [
             threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
@@ -475,7 +484,39 @@ def _rodar(resto: list[str], pasta: str, casa: str) -> int:
     return codigo
 
 
-def principal(args: list[str], base: str = BASE) -> int:
+def _ligar_a_saida(pasta_da_sessao: str, estudio: str) -> bool:
+    """Com a pasta `saida` do atendente montada em `<estudio>/saida`, a `saida/` da sessão vira um atalho para ela
+    (o atendente lê os desenhos de fora da caixa); sem a montagem, uma pasta comum. Devolve se ligou."""
+    externa = os.path.join(estudio, "saida")
+    local = os.path.join(pasta_da_sessao, "saida")
+    if not os.path.isdir(externa) or os.path.islink(externa):
+        if os.path.islink(local):
+            os.unlink(local)
+        os.makedirs(local, 0o700, exist_ok=True)
+        return False
+    if os.path.islink(local) or os.path.isfile(local):
+        os.unlink(local)
+    elif os.path.isdir(local):
+        shutil.rmtree(local)
+    os.symlink(externa, local)
+    return True
+
+
+def _copiar_o_pacote(pasta_da_sessao: str, estudio: str) -> None:
+    """O pacote da abertura (montado só leitura) entra na pasta da sessão, onde o prompt manda ler."""
+    origem = os.path.join(estudio, ARQUIVO_DO_PACOTE_DA_SESSAO)
+    if _arquivo_comum(origem):
+        shutil.copyfile(origem, os.path.join(pasta_da_sessao, ARQUIVO_DO_PACOTE_DA_SESSAO))
+
+
+# o que o atendente do Estúdio monta na caixa da sessão (só em /run/estudio/, conferido pelo worker)
+ESTUDIO_DA_SESSAO = "/run/estudio"
+ARQUIVO_DO_PACOTE_DA_SESSAO = "_ESTUDIO_TURNO.json"
+# na sessão ligada à saída do atendente, o que o agente grava precisa ser legível de fora da caixa
+UMASK_DA_SAIDA = 0o022
+
+
+def principal(args: list[str], base: str = BASE, estudio: str = ESTUDIO_DA_SESSAO) -> int:
     if not args:
         raise Recusado("sem comando")
     comando, resto = args[0], args[1:]
@@ -524,8 +565,11 @@ def principal(args: list[str], base: str = BASE) -> int:
         # (a sessão do Claude mora na casa); o `limpar` não as alcança, os nomes têm outro prefixo
         pasta_da_sessao = os.path.join(base, "sessao-" + resto[0])
         os.makedirs(pasta_da_sessao, 0o700, exist_ok=True)
-        os.makedirs(os.path.join(pasta_da_sessao, "saida"), 0o700, exist_ok=True)
-        return _rodar(resto, pasta_da_sessao, os.path.join(base, "casa-sessao-" + resto[0]))
+        # a `saida/` aponta para a pasta montada pelo atendente, e o pacote da abertura entra na pasta
+        ligada = _ligar_a_saida(pasta_da_sessao, estudio)
+        _copiar_o_pacote(pasta_da_sessao, estudio)
+        return _rodar(resto, pasta_da_sessao, os.path.join(base, "casa-sessao-" + resto[0]),
+                      umask=UMASK_DA_SAIDA if ligada else None)
     raise Recusado(f"comando desconhecido: {comando}")
 
 

@@ -61,6 +61,29 @@ class McpEstudioTest(unittest.TestCase):
         decisao = next(f for f in lista if f["name"] == "propor_decisao")
         self.assertEqual(decisao["inputSchema"]["properties"]["texto"]["maxLength"], 500)
 
+    def test_campos_sao_os_do_flow(self):
+        """Os nomes dos campos são os dos esquemas do Flow (ferramentas-da-sessao.ts e pedidoDeFerramentaSchema)."""
+        campos = {n: (set(f["inputSchema"]["properties"]), set(f["inputSchema"]["required"]))
+                  for n, f in mcp_estudio.FERRAMENTAS.items()}
+        self.assertEqual(campos, {
+            "propor_decisao": ({"texto", "substitui", "ref"}, {"texto"}),
+            "abrir_pendencia": ({"texto", "bloqueia"}, {"texto"}),
+            "registrar_material": ({"titulo", "tipo", "resumo", "ref"}, {"titulo", "tipo"}),
+            "perguntar": ({"texto", "opcoes", "bloqueia"}, {"texto"}),
+            "gravar_tela": ({"nome", "trilha", "formato", "arquivo", "resumo", "sobre"},
+                            {"nome", "trilha", "arquivo", "resumo"}),
+            "gravar_diagrama": ({"titulo", "arquivo", "resumo"}, {"titulo", "arquivo"}),
+            "ler_material": ({"caminhos"}, {"caminhos"}),
+            "conhecimento": ({"consulta"}, {"consulta"}),
+            "demandas_parecidas": ({"consulta"}, {"consulta"}),
+            "ler_projeto": ({"projetoId", "caminhos"}, {"projetoId"}),
+            "chamar_especialista": ({"papel", "pergunta"}, {"papel", "pergunta"}),
+        })
+        item = mcp_estudio.FERRAMENTAS["ler_material"]["inputSchema"]["properties"]["caminhos"]["items"]
+        self.assertEqual(set(item["properties"]), {"pacoteId", "caminho", "secao"})
+        self.assertEqual(mcp_estudio.FERRAMENTAS["chamar_especialista"]["inputSchema"]["properties"]["papel"]["enum"],
+                         ["seguranca", "dados", "interface", "segunda_opiniao"])
+
     def test_call_repassa_ao_socket_e_devolve_o_resultado(self):
         falso = SocketFalso({"resultado": {"id": "d1"}})
         self.addCleanup(falso.fechar)

@@ -24,65 +24,84 @@ def _objeto(propriedades: dict, obrigatorios: list[str]) -> dict:
     return {"type": "object", "properties": propriedades, "required": obrigatorios}
 
 
+_ARQUIVO_DA_TELA = r"^saida/telas/[a-z0-9-]{1,60}\.html$"
+_ARQUIVO_DO_DIAGRAMA = r"^saida/diagramas/[a-z0-9-]{1,60}\.html$"
+_PAPEIS = ["seguranca", "dados", "interface", "segunda_opiniao"]
+
+# os campos são os do Flow (`src/modules/estudio/ferramentas-da-sessao.ts`; as leituras, `pedidoDeFerramentaSchema`)
 FERRAMENTAS: dict[str, dict] = {
     "propor_decisao": {
-        "description": "Propõe uma decisão no painel da ideia (acima de 500 caracteres é cortada).",
+        "description": "Propõe uma decisão no painel da ideia, numa frase curta (acima de 500 caracteres é cortada). "
+                       "Para trocar uma decisão aprovada, `substitui` é o id dela; `ref` é uma ref que uma leitura "
+                       "desta resposta devolveu.",
         "inputSchema": _objeto({
-            "texto": _texto(500), "substitui": _texto(), "ref": _texto(),
+            "texto": _texto(500), "substitui": _texto(None, description="id da decisão aprovada que esta troca"),
+            "ref": _texto(None, description="ref devolvida por uma leitura desta resposta"),
         }, ["texto"]),
     },
     "abrir_pendencia": {
-        "description": "Abre uma pendência no painel da ideia.",
-        "inputSchema": _objeto({"texto": _texto(500), "bloqueia": {"type": "boolean"}}, ["texto", "bloqueia"]),
+        "description": "Abre uma pendência no painel: o que falta para o plano, dito para o dono.",
+        "inputSchema": _objeto({"texto": _texto(500), "bloqueia": {"type": "boolean"}}, ["texto"]),
     },
     "registrar_material": {
-        "description": "Registra um material da ideia.",
+        "description": "Registra um material da ideia (referência ou pesquisa).",
         "inputSchema": _objeto({
-            "titulo": _texto(200), "tipo": _texto(), "resumo": _texto(), "ref": _texto(),
+            "titulo": _texto(200), "tipo": _texto(None, enum=["referencia", "pesquisa"]), "resumo": _texto(500),
+            "ref": _texto(None, description="ref devolvida por uma leitura desta resposta"),
         }, ["titulo", "tipo"]),
     },
     "perguntar": {
-        "description": "Faz uma pergunta ao dono, com até 4 botões, ao fim da resposta.",
+        "description": "Faz uma pergunta ao dono, com até 4 botões, que aparece no fim da resposta. Uma por vez.",
         "inputSchema": _objeto({
             "texto": _texto(1000),
             "opcoes": {"type": "array", "maxItems": 4, "items": _texto(120)},
             "bloqueia": {"type": "boolean"},
-        }, ["texto", "bloqueia"]),
+        }, ["texto"]),
     },
     "gravar_tela": {
-        "description": "Publica no Canvas uma tela HTML gravada em saida/telas/.",
+        "description": "Publica no Canvas uma tela que você gravou em saida/telas/<nome>.html. Mesmo nome de uma "
+                       "tela do Canvas vira versão nova dela (`sobre` é o número da versão de que você partiu).",
         "inputSchema": _objeto({
-            "nome": _texto(80), "trilha": _texto(), "formato": _texto(),
-            "arquivo": _texto(None, description="caminho em saida/telas/*.html"),
-            "resumo": _texto(120), "sobre": _texto(),
-        }, ["nome", "trilha", "formato", "arquivo", "resumo"]),
+            "nome": _texto(80), "trilha": _texto(60), "formato": _texto(None, enum=["computador", "celular"]),
+            "arquivo": _texto(None, pattern=_ARQUIVO_DA_TELA, description="saida/telas/<nome>.html"),
+            "resumo": _texto(120), "sobre": {"type": "integer", "minimum": 1},
+        }, ["nome", "trilha", "arquivo", "resumo"]),
     },
     "gravar_diagrama": {
-        "description": "Publica como material um diagrama HTML gravado em saida/diagramas/.",
+        "description": "Publica como material da ideia um diagrama HTML que você gravou em saida/diagramas/.",
         "inputSchema": _objeto({
-            "titulo": _texto(200), "arquivo": _texto(None, description="caminho em saida/diagramas/*.html"),
-            "resumo": _texto(),
+            "titulo": _texto(200),
+            "arquivo": _texto(None, pattern=_ARQUIVO_DO_DIAGRAMA, description="saida/diagramas/<nome>.html"),
+            "resumo": _texto(500),
         }, ["titulo", "arquivo"]),
     },
     "ler_material": {
-        "description": "Lê um material da ideia.",
-        "inputSchema": _objeto({"ref": _texto()}, ["ref"]),
+        "description": "Lê até 5 arquivos dos pacotes anexados à ideia (ou só uma seção ##). Copie o caminho do "
+                       "índice do pacote; nunca adivinhe.",
+        "inputSchema": _objeto({
+            "caminhos": {"type": "array", "minItems": 1, "maxItems": 5, "items": _objeto({
+                "pacoteId": _texto(), "caminho": _texto(300), "secao": _texto(200),
+            }, ["pacoteId", "caminho"])},
+        }, ["caminhos"]),
     },
     "conhecimento": {
-        "description": "Busca na base de conhecimento do projeto.",
-        "inputSchema": _objeto({"consulta": _texto()}, ["consulta"]),
+        "description": "Busca regras, decisões e trechos de reuniões no conhecimento, dentro do escopo da ideia.",
+        "inputSchema": _objeto({"consulta": _texto(300)}, ["consulta"]),
     },
     "demandas_parecidas": {
-        "description": "Procura demandas parecidas com um texto.",
-        "inputSchema": _objeto({"texto": _texto()}, ["texto"]),
+        "description": "Procura demandas parecidas nos projetos do escopo (\"já existe algo assim?\").",
+        "inputSchema": _objeto({"consulta": _texto(300)}, ["consulta"]),
     },
     "ler_projeto": {
-        "description": "Lê um arquivo do projeto.",
-        "inputSchema": _objeto({"caminho": _texto()}, ["caminho"]),
+        "description": "A árvore do repositório de um projeto do escopo e até 5 arquivos (caminhos relativos).",
+        "inputSchema": _objeto({
+            "projetoId": _texto(None, description="id de escopo.projetos"),
+            "caminhos": {"type": "array", "maxItems": 5, "items": _texto(300)},
+        }, ["projetoId"]),
     },
     "chamar_especialista": {
-        "description": "Põe um pedido para um especialista na fila da Fábrica.",
-        "inputSchema": _objeto({"papel": _texto(), "pergunta": _texto()}, ["papel", "pergunta"]),
+        "description": "Põe um pedido para um especialista na fila da Fábrica; ele responde na conversa depois.",
+        "inputSchema": _objeto({"papel": _texto(None, enum=_PAPEIS), "pergunta": _texto(500)}, ["papel", "pergunta"]),
     },
 }
 
