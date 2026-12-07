@@ -1,7 +1,7 @@
 # Reorganização do Flow: uma conversa, um plano, uma sessão de agente — desenho
 
 **Data:** 07/12/2026
-**Estado:** desenho aprovado pelo dono seção a seção em 07/12/2026; spec escrita aguardando a revisão dele.
+**Estado:** desenho aprovado pelo dono seção a seção em 07/12/2026; spec escrita aprovada por ele em 07/12/2026.
 **Origem:** brainstorming de 07/12/2026 com levantamento do código (`main` 33bd6fc7) e da produção (somente leitura).
 **Relação com outros documentos:** as decisões novas ficam na emenda de 07/12 de [`docs/decisoes-aprovadas.md`](../../decisoes-aprovadas.md) (D90–D99). Esta spec é o guarda-chuva. Cada fase da seção 10 tem plano próprio em `docs/superpowers/plans/`, e cada tela nova tem desenho próprio aprovado antes do código (D74).
 
@@ -76,7 +76,7 @@ Estados conforme o método do dono: APROVADO, SUGERIDO, A INVESTIGAR, EM ABERTO,
 | R6 | Início na opção A: espera você, planos andando, placar do dia. | APROVADO |
 | R7 | Caminho 1: uma sessão de agente para tudo. O Flow é a torre de controle. | APROVADO |
 | R8 | A conversa começa no ChatGPT (Codex) e troca para o Claude quando a cota acaba, avisando na conversa. | APROVADO |
-| R9 | O Doop fica desligado. O Canvas continua como conjunto de telas HTML do projeto (seção 6.1). | APROVADO (interpretação na seção 12, P1) |
+| R9 | O Doop fica desligado. O Canvas continua como conjunto de telas HTML do projeto (seção 6.1). | APROVADO (com a P1) |
 | R10 | Os módulos congelados desde 18/11 são apagados na fase 4, com backup. | APROVADO |
 | R11 | Durante a migração, nada grande novo entra no motor antigo. | APROVADO |
 
@@ -296,7 +296,7 @@ O Placar do Início mostra só o do dia. A série histórica fica na página do 
 
 | Id | Ponto | Estado |
 |---|---|---|
-| P1 | A interpretação da R9: o método do dono (§7 e §12) pede Canvas vivo, navegável e versionado "como o Figma". O desenho mantém o Canvas por projeto feito de telas HTML, sem editor livre, e desliga o Doop. Confirmar com o dono na revisão desta spec. | EM ABERTO |
+| P1 | A interpretação da R9: o método do dono (§7 e §12) pede Canvas vivo, navegável e versionado "como o Figma". O desenho mantém o Canvas por projeto feito de telas HTML, sem editor livre, e desliga o Doop. O dono aprovou a spec com essa interpretação em 07/12/2026; se sentir falta de editar à mão, o Doop volta como decisão nova. | APROVADO |
 | P2 | O Codex CLI ainda não foi conferido em três pontos: continuação de sessão, ferramentas e MCP, e uso das skills e do Archify. Se faltar algo, a conversa roda no Claude e o ChatGPT fica para quando estiver provado, com aviso ao dono. | A INVESTIGAR (plano F1) |
 | P3 | Formato neutro do histórico, que permite trocar de motor no meio da conversa, sem perder o fio. | A INVESTIGAR (plano F1) |
 | P4 | Capacidade: sessões longas de Opus e Codex numa oficina com 4 núcleos e 7,8 GB. Mitigação: vaga só durante a resposta; preferir o Mac; medir na F1. | A INVESTIGAR |
