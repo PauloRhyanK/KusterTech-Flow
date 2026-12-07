@@ -1,5 +1,6 @@
 import errno
 import io
+import json
 import os
 import pathlib
 import stat
@@ -201,6 +202,45 @@ class PrincipalTest(unittest.TestCase):
             fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(real))
         ), mock.patch.object(fa, "exigir_do_root"):
             return fa.principal(["rodar", ID, _sys.executable, str(programa)], base=str(self.base))
+
+    def _sessao(self, real, codigo: str, ideia: str = ID):
+        programa = self.base / "programa.py"
+        programa.write_text(codigo)
+        import sys as _sys
+
+        with mock.patch.object(fa, "PREFIXOS", {"claude": "/"}), mock.patch.object(
+            fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(real))
+        ), mock.patch.object(fa, "exigir_do_root"):
+            return fa.principal(["sessao", ideia, _sys.executable, str(programa)], base=str(self.base))
+
+    def test_sessao_reaproveita_a_casa_da_ideia(self):
+        real = self.base / "real"
+        (real / ".claude").mkdir(parents=True)
+        (real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        grava = (
+            "import os, pathlib\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "(casa / '.claude' / 'sessao.jsonl').write_text('{}')\n"
+            "pathlib.Path('saida/x.txt').write_text('x')\n"
+        )
+        le = (
+            "import json, os, pathlib\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "pathlib.Path('visto.json').write_text(json.dumps({'casa': str(casa), 'cwd': os.getcwd(),"
+            " 'sessao': (casa / '.claude' / 'sessao.jsonl').exists(), 'saida': os.path.exists('saida/x.txt')}))\n"
+        )
+        self.assertEqual(self._sessao(real, grava), 0)
+        self.assertEqual(self._sessao(real, le), 0)
+        visto = json.loads((self.base / f"sessao-{ID}" / "visto.json").read_text())
+        self.assertEqual(visto["casa"], str(self.base / f"casa-sessao-{ID}"))
+        self.assertTrue(visto["sessao"])
+        self.assertTrue(visto["saida"])
+        self.assertEqual(os.path.realpath(visto["cwd"]), os.path.realpath(self.base / f"sessao-{ID}"))
+
+    def test_sessao_recusa_id_que_nao_e_uuid(self):
+        for ruim in ("../x", "abc", f"{ID}/.."):
+            with self.subTest(ruim=ruim), self.assertRaises(fa.Recusado):
+                self._sessao(self.base / "real", "pass\n", ideia=ruim)
 
     def test_segunda_rodada_do_mesmo_turno_usa_a_mesma_casa_e_acha_a_sessao(self):
         """Revisão do #384: o `--resume` (Claude) e o `--conversation` (agy) precisam da sessão gravada na casa pela

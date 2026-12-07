@@ -8,8 +8,10 @@ class TransporteFalso:
     def __init__(self, respostas):
         self.respostas = list(respostas)
         self.chamadas = []
+        self.prazos = []
 
-    def __call__(self, metodo, url, headers, corpo):
+    def __call__(self, metodo, url, headers, corpo, timeout=None):
+        self.prazos.append(timeout)
         self.chamadas.append((metodo, url, headers, json.loads(corpo) if corpo else None))
         r = self.respostas.pop(0)
         if isinstance(r, Exception):
@@ -21,6 +23,56 @@ class TransporteFalso:
 def cliente(*respostas):
     t = TransporteFalso(respostas)
     return flow.ClienteFlow("http://flow.local/", "fw_abc", transporte=t), t
+
+
+IDEIA = "33333333-3333-4333-8333-333333333333"
+
+
+class SessaoDoAtendenteTest(unittest.TestCase):
+    def test_proximas_manda_as_abertas_e_as_contas_com_prazo_de_35s(self):
+        c, t = cliente((200, {"mensagens": [], "fechar": [], "parar": []}))
+        self.assertEqual(c.proximas_da_sessao([IDEIA], "fabrica"), {"mensagens": [], "fechar": [], "parar": []})
+        metodo, url, headers, corpo = t.chamadas[0]
+        self.assertEqual((metodo, url), ("POST", "http://flow.local/api/estudio/atendente/proximas"))
+        self.assertEqual(corpo, {"abertas": [IDEIA]})
+        self.assertEqual(headers["X-Fabrica-Contas"], "fabrica")
+        self.assertEqual(t.prazos, [35])
+
+    def test_eventos_ferramenta_e_fechar(self):
+        c, t = cliente((200, {"parar": True}), (200, {"resultado": {"id": "d1"}}), (200, {"mensagemId": "m1", "continuar": False}))
+        self.assertTrue(c.eventos_da_sessao(IDEIA, [{"tipo": "texto"}]))
+        self.assertEqual(c.ferramenta_da_sessao(IDEIA, "propor_decisao", {"texto": "x"}), {"resultado": {"id": "d1"}})
+        self.assertEqual(c.fechar_resposta(IDEIA, {"texto": "oi", "sessaoClaude": "s", "conta": "fabrica", "modelo": "m"}),
+                         {"mensagemId": "m1", "continuar": False})
+        self.assertEqual([x[1].rsplit("/", 1)[1] for x in t.chamadas], ["eventos", "ferramentas", "fechar"])
+        self.assertEqual(t.chamadas[0][3], {"ideiaId": IDEIA, "eventos": [{"tipo": "texto"}]})
+        self.assertEqual(t.chamadas[1][3], {"ideiaId": IDEIA, "nome": "propor_decisao", "entrada": {"texto": "x"}})
+        self.assertEqual(t.chamadas[2][3], {"ideiaId": IDEIA, "texto": "oi", "sessaoClaude": "s", "conta": "fabrica", "modelo": "m"})
+        self.assertEqual(t.prazos, [None, None, None])
+        self.assertEqual(t.chamadas[0][2]["Authorization"], "Bearer fw_abc")
+
+    def test_409_vira_ideia_fechada_e_5xx_indisponivel(self):
+        c, _ = cliente((409, {}), (409, {}), (409, {}), (409, {}), (503, {}))
+        with self.assertRaises(flow.IdeiaFechada):
+            c.proximas_da_sessao([IDEIA], None)
+        with self.assertRaises(flow.IdeiaFechada):
+            c.eventos_da_sessao(IDEIA, [])
+        with self.assertRaises(flow.IdeiaFechada):
+            c.ferramenta_da_sessao(IDEIA, "perguntar", {})
+        with self.assertRaises(flow.IdeiaFechada):
+            c.fechar_resposta(IDEIA, {"texto": "x"})
+        with self.assertRaises(flow.FlowIndisponivel):
+            c.eventos_da_sessao(IDEIA, [])
+
+    def test_config_le_as_duas_variaveis_do_atendente(self):
+        import config
+
+        env = {"FABRICA_FLOW_URL": "http://f", "FABRICA_WORKER_TOKEN_ARQUIVO": __file__,
+               "FABRICA_GITHUB_TOKEN_ARQUIVO": __file__}
+        padrao = config.do_ambiente(env)
+        self.assertEqual((padrao.atendente_sessoes, padrao.atendente_ociosidade_s), (3, 1200))
+        c = config.do_ambiente({**env, "FABRICA_ATENDENTE_SESSOES": "2", "FABRICA_ATENDENTE_OCIOSIDADE_S": "60"})
+        self.assertEqual((c.atendente_sessoes, c.atendente_ociosidade_s), (2, 60))
 
 
 class ClienteFlowTest(unittest.TestCase):

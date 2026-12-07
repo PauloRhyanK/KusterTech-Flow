@@ -426,6 +426,55 @@ def _limites() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
+def _rodar(resto: list[str], pasta: str, casa: str) -> int:
+    if len(resto) < 2:
+        raise Recusado("falta o binário")
+    executor = executor_do_binario(resto[1])
+    binario = os.path.realpath(resto[1])
+    exigir_do_root(binario)
+    # usuário da lista: só o Claude, e a chave vem na primeira linha da entrada; os outros seguem na assinatura
+    # (sem ler a entrada)
+    chave = None
+    if conta_de_api():
+        if executor != "claude":
+            raise Recusado("a conta de API só roda o Claude")
+        chave = ler_chave_da_entrada()
+    elif not conferir(executor)["assinatura"]:
+        raise Recusado("a conta não tem login de assinatura deste executor")
+    # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
+    leitura = executor == "agy" and "--mode" in resto and resto[resto.index("--mode") + 1 :][:1] == ["plan"]
+    real = _preparar_casa(casa, executor, pasta, leitura)
+    ambiente = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": casa,
+        "TMPDIR": os.path.join(casa, "tmp"),
+        "LANG": "C.UTF-8",
+    }
+    if chave is not None:
+        ambiente[VARIAVEL_DA_CHAVE] = chave
+    if chave is None:
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+                                   stdin=FD_ENTRADA)
+        codigo = processo.wait()
+    else:
+        # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
+        # roda), com o valor trocado por `[chave]`
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
+                                    stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        leitores = [
+            threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
+            for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
+        ]
+        for leitor in leitores:
+            leitor.start()
+        # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
+        codigo = processo.wait()
+        for leitor in leitores:
+            leitor.join(PRAZO_DOS_LEITORES_S)
+    _devolver_credencial(casa, real, executor)
+    return codigo
+
+
 def principal(args: list[str], base: str = BASE) -> int:
     if not args:
         raise Recusado("sem comando")
@@ -469,53 +518,14 @@ def principal(args: list[str], base: str = BASE) -> int:
         shutil.rmtree(_casa(base, resto[0]), ignore_errors=True)
         return 0
     if comando == "rodar":
-        if len(resto) < 2:
-            raise Recusado("falta o binário")
-        executor = executor_do_binario(resto[1])
-        binario = os.path.realpath(resto[1])
-        exigir_do_root(binario)
-        # usuário da lista: só o Claude, e a chave vem na primeira linha da entrada; os outros seguem na assinatura
-        # (sem ler a entrada)
-        chave = None
-        if conta_de_api():
-            if executor != "claude":
-                raise Recusado("a conta de API só roda o Claude")
-            chave = ler_chave_da_entrada()
-        elif not conferir(executor)["assinatura"]:
-            raise Recusado("a conta não tem login de assinatura deste executor")
-        casa = _casa(base, resto[0])
-        # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
-        leitura = executor == "agy" and "--mode" in resto and resto[resto.index("--mode") + 1 :][:1] == ["plan"]
-        real = _preparar_casa(casa, executor, pasta, leitura)
-        ambiente = {
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "HOME": casa,
-            "TMPDIR": os.path.join(casa, "tmp"),
-            "LANG": "C.UTF-8",
-        }
-        if chave is not None:
-            ambiente[VARIAVEL_DA_CHAVE] = chave
-        if chave is None:
-            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
-                                       stdin=FD_ENTRADA)
-            codigo = processo.wait()
-        else:
-            # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
-            # roda), com o valor trocado por `[chave]`
-            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
-                                        stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            leitores = [
-                threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
-                for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
-            ]
-            for leitor in leitores:
-                leitor.start()
-            # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
-            codigo = processo.wait()
-            for leitor in leitores:
-                leitor.join(PRAZO_DOS_LEITORES_S)
-        _devolver_credencial(casa, real, executor)
-        return codigo
+        return _rodar(resto, pasta, _casa(base, resto[0]))
+    if comando == "sessao":
+        # conversa contínua do Estúdio: casa e pasta próprias da ideia, que sobrevivem entre aberturas
+        # (a sessão do Claude mora na casa); o `limpar` não as alcança, os nomes têm outro prefixo
+        pasta_da_sessao = os.path.join(base, "sessao-" + resto[0])
+        os.makedirs(pasta_da_sessao, 0o700, exist_ok=True)
+        os.makedirs(os.path.join(pasta_da_sessao, "saida"), 0o700, exist_ok=True)
+        return _rodar(resto, pasta_da_sessao, os.path.join(base, "casa-sessao-" + resto[0]))
     raise Recusado(f"comando desconhecido: {comando}")
 
 
