@@ -2,10 +2,13 @@
 
 O agente roda na caixa (imagem `fabrica-agente`); o worker roda como o usuário do aparelho, com os tokens em
 arquivos 0600 de `~/.fabrica`. O login das contas é feito uma vez por aparelho (`entrar`), em
-`~/.fabrica/contas/<conta>`, e serve a todos os workers dele. Só a biblioteca padrão.
+`~/.fabrica/contas/<conta>`, e serve a todos os workers dele. No Claude, o melhor é o token de longa duração
+(`entrar <conta> claude --token`): o login comum renova um token rotativo que os workers dividem e derrubam uns dos
+outros. Só a biblioteca padrão.
 """
 import argparse
 import datetime
+import getpass
 import json
 import os
 import pathlib
@@ -68,7 +71,8 @@ def conferir_requisitos(pasta: pathlib.Path, versao=sys.version_info, docker_ok=
 
 def contas_do_aparelho(pasta_das_contas: pathlib.Path, binarios: dict) -> dict:
     """As contas com login feito neste aparelho, no formato de `FABRICA_CONTAS`. O executor de cada pasta é o do
-    arquivo de login que ela tem; pasta sem login, ou de executor que a imagem não traz, fica de fora."""
+    arquivo de login que ela tem (no Claude, também o token de longa duração); pasta sem login, ou de executor que a
+    imagem não traz, fica de fora."""
     contas = {}
     if not pasta_das_contas.is_dir():
         return contas
@@ -76,7 +80,8 @@ def contas_do_aparelho(pasta_das_contas: pathlib.Path, binarios: dict) -> dict:
         if not pasta.is_dir() or pasta.is_symlink() or not fabrica_agente._USUARIO.fullmatch(pasta.name):
             continue
         for executor, credenciais in fabrica_agente.CREDENCIAIS.items():
-            if (pasta / credenciais[0]).is_file() and binarios.get(executor):
+            arquivos = [credenciais[0], *([fabrica_agente.TOKEN_DO_CLAUDE] if executor == "claude" else [])]
+            if any((pasta / a).is_file() for a in arquivos) and binarios.get(executor):
                 contas[pasta.name] = {"executor": executor, "binario": binarios[executor], "modelos": MODELOS[executor]}
                 break
     return contas
@@ -170,7 +175,11 @@ def _garantir_imagem(reconstruir: bool) -> None:
     completa = tem and _rodar(
         "docker", "run", "--rm", "--entrypoint", "id", IMAGEM, f"fabrica-{MAX_WORKERS}", capture_output=True
     ).returncode == 0
-    if completa and not reconstruir:
+    # o auxiliar da imagem é o do kit: um kit atualizado (o token de longa duração, por exemplo) refaz a caixa
+    atual = completa and _rodar(
+        "docker", "run", "--rm", "--entrypoint", "cat", IMAGEM, "/usr/local/sbin/fabrica-agente", capture_output=True
+    ).stdout == (FABRICA / "worker" / "fabrica_agente.py").read_bytes()
+    if atual and not reconstruir:
         return
     print("Construindo a caixa do agente (leva alguns minutos na primeira vez)…")
     if _rodar("docker", "build", "-t", IMAGEM, "-f", str(AQUI / "Dockerfile"), str(FABRICA)).returncode != 0:
@@ -402,25 +411,64 @@ def parar(_args) -> int:
     return 0
 
 
+def ler_token(entrada=None) -> str:
+    """O token do `claude setup-token`, sem eco no terminal (ou da entrada padrão, quando ela não é um terminal).
+    Fora do formato, `Falta` sem mostrar o que foi colado."""
+    entrada = entrada or sys.stdin
+    if entrada.isatty():
+        bruto = getpass.getpass("Cole o token do `claude setup-token` (não aparece na tela) e tecle Enter: ")
+    else:
+        bruto = entrada.readline(fabrica_agente.MAX_TOKEN + 1)
+    token = bruto.strip()
+    if not fabrica_agente.FORMATO_DO_TOKEN.fullmatch(token):
+        raise Falta("isso não é um token do `claude setup-token` (começa por sk-ant-oat); nada foi gravado")
+    return token
+
+
+def gravar_token(casa: pathlib.Path, token: str) -> pathlib.Path:
+    """Grava o token na pasta da conta, 0600 desde a criação, trocando o anterior de uma vez."""
+    casa.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destino = casa / fabrica_agente.TOKEN_DO_CLAUDE
+    temporario = casa / f".{fabrica_agente.TOKEN_DO_CLAUDE}.novo"
+    temporario.unlink(missing_ok=True)
+    fd = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporario, destino)
+    return destino
+
+
 def entrar(args) -> int:
-    """Login de uma conta neste aparelho, uma vez: abre a caixa com a pasta da conta e roda o login do executor."""
+    """Login de uma conta neste aparelho, uma vez: abre a caixa com a pasta da conta e roda o login do executor. Com
+    `--token` (só Claude), grava o token de longa duração do `claude setup-token` no lugar do login."""
     if not fabrica_agente._USUARIO.fullmatch(args.conta) or args.executor not in MODELOS:
-        raise Falta("use: entrar <conta> <claude|codex|agy>, com a conta como está no Flow (ex.: fabrica)")
+        raise Falta("use: entrar <conta> <claude|codex|agy> [--token], com a conta como está no Flow (ex.: fabrica)")
+    if args.token and args.executor != "claude":
+        raise Falta("o --token é só do Claude")
     _garantir_imagem(False)
     binario = _binarios().get(args.executor)
     if not binario:
         raise Falta(f"a caixa deste aparelho não traz o {args.executor}")
     casa = base() / "contas" / args.conta
     casa.mkdir(mode=0o700, parents=True, exist_ok=True)
+    caixa = ["docker", "run", "--rm", "--user", "fabrica-1", "-e", "HOME=/home/fabrica-1", "-w", "/home/fabrica-1",
+             "-v", f"{casa}:/home/fabrica-1", IMAGEM]
+    if args.token:
+        gravar_token(casa, ler_token())
+        return _conferir_login(caixa, args.executor, "Token de longa duração gravado e conferido. Rode o subir de novo.")
     login = {"claude": [binario, "auth", "login"], "codex": [binario, "login", "--device-auth"], "agy": [binario]}
     if args.executor == "agy":
         print("O Antigravity abre a conversa: faça o login que ele pedir e saia com /quit.")
-    caixa = ["docker", "run", "--rm", "--user", "fabrica-1", "-e", "HOME=/home/fabrica-1", "-w", "/home/fabrica-1",
-             "-v", f"{casa}:/home/fabrica-1", IMAGEM]
     _rodar(*caixa[:3], "-it", *caixa[3:], *login[args.executor])
-    r = _rodar(*caixa, "/usr/local/sbin/fabrica-agente", "conferir", args.executor, capture_output=True, text=True)
+    return _conferir_login(caixa, args.executor, "Login de assinatura conferido.")
+
+
+def _conferir_login(caixa: list[str], executor: str, ok_msg: str) -> int:
+    r = _rodar(*caixa, "/usr/local/sbin/fabrica-agente", "conferir", executor, capture_output=True, text=True)
     ok = r.returncode == 0 and json.loads(r.stdout).get("assinatura") is True
-    print("Login de assinatura conferido." if ok else "O login não ficou gravado como assinatura; tente de novo.")
+    print(ok_msg if ok else "O login não ficou gravado como assinatura; tente de novo.")
     return 0 if ok else 1
 
 
@@ -449,6 +497,7 @@ def principal(argv=None) -> int:
     e = sub.add_parser("entrar")
     e.add_argument("conta")
     e.add_argument("executor")
+    e.add_argument("--token", action="store_true", help="grava o token do `claude setup-token` (lido sem eco)")
     e.set_defaults(rodar=entrar)
     args = p.parse_args(argv)
     try:
