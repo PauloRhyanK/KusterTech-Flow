@@ -3,6 +3,8 @@ import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { listarDemandasEmAndamento } from '@/modules/estudio/painel-queries'
+import { listarIdeias } from '@/modules/estudio/queries'
+import { criarIdeia } from '@/modules/estudio/service'
 import { aprovarRevisao } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
@@ -134,5 +136,20 @@ describe('listarDemandasEmAndamento', () => {
       papeis: [{ papel: 'LEITOR', clienteId: cliente.id }],
     }
     expect((await listarDemandasEmAndamento(restrito)).map((d) => d.titulo)).toEqual(['Do cliente'])
+  })
+})
+
+describe('listarIdeias na Central', () => {
+  test('devolve o título da demanda ligada, ou null', async () => {
+    const demandaId = await criarDemandaV2(projetoId, repositorioId)
+    const { ideiaId } = await criarIdeia(admin, { origem: 'ideia', texto: 'Com demanda' }, AGORA)
+    const solta = await criarIdeia(admin, { origem: 'ideia', texto: 'Sem demanda' }, AGORA)
+    await db.ideia.update({ where: { id: ideiaId }, data: { demandaId } })
+
+    const lista = await listarIdeias(admin, AGORA)
+    const titulo = (id: string) => lista.find((i) => i.id === id)?.demandaTitulo
+
+    expect(titulo(ideiaId)).toBe('Relatório de custos')
+    expect(titulo(solta.ideiaId)).toBeNull()
   })
 })

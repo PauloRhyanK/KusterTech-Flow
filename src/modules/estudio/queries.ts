@@ -66,6 +66,7 @@ export interface IdeiaNaCentral {
   origem: string
   estado: EstadoDaIdeia
   projeto: string | null
+  demandaTitulo: string | null
   parceiro: string
   resumo: ReturnType<typeof resumoDaIdeia>
   atualizadaEm: Date
@@ -117,6 +118,7 @@ export async function listarIdeias(
       clienteId: true,
       projetoId: true,
       projeto: { select: { nome: true } },
+      demandaDeOrigem: { select: { titulo: true } },
       mensagens: {
         orderBy: { seq: 'desc' },
         take: 1,
@@ -158,6 +160,7 @@ export async function listarIdeias(
       origem: i.origem,
       estado: estadoDe(i.estado),
       projeto: i.projeto?.nome ?? null,
+      demandaTitulo: i.demandaDeOrigem?.titulo ?? null,
       parceiro: i.parceiro,
       atualizadaEm: i.atualizadaEm,
       resumo: resumoDaIdeia(
