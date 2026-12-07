@@ -207,3 +207,24 @@ Este documento prevalece sobre os demais, então a mudança fica registrada aqui
 - **D89 — Fila direta para o que a sessão já revisou; revisão na frente.** Aprovada pelo Paulo em 07/12/2026 ("tô querendo subir uns trem rápido que a sessão já revisou e tem que ficar demorando"). O PR de sessão com o rótulo `fila-direta` entra na fila do main sem o revisor da Fábrica: a revisão fica gravada como aprovada pela sessão. Continuam valendo o conflito com o main, o arquivo protegido que só o dono libera e o merge pela App. O rótulo `fila` segue com o revisor. Junto: o último worker livre (os dois últimos numa frota de oito ou mais) fica reservado para revisão e merge; as correções de PR de sessão ocupam no máximo um terço da frota; e o PR que só traz pacote de planejamento e documentos só é reprovado pelo que impede executar o plano.
 
 **Invariantes:** 1, 4, 8, 9 e 10 seguem valendo para tudo. 2, 3, 5, 6 e 7 seguem valendo para os módulos congelados e voltam a ser exercitados quando eles forem religados.
+
+## 8. Emenda de 07/12/2026 — reorganização do Flow
+
+Desenho aprovado pelo Paulo seção a seção em 07/12/2026. A spec é [`docs/superpowers/specs/2026-12-07-reorganizacao-do-flow-design.md`](superpowers/specs/2026-12-07-reorganizacao-do-flow-design.md). As decisões valem a partir da fase indicada na spec; até lá, o que existe continua funcionando.
+
+**Novas:**
+
+- **D90 — Conversa por assunto com sessão de agente.** O planejamento acontece numa conversa ligada a um projeto, a uma demanda ou a nada (ideia nova). O agente é uma sessão de CLI de agente: ChatGPT (Codex) primeiro, Claude quando a cota acaba, e a troca é avisada na conversa. O histórico fica guardado no Flow num formato neutro de motor. A conversa segue o método de planejamento do dono, guardado como configuração do Flow e fora do repositório. Substitui o Estúdio, o "Planejar comigo" e o chat do Decidir.
+- **D91 — Plano de produto aprovado uma vez.** O plano dividido (demandas, ordem, dependências e telas) é aprovado uma vez pelo dono, e a Fábrica executa o resto. Depois disso, o dono só é chamado para decisão de negócio ou para conferir tela pronta. O plano técnico de cada demanda segue a D88.
+- **D92 — Plantão resolve a operação.** Falha de máquina, rede, login, publicação ou teste da noite vai a um plantão, nunca ao dono.
+  - O plantão age por ações prontas que o Flow executa e registra.
+  - Sozinho, pode: tentar de novo, voltar a versão do site, reiniciar worker, tirar da fila conta ou máquina com login vencido, limpar disco da Fábrica e abrir conserto por PR.
+  - Nunca sozinho: apagar dado de cliente, mexer em senha ou chave, gastar dinheiro, alterar dado de produção de cliente.
+  - Quando não consegue resolver, avisa uma vez.
+- **D93 — Espera você único e Início por progresso.** Existe uma só lista gravada do que espera o dono, com três tipos: aprovar plano, decisão de negócio e conferir tela. O Início mostra essa lista, os planos em andamento como barras de progresso e o placar do dia. Altera a D72.
+- **D94 — Uma sessão por demanda na construção.** Cada demanda é construída por uma sessão de agente (teste, código, PR). A correção pedida pela revisão volta para a mesma sessão, em até 3 voltas. Substitui o laço planejador/crítico e as etapas operacionais.
+- **D95 — Toda máquina é aparelho.** Oficina, Mac e VPS usam o mesmo kit e a mesma caixa, com vagas e contas.
+- **D96 — Menu.** O menu passa a ser Início, Conversas, Projetos e Máquinas, mais Configurações. Clientes, conhecimento, publicação e demandas ficam dentro do projeto. Altera a D49 (emenda de 18/11).
+- **D97 — Canvas sem Doop.** O Canvas de cada projeto é o conjunto das telas HTML com mapa de navegação, versões e aprovações, ligadas às decisões que as justificam. O editor Doop fica desligado. Suspende a D85.
+- **D98 — Congelados saem.** Os módulos congelados desde 18/11 (entregas, ambientes, homologação e publicação com autorização) são apagados na fase de limpeza, com backup do banco. A suspensão das D16 a D33 e das demais listadas na emenda de 18/11 vira revogação quando isso acontecer.
+- **D99 — Nada grande novo no motor antigo.** Durante a migração, o motor antigo só recebe conserto quando algo estiver parando o dono.
