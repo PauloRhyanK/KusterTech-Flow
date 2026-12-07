@@ -598,26 +598,20 @@ describe('fila do main (F2a)', () => {
     expect((await itens()).map((i) => i.estado)).toEqual(['mergeado'])
   })
 
-  test('main andou: a verificação velha sai e o PR é verificado de novo antes do merge', async () => {
+  test('main andou: a verificação continua valendo e o PR mergeia (D86)', async () => {
     const f = fonte()
     f.main = OUTRO_MAIN
     await verificacao(etapaId, SHA, MAIN)
     await avaliarEtapasEmGates(como(f), AGORA)
-    expect(f.merges).toEqual([])
-    expect((await itens()).map((i) => i.estado)).toEqual(['na_vez'])
-    expect(await db.evidenciaDaEtapa.count({ where: { etapaId, tipo: 'verificacao' } })).toBe(0)
-    expect((await etapa()).estado).toBe('aguardando_gates')
-    // a verificação nova sobre o main atual libera o merge no ciclo seguinte
-    await db.evidenciaDaEtapa.create({
-      data: { etapaId, tipo: 'verificacao', sha: SHA, dados: { codigo: 0, shaBase: OUTRO_MAIN } },
-    })
-    await avaliarEtapasEmGates(como(f), AGORA)
     expect(f.merges).toEqual([{ numero: 7, head: SHA }])
+    expect(await db.evidenciaDaEtapa.count({ where: { etapaId, tipo: 'verificacao' } })).toBe(1)
+    expect((await etapa()).estado).toBe('mergeada')
   })
 
   test('dois PRs do mesmo repositório: só um na vez; o segundo espera o primeiro mergear', async () => {
     const f = fonte()
-    f.main = OUTRO_MAIN // nenhum dos dois verificado sobre o main atual
+    // o da vez ainda não conseguiu mergear (o GitHub viu outro head): ele segura a vez
+    f.merge = { resultado: 'recusado', motivo: 'head_mudou' }
     const b = await segundaEtapa()
     f.prs[8] = { ...f.pr!, head: HEAD_B, urlHtml: 'https://github.com/exemplo/flow/pull/8' }
     await verificacao(etapaId, SHA, MAIN)
@@ -626,7 +620,7 @@ describe('fila do main (F2a)', () => {
     const depois = await itens()
     expect(depois.filter((i) => i.estado === 'na_vez')).toHaveLength(1)
     expect(depois.filter((i) => i.estado === 'aguardando')).toHaveLength(1)
-    expect(f.merges).toEqual([])
+    expect(f.merges).toHaveLength(1) // só o da vez tentou
   })
 
   test('PRs de repositórios diferentes andam juntos', async () => {
@@ -669,7 +663,7 @@ describe('fila do main (F2a)', () => {
 
   test('item na vez cuja etapa saiu dos gates libera a vez para o próximo', async () => {
     const f = fonte()
-    f.main = OUTRO_MAIN
+    f.merge = { resultado: 'recusado', motivo: 'head_mudou' }
     const b = await segundaEtapa()
     f.prs[8] = { ...f.pr!, head: HEAD_B, urlHtml: 'https://github.com/exemplo/flow/pull/8' }
     await verificacao(etapaId, SHA, MAIN)

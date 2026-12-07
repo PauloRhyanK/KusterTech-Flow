@@ -312,8 +312,15 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(gh.abertos, [])
         self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
 
+    def test_arquivo_fora_do_alcance_do_plano_e_entregue(self):
+        # o alcance orienta o agente; não barra a entrega (só protegidos e publicação barram)
+        f, gh, comandos = FlowFalso([tarefa(instrucoes="PLANTA_FORA", arquivos=["src/**"])]), GitHubFalso(), []
+        self.worker_com(f, gh, None, comandos).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(len(comandos), 1)
+
     def test_fora_do_escopo_volta_e_depois_sem_pr(self):
-        self.com_config(verificacao={"imagem": "node:22"})
+        self.com_config(verificacao={"imagem": "node:22"}, protegidos=["fora.txt"])
         f, gh, comandos = FlowFalso([tarefa(instrucoes="PLANTA_FORA", arquivos=["src/**"])]), GitHubFalso(), []
         v = self.verificador(0)
         self.worker_com(f, gh, v, comandos).ciclo()
@@ -368,6 +375,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
 
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
+        self.com_config(protegidos=["feito.txt"])
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
         self.worker_com(f, gh, None, comandos).ciclo()
         r = f.enviados[0][1]["resultado"]
