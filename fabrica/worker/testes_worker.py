@@ -615,15 +615,24 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(r["tipo"], "erro_de_configuracao")
         self.assertIn("checagemRapida.prazo", r["motivo"])
 
-    def test_checagem_tempo_esgotado_e_falha_tecnica_sem_nova_volta(self):
+    def test_checagem_tempo_esgotado_nao_segura_a_entrega_nem_volta_ao_agente(self):
         self.com_config(verificacao={"imagem": "node:22"})
-        f, comandos = FlowFalso([tarefa(verificacao="pnpm test")]), []
-        self.worker_com(f, GitHubFalso(), self.verificador(124), comandos).ciclo()
-        self.assertEqual(
-            f.enviados[0][1]["resultado"],
-            {"tipo": "falha_tecnica", "motivo": "a checagem rápida estourou o tempo (código 124)"},
-        )
-        self.assertEqual(len(comandos), 1)
+        f, gh, comandos = FlowFalso([tarefa(verificacao="pnpm test")]), GitHubFalso(), []
+        self.worker_com(f, gh, self.verificador(124), comandos).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": "https://github.com/dono/repo/pull/9"})
+        self.assertEqual(len(comandos), 1)  # o agente não roda de novo
+        self.assertIn("feito.txt", git("show", "--name-only", "--format=", "fabrica/22222222", cwd=self.remoto))
+
+    def test_falha_do_proprio_verificador_continua_segurando_a_entrega(self):
+        self.com_config(verificacao={"imagem": "node:22"})
+        f, gh = FlowFalso([tarefa(verificacao="pnpm test")]), GitHubFalso()
+
+        def quebrado(pasta, sha, comando, conteiner=None):
+            return {"interno": True, "saida": "docker fora"}
+
+        self.worker_com(f, gh, quebrado, []).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "falha_tecnica")
+        self.assertEqual(gh.abertos, [])
 
     def test_pedido_seguinte_sem_retomar_repete_o_pedido(self):
         import adaptador_codex

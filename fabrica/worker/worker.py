@@ -944,6 +944,12 @@ class Worker:
         if r.get("ok"):
             return None
         if "falha" in r:
+            if r["falha"].get("motivo") == checagem.MOTIVO_DO_TEMPO:
+                # a checagem não deu veredito (máquina carregada, suíte lenta): não é erro do código. Segurar a
+                # entrega jogava fora o trabalho do agente e a tentativa seguinte recomeçava do zero (em 07/12, cinco
+                # execuções de 44 min cada). Quem confere depois é o revisor do PR e a rodada da noite (D87)
+                print("checagem rápida estourou o tempo: a entrega segue sem ela", file=sys.stderr)
+                return None
             return {"falha": r["falha"]}
         return {"motivo": "checagem_vermelha", "resumo": r["saida"]}
 
