@@ -142,6 +142,18 @@ async function aplicar(
 }
 
 const bloquear = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'bloqueada' as const, motivo })
+const cancelar = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'cancelada' as const, motivo })
+
+const MOTIVO_DO_PR_FECHADO = 'o PR foi fechado sem merge'
+export const MOTIVO_DA_SESSAO_FECHADA = 'o PR de sessão foi fechado sem merge'
+
+/** As externas que travaram antes desta regra (PR de sessão fechado) saem do Decidir do mesmo jeito. */
+async function soltarSessoesFechadas(): Promise<void> {
+  await db.etapaOperacional.updateMany({
+    where: { externa: true, estado: 'bloqueada', motivo: MOTIVO_DO_PR_FECHADO },
+    data: { estado: 'cancelada', motivo: MOTIVO_DA_SESSAO_FECHADA },
+  })
+}
 
 async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<boolean> {
   const casa = PR.exec(l.prUrl ?? '')
@@ -168,7 +180,14 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora)
   }
   if (pr.estado === 'FECHADO') {
-    await aplicar(l.id, pr.head, 'fechado', bloquear('o PR foi fechado sem merge'), agora)
+    // PR de sessão fechado: quem fechou desistiu dele; não há o que o dono decidir (a etapa sai, sem cartão)
+    await aplicar(
+      l.id,
+      pr.head,
+      'fechado',
+      l.externa ? cancelar(MOTIVO_DA_SESSAO_FECHADA) : bloquear(MOTIVO_DO_PR_FECHADO),
+      agora,
+    )
     return false
   }
   if (pr.emConflito === true) {
@@ -513,6 +532,11 @@ export async function avaliarEtapasEmGates(
   agora: Date,
 ): Promise<{ avaliadas: number; mergeadas: number }> {
   if (fonte === null) return { avaliadas: 0, mergeadas: 0 }
+  try {
+    await soltarSessoesFechadas()
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao soltar as sessões fechadas')
+  }
   try {
     await limparFila()
   } catch (erro) {
