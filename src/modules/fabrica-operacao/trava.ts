@@ -69,6 +69,15 @@ export function recortarMotivo(texto: string, max = 4000): string {
   return t.length <= max ? t : `…${semMeiaLetra(t.slice(t.length - (max - 1)))}`
 }
 
+/** Corta guardando o começo (a primeira linha, até 300) e o fim do resto, sem partir um emoji. */
+export function motivoParaGravar(texto: string, max = 4000): string {
+  if (texto.length <= max) return texto
+  const comeco = cortarTexto(texto.split('\n', 1)[0]!, Math.min(300, max - 1))
+  const resto = texto.slice(comeco.length)
+  const sobra = max - comeco.length - 1
+  return `${comeco}…${semMeiaLetra(resto.slice(resto.length - sobra))}`
+}
+
 const primeiraLinha = (t: unknown) =>
   typeof t === 'string' ? (t.split('\n').find((l) => l.trim() !== '') ?? '').trim() : ''
 
