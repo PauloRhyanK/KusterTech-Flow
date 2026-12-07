@@ -658,8 +658,13 @@ async function fecharPrsOrfaos(fonte: FonteGitHub, agora: Date): Promise<void> {
 }
 
 /** O comentário no PR de sessão reprovado. */
-export const comentarioDaSaida = (motivos: string) =>
-  `Saiu da fila: ${motivos}. Corrija e ponha o rótulo fila de novo.`
+export const comentarioDaSaida = (motivos: string, pedido: string | null = null) =>
+  `Saiu da fila: ${motivos}.${
+    // a Fábrica desistiu da correção: o que a revisão tinha pedido vai junto, para a sessão saber o que falta
+    pedido?.trim() && motivos.startsWith('a Fábrica tentou corrigir')
+      ? ` O que a revisão pediu: ${pedido.trim()}.`
+      : ''
+  } Corrija e ponha o rótulo fila de novo.`
 
 /**
  * F2b: o PR de sessão reprovado (etapa externa cancelada pelos gates) recebe o comentário com os motivos e perde
@@ -789,6 +794,7 @@ async function tirarDaFilaOsReprovados(fonte: FonteGitHub, agora: Date): Promise
     select: {
       id: true,
       motivo: true,
+      pedidoDeCorrecao: true,
       prUrl: true,
       headSha: true,
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
@@ -817,7 +823,11 @@ async function tirarDaFilaOsReprovados(fonte: FonteGitHub, agora: Date): Promise
     const numero = Number(casa[2])
     const motivos = (e.motivo ?? '').slice(PREFIXO_DA_EXTERNA_REPROVADA.length)
     try {
-      await fonte.comentarNoPr(e.repositorio, numero, comentarioDaSaida(motivos))
+      await fonte.comentarNoPr(
+        e.repositorio,
+        numero,
+        comentarioDaSaida(motivos, e.pedidoDeCorrecao),
+      )
       await fonte.removerRotulo(e.repositorio, numero, ROTULO_DA_FILA)
     } catch (erro) {
       log.warn(

@@ -7,9 +7,12 @@ import {
   contarEstados,
   type DemandaDaTela,
   type Escritorio,
+  estadoDoParticipante,
   grupoDoEstado,
   type LinhaDoHistorico,
+  lugarDaCaixa,
   montarEscritorio,
+  situacaoDaParte,
 } from './model'
 
 const AGORA = new Date('2026-11-21T02:05:00Z')
@@ -615,5 +618,25 @@ describe('recepção com tipo, projeto e urgência', () => {
       ['d', false],
       ['e', false],
     ])
+  })
+})
+
+describe('parte cancelada (PR de sessão devolvido, plano refeito)', () => {
+  const raia = (situacao: string, estado: string) =>
+    ({ situacao, estado }) as unknown as Parameters<typeof estadoDoParticipante>[1]
+
+  test('aparece como fora da fila, não como "na fila"', () => {
+    expect(situacaoDaParte('cancelada')).toBe('fora')
+    expect(situacaoDaParte('pendente')).toBe('fila')
+    expect(situacaoDaParte('bloqueada')).toBe('fila')
+    expect(lugarDaCaixa('cancelada')).toBe('fila')
+  })
+
+  test('não deixa boneco em falha contando como trabalhando', () => {
+    expect(estadoDoParticipante(undefined, raia('cancelada', 'falhou'), AGORA)).toBe('livre')
+    expect(grupoDoEstado(estadoDoParticipante(undefined, raia('cancelada', 'falhou'), AGORA))).toBe(
+      'livre',
+    )
+    expect(estadoDoParticipante(undefined, raia('bloqueada', 'falhou'), AGORA)).toBe('falha')
   })
 })

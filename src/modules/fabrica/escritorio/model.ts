@@ -15,7 +15,7 @@ import type { RetratoRecebido } from '../queries'
 export type Area =
   'triagem' | 'planejamento' | 'desenho' | 'desenvolvimento' | 'teste' | 'publicacao' | 'copa'
 export type LugarDaCaixa = 'fila' | 'mesa' | 'entrega'
-export type SituacaoDaParte = 'fila' | 'execucao' | 'revisao' | 'entregue'
+export type SituacaoDaParte = 'fila' | 'execucao' | 'revisao' | 'entregue' | 'fora'
 export type MarcaDoCriterio = 'cinza' | 'verde' | 'vermelho'
 
 export interface DemandaDaTela {
@@ -244,6 +244,8 @@ export function situacaoDaParte(situacao: string | null): SituacaoDaParte {
   if (situacao === 'mergeada' || situacao === 'concluida') return 'entregue'
   if (situacao === 'em_revisao' || situacao === 'aguardando_gates') return 'revisao'
   if (situacao === 'executando' || situacao === 'corrigindo') return 'execucao'
+  // cancelada (PR de sessão devolvido, plano refeito): ninguém vai pegar; "Na fila" enganava
+  if (situacao === 'cancelada') return 'fora'
   return 'fila'
 }
 
@@ -315,6 +317,8 @@ export function estadoDoParticipante(
     const idade = minutosDesde(ativa.ultimaAcao.em, agora)
     return idade === null || idade < MINUTOS_SEM_NOTICIAS ? 'trabalhando' : 'semNoticias'
   }
+  // a parte cancelada saiu da fila: não há quem esteja com ela (o boneco "falhou" contava como trabalhando)
+  if (raia?.situacao === 'cancelada') return 'livre'
   if (raia && (raia.estado === 'falhou' || raia.situacao === 'corrigindo')) return 'falha'
   return 'livre'
 }

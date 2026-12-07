@@ -12,6 +12,7 @@ import {
   textoDaRetomadaDoMerge,
   aplicarConflitoComABase,
   devolverPorConflito,
+  MAX_CORRECOES_DA_SESSAO,
   rodaNoAgente,
   PEDIDO_DO_CONFLITO,
   LIMITES_PADRAO,
@@ -453,14 +454,66 @@ describe('etapa externa (PR de sessão, F2b)', () => {
       ...extra,
     })
 
-  test('corrigir cancela com o motivo da reprovação, sem voltar ao agente', () => {
+  test('corrigir volta à Fábrica, que corrige no ramo da sessão', () => {
     expect(
       aplicarDecisaoDeGate(externa(), 'corrigir', ['CI vermelho', 'falta teste']),
     ).toMatchObject({
+      estado: 'pendente',
+      correcoes: 1,
+      motivo: 'CI vermelho; falta teste',
+    })
+  })
+
+  test('depois do teto de correções da Fábrica, o PR volta para a sessão com o motivo', () => {
+    expect(
+      aplicarDecisaoDeGate(externa({ correcoes: MAX_CORRECOES_DA_SESSAO - 1 }), 'corrigir', ['x']),
+    ).toMatchObject({ estado: 'pendente', correcoes: MAX_CORRECOES_DA_SESSAO })
+    expect(
+      aplicarDecisaoDeGate(externa({ correcoes: MAX_CORRECOES_DA_SESSAO }), 'corrigir', [
+        'CI vermelho',
+        'falta teste',
+      ]),
+    ).toMatchObject({
       estado: 'cancelada',
-      correcoes: 0,
+      correcoes: MAX_CORRECOES_DA_SESSAO,
       motivo: 'PR de sessão reprovado: CI vermelho; falta teste',
     })
+  })
+
+  test('corrigir sem texto ainda leva um pedido: sem ele nenhum worker pegaria o PR de sessão', () => {
+    const nova = aplicarDecisaoDeGate(externa(), 'corrigir', ['', '  '])
+    expect(nova).toMatchObject({ estado: 'pendente', correcoes: 1 })
+    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: nova.motivo })).toBe(true)
+  })
+
+  test('a correção da Fábrica que falha três vezes devolve o PR à sessão, sem ir ao dono', () => {
+    const corrigindo = externa({ estado: 'executando', correcoes: 1 })
+    // falha do código (a da máquina, como o prazo, espera e tenta de novo sem contar)
+    const falha = { tipo: 'sem_pr', motivo: 'checagem_vermelha', resumo: 'teste x falhou' } as const
+    expect(aplicarResultado({ ...corrigindo, falhasTecnicas: 1 }, falha)).toMatchObject({
+      estado: 'pendente',
+      falhasTecnicas: 2,
+    })
+    expect(aplicarResultado({ ...corrigindo, falhasTecnicas: 2 }, falha)).toMatchObject({
+      estado: 'cancelada',
+      falhasTecnicas: 3,
+      motivo:
+        'PR de sessão reprovado: a Fábrica tentou corrigir 3 vezes e não conseguiu (a checagem rápida ficou vermelha: teste x falhou)',
+    })
+  })
+
+  test('resolvendo só o conflito (sem correção pedida) o teto da sessão não vale', () => {
+    const noConflito = externa({ estado: 'executando', correcoes: 0, falhasTecnicas: 5 })
+    expect(
+      aplicarResultado(noConflito, { tipo: 'sem_pr', motivo: 'checagem_vermelha' }),
+    ).toMatchObject({ estado: 'pendente', falhasTecnicas: 6 })
+  })
+
+  test('etapa da Fábrica não é devolvida: segue o teto dela', () => {
+    const daFabrica = etapa('a', { estado: 'executando', correcoes: 2, falhasTecnicas: 5 })
+    expect(
+      aplicarResultado(daFabrica, { tipo: 'sem_pr', motivo: 'checagem_vermelha' }),
+    ).toMatchObject({ estado: 'pendente', falhasTecnicas: 6 })
   })
 
   test('humano continua indo ao dono', () => {
@@ -479,10 +532,11 @@ describe('etapa externa (PR de sessão, F2b)', () => {
 })
 
 describe('rodaNoAgente', () => {
-  test('etapa da Fábrica sempre; PR de sessão só para resolver o conflito com o main', () => {
+  test('etapa da Fábrica sempre; PR de sessão quando há conflito com o main ou correção pedida', () => {
     expect(rodaNoAgente({ externa: false, pedidoDeCorrecao: null })).toBe(true)
     expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: null })).toBe(false)
-    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: 'CI vermelho' })).toBe(false)
+    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: '  ' })).toBe(false)
+    expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: 'CI vermelho' })).toBe(true)
     expect(rodaNoAgente({ externa: true, pedidoDeCorrecao: PEDIDO_DO_CONFLITO })).toBe(true)
   })
 

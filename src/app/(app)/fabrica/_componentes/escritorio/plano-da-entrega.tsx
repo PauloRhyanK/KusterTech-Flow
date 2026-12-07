@@ -10,6 +10,7 @@ export const ROTULO_DA_SITUACAO: Record<SituacaoDaParte, string> = {
   execucao: 'Em execução',
   revisao: 'Em revisão',
   entregue: 'Entregue ✓',
+  fora: 'Fora da fila',
 }
 
 const TOM_DA_SITUACAO: Record<SituacaoDaParte, string> = {
@@ -17,6 +18,7 @@ const TOM_DA_SITUACAO: Record<SituacaoDaParte, string> = {
   execucao: 'bg-tonal-informacao',
   revisao: 'bg-tonal-execucao',
   entregue: 'bg-tonal-sucesso',
+  fora: 'bg-tonal-neutro',
 }
 
 const COR_DA_MARCA = {

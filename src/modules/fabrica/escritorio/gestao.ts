@@ -65,7 +65,8 @@ export function montarGestao(e: EntradaDaGestao): DadosDaGestao {
   const raias = new Map(plano.fases.flatMap((f) => f.raias).map((r) => [r.id, r]))
   const partes = andar.fases.flatMap((f) => f.partes)
   const restantes: ParteRestante[] = partes
-    .filter((p) => p.situacao !== 'entregue')
+    // a parte cancelada (fora da fila) não é trabalho que falta: ninguém vai fazê-la
+    .filter((p) => p.situacao !== 'entregue' && p.situacao !== 'fora')
     .map((p) => {
       const r = raias.get(p.raia)
       const emExecucao = p.situacao === 'execucao' || p.situacao === 'revisao'

@@ -11,19 +11,26 @@ def config(**extra):
 
 
 class WsFalso:
-    def __init__(self):
-        self.head = "a" * 40
+    def __init__(self, novo=True):
+        self.ponta = "a" * 40
         self.commits = 0
         self.desfeitos = 0
+        self.novo = novo
+
+    def mudou_desde_o_head(self, copia):
+        return self.novo
+
+    def head(self, copia):
+        return self.ponta
 
     def commitar_local(self, copia, mensagem):
         self.commits += 1
-        self.head = "b" * 40
-        return self.head
+        self.ponta = "b" * 40
+        return self.ponta
 
     def desfazer_commit_local(self, copia):
         self.desfeitos += 1
-        self.head = "a" * 40
+        self.ponta = "a" * 40
 
 
 class Copia:
@@ -99,7 +106,7 @@ class TestesDaExecucao(unittest.TestCase):
         v = Verificador({"codigo": 1, "saida": "erro X com segredo-longo-1"})
         ws, r = self.rodar(v)
         self.assertEqual(r, {"ok": False, "saida": "erro X com ***"})
-        self.assertEqual(ws.head, "a" * 40)
+        self.assertEqual(ws.ponta, "a" * 40)
 
     def test_tempo_esgotado_e_falha_de_ambiente(self):
         _, r = self.rodar(Verificador({"codigo": 124, "saida": "..."}))

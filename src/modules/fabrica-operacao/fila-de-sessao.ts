@@ -34,8 +34,16 @@ const REABRE: readonly string[] = ['cancelada', 'bloqueada', 'pendente']
  * A etapa externa anterior segura o PR: na fila (o avaliador cuida do head novo), já mergeada, ou parada no mesmo
  * head que o gate julgou (um push durante a fila muda o head sem evento de entrada; reabrir apagaria o juízo).
  */
-const seguraOPr = (e: { estado: string; headSha: string | null } | null, head: string) =>
-  e !== null && (!REABRE.includes(e.estado) || e.headSha === head)
+export const seguraOPr = (
+  e: { estado: string; headSha: string | null; correcoes?: number } | null,
+  head: string,
+) =>
+  e !== null &&
+  (!REABRE.includes(e.estado) ||
+    e.headSha === head ||
+    // a Fábrica está corrigindo o PR (o push dela ou da sessão muda o head): nascer de novo zeraria o teto de
+    // correções e repetiria o comentário de entrada
+    (e.estado === 'pendente' && (e.correcoes ?? 0) > 0))
 
 /** O comando de `verificacaoDaSessao` no config da base, ou o comentário de por que o PR não entra. */
 export function verificacaoDaSessao(
@@ -124,7 +132,7 @@ async function receberUm(
   const anterior = await db.etapaOperacional.findFirst({
     where: { externa: true, prUrl: pr.urlHtml },
     orderBy: { criadaEm: 'desc' },
-    select: { estado: true, headSha: true },
+    select: { estado: true, headSha: true, correcoes: true },
   })
   if (seguraOPr(anterior, pr.head)) return false
 
@@ -163,6 +171,7 @@ async function receberUm(
         id: true,
         estado: true,
         headSha: true,
+        correcoes: true,
         revisao: { select: { plano: { select: { demanda: true } } } },
       },
     })

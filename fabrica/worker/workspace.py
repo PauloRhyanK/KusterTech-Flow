@@ -40,6 +40,8 @@ class Copia:
     # o git da cópia limpa vai sempre com --git-dir/--work-tree explícitos: um `.git` que apareça na
     # árvore nunca redireciona o git do worker
     gitdir: pathlib.Path | None = None
+    # a cópia saiu do ramo de reserva (o que uma tentativa que parou no prazo deixou), não da branch nem da base
+    da_reserva: bool = False
 
 
 class ErroDoAgente(Exception):
@@ -271,9 +273,11 @@ class Workspace:
         return self.raiz / "espelhos" / (repo.replace("/", "__") + ".git")
 
     def preparar(
-        self, url: str, repo: str, branch: str, base: str, execucao_id: str, cabecalho: str | None = None
+        self, url: str, repo: str, branch: str, base: str, execucao_id: str, cabecalho: str | None = None,
+        reserva: str | None = None,
     ) -> Copia:
-        """Cria só a cópia limpa no head da branch (ou da base); `levar_ao_agente` entrega os arquivos."""
+        """Cria só a cópia limpa no head da branch (ou da base); `levar_ao_agente` entrega os arquivos. Com
+        `reserva`, a branch que ainda não existe começa do ramo de reserva, se ele existir (`copia.da_reserva`)."""
         fabrica_agente.pasta_da_execucao("/", execucao_id)  # valida o id antes de usar como nome de pasta
         espelho = self._espelho(repo)
         if not espelho.exists():
@@ -287,11 +291,16 @@ class Workspace:
         self.limpar(copia)
         copia.gitdir = espelho.resolve() / "worktrees" / execucao_id
         copia.limpa.parent.mkdir(parents=True, exist_ok=True)
-        existe = subprocess.run(
-            ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=espelho,
-            env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
-        ).returncode == 0
-        _git("worktree", "add", "-q", "--detach", str(copia.limpa), branch if existe else base, cwd=espelho)
+        def existe(ramo: str) -> bool:
+            return subprocess.run(
+                ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{ramo}"], cwd=espelho,
+                env=_ambiente(None), timeout=PRAZO_DO_GIT_S,
+            ).returncode == 0
+
+        origem = branch if existe(branch) else base
+        if origem == base and reserva and existe(reserva):
+            origem, copia.da_reserva = reserva, True
+        _git("worktree", "add", "-q", "--detach", str(copia.limpa), origem, cwd=espelho)
         if not copia.gitdir.is_dir():
             raise ErroDeGit("worktree sem o diretório esperado no espelho")
         return copia
@@ -458,6 +467,9 @@ class Workspace:
 
     def enviar(self, copia: Copia, branch: str, url: str, cabecalho: str | None = None) -> None:
         self._git_limpa(copia, "push", "-q", "--no-verify", url, f"HEAD:refs/heads/{branch}", cabecalho=cabecalho)
+
+    def apagar_ramo(self, copia: Copia, ramo: str, url: str, cabecalho: str | None = None) -> None:
+        self._git_limpa(copia, "push", "-q", "--no-verify", url, f":refs/heads/{ramo}", cabecalho=cabecalho)
 
     def entregar(self, copia: Copia, branch: str, mensagem: str, url: str, cabecalho: str | None = None) -> str:
         """Commit e push do que já foi trazido por `tem_mudancas`."""
