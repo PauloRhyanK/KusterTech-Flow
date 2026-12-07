@@ -2169,9 +2169,37 @@ model Ideia {
   /// Um sem etapa (a regra de sempre) mais um por etapa do roteiro; use `planoMestreDaIdeia`.
   planosMestres           PlanoMestre[]
   roteiro                 Roteiro?
+  respostaAoVivo          RespostaAoVivo?
+  /// Atendente ligado: a conversa roda numa sessão `claude` viva; desligado, segue o turno de sempre.
+  sessaoAoVivo            Boolean                @default(false)
+  /// Id da sessão do `claude` (para o `--resume`); vazio enquanto nunca foi aberta.
+  sessaoClaude            String?
+  /// Conta de execução da sessão aberta.
+  sessaoConta             String?
+  /// Quando a sessão foi aberta pela última vez.
+  sessaoAbertaEm          DateTime?
 
   @@index([estado, atualizadaEm])
   @@index([demandaId])
+}
+
+/// Resposta do parceiro em andamento na sessão ao vivo; uma por ideia (a `versao` sobe a cada evento).
+model RespostaAoVivo {
+  id             String   @id @default(uuid())
+  ideiaId        String   @unique
+  /// Rótulo curto do que o agente faz agora: "Pensando…", "Lendo X".
+  estado         String
+  texto          String   @default("")
+  /// { rotulo: string; estado: 'feito' | 'erro' }[].
+  passos         Json     @default("[]")
+  /// { texto, opcoes: string[], bloqueia: boolean } quando o agente pergunta.
+  pergunta       Json?
+  versao         Int      @default(0)
+  /// O dono pediu para parar.
+  pararPedido    Boolean  @default(false)
+  iniciadaEm     DateTime @default(now())
+  ultimoEventoEm DateTime @default(now())
+  ideia          Ideia    @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
 }
 
 /// Plano mestre da ideia (P2, E13a): o turno `consolidar` propõe, o Flow confere e o dono aprova o conteúdo exato.
@@ -2395,6 +2423,10 @@ model MensagemDaIdeia {
   reuniaoId          String?
   /// Pacote de especificação anexado pelo dono ("Anexei o pacote ...").
   pacoteId           String?
+  /// Passos da resposta ao vivo: { rotulo: string; estado: 'feito' | 'erro' }[].
+  passos             Json?
+  /// Quando o atendente da sessão ao vivo recebeu esta mensagem do dono.
+  entregueAoAtendenteEm DateTime?
   criadaEm           DateTime             @default(now())
   ideia              Ideia                @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
   pacote             PacoteDaIdeia?       @relation(fields: [pacoteId], references: [id], onDelete: SetNull)
