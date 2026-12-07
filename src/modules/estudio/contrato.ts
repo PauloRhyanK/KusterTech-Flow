@@ -98,74 +98,112 @@ const ferramentasUsadasSchema = z
   .max(5)
   .default([])
 
-export const respostaDoParceiroSchema = z.object({
-  mensagem: cortado(6000),
-  ferramentasUsadas: ferramentasUsadasSchema,
-  propostas: z
-    .object({
-      decisoes: z
-        .array(
+/** Tira as chaves com `null` (o agente escreve `null` para "não tenho"): elas valem como ausentes. */
+function semNulos(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(semNulos)
+  if (v === null || typeof v !== 'object') return v
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([, valor]) => valor !== null)
+      .map(([chave, valor]) => [chave, semNulos(valor)]),
+  )
+}
+
+/**
+ * Lista do parceiro: o item fora do formato some sozinho e o que passar de `max` fica de fora, em vez de recusar
+ * a resposta inteira (uma tela com caminho errado não pode apagar a conversa). Nada inválido passa.
+ */
+function lista<T extends z.ZodType>(item: T, max: number) {
+  return z
+    .array(z.unknown())
+    .default([])
+    .transform((itens) =>
+      itens
+        .flatMap((i) => {
+          const r = item.safeParse(i)
+          return r.success ? [r.data as z.output<T>] : []
+        })
+        .slice(0, max),
+    )
+}
+
+/** Objeto opcional do parceiro: fora do formato, vale como ausente. */
+const opcional = <T extends z.ZodType>(s: T) => s.optional().catch(undefined)
+
+export const respostaDoParceiroSchema = z.preprocess(
+  semNulos,
+  z.object({
+    mensagem: cortado(6000),
+    ferramentasUsadas: ferramentasUsadasSchema.catch([]),
+    propostas: z
+      .object({
+        decisoes: lista(
           z.object({
-            texto: texto(1, 500),
-            substitui: z.uuid().optional(),
-            ref: refSchema.optional(),
+            texto: cortado(500),
+            substitui: z.uuid().optional().catch(undefined),
+            ref: refSchema.optional().catch(undefined),
           }),
-        )
-        .max(5)
-        .default([]),
-      pendencias: z
-        .array(z.object({ texto: texto(1, 500), bloqueia: z.boolean().default(false) }))
-        .max(5)
-        .default([]),
-      materiais: z
-        .array(
+          5,
+        ),
+        pendencias: lista(
+          z.object({ texto: cortado(500), bloqueia: z.boolean().default(false) }),
+          5,
+        ),
+        materiais: lista(
           z.object({
-            titulo: texto(1, 200),
+            titulo: cortado(200),
             tipo: z.enum(['referencia', 'pesquisa', 'diagrama']),
-            ref: refSchema.optional(),
-            resumo: cortado(500).optional(),
+            ref: refSchema.optional().catch(undefined),
+            resumo: cortado(500).optional().catch(undefined),
             /** Só para `diagrama`: o HTML que o agente gravou (Archify ou HTML simples). */
             arquivo: z.string().regex(ARQUIVO_DE_DIAGRAMA).optional(),
           }),
-        )
-        .max(5)
-        .default([]),
-      telas: z
-        .array(
+          5,
+        ),
+        telas: lista(
           z.object({
-            nome: texto(1, 80),
+            nome: cortado(80),
             trilha: cortado(60),
-            formato: z.enum(['computador', 'celular']).default('computador'),
+            formato: z.enum(['computador', 'celular']).catch('computador').default('computador'),
             arquivo: z.string().regex(ARQUIVO_DE_TELA),
-            resumo: texto(1, 120),
+            resumo: cortado(120),
             /** Número da versão (de `canvas.telas[].versao`) sobre a qual esta foi feita. */
-            sobre: z.number().int().min(1).optional(),
+            sobre: z.number().int().min(1).optional().catch(undefined),
           }),
-        )
-        .max(6)
-        .default([]),
-    })
-    .default({ decisoes: [], pendencias: [], materiais: [], telas: [] }),
-  pergunta: z
-    .object({
-      texto: texto(1, 1000),
-      opcoes: z.array(texto(1, 120)).max(4).default([]),
-      bloqueia: z.boolean().default(false),
-    })
-    .optional(),
-  continuar: z.boolean().default(false),
-  pedidosDeFerramenta: z.array(pedidoDeFerramentaSchema).max(3).default([]),
-  /**
-   * O parceiro chama um especialista (no máximo um por turno, com o modelo padrão); o crítico tem chip próprio e
-   * não entra aqui.
-   */
-  especialista: z
-    .object({
-      papel: z.enum(['seguranca', 'dados', 'interface', 'segunda_opiniao']),
-      pergunta: texto(1, 500),
-    })
-    .optional(),
-})
+          6,
+        ),
+      })
+      .default({ decisoes: [], pendencias: [], materiais: [], telas: [] }),
+    pergunta: opcional(
+      z.object({
+        texto: cortado(1000),
+        opcoes: lista(cortado(120), 4),
+        bloqueia: z.boolean().default(false),
+      }),
+    ),
+    continuar: z.boolean().catch(false).default(false),
+    pedidosDeFerramenta: lista(pedidoDeFerramentaSchema, 3),
+    /**
+     * O parceiro chama um especialista (no máximo um por turno, com o modelo padrão); o crítico tem chip próprio e
+     * não entra aqui.
+     */
+    especialista: opcional(
+      z.object({
+        papel: z.enum(['seguranca', 'dados', 'interface', 'segunda_opiniao']),
+        pergunta: cortado(500),
+      }),
+    ),
+  }),
+)
+
+/** Por que a resposta do parceiro foi recusada (o primeiro campo que quebrou), para gravar no turno; null se vale. */
+export function motivoDaRespostaDoParceiro(saida: unknown): string | null {
+  const r = respostaDoParceiroSchema.safeParse(saida)
+  if (r.success) return null
+  const p = r.error.issues[0]
+  if (p === undefined || p.path.length === 0) return 'a resposta não está no formato pedido'
+  return `${p.path.join('.')}: ${p.message}`.slice(0, 300)
+}
 export type RespostaDoParceiro = z.infer<typeof respostaDoParceiroSchema>
 
 /**

@@ -129,11 +129,14 @@ describe('obterConversa', () => {
       pergunta: { texto: 'Qual canal?', opcoes: ['WhatsApp', 'E-mail'], bloqueia: true },
       aberta: true,
     })
+    // decisão e pendência levam à resposta do parceiro de onde vieram (a pendência pelo caminho da pergunta)
+    const daResposta = tela?.mensagens[1]?.id
     expect(tela?.painel.decisoes).toEqual([
       expect.objectContaining({
         texto: 'Recepção confirma.',
         selo: { texto: 'Proposta', tom: 'atencao' },
         decidir: true,
+        mensagemId: daResposta,
       }),
     ])
     expect(tela?.painel.pendencias).toEqual([
@@ -142,8 +145,25 @@ describe('obterConversa', () => {
         selo: { texto: 'Espera você', tom: 'atencao' },
         detalhe: 'bloqueia o plano',
         resolver: true,
+        mensagemId: daResposta,
       }),
     ])
+    // origem fora da conversa na tela: nada de link
+    await db.registroDaIdeia.create({
+      data: {
+        ideiaId,
+        tipo: 'decisao',
+        texto: 'Veio de mensagem antiga.',
+        estado: 'proposta',
+        origem: { mensagemId: randomUUID() },
+        criadoEm: min(1),
+      },
+    })
+    expect(
+      (await obterConversa(admin, ideiaId, min(1)))?.painel.decisoes.find(
+        (d) => d.texto === 'Veio de mensagem antiga.',
+      )?.mensagemId,
+    ).toBeNull()
     expect(tela?.painel.materiais).toEqual([
       expect.objectContaining({ titulo: 'Agendas', selo: 'Pesquisa' }),
     ])

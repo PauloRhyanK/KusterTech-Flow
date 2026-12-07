@@ -284,6 +284,8 @@ export interface RegistroNoPainel {
   resolver: boolean
   /** A reunião ou fonte que a decisão cita (E16): "reunião 12/11 · min 14", com o trecho para ouvir. */
   fonte?: FonteCitada | null
+  /** A mensagem da conversa de onde o registro veio, quando ela está na tela: o painel leva até ela. */
+  mensagemId?: string | null
 }
 
 /** A linha da cobertura do turno; sem nada a dizer (ou turno antigo), nada aparece. */
@@ -698,6 +700,12 @@ export async function obterConversa(
     })
   }
 
+  const naConversa = new Set(naTela.map((m) => m.id))
+  /** A mensagem que deu origem ao registro (a resposta do parceiro ou a pergunta dele), se está na tela. */
+  const mensagemDaOrigem = (origem: Record<string, unknown>): string | null => {
+    const id = typeof origem.mensagemId === 'string' ? origem.mensagemId : origem.pergunta
+    return typeof id === 'string' && naConversa.has(id) ? id : null
+  }
   const decisoes: RegistroNoPainel[] = registros
     .filter((r) => r.tipo === 'decisao' && (r.estado === 'aprovada' || r.estado === 'proposta'))
     .map((r) => {
@@ -712,6 +720,7 @@ export async function obterConversa(
           decidir: true,
           resolver: false,
           fonte,
+          mensagemId: mensagemDaOrigem(origem),
         }
       }
       const doCliente = origem.doCliente === true
@@ -753,6 +762,7 @@ export async function obterConversa(
         detalhe: noPlano(r.id) ?? (r.bloqueia ? 'bloqueia o plano' : null),
         decidir: false,
         resolver: true,
+        mensagemId: mensagemDaOrigem(origem),
       }
     })
 

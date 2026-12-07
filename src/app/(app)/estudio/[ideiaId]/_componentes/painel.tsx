@@ -13,6 +13,7 @@ import type { DesenhosDaConversa } from '@/modules/estudio/canvas-queries'
 import { GastoDaIdeia } from './gasto-da-ideia'
 import type { RegistroNoPainel, TelaDaConversa } from '@/modules/estudio/queries'
 import { Desenhos } from './desenhos'
+import { irParaMensagem } from './ir-para-mensagem'
 
 type Aba = 'decisoes' | 'pendencias' | 'materiais' | 'desenhos'
 
@@ -42,6 +43,8 @@ function Linha({
   selo,
   detalhe,
   fonte = null,
+  mensagemId = null,
+  aoIrParaConversa,
   children,
 }: {
   texto: string
@@ -49,6 +52,10 @@ function Linha({
   detalhe: string | null
   /** A reunião citada (E16): "reunião 12/11 · min 14", tocar abre o trecho. */
   fonte?: RegistroNoPainel['fonte']
+  /** A mensagem de onde o registro veio: "ver na conversa" rola até ela. */
+  mensagemId?: string | null
+  /** No celular o painel é uma folha por cima da conversa: quem a abriu fecha antes de rolar até a mensagem. */
+  aoIrParaConversa?: (mensagemId: string) => void
   children?: React.ReactNode
 }) {
   const resumo = resumoDoRegistro(texto)
@@ -69,11 +76,26 @@ function Linha({
           <p className="mt-1 whitespace-pre-line">{texto}</p>
         </details>
       ) : null}
-      {detalhe || fonte ? (
+      {detalhe || fonte || mensagemId ? (
         <div className="mt-1 text-xs text-text-tertiary">
-          {detalhe}
+          {detalhe ? <span className="text-text-tertiary">{detalhe}</span> : null}
           {detalhe && fonte ? ' · ' : null}
           {fonte ? <CitacaoDaFonte rotulo={fonte.rotulo} trecho={fonte.trecho} /> : null}
+          {mensagemId ? (
+            <>
+              {detalhe || fonte ? ' · ' : null}
+              <a
+                href={`#mensagem-${mensagemId}`}
+                onClick={(e) => {
+                  e.preventDefault()
+                  ;(aoIrParaConversa ?? irParaMensagem)(mensagemId)
+                }}
+                className="underline-offset-2 hover:text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              >
+                ver na conversa
+              </a>
+            </>
+          ) : null}
         </div>
       ) : null}
       {children}
@@ -140,10 +162,13 @@ export function Painel({
   ideiaId,
   painel,
   desenhos = null,
+  aoIrParaConversa,
 }: {
   ideiaId: string
   painel: TelaDaConversa['painel']
   desenhos?: DesenhosDaConversa | null
+  /** Ver `Linha`: a folha do celular fecha antes de rolar até a mensagem. */
+  aoIrParaConversa?: (mensagemId: string) => void
 }) {
   const [aba, setAba] = useState<Aba>('decisoes')
   const abas: { id: Aba; rotulo: string; n: number }[] = [
@@ -200,6 +225,8 @@ export function Painel({
                     selo={r.selo}
                     detalhe={r.detalhe}
                     fonte={r.fonte ?? null}
+                    mensagemId={r.mensagemId ?? null}
+                    aoIrParaConversa={aoIrParaConversa}
                   >
                     {r.decidir ? <Decidir ideiaId={ideiaId} registro={r} /> : null}
                   </Linha>
@@ -216,7 +243,14 @@ export function Painel({
               <Ajuda>O que o parceiro ainda precisa saber de você ou fazer.</Ajuda>
               <ul>
                 {painel.pendencias.map((r) => (
-                  <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
+                  <Linha
+                    key={r.id}
+                    texto={r.texto}
+                    selo={r.selo}
+                    detalhe={r.detalhe}
+                    mensagemId={r.mensagemId ?? null}
+                    aoIrParaConversa={aoIrParaConversa}
+                  >
                     {r.resolver ? <Resolver ideiaId={ideiaId} registro={r} /> : null}
                   </Linha>
                 ))}

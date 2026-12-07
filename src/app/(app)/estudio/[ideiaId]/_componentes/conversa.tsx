@@ -7,6 +7,7 @@ import { BookOpen, FolderArchive, Mic, PanelRight, Scale, Shield } from 'lucide-
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { ListaDoQueNaoEntrou } from '@/app/(app)/estudio/_componentes/anexo'
 import { MensagemFormatada } from '@/app/(app)/decidir/_componentes/mensagem-formatada'
+import { irParaMensagem } from './ir-para-mensagem'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { cn } from '@/lib/utils'
@@ -174,7 +175,10 @@ function Mensagem({
   const desenhos = m.ferramentas.find((f) => f.desenhos !== undefined)?.desenhos
   const achados = consultas.reduce((n, f) => n + f.fontes.length, 0)
   return (
-    <article className="flex gap-3">
+    <article
+      id={`mensagem-${m.id}`}
+      className="flex scroll-mt-4 gap-3 rounded-padrao data-[destacada=true]:bg-surface-subtle data-[destacada=true]:ring-2 data-[destacada=true]:ring-focus-ring"
+    >
       <span
         aria-hidden="true"
         className={cn(
@@ -300,6 +304,11 @@ export function Conversa({
 }) {
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
+  /** A folha do painel fecha e, depois que some (e solta a rolagem), a conversa rola até a mensagem. */
+  const fecharEIrParaMensagem = (id: string) => {
+    setPainelAberto(false)
+    window.setTimeout(() => irParaMensagem(id), 350)
+  }
   const { ideia, painel } = tela
   // a resposta do parceiro ou a transcrição de um áudio ainda vão chegar
   const esperando =
@@ -406,7 +415,12 @@ export function Conversa({
           <SheetHeader className="px-0">
             <SheetTitle>Painel</SheetTitle>
           </SheetHeader>
-          <Painel ideiaId={ideia.id} painel={painel} desenhos={tela.canvas} />
+          <Painel
+            ideiaId={ideia.id}
+            painel={painel}
+            desenhos={tela.canvas}
+            aoIrParaConversa={fecharEIrParaMensagem}
+          />
         </SheetContent>
       </Sheet>
     </div>
