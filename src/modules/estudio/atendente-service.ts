@@ -11,13 +11,36 @@ import { log } from '@/lib/log'
 import type { EntradaDaRecepcao } from '@/modules/fabrica/recepcao'
 import { lerCorpo } from '@/modules/fabrica-operacao/recepcao'
 import { autenticarWorker, registrarContas } from '@/modules/fabrica-operacao/service'
+import { cortado } from '@/modules/fabrica-operacao/contrato-do-planejamento'
+import { lerTetosDoBanco } from '@/modules/fabrica-operacao/fila'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
 import { resumirErroParaLog } from '@/modules/github/model'
-import { ideiaNaSessao, NOME_DO_ATENDENTE, type Autonomia } from './model'
+import { LIMITE_DO_DIAGRAMA } from './contrato'
+import { mascararSegredos } from './especialistas'
+import { aplicarFerramentaDaSessao } from './ferramentas-da-sessao'
+import {
+  fecharRespostaOrfa,
+  gravarMensagemDoParceiro,
+  json,
+  juntarPasso,
+  lerPassos,
+  lerPergunta,
+  notaDeErro,
+  passosDaMensagem,
+  respostaTravada,
+} from './resposta-ao-vivo'
+import {
+  AUTONOMIAS,
+  ideiaNaSessao,
+  NOME_DO_ATENDENTE,
+  podeContinuarNaSessao,
+  type Autonomia,
+} from './model'
 import {
   pacoteDaConversa,
   rotaDaConversa,
   textoDoAudio,
+  travarIdeia,
   type ContasDaRota,
   type PacoteDaConversa,
 } from './turno'
@@ -216,5 +239,290 @@ async function abertura(
     autonomia: pacote.autonomia,
     web: pacote.ferramentas.web,
     pacote,
+  }
+}
+
+// ---------------------------------------------------------------- a resposta em curso
+
+/** Texto da resposta ao vivo e da mensagem do parceiro: acima disso, cortado. */
+export const MAX_TEXTO_DA_RESPOSTA = 20_000
+export const LIMITE_DOS_EVENTOS = 64 * 1024
+export const LIMITE_DO_FECHAR = 256 * 1024
+/** A tela vem como HTML no corpo (o diagrama do Archify é o maior); o JSON escapa aspas. */
+export const LIMITE_DA_FERRAMENTA = 2 * LIMITE_DO_DIAGRAMA + 16 * 1024
+const ESTADO_INICIAL = 'Pensando…'
+const IDEIA_FECHADA = { status: 409 as const, corpo: { erro: 'ideia_fechada' } }
+
+// caracteres de controle somem do texto livre (o NUL nem cabe no Postgres); \t, \n e \r ficam
+const CONTROLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g
+const textoLivre = (max: number) =>
+  z
+    .string()
+    .max(max * 2)
+    .transform((v) => v.replace(CONTROLE, '').slice(0, max))
+
+const eventoSchema = z.discriminatedUnion('tipo', [
+  z.strictObject({ tipo: z.literal('estado'), rotulo: cortado(120) }),
+  z.strictObject({ tipo: z.literal('texto'), trecho: textoLivre(MAX_TEXTO_DA_RESPOSTA) }),
+  z.strictObject({
+    tipo: z.literal('passo'),
+    rotulo: cortado(200),
+    estado: z.enum(['feito', 'erro', 'em_curso']),
+  }),
+])
+const eventosSchema = z.strictObject({
+  ideiaId: z.uuid(),
+  eventos: z.array(eventoSchema).max(200),
+})
+const ferramentaSchema = z.strictObject({
+  ideiaId: z.uuid(),
+  nome: z.string().min(1).max(60),
+  entrada: z.unknown(),
+})
+const fecharSchema = z.strictObject({
+  ideiaId: z.uuid(),
+  texto: textoLivre(MAX_TEXTO_DA_RESPOSTA),
+  sessaoClaude: z.string().trim().min(1).max(200),
+  conta: z.string().trim().min(1).max(100),
+  modelo: z.string().trim().min(1).max(100),
+  custoUsd: z.number().finite().min(0).max(10_000).optional(),
+  tokens: z.number().int().min(0).max(1_000_000_000).optional(),
+  erro: cortado(500).optional(),
+})
+
+async function ideiaEmConversa(tx: Tx, ideiaId: string) {
+  const ideia = await tx.ideia.findUnique({
+    where: { id: ideiaId },
+    select: {
+      id: true,
+      estado: true,
+      escopo: true,
+      ferramentas: true,
+      parceiro: true,
+      autonomiaDoPlanejamento: true,
+      tetosApiUsd: true,
+    },
+  })
+  return ideia?.estado === 'explorando' ? ideia : null
+}
+
+/**
+ * Eventos da resposta em curso (estado, trechos de texto, passos): cria ou atualiza a `RespostaAoVivo`, sobe a
+ * `versao` e devolve se o dono pediu para parar (uma vez). Com a ideia fora da conversa, nada é gravado e o
+ * atendente para.
+ */
+export async function eventosDoAtendente(
+  e: EntradaDaRecepcao,
+  agora: Date,
+): Promise<Saida<200 | 401 | 413 | 415 | 422 | 500>> {
+  try {
+    const atendente = await autenticarAtendente(e.authorization, agora)
+    if (atendente === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    const lido = await lerCorpo(e, eventosSchema, LIMITE_DOS_EVENTOS)
+    if ('erro' in lido) return lido.erro
+    const { ideiaId, eventos } = lido.dados
+    const parar = await db.$transaction(async (tx) => {
+      await travarIdeia(tx, ideiaId)
+      if ((await ideiaEmConversa(tx, ideiaId)) === null) return true
+      await fecharRespostaOrfa(tx, ideiaId, agora)
+      const atual = await respostaTravada(tx, ideiaId)
+      let estado = atual?.estado ?? ESTADO_INICIAL
+      let texto = atual?.texto ?? ''
+      let passos = lerPassos(atual?.passos)
+      for (const ev of eventos) {
+        if (ev.tipo === 'estado') estado = mascararSegredos(ev.rotulo)
+        // o texto inteiro mascarado a cada trecho: um segredo partido entre dois trechos também some
+        else if (ev.tipo === 'texto') {
+          texto = mascararSegredos(texto + ev.trecho).slice(0, MAX_TEXTO_DA_RESPOSTA)
+        } else {
+          passos = juntarPasso(passos, { rotulo: mascararSegredos(ev.rotulo), estado: ev.estado })
+        }
+      }
+      await tx.respostaAoVivo.upsert({
+        where: { ideiaId },
+        create: {
+          ideiaId,
+          estado,
+          texto,
+          passos: json(passos),
+          versao: 1,
+          iniciadaEm: agora,
+          ultimoEventoEm: agora,
+        },
+        update: {
+          estado,
+          texto,
+          passos: json(passos),
+          versao: { increment: 1 },
+          pararPedido: false,
+          ultimoEventoEm: agora,
+        },
+      })
+      return atual?.pararPedido ?? false
+    })
+    return { status: 200, corpo: { parar } }
+  } catch (erro) {
+    return falhaInterna(erro)
+  }
+}
+
+/** Erro de dado de uma ferramenta: desfaz a transação inteira (nada gravado) e volta ao agente. */
+class ErroDaFerramenta extends Error {}
+
+/**
+ * Uma chamada de ferramenta do agente na sessão: conferida sozinha, aplicada na hora (a proposta aparece no painel)
+ * e registrada como passo da resposta ao vivo. Dado inválido volta `{ erro }` (200) sem gravar nada; a ideia
+ * fora da conversa responde 409.
+ */
+export async function ferramentaDaSessao(
+  e: EntradaDaRecepcao,
+  agora: Date,
+): Promise<Saida<200 | 401 | 409 | 413 | 415 | 422 | 500>> {
+  try {
+    const atendente = await autenticarAtendente(e.authorization, agora)
+    if (atendente === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    const lido = await lerCorpo(e, ferramentaSchema, LIMITE_DA_FERRAMENTA)
+    if ('erro' in lido) return lido.erro
+    const { ideiaId, nome, entrada } = lido.dados
+    return await db.$transaction(
+      async (tx) => {
+        await travarIdeia(tx, ideiaId)
+        const ideia = await ideiaEmConversa(tx, ideiaId)
+        if (ideia === null) return IDEIA_FECHADA
+        await fecharRespostaOrfa(tx, ideiaId, agora)
+        const atual = await respostaTravada(tx, ideiaId)
+        const passos = lerPassos(atual?.passos)
+        const refs = new Set(passos.flatMap((p) => p.refs ?? []))
+        const r = await aplicarFerramentaDaSessao(tx, ideia, nome, entrada, agora, refs)
+        if ('erro' in r) throw new ErroDaFerramenta(r.erro)
+        const novos = json(
+          juntarPasso(passos, {
+            rotulo: r.passo,
+            estado: 'feito',
+            ...(r.refs && r.refs.length > 0 ? { refs: r.refs } : {}),
+          }),
+        )
+        await tx.respostaAoVivo.upsert({
+          where: { ideiaId },
+          create: {
+            ideiaId,
+            estado: ESTADO_INICIAL,
+            passos: novos,
+            versao: 1,
+            iniciadaEm: agora,
+            ultimoEventoEm: agora,
+          },
+          update: { passos: novos, versao: { increment: 1 }, ultimoEventoEm: agora },
+        })
+        return { status: 200 as const, corpo: { resultado: r.resultado } }
+      },
+      { timeout: 30_000 },
+    )
+  } catch (erro) {
+    if (erro instanceof ErroDaFerramenta) return { status: 200, corpo: { erro: erro.message } }
+    return falhaInterna(erro)
+  }
+}
+
+/**
+ * Fim da resposta: a mensagem do parceiro (texto mascarado, passos e pergunta), o turno de gasto ligado a ela, a
+ * sessão guardada na ideia e a resposta ao vivo apagada. `continuar`: o atendente manda `continue` na sessão.
+ */
+export async function fecharRespostaDoAtendente(
+  e: EntradaDaRecepcao,
+  agora: Date,
+): Promise<Saida<200 | 401 | 409 | 413 | 415 | 422 | 500>> {
+  try {
+    const atendente = await autenticarAtendente(e.authorization, agora)
+    if (atendente === null) return { status: 401, corpo: NAO_AUTORIZADO }
+    const lido = await lerCorpo(e, fecharSchema, LIMITE_DO_FECHAR)
+    if ('erro' in lido) return lido.erro
+    const f = lido.dados
+    return await db.$transaction(async (tx) => {
+      // o turno de gasto não corre com a reserva da fila, que lê o ateSeq dos turnos `conversar`
+      await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
+      await travarIdeia(tx, f.ideiaId)
+      const ideia = await ideiaEmConversa(tx, f.ideiaId)
+      if (ideia === null) return IDEIA_FECHADA
+      const atual = await respostaTravada(tx, f.ideiaId)
+      const texto =
+        mascararSegredos(f.texto) +
+        (f.erro === undefined ? '' : notaDeErro(mascararSegredos(f.erro)))
+      const pergunta = lerPergunta(atual?.pergunta)
+      // a última mensagem do dono que a sessão recebeu: a reserva não responde de novo o que já foi respondido
+      const entregue = await tx.mensagemDaIdeia.aggregate({
+        where: { ideiaId: f.ideiaId, autor: 'dono', entregueAoAtendenteEm: { not: null } },
+        _max: { seq: true },
+      })
+      const turno = await tx.turnoDePlanejamento.create({
+        data: {
+          ideiaId: f.ideiaId,
+          finalidade: 'conversar',
+          motivo: 'mensagem',
+          podePerguntar: true,
+          ateSeq: entregue._max.seq,
+          modelo: f.modelo,
+          conta: f.conta,
+          workerId: atendente.id,
+          custoUsd: f.custoUsd ?? null,
+          tokens: f.tokens ?? null,
+          resultado: json({ tipo: 'turno', modelo: f.modelo, via: 'sessao', continuar: false }),
+          iniciadoEm: atual?.iniciadaEm ?? agora,
+          encerradoEm: agora,
+        },
+        select: { id: true },
+      })
+      const mensagemId = await gravarMensagemDoParceiro(
+        tx,
+        f.ideiaId,
+        {
+          texto,
+          passos: passosDaMensagem(lerPassos(atual?.passos), f.erro !== undefined),
+          pergunta,
+          turnoId: turno.id,
+        },
+        agora,
+      )
+      await tx.ideia.update({
+        where: { id: f.ideiaId },
+        data: { sessaoClaude: f.sessaoClaude, sessaoConta: f.conta },
+      })
+      if (atual !== null) await tx.respostaAoVivo.delete({ where: { id: atual.id } })
+
+      const [gasto, ultimoDoDono] = await Promise.all([
+        tx.turnoDePlanejamento.aggregate({
+          where: { ideiaId: f.ideiaId, conta: f.conta },
+          _sum: { custoUsd: true },
+        }),
+        tx.mensagemDaIdeia.aggregate({
+          where: { ideiaId: f.ideiaId, autor: 'dono' },
+          _max: { seq: true },
+        }),
+      ])
+      const respostasSemODono = await tx.mensagemDaIdeia.count({
+        where: {
+          ideiaId: f.ideiaId,
+          autor: 'parceiro',
+          ...(ultimoDoDono._max.seq !== null ? { seq: { gt: ultimoDoDono._max.seq } } : {}),
+        },
+      })
+      const autonomia: Autonomia = (AUTONOMIAS as readonly string[]).includes(
+        ideia.autonomiaDoPlanejamento,
+      )
+        ? (ideia.autonomiaDoPlanejamento as Autonomia)
+        : 'assistido'
+      const continuar =
+        f.erro === undefined &&
+        podeContinuarNaSessao({
+          autonomia,
+          perguntaBloqueia: pergunta?.bloqueia ?? false,
+          gastoUsd: Number(gasto._sum.custoUsd ?? 0),
+          tetoUsd: lerTetosDoBanco(ideia.tetosApiUsd)[f.conta] ?? null,
+          respostasSemODono,
+        })
+      return { status: 200 as const, corpo: { mensagemId, continuar } }
+    })
+  } catch (erro) {
+    return falhaInterna(erro)
   }
 }

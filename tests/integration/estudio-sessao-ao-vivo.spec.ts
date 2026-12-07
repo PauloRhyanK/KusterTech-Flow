@@ -2,6 +2,9 @@ import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { db } from '@/lib/db'
 import {
   autenticarAtendente,
+  eventosDoAtendente,
+  fecharRespostaDoAtendente,
+  ferramentaDaSessao,
   proximasDoAtendente,
   type MensagemParaSessao,
 } from '@/modules/estudio/atendente-service'
@@ -230,5 +233,358 @@ describe('atendente: próximas mensagens', () => {
     expect(t).toMatchObject({ finalidade: 'conversar' })
     const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t!.execucaoId } })
     expect(turno.ideiaId).toBe(ideia)
+  })
+})
+
+describe('atendente: eventos, ferramentas e fechar', () => {
+  let a: Ambiente
+  let atendente: { id: string; token: string }
+  let ideia: string
+  const T0 = AGORA_DO_CENARIO
+  const seg = (n: number) => new Date(T0.getTime() + n * 1_000)
+  const TOKEN = 'ghp_' + 'ficticio0'.repeat(4)
+
+  beforeEach(async () => {
+    a = await prepararAmbiente('admin-atendente-ferramentas@local.test')
+    atendente = await criarWorker(a.admin, NOME_DO_ATENDENTE)
+    ideia = await ideiaEmConversa(a)
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+  })
+
+  const entrada = (corpo: object, token: string = atendente.token) => ({
+    authorization: `Bearer ${token}`,
+    contentType: 'application/json',
+    contentLength: null,
+    corpo: async () => JSON.stringify(corpo),
+  })
+  const eventos = async (lista: object[], agora = T0) => {
+    const r = await eventosDoAtendente(entrada({ ideiaId: ideia, eventos: lista }), agora)
+    expect(r.status).toBe(200)
+    return r.corpo as { parar: boolean }
+  }
+  const ferramenta = async (nome: string, dados: object, agora = T0) => {
+    const r = await ferramentaDaSessao(entrada({ ideiaId: ideia, nome, entrada: dados }), agora)
+    return r
+  }
+  const fechar = (corpo: object, agora = seg(30)) =>
+    fecharRespostaDoAtendente(
+      entrada({
+        ideiaId: ideia,
+        sessaoClaude: 'sessao-1',
+        conta: 'fabrica',
+        modelo: 'opus',
+        ...corpo,
+      }),
+      agora,
+    )
+  const aoVivo = () => db.respostaAoVivo.findUnique({ where: { ideiaId: ideia } })
+
+  test('eventos somam o texto e sobem a versão', async () => {
+    expect(
+      await eventos([
+        { tipo: 'estado', rotulo: 'Pensando…' },
+        { tipo: 'texto', trecho: 'Olá, ' },
+      ]),
+    ).toEqual({
+      parar: false,
+    })
+    await eventos([
+      { tipo: 'texto', trecho: 'mundo' },
+      { tipo: 'passo', rotulo: 'Lendo o caderno', estado: 'em_curso' },
+    ])
+    await eventos([{ tipo: 'passo', rotulo: 'Lendo o caderno', estado: 'feito' }], seg(5))
+    const r = await aoVivo()
+    expect(r).toMatchObject({
+      estado: 'Pensando…',
+      texto: 'Olá, mundo',
+      versao: 3,
+      passos: [{ rotulo: 'Lendo o caderno', estado: 'feito' }],
+      iniciadaEm: T0,
+      ultimoEventoEm: seg(5),
+    })
+    // o pedido de parar volta uma vez na resposta dos eventos
+    await db.respostaAoVivo.update({ where: { ideiaId: ideia }, data: { pararPedido: true } })
+    expect(await eventos([{ tipo: 'estado', rotulo: 'Parando' }])).toEqual({ parar: true })
+    expect(await eventos([{ tipo: 'estado', rotulo: 'Parando' }])).toEqual({ parar: false })
+  })
+
+  test('propor_decisao cria proposta no painel na hora', async () => {
+    const r = await ferramenta('propor_decisao', { texto: 'Lembrete por WhatsApp um dia antes.' })
+    expect(r.status).toBe(200)
+    const { resultado } = r.corpo as { resultado: { decisaoId: string; estado: string } }
+    expect(resultado.estado).toBe('proposta')
+    const d = await db.registroDaIdeia.findUniqueOrThrow({ where: { id: resultado.decisaoId } })
+    expect(d).toMatchObject({ tipo: 'decisao', estado: 'proposta', ideiaId: ideia })
+    expect((await aoVivo())!.passos).toEqual([
+      { rotulo: 'Propôs a decisão "Lembrete por WhatsApp um dia antes."', estado: 'feito' },
+    ])
+    // repetida: erro ao agente, nada novo no painel
+    expect(
+      (await ferramenta('propor_decisao', { texto: 'Lembrete por WhatsApp um dia antes.' })).corpo,
+    ).toEqual({
+      erro: 'Essa decisão já está no painel.',
+    })
+  })
+
+  test('gravar_tela publica a v1 e a segunda chamada vira v2', async () => {
+    const tela = {
+      nome: 'Agenda do dia',
+      trilha: 'Recepção',
+      html: '<main>v1</main>',
+      resumo: 'Lista do dia',
+    }
+    const v1 = await ferramenta('gravar_tela', tela)
+    expect(v1.corpo).toMatchObject({ resultado: { versao: 1 } })
+    const v2 = await ferramenta('gravar_tela', {
+      ...tela,
+      html: '<main>v2</main>',
+      resumo: 'Com filtro',
+    })
+    expect(v2.corpo).toMatchObject({ resultado: { versao: 2 } })
+    const telas = await db.telaDoCanvas.findMany({
+      where: { canvas: { ideiaId: ideia } },
+      include: { versoes: { orderBy: { numero: 'asc' } } },
+    })
+    expect(telas).toHaveLength(1)
+    expect(telas[0]!.versoes.map((v) => [v.numero, v.html, v.autor])).toEqual([
+      [1, '<main>v1</main>', 'conversa'],
+      [2, '<main>v2</main>', 'conversa'],
+    ])
+    expect(((await aoVivo())!.passos as { rotulo: string }[]).map((p) => p.rotulo)).toEqual([
+      'Publicou no Canvas: Agenda do dia',
+      'Publicou no Canvas: Agenda do dia (v2)',
+    ])
+  })
+
+  test('ler_material devolve o arquivo do pacote', async () => {
+    const pacote = await db.pacoteDaIdeia.create({
+      data: {
+        ideiaId: ideia,
+        titulo: 'cais.zip',
+        criadoPorId: a.admin.usuarioId,
+        naoEntraram: [],
+        estado: 'ativo',
+      },
+    })
+    const fonte = await db.fonteDeConhecimento.create({
+      data: {
+        titulo: 'cais/regras.md',
+        tipo: 'documento',
+        ideiaId: ideia,
+        pacoteId: pacote.id,
+        caminho: 'cais/regras.md',
+        estado: 'disponivel',
+        criadaPorId: a.admin.usuarioId,
+        revisoes: {
+          create: {
+            numero: 1,
+            hash: 'h-sessao-regras',
+            tamanho: 10,
+            mime: 'text/markdown',
+            fragmentos: { create: [{ ordem: 0, texto: '# Regras\nRetorno em 30 dias.' }] },
+          },
+        },
+      },
+    })
+    const r = await ferramenta('ler_material', {
+      caminhos: [{ pacoteId: pacote.id, caminho: 'cais/regras.md' }],
+    })
+    expect(r.status).toBe(200)
+    const ref = `fonte:${fonte.id}#cais/regras.md`
+    expect(r.corpo).toEqual({
+      resultado: {
+        ferramenta: 'ler_material',
+        arquivos: [
+          {
+            caminho: 'cais/regras.md',
+            texto: '# Regras\nRetorno em 30 dias.',
+            cortado: false,
+            ref,
+          },
+        ],
+      },
+    })
+    expect((await aoVivo())!.passos).toEqual([
+      { rotulo: 'Leu cais/regras.md', estado: 'feito', refs: [ref] },
+    ])
+    // a decisão desta resposta pode citar o que foi lido
+    const d = await ferramenta('propor_decisao', { texto: 'Retorno em 30 dias.', ref })
+    const { decisaoId } = (d.corpo as { resultado: { decisaoId: string } }).resultado
+    expect(
+      (await db.registroDaIdeia.findUniqueOrThrow({ where: { id: decisaoId } })).origem,
+    ).toMatchObject({
+      ref,
+    })
+  })
+
+  test('dado inválido volta erro e não grava', async () => {
+    const antes = await db.registroDaIdeia.count({ where: { ideiaId: ideia } })
+    const r = await ferramenta('perguntar', { texto: 'Qual?', opcoes: ['a', 'b', 'c', 'd', 'e'] })
+    expect(r.status).toBe(200)
+    expect(r.corpo).toHaveProperty('erro')
+    expect((await ferramenta('apagar_tudo', {})).corpo).toEqual({
+      erro: 'Ferramenta desconhecida: apagar_tudo.',
+    })
+    expect(
+      (await ferramenta('gravar_tela', { nome: 'X', trilha: 'Y', resumo: 'Z' })).corpo,
+    ).toHaveProperty('erro')
+    expect(await aoVivo()).toBeNull()
+    expect(await db.registroDaIdeia.count({ where: { ideiaId: ideia } })).toBe(antes)
+    expect(await db.canvas.count({ where: { ideiaId: ideia } })).toBe(0)
+  })
+
+  test('fechar grava a mensagem com passos e pergunta, o turno de gasto e a sessão na ideia, e apaga a resposta ao vivo', async () => {
+    const entregue = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId: ideia, autor: 'dono' },
+      orderBy: { seq: 'desc' },
+    })
+    await db.mensagemDaIdeia.update({
+      where: { id: entregue.id },
+      data: { entregueAoAtendenteEm: T0 },
+    })
+    // escrita depois: ainda não entregue, a reserva lê depois do ateSeq
+    await db.mensagemDaIdeia.create({
+      data: { ideiaId: ideia, autor: 'dono', texto: 'E o sábado?' },
+    })
+    await eventos([
+      { tipo: 'estado', rotulo: 'Pensando…' },
+      { tipo: 'texto', trecho: 'rascunho' },
+    ])
+    await ferramenta('propor_decisao', { texto: 'Agenda abre às 7h.' })
+    await ferramenta('perguntar', {
+      texto: 'Atende sábado?',
+      opcoes: ['Sim', 'Não'],
+      bloqueia: true,
+    })
+    const r = await fechar({ texto: 'Proponho abrir às 7h.', custoUsd: 0.12, tokens: 3400 })
+    expect(r.status).toBe(200)
+    const { mensagemId, continuar } = r.corpo as { mensagemId: string; continuar: boolean }
+    expect(continuar).toBe(false)
+    const m = await db.mensagemDaIdeia.findUniqueOrThrow({ where: { id: mensagemId } })
+    expect(m).toMatchObject({
+      autor: 'parceiro',
+      texto: 'Proponho abrir às 7h.',
+      passos: [
+        { rotulo: 'Propôs a decisão "Agenda abre às 7h."', estado: 'feito' },
+        { rotulo: 'Perguntou: "Atende sábado?"', estado: 'feito' },
+      ],
+      pergunta: { texto: 'Atende sábado?', opcoes: ['Sim', 'Não'], bloqueia: true },
+      criadaEm: seg(30),
+    })
+    const pendencia = await db.registroDaIdeia.findFirstOrThrow({
+      where: { ideiaId: ideia, tipo: 'pendencia', texto: 'Atende sábado?' },
+    })
+    expect(pendencia).toMatchObject({
+      estado: 'aberta',
+      bloqueia: true,
+      origem: { pergunta: mensagemId },
+    })
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: m.turnoId! } })
+    expect(turno).toMatchObject({
+      ideiaId: ideia,
+      finalidade: 'conversar',
+      motivo: 'mensagem',
+      resultado: { tipo: 'turno', modelo: 'opus', via: 'sessao', continuar: false },
+      iniciadoEm: T0,
+      encerradoEm: seg(30),
+      tokens: 3400,
+      conta: 'fabrica',
+      modelo: 'opus',
+      workerId: atendente.id,
+      ateSeq: entregue.seq,
+    })
+    expect(Number(turno.custoUsd)).toBeCloseTo(0.12)
+    const i = await db.ideia.findUniqueOrThrow({ where: { id: ideia } })
+    expect(i).toMatchObject({ sessaoClaude: 'sessao-1', sessaoConta: 'fabrica' })
+    expect(await aoVivo()).toBeNull()
+  })
+
+  test('fechar em Autônomo sem pergunta que bloqueia manda continuar', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { autonomiaDoPlanejamento: 'autonomo' } })
+    const r = await fechar({ texto: 'Sigo com a agenda.' })
+    expect(r.corpo).toMatchObject({ continuar: true })
+    const comErro = await fechar({ texto: 'Parcial', erro: 'caiu' })
+    expect(comErro.corpo).toMatchObject({ continuar: false })
+  })
+
+  test('fechar com erro guarda o texto parcial com a nota', async () => {
+    await eventos([{ tipo: 'texto', trecho: 'Comecei a' }])
+    const r = await fechar({ texto: 'Comecei a ver', erro: 'o processo caiu' })
+    const m = await db.mensagemDaIdeia.findUniqueOrThrow({
+      where: { id: (r.corpo as { mensagemId: string }).mensagemId },
+    })
+    expect(m.texto).toBe('Comecei a ver\n\n_Parei aqui por um erro: o processo caiu._')
+  })
+
+  test('resposta órfã vira mensagem com a nota de erro', async () => {
+    await eventos([
+      { tipo: 'texto', trecho: 'Estava no meio' },
+      { tipo: 'passo', rotulo: 'Lendo', estado: 'em_curso' },
+    ])
+    await eventos([{ tipo: 'texto', trecho: 'Nova resposta' }], seg(121))
+    const m = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId: ideia, autor: 'parceiro' },
+      orderBy: { seq: 'desc' },
+    })
+    expect(m.texto).toBe(
+      'Estava no meio\n\n_Parei aqui por um erro: o parceiro parou de responder._',
+    )
+    expect(m.passos).toEqual([{ rotulo: 'Lendo', estado: 'erro' }])
+    expect(m.turnoId).toBeNull()
+    expect(await aoVivo()).toMatchObject({
+      texto: 'Nova resposta',
+      versao: 1,
+      iniciadaEm: seg(121),
+    })
+  })
+
+  test('ideia arquivada: ferramenta e fechar respondem 409 e não gravam', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { estado: 'arquivada' } })
+    const antes = await db.registroDaIdeia.count({ where: { ideiaId: ideia } })
+    const f = await ferramenta('propor_decisao', { texto: 'Nada' })
+    expect(f).toEqual({ status: 409, corpo: { erro: 'ideia_fechada' } })
+    const r = await fechar({ texto: 'Nada' })
+    expect(r).toEqual({ status: 409, corpo: { erro: 'ideia_fechada' } })
+    expect(await db.registroDaIdeia.count({ where: { ideiaId: ideia } })).toBe(antes)
+    expect(await db.mensagemDaIdeia.count({ where: { ideiaId: ideia, autor: 'parceiro' } })).toBe(0)
+    expect(await db.turnoDePlanejamento.count({ where: { ideiaId: ideia } })).toBe(0)
+    expect(await eventos([{ tipo: 'texto', trecho: 'x' }])).toEqual({ parar: true })
+    expect(await aoVivo()).toBeNull()
+  })
+
+  test('texto da resposta é mascarado', async () => {
+    await eventos([{ tipo: 'texto', trecho: `a chave ${TOKEN.slice(0, 10)}` }])
+    await eventos([{ tipo: 'texto', trecho: `${TOKEN.slice(10)} vazou` }])
+    expect((await aoVivo())!.texto).toBe('a chave [segredo omitido] vazou')
+    const d = await ferramenta('propor_decisao', { texto: `Usar ${TOKEN}` })
+    const { decisaoId } = (d.corpo as { resultado: { decisaoId: string } }).resultado
+    expect((await db.registroDaIdeia.findUniqueOrThrow({ where: { id: decisaoId } })).texto).toBe(
+      'Usar [segredo omitido]',
+    )
+    const r = await fechar({ texto: `Use ${TOKEN}`, erro: `token ${TOKEN}` })
+    const m = await db.mensagemDaIdeia.findUniqueOrThrow({
+      where: { id: (r.corpo as { mensagemId: string }).mensagemId },
+    })
+    expect(m.texto).toBe(
+      'Use [segredo omitido]\n\n_Parei aqui por um erro: token [segredo omitido]._',
+    )
+    expect(JSON.stringify(m.passos)).not.toContain(TOKEN)
+  })
+
+  test('só o atendente usa as rotas', async () => {
+    const outro = (corpo: object) => entrada(corpo, a.token)
+    expect((await eventosDoAtendente(outro({ ideiaId: ideia, eventos: [] }), T0)).status).toBe(401)
+    expect(
+      (await ferramentaDaSessao(outro({ ideiaId: ideia, nome: 'perguntar', entrada: {} }), T0))
+        .status,
+    ).toBe(401)
+    expect(
+      (
+        await fecharRespostaDoAtendente(
+          outro({ ideiaId: ideia, texto: 'x', sessaoClaude: 's', conta: 'c', modelo: 'm' }),
+          T0,
+        )
+      ).status,
+    ).toBe(401)
   })
 })

@@ -1858,19 +1858,19 @@ export async function aplicarDaConversa(
 
 /**
  * O parceiro chama um especialista (E12): roda sozinho em qualquer autonomia (só leitura, um por turno), com o
- * modelo padrão (segunda opinião: o outro modelo Claude do parceiro). Com a fila cheia, é descartado.
+ * modelo padrão (segunda opinião: o outro modelo Claude do parceiro). Com a fila cheia, é descartado (`false`).
  */
-async function pedirEspecialistaPeloParceiro(
+export async function pedirEspecialistaPeloParceiro(
   tx: Tx,
   ideiaId: string,
   parceiro: string,
   e: { papel: 'seguranca' | 'dados' | 'interface' | 'segunda_opiniao'; pergunta: string },
   agora: Date,
-): Promise<void> {
+): Promise<boolean> {
   const abertos = await tx.pedidoDeEspecialista.count({
     where: { ideiaId, estado: { in: ['aberto', 'em_curso'] } },
   })
-  if (abertos >= MAX_PEDIDOS_ABERTOS_POR_IDEIA) return
+  if (abertos >= MAX_PEDIDOS_ABERTOS_POR_IDEIA) return false
   await tx.pedidoDeEspecialista.create({
     data: {
       ideiaId,
@@ -1882,6 +1882,7 @@ async function pedirEspecialistaPeloParceiro(
       criadoEm: agora,
     },
   })
+  return true
 }
 
 /** Telas da resposta no Canvas da ideia (aberto aqui se preciso): quantas viraram tela ou versão nova. */

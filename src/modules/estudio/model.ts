@@ -325,6 +325,27 @@ export function ideiaNaSessao(
   return i.sessaoAoVivo && atendenteVivo && executorDoParceiro(i.parceiro) === 'claude'
 }
 
+/** Autônomo segue sozinho até esta quantidade de respostas sem o dono escrever. */
+export const MAX_RESPOSTAS_SEM_O_DONO = 8
+/** Fração do teto de gasto da ideia em que a sessão para de continuar sozinha. */
+export const PARA_NO_TETO = 0.9
+
+/**
+ * Ao fechar uma resposta, a sessão manda `continue` sozinha? Só em Autônomo, sem pergunta que bloqueia, abaixo de
+ * 90 % do teto (sem teto, não conta) e com menos de 8 respostas desde a última mensagem do dono.
+ */
+export function podeContinuarNaSessao(e: {
+  autonomia: Autonomia
+  perguntaBloqueia: boolean
+  gastoUsd: number
+  tetoUsd: number | null
+  respostasSemODono: number
+}): boolean {
+  if (e.autonomia !== 'autonomo' || e.perguntaBloqueia) return false
+  if (e.respostasSemODono >= MAX_RESPOSTAS_SEM_O_DONO) return false
+  return e.tetoUsd === null || e.gastoUsd < e.tetoUsd * PARA_NO_TETO
+}
+
 // ---------------------------------------------------------------- vez do turno
 
 export interface FotoDaIdeia {

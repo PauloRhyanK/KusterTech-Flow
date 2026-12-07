@@ -3,6 +3,7 @@ import type { ContaLigada } from '@/modules/fabrica-operacao/roteamento'
 import {
   atendenteNoAr,
   ideiaNaSessao,
+  podeContinuarNaSessao,
   siteParaAbrir,
   configuracaoAberta,
   contasDoTurno,
@@ -909,5 +910,34 @@ describe('atendente da sessão ao vivo', () => {
     expect(ideiaNaSessao({ ...ideia, parceiro: 'codex:gpt' }, true)).toBe(false)
     expect(ideiaNaSessao({ ...ideia, sessaoAoVivo: false }, true)).toBe(false)
     expect(ideiaNaSessao(ideia, false)).toBe(false)
+  })
+})
+
+describe('podeContinuarNaSessao', () => {
+  const base = {
+    autonomia: 'autonomo' as const,
+    perguntaBloqueia: false,
+    gastoUsd: 1,
+    tetoUsd: 10 as number | null,
+    respostasSemODono: 1,
+  }
+  it('assistido e colaborativo param no fim de cada resposta', () => {
+    expect(podeContinuarNaSessao({ ...base, autonomia: 'assistido' })).toBe(false)
+    expect(podeContinuarNaSessao({ ...base, autonomia: 'colaborativo' })).toBe(false)
+  })
+  it('autônomo segue até 7 respostas sem o dono; com 8 para', () => {
+    expect(podeContinuarNaSessao({ ...base, respostasSemODono: 7 })).toBe(true)
+    expect(podeContinuarNaSessao({ ...base, respostasSemODono: 8 })).toBe(false)
+  })
+  it('para em 90 % do teto de gasto', () => {
+    expect(podeContinuarNaSessao({ ...base, gastoUsd: 9 })).toBe(false)
+    expect(podeContinuarNaSessao({ ...base, gastoUsd: 8.99 })).toBe(true)
+  })
+  it('sem teto, depende só das outras condições', () => {
+    expect(podeContinuarNaSessao({ ...base, tetoUsd: null, gastoUsd: 1_000 })).toBe(true)
+    expect(podeContinuarNaSessao({ ...base, tetoUsd: null, respostasSemODono: 8 })).toBe(false)
+  })
+  it('pergunta bloqueante para', () => {
+    expect(podeContinuarNaSessao({ ...base, perguntaBloqueia: true })).toBe(false)
   })
 })
