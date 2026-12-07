@@ -57,7 +57,11 @@ import {
   type Origem,
   ehAudioCurto,
   siteParaAbrir,
+  atendenteNoAr as sinalNoAr,
+  NOME_DO_ATENDENTE,
+  SEM_SINAL_DEPOIS_MS,
 } from './model'
+import { lerPassos, type EstadoDoPasso } from './resposta-ao-vivo'
 import type { TomDeEstado } from '@/lib/ui/badge-de-estado'
 
 export interface IdeiaNaCentral {
@@ -356,7 +360,10 @@ export interface TelaDaConversa {
     /** "Gasto até agora" (E21); ausente nas telas que não o leem, null sem acesso. */
     custo?: GastoDaIdeia | null
   }
+  /** Com a sessão ligada e o atendente no ar, é null: a resposta aparece ao vivo (`aoVivo`). */
   espera: string | null
+  /** A sessão ao vivo da ideia (o estado inicial; o SSE manda as mudanças). */
+  aoVivo: AoVivoNaTela
   consolidar: ReturnType<typeof podeConsolidar>
   ferramentasManuais: { nome: NomeDaFerramenta; rotulo: string }[]
   /** Modo de "Diagramas e Canvas" (chips Diagrama e Desenhar tela). */
@@ -373,6 +380,74 @@ export interface TelaDaConversa {
 }
 
 const MENSAGENS_NA_TELA = 200
+
+// ---------------------------------------------------------------- sessão ao vivo
+
+export interface AoVivoNaTela {
+  /** O interruptor da ideia. */
+  ligada: boolean
+  /** O atendente pediu mensagens há até 60 s (e não está revogado nem pausado). */
+  atendenteNoAr: boolean
+  resposta: {
+    estado: string
+    texto: string
+    passos: { rotulo: string; estado: EstadoDoPasso }[]
+    iniciadaEm: string
+    /** Nenhum evento há mais de 2 min: a tela mostra "Sem sinal" e o Retomar. */
+    semSinal: boolean
+  } | null
+  /** Sobe a cada evento da resposta em curso; 0 sem resposta. */
+  versao: number
+}
+
+async function aoVivoDaIdeia(
+  ideia: { id: string; sessaoAoVivo: boolean },
+  agora: Date,
+): Promise<AoVivoNaTela> {
+  const [atendente, r] = await Promise.all([
+    db.workerDaFabrica.findUnique({
+      where: { nome: NOME_DO_ATENDENTE },
+      select: { ultimoSinalEm: true, revogadoEm: true, pausado: true },
+    }),
+    db.respostaAoVivo.findUnique({ where: { ideiaId: ideia.id } }),
+  ])
+  return {
+    ligada: ideia.sessaoAoVivo,
+    atendenteNoAr:
+      atendente !== null &&
+      atendente.revogadoEm === null &&
+      !atendente.pausado &&
+      sinalNoAr(atendente.ultimoSinalEm, agora),
+    resposta:
+      r === null
+        ? null
+        : {
+            estado: r.estado,
+            texto: r.texto,
+            // as refs das leituras ficam no servidor
+            passos: lerPassos(r.passos).map((p) => ({ rotulo: p.rotulo, estado: p.estado })),
+            iniciadaEm: r.iniciadaEm.toISOString(),
+            semSinal: agora.getTime() - r.ultimoEventoEm.getTime() > SEM_SINAL_DEPOIS_MS,
+          },
+    versao: r?.versao ?? 0,
+  }
+}
+
+/** A sessão ao vivo de uma ideia que o leitor vê (o SSE da tela); `null` sem acesso ou sem a ideia. */
+export async function respostaAoVivoDaIdeia(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<AoVivoNaTela | null> {
+  exigirPermissao(s, 'desenvolvimento.ler')
+  const leitor = await escopoDoLeitor(s, 'desenvolvimento.ler')
+  const ideia = await db.ideia.findUnique({
+    where: { id: ideiaId },
+    select: { id: true, clienteId: true, projetoId: true, sessaoAoVivo: true },
+  })
+  if (!ideia || !podeVerIdeia(ideia, leitor)) return null
+  return aoVivoDaIdeia(ideia, agora)
+}
 const ROTULO_DA_AUTONOMIA: Record<Autonomia, string> = {
   colaborativo: 'Colaborativo',
   assistido: 'Assistido',
@@ -758,14 +833,18 @@ export async function obterConversa(
 
   const vez = vezDoTurnoDoEstudio(lida.foto, agora)
   const vezDoParceiro = vez?.tipo === 'conversar'
-  const espera = esperaDaConversa(
-    {
-      vezDoParceiro,
-      turnoEmCurso: lida.foto.turnoEmCurso,
-      ocupando: vezDoParceiro && !lida.foto.turnoEmCurso ? await ocupando() : null,
-    },
-    agora,
-  )
+  const aoVivo = await aoVivoDaIdeia(ideia, agora)
+  const espera =
+    aoVivo.ligada && aoVivo.atendenteNoAr
+      ? null
+      : esperaDaConversa(
+          {
+            vezDoParceiro,
+            turnoEmCurso: lida.foto.turnoEmCurso,
+            ocupando: vezDoParceiro && !lida.foto.turnoEmCurso ? await ocupando() : null,
+          },
+          agora,
+        )
   const modos = modosDasFerramentas(ideia.ferramentas)
   const origem: Origem = ehOrigem(ideia.origem) ? ideia.origem : 'ideia'
   return {
@@ -803,6 +882,7 @@ export async function obterConversa(
       })),
     },
     espera,
+    aoVivo,
     consolidar: podeConsolidar({
       estado,
       turnoEmCurso: lida.foto.turnoEmCurso,

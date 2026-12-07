@@ -16,9 +16,11 @@ import {
 } from '@/modules/estudio/plano-mestre-service'
 import {
   decidirRegistro,
+  definirSessaoAoVivo,
   liberarWeb,
   resolverPendencia,
   responderNaIdeia,
+  retomarAoVivo,
 } from '@/modules/estudio/service'
 import {
   cancelarPedidoDeEspecialista,
@@ -253,6 +255,45 @@ export async function liberarWebAction(
     await liberarWeb(sessao.sujeito, lido.data)
   } catch (erro) {
     return traduzirErro(erro, 'liberar a pesquisa')
+  }
+  revalidatePath(`/estudio/${lido.data}`)
+  return {}
+}
+
+const sessaoAoVivoSchema = z.object({ ideiaId: id, ligada: z.enum(['sim', 'nao']) })
+
+/** O interruptor "Sessão ao vivo (em teste)" da ideia. */
+export async function sessaoAoVivoAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = sessaoAoVivoSchema.safeParse({
+    ideiaId: form.get('ideiaId'),
+    ligada: form.get('ligada'),
+  })
+  if (!lido.success) return { erro: 'Pedido inválido.' }
+  try {
+    await definirSessaoAoVivo(sessao.sujeito, lido.data.ideiaId, lido.data.ligada === 'sim')
+  } catch (erro) {
+    return traduzirErro(erro, 'mudar a sessão ao vivo')
+  }
+  revalidatePath(`/estudio/${lido.data.ideiaId}`)
+  return {}
+}
+
+/** "Retomar" depois de "Sem sinal do parceiro": fecha a resposta parada e entrega de novo a última mensagem. */
+export async function retomarAoVivoAction(
+  _e: EstadoDaConversa,
+  form: FormData,
+): Promise<EstadoDaConversa> {
+  const sessao = await exigirSessao()
+  const lido = id.safeParse(form.get('ideiaId'))
+  if (!lido.success) return { erro: 'Ideia inválida.' }
+  try {
+    await retomarAoVivo(sessao.sujeito, lido.data)
+  } catch (erro) {
+    return traduzirErro(erro, 'retomar a sessão ao vivo')
   }
   revalidatePath(`/estudio/${lido.data}`)
   return {}

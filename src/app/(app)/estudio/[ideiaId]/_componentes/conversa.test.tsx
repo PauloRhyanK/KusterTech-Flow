@@ -118,6 +118,7 @@ const TELA: TelaDaConversa = {
     materiais: [],
   },
   espera: null,
+  aoVivo: { ligada: false, atendenteNoAr: false, resposta: null, versao: 0 },
   consolidar: { ok: false, motivo: 'Escolha o projeto onde a demanda vai nascer.' },
   ferramentasManuais: [{ nome: 'conhecimento', rotulo: 'Base de conhecimento' }],
   desenhos: 'nao',

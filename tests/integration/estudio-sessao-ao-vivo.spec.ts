@@ -9,7 +9,16 @@ import {
   type MensagemParaSessao,
 } from '@/modules/estudio/atendente-service'
 import { NOME_DO_ATENDENTE } from '@/modules/estudio/model'
-import { criarIdeia } from '@/modules/estudio/service'
+import { obterConversa, respostaAoVivoDaIdeia } from '@/modules/estudio/queries'
+import {
+  criarIdeia,
+  definirSessaoAoVivo,
+  pedirParada,
+  retomarAoVivo,
+} from '@/modules/estudio/service'
+import { GET as aoVivoSse } from '@/app/api/estudio/ideias/[id]/ao-vivo/route'
+import { POST as pararRota } from '@/app/api/estudio/ideias/[id]/parar/route'
+import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { pedirTarefa } from '@/modules/fabrica-operacao/recepcao'
 import { criarWorker, type TarefaParaWorker } from '@/modules/fabrica-operacao/service'
 import type { Sujeito } from '@/lib/auth/autorizar'
@@ -21,6 +30,9 @@ import {
   prepararAmbiente,
   type Ambiente,
 } from './estudio-plano-mestre-cenario'
+
+const sessao = vi.hoisted(() => ({ atual: null as { sujeito: Sujeito } | null }))
+vi.mock('@/lib/auth/sessao', () => ({ obterSessao: async () => sessao.atual }))
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -586,5 +598,183 @@ describe('atendente: eventos, ferramentas e fechar', () => {
         )
       ).status,
     ).toBe(401)
+  })
+})
+
+describe('sessão ao vivo: interruptor, parar, retomar e SSE', () => {
+  let a: Ambiente
+  let atendente: { id: string; token: string }
+  let ideia: string
+  const T0 = AGORA_DO_CENARIO
+  const seg = (n: number) => new Date(T0.getTime() + n * 1_000)
+
+  beforeEach(async () => {
+    a = await prepararAmbiente('admin-ao-vivo-tela@local.test')
+    atendente = await criarWorker(a.admin, NOME_DO_ATENDENTE)
+    ideia = await ideiaEmConversa(a)
+    sessao.atual = { sujeito: a.admin }
+  })
+
+  const sinal = (quando: Date) =>
+    db.workerDaFabrica.update({ where: { id: atendente.id }, data: { ultimoSinalEm: quando } })
+  const proximas = async (abertas: string[]) => {
+    const r = await proximasDoAtendente(
+      {
+        authorization: `Bearer ${atendente.token}`,
+        contentType: 'application/json',
+        contentLength: null,
+        corpo: async () => JSON.stringify({ abertas }),
+      },
+      'fabrica',
+      T0,
+      50,
+    )
+    return r.corpo as { mensagens: MensagemParaSessao[]; fechar: string[]; parar: string[] }
+  }
+
+  test('definirSessaoAoVivo exige permissão e liga o interruptor', async () => {
+    const semPapel: Sujeito = { usuarioId: a.admin.usuarioId, papeis: [] }
+    await expect(definirSessaoAoVivo(semPapel, ideia, true)).rejects.toBeInstanceOf(
+      ErroDeAutorizacao,
+    )
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideia } })).sessaoAoVivo).toBe(true)
+    // o histórico do dono não é reenviado ao atendente
+    const dono = await db.mensagemDaIdeia.findMany({ where: { ideiaId: ideia, autor: 'dono' } })
+    expect(dono.length).toBeGreaterThan(0)
+    expect(dono.every((m) => m.entregueAoAtendenteEm?.getTime() === T0.getTime())).toBe(true)
+    expect((await proximas([])).mensagens).toEqual([])
+    // desligar apaga a resposta em curso
+    await db.respostaAoVivo.create({ data: { ideiaId: ideia, estado: 'Pensando…' } })
+    await definirSessaoAoVivo(a.admin, ideia, false)
+    expect((await db.ideia.findUniqueOrThrow({ where: { id: ideia } })).sessaoAoVivo).toBe(false)
+    expect(await db.respostaAoVivo.count({ where: { ideiaId: ideia } })).toBe(0)
+  })
+
+  test('parar liga o pedido e proximas o entrega uma vez', async () => {
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    await db.respostaAoVivo.create({ data: { ideiaId: ideia, estado: 'Pensando…' } })
+    await pedirParada(a.admin, ideia)
+    expect(
+      (await db.respostaAoVivo.findUniqueOrThrow({ where: { ideiaId: ideia } })).pararPedido,
+    ).toBe(true)
+    expect((await proximas([ideia])).parar).toEqual([ideia])
+    expect((await proximas([ideia])).parar).toEqual([])
+    // pela rota: mesma origem e sessão; sem sessão, 401
+    const pedir = (origem: string) =>
+      pararRota(
+        new Request(`http://flow.test/api/estudio/ideias/${ideia}/parar`, {
+          method: 'POST',
+          headers: { origin: origem, host: 'flow.test' },
+        }),
+        { params: Promise.resolve({ id: ideia }) },
+      )
+    expect((await pedir('http://flow.test')).status).toBe(204)
+    expect((await proximas([ideia])).parar).toEqual([ideia])
+    expect((await pedir('http://outro.test')).status).toBe(403)
+    sessao.atual = null
+    expect((await pedir('http://flow.test')).status).toBe(401)
+  })
+
+  test('respostaAoVivoDaIdeia marca semSinal depois de 2 min', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    await sinal(T0)
+    await db.respostaAoVivo.create({
+      data: {
+        ideiaId: ideia,
+        estado: 'Lendo X',
+        texto: 'Oi',
+        passos: [{ rotulo: 'Leu X', estado: 'feito', refs: ['item:x'] }],
+        versao: 4,
+        iniciadaEm: T0,
+        ultimoEventoEm: T0,
+      },
+    })
+    expect(await respostaAoVivoDaIdeia(a.admin, ideia, seg(120))).toEqual({
+      ligada: true,
+      atendenteNoAr: false,
+      resposta: {
+        estado: 'Lendo X',
+        texto: 'Oi',
+        passos: [{ rotulo: 'Leu X', estado: 'feito' }],
+        iniciadaEm: T0.toISOString(),
+        semSinal: false,
+      },
+      versao: 4,
+    })
+    expect((await respostaAoVivoDaIdeia(a.admin, ideia, seg(121)))!.resposta!.semSinal).toBe(true)
+    expect((await respostaAoVivoDaIdeia(a.admin, ideia, seg(30)))!.atendenteNoAr).toBe(true)
+  })
+
+  test('com a sessão ligada e o atendente no ar, a tela não mostra a espera da fila', async () => {
+    const antes = await obterConversa(a.admin, ideia, T0)
+    expect(antes!.espera).not.toBeNull()
+    expect(antes!.aoVivo).toEqual({
+      ligada: false,
+      atendenteNoAr: false,
+      resposta: null,
+      versao: 0,
+    })
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    await sinal(seg(-5))
+    const depois = await obterConversa(a.admin, ideia, T0)
+    expect(depois!.espera).toBeNull()
+    expect(depois!.aoVivo).toMatchObject({ ligada: true, atendenteNoAr: true })
+  })
+
+  test('retomar devolve a última mensagem para entrega', async () => {
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    await db.respostaAoVivo.create({
+      data: { ideiaId: ideia, estado: 'Pensando…', texto: 'Ia dizer', ultimoEventoEm: T0 },
+    })
+    // com sinal recente, nada muda
+    await retomarAoVivo(a.admin, ideia, seg(60))
+    expect(await db.respostaAoVivo.count({ where: { ideiaId: ideia } })).toBe(1)
+    await retomarAoVivo(a.admin, ideia, seg(180))
+    expect(await db.respostaAoVivo.count({ where: { ideiaId: ideia } })).toBe(0)
+    const parceiro = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId: ideia, autor: 'parceiro' },
+    })
+    expect(parceiro.texto).toBe(
+      'Ia dizer\n\n_Parei aqui por um erro: o parceiro parou de responder._',
+    )
+    const r = await proximas([ideia])
+    expect(r.mensagens.map((m) => m.texto)).toEqual(['Agenda online da Clínica Exemplo'])
+  })
+
+  test('SSE manda o estado inicial e a mudança de versão', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    const abortar = new AbortController()
+    const r = await aoVivoSse(
+      new Request(`http://flow.test/api/estudio/ideias/${ideia}/ao-vivo`, {
+        signal: abortar.signal,
+      }),
+      { params: Promise.resolve({ id: ideia }) },
+    )
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-type')).toBe('text/event-stream')
+    expect(r.headers.get('cache-control')).toBe('no-store')
+    const leitor = r.body!.getReader()
+    const decodificar = new TextDecoder()
+    const ler = async () => decodificar.decode((await leitor.read()).value)
+    const primeiro = await ler()
+    expect(primeiro.startsWith('event: ao-vivo\ndata: ')).toBe(true)
+    expect(JSON.parse(primeiro.split('data: ')[1]!)).toMatchObject({ ligada: true, versao: 0 })
+    await db.respostaAoVivo.create({
+      data: { ideiaId: ideia, estado: 'Pensando…', texto: 'Oi', versao: 1 },
+    })
+    const segundo = await ler()
+    expect(JSON.parse(segundo.split('data: ')[1]!)).toMatchObject({
+      versao: 1,
+      resposta: { texto: 'Oi' },
+    })
+    abortar.abort()
+    expect((await leitor.read()).done).toBe(true)
+    sessao.atual = null
+    const semSessao = await aoVivoSse(
+      new Request(`http://flow.test/api/estudio/ideias/${ideia}/ao-vivo`),
+      { params: Promise.resolve({ id: ideia }) },
+    )
+    expect(semSessao.status).toBe(401)
   })
 })
