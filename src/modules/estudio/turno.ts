@@ -5,7 +5,7 @@
  */
 import { Prisma, type TurnoDePlanejamento } from '@prisma/client'
 import { db } from '@/lib/db'
-import { comChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
+import { comChave, type RotadaComChave } from '@/modules/fabrica-operacao/chave-para-o-worker'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { lerTetosDoBanco } from '@/modules/fabrica-operacao/fila'
 import {
@@ -75,16 +75,19 @@ import {
   msDaFerramenta,
 } from './ferramentas'
 import {
+  atendenteNoAr,
   AUTONOMIAS,
   AVISO_DE_FALHAS,
   ehAudioCurto,
   ehOrigem,
   executorDoParceiro,
+  ideiaNaSessao,
   lerEscopo,
   lerParceiro,
   contasDoTurno,
   limitesDoExecutor,
   MAX_SEGUIDOS_SEM_O_DONO,
+  NOME_DO_ATENDENTE,
   vezDoDesenho,
   vezDoTurnoDoEstudio,
   type Autonomia,
@@ -338,7 +341,11 @@ export interface FotoLida {
   turnosSemODono: number
 }
 
-export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promise<FotoLida> {
+export async function fotografar(
+  tx: Tx | typeof db,
+  ideia: LinhaDaIdeia,
+  agora: Date = new Date(),
+): Promise<FotoLida> {
   const ideiaId = ideia.id
   const turnos = await tx.turnoDePlanejamento.findMany({
     where: { ideiaId, finalidade: 'conversar' },
@@ -396,6 +403,18 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
   }
   const turnosSemODono = desdeODono.filter((t) => !t.falhou).length
   const ultimo = encerrados[0]
+  // reserva da sessão ao vivo: com o atendente fora do ar, a ideia volta ao turno da fila
+  const atendente = ideia.sessaoAoVivo
+    ? await tx.workerDaFabrica.findUnique({
+        where: { nome: NOME_DO_ATENDENTE },
+        select: { ultimoSinalEm: true, revogadoEm: true, pausado: true },
+      })
+    : null
+  const atendenteVivo =
+    atendente !== null &&
+    atendente.revogadoEm === null &&
+    !atendente.pausado &&
+    atendenteNoAr(atendente.ultimoSinalEm, agora)
   return {
     foto: {
       estado: ideia.estado as FotoDaIdeia['estado'],
@@ -413,6 +432,7 @@ export async function fotografar(tx: Tx | typeof db, ideia: LinhaDaIdeia): Promi
         : null,
       falhasSeguidas,
       ultimoAvisoEm: ultimoAviso?.criadaEm ?? null,
+      naSessao: ideiaNaSessao(ideia, atendenteVivo),
     },
     pedidasPeloDono: [
       ...new Set(naoLidas.flatMap((m) => m.ferramentasPedidas as NomeDaFerramenta[])),
@@ -688,7 +708,7 @@ async function avisarCota(
   executor: ContaLigada['executor'],
   volta: Date,
   agora: Date,
-): Promise<void> {
+): Promise<string> {
   const prefixo = prefixoDaCota(executor)
   const ultimaDoDono = await tx.mensagemDaIdeia.findFirst({
     where: { ideiaId, autor: 'dono' },
@@ -704,12 +724,12 @@ async function avisarCota(
       criadaEm: { gte: new Date(volta.getTime() - 6 * 60 * 60_000) },
     },
   })
-  if (ja > 0) return
   const texto =
     executor === 'claude'
       ? `${prefixo}; volto às ${HORA.format(volta)}.`
       : `${prefixo}; o turno espera até ${HORA.format(volta)}.`
-  await avisar(tx, ideiaId, texto, agora)
+  if (ja === 0) await avisar(tx, ideiaId, texto, agora)
+  return texto
 }
 
 /** Um aviso só na ideia desde `desde` (null: desde sempre), qualquer que seja a fala do dono depois. */
@@ -1270,6 +1290,127 @@ async function filaDaIdeia(tx: Tx, ideia: LinhaDaIdeia): Promise<ContextoDaFila>
   }
 }
 
+/** Leituras de contas guardadas entre as ideias de um mesmo pedido (a escolha roda sob a trava global). */
+export interface ContasDaRota {
+  contas?: Awaited<ReturnType<typeof contextoDeContas>>
+  semCota?: Map<string, Date>
+  ligadas?: ContaLigada[]
+}
+
+/** Texto de espera que não vira aviso na conversa (outro turno da ideia segura a chave de API). */
+const ESPERA_DA_CHAVE_OCUPADA = 'Outro turno desta ideia usa a chave de API; espera.'
+/** Texto de espera que não vira aviso na conversa (a chave de API não abriu). */
+const ESPERA_DA_CHAVE_FECHADA = 'A chave de API da conta não está disponível; espera.'
+
+/**
+ * A conta do turno do Estúdio. O parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido`
+ * da demanda); a conta segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
+ * `contaPrevista`; sem nenhuma que sirva, a ideia espera e avisa (`{ aviso }`, o texto da espera).
+ * O especialista (E12) e o crítico do plano mestre (E15a) usam o modelo deles, validado contra as contas:
+ * nunca o do parceiro no lugar; sem máquina com esse modelo, a ideia espera com o aviso.
+ */
+async function rotearNoEstudio(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  workerId: string,
+  cache: ContasDaRota,
+  agora: Date,
+  modeloDoEspecialista?: string,
+  avisoSemModelo: string = AVISO_DO_MODELO_FORA_DO_AR,
+): Promise<RotadaComChave | { aviso: string }> {
+  const contas = (cache.contas ??= await contextoDeContas(tx, workerId, agora))
+  const semCota = (cache.semCota ??= await semCotaAte(tx, agora))
+  const ligadas = (cache.ligadas ??= await contasLigadas(tx))
+  const especial = modeloDoEspecialista !== undefined
+  // fila de contas: só a do executor do turno vale; sem ela, a leitura vê só as contas de assinatura (a chave
+  // de API nunca é a conta prevista)
+  const vistas = contasDoTurno(modeloDoEspecialista ?? ideia.parceiro, ideia, ligadas)
+  // E22: qualquer executor com conta ligada em Contas e cotas; o executor e o modelo nunca mudam
+  const escolha = especial
+    ? lerModeloDoEspecialista(modeloDoEspecialista, vistas.contas)
+    : lerParceiro(ideia.parceiro, vistas.contas)
+  if (escolha === null) {
+    const aviso = especial ? avisoSemModelo : AVISO_DO_PARCEIRO_DESLIGADO
+    await avisarUmaVez(tx, ideia.id, aviso, agora)
+    return { aviso }
+  }
+  const declaradas = new Set(contas.todas.map((c) => c.chave))
+  const fila = vistas.pelaFila ? await filaDaIdeia(tx, ideia) : null
+  const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora, fila)
+  if ('espera' in d) {
+    if (d.espera === null && d.motivo === 'teto') {
+      await avisarUmaVez(tx, ideia.id, AVISO_DO_TETO_DA_CHAVE, agora)
+      return { aviso: AVISO_DO_TETO_DA_CHAVE }
+    }
+    // outro turno da ideia roda na chave: este espera ele acabar, sem aviso
+    if (d.espera === null && d.motivo === 'ocupada') return { aviso: ESPERA_DA_CHAVE_OCUPADA }
+    if (d.espera !== null) {
+      const executor = escolha.executor as ContaLigada['executor']
+      return { aviso: await avisarCota(tx, ideia.id, executor, d.espera, agora) }
+    }
+    const aviso = especial
+      ? avisoSemModelo
+      : avisoSemMaquina(escolha.executor as ContaLigada['executor'])
+    await avisarUmaVez(tx, ideia.id, aviso, agora)
+    return { aviso }
+  }
+  const rotada = paraOWorker(
+    { escolha: { ...escolha, conta: d.conta }, trocou: d.trocou },
+    contas.todas,
+    contas.doWorker,
+    contas.ligadas,
+    semCota,
+    agora,
+    fila === null ? null : { orcamentoUsd: d.orcamentoUsd },
+  )
+  if (rotada === null)
+    return { aviso: avisoSemMaquina(escolha.executor as ContaLigada['executor']) }
+  // a chave de API que não abre é como conta que não está livre: o turno espera
+  return (await comChave(rotada)) ?? { aviso: ESPERA_DA_CHAVE_FECHADA }
+}
+
+/**
+ * A conta da conversa da ideia para o worker (o atendente da sessão ao vivo): a mesma regra do turno de conversa
+ * da fila (fila de contas, teto e `AVISO_DO_TETO_DA_CHAVE`), com o aviso na conversa quando a ideia espera.
+ */
+export async function rotaDaConversa(
+  tx: Tx,
+  ideia: LinhaDaIdeia,
+  workerId: string,
+  contas: ContasDaRota,
+  agora: Date,
+): Promise<
+  | {
+      conta: string | null
+      modelo: string | null
+      executor: Escolha['executor']
+      orcamentoUsd: number | null
+      chaveApi?: string
+    }
+  | { aviso: string }
+> {
+  const r = await rotearNoEstudio(tx, ideia, workerId, contas, agora)
+  if ('aviso' in r) return r
+  return {
+    conta: r.escolha.conta,
+    modelo: r.escolha.modelo,
+    executor: r.escolha.executor,
+    orcamentoUsd: r.orcamentoUsd ?? null,
+    ...(r.chaveApi === undefined ? {} : { chaveApi: r.chaveApi }),
+  }
+}
+
+/** O pacote da conversa da ideia (motivo `mensagem`), o mesmo do turno da fila: o resumo para abrir a sessão. */
+export async function pacoteDaConversa(
+  tx: Tx,
+  ideiaId: string,
+  agora: Date,
+): Promise<PacoteDaConversa> {
+  const ideia = await tx.ideia.findUniqueOrThrow({ where: { id: ideiaId } })
+  const lida = await fotografar(tx, ideia, agora)
+  return (await montarPacote(tx, ideia, 'mensagem', lida)).pacote
+}
+
 /**
  * O próximo turno do Estúdio para este worker, se houver: a ideia em conversa há mais tempo sem atividade cuja
  * vez é do parceiro. Por ideia, primeiro o `desenhar` (pedido de mudança aberto), depois o especialista (E12), o
@@ -1291,80 +1432,28 @@ export async function pegarTurnoDaConversa(
       (await tx.ideia.findMany({ where: { id: { in: candidatas } } })).map((i) => [i.id, i]),
     )
     const ideias = candidatas.map((id) => porId.get(id)).filter((i) => i !== undefined)
-    let contas: Awaited<ReturnType<typeof contextoDeContas>> | null = null
-    let semCota: Map<string, Date> | null = null
-    let ligadas: ContaLigada[] | null = null
-
-    // o parceiro escolhido pelo dono (executor e modelo fixos, como o `modeloEscolhido` da demanda); a conta
-    // segue a regra do P3: troca só para outra conta do mesmo executor e modelo, registrada em
-    // `contaPrevista`; sem nenhuma que sirva, a ideia espera e avisa
-    // o especialista (E12) e o crítico do plano mestre (E15a) usam o modelo deles, validado contra as contas:
-    // nunca o do parceiro no lugar; sem máquina com esse modelo, a ideia espera com o aviso
+    const cache: ContasDaRota = {}
+    // o especialista (E12) e o crítico do plano mestre (E15a) passam o modelo deles (ver `rotearNoEstudio`)
     const escolherConta = async (
       ideia: LinhaDaIdeia,
       modeloDoEspecialista?: string,
       avisoSemModelo: string = AVISO_DO_MODELO_FORA_DO_AR,
     ) => {
       if (bloqueado('parceiro')) return null
-      contas ??= await contextoDeContas(tx, workerId, agora)
-      semCota ??= await semCotaAte(tx, agora)
-      ligadas ??= await contasLigadas(tx)
-      const especial = modeloDoEspecialista !== undefined
-      // fila de contas: só a do executor do turno vale; sem ela, a leitura vê só as contas de assinatura (a chave
-      // de API nunca é a conta prevista)
-      const vistas = contasDoTurno(modeloDoEspecialista ?? ideia.parceiro, ideia, ligadas)
-      // E22: qualquer executor com conta ligada em Contas e cotas; o executor e o modelo nunca mudam
-      const escolha = especial
-        ? lerModeloDoEspecialista(modeloDoEspecialista, vistas.contas)
-        : lerParceiro(ideia.parceiro, vistas.contas)
-      if (escolha === null) {
-        await avisarUmaVez(
-          tx,
-          ideia.id,
-          especial ? avisoSemModelo : AVISO_DO_PARCEIRO_DESLIGADO,
-          agora,
-        )
-        return null
-      }
-      const declaradas = new Set(contas.todas.map((c) => c.chave))
-      const fila = vistas.pelaFila ? await filaDaIdeia(tx, ideia) : null
-      const d = decidirNoEstudio(escolha, ligadas, declaradas, semCota, agora, fila)
-      if ('espera' in d) {
-        if (d.espera === null && d.motivo === 'teto') {
-          await avisarUmaVez(tx, ideia.id, AVISO_DO_TETO_DA_CHAVE, agora)
-        } else if (d.espera === null && d.motivo === 'ocupada') {
-          // outro turno da ideia roda na chave: este espera ele acabar, sem aviso
-        } else if (d.espera !== null)
-          await avisarCota(
-            tx,
-            ideia.id,
-            escolha.executor as ContaLigada['executor'],
-            d.espera,
-            agora,
-          )
-        else {
-          const texto = especial
-            ? avisoSemModelo
-            : avisoSemMaquina(escolha.executor as ContaLigada['executor'])
-          await avisarUmaVez(tx, ideia.id, texto, agora)
-        }
-        return null
-      }
-      const rotada = paraOWorker(
-        { escolha: { ...escolha, conta: d.conta }, trocou: d.trocou },
-        contas.todas,
-        contas.doWorker,
-        contas.ligadas,
-        semCota,
+      const r = await rotearNoEstudio(
+        tx,
+        ideia,
+        workerId,
+        cache,
         agora,
-        fila === null ? null : { orcamentoUsd: d.orcamentoUsd },
+        modeloDoEspecialista,
+        avisoSemModelo,
       )
-      // a chave de API que não abre é como conta que não está livre: o turno espera
-      return rotada === null ? null : comChave(rotada)
+      return 'aviso' in r ? null : r
     }
 
     for (const ideia of ideias) {
-      const lida = await fotografar(tx, ideia)
+      const lida = await fotografar(tx, ideia, agora)
       const desenho = await pedidoDaVez(tx, ideia, lida.foto, agora)
       if (
         desenho !== null &&

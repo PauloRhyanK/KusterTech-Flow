@@ -525,7 +525,7 @@ export async function obterConversa(
         cobertura: true,
       },
     }),
-    fotografar(db, ideia),
+    fotografar(db, ideia, agora),
     db.pedidoDeEspecialista.findMany({
       where: { ideiaId, estado: { in: ['aberto', 'em_curso'] } },
       orderBy: { criadoEm: 'asc' },

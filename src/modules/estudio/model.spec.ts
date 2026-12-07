@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ContaLigada } from '@/modules/fabrica-operacao/roteamento'
 import {
+  atendenteNoAr,
+  ideiaNaSessao,
   siteParaAbrir,
   configuracaoAberta,
   contasDoTurno,
@@ -268,7 +270,18 @@ describe('vezDoTurnoDoEstudio', () => {
     ultimoTurno: null,
     falhasSeguidas: 0,
     ultimoAvisoEm: null,
+    naSessao: false,
     ...f,
+  })
+
+  it('ideia na sessão ao vivo → null (o atendente responde; a fila fica de reserva)', () => {
+    expect(vezDoTurnoDoEstudio(foto({ naSessao: true, donoNaoLido: true }), AGORA)).toBeNull()
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({ naSessao: true, ultimaRespostaPediuContinuar: true, autonomia: 'autonomo' }),
+        AGORA,
+      ),
+    ).toBeNull()
   })
 
   it('rascunho → null', () => {
@@ -880,5 +893,21 @@ describe('podeLevarAoEstudio', () => {
     ['entregue', { entregueEm: new Date() }],
   ])('não vale para demanda %s', (_n, mudanca) => {
     expect(podeLevarAoEstudio({ ...base, ...mudanca })).toBe(false)
+  })
+})
+
+describe('atendente da sessão ao vivo', () => {
+  const ms = (n: number) => new Date(AGORA.getTime() - n)
+  it('atendenteNoAr: no ar até 60 s sem pedido; null → fora', () => {
+    expect(atendenteNoAr(ms(59_000), AGORA)).toBe(true)
+    expect(atendenteNoAr(ms(61_000), AGORA)).toBe(false)
+    expect(atendenteNoAr(null, AGORA)).toBe(false)
+  })
+  it('ideiaNaSessao: só Claude, com o interruptor ligado e o atendente no ar', () => {
+    const ideia = { sessaoAoVivo: true, parceiro: 'claude:opus' }
+    expect(ideiaNaSessao(ideia, true)).toBe(true)
+    expect(ideiaNaSessao({ ...ideia, parceiro: 'codex:gpt' }, true)).toBe(false)
+    expect(ideiaNaSessao({ ...ideia, sessaoAoVivo: false }, true)).toBe(false)
+    expect(ideiaNaSessao(ideia, false)).toBe(false)
   })
 })
