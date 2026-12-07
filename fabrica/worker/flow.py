@@ -34,6 +34,8 @@ LIMITE_DA_TELA = 1_000_000
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 # o worker sabe rodar turnos do planejador e do crítico; worker antigo não declara e não os recebe
 CAPACIDADES = "planejamento,estudio"
+# o worker reservado para a conversa do Estúdio (`FABRICA_SO_ESTUDIO=1`): o Flow só lhe dá o turno da conversa
+CAPACIDADES_SO_ESTUDIO = "estudio,so-estudio"
 
 
 def _transporte_urllib(metodo, url, headers, corpo):
@@ -58,13 +60,14 @@ def _baixar_urllib(url, headers, destino, timeout=300):
 class ClienteFlow:
     def __init__(
         self, base_url: str, token: str, transporte=None, baixar=None, vaga: int | None = None,
-        isolamento: str | None = None,
+        isolamento: str | None = None, so_estudio: bool = False,
     ):
         """`vaga`: o token é o do aparelho e este worker é a vaga dele (`<token>.<vaga>`). `isolamento`: `caixa`
         avisa o Flow de que o login das contas é do aparelho (vários workers usam a mesma conta)."""
         self.base = base_url.rstrip("/")
         self._token = f"{token}.{vaga}" if vaga else token
         self._isolamento = isolamento
+        self._so_estudio = so_estudio
         self._transporte = transporte or _transporte_urllib
         self._baixar = baixar or _baixar_urllib
 
@@ -123,7 +126,10 @@ class ClienteFlow:
         """`toolkit`: o que o worker conferiu (`ok` ou perfis com ferramenta faltando); None não manda.
         `teste`: a capacidade do teste no navegador (`teste=dono/repo;...`), se configurado.
         `contas`: as contas com login de assinatura conferido (P3), separadas por vírgula; None não manda."""
-        extras = {"X-Fabrica-Capacidades": CAPACIDADES + (f",{teste}" if teste else "")}
+        if self._so_estudio:
+            extras = {"X-Fabrica-Capacidades": CAPACIDADES_SO_ESTUDIO}
+        else:
+            extras = {"X-Fabrica-Capacidades": CAPACIDADES + (f",{teste}" if teste else "")}
         if toolkit is not None:
             extras["X-Fabrica-Toolkit"] = toolkit
         if contas is not None:

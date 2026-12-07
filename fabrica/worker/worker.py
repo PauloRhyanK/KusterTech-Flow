@@ -319,7 +319,8 @@ class Worker:
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
         if tarefa is None:
-            return self._ciclo_do_conserto()
+            # o worker reservado para o Estúdio não pega conserto: fica livre para a próxima conversa
+            return "sem_tarefa" if self.config.so_estudio else self._ciclo_do_conserto()
 
         self._marcar_ocupado(True)
         cancelar = threading.Event()
@@ -1008,7 +1009,7 @@ def main() -> int:
     w = Worker(
         flow_.ClienteFlow(
             config.flow_url, config.token_do_worker, vaga=config.vaga,
-            isolamento="caixa" if config.isolamento == "caixa" else None,
+            isolamento="caixa" if config.isolamento == "caixa" else None, so_estudio=config.so_estudio,
         ),
         caixa_.CaixaDeSaida(config.raiz / "caixa.json"),
         github_.GitHub(config.token_do_github),
@@ -1040,14 +1041,16 @@ def main() -> int:
         w.flow, config.modelo("buscador"), config.busca_max_usd, binario=claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,
     )
-    threading.Thread(target=linha_da_busca, args=(busca, w.parar), daemon=True).start()
+    if not config.so_estudio:
+        threading.Thread(target=linha_da_busca, args=(busca, w.parar), daemon=True).start()
     # conhecimento (K2): transcrição à noite e extração pelo agente isolado, uma tarefa por vez
     linha = conhecimento.LinhaDoConhecimento(
         w.flow, whisper_python=config.whisper_python, janela=config.janela_da_transcricao,
         modelo=config.modelo("extrator"), max_custo_usd=config.extracao_max_usd, binario=claude,
         agente=w.workspace.agente, trava=w.trava_do_agente,
     )
-    threading.Thread(target=conhecimento.linha_do_conhecimento, args=(linha, w.parar), daemon=True).start()
+    if not config.so_estudio:
+        threading.Thread(target=conhecimento.linha_do_conhecimento, args=(linha, w.parar), daemon=True).start()
     signal.signal(signal.SIGTERM, encerrar)
     signal.signal(signal.SIGINT, encerrar)
     while not w.parar.is_set():
