@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import {
+  ESPERA_DA_SESSAO_MS,
+  MOTIVO_DA_SESSAO_FECHADA,
+  RESPOSTA_DA_RECUSA_DA_SESSAO,
+  retomadaDaExterna,
+  sessaoQueSaiu,
   PREFIXO_SEM_PR,
   pedidoDaTentativaSemPr,
   levaPedido,
@@ -720,5 +725,41 @@ describe('sem_pr com motivo (F1 da esteira)', () => {
       }),
     ).toBe(true)
     expect(levaPedido({ ...base, pedidoDeCorrecao: null })).toBe(false)
+  })
+})
+
+describe('sessaoQueSaiu', () => {
+  const AGORA = new Date('2026-12-07T12:00:00Z')
+  const antes = (ms: number) => new Date(AGORA.getTime() - ms)
+  const externa = (motivo: string | null, atualizadaEm = AGORA, estado = 'cancelada') => ({
+    externa: true,
+    estado,
+    motivo,
+    atualizadaEm,
+  })
+  const recusada = retomadaDaExterna(RESPOSTA_DA_RECUSA_DA_SESSAO).motivo
+
+  test('recusada pelo dono ou com o PR fechado: sai na hora', () => {
+    expect(sessaoQueSaiu([externa(recusada)], AGORA)).toBe(true)
+    expect(sessaoQueSaiu([externa(MOTIVO_DA_SESSAO_FECHADA)], AGORA)).toBe(true)
+  })
+
+  test('reprovada pelos gates: só depois da espera pela sessão', () => {
+    const reprovada = 'PR de sessão reprovado: revisão pediu correções'
+    expect(sessaoQueSaiu([externa(reprovada, antes(ESPERA_DA_SESSAO_MS - 1))], AGORA)).toBe(false)
+    expect(sessaoQueSaiu([externa(reprovada, antes(ESPERA_DA_SESSAO_MS))], AGORA)).toBe(true)
+    // "o dono pediu nova tentativa" também espera a sessão
+    expect(sessaoQueSaiu([externa(retomadaDaExterna('tente de novo').motivo)], AGORA)).toBe(false)
+  })
+
+  test('etapa na fila, mergeada, travada ou da própria Fábrica: não é sessão que saiu', () => {
+    const velha = antes(10 * ESPERA_DA_SESSAO_MS)
+    for (const estado of ['aguardando_gates', 'mergeada', 'bloqueada', 'pendente']) {
+      expect(sessaoQueSaiu([externa(MOTIVO_DA_SESSAO_FECHADA, velha, estado)], AGORA)).toBe(false)
+    }
+    expect(
+      sessaoQueSaiu([{ ...externa(MOTIVO_DA_SESSAO_FECHADA, velha), externa: false }], AGORA),
+    ).toBe(false)
+    expect(sessaoQueSaiu([], AGORA)).toBe(false)
   })
 })

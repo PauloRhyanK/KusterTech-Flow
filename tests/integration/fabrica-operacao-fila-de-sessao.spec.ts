@@ -783,6 +783,62 @@ describe('trava do PR de sessão no Decidir (F2b)', () => {
     expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBeNull()
   })
 
+  async function demandaDa(etapaId: string) {
+    const e = await db.etapaOperacional.findUniqueOrThrow({
+      where: { id: etapaId },
+      select: { revisao: { select: { plano: { select: { demandaId: true } } } } },
+    })
+    return db.demanda.findUniqueOrThrow({ where: { id: e.revisao.plano.demandaId } })
+  }
+
+  test('PR de sessão fechado: a demanda encerra, em vez de ficar aberta para sempre', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { externa: true } })
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await sincronizarDemandasV2(AGORA)
+    expect((await demandaDa(e.id)).encerrada).toBe('descartada')
+  })
+
+  test('PR de sessão recusado pelo dono: a demanda encerra, registrada como da Fábrica', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await retomarDemanda(admin, demandaId, RESPOSTA_DA_RECUSA_DA_SESSAO)
+    await sincronizarDemandasV2(AGORA)
+    await sincronizarDemandasV2(AGORA)
+    expect((await demandaDa(etapaId)).encerrada).toBe('descartada')
+    const ev = await db.eventoDaDemanda.findFirstOrThrow({
+      where: { demandaId, tipo: 'encerrada_pela_fabrica' },
+    })
+    expect(ev.origem).toBe('flow')
+    expect(
+      await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'encerrada_pelo_paulo' } }),
+    ).toBe(0)
+  })
+
+  test('PR de sessão reprovado: a demanda espera a sessão corrigir e encerra depois de duas horas', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { externa: true } })
+    await db.etapaOperacional.update({
+      where: { id: e.id },
+      data: {
+        estado: 'cancelada',
+        motivo: 'PR de sessão reprovado: revisão pediu correções',
+        atualizadaEm: AGORA,
+      },
+    })
+    await sincronizarDemandasV2(new Date(AGORA.getTime() + 60 * 60 * 1000))
+    expect((await demandaDa(e.id)).encerrada).toBeNull()
+    await sincronizarDemandasV2(new Date(AGORA.getTime() + 2 * 60 * 60 * 1000 + 1000))
+    expect((await demandaDa(e.id)).encerrada).toBe('descartada')
+    // o PR volta com head novo: nasce uma demanda nova, a encerrada fica como está
+    f.pr = { ...f.pr!, head: 'e'.repeat(40) }
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await db.demanda.count({ where: { origem: 'SESSAO' } })).toBe(2)
+  })
+
   test('a trava cita o PR e marca a etapa externa', async () => {
     const { demandaId } = await travada(new FonteFalsa())
     expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBe(

@@ -167,7 +167,17 @@ async function receberUm(
       },
     })
     if (seguraOPr(ultima, pr.head)) return false
-    const demanda = ultima?.revisao.plano.demanda
+    // com a demanda travada e relida: quem a encerra no mesmo instante (sessão que saiu da fila) termina antes
+    const idDaDemanda = ultima?.revisao.plano.demanda.id
+    if (idDaDemanda) {
+      await tx.$queryRaw`SELECT "id" FROM "Demanda" WHERE "id" = ${idDaDemanda} FOR UPDATE`
+    }
+    const demanda = idDaDemanda
+      ? await tx.demanda.findUnique({
+          where: { id: idDaDemanda },
+          select: { encerrada: true, entregueEm: true },
+        })
+      : null
     if (ultima && demanda && demanda.encerrada === null && demanda.entregueEm === null) {
       // a mesma etapa nasce de novo, com o head novo e sem o que a tentativa anterior deixou
       await tx.etapaOperacional.update({

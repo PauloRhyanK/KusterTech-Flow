@@ -175,6 +175,7 @@ export async function aplicarEventoDeParte(
     case 'entregue':
       return registrarEntregaV1(tx, demanda, evento.dados.prs, agora)
     case 'encerrada_pelo_paulo':
+    case 'encerrada_pela_fabrica':
     case 'concluida_so_com_desenho':
       await tx.parteDaDemanda.updateMany({
         where: { demandaId: demanda.id, estado: { notIn: ['NO_AR', 'DESCARTADA'] } },

@@ -11,11 +11,11 @@ import { categoriaDaTrava, ehTravaDeNegocio } from './trava'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
 import { proporAprendizadoDaEntrega } from '@/modules/conhecimento/service'
-import { registrarEvento } from '@/modules/demandas/service'
+import { registrarEvento, registrarEventoNa } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { parteDoTeste } from './teste'
-import { ehEtapaDescartada } from './etapas'
+import { ehEtapaDescartada, sessaoQueSaiu } from './etapas'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
 import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
@@ -555,6 +555,51 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   }
 }
 
+/** Encerra a demanda de sessão que saiu da fila (`sessaoQueSaiu`), com a demanda travada: a sessão que põe o
+ * rótulo no mesmo instante espera esta transação e nasce como demanda nova. */
+async function encerrarSessaoQueSaiu(demandaId: string, agora: Date): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+    const d = await tx.demanda.findUnique({
+      where: { id: demandaId },
+      select: {
+        origem: true,
+        encerrada: true,
+        planoOperacional: {
+          select: {
+            revisoes: {
+              where: { aprovadaEm: { not: null } },
+              orderBy: { numero: 'desc' },
+              take: 1,
+              select: {
+                id: true,
+                etapas: {
+                  select: { externa: true, estado: true, motivo: true, atualizadaEm: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const revisao = d?.planoOperacional?.revisoes[0]
+    if (!d || d.origem !== 'SESSAO' || d.encerrada !== null || !revisao) return false
+    if (!sessaoQueSaiu(revisao.etapas, agora)) return false
+    const r = await registrarEventoNa(tx, {
+      demandaId,
+      idExterno: `sessao-saiu:${revisao.id}`,
+      evento: {
+        tipo: 'encerrada_pela_fabrica',
+        dados: { motivo: revisao.etapas[0]?.motivo ?? 'o PR de sessão saiu da fila' },
+        ator: 'flow',
+      },
+      origem: 'flow',
+      em: agora,
+    })
+    return r.resultado !== 'recusado'
+  })
+}
+
 export async function sincronizarDemandasV2(
   agora: Date,
 ): Promise<{ demandas: number; passos: number }> {
@@ -565,6 +610,7 @@ export async function sincronizarDemandasV2(
   let passos = 0
   for (const { id } of demandas) {
     try {
+      if (await encerrarSessaoQueSaiu(id, agora)) continue
       await destravarEtapasRetomadas(id)
       for (let i = 0; i < PASSOS_POR_CICLO && (await aplicarPasso(id, agora)); i++) passos++
       // no ar ao mergear: com todas as partes no ar, a demanda fecha como faria a fila

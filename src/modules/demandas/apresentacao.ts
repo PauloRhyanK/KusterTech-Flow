@@ -1096,6 +1096,7 @@ const TEXTO_DO_EVENTO: Record<string, string> = {
   teste: 'Teste no navegador',
   entregue: 'Entregue',
   encerrada_pelo_paulo: 'Demanda encerrada',
+  encerrada_pela_fabrica: 'Demanda encerrada pela Fábrica',
   concluida_so_com_desenho: 'Concluída com o desenho aprovado (sem código)',
   entrega_parcial: 'Entregar o que funciona; o que faltou virou uma demanda nova',
   telas_conferidas: 'Telas conferidas pelo Paulo',
