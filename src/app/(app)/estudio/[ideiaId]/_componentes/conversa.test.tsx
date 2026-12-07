@@ -673,3 +673,20 @@ describe('texto da mensagem', () => {
     expect(screen.queryByText(/\*\*/)).toBeNull()
   })
 })
+
+describe('rolagem da conversa', () => {
+  test('abre na mensagem mais recente', () => {
+    const altura = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 900,
+    })
+    try {
+      render(<Conversa tela={TELA} />)
+      expect(screen.getByTestId('rolagem-da-conversa').scrollTop).toBe(900)
+    } finally {
+      if (altura) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', altura)
+      else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight
+    }
+  })
+})

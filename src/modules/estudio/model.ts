@@ -466,8 +466,10 @@ export function esperaDaConversa(
   if (o === null) return 'Na fila, começa em instantes.'
   if (o.previsaoMs !== null) {
     const falta = o.desde.getTime() + o.previsaoMs - agora.getTime()
-    const min = Math.max(1, Math.ceil(falta / 60_000))
-    return `Na fila: a Fábrica termina ${o.rotulo} em ~${min} min.`
+    // previsão estourada não fica presa em "~1 min": vale o tempo que já passou
+    if (falta > 0) {
+      return `Na fila: a Fábrica termina ${o.rotulo} em ~${Math.ceil(falta / 60_000)} min.`
+    }
   }
   const ha = Math.max(1, Math.floor((agora.getTime() - o.desde.getTime()) / 60_000))
   return `Na fila: a Fábrica está em ${o.rotulo} há ${ha} min.`

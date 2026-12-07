@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useActionState, useEffect, useState } from 'react'
+import { useActionState, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BookOpen, FolderArchive, Mic, PanelRight, Scale, Shield } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { ListaDoQueNaoEntrou } from '@/app/(app)/estudio/_componentes/anexo'
@@ -316,6 +316,16 @@ export function Conversa({
     return () => clearInterval(t)
   }, [esperando, router])
 
+  // a conversa abre na mensagem mais recente e acompanha as novas, enquanto o dono estiver lá embaixo; se ele
+  // subiu para ler algo antigo, a chegada de uma mensagem não o tira de onde está
+  const rolagem = useRef<HTMLDivElement>(null)
+  const noFim = useRef(true)
+  const ultima = tela.mensagens.at(-1)?.id
+  useLayoutEffect(() => {
+    const el = rolagem.current
+    if (el && noFim.current) el.scrollTop = el.scrollHeight
+  }, [ultima, tela.espera])
+
   const pendencias = painel.pendencias.length
   const configurar = `/estudio/nova?ideia=${ideia.id}`
   const fechada = ideia.estado === 'consolidada' || ideia.estado === 'arquivada'
@@ -358,7 +368,15 @@ export function Conversa({
           />
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6">
+        <div
+          ref={rolagem}
+          data-testid="rolagem-da-conversa"
+          onScroll={(e) => {
+            const el = e.currentTarget
+            noFim.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+          }}
+          className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-5 sm:px-6"
+        >
           <FaixaDoRoteiro ideiaId={ideia.id} faixa={faixa} />
           {tela.mensagens.map((m) => (
             <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
