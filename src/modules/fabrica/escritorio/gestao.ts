@@ -1,7 +1,7 @@
 // Dados da sala de gestão de um andar: indicadores, previsão de entrega, tempo de cada parte e tempo por etapa.
 // Puro: o retrato, o histórico e o relógio vêm de fora.
 import type { RetratoV2 } from '../contrato'
-import type { Andar, SituacaoDaParte } from './model'
+import { type Andar, contaNoPlano, type SituacaoDaParte } from './model'
 import type { HistoricoDaFabrica } from './intervalos'
 import {
   amostras,
@@ -65,7 +65,8 @@ export function montarGestao(e: EntradaDaGestao): DadosDaGestao {
   const raias = new Map(plano.fases.flatMap((f) => f.raias).map((r) => [r.id, r]))
   const partes = andar.fases.flatMap((f) => f.partes)
   const restantes: ParteRestante[] = partes
-    .filter((p) => p.situacao !== 'entregue')
+    // a parte cancelada (fora da fila) não é trabalho que falta: ninguém vai fazê-la
+    .filter((p) => p.situacao !== 'entregue' && contaNoPlano(p))
     .map((p) => {
       const r = raias.get(p.raia)
       const emExecucao = p.situacao === 'execucao' || p.situacao === 'revisao'

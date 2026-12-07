@@ -4,12 +4,16 @@ import type { RetratoRecebido } from '../queries'
 import exemploV1 from '../retrato-exemplo.json'
 import exemploV2 from '../retrato-exemplo-v2.json'
 import {
+  contaNoPlano,
   contarEstados,
   type DemandaDaTela,
   type Escritorio,
+  estadoDoParticipante,
   grupoDoEstado,
   type LinhaDoHistorico,
+  lugarDaCaixa,
   montarEscritorio,
+  situacaoDaParte,
 } from './model'
 
 const AGORA = new Date('2026-11-21T02:05:00Z')
@@ -615,5 +619,51 @@ describe('recepção com tipo, projeto e urgência', () => {
       ['d', false],
       ['e', false],
     ])
+  })
+})
+
+describe('parte cancelada (PR de sessão devolvido, plano refeito)', () => {
+  const raia = (situacao: string, estado: string) =>
+    ({ situacao, estado }) as unknown as Parameters<typeof estadoDoParticipante>[1]
+
+  test('aparece como fora da fila, não como "na fila"', () => {
+    expect(situacaoDaParte('cancelada')).toBe('fora')
+    expect(situacaoDaParte('pendente')).toBe('fila')
+    expect(situacaoDaParte('bloqueada')).toBe('fila')
+    expect(lugarDaCaixa('cancelada')).toBe('fila')
+  })
+
+  test('não deixa boneco em falha contando como trabalhando', () => {
+    expect(estadoDoParticipante(undefined, raia('cancelada', 'falhou'), AGORA)).toBe('livre')
+    expect(grupoDoEstado(estadoDoParticipante(undefined, raia('cancelada', 'falhou'), AGORA))).toBe(
+      'livre',
+    )
+    expect(estadoDoParticipante(undefined, raia('bloqueada', 'falhou'), AGORA)).toBe('falha')
+  })
+
+  test('não conta no total do plano nem impede a fase de ficar feita', () => {
+    const retrato = v2()
+    const fases = retrato.planos[0]!.fases
+    const raias = fases.flatMap((f) => f.raias)
+    for (const r of raias) {
+      r.situacao = 'mergeada'
+      r.estado = 'concluida'
+    }
+    // uma parte cancelada ao lado das entregues: sai da conta e as outras fecham a fase
+    const fase = fases[0]!
+    fase.raias.push({
+      ...structuredClone(fase.raias[0]!),
+      id: 'parte-cancelada',
+      situacao: 'cancelada',
+      estado: 'falhou',
+    })
+    const andar = montarEscritorio(
+      { recebido: recebido(retrato), demandas: [demanda()], titulos: {}, historico: [] },
+      AGORA,
+    ).andares[0]!
+    expect(andar.progresso.partes).toEqual([raias.length, raias.length])
+    expect(andar.fases.find((f) => f.id === fase.id)!.situacao).toBe('feita')
+    expect(contaNoPlano({ situacao: 'fora' })).toBe(false)
+    expect(contaNoPlano({ situacao: 'fila' })).toBe(true)
   })
 })

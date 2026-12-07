@@ -98,7 +98,7 @@ async function refazerTravasDeCodigo(agora: Date): Promise<number> {
 /** Bloqueia as etapas que estouraram o orçamento e manda refazer as travas de código; devolve quantas. */
 export async function aplicarOrcamentos(agora: Date): Promise<number> {
   const etapas = await db.etapaOperacional.findMany({
-    // o PR de sessão (externa, F2b) não roda o agente: fica fora do orçamento
+    // o PR de sessão (externa, F2b) fica fora do orçamento: a correção dele tem teto próprio (devolverASessao)
     where: { estado: { in: EM_ANDAMENTO }, tipo: 'implementacao', externa: false },
     select: {
       id: true,

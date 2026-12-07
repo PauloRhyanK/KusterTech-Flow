@@ -7,8 +7,13 @@ import type { Historico } from './previsao'
 
 const AGORA = new Date('2026-11-21T02:05:00Z')
 
-function cenario(historico: Historico[], gastoRegistrado?: number) {
+function cenario(
+  historico: Historico[],
+  gastoRegistrado?: number,
+  mudar: (r: RetratoV2) => void = () => {},
+) {
   const retrato = structuredClone(exemploV2) as unknown as RetratoV2
+  mudar(retrato)
   const andar = montarEscritorio(
     {
       recebido: { retrato, versaoOriginal: 2, geradoEm: AGORA, recebidoEm: AGORA },
@@ -50,6 +55,16 @@ const historico = (minutos: number) =>
   }))
 
 describe('sala de gestão', () => {
+  test('parte cancelada (fora da fila) não entra no que falta', () => {
+    const antes = cenario(historico(60))
+    const depois = cenario(historico(60), undefined, (r) => {
+      for (const f of r.planos[0]!.fases)
+        for (const raia of f.raias) if (raia.id === 'kit-base') raia.situacao = 'cancelada'
+    })
+    expect(antes.faltam).toBeGreaterThan(0)
+    expect(depois.faltam).toBe(antes.faltam - 1)
+  })
+
   test('sem base: sem horário de entrega', () => {
     const g = cenario([])
     expect(g.semBase).toBe(true)

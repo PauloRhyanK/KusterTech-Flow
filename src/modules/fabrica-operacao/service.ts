@@ -2201,7 +2201,7 @@ export async function pegarTarefa(
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
         const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel)) && escolhaDa(grupo[i]!) !== null
-        // F2b: no PR de uma sessão o agente só roda para resolver o conflito com a base (a correção é da sessão)
+        // F2b: no PR de uma sessão o agente roda quando há pedido (conflito com a base ou correção da revisão)
         const doAgente = rodaNoAgente(grupo[i]!)
         if (elegiveis.has(et.id) && doAgente && perfilOk && (espera === null || espera <= agora)) {
           candidatas.push(et)

@@ -285,7 +285,7 @@ describe('voltaDaTravaDeAmbiente', () => {
       motivo: NA_EXECUCAO,
       temPr: true,
       externa: true,
-      resolvendoConflito: true,
+      comOAgente: true,
     }
     expect(voltaDaTravaDeAmbiente({ ...e, bloqueadaEm: ha(1) }, 0, AGORA)).toBeNull()
     expect(voltaDaTravaDeAmbiente({ ...e, bloqueadaEm: velha }, 0, AGORA)).toMatchObject({

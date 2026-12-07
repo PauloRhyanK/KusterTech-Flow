@@ -114,7 +114,7 @@ describe('aparelho da Fábrica', () => {
 
   test('vaga inválida ou token desconhecido não autentica nem cria worker', async () => {
     const { token } = await criarAparelho(admin, 'mac', true)
-    for (const sufixo of ['', '.0', '.9', '.x']) {
+    for (const sufixo of ['', '.0', '.13', '.x']) {
       expect(await autenticarWorker(`Bearer ${token}${sufixo}`)).toBeNull()
     }
     expect(await autenticarWorker('Bearer fa_naoexiste.1')).toBeNull()

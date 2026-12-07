@@ -523,7 +523,7 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   const resposta = (retomada.dados as { resposta?: unknown } | null)?.resposta
   for (const e of travadas) {
     if (e.externa) {
-      // F2b: o PR de sessão nunca volta ao agente
+      // F2b: travado no Decidir, o PR de sessão não volta ao agente pela retomada do dono
       const destino = retomadaDaExterna(typeof resposta === 'string' ? resposta : null)
       await db.etapaOperacional.updateMany({
         where: { id: e.id, estado: 'bloqueada' },

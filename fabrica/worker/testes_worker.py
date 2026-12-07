@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import subprocess
+import time
 import tempfile
 import threading
 import unittest
@@ -249,6 +250,191 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((r["tipo"], r["motivo"]), ("sem_pr", "sem_mudancas"))
         self.assertTrue(r["resumo"].startswith("pronto"))  # o que o agente disse vai junto
         self.assertEqual(gh.abertos, [])
+
+    # ---- o agente que para no prazo guarda o que fez; a tentativa seguinte continua dali
+
+    def _parar_no_prazo(self, w, motivo="prazo de 3600 s estourado"):
+        """O agente trabalha (o falso escreve o arquivo) e o adaptador devolve a falha no lugar da saída."""
+        original, pedidos = w.rodar, []
+
+        def rodar(cmd, *a, **kw):
+            pedidos.append(cmd)
+            original(cmd, *a, **kw)
+            return adaptador_claude.Saida("falha_tecnica", motivo=motivo)
+
+        w.rodar = rodar
+        return pedidos
+
+    def test_prazo_estourado_sem_pr_guarda_o_que_foi_feito_no_ramo_e_nao_abre_pr(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+        r = f.enviados[0][1]["resultado"]
+        self.assertEqual(r["tipo"], "falha_tecnica")
+        self.assertTrue(r["motivo"].startswith("prazo de 3600 s estourado"))
+        self.assertIn("ficou guardado", r["motivo"])
+        self.assertEqual(gh.abertos, [])
+        # no ramo de reserva, nunca na branch da etapa: a reconciliação abriria PR do trabalho pela metade
+        self.assertIn("feito.txt", git("show", "--name-only", "--format=", "fabrica/22222222-parcial", cwd=self.remoto))
+        self.assertEqual(git("branch", "--list", "fabrica/22222222", cwd=self.remoto).strip(), "")
+
+    def test_reconciliar_depois_do_parcial_nao_abre_pr_do_trabalho_pela_metade(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+
+        class GitHubDoRemoto(GitHubFalso):
+            def branch_existe(inner, repo, branch):
+                return git("branch", "--list", branch, cwd=self.remoto).strip() != ""
+
+        gh2 = GitHubDoRemoto()
+        f2 = FlowFalso([tarefa(tipo="reconciliar", execucaoId="11111111-aaaa-4bbb-8ccc-000000000009")])
+        self.worker(f2, gh2).ciclo()
+        self.assertEqual(f2.enviados[0][1]["resultado"]["tipo"], "falha_tecnica")
+        self.assertEqual(gh2.abertos, [])
+
+    def test_tentativa_seguinte_continua_do_que_ficou_guardado_e_entrega_mesmo_sem_mudar_nada(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+        seguinte = tarefa(execucaoId="11111111-aaaa-4bbb-8ccc-000000000009", instrucoes="nada a fazer")
+        f2 = FlowFalso([seguinte])
+        w2 = self.worker(f2, gh)
+        pedidos, original = [], w2.rodar
+        w2.rodar = lambda cmd, *a, **kw: (pedidos.append(cmd), original(cmd, *a, **kw))[1]
+        w2.ciclo()
+        self.assertEqual(f2.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": "https://github.com/dono/repo/pull/9"})
+        texto = " ".join(pedidos[0])
+        self.assertIn("Continue de onde ela parou", texto)
+        self.assertIn("- feito.txt", texto)
+        # a entrega foi para a branch da etapa e a reserva saiu
+        self.assertIn("feito.txt", git("show", "--name-only", "--format=", "fabrica/22222222", cwd=self.remoto))
+        self.assertEqual(git("branch", "--list", "fabrica/22222222-parcial", cwd=self.remoto).strip(), "")
+
+    def test_retomada_sem_mudanca_nova_passa_pela_checagem_rapida_e_entrega(self):
+        self.com_config(verificacao={"imagem": "node:22"}, checagemRapida={"comando": "checa $ARQUIVOS", "prazo": 300})
+        conferidos = []
+
+        def verificador(pasta, sha, comando, conteiner=None):
+            conferidos.append(comando)
+            return {"codigo": 0, "saida": ""}
+
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker_com(f, gh, verificador, [])
+        self._parar_no_prazo(w)
+        w.ciclo()
+        self.assertEqual(conferidos, [])  # parou no prazo antes da checagem
+        f2 = FlowFalso([tarefa(execucaoId="11111111-aaaa-4bbb-8ccc-000000000009", instrucoes="nada a fazer")])
+        self.worker_com(f2, gh, verificador, []).ciclo()
+        self.assertEqual(f2.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": "https://github.com/dono/repo/pull/9"})
+        self.assertEqual(len(conferidos), 1)
+        self.assertIn("feito.txt", conferidos[0])
+
+    def _reserva_no_remoto(self, nome, dias):
+        semente = self.remoto.parent / "semente"
+        quando = f"{int(time.time()) - dias * 86400} +0000"
+        git("checkout", "-q", "-b", nome, "main", cwd=semente)
+        (semente / "meio.txt").write_text("pela metade\n")
+        git("add", "meio.txt", cwd=semente)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "parcial"], cwd=semente, check=True,
+            env={**os.environ, "GIT_COMMITTER_DATE": quando, "GIT_AUTHOR_DATE": quando},
+        )
+        git("push", "-q", "origin", nome, cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+
+    def test_entrega_apaga_reservas_paradas_de_outras_etapas_e_deixa_as_recentes(self):
+        self._reserva_no_remoto("fabrica/aaaaaaaa-parcial", dias=10)
+        self._reserva_no_remoto("fabrica/bbbbbbbb-parcial", dias=1)
+        # ramos de pessoas e de sessões que terminam igual nunca são da Fábrica: ficam, mesmo parados
+        de_gente = ("feat/pagamento-parcial", "fabrica/entrega-parcial", "outro/aaaaaaaa-parcial", "x-fabrica/aaaaaaaa-parcial")
+        for ramo in de_gente:
+            self._reserva_no_remoto(ramo, dias=10)
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        ramos = [r.strip() for r in git("branch", "--list", cwd=self.remoto).splitlines()]
+        self.assertNotIn("fabrica/aaaaaaaa-parcial", ramos)
+        self.assertIn("fabrica/bbbbbbbb-parcial", ramos)
+        for ramo in de_gente:
+            self.assertIn(ramo, ramos)
+
+    def test_etapa_com_ramo_de_sessao_nunca_cria_reserva(self):
+        f, gh = FlowFalso([tarefa(branch="feat/sessao")]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "prazo de 3600 s estourado"})
+        self.assertEqual(git("branch", "--list", "*parcial*", cwd=self.remoto).strip(), "")
+
+    def test_reserva_ignorada_porque_a_branch_ja_existia_sai_na_entrega(self):
+        self._reserva_no_remoto("fabrica/22222222-parcial", dias=0)
+        self._reserva_no_remoto("fabrica/22222222", dias=0)
+        f, gh = FlowFalso([tarefa(instrucoes="ESCREVE mais")]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(git("branch", "--list", "fabrica/22222222-parcial", cwd=self.remoto).strip(), "")
+
+    def test_segundo_prazo_estourado_acumula_na_reserva(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+        f2 = FlowFalso([tarefa(execucaoId="11111111-aaaa-4bbb-8ccc-000000000009", instrucoes="ESCREVE mais")])
+        w2 = self.worker(f2, gh)
+        self._parar_no_prazo(w2)
+        w2.ciclo()
+        self.assertTrue(f2.enviados[0][1]["resultado"]["motivo"].startswith("prazo de 3600 s estourado"))
+        self.assertEqual(gh.abertos, [])
+        self.assertEqual(git("branch", "--list", "fabrica/22222222", cwd=self.remoto).strip(), "")
+
+    def test_falha_que_nao_e_o_prazo_nao_guarda_nada(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w, motivo="o agente caiu")
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "o agente caiu"})
+        self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
+
+    def test_prazo_estourado_com_a_chave_no_pacote_nao_guarda(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        original = w.workspace.tem_mudancas
+
+        def com_a_chave(copia):
+            raise workspace.ChaveNoPacote("pacote com a chave de API")
+
+        w.workspace.tem_mudancas = com_a_chave
+        w.ciclo()
+        w.workspace.tem_mudancas = original
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "prazo de 3600 s estourado"})
+        self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
+
+    def test_prazo_estourado_na_correcao_de_um_pr_nao_empurra_trabalho_pela_metade(self):
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        antes = git("rev-parse", "fabrica/22222222", cwd=self.remoto)
+        correcao = tarefa(execucaoId="11111111-aaaa-4bbb-8ccc-000000000009", prUrl="https://github.com/dono/repo/pull/9",
+                          instrucoes="ESCREVE outro", correcao="falta teste")
+        f2 = FlowFalso([correcao])
+        w2 = self.worker(f2, gh)
+        self._parar_no_prazo(w2)
+        w2.ciclo()
+        self.assertEqual(f2.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "prazo de 3600 s estourado"})
+        self.assertEqual(git("rev-parse", "fabrica/22222222", cwd=self.remoto), antes)
+
+    def test_prazo_estourado_com_arquivo_protegido_nao_guarda(self):
+        self.com_config(protegidos=["feito.txt"])
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "prazo de 3600 s estourado"})
+        self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
 
     # ---- F1 da esteira: escopo e checagem rápida antes do push
 

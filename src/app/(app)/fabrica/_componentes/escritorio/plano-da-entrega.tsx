@@ -1,7 +1,12 @@
 'use client'
 
 // Plano da entrega: uma coluna por fase, um cartão por parte (raia), um quadradinho por critério de aceite.
-import type { FaseDoPlano, Parte, SituacaoDaParte } from '@/modules/fabrica/escritorio/model'
+import {
+  contaNoPlano,
+  type FaseDoPlano,
+  type Parte,
+  type SituacaoDaParte,
+} from '@/modules/fabrica/escritorio/model'
 import { cn } from '@/lib/utils'
 import { Boneco } from './pixel'
 
@@ -10,6 +15,7 @@ export const ROTULO_DA_SITUACAO: Record<SituacaoDaParte, string> = {
   execucao: 'Em execução',
   revisao: 'Em revisão',
   entregue: 'Entregue ✓',
+  fora: 'Fora da fila',
 }
 
 const TOM_DA_SITUACAO: Record<SituacaoDaParte, string> = {
@@ -17,6 +23,7 @@ const TOM_DA_SITUACAO: Record<SituacaoDaParte, string> = {
   execucao: 'bg-tonal-informacao',
   revisao: 'bg-tonal-execucao',
   entregue: 'bg-tonal-sucesso',
+  fora: 'bg-tonal-neutro',
 }
 
 const COR_DA_MARCA = {
@@ -26,7 +33,7 @@ const COR_DA_MARCA = {
 }
 
 export function totaisDoPlano(fases: FaseDoPlano[]) {
-  const partes = fases.flatMap((f) => f.partes)
+  const partes = fases.flatMap((f) => f.partes).filter(contaNoPlano)
   const criterios = partes.flatMap((p) => p.criterios)
   return {
     entregues: partes.filter((p) => p.situacao === 'entregue').length,
@@ -140,7 +147,7 @@ export function PlanoDaEntrega({
               <h4 className="flex items-center justify-between text-xs font-semibold tracking-wide text-text-primary uppercase">
                 {i + 1} · {f.id}
                 <small className="text-[10px] font-semibold tracking-normal text-text-secondary normal-case">
-                  {entregues}/{f.partes.length}
+                  {entregues}/{f.partes.filter(contaNoPlano).length}
                 </small>
               </h4>
               {f.partes.map((p) => (
