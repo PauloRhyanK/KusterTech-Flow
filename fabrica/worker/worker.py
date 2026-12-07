@@ -617,6 +617,7 @@ class Worker:
             c = self.flow.pegar_conserto()
             if c is None:
                 return "sem_tarefa"
+            self._marcar_ocupado(True)  # o `ciclo` tira a marca no fim
             self._orcamento = self._custo = None  # o conserto nunca herda o orçamento de uma tarefa
             self._definir_chave(None)  # nem a chave
             cancelar = threading.Event()
