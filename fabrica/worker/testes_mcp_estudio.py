@@ -1,0 +1,104 @@
+import json
+import os
+import socket
+import tempfile
+import threading
+import unittest
+
+import mcp_estudio
+
+
+class SocketFalso:
+    def __init__(self, resposta):
+        self.pasta = tempfile.mkdtemp()
+        self.caminho = os.path.join(self.pasta, "f.sock")
+        self.resposta = resposta
+        self.recebidos = []
+        self.servidor = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.servidor.bind(self.caminho)
+        self.servidor.listen(5)
+        self.fio = threading.Thread(target=self._servir, daemon=True)
+        self.fio.start()
+
+    def _servir(self):
+        while True:
+            try:
+                conexao, _ = self.servidor.accept()
+            except OSError:
+                return
+            with conexao:
+                dados = b""
+                while not dados.endswith(b"\n"):
+                    pedaco = conexao.recv(65536)
+                    if not pedaco:
+                        break
+                    dados += pedaco
+                self.recebidos.append(json.loads(dados))
+                conexao.sendall((json.dumps(self.resposta) + "\n").encode())
+
+    def fechar(self):
+        self.servidor.close()
+
+
+def chamada(nome, argumentos, identificador=2):
+    return {"jsonrpc": "2.0", "id": identificador, "method": "tools/call",
+            "params": {"name": nome, "arguments": argumentos}}
+
+
+class McpEstudioTest(unittest.TestCase):
+    def test_initialize_e_lista_as_ferramentas(self):
+        r = mcp_estudio.tratar({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2025-03-26"}})
+        self.assertEqual(r["result"]["protocolVersion"], "2025-03-26")
+        self.assertEqual(r["result"]["capabilities"], {"tools": {}})
+        self.assertEqual(r["result"]["serverInfo"]["name"], "flow-estudio")
+        self.assertIsNone(mcp_estudio.tratar({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        lista = mcp_estudio.tratar({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
+        nomes = {f["name"] for f in lista}
+        self.assertEqual(nomes, {
+            "propor_decisao", "abrir_pendencia", "registrar_material", "perguntar", "gravar_tela", "gravar_diagrama",
+            "ler_material", "conhecimento", "demandas_parecidas", "ler_projeto", "chamar_especialista"})
+        decisao = next(f for f in lista if f["name"] == "propor_decisao")
+        self.assertEqual(decisao["inputSchema"]["properties"]["texto"]["maxLength"], 500)
+
+    def test_call_repassa_ao_socket_e_devolve_o_resultado(self):
+        falso = SocketFalso({"resultado": {"id": "d1"}})
+        self.addCleanup(falso.fechar)
+        r = mcp_estudio.tratar(chamada("propor_decisao", {"texto": "x"}), falso.caminho)
+        self.assertEqual(falso.recebidos, [{"nome": "propor_decisao", "entrada": {"texto": "x"}}])
+        self.assertNotIn("isError", r["result"])
+        self.assertEqual(json.loads(r["result"]["content"][0]["text"]), {"id": "d1"})
+
+    def test_erro_do_flow_vira_isError(self):
+        falso = SocketFalso({"erro": "texto vazio"})
+        self.addCleanup(falso.fechar)
+        r = mcp_estudio.tratar(chamada("abrir_pendencia", {"texto": ""}), falso.caminho)
+        self.assertTrue(r["result"]["isError"])
+        self.assertEqual(json.loads(r["result"]["content"][0]["text"]), {"erro": "texto vazio"})
+
+    def test_ferramenta_desconhecida_vira_erro_sem_ir_ao_socket(self):
+        falso = SocketFalso({"resultado": 1})
+        self.addCleanup(falso.fechar)
+        r = mcp_estudio.tratar(chamada("apagar_tudo", {}), falso.caminho)
+        self.assertTrue(r["result"]["isError"])
+        self.assertEqual(falso.recebidos, [])
+
+    def test_socket_fora_vira_erro_legivel(self):
+        r = mcp_estudio.tratar(chamada("perguntar", {"texto": "?"}), "/nao/existe.sock")
+        self.assertTrue(r["result"]["isError"])
+        self.assertIn("não responderam", r["result"]["content"][0]["text"])
+
+    def test_servir_le_linhas_e_ignora_notificacoes(self):
+        import io
+
+        entrada = io.StringIO(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
+                              + json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}) + "\nlixo\n")
+        saida = io.StringIO()
+        mcp_estudio.servir(entrada, saida)
+        linhas = [json.loads(x) for x in saida.getvalue().splitlines()]
+        self.assertEqual(linhas[0]["id"], 7)
+        self.assertEqual(linhas[1]["error"]["code"], -32700)
+
+
+if __name__ == "__main__":
+    unittest.main()
