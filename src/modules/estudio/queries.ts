@@ -767,7 +767,10 @@ export async function obterConversa(
         autor === 'dono'
           ? (usuarios.get(m.usuarioId ?? '') ?? 'Você')
           : autor === 'parceiro'
-            ? ((modelo ? nomeDoModelo(modelo) : null) ?? parceiroRotulo)
+            ? // a sessão ao vivo grava o id do modelo da conta (`claude-opus-5-5`): vale o parceiro da ideia
+              doTurno && objeto(doTurno.resultado).via === 'sessao'
+              ? parceiroRotulo
+              : ((modelo ? nomeDoModelo(modelo) : null) ?? parceiroRotulo)
             : (rotulo ?? 'Estúdio'),
       audio,
       ferramentas,

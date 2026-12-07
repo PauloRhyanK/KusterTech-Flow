@@ -19,6 +19,8 @@ import { LIMITE_DO_DIAGRAMA } from './contrato'
 import { mascararSegredos } from './especialistas'
 import { aplicarFerramentaDaSessao } from './ferramentas-da-sessao'
 import {
+  ateSeqRespondido,
+  ESTADO_NA_FILA,
   fecharRespostaOrfa,
   gravarMensagemDoParceiro,
   json,
@@ -80,6 +82,10 @@ const MAX_ABERTAS = 50
 
 const corpoSchema = z.strictObject({
   abertas: z.array(z.string().uuid()).max(MAX_ABERTAS),
+  /** As ideias que esperam vaga no atendente: a tela mostra "Na fila do parceiro". */
+  esperando: z.array(z.string().uuid()).max(MAX_ABERTAS).optional(),
+  /** Primeira chamada depois de o atendente subir: o entregue e não respondido volta para a entrega. */
+  inicio: z.boolean().optional(),
 })
 
 /** O worker do atendente: token válido e nome `oficina-estudio`. Cada chamada grava o sinal dele. */
@@ -120,14 +126,18 @@ export async function proximasDoAtendente(
     if ('erro' in lido) return lido.erro
     await registrarContas(atendente.id, contas, agora)
     const abertas = new Set(lido.dados.abertas)
+    const esperando = new Set(lido.dados.esperando ?? [])
+    let reentregar = lido.dados.inicio === true
     const inicio = Date.now()
     const fim = inicio + esperaMs
     for (;;) {
       // a hora lógica anda com a espera (as marcas de entrega)
       const agoraDaVolta = new Date(agora.getTime() + (Date.now() - inicio))
-      const r = await db.$transaction((tx) => colher(tx, atendente.id, abertas, agoraDaVolta), {
+      const volta = { abertas, esperando, reentregar }
+      const r = await db.$transaction((tx) => colher(tx, atendente.id, volta, agoraDaVolta), {
         timeout: 15_000,
       })
+      reentregar = false
       const resto = fim - Date.now()
       if (r.mensagens.length + r.fechar.length + r.parar.length > 0 || resto <= 0) {
         return { status: 200, corpo: r }
@@ -146,13 +156,25 @@ type LinhaDaMensagem = {
   fonteId: string | null
 }
 
-/** Uma volta da espera, numa transação: marca as mensagens entregues e zera os pedidos de parar. */
+/** As ideias na sessão ao vivo (em conversa, interruptor ligado, parceiro Claude), para as consultas cruas. */
+const NA_SESSAO = Prisma.sql`i."estado" = 'explorando' AND i."sessaoAoVivo" = true
+  AND i."parceiro" LIKE 'claude:%'`
+/** O maior `ateSeq` dos turnos `conversar` que não falharam (ver `ateSeqRespondido`). */
+const RESPONDIDO = Prisma.sql`(SELECT MAX(t."ateSeq") FROM "TurnoDePlanejamento" t
+  WHERE t."ideiaId" = i."id" AND t."finalidade" = 'conversar' AND t."falhou" = false)`
+
+/**
+ * Uma volta da espera, numa transação: marca as mensagens entregues e zera os pedidos de parar. `reentregar`
+ * (início do atendente): o entregue e ainda não respondido volta para a entrega. O que um turno da fila já
+ * respondeu (a reserva) conta como entregue e não vai ao atendente.
+ */
 async function colher(
   tx: Tx,
   atendenteId: string,
-  abertas: ReadonlySet<string>,
+  v: { abertas: ReadonlySet<string>; esperando: ReadonlySet<string>; reentregar: boolean },
   agora: Date,
 ): Promise<ProximasDoAtendente> {
+  const { abertas } = v
   // a mesma trava do turno da fila: a conta escolhida para abrir não corre com outro turno
   await tx.$executeRaw(TRAVA_DO_PLANEJAMENTO)
   const parar = (
@@ -172,6 +194,26 @@ async function colher(
     const i = lidas.find((l) => l.id === id)
     return i === undefined || !naSessao(i)
   })
+
+  await marcarNaFila(
+    tx,
+    [...v.esperando].filter((id) => !fechar.includes(id) && abertas.has(id)),
+    agora,
+  )
+  if (v.reentregar) {
+    await tx.$executeRaw`
+      UPDATE "MensagemDaIdeia" m SET "entregueAoAtendenteEm" = NULL
+      FROM "Ideia" i
+      WHERE i."id" = m."ideiaId" AND ${NA_SESSAO}
+        AND m."autor" = 'dono' AND m."entregueAoAtendenteEm" IS NOT NULL
+        AND m."seq" > COALESCE(${RESPONDIDO}, 0)`
+  }
+  await tx.$executeRaw`
+    UPDATE "MensagemDaIdeia" m SET "entregueAoAtendenteEm" = ${agora}
+    FROM "Ideia" i
+    WHERE i."id" = m."ideiaId" AND ${NA_SESSAO}
+      AND m."autor" = 'dono' AND m."entregueAoAtendenteEm" IS NULL
+      AND m."seq" <= ${RESPONDIDO}`
 
   // mensagens do dono não entregues, das ideias na sessão (o atendente está no ar: é ele quem pede)
   const linhas = await tx.$queryRaw<LinhaDaMensagem[]>`
@@ -216,6 +258,30 @@ async function colher(
     })
   }
   return { mensagens, fechar, parar }
+}
+
+/** A ideia que espera vaga ganha a linha "Na fila do parceiro"; uma resposta de verdade em curso não muda. */
+async function marcarNaFila(tx: Tx, ideias: string[], agora: Date): Promise<void> {
+  for (const ideiaId of ideias) {
+    const atual = await tx.respostaAoVivo.findUnique({
+      where: { ideiaId },
+      select: { estado: true },
+    })
+    if (atual === null) {
+      await tx.respostaAoVivo.create({
+        data: {
+          ideiaId,
+          estado: ESTADO_NA_FILA,
+          versao: 1,
+          iniciadaEm: agora,
+          ultimoEventoEm: agora,
+        },
+      })
+    } else if (atual.estado === ESTADO_NA_FILA) {
+      // o sinal: a linha não vira "sem sinal" enquanto a ideia espera
+      await tx.respostaAoVivo.update({ where: { ideiaId }, data: { ultimoEventoEm: agora } })
+    }
+  }
 }
 
 async function abertura(
@@ -282,7 +348,10 @@ const ferramentaSchema = z.strictObject({
 const fecharSchema = z.strictObject({
   ideiaId: z.uuid(),
   texto: textoLivre(MAX_TEXTO_DA_RESPOSTA),
-  sessaoClaude: z.string().trim().min(1).max(200),
+  /** Só quando a sessão existiu: sem ela, a sessão guardada na ideia fica como está. */
+  sessaoClaude: z.string().trim().min(1).max(200).optional(),
+  /** As mensagens do dono que esta resposta recebeu (escritas antes de ela começar): o `ateSeq` do turno. */
+  mensagemIds: z.array(z.uuid()).max(200).optional(),
   conta: z.string().trim().min(1).max(100),
   modelo: z.string().trim().min(1).max(100),
   custoUsd: z.number().finite().min(0).max(10_000).optional(),
@@ -449,18 +518,16 @@ export async function fecharRespostaDoAtendente(
         mascararSegredos(f.texto) +
         (f.erro === undefined ? '' : notaDeErro(mascararSegredos(f.erro)))
       const pergunta = lerPergunta(atual?.pergunta)
-      // a última mensagem do dono que a sessão recebeu: a reserva não responde de novo o que já foi respondido
-      const entregue = await tx.mensagemDaIdeia.aggregate({
-        where: { ideiaId: f.ideiaId, autor: 'dono', entregueAoAtendenteEm: { not: null } },
-        _max: { seq: true },
-      })
+      // até onde esta resposta respondeu: a reserva não responde de novo o que já foi respondido, e o que
+      // ainda estava na entrada do processo fica para depois (nunca volta para trás)
+      const ateSeq = await ateSeqDaResposta(tx, f.ideiaId, f.mensagemIds)
       const turno = await tx.turnoDePlanejamento.create({
         data: {
           ideiaId: f.ideiaId,
           finalidade: 'conversar',
           motivo: 'mensagem',
           podePerguntar: true,
-          ateSeq: entregue._max.seq,
+          ateSeq,
           modelo: f.modelo,
           conta: f.conta,
           workerId: atendente.id,
@@ -483,10 +550,12 @@ export async function fecharRespostaDoAtendente(
         },
         agora,
       )
-      await tx.ideia.update({
-        where: { id: f.ideiaId },
-        data: { sessaoClaude: f.sessaoClaude, sessaoConta: f.conta },
-      })
+      if (f.sessaoClaude !== undefined) {
+        await tx.ideia.update({
+          where: { id: f.ideiaId },
+          data: { sessaoClaude: f.sessaoClaude, sessaoConta: f.conta },
+        })
+      }
       if (atual !== null) await tx.respostaAoVivo.delete({ where: { id: atual.id } })
 
       const [gasto, ultimoDoDono] = await Promise.all([
@@ -525,4 +594,28 @@ export async function fecharRespostaDoAtendente(
   } catch (erro) {
     return falhaInterna(erro)
   }
+}
+
+async function ateSeqDaResposta(
+  tx: Tx,
+  ideiaId: string,
+  mensagemIds: string[] | undefined,
+): Promise<bigint | null> {
+  if (mensagemIds === undefined) {
+    // atendente antigo: a última mensagem entregue
+    const entregue = await tx.mensagemDaIdeia.aggregate({
+      where: { ideiaId, autor: 'dono', entregueAoAtendenteEm: { not: null } },
+      _max: { seq: true },
+    })
+    return entregue._max.seq
+  }
+  const [recebidas, anterior] = await Promise.all([
+    tx.mensagemDaIdeia.aggregate({
+      where: { ideiaId, autor: 'dono', id: { in: mensagemIds } },
+      _max: { seq: true },
+    }),
+    ateSeqRespondido(tx, ideiaId),
+  ])
+  const seqs = [recebidas._max.seq, anterior].filter((x): x is bigint => x !== null)
+  return seqs.length === 0 ? null : seqs.reduce((m, x) => (x > m ? x : m))
 }

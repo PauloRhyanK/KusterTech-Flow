@@ -208,15 +208,28 @@ async function ler(
   await tx.consultaDeConhecimento.create({
     data: { finalidade: 'estudio', termos: r.termos, resultados: r.refs, criadaEm: agora },
   })
-  const passo =
-    pedido.ferramenta === 'ler_material'
-      ? `Leu ${pedido.caminhos.map((c) => c.caminho).join(', ')}`
-      : pedido.ferramenta === 'ler_projeto'
-        ? `Leu o projeto${pedido.caminhos.length > 0 ? `: ${pedido.caminhos.join(', ')}` : ''}`
-        : pedido.ferramenta === 'conhecimento'
-          ? `Consultou o conhecimento: "${pedido.consulta}"`
-          : `Buscou demandas parecidas: "${pedido.consulta}"`
-  return { resultado: r.resultado, passo: mascararSegredos(curto(passo, 160)), refs: r.refs }
+  return {
+    resultado: r.resultado,
+    passo: mascararSegredos(curto(passoDaLeitura(pedido), 160)),
+    refs: r.refs,
+  }
+}
+
+/**
+ * O passo de uma leitura na resposta ao vivo. `ler_projeto` na sessão só confirma os repositórios liberados do
+ * projeto (não lê arquivos): o passo diz isso, sem citar caminhos.
+ */
+export function passoDaLeitura(pedido: PedidoDeFerramenta): string {
+  switch (pedido.ferramenta) {
+    case 'ler_material':
+      return `Leu ${pedido.caminhos.map((c) => c.caminho).join(', ')}`
+    case 'ler_projeto':
+      return 'Conferiu os repositórios do projeto'
+    case 'conhecimento':
+      return `Consultou o conhecimento: "${pedido.consulta}"`
+    default:
+      return `Buscou demandas parecidas: "${pedido.consulta}"`
+  }
 }
 
 async function proporDecisao(

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { FERRAMENTAS_DA_SESSAO, lerEntradaDaFerramenta } from './ferramentas-da-sessao'
+import {
+  FERRAMENTAS_DA_SESSAO,
+  lerEntradaDaFerramenta,
+  passoDaLeitura,
+} from './ferramentas-da-sessao'
 
 // só as regras de entrada: nada aqui toca o banco
 vi.mock('@/lib/db', () => ({ db: {} }))
@@ -58,5 +62,15 @@ describe('ferramentas da sessão ao vivo: entrada', () => {
       dados: { ferramenta: 'conhecimento', consulta: 'retorno' },
     })
     expect(lerEntradaDaFerramenta('conhecimento', { consulta: '' })).toHaveProperty('erro')
+  })
+
+  it('ler_projeto na sessão só confere os repositórios: o passo não diz que leu arquivos', () => {
+    expect(
+      passoDaLeitura({
+        ferramenta: 'ler_projeto',
+        projetoId: '33333333-aaaa-4bbb-8ccc-000000000003',
+        caminhos: ['LEIA.md'],
+      }),
+    ).toBe('Conferiu os repositórios do projeto')
   })
 })

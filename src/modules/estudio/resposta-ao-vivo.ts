@@ -18,6 +18,8 @@ export interface PassoAoVivo {
 const MAX_PASSOS = 100
 
 const NOTA_DA_ORFA = 'o parceiro parou de responder'
+/** A ideia que espera vaga no atendente (no máximo 3 sessões abertas): a tela mostra a linha. */
+export const ESTADO_NA_FILA = 'Na fila do parceiro'
 
 export const notaDeErro = (erro: string) => `\n\n_Parei aqui por um erro: ${erro}._`
 
@@ -104,6 +106,18 @@ export async function gravarMensagemDoParceiro(
   }
   await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
   return mensagem.id
+}
+
+/**
+ * Até onde a conversa já foi respondida: o maior `ateSeq` dos turnos `conversar` que não falharam, inclusive o
+ * turno da fila ainda em curso (ele responde o que leu). As mensagens do dono até aí não vão ao atendente.
+ */
+export async function ateSeqRespondido(tx: Tx, ideiaId: string): Promise<bigint | null> {
+  const r = await tx.turnoDePlanejamento.aggregate({
+    where: { ideiaId, finalidade: 'conversar', falhou: false },
+    _max: { ateSeq: true },
+  })
+  return r._max.ateSeq
 }
 
 /** A resposta ao vivo da ideia, com a linha travada (o pedido de parar e a versão não se perdem). */

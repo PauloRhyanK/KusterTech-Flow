@@ -867,3 +867,176 @@ describe('sessão ao vivo: interruptor, parar, retomar e SSE', () => {
     expect(semSessao.status).toBe(401)
   })
 })
+
+describe('sessão ao vivo: revisão final (entrega, reserva e retomada)', () => {
+  let a: Ambiente
+  let atendente: { id: string; token: string }
+  let ideia: string
+  const T0 = AGORA_DO_CENARIO
+  const seg = (n: number) => new Date(T0.getTime() + n * 1_000)
+
+  beforeEach(async () => {
+    a = await prepararAmbiente('admin-revisao-final@local.test')
+    atendente = await criarWorker(a.admin, NOME_DO_ATENDENTE)
+    ideia = await ideiaEmConversa(a)
+    sessao.atual = { sujeito: a.admin }
+  })
+
+  const entrada = (corpo: object) => ({
+    authorization: `Bearer ${atendente.token}`,
+    contentType: 'application/json',
+    contentLength: null,
+    corpo: async () => JSON.stringify(corpo),
+  })
+  type Resposta = { mensagens: MensagemParaSessao[]; fechar: string[]; parar: string[] }
+  const proximas = async (corpo: object) => {
+    const r = await proximasDoAtendente(entrada(corpo), 'fabrica', T0, 50)
+    expect(r.status).toBe(200)
+    return r.corpo as Resposta
+  }
+  const fechar = (corpo: object, agora = seg(30)) =>
+    fecharRespostaDoAtendente(
+      entrada({ ideiaId: ideia, conta: 'fabrica', modelo: 'opus', ...corpo }),
+      agora,
+    )
+  const dono = () =>
+    db.mensagemDaIdeia.findMany({
+      where: { ideiaId: ideia, autor: 'dono' },
+      orderBy: { seq: 'asc' },
+    })
+  const turnoBom = (ateSeq: bigint, encerrado = true) =>
+    db.turnoDePlanejamento.create({
+      data: {
+        ideiaId: ideia,
+        finalidade: 'conversar',
+        ateSeq,
+        iniciadoEm: min(-30),
+        encerradoEm: encerrado ? min(-29) : null,
+      },
+    })
+
+  test('C2: o que a fila respondeu na reserva não volta ao atendente', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    const [primeira] = await dono()
+    // a fila respondeu a primeira (turno bom até ela) enquanto o atendente estava fora
+    await turnoBom(primeira!.seq)
+    const nova = await db.mensagemDaIdeia.create({
+      data: { ideiaId: ideia, autor: 'dono', texto: 'E o sábado?', criadaEm: min(-1) },
+    })
+    const r = await proximas({ abertas: [] })
+    expect(r.mensagens.map((m) => m.mensagemId)).toEqual([nova.id])
+    expect((await dono()).every((m) => m.entregueAoAtendenteEm !== null)).toBe(true)
+  })
+
+  test('I1a: fechar usa no ateSeq só as mensagens que a resposta recebeu', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    const [primeira] = await dono()
+    const segunda = await db.mensagemDaIdeia.create({
+      data: { ideiaId: ideia, autor: 'dono', texto: 'E o sábado?', criadaEm: min(-1) },
+    })
+    // as duas entregues; a segunda ainda está na entrada do processo
+    await db.mensagemDaIdeia.updateMany({
+      where: { ideiaId: ideia },
+      data: { entregueAoAtendenteEm: T0 },
+    })
+    const r = await fechar({ texto: 'Sobre a agenda.', mensagemIds: [primeira!.id] })
+    expect(r.status).toBe(200)
+    const turno = await db.turnoDePlanejamento.findFirstOrThrow({
+      where: { ideiaId: ideia, finalidade: 'conversar' },
+      orderBy: { iniciadoEm: 'desc' },
+    })
+    expect(turno.ateSeq).toBe(primeira!.seq)
+    expect(segunda.seq).toBeGreaterThan(primeira!.seq)
+    // a resposta seguinte (continue) sem mensagens novas não volta o ateSeq para trás
+    const r2 = await fechar({ texto: 'Sigo.', mensagemIds: [] }, seg(60))
+    expect(r2.status).toBe(200)
+    const turnos = await db.turnoDePlanejamento.findMany({
+      where: { ideiaId: ideia, finalidade: 'conversar' },
+      orderBy: { encerradoEm: 'asc' },
+    })
+    expect(turnos.map((t) => t.ateSeq)).toEqual([primeira!.seq, primeira!.seq])
+  })
+
+  test('I1b: no início, o atendente recebe de novo o que foi entregue e não respondido', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    const [primeira] = await dono()
+    await turnoBom(primeira!.seq)
+    const perdida = await db.mensagemDaIdeia.create({
+      data: {
+        ideiaId: ideia,
+        autor: 'dono',
+        texto: 'E o sábado?',
+        criadaEm: min(-1),
+        entregueAoAtendenteEm: min(-1),
+      },
+    })
+    await db.mensagemDaIdeia.update({
+      where: { id: primeira!.id },
+      data: { entregueAoAtendenteEm: min(-20) },
+    })
+    expect((await proximas({ abertas: [] })).mensagens).toEqual([])
+    const r = await proximas({ abertas: [], inicio: true })
+    expect(r.mensagens.map((m) => m.mensagemId)).toEqual([perdida.id])
+    expect(r.mensagens[0]!.abrir).not.toBeNull()
+  })
+
+  test('I2: fechar sem sessão não apaga a sessão guardada', async () => {
+    await db.ideia.update({
+      where: { id: ideia },
+      data: { sessaoAoVivo: true, sessaoClaude: 'sessao-boa', sessaoConta: 'fabrica' },
+    })
+    const r = await fechar({ texto: '', erro: 'a conta fabrica não está no atendente' })
+    expect(r.status).toBe(200)
+    expect(await db.ideia.findUniqueOrThrow({ where: { id: ideia } })).toMatchObject({
+      sessaoClaude: 'sessao-boa',
+      sessaoConta: 'fabrica',
+    })
+  })
+
+  test('I3: retomar sem resposta órfã não devolve a mensagem para entrega', async () => {
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    await db.mensagemDaIdeia.updateMany({
+      where: { ideiaId: ideia },
+      data: { entregueAoAtendenteEm: T0 },
+    })
+    await retomarAoVivo(a.admin, ideia, seg(180))
+    expect((await dono()).every((m) => m.entregueAoAtendenteEm !== null)).toBe(true)
+  })
+
+  test('I4: ligar com um turno da fila em curso deixa a mensagem com a fila', async () => {
+    const [primeira] = await dono()
+    await turnoBom(primeira!.seq, false)
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    expect((await dono()).every((m) => m.entregueAoAtendenteEm !== null)).toBe(true)
+  })
+
+  test('ideia esperando vaga mostra "Na fila do parceiro" sem apagar uma resposta de verdade', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    await db.mensagemDaIdeia.updateMany({
+      where: { ideiaId: ideia },
+      data: { entregueAoAtendenteEm: T0 },
+    })
+    await proximas({ abertas: [ideia], esperando: [ideia] })
+    const r = await db.respostaAoVivo.findUniqueOrThrow({ where: { ideiaId: ideia } })
+    expect(r.estado).toBe('Na fila do parceiro')
+    const tela = await respostaAoVivoDaIdeia(a.admin, ideia, T0)
+    expect(tela!.resposta).toMatchObject({ estado: 'Na fila do parceiro' })
+    // com a resposta já em curso, nada muda
+    await db.respostaAoVivo.update({ where: { ideiaId: ideia }, data: { estado: 'Lendo X' } })
+    await proximas({ abertas: [ideia], esperando: [ideia] })
+    expect((await db.respostaAoVivo.findUniqueOrThrow({ where: { ideiaId: ideia } })).estado).toBe(
+      'Lendo X',
+    )
+  })
+
+  test('a mensagem da sessão mostra o parceiro da ideia, não o id cru do modelo', async () => {
+    await db.ideia.update({ where: { id: ideia }, data: { sessaoAoVivo: true } })
+    const r = await fecharRespostaDoAtendente(
+      entrada({ ideiaId: ideia, conta: 'fabrica', modelo: 'claude-opus-5-5', texto: 'Oi.' }),
+      seg(30),
+    )
+    expect(r.status).toBe(200)
+    const tela = await obterConversa(a.admin, ideia, seg(31))
+    expect(tela!.mensagens.find((m) => m.texto === 'Oi.')!.quem).toBe('Claude · Opus')
+  })
+})

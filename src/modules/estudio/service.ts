@@ -12,7 +12,7 @@ import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
 import { cancelarRoteiroAberto, recusarComRoteiroAprovado } from './roteiro-service'
-import { fecharRespostaOrfa } from './resposta-ao-vivo'
+import { ateSeqRespondido, fecharRespostaOrfa } from './resposta-ao-vivo'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
@@ -567,20 +567,16 @@ export async function definirSessaoAoVivo(
     if (ligada) exigirConversa(ideia.estado)
     await tx.ideia.update({ where: { id: ideiaId }, data: { sessaoAoVivo: ligada } })
     if (ligada) {
-      // só o que a conversa já respondeu (até o último turno bom) não volta ao atendente; a mensagem do dono
-      // ainda sem resposta fica para ele, que abre a sessão com ela
-      const ultimoBom = await tx.turnoDePlanejamento.findFirst({
-        where: { ideiaId, finalidade: 'conversar', falhou: false, encerradoEm: { not: null } },
-        orderBy: { iniciadoEm: 'desc' },
-        select: { ateSeq: true },
-      })
-      if (ultimoBom?.ateSeq != null) {
+      // só o que a conversa já respondeu (ou o turno da fila em curso vai responder) não volta ao atendente;
+      // a mensagem do dono ainda sem resposta fica para ele, que abre a sessão com ela
+      const respondido = await ateSeqRespondido(tx, ideiaId)
+      if (respondido !== null) {
         await tx.mensagemDaIdeia.updateMany({
           where: {
             ideiaId,
             autor: 'dono',
             entregueAoAtendenteEm: null,
-            seq: { lte: ultimoBom.ateSeq },
+            seq: { lte: respondido },
           },
           data: { entregueAoAtendenteEm: agora },
         })
@@ -602,7 +598,7 @@ export async function pedirParada(s: Sujeito, ideiaId: string): Promise<void> {
 
 /**
  * "Retomar" depois de "sem sinal": a resposta órfã vira mensagem com a nota de erro e a última mensagem do dono
- * volta para a entrega ao atendente. Com uma resposta ainda viva (com sinal), nada muda.
+ * volta para a entrega ao atendente. Sem resposta órfã (viva, com sinal, ou já fechada), nada muda.
  */
 export async function retomarAoVivo(
   s: Sujeito,
@@ -614,8 +610,7 @@ export async function retomarAoVivo(
     await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
     const ideia = await ideiaDoSujeito(tx, s, ideiaId)
     exigirConversa(ideia.estado)
-    await fecharRespostaOrfa(tx, ideiaId, agora)
-    if ((await tx.respostaAoVivo.count({ where: { ideiaId } })) > 0) return
+    if (!(await fecharRespostaOrfa(tx, ideiaId, agora))) return
     const ultima = await tx.mensagemDaIdeia.findFirst({
       where: { ideiaId, autor: 'dono' },
       orderBy: { seq: 'desc' },
