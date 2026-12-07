@@ -93,7 +93,8 @@ FERRAMENTAS: dict[str, dict] = {
         "inputSchema": _objeto({"consulta": _texto(300)}, ["consulta"]),
     },
     "ler_projeto": {
-        "description": "A árvore do repositório de um projeto do escopo e até 5 arquivos (caminhos relativos).",
+        "description": ("Confere os repositórios liberados de um projeto do escopo. Na sessão ao vivo não lê "
+                        "arquivos nem a árvore: só confirma quais repositórios existem."),
         "inputSchema": _objeto({
             "projetoId": _texto(None, description="id de escopo.projetos"),
             "caminhos": {"type": "array", "maxItems": 5, "items": _texto(300)},

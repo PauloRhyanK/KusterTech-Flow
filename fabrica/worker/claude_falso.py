@@ -19,15 +19,22 @@ def sessao_ao_vivo():
     sessao = args[args.index("--resume") + 1] if "--resume" in args else "sessao-falsa-1"
     with open("_chamadas.jsonl", "a") as f:
         f.write(json.dumps(args) + "\n")
+    if sessao == "sessao-velha":  # a sessão guardada não existe mais neste aparelho
+        print(f"No conversation found with session ID: {sessao}", file=sys.stderr, flush=True)
+        sys.exit(1)
     config = json.loads(args[args.index("--mcp-config") + 1]) if "--mcp-config" in args else {}
     caminho = ((config.get("mcpServers") or {}).get("flow-estudio") or {}).get("env", {}).get("FLOW_ESTUDIO_SOCKET")
-    custo = [0.0]
+    # o CLI soma o custo por processo e, no --resume, começa do custo guardado da sessão
+    custos = pathlib.Path("_custo_falso.json")
+    guardados = json.loads(custos.read_text()) if custos.exists() else {}
+    custo = [float(guardados.get(sessao, 0.0)) if "--resume" in args else 0.0]
 
     def sai(e):
         print(json.dumps(e), flush=True)
 
     def resultado(texto, erro=False, subtipo="success"):
         custo[0] += 0.01  # o CLI soma o custo por processo
+        custos.write_text(json.dumps({**guardados, sessao: custo[0]}))
         sai({"type": "result", "subtype": subtipo, "is_error": erro, "result": texto, "session_id": sessao,
              "total_cost_usd": round(custo[0], 4),
              "usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 1}})
@@ -69,6 +76,28 @@ def sessao_ao_vivo():
         if "trava" in texto:
             trecho("trabalhando", mid)
             travada = texto
+            continue
+        if "desenha" in texto:
+            # a ferramenta chega em trechos (input_json_delta): o caminho vem antes do conteúdo longo
+            sai({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid}}})
+            sai({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {
+                "type": "tool_use", "id": "w1", "name": "Write", "input": {}}}})
+            for parte in ('{"file_path": "/run/estudio/sa', 'ida/telas/agenda.html", "content": "<h1>', "Agenda"):
+                sai({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {
+                    "type": "input_json_delta", "partial_json": parte}}})
+            if "devagar" in texto:  # fica escrevendo até um interrupt
+                travada = texto
+                continue
+            sai({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {
+                "type": "input_json_delta", "partial_json": '</h1>"}'}}})
+            sai({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+            entrada = {"file_path": "/run/estudio/saida/telas/agenda.html", "content": "<h1>Agenda</h1>"}
+            sai({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [
+                {"type": "tool_use", "id": "w1", "name": "Write", "input": entrada}]}})
+            sai({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]}})
+            falar("desenhei", mid + "-b")
+            resultado("desenhei")
             continue
         if "cai agora" in texto:
             trecho("comecei", mid)

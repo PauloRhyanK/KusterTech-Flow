@@ -63,6 +63,15 @@ def _baixar_urllib(url, headers, destino, timeout=300):
         return e.code
 
 
+def tamanho_do_corpo(corpo: dict) -> int:
+    """Os bytes que uma rota do atendente manda (JSON em UTF-8, sem escapar acentos): o limite do Flow é sobre eles."""
+    return len(_json_da_sessao(corpo))
+
+
+def _json_da_sessao(corpo: dict) -> bytes:
+    return json.dumps(corpo, ensure_ascii=False).encode("utf-8")
+
+
 class ClienteFlow:
     def __init__(
         self, base_url: str, token: str, transporte=None, baixar=None, vaga: int | None = None,
@@ -79,13 +88,13 @@ class ClienteFlow:
 
     def _post(
         self, caminho: str, corpo: dict | None, aceitos: tuple[int, ...], recusa_definitiva: bool = False,
-        extras: dict | None = None, timeout: float | None = None,
+        extras: dict | None = None, timeout: float | None = None, utf8: bool = False,
     ) -> tuple[int, dict]:
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json", **(extras or {})}
         dados = None
         if corpo is not None:
             headers["Content-Type"] = "application/json"
-            dados = json.dumps(corpo).encode()
+            dados = _json_da_sessao(corpo) if utf8 else json.dumps(corpo).encode()
         try:
             if timeout is None:
                 status, _, bruto = self._transporte("POST", self.base + caminho, headers, dados)
@@ -107,18 +116,24 @@ class ClienteFlow:
 
     def _post_da_sessao(self, caminho: str, corpo: dict, extras: dict | None = None, timeout=None) -> dict:
         """Rotas do atendente: 409 é a ideia fechada (`IdeiaFechada`); o resto segue as regras do `_post`."""
-        status, resposta = self._post(caminho, corpo, (200, 409), extras=extras, timeout=timeout)
+        status, resposta = self._post(caminho, corpo, (200, 409), extras=extras, timeout=timeout, utf8=True)
         if status == 409:
             raise IdeiaFechada(f"POST {caminho}: ideia fechada")
         return resposta
 
-    def proximas_da_sessao(self, abertas: list[str], contas: str | None = None) -> dict:
+    def proximas_da_sessao(self, abertas: list[str], contas: str | None = None, esperando: list[str] | None = None,
+                           inicio: bool = False) -> dict:
         """Espera longa (até 25 s no Flow): `{mensagens, fechar, parar}` das ideias com sessão ao vivo. `abertas` são
-        as ideias com processo aberto aqui; `contas`, as contas com login conferido."""
+        as ideias com processo aberto aqui; `contas`, as contas com login conferido; `esperando`, as que esperam vaga
+        (a tela mostra "Na fila do parceiro"); `inicio`, a primeira chamada depois de subir (o Flow devolve o que foi
+        entregue e não respondido)."""
         extras = {"X-Fabrica-Contas": contas} if contas is not None else None
-        return self._post_da_sessao(
-            "/api/estudio/atendente/proximas", {"abertas": list(abertas)}, extras, timeout=TIMEOUT_DA_ESPERA_S
-        )
+        corpo: dict = {"abertas": list(abertas)}
+        if esperando:
+            corpo["esperando"] = list(esperando)
+        if inicio:
+            corpo["inicio"] = True
+        return self._post_da_sessao("/api/estudio/atendente/proximas", corpo, extras, timeout=TIMEOUT_DA_ESPERA_S)
 
     def eventos_da_sessao(self, ideia_id: str, eventos: list[dict]) -> bool:
         """Manda os eventos da sessão para a tela ao vivo; devolve `parar` (o dono apertou Parar)."""

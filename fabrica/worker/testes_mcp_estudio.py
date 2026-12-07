@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import socket
 import tempfile
 import threading
@@ -83,6 +84,14 @@ class McpEstudioTest(unittest.TestCase):
         self.assertEqual(set(item["properties"]), {"pacoteId", "caminho", "secao"})
         self.assertEqual(mcp_estudio.FERRAMENTAS["chamar_especialista"]["inputSchema"]["properties"]["papel"]["enum"],
                          ["seguranca", "dados", "interface", "segunda_opiniao"])
+
+    def test_ler_projeto_nao_promete_ler_arquivos(self):
+        descricao = mcp_estudio.FERRAMENTAS["ler_projeto"]["description"]
+        self.assertIn("não lê", descricao)
+        self.assertNotIn("até 5 arquivos", descricao)
+        prompt = (pathlib.Path(mcp_estudio.__file__).parent / "prompts" / "parceiro-sessao.md").read_text()
+        self.assertNotIn("leia com `ler_projeto`", prompt)
+        self.assertNotIn("e até 5 arquivos", prompt)
 
     def test_call_repassa_ao_socket_e_devolve_o_resultado(self):
         falso = SocketFalso({"resultado": {"id": "d1"}})

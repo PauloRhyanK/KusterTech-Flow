@@ -9,9 +9,11 @@ class TransporteFalso:
         self.respostas = list(respostas)
         self.chamadas = []
         self.prazos = []
+        self.brutos = []
 
     def __call__(self, metodo, url, headers, corpo, timeout=None):
         self.prazos.append(timeout)
+        self.brutos.append(corpo)
         self.chamadas.append((metodo, url, headers, json.loads(corpo) if corpo else None))
         r = self.respostas.pop(0)
         if isinstance(r, Exception):
@@ -37,6 +39,21 @@ class SessaoDoAtendenteTest(unittest.TestCase):
         self.assertEqual(corpo, {"abertas": [IDEIA]})
         self.assertEqual(headers["X-Fabrica-Contas"], "fabrica")
         self.assertEqual(t.prazos, [35])
+
+    def test_proximas_manda_esperando_e_inicio_so_quando_ha(self):
+        c, t = cliente((200, {}), (200, {}))
+        c.proximas_da_sessao([IDEIA], None, esperando=[IDEIA], inicio=True)
+        c.proximas_da_sessao([], None, esperando=[], inicio=False)
+        self.assertEqual(t.chamadas[0][3], {"abertas": [IDEIA], "esperando": [IDEIA], "inicio": True})
+        self.assertEqual(t.chamadas[1][3], {"abertas": []})
+
+    def test_rotas_da_sessao_mandam_utf8_e_o_tamanho_confere(self):
+        c, t = cliente((200, {"resultado": {}}))
+        entrada = {"html": "<p>ação \"x\"</p>"}
+        c.ferramenta_da_sessao(IDEIA, "gravar_tela", entrada)
+        self.assertIn("ação".encode(), t.brutos[0])
+        corpo = {"ideiaId": IDEIA, "nome": "gravar_tela", "entrada": entrada}
+        self.assertEqual(flow.tamanho_do_corpo(corpo), len(t.brutos[0]))
 
     def test_eventos_ferramenta_e_fechar(self):
         c, t = cliente((200, {"parar": True}), (200, {"resultado": {"id": "d1"}}), (200, {"mensagemId": "m1", "continuar": False}))

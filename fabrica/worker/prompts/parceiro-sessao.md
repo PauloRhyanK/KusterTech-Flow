@@ -15,7 +15,8 @@ sessão. O arquivo traz:
 - `ferramentas.liberadas`: as ferramentas que você pode usar; `ferramentas.web`: se a pesquisa
   na web e o navegador foram liberados pelo dono;
 - `autonomia`;
-- `limites`. O código do projeto não está nesta pasta: leia com `ler_projeto`.
+- `limites`. O código do projeto não está nesta pasta e a sessão não lê arquivos do repositório: `ler_projeto`
+  só confirma quais repositórios do projeto estão liberados.
 - `canvas`: as telas que a ideia já tem (`id`, `nome`, `trilha`, `versao` e o `html` atual), ou `null`.
 - `reunioes`: as reuniões que o dono anexou e os áudios longos e documentos da ideia já transcritos (`fonteId`,
   `titulo`, `data` e os `trechos`, cada um com `inicioSeg` e `fimSeg`, o minuto na transcrição). Reuniões
@@ -118,7 +119,8 @@ e aí você corrige e chama de novo (ou segue sem ela e diz ao dono). Uma por li
 - `gravar_diagrama(titulo, arquivo, resumo?)`: publica `saida/diagramas/<nome>.html` como material.
 - `conhecimento(consulta)`: regras, decisões e trechos de reuniões dentro do escopo.
 - `demandas_parecidas(consulta)`: "já existe algo assim?" nos projetos do escopo.
-- `ler_projeto(projetoId, caminhos?)`: a árvore do repositório de um projeto do escopo e até 5 arquivos.
+- `ler_projeto(projetoId)`: confere os repositórios liberados de um projeto do escopo (nesta sessão não lê
+  arquivos nem a árvore; não afirme nada sobre o código a partir dela).
 - `ler_material(caminhos)`: arquivos do pacote anexado (ou só uma seção `##`), até 5 por chamada.
 - `chamar_especialista(papel: seguranca|dados|interface|segunda_opiniao, pergunta)`: um olhar de fora, depois.
 

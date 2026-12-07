@@ -22,9 +22,18 @@ uma chamada ao Flow com o token do atendente; `gravar_tela` e `gravar_diagrama` 
 `saida/` da sessão (montada em `/run/estudio/saida`), com os limites do desenho. Nada além de `/run/estudio/` é
 montado na caixa.
 
+Silêncio: o CLI fica minutos sem texto quando escreve uma tela grande (o conteúdo chega em `input_json_delta`). O passo
+começa no início do bloco da ferramenta (com o caminho, assim que ele chega) e, com a resposta em curso, o estado vai
+de novo ao Flow a cada 30 s: a tela não mostra "sem sinal" nem o Flow fecha a resposta como órfã.
+
+Entrega: cada resposta fechada leva as `mensagemIds` que ela recebeu (escritas antes de ela começar); a que chega com a
+resposta em curso fica para a seguinte. A primeira `proximas` depois de subir pede `inicio`: o Flow devolve o que foi
+entregue e não respondido (inclusive o que esperava vaga ou estava na entrada quando o atendente parou).
+
 Falhas: o processo que cai no meio de uma resposta é reaberto com `--resume` uma vez, com "Continue de onde parou.";
-se cair de novo, a resposta fecha com erro. Login vencido fecha a resposta com a conta. Ideia fechada no Flow (409)
-encerra a sessão sem gravar nada. SIGTERM fecha as respostas em curso com o texto parcial e encerra os processos.
+se cair de novo, a resposta fecha com erro. A sessão guardada que não existe mais ("No conversation found") recomeça
+pelo pacote. Login vencido fecha a resposta com a conta. Ideia fechada no Flow (409) encerra a sessão sem gravar nada.
+SIGTERM fecha as respostas em curso com o texto parcial e encerra os processos antes de o atendente sair.
 """
 import collections
 import dataclasses
@@ -61,10 +70,14 @@ MCP_NA_CAIXA = f"{NA_CAIXA}/mcp_estudio.py"
 PYTHON_NA_CAIXA = "/usr/bin/python3"
 # o CLI sem login válido: token vencido ("Failed to authenticate") ou sem login nenhum ("Not logged in")
 LOGIN_VENCIDO = ("Failed to authenticate", "Not logged in", "Please run /login", "OAuth token has expired")
+# o `--resume` de uma sessão que não existe mais neste aparelho (casa apagada, outra conta)
+SESSAO_PERDIDA = "No conversation found"
 
 
 def _sem_login(texto: str) -> bool:
     return any(m in texto for m in LOGIN_VENCIDO)
+
+
 # limites do Flow (atendente-service.ts): texto da resposta e corpo dos eventos
 MAX_TEXTO = 20_000
 MAX_EVENTOS_POR_LOTE = 200
@@ -75,6 +88,14 @@ MAX_LINHA_DO_SOCKET = 1024 * 1024
 CONFERIR_CONTAS_S = 600
 ESPERA_DO_FIM_S = 5
 TENTATIVAS_DO_FECHAR = 3
+# com a resposta em curso e nada a mandar, o estado vai de novo ao Flow (ele fecha a órfã depois de 2 min sem evento)
+BATIDA_S = 30
+# o caminho do arquivo é procurado no começo da entrada da ferramenta (o conteúdo longo vem depois)
+MAX_PARCIAL_DA_FERRAMENTA = 4096
+_CAMINHO_NA_ENTRADA = re.compile(r'"(?:file_path|path)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+# o corpo de `/ferramentas` no Flow (LIMITE_DA_FERRAMENTA de atendente-service.ts)
+LIMITE_DO_CORPO_DA_FERRAMENTA = 2 * estudio.LIMITE_DO_DIAGRAMA + 16 * 1024
+ARQUIVO_DO_CUSTO = "_custo.json"
 _SESSAO = re.compile(r"^[A-Za-z0-9-]{1,200}$")
 _ARQUIVO = {"gravar_tela": re.compile(r"^saida/telas/[a-z0-9-]{1,60}\.html$"),
             "gravar_diagrama": re.compile(r"^saida/diagramas/[a-z0-9-]{1,60}\.html$")}
@@ -84,7 +105,8 @@ ROTULOS_DO_FLOW = {
     "registrar_material": "Registrando um material", "perguntar": "Preparando uma pergunta",
     "gravar_tela": "Publicando a tela no Canvas", "gravar_diagrama": "Publicando o diagrama",
     "ler_material": "Lendo o material do pacote", "conhecimento": "Consultando o conhecimento",
-    "demandas_parecidas": "Buscando demandas parecidas", "ler_projeto": "Lendo o projeto",
+    "demandas_parecidas": "Buscando demandas parecidas",
+    "ler_projeto": "Conferindo os repositórios do projeto",
     "chamar_especialista": "Chamando um especialista",
 }
 
@@ -182,10 +204,18 @@ class Caminhos:
     saida_extra: str | None  # a saída montada fora da pasta da sessão (só na caixa)
 
 
+def _orcamento(abertura: dict) -> float | None:
+    valor = abertura.get("orcamentoUsd")
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or valor <= 0:
+        return None
+    return float(valor)
+
+
 def montar_comando(binario: str, modelo: str, abertura: dict, caminhos: Caminhos, sessao: str | None = None,
                    mcp_do_navegador: str | None = None) -> list[str]:
     """O comando do Claude da sessão: entrada e saída em stream-json, isolado, sem shell, escrita só em `saida/`
-    quando os desenhos estão liberados, a web e o navegador só com a ideia liberada, e o MCP `flow-estudio`."""
+    quando os desenhos estão liberados, a web e o navegador só com a ideia liberada, e o MCP `flow-estudio`. Com o
+    orçamento da chave de API (`orcamentoUsd`), `--max-budget-usd`: vale para o processo inteiro."""
     opcoes = estudio.opcoes_do_agente({"ferramentas": {"web": bool(abertura.get("web"))}}, mcp_do_navegador)
     servidores = {}
     if opcoes.get("mcp_config"):
@@ -209,8 +239,10 @@ def montar_comando(binario: str, modelo: str, abertura: dict, caminhos: Caminhos
         permitir=permitir, mcp_config=json.dumps({"mcpServers": servidores}), escrita_permitida=escrita,
     )
     # sem `-p <pedido>`: as mensagens vêm pela entrada; o resto (modelo, saída, isolamento, permissões) é o mesmo
-    return [binario, "--input-format", "stream-json", "--include-partial-messages",
-            "--append-system-prompt", PROMPT.read_text(encoding="utf-8"), *extras, *base[3:]]
+    comando = [binario, "--input-format", "stream-json", "--include-partial-messages",
+               "--append-system-prompt", PROMPT.read_text(encoding="utf-8"), *extras, *base[3:]]
+    orcamento = _orcamento(abertura)
+    return comando if orcamento is None else ad.com_orcamento(comando, orcamento)
 
 
 class ServidorDeFerramentas:
@@ -305,11 +337,19 @@ class SessaoDaIdeia:
         self._estado = None
         self._passos: dict[str, str] = {}  # id do tool_use → rótulo em curso
         self._com_trechos: set[str] = set()  # mensagens do assistente que já chegaram em trechos
+        self._blocos: dict = {}  # índice do bloco tool_use em trechos → {id, nome, parcial, iniciado}
+        self._iniciados: set[str] = set()  # tool_use cujo passo começou pelos trechos
+        self._ids_da_resposta: list[str] = []  # as mensagens do dono que a resposta em curso recebeu
+        self._ids_na_entrada: list[str] = []  # escritas com a resposta em curso: entram na seguinte
+        self._textos_da_resposta: list[str] = []  # para recomeçar pelo pacote quando a sessão guardada sumiu
         self._custo_anterior = 0.0
         self._retomadas = 0
         self._interrompida = False
         self._login_vencido = False
+        self._sessao_perdida = False
+        self._leitor_de_erros: threading.Thread | None = None
         self.ultima_atividade = relogio()
+        self._ultimo_envio = relogio()
         self._parar_lotes = threading.Event()
 
     # ------------------------------------------------------------------ processo
@@ -346,7 +386,9 @@ class SessaoDaIdeia:
             argv, cwd = self.agente.comando_da_sessao(self.ideia_id, comando, montagens)
             ambiente = workspace_._ambiente(None)
         self._login_vencido = False
-        self._custo_anterior = 0.0  # o custo do `result` soma por processo
+        self._sessao_perdida = False
+        # o custo do `result` soma por processo; no `--resume`, o CLI começa do custo guardado da sessão
+        self._custo_anterior = self._custo_guardado(retomar) if retomar else 0.0
         proc = subprocess.Popen(argv, cwd=cwd, env=ambiente, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True)
         with self._trava_da_entrada:
@@ -354,8 +396,26 @@ class SessaoDaIdeia:
             if self.chave and self.agente is not None:
                 # a chave de API: primeira linha da entrada, lida pelo auxiliar na caixa (nunca argumento nem arquivo)
                 self._escrever(proc, self.chave + "\n")
+        self._leitor_de_erros = threading.Thread(target=self._ler_erros, args=(proc,), daemon=True)
+        self._leitor_de_erros.start()
         threading.Thread(target=self._ler_saida, args=(proc,), daemon=True).start()
-        threading.Thread(target=self._ler_erros, args=(proc,), daemon=True).start()
+
+    def _custo_guardado(self, sessao: str) -> float:
+        try:
+            guardado = json.loads((self.pasta / ARQUIVO_DO_CUSTO).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0.0
+        total = guardado.get("total") if isinstance(guardado, dict) and guardado.get("sessao") == sessao else None
+        return float(total) if isinstance(total, (int, float)) and not isinstance(total, bool) else 0.0
+
+    def _guardar_custo(self, total: float) -> None:
+        if not self.sessao_claude:
+            return
+        try:
+            (self.pasta / ARQUIVO_DO_CUSTO).write_text(json.dumps({"sessao": self.sessao_claude, "total": total}),
+                                                       encoding="utf-8")
+        except OSError as erro:
+            _log(f"custo da ideia {self.ideia_id} não guardado: {type(erro).__name__}")
 
     def _escrever(self, proc, texto: str) -> bool:
         try:
@@ -371,14 +431,29 @@ class SessaoDaIdeia:
                 return False
             return self._escrever(self._proc, json.dumps(mensagem, ensure_ascii=False) + "\n")
 
-    def enviar(self, texto: str) -> bool:
+    def _comecar_resposta(self) -> None:
+        """Uma resposta nova (quem chama tem a trava): ela recebe o que estava na entrada."""
+        self._interrompida = False
+        self._ocupada = True
+        self._ids_da_resposta = self._ids_na_entrada
+        self._ids_na_entrada = []
+        self._ultimo_envio = self.relogio()
+
+    def enviar(self, texto: str, ids=()) -> bool:
+        """Escreve a mensagem na entrada do processo. `ids`: as mensagens do dono que ela leva (a abertura leva
+        todas as do pacote). Com a resposta em curso, elas ficam para a resposta seguinte."""
+        ids = [i for i in ids if isinstance(i, str)]
         with self._trava:
             if not self._ocupada:
-                self._interrompida = False
-                self._ocupada = True
+                self._comecar_resposta()
+                self._ids_da_resposta += ids
+                self._textos_da_resposta = [texto]
                 self._mudar_estado("Pensando…")
+            else:
+                self._ids_na_entrada += ids
             self.ultima_atividade = self.relogio()
-        return self._linha({"type": "user", "message": {"role": "user", "content": texto}})
+            # na mesma trava: a reabertura (`_saiu`) não manda de novo o que já foi para o processo novo
+            return self._linha({"type": "user", "message": {"role": "user", "content": texto}})
 
     def interromper(self) -> None:
         with self._trava:
@@ -411,6 +486,7 @@ class SessaoDaIdeia:
             self._encerrando = True
             self._eventos.clear()
             self._ocupada = False
+            self._ids_na_entrada = []
         self._matar()
         self._parar_lotes.set()
         if self._servidor is not None:
@@ -454,8 +530,11 @@ class SessaoDaIdeia:
     def _ler_erros(self, proc) -> None:
         with proc.stderr:
             for bruto in proc.stderr:
-                if _sem_login(bruto.decode("utf-8", "replace")):
+                linha = bruto.decode("utf-8", "replace")
+                if _sem_login(linha):
                     self._login_vencido = True
+                if SESSAO_PERDIDA in linha:
+                    self._sessao_perdida = True
 
     def _ler_saida(self, proc) -> None:
         for bruto in proc.stdout:
@@ -465,6 +544,8 @@ class SessaoDaIdeia:
             except ValueError:
                 if _sem_login(linha):
                     self._login_vencido = True
+                if SESSAO_PERDIDA in linha:
+                    self._sessao_perdida = True
                 continue
             if isinstance(evento, dict):
                 try:
@@ -477,6 +558,9 @@ class SessaoDaIdeia:
             proc.stdin.close()
         except (OSError, ValueError):
             pass
+        leitor = self._leitor_de_erros
+        if leitor is not None and leitor is not threading.current_thread():
+            leitor.join(ESPERA_DO_FIM_S)  # o erro do CLI (login, sessão perdida) chega antes de decidir a saída
         self._saiu(proc)
 
     def _evento(self, e: dict) -> None:
@@ -490,7 +574,8 @@ class SessaoDaIdeia:
             return
         with self._trava:
             self.ultima_atividade = self.relogio()
-            self._ocupada = True  # uma mensagem que estava na fila começou a ser respondida
+            if not self._ocupada:
+                self._comecar_resposta()  # uma mensagem que estava na fila começou a ser respondida
             if tipo == "stream_event":
                 self._trecho(e.get("event") or {})
             elif tipo == "assistant":
@@ -499,18 +584,54 @@ class SessaoDaIdeia:
                 self._resultados_de_ferramenta(e.get("message") or {})
 
     def _trecho(self, ev: dict) -> None:
-        if ev.get("type") == "message_start":
+        tipo = ev.get("type")
+        if tipo == "message_start":
             mid = (ev.get("message") or {}).get("id")
             if isinstance(mid, str):
                 self._com_trechos.add(mid)
-        elif ev.get("type") == "content_block_start" and (ev.get("content_block") or {}).get("type") == "text":
-            if self._texto and not self._texto.endswith("\n\n"):
-                self._acrescentar("\n\n")
-        elif ev.get("type") == "content_block_delta":
+        elif tipo == "content_block_start":
+            bloco = ev.get("content_block") or {}
+            if bloco.get("type") == "text":
+                if self._texto and not self._texto.endswith("\n\n"):
+                    self._acrescentar("\n\n")
+            elif (bloco.get("type") == "tool_use" and isinstance(bloco.get("name"), str)
+                  and bloco["name"] not in INTERNAS):
+                # o conteúdo (uma tela inteira) pode levar minutos: o estado muda já, o passo assim que houver caminho
+                self._blocos[ev.get("index")] = {"id": bloco.get("id"), "nome": bloco["name"], "parcial": "",
+                                                 "iniciado": False}
+                self._mudar_estado(_curto(rotulo_do_passo(bloco["name"], {})[0] + "…"))
+        elif tipo == "content_block_delta":
             delta = ev.get("delta") or {}
             if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
                 self._mudar_estado("Escrevendo…")
                 self._acrescentar(delta["text"])
+            elif delta.get("type") == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+                bloco = self._blocos.get(ev.get("index"))
+                if bloco is not None and not bloco["iniciado"]:
+                    bloco["parcial"] = (bloco["parcial"] + delta["partial_json"])[:MAX_PARCIAL_DA_FERRAMENTA]
+                    achado = _CAMINHO_NA_ENTRADA.search(bloco["parcial"])
+                    if achado is not None:
+                        self._iniciar_passo(bloco, {"file_path": achado.group(1)})
+                    elif len(bloco["parcial"]) >= MAX_PARCIAL_DA_FERRAMENTA:
+                        self._iniciar_passo(bloco, {})
+        elif tipo == "content_block_stop":
+            bloco = self._blocos.pop(ev.get("index"), None)
+            if bloco is not None and not bloco["iniciado"]:
+                try:
+                    entrada = json.loads(bloco["parcial"] or "{}")
+                except ValueError:
+                    entrada = {}
+                self._iniciar_passo(bloco, entrada)
+
+    def _iniciar_passo(self, bloco: dict, entrada) -> None:
+        bloco["iniciado"] = True
+        rotulo, do_flow = rotulo_do_passo(bloco["nome"], entrada)
+        self._mudar_estado(_curto(rotulo + "…"))
+        if isinstance(bloco.get("id"), str):
+            self._iniciados.add(bloco["id"])
+            if not do_flow:
+                self._passos[bloco["id"]] = rotulo
+                self._eventos.append({"tipo": "passo", "rotulo": rotulo, "estado": "em_curso"})
 
     def _assistente(self, mensagem: dict) -> None:
         conteudo = mensagem.get("content") if isinstance(mensagem.get("content"), list) else []
@@ -523,7 +644,7 @@ class SessaoDaIdeia:
                     self._acrescentar("\n\n")
                 self._acrescentar(bloco["text"])
             elif (bloco.get("type") == "tool_use" and isinstance(bloco.get("name"), str)
-                  and bloco["name"] not in INTERNAS):
+                  and bloco["name"] not in INTERNAS and bloco.get("id") not in self._iniciados):
                 rotulo, do_flow = rotulo_do_passo(bloco["name"], bloco.get("input"))
                 self._mudar_estado(_curto(rotulo + "…"))
                 if not do_flow and isinstance(bloco.get("id"), str):
@@ -560,7 +681,9 @@ class SessaoDaIdeia:
         if self._login_vencido or (e.get("is_error") and _sem_login(texto_do_fim)):
             erro = f"o login da conta {self.conta.chave} venceu"
         elif e.get("is_error") and not interrompida:
-            if ad._LIMITE.search(texto_do_fim):
+            if ad._ORCAMENTO.search(f"{e.get('subtype') or ''} {texto_do_fim}"):
+                erro = f"o orçamento da chave de API acabou ({ad.MOTIVO_DO_ORCAMENTO})"
+            elif ad._LIMITE.search(texto_do_fim):
                 erro = f"a conta {self.conta.chave} chegou ao limite de uso"
             else:
                 erro = f"a resposta terminou com erro ({_curto(e.get('subtype') or 'sem detalhe', 60)})"
@@ -578,10 +701,22 @@ class SessaoDaIdeia:
             threading.Thread(target=self.encerrar, daemon=True).start()
 
     def _saiu(self, proc) -> None:
-        """O processo terminou. Fechando de propósito: nada. Com resposta em curso: reabre uma vez com `--resume`."""
+        """O processo terminou. Fechando de propósito: nada. Sessão guardada que sumiu: recomeça pelo pacote. Com
+        resposta em curso: reabre uma vez com `--resume`."""
         with self._trava:
             if self._encerrando or proc is not self._proc:
                 return
+            if self._sessao_perdida and self.sessao_claude and not self._login_vencido:
+                _log(f"a sessão guardada da ideia {self.ideia_id} não existe mais; recomeçando pelo pacote")
+                self.sessao_claude = None
+                try:
+                    self.abrir()
+                    if self._ocupada:
+                        for texto in self._textos_da_resposta:
+                            self._linha({"type": "user", "message": {"role": "user", "content": texto}})
+                    return
+                except (OSError, ValueError) as erro:
+                    _log(f"não reabriu a ideia {self.ideia_id}: {type(erro).__name__}")
             ocupada = self._ocupada
             retomar = self._retomadas == 0 and not self._login_vencido
             if ocupada and retomar:
@@ -602,9 +737,10 @@ class SessaoDaIdeia:
                     self.abrir(retomar=self.sessao_claude)
                     self.enviar(TEXTO_DA_RETOMADA)
                 else:
-                    # sem sessão a retomar (caiu antes de começar): recomeça pelo pacote com a última mensagem
+                    # sem sessão a retomar (caiu antes de começar): recomeça pelo pacote com o que a resposta recebeu
                     self.abrir()
-                    self.enviar(self.abertura.get("_ultima") or TEXTO_DA_RETOMADA)
+                    for texto in self._textos_da_resposta or [self.abertura.get("_ultima") or TEXTO_DA_RETOMADA]:
+                        self.enviar(texto)
                 return
             except (OSError, ValueError) as erro:
                 _log(f"não reabriu a ideia {self.ideia_id}: {type(erro).__name__}")
@@ -649,11 +785,20 @@ class SessaoDaIdeia:
                     with self._trava:
                         self._eventos[:0] = lote
                     return
+                with self._trava:
+                    self._ultimo_envio = self.relogio()
                 if parar:
                     self.interromper()
 
+    def _bater(self) -> None:
+        """Com a resposta em curso e nada a mandar há `BATIDA_S`, o estado vai de novo (o sinal da resposta)."""
+        with self._trava:
+            if self._ocupada and not self._eventos and self.relogio() - self._ultimo_envio >= BATIDA_S:
+                self._eventos.append({"tipo": "estado", "rotulo": self._estado or "Pensando…"})
+
     def _lotes(self) -> None:
         while not self._parar_lotes.wait(INTERVALO_DOS_EVENTOS_S):
+            self._bater()
             self.despejar()
 
     def _fechar_resposta(self, erro: str | None = None, custo_total: float | None = None, tokens: int | None = None,
@@ -662,20 +807,26 @@ class SessaoDaIdeia:
         with self._trava:
             texto = self._texto
             self._texto = ""
-            self._eventos = [ev for ev in self._eventos if ev["tipo"] != "texto"]
+            # o que não chegou ao Flow fica de fora: um evento depois do fechar criaria uma resposta fantasma
+            self._eventos = []
             self._ocupada = False
             self._passos.clear()
             self._com_trechos.clear()
+            self._blocos.clear()
+            self._iniciados.clear()
             self._estado = None
+            ids, self._ids_da_resposta = self._ids_da_resposta, []
             self.ultima_atividade = self.relogio()
             custo = None
             if custo_total is not None:
                 custo = custo_total - self._custo_anterior if custo_total >= self._custo_anterior else custo_total
                 self._custo_anterior = custo_total
+                self._guardar_custo(custo_total)
         if len(texto) > MAX_TEXTO:
             texto = texto[: MAX_TEXTO - 1] + "…"
-        envio = {"texto": texto, "sessaoClaude": self.sessao_claude or "sem-sessao", "conta": self.conta.chave,
-                 "modelo": self.modelo}
+        envio = {"texto": texto, "conta": self.conta.chave, "modelo": self.modelo, "mensagemIds": ids}
+        if self.sessao_claude:  # nunca uma sessão inventada: sem ela, o Flow guarda a que já tinha
+            envio["sessaoClaude"] = self.sessao_claude
         if custo is not None:
             envio["custoUsd"] = round(max(custo, 0.0), 6)
         if tokens:
@@ -694,6 +845,9 @@ class SessaoDaIdeia:
                 _log(f"fechar a resposta da ideia {self.ideia_id}: {e}")
                 if tentativa + 1 < TENTATIVAS_DO_FECHAR:
                     time.sleep(2)
+        if resposta is None:
+            # o Flow fecha a resposta como órfã depois de 2 min; o atendente novo pede a mensagem de novo (`inicio`)
+            _log(f"a resposta da ideia {self.ideia_id} não fechou depois de {TENTATIVAS_DO_FECHAR} tentativas")
         if resposta and resposta.get("continuar") and continuar_permitido and not self._encerrando:
             self.enviar(TEXTO_DO_CONTINUE)
 
@@ -712,6 +866,10 @@ class SessaoDaIdeia:
             if isinstance(html, dict):
                 return html
             entrada = {**{k: v for k, v in entrada.items() if k != "arquivo"}, "html": html}
+            tamanho = flow_.tamanho_do_corpo({"ideiaId": self.ideia_id, "nome": nome, "entrada": entrada})
+            if tamanho > LIMITE_DO_CORPO_DA_FERRAMENTA:
+                return {"erro": f"{arquivo} é grande demais para publicar ({tamanho} bytes no envio; o limite é "
+                                f"{LIMITE_DO_CORPO_DA_FERRAMENTA}): enxugue o HTML e grave de novo"}
         with self._trava:
             self.ultima_atividade = self.relogio()
         try:
@@ -749,6 +907,8 @@ class Atendente:
         self._contas_conferidas_em = 0.0
         self._trava = threading.Lock()
         self._encerrado = False
+        self._encerrou = threading.Event()  # o fechamento das sessões terminou (quem chega depois espera)
+        self._inicio = True  # a primeira `proximas` pede a reentrega do que ficou sem resposta
         pasta = self.raiz / "estudio"
         pasta.mkdir(parents=True, exist_ok=True)
         os.chmod(pasta, 0o700)
@@ -789,7 +949,11 @@ class Atendente:
 
     # ------------------------------------------------------------------ sessões
 
-    def _abrir(self, ideia_id: str, abertura: dict, textos: list[str]) -> None:
+    def _abrir(self, ideia_id: str, abertura: dict, entregas: list[tuple[str, list[str]]]) -> None:
+        """Abre a sessão da ideia e escreve as `entregas` (texto e as mensagens do dono que ele leva)."""
+        if self._encerrado:
+            return
+        textos = [t for t, _ in entregas]
         conta = self.contas.get(abertura.get("conta") or "")
         modelo = abertura.get("modelo") or self.modelo_padrao
         if conta is None:
@@ -820,15 +984,15 @@ class Atendente:
         with self._trava:
             self.sessoes[ideia_id] = sessao
             self.ultimas_aberturas[ideia_id] = abertura
-        for texto in textos:
-            sessao.enviar(texto)
+        for texto, ids in entregas:
+            sessao.enviar(texto, ids)
 
     def _recusar(self, ideia_id: str, abertura: dict, modelo: str, motivo: str) -> None:
-        sessao = abertura.get("sessaoClaude") if isinstance(abertura.get("sessaoClaude"), str) else None
+        # sem sessão (a guardada fica no Flow) e sem mensagens respondidas: a reserva e o `inicio` as pegam de novo
         try:
             self.flow.fechar_resposta(ideia_id, {
-                "texto": "", "sessaoClaude": sessao or "sem-sessao", "conta": abertura.get("conta") or "nenhuma",
-                "modelo": modelo, "erro": motivo,
+                "texto": "", "conta": abertura.get("conta") or "nenhuma", "modelo": modelo, "erro": motivo,
+                "mensagemIds": [],
             })
         except (flow_.IdeiaFechada, flow_.FlowIndisponivel) as erro:
             _log(f"recusa da ideia {ideia_id} não chegou ao Flow: {type(erro).__name__}")
@@ -857,17 +1021,23 @@ class Atendente:
     def _abrir_da_espera(self) -> None:
         while True:
             with self._trava:
-                if not self.espera or len(self.sessoes) >= self.max_sessoes:
+                if self._encerrado or not self.espera or len(self.sessoes) >= self.max_sessoes:
                     return
                 ideia_id, item = self.espera.popitem(last=False)
-            self._abrir(ideia_id, item["abrir"], item["textos"])
+            self._abrir(ideia_id, item["abrir"], item["entregas"])
 
     def volta(self) -> None:
         """Uma volta: fecha as ociosas, abre as que esperavam vaga e trata uma resposta de `proximas`."""
         self._limpar()
         self._fechar_ociosas()
         self._abrir_da_espera()
-        r = self.flow.proximas_da_sessao(self.abertas(), self.contas_declaradas())
+        with self._trava:
+            esperando = list(self.espera)
+        r = self.flow.proximas_da_sessao(self.abertas(), self.contas_declaradas(), esperando=esperando,
+                                         inicio=self._inicio)
+        self._inicio = False
+        if self._encerrado:
+            return  # o SIGTERM chegou durante a espera: o atendente novo pede de novo (`inicio`)
         for ideia_id in r.get("fechar") or []:
             self.fechar(ideia_id)
         self._limpar()
@@ -889,41 +1059,49 @@ class Atendente:
     def _entregar(self, ideia_id: str, mensagens: list[dict]) -> None:
         self._pasta(ideia_id)  # confere o id
         sessao = self.sessoes.get(ideia_id)
+        cada = [(m["texto"], [m["mensagemId"]] if isinstance(m.get("mensagemId"), str) else []) for m in mensagens]
         if sessao is not None and not sessao.fechada:
-            for m in mensagens:
-                sessao.enviar(m["texto"])
+            for texto, ids in cada:
+                sessao.enviar(texto, ids)
             return
         if ideia_id in self.espera:
-            self.espera[ideia_id]["textos"] += [m["texto"] for m in mensagens]
+            self.espera[ideia_id]["entregas"] += cada
             return
-        # abertura: o pacote já traz as mensagens entregues agora; só a mais nova vai como mensagem
+        # abertura: o pacote já traz as mensagens entregues agora; só a mais nova vai como mensagem (e leva todas)
         abertura = next((m["abrir"] for m in mensagens if isinstance(m.get("abrir"), dict)), None)
         if abertura is None:
             # a sessão fechou enquanto `proximas` esperava: reabre com a última abertura (e a sessão dela)
             abertura = self.ultimas_aberturas.get(ideia_id)
             if abertura is None:
                 raise ValueError("mensagem sem abertura de uma ideia sem sessão")
-            textos = [m["texto"] for m in mensagens]
+            entregas = cada
         else:
-            textos = [mensagens[-1]["texto"]]
+            entregas = [(mensagens[-1]["texto"], [i for _, ids in cada for i in ids])]
         with self._trava:
             cheio = len([s for s in self.sessoes.values() if not s.fechada]) >= self.max_sessoes
             if cheio:
-                self.espera[ideia_id] = {"abrir": abertura, "textos": textos}
+                self.espera[ideia_id] = {"abrir": abertura, "entregas": entregas}
         if not cheio:
-            self._abrir(ideia_id, abertura, textos)
+            self._abrir(ideia_id, abertura, entregas)
 
     def encerrar_tudo(self, nota: str = "a resposta parou: o atendente do Estúdio foi reiniciado") -> None:
+        """Fecha as respostas em curso com o texto parcial e encerra os processos. Quem chama de novo (o `finally`
+        de `rodar`, depois do SIGTERM) espera o fechamento que já começou: o atendente não sai no meio dele."""
         with self._trava:
-            if self._encerrado:
-                return
+            primeiro = not self._encerrado
             self._encerrado = True
             sessoes = list(self.sessoes.values())
-        threads = [threading.Thread(target=s.encerrar, kwargs={"fechar_parcial": nota}) for s in sessoes]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        if not primeiro:
+            self._encerrou.wait()
+            return
+        try:
+            threads = [threading.Thread(target=s.encerrar, kwargs={"fechar_parcial": nota}) for s in sessoes]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        finally:
+            self._encerrou.set()
 
     def rodar(self, parar: threading.Event, espera_s: float = 5) -> None:
         try:

@@ -38,10 +38,17 @@ class FlowFalso:
         self.continuar = []  # `continuar` das próximas respostas fechadas
         self.parar = False
         self.fechada = set()  # ideias que respondem 409
+        self.pedidos = []  # o corpo de cada `proximas` (esperando, inicio)
+        self.fora = 0  # quantas `proximas` seguintes respondem Flow fora
+        self.lento = 0.0  # espera de cada `fechar`
         self.trava = threading.Lock()
 
-    def proximas_da_sessao(self, abertas, contas=None):
+    def proximas_da_sessao(self, abertas, contas=None, esperando=None, inicio=False):
         self.abertas.append(list(abertas))
+        self.pedidos.append({"esperando": list(esperando or []), "inicio": inicio})
+        if self.fora:
+            self.fora -= 1
+            raise flow_.FlowIndisponivel("fora")
         with self.trava:
             if self.lotes:
                 return self.lotes.pop(0)
@@ -65,6 +72,7 @@ class FlowFalso:
     def fechar_resposta(self, ideia, envio):
         if ideia in self.fechada:
             raise flow_.IdeiaFechada("409")
+        time.sleep(self.lento)
         with self.trava:
             self.fechadas.append((ideia, envio))
             continuar = self.continuar.pop(0) if self.continuar else False
@@ -386,6 +394,158 @@ class RotuloTest(unittest.TestCase):
         self.assertEqual(r("mcp__flow-estudio__gravar_tela", {"nome": "Núcleo"}),
                          ("Publicando a tela Núcleo no Canvas", True))
         self.assertEqual(r("mcp__playwright__browser_navigate", {}), ("Usando o navegador", False))
+
+
+
+class RevisaoFinalTest(AtendenteTest):
+    """Os achados da revisão final: silêncio longo, entrega no máximo uma vez, sessão velha, orçamento e SIGTERM."""
+
+    def eventos(self, ideia=A):
+        with self.flow.trava:
+            return list(self.flow.eventos.get(ideia, []))
+
+    def test_c1_batida_mantem_a_resposta_viva_no_silencio(self):
+        with mock.patch.object(atendente, "BATIDA_S", 0.3):
+            self.volta(msg(A, "trava aqui", abertura()))
+            self.assertTrue(esperar(lambda: any(e["tipo"] == "texto" for e in self.eventos())))
+            antes = len([e for e in self.eventos() if e["tipo"] == "estado"])
+            # o CLI não manda nada (desenhando um arquivo grande): o atendente manda o estado de novo
+            self.assertTrue(esperar(lambda: len([e for e in self.eventos() if e["tipo"] == "estado"]) >= antes + 2,
+                                    prazo=5))
+        self.assertEqual(self.eventos()[-1], {"tipo": "estado", "rotulo": "Escrevendo…"})
+
+    def test_c1_passo_comeca_no_inicio_da_ferramenta_com_o_caminho(self):
+        self.volta(msg(A, "desenha devagar", abertura()))
+        em_curso = {"tipo": "passo", "rotulo": "Desenhando a tela agenda", "estado": "em_curso"}
+        # o conteúdo ainda está chegando (sem o evento `assistant`), e o passo já está na tela
+        self.assertTrue(esperar(lambda: em_curso in self.eventos()), self.eventos())
+        self.assertIn({"tipo": "estado", "rotulo": "Desenhando a tela agenda…"}, self.eventos())
+
+    def test_c1_passo_do_trecho_nao_se_repete_no_assistant(self):
+        self.volta(msg(A, "desenha", abertura()))
+        self.respostas(1)
+        self.assertTrue(esperar(lambda: any(e.get("estado") == "feito" for e in self.eventos())))
+        passos = [e for e in self.eventos() if e["tipo"] == "passo"]
+        self.assertEqual(passos, [{"tipo": "passo", "rotulo": "Desenhando a tela agenda", "estado": "em_curso"},
+                                  {"tipo": "passo", "rotulo": "Desenhando a tela agenda", "estado": "feito"}])
+
+    def test_i1_fechar_leva_as_mensagens_que_a_resposta_recebeu(self):
+        antiga, nova = msg(A, "antiga", abertura()), msg(A, "nova")
+        self.volta(antiga, nova)
+        [r] = self.respostas(1)
+        # o pacote já trazia as duas: a resposta cobre as duas
+        self.assertEqual(r["mensagemIds"], [antiga["mensagemId"], nova["mensagemId"]])
+        # a que chega no meio da resposta fica para a próxima (pode ainda estar na entrada do processo)
+        trava, meio = msg(A, "trava aqui"), msg(A, "no meio")
+        self.volta(trava)
+        self.assertTrue(esperar(lambda: self.atendente.sessoes[A].ocupada))
+        self.volta(meio)
+        self.assertEqual(self.respostas(2)[1]["mensagemIds"], [trava["mensagemId"]])
+        self.volta(msg(A, "outra"))
+        self.assertEqual(self.respostas(3)[2]["mensagemIds"][0], meio["mensagemId"])
+
+    def test_i1_primeira_proximas_pede_a_reentrega_ate_dar_certo(self):
+        self.flow.fora = 1
+        with self.assertRaises(flow_.FlowIndisponivel):
+            self.atendente.volta()
+        self.atendente.volta()
+        self.atendente.volta()
+        self.assertEqual([p["inicio"] for p in self.flow.pedidos], [True, True, False])
+
+    def test_ideia_em_espera_vai_em_esperando(self):
+        self.atendente.max_sessoes = 1
+        self.volta(msg(A, "trava aqui", abertura()), msg(IDEIAS[1], "oi", abertura()))
+        self.assertIn(IDEIAS[1], self.atendente.espera)
+        self.atendente.volta()
+        self.assertEqual(self.flow.pedidos[-1]["esperando"], [IDEIAS[1]])
+
+    def test_i2_recusa_nao_manda_sessao_inventada(self):
+        self.volta(msg(A, "oi", {**abertura(), "conta": "outra"}))
+        [r] = self.respostas(1)
+        self.assertNotIn("sessaoClaude", r)
+        self.assertEqual(r["mensagemIds"], [])
+        self.assertIn("não está no atendente", r["erro"])
+
+    def test_i2_sessao_que_nao_existe_mais_reabre_do_pacote(self):
+        self.volta(msg(A, "um", abertura(sessao="sessao-velha")))
+        [r] = self.respostas(1)
+        self.assertEqual(r["texto"], "eco: um")
+        self.assertEqual(r["sessaoClaude"], "sessao-falsa-1")
+        self.assertNotIn("erro", r)
+        velha, nova = self.chamadas()
+        self.assertEqual(velha[velha.index("--resume") + 1], "sessao-velha")
+        self.assertNotIn("--resume", nova)
+
+    def test_i5_orcamento_da_chave_vai_no_comando(self):
+        self.volta(msg(A, "um", {**abertura(), "orcamentoUsd": 2.5}))
+        self.respostas(1)
+        [args] = self.chamadas()
+        self.assertEqual(args[args.index("--max-budget-usd") + 1], "2.5")
+        self.assertEqual(args[0:2], ["--input-format", "stream-json"])
+
+    def test_i7_sigterm_espera_o_fechamento_em_curso(self):
+        self.volta(msg(A, "trava aqui", abertura()))
+        self.assertTrue(esperar(lambda: any(e["tipo"] == "texto" for e in self.eventos())))
+        self.flow.lento = 0.5
+        primeiro = threading.Thread(target=self.atendente.encerrar_tudo)
+        primeiro.start()
+        time.sleep(0.1)
+        self.atendente.encerrar_tudo()  # o `finally` de rodar: espera o fechamento que o sinal começou
+        self.assertEqual(len(self.flow.de(A)), 1)
+        primeiro.join()
+
+    def test_i7_depois_de_parar_nao_trata_proximas(self):
+        self.atendente.encerrar_tudo()
+        self.volta(msg(A, "um", abertura()))
+        self.assertEqual(self.atendente.sessoes, {})
+        self.assertEqual(self.chamadas(), [])
+
+    def test_interrompida_zera_quando_a_resposta_seguinte_comeca(self):
+        sessao = atendente.SessaoDaIdeia(A, abertura(), self.atendente.contas["fabrica"], "opus", self.flow,
+                                         self.raiz / "estudio" / A)
+        sessao._interrompida = True
+        sessao._evento({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "x"}}})
+        self.assertFalse(sessao._interrompida)
+        self.assertTrue(sessao.ocupada)
+
+    def test_eventos_que_sobram_no_fechar_sao_descartados(self):
+        class FlowFora(FlowFalso):
+            def eventos_da_sessao(self, ideia, eventos):
+                raise flow_.FlowIndisponivel("fora")
+
+            def fechar_resposta(self, ideia, envio):
+                raise flow_.FlowIndisponivel("fora")
+
+        sessao = atendente.SessaoDaIdeia(A, abertura(), self.atendente.contas["fabrica"], "opus", FlowFora(),
+                                         self.raiz / "estudio" / A)
+        sessao._ocupada = True
+        sessao._mudar_estado("Lendo X…")
+        sessao._eventos.append({"tipo": "passo", "rotulo": "Lendo X", "estado": "em_curso"})
+        with mock.patch.object(atendente.time, "sleep"), mock.patch.object(atendente, "_log") as log:
+            sessao._fechar_resposta(erro="caiu")
+        self.assertEqual(sessao._eventos, [])
+        self.assertTrue(any("não fechou" in c.args[0] for c in log.call_args_list), log.call_args_list)
+
+    def test_custo_do_resume_desconta_o_que_o_cli_restaurou(self):
+        self.atendente.ociosidade_s = 0.3
+        self.volta(msg(A, "um", abertura()))
+        self.assertEqual(self.respostas(1)[0]["custoUsd"], 0.01)
+        time.sleep(0.4)
+        self.atendente.volta()
+        self.atendente.ociosidade_s = 60
+        # o CLI do --resume começa do custo da sessão (0.01): a resposta nova custou só 0.01
+        self.volta(msg(A, "dois", abertura(sessao="sessao-falsa-1")))
+        self.assertEqual(self.respostas(2)[1]["custoUsd"], 0.01)
+
+    def test_diagrama_grande_demais_no_json_volta_erro_claro(self):
+        self.volta(msg(A, "um", abertura()))
+        self.respostas(1)
+        (self.raiz / "estudio" / A / "saida" / "diagramas" / "fluxo.html").write_text('"' * 900)
+        sessao = self.atendente.sessoes[A]
+        with mock.patch.object(atendente, "LIMITE_DO_CORPO_DA_FERRAMENTA", 1000):
+            r = sessao.tratar_ferramenta("gravar_diagrama", {"titulo": "Fluxo", "arquivo": "saida/diagramas/fluxo.html"})
+        self.assertIn("grande demais", r["erro"])
+        self.assertEqual(self.flow.ferramentas, [])
 
 
 if __name__ == "__main__":
