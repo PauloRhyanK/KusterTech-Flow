@@ -72,6 +72,23 @@ CAMPO_DO_PACOTE = {
     "detalhar_etapa": "detalhamento",
 }
 CONFERIR_CONTAS_S = 600
+# o login da conta venceu no meio do dia (o arquivo de login continua lá, então a conferência não vê): o worker
+# para de declarar a conta por este tempo, em vez de pegar tarefa atrás de tarefa e falhar em segundos. Em 07/12
+# dois workers assim seguraram 11 PRs na fila por mais de uma hora
+ESPERA_DO_LOGIN_VENCIDO_S = 1800
+LOGIN_VENCIDO = re.compile(
+    r"Failed to authenticate|OAuth (?:session|token) (?:has )?expired|could not be refreshed|Please run /login"
+    r"|Invalid API key|authentication_error",
+    re.IGNORECASE,
+)
+
+
+def eh_login_vencido(resultado) -> bool:
+    return (
+        isinstance(resultado, dict)
+        and resultado.get("tipo") == "falha_tecnica"
+        and LOGIN_VENCIDO.search(str(resultado.get("motivo") or "")) is not None
+    )
 MOTIVO_SEM_ORCAMENTO = "conta da chave de API sem orçamento"
 MOTIVO_CHAVE_SEM_ISOLAMENTO = "chave de API exige agente isolado"
 MOTIVO_SEM_CHAVE = "tarefa da chave de API sem a chave"
@@ -274,6 +291,7 @@ class Worker:
         self._contas_declaradas: str | None = None
         self._contas_boas: frozenset = frozenset()
         self._contas_conferidas_em = 0.0
+        self._login_vencido: dict[str, float] = {}  # conta -> quando o login falhou numa tarefa (relógio monotônico)
 
     # ------------------------------------------------------------ ciclo
 
@@ -350,6 +368,7 @@ class Worker:
             if self._chave:
                 resultado = _mascarar_tudo(resultado, self._chave)
             self._definir_chave(None)
+            self._anotar_login_vencido(tarefa, resultado)
 
         envio = {"idExterno": f"{tarefa['execucaoId']}:{tarefa['geracao']}", "geracao": tarefa["geracao"], "resultado": resultado}
         if self._tokens:
@@ -399,16 +418,45 @@ class Worker:
                 except Exception as erro:  # noqa: BLE001 - conta sem conferência fica fora, com aviso curto
                     print(f"conta {chave} sem conferência: {type(erro).__name__}", file=sys.stderr)
                     continue
+                if self._com_login_vencido(chave):
+                    print(f"conta {chave} fora: o login falhou numa tarefa; refaça o login da conta", file=sys.stderr)
+                    continue
                 # Tarefa 8: a conta `api` vale só pela chave (o login não conta); a de assinatura, como sempre
                 if (r.get("api") is True) if conta.tipo == "api" else bool(r.get("login") and r.get("assinatura")):
                     boas.append(chave)
                 else:
                     print(f"conta {chave} fora: login {r.get('login')}, assinatura {r.get('assinatura')},"
                           f" api {r.get('api')}", file=sys.stderr)
+            if not responderam and self._login_vencido:
+                # auxiliar antigo (não confere) com login vencido: declara só as que ainda valem, para o Flow parar
+                # de mandar tarefa na conta quebrada
+                boas = [c for c in self.contas if c not in self._login_vencido]
+                responderam = 1
             self._contas_declaradas = ",".join(boas) if responderam else None
             self._contas_boas = frozenset(boas) if responderam else frozenset(self.contas)
             self._contas_conferidas_em = time.monotonic()
         return self._contas_declaradas
+
+    def _com_login_vencido(self, chave: str) -> bool:
+        quando = self._login_vencido.get(chave)
+        if quando is None:
+            return False
+        if time.monotonic() - quando < ESPERA_DO_LOGIN_VENCIDO_S:
+            return True
+        del self._login_vencido[chave]  # passou a espera: tenta de novo (o dono pode ter refeito o login)
+        return False
+
+    def _anotar_login_vencido(self, tarefa: dict, resultado: dict) -> None:
+        """A tarefa falhou porque o login da conta venceu: a conta sai das declaradas já no próximo pedido."""
+        if not eh_login_vencido(resultado):
+            return
+        chave = tarefa.get("conta") or self.conta_padrao
+        if chave not in self.contas:
+            return
+        self._login_vencido[chave] = time.monotonic()
+        self._contas_conferidas_em = 0.0  # refaz a declaração no próximo ciclo
+        print(f"conta {chave}: o login venceu; o worker para de pegar tarefa nela por "
+              f"{ESPERA_DO_LOGIN_VENCIDO_S // 60} min. Refaça o login da conta.", file=sys.stderr)
 
     def executar(self, tarefa: dict, cancelar: threading.Event) -> dict:
         """Roda a tarefa no agente da conta que o Flow escolheu (P3c); sem conta, na padrão."""

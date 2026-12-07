@@ -1190,6 +1190,74 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertIsNone(f.contas)
         self.assertEqual(self.rodadas, [("fabrica", FALSO)])  # segue como antes, na padrão
 
+    # ---- login que vence no meio do dia: a conta sai das declaradas (07/12/2026: dois workers seguraram a fila)
+
+    FALHA_DE_LOGIN = "Failed to authenticate: OAuth session expired and could not be refreshed"
+
+    def _falhar_no_login(self, w, motivo=None):
+        w.rodar = lambda *a, **kw: adaptador_claude.Saida("falha_tecnica", motivo=motivo or self.FALHA_DE_LOGIN)
+
+    def test_login_vencido_numa_tarefa_tira_a_conta_das_declaradas_no_pedido_seguinte(self):
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": True}})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        w = self.worker(f)
+        self._falhar_no_login(w)
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-reserva")  # o pedido que trouxe a tarefa ainda a declarava
+        self.assertIn("Failed to authenticate", f.enviados[0][1]["resultado"]["motivo"])
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica")
+        # e o worker recusa a conta se o Flow ainda mandar tarefa nela
+        f.tarefas.append(tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet"))
+        w.ciclo()
+        self.assertEqual(f.enviados[-1][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_a_conta_volta_a_ser_declarada_depois_da_espera(self):
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": True}})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        w = self.worker(f)
+        self._falhar_no_login(w)
+        w.ciclo()
+        w._login_vencido["fabrica-reserva"] -= worker.ESPERA_DO_LOGIN_VENCIDO_S + 1
+        w._contas_conferidas_em = 0.0
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-reserva")
+
+    def test_sem_nenhuma_conta_com_login_declara_vazio_em_vez_de_calar(self):
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": True}})
+        f = FlowFalso([tarefa(), tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        w = self.worker(f)
+        self._falhar_no_login(w)
+        w.ciclo()
+        w.ciclo()
+        w.ciclo()
+        self.assertEqual(f.contas, "")
+
+    def test_auxiliar_antigo_com_login_vencido_passa_a_declarar_so_as_que_valem(self):
+        erro = workspace.ErroDoAgente("fabrica-agente conferir falhou (código 2): comando desconhecido: conferir")
+        self._com_contas({"fabrica": erro, "fabrica-reserva": erro})
+        f = FlowFalso([tarefa()])
+        w = self.worker(f)
+        self._falhar_no_login(w)
+        w.ciclo()
+        self.assertIsNone(f.contas)
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica-reserva")
+
+    def test_falha_que_nao_e_de_login_nao_tira_a_conta(self):
+        self.assertFalse(worker.eh_login_vencido({"tipo": "falha_tecnica", "motivo": "prazo de 3600 s estourado"}))
+        self.assertFalse(worker.eh_login_vencido({"tipo": "sem_pr", "motivo": "Failed to authenticate"}))
+        self.assertFalse(worker.eh_login_vencido(None))
+        for motivo in (self.FALHA_DE_LOGIN, "Invalid API key · Please run /login", "API Error: 401 authentication_error"):
+            self.assertTrue(worker.eh_login_vencido({"tipo": "falha_tecnica", "motivo": motivo}), motivo)
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": True}})
+        f = FlowFalso([tarefa()])
+        w = self.worker(f)
+        self._falhar_no_login(w, "o agente caiu")
+        w.ciclo()
+        w.ciclo()
+        self.assertEqual(f.contas, "fabrica,fabrica-reserva")
+
     def test_conta_sem_assinatura_nao_roda_mesmo_se_o_flow_mandar(self):
         self._com_contas({"fabrica-reserva": {"login": True, "assinatura": False}})
         f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
