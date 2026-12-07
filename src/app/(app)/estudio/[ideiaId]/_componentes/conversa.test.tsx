@@ -22,6 +22,7 @@ vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
   pedirEspecialistaAction: vi.fn(async () => ({})),
   cancelarEspecialistaAction: vi.fn(async () => ({})),
   pedirCriticaAction: vi.fn(async () => ({})),
+  retomarAoVivoAction: vi.fn(async () => ({})),
 }))
 
 import { liberarWebAction, responderAction } from '@/app/(app)/estudio/[ideiaId]/actions'
@@ -689,5 +690,70 @@ describe('rolagem da conversa', () => {
       if (altura) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', altura)
       else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight
     }
+  })
+})
+
+describe('sessão ao vivo', () => {
+  const RESPOSTA = {
+    estado: 'Pensando…',
+    texto: 'Comecei pela tela.',
+    passos: [{ rotulo: 'Leu a.md', estado: 'feito' as const }],
+    iniciadaEm: '2026-12-07T19:02:00.000Z',
+    ultimoEventoEm: '2026-12-07T19:02:30.000Z',
+    semSinal: false,
+  }
+
+  test('com a sessão ligada: o chip, o balão ao vivo e nada de "Na fila"', () => {
+    render(
+      <Conversa
+        tela={com({
+          espera: 'Na fila: a Fábrica termina outra coisa.',
+          aoVivo: { ligada: true, atendenteNoAr: true, resposta: RESPOSTA, versao: 3 },
+        })}
+      />,
+    )
+    expect(screen.getByText('Sessão ao vivo')).toBeInTheDocument()
+    expect(screen.queryByText('Na fila: a Fábrica termina outra coisa.')).toBeNull()
+    expect(screen.getByText('Comecei pela tela.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Parar' })).toBeInTheDocument()
+  })
+
+  test('com a sessão desligada, sem chip nem balão', () => {
+    render(<Conversa tela={TELA} />)
+    expect(screen.queryByText('Sessão ao vivo')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Parar' })).toBeNull()
+  })
+
+  test('a mensagem gravada da sessão mostra os passos recolhidos e o custo ao lado da hora', () => {
+    const { container } = render(
+      <Conversa
+        tela={com({
+          mensagens: [
+            {
+              ...TELA.mensagens[1]!,
+              id: 'm9',
+              ferramentas: [],
+              pergunta: null,
+              aberta: false,
+              texto: 'Desenhei a tela.',
+              quando: new Date('2026-12-07T19:06:00.000Z'),
+              passos: [
+                { rotulo: 'Leu a.md', estado: 'feito' },
+                { rotulo: 'Propôs a decisão "x"', estado: 'feito' },
+              ],
+              custoUsd: 0.41,
+            },
+          ],
+        })}
+      />,
+    )
+    expect(
+      screen.getByText('Desenhei a tela.').closest('article')!.querySelector('p'),
+    ).toHaveTextContent(/^Parceiro · Claude Opus · 16:06 · US\$ 0,41$/)
+    const detalhes = container.querySelector<HTMLDetailsElement>('article details')!
+    expect(detalhes.open).toBe(false)
+    expect(detalhes.querySelector('summary')).toHaveTextContent(
+      'Passos (2) · leu 1 arquivo, propôs 1 decisão',
+    )
   })
 })

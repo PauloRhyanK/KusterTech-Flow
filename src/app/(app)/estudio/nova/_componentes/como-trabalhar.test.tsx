@@ -1,12 +1,16 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
 
 vi.mock('@/app/(app)/estudio/nova/actions', () => ({
   configurarIdeiaAction: vi.fn(async () => ({})),
 }))
+vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
+  sessaoAoVivoAction: vi.fn(async () => ({})),
+}))
 
 import { configurarIdeiaAction } from '@/app/(app)/estudio/nova/actions'
+import { sessaoAoVivoAction } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { ComoTrabalhar, type PropsDoComoTrabalhar } from './como-trabalhar'
 
 const PROPS: PropsDoComoTrabalhar = {
@@ -240,5 +244,38 @@ describe('Como vamos trabalhar', () => {
     expect(screen.getByText('Veio de relato ou ticket: fica ligado.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Começar a conversa' }))
     expect(acao.mock.calls[0]![1].get('pedidoDoCliente')).toBe('sim')
+  })
+
+  test('Sessão ao vivo (em teste): só na conversa aberta; ligar vale na hora', async () => {
+    const acao = vi.mocked(sessaoAoVivoAction)
+    acao.mockClear()
+    vi.mocked(configurarIdeiaAction).mockClear()
+    const { unmount } = render(<ComoTrabalhar {...PROPS} />)
+    expect(screen.queryByRole('switch', { name: 'Sessão ao vivo (em teste)' })).toBeNull()
+    unmount()
+    render(<ComoTrabalhar {...com({ estado: 'explorando', sessaoAoVivo: false })} />)
+    const chave = screen.getByRole('switch', { name: 'Sessão ao vivo (em teste)' })
+    expect(chave).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(chave)
+    await waitFor(() => expect(chave).toHaveAttribute('aria-checked', 'true'))
+    const form = acao.mock.calls[0]![1]
+    expect([form.get('ideiaId'), form.get('ligada')]).toEqual(['i-1', 'sim'])
+    // não é o "Salvar" da configuração
+    expect(vi.mocked(configurarIdeiaAction)).not.toHaveBeenCalled()
+  })
+
+  test('Sessão ao vivo: com erro, a chave volta e o motivo aparece; só com Claude', async () => {
+    vi.mocked(sessaoAoVivoAction).mockResolvedValueOnce({ erro: 'Sem permissão.' })
+    const { unmount } = render(
+      <ComoTrabalhar {...com({ estado: 'explorando', sessaoAoVivo: true })} />,
+    )
+    const chave = screen.getByRole('switch', { name: 'Sessão ao vivo (em teste)' })
+    await userEvent.click(chave)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sem permissão.')
+    expect(chave).toHaveAttribute('aria-checked', 'true')
+    unmount()
+    render(<ComoTrabalhar {...com({ estado: 'explorando', parceiro: 'codex' })} />)
+    expect(screen.getByRole('switch', { name: 'Sessão ao vivo (em teste)' })).toBeDisabled()
+    expect(screen.getByText('Só com o Claude.')).toBeInTheDocument()
   })
 })

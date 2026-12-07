@@ -200,6 +200,8 @@ export interface ConfiguracaoDaTela {
     pedidoDoCliente: boolean
     /** relato | ticket: a chave fica ligada. */
     origemExterna: string | null
+    /** O interruptor "Sessão ao vivo (em teste)". */
+    sessaoAoVivo: boolean
   }
   clientes: { id: string; nome: string }[]
   projetos: { id: string; nome: string }[]
@@ -233,6 +235,7 @@ export async function obterConfiguracao(
       ferramentas: true,
       pedidoDoCliente: true,
       origemExterna: true,
+      sessaoAoVivo: true,
     },
   })
   if (!i || !podeVerIdeia(i, leitor)) return null
@@ -324,6 +327,10 @@ export interface MensagemNaConversa {
   cobertura?: { texto: string; tom: 'neutro' | 'aviso' }
   /** Crítico da conversa (E15b): os achados, que a tela agrupa em bloqueadores, importantes e sugestões. */
   achados?: { classe: ClasseDoAchado; titulo: string; detalhe: string }[]
+  /** Resposta da sessão ao vivo: o que o parceiro fez ("Passos (n)", recolhido). */
+  passos?: { rotulo: string; estado: EstadoDoPasso }[]
+  /** Resposta da sessão ao vivo: o custo do turno ligado (US$), ao lado do horário. */
+  custoUsd?: number | null
 }
 
 /** Um pedido de especialista ou do crítico ainda na fila ou respondendo (E12): "… está na fila…" e Cancelar. */
@@ -393,6 +400,8 @@ export interface AoVivoNaTela {
     texto: string
     passos: { rotulo: string; estado: EstadoDoPasso }[]
     iniciadaEm: string
+    /** O último evento do atendente (ISO): o "há N min" do sem sinal. */
+    ultimoEventoEm: string
     /** Nenhum evento há mais de 2 min: a tela mostra "Sem sinal" e o Retomar. */
     semSinal: boolean
   } | null
@@ -427,6 +436,7 @@ async function aoVivoDaIdeia(
             // as refs das leituras ficam no servidor
             passos: lerPassos(r.passos).map((p) => ({ rotulo: p.rotulo, estado: p.estado })),
             iniciadaEm: r.iniciadaEm.toISOString(),
+            ultimoEventoEm: r.ultimoEventoEm.toISOString(),
             semSinal: agora.getTime() - r.ultimoEventoEm.getTime() > SEM_SINAL_DEPOIS_MS,
           },
     versao: r?.versao ?? 0,
@@ -598,6 +608,7 @@ export async function obterConversa(
         contaPrevista: true,
         resultado: true,
         cobertura: true,
+        custoUsd: true,
       },
     }),
     fotografar(db, ideia, agora),
@@ -769,6 +780,16 @@ export async function obterConversa(
       ...(autor === 'parceiro' || papel !== null ? coberturaNaMensagem(doTurno?.cobertura) : {}),
       ...(papel === 'critico'
         ? { achados: achadosDoCritico(doTurno ? objeto(doTurno.resultado).achados : undefined) }
+        : {}),
+      // a resposta da sessão ao vivo: os passos e o custo do turno ligado
+      ...(autor === 'parceiro' && m.passos !== null
+        ? {
+            passos: lerPassos(m.passos).map((p) => ({ rotulo: p.rotulo, estado: p.estado })),
+            custoUsd:
+              doTurno && objeto(doTurno.resultado).via === 'sessao' && doTurno.custoUsd !== null
+                ? Number(doTurno.custoUsd)
+                : null,
+          }
         : {}),
     })
   }

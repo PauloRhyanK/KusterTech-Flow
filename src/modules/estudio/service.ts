@@ -567,10 +567,24 @@ export async function definirSessaoAoVivo(
     if (ligada) exigirConversa(ideia.estado)
     await tx.ideia.update({ where: { id: ideiaId }, data: { sessaoAoVivo: ligada } })
     if (ligada) {
-      await tx.mensagemDaIdeia.updateMany({
-        where: { ideiaId, autor: 'dono', entregueAoAtendenteEm: null },
-        data: { entregueAoAtendenteEm: agora },
+      // só o que a conversa já respondeu (até o último turno bom) não volta ao atendente; a mensagem do dono
+      // ainda sem resposta fica para ele, que abre a sessão com ela
+      const ultimoBom = await tx.turnoDePlanejamento.findFirst({
+        where: { ideiaId, finalidade: 'conversar', falhou: false, encerradoEm: { not: null } },
+        orderBy: { iniciadoEm: 'desc' },
+        select: { ateSeq: true },
       })
+      if (ultimoBom?.ateSeq != null) {
+        await tx.mensagemDaIdeia.updateMany({
+          where: {
+            ideiaId,
+            autor: 'dono',
+            entregueAoAtendenteEm: null,
+            seq: { lte: ultimoBom.ateSeq },
+          },
+          data: { entregueAoAtendenteEm: agora },
+        })
+      }
     } else {
       await tx.respostaAoVivo.deleteMany({ where: { ideiaId } })
     }

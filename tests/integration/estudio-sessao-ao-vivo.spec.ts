@@ -637,9 +637,22 @@ describe('sessão ao vivo: interruptor, parar, retomar e SSE', () => {
     await expect(definirSessaoAoVivo(semPapel, ideia, true)).rejects.toBeInstanceOf(
       ErroDeAutorizacao,
     )
+    // a primeira mensagem já foi respondida pela fila (turno bom até ela)
+    const primeira = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId: ideia, autor: 'dono' },
+    })
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId: ideia,
+        finalidade: 'conversar',
+        ateSeq: primeira.seq,
+        iniciadoEm: min(-30),
+        encerradoEm: min(-29),
+      },
+    })
     await definirSessaoAoVivo(a.admin, ideia, true, T0)
     expect((await db.ideia.findUniqueOrThrow({ where: { id: ideia } })).sessaoAoVivo).toBe(true)
-    // o histórico do dono não é reenviado ao atendente
+    // o histórico do dono já respondido não é reenviado ao atendente
     const dono = await db.mensagemDaIdeia.findMany({ where: { ideiaId: ideia, autor: 'dono' } })
     expect(dono.length).toBeGreaterThan(0)
     expect(dono.every((m) => m.entregueAoAtendenteEm?.getTime() === T0.getTime())).toBe(true)
@@ -649,6 +662,52 @@ describe('sessão ao vivo: interruptor, parar, retomar e SSE', () => {
     await definirSessaoAoVivo(a.admin, ideia, false)
     expect((await db.ideia.findUniqueOrThrow({ where: { id: ideia } })).sessaoAoVivo).toBe(false)
     expect(await db.respostaAoVivo.count({ where: { ideiaId: ideia } })).toBe(0)
+  })
+
+  test('ligar deixa a mensagem do dono ainda sem resposta para o atendente', async () => {
+    const primeira = await db.mensagemDaIdeia.findFirstOrThrow({
+      where: { ideiaId: ideia, autor: 'dono' },
+    })
+    // um turno bom até a primeira e um que falhou depois: só o bom conta
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId: ideia,
+        finalidade: 'conversar',
+        ateSeq: primeira.seq,
+        iniciadoEm: min(-30),
+        encerradoEm: min(-29),
+      },
+    })
+    const pendente = await db.mensagemDaIdeia.create({
+      data: { ideiaId: ideia, autor: 'dono', texto: 'E o horário?', criadaEm: min(-5) },
+    })
+    await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId: ideia,
+        finalidade: 'conversar',
+        ateSeq: pendente.seq,
+        iniciadoEm: min(-4),
+        encerradoEm: min(-3),
+        falhou: true,
+      },
+    })
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    const lidas = await db.mensagemDaIdeia.findMany({
+      where: { ideiaId: ideia, autor: 'dono' },
+      orderBy: { seq: 'asc' },
+    })
+    expect(lidas.map((m) => [m.texto, m.entregueAoAtendenteEm?.getTime() ?? null])).toEqual([
+      [primeira.texto, T0.getTime()],
+      ['E o horário?', null],
+    ])
+    await sinal(T0)
+    expect((await proximas([])).mensagens.map((m) => m.texto)).toEqual(['E o horário?'])
+  })
+
+  test('ligar sem turno bom deixa toda a conversa do dono para o atendente', async () => {
+    await definirSessaoAoVivo(a.admin, ideia, true, T0)
+    const dono = await db.mensagemDaIdeia.findMany({ where: { ideiaId: ideia, autor: 'dono' } })
+    expect(dono.every((m) => m.entregueAoAtendenteEm === null)).toBe(true)
   })
 
   test('parar liga o pedido e proximas o entrega uma vez', async () => {
@@ -698,6 +757,7 @@ describe('sessão ao vivo: interruptor, parar, retomar e SSE', () => {
         texto: 'Oi',
         passos: [{ rotulo: 'Leu X', estado: 'feito' }],
         iniciadaEm: T0.toISOString(),
+        ultimoEventoEm: T0.toISOString(),
         semSinal: false,
       },
       versao: 4,
@@ -720,6 +780,35 @@ describe('sessão ao vivo: interruptor, parar, retomar e SSE', () => {
     const depois = await obterConversa(a.admin, ideia, T0)
     expect(depois!.espera).toBeNull()
     expect(depois!.aoVivo).toMatchObject({ ligada: true, atendenteNoAr: true })
+  })
+
+  test('a mensagem gravada da sessão leva os passos e o custo do turno', async () => {
+    const turno = await db.turnoDePlanejamento.create({
+      data: {
+        ideiaId: ideia,
+        finalidade: 'conversar',
+        custoUsd: 0.41,
+        resultado: { via: 'sessao' },
+        iniciadoEm: min(-2),
+        encerradoEm: min(-1),
+      },
+    })
+    await db.mensagemDaIdeia.create({
+      data: {
+        ideiaId: ideia,
+        autor: 'parceiro',
+        texto: 'Desenhei.',
+        turnoId: turno.id,
+        passos: [{ rotulo: 'Leu X', estado: 'feito' }],
+      },
+    })
+    const tela = await obterConversa(a.admin, ideia, T0)
+    expect(tela!.mensagens.find((m) => m.texto === 'Desenhei.')).toMatchObject({
+      passos: [{ rotulo: 'Leu X', estado: 'feito' }],
+      custoUsd: 0.41,
+    })
+    // a mensagem da fila não leva passos
+    expect(tela!.mensagens.find((m) => m.autor === 'dono')!.passos).toBeUndefined()
   })
 
   test('retomar devolve a última mensagem para entrega', async () => {
