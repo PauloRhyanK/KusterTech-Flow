@@ -83,6 +83,7 @@ export async function anexarPacote(
         criadoPorId: s.usuarioId,
         criadoEm: agora,
         naoEntraram: naoEntraram.map((n) => ({ caminho: n.caminho, motivo: n.motivo })),
+        origem: entrada.substitui ? 'zip' : 'arquivos',
       },
       select: { id: true },
     })
@@ -124,6 +125,7 @@ export async function anexarPacote(
             where: {
               ideiaId,
               titulo,
+              origem: 'zip',
               estado: 'ativo',
               id: { not: pacote.id },
               mensagens: { some: {} },

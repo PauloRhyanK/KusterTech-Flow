@@ -174,7 +174,8 @@ describe('anexarPacote', () => {
     const aviso = await db.mensagemDaIdeia.findFirstOrThrow({ where: { pacoteId: b.pacoteId } })
     expect(aviso.texto).toContain('no lugar do anterior')
 
-    // arquivos soltos (sem `substitui`) somam; um zip chamado "3 arquivos" substitui como qualquer zip
+    // arquivos soltos (sem `substitui`) somam; um zip chamado "3 arquivos" não tira os soltos de mesmo título,
+    // só o zip anterior de mesmo nome
     await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
     await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
     expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(3)
@@ -184,7 +185,24 @@ describe('anexarPacote', () => {
       { titulo: '3 arquivos', substitui: true, leitura: leitura(zip) },
       AGORA,
     )
-    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(2)
+    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(4)
+    await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: '3 arquivos', substitui: true, leitura: leitura(zip) },
+      AGORA,
+    )
+    expect(
+      await db.pacoteDaIdeia.groupBy({
+        by: ['origem'],
+        where: { estado: 'ativo', titulo: '3 arquivos' },
+        _count: true,
+        orderBy: { origem: 'asc' },
+      }),
+    ).toEqual([
+      { origem: 'arquivos', _count: 2 },
+      { origem: 'zip', _count: 1 },
+    ])
   })
 
   test('reenvio com conteúdo diferente: só o novo fica ativo e é o que se lê', async () => {
