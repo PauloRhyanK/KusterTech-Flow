@@ -54,6 +54,14 @@ const IDEIAS: IdeiaDaCentral[] = [
 ]
 
 describe('Central do Estúdio', () => {
+  test('leva à visão das features', () => {
+    render(<Central ideias={IDEIAS} />)
+    expect(screen.getByRole('link', { name: 'Visão das features' })).toHaveAttribute(
+      'href',
+      '/estudio/visao',
+    )
+  })
+
   test('mostra o título, a caixa e o parceiro padrão', () => {
     render(<Central ideias={IDEIAS} />)
     expect(
