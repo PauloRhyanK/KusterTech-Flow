@@ -57,6 +57,32 @@ const PAINEL: TelaDaConversa['painel'] = {
 const linha = (texto: string) => screen.getByText(texto).closest('li') as HTMLElement
 
 describe('Painel', () => {
+  test('na folha do celular, ver na conversa avisa quem abriu (para fechar) em vez de só pular', async () => {
+    const aoIr = vi.fn()
+    render(<Painel ideiaId="i-1" painel={PAINEL} aoIrParaConversa={aoIr} />)
+    await userEvent.click(
+      within(linha('Não pedir o motivo da consulta.')).getByRole('link', {
+        name: /ver na conversa/i,
+      }),
+    )
+    expect(aoIr).toHaveBeenCalledWith('m-7')
+  })
+
+  test('no computador, ver na conversa rola até a mensagem e a destaca (sem depender do #)', async () => {
+    const alvo = document.createElement('article')
+    alvo.id = 'mensagem-m-7'
+    alvo.scrollIntoView = vi.fn()
+    document.body.append(alvo)
+    render(<Painel ideiaId="i-1" painel={PAINEL} />)
+    await userEvent.click(
+      within(linha('Não pedir o motivo da consulta.')).getByRole('link', {
+        name: /ver na conversa/i,
+      }),
+    )
+    expect(alvo.scrollIntoView).toHaveBeenCalled()
+    expect(alvo.getAttribute('data-destacada')).toBe('true')
+    alvo.remove()
+  })
   test('decisão proposta leva à mensagem do parceiro de onde veio', () => {
     render(<Painel ideiaId="i-1" painel={PAINEL} />)
     const link = within(linha('Não pedir o motivo da consulta.')).getByRole('link', {
