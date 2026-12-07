@@ -4,6 +4,7 @@ import type { RetratoRecebido } from '../queries'
 import exemploV1 from '../retrato-exemplo.json'
 import exemploV2 from '../retrato-exemplo-v2.json'
 import {
+  contaNoPlano,
   contarEstados,
   type DemandaDaTela,
   type Escritorio,
@@ -638,5 +639,31 @@ describe('parte cancelada (PR de sessão devolvido, plano refeito)', () => {
       'livre',
     )
     expect(estadoDoParticipante(undefined, raia('bloqueada', 'falhou'), AGORA)).toBe('falha')
+  })
+
+  test('não conta no total do plano nem impede a fase de ficar feita', () => {
+    const retrato = v2()
+    const fases = retrato.planos[0]!.fases
+    const raias = fases.flatMap((f) => f.raias)
+    for (const r of raias) {
+      r.situacao = 'mergeada'
+      r.estado = 'concluida'
+    }
+    // uma parte cancelada ao lado das entregues: sai da conta e as outras fecham a fase
+    const fase = fases[0]!
+    fase.raias.push({
+      ...structuredClone(fase.raias[0]!),
+      id: 'parte-cancelada',
+      situacao: 'cancelada',
+      estado: 'falhou',
+    })
+    const andar = montarEscritorio(
+      { recebido: recebido(retrato), demandas: [demanda()], titulos: {}, historico: [] },
+      AGORA,
+    ).andares[0]!
+    expect(andar.progresso.partes).toEqual([raias.length, raias.length])
+    expect(andar.fases.find((f) => f.id === fase.id)!.situacao).toBe('feita')
+    expect(contaNoPlano({ situacao: 'fora' })).toBe(false)
+    expect(contaNoPlano({ situacao: 'fila' })).toBe(true)
   })
 })

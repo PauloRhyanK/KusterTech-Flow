@@ -541,6 +541,34 @@ describe('etapa externa (PR de sessão, F2b)', () => {
     )
   })
 
+  test('prazo estourado três vezes seguidas na correção devolve o PR à sessão, sem travar para o dono', () => {
+    const corrigindo = externa({ estado: 'executando', correcoes: 1 })
+    const prazo = { tipo: 'falha_tecnica', motivo: 'prazo de 3600 s estourado' } as const
+    expect(aplicarResultado({ ...corrigindo, falhasDeAmbiente: 1 }, prazo)).toMatchObject({
+      estado: 'pendente',
+      falhasDeAmbiente: 2,
+    })
+    const desistiu = aplicarResultado({ ...corrigindo, falhasDeAmbiente: 2 }, prazo)
+    expect(desistiu).toMatchObject({
+      estado: 'cancelada',
+      motivo:
+        'PR de sessão reprovado: a Fábrica tentou corrigir e a máquina falhou 3 vezes seguidas (prazo de 3600 s estourado)',
+    })
+    expect(
+      comentarioDaSaida(desistiu.motivo!.slice(PREFIXO_DA_EXTERNA_REPROVADA.length), 'falta teste'),
+    ).toContain('O que a revisão pediu: falta teste.')
+    // só o conflito, ou a etapa da Fábrica: a espera da máquina segue como era
+    expect(
+      aplicarResultado({ ...corrigindo, correcoes: 0, falhasDeAmbiente: 2 }, prazo),
+    ).toMatchObject({ estado: 'pendente', falhasDeAmbiente: 3 })
+    expect(
+      aplicarResultado(
+        etapa('a', { estado: 'executando', correcoes: 1, falhasDeAmbiente: 2 }),
+        prazo,
+      ),
+    ).toMatchObject({ estado: 'pendente', falhasDeAmbiente: 3 })
+  })
+
   test('resolvendo só o conflito (sem correção pedida) o teto da sessão não vale', () => {
     const noConflito = externa({ estado: 'executando', correcoes: 0, falhasTecnicas: 5 })
     expect(

@@ -155,6 +155,18 @@ export function aplicarResultado(
   if (r.tipo === 'falha_tecnica' && ehFalhaDeAmbiente(r)) {
     // a máquina falhou, não o código: tenta de novo mais tarde, sem gastar o teto nem chamar o dono
     const falhasDeAmbiente = (etapa.falhasDeAmbiente ?? 0) + 1
+    if (
+      etapa.externa &&
+      etapa.correcoes > 0 &&
+      falhasDeAmbiente >= MAX_FALHAS_NA_CORRECAO_DA_SESSAO
+    ) {
+      // a correção do PR de sessão que não fecha por falha da máquina (prazo, rede) volta para a sessão: travar
+      // levaria ao dono, que não tem o que decidir
+      return reprovarExterna(
+        { ...etapa, falhasDeAmbiente },
+        `${COMECO_DA_DESISTENCIA} e a máquina falhou ${falhasDeAmbiente} vezes seguidas (${r.motivo})`,
+      )
+    }
     if (falhasDeAmbiente >= MAX_FALHAS_DE_AMBIENTE) {
       return {
         ...etapa,

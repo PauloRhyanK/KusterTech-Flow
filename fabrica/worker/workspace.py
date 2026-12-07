@@ -18,6 +18,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import time
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -42,6 +43,8 @@ class Copia:
     gitdir: pathlib.Path | None = None
     # a cópia saiu do ramo de reserva (o que uma tentativa que parou no prazo deixou), não da branch nem da base
     da_reserva: bool = False
+    # o ramo de reserva existe no repositório (mesmo quando a branch da etapa já existia e ele foi ignorado)
+    tem_reserva: bool = False
 
 
 class ErroDoAgente(Exception):
@@ -298,7 +301,8 @@ class Workspace:
             ).returncode == 0
 
         origem = branch if existe(branch) else base
-        if origem == base and reserva and existe(reserva):
+        copia.tem_reserva = bool(reserva) and existe(reserva)
+        if origem == base and copia.tem_reserva:
             origem, copia.da_reserva = reserva, True
         _git("worktree", "add", "-q", "--detach", str(copia.limpa), origem, cwd=espelho)
         if not copia.gitdir.is_dir():
@@ -467,6 +471,18 @@ class Workspace:
 
     def enviar(self, copia: Copia, branch: str, url: str, cabecalho: str | None = None) -> None:
         self._git_limpa(copia, "push", "-q", "--no-verify", url, f"HEAD:refs/heads/{branch}", cabecalho=cabecalho)
+
+    def ramos_parados(self, copia: Copia, sufixo: str, dias: int, agora: float | None = None) -> list[str]:
+        """Ramos do espelho (como vieram do último fetch) que terminam em `sufixo` e cujo último commit tem mais de
+        `dias` dias: reservas de etapas que não vão mais rodar (canceladas, plano refeito)."""
+        limite = (agora if agora is not None else time.time()) - dias * 86400
+        saida = self._git_limpa(copia, "for-each-ref", "--format=%(committerdate:unix) %(refname:short)", "refs/heads/")
+        parados = []
+        for linha in saida.splitlines():
+            quando, _, nome = linha.partition(" ")
+            if nome.endswith(sufixo) and quando.isdigit() and int(quando) < limite:
+                parados.append(nome)
+        return parados
 
     def apagar_ramo(self, copia: Copia, ramo: str, url: str, cabecalho: str | None = None) -> None:
         self._git_limpa(copia, "push", "-q", "--no-verify", url, f":refs/heads/{ramo}", cabecalho=cabecalho)

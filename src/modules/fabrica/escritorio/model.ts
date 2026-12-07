@@ -240,6 +240,9 @@ export function lugarDaCaixa(situacao: string | null): LugarDaCaixa {
   return 'fila'
 }
 
+/** A parte cancelada (fora da fila) não conta no plano: nem no total, nem para a fase ficar feita. */
+export const contaNoPlano = (p: { situacao: SituacaoDaParte }): boolean => p.situacao !== 'fora'
+
 export function situacaoDaParte(situacao: string | null): SituacaoDaParte {
   if (situacao === 'mergeada' || situacao === 'concluida') return 'entregue'
   if (situacao === 'em_revisao' || situacao === 'aguardando_gates') return 'revisao'
@@ -458,7 +461,8 @@ function montarAndar(
         null,
       cor: cores.get(r.id) ?? 0,
     }))
-    const feita = partes.length > 0 && partes.every((p) => p.situacao === 'entregue')
+    const valem = partes.filter(contaNoPlano)
+    const feita = valem.length > 0 && valem.every((p) => p.situacao === 'entregue')
     return {
       id: f.id,
       situacao: feita ? 'feita' : f.id === plano.faseAtual ? 'atual' : 'futura',
@@ -490,7 +494,10 @@ function montarAndar(
     esperando: esperandoDesde(demanda, agora),
     semAgentes: agentes.every((a) => a.runId === null),
     progresso: {
-      partes: [todas.filter((p) => p.situacao === 'entregue').length, todas.length],
+      partes: [
+        todas.filter((p) => p.situacao === 'entregue').length,
+        todas.filter(contaNoPlano).length,
+      ],
       criterios: [criterios.filter((c) => c.marca === 'verde').length, criterios.length],
     },
     areaAtual: demanda ? (demanda.marco ? AREA_DO_MARCO[demanda.marco] : null) : 'desenvolvimento',

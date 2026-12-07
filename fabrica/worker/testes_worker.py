@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import subprocess
+import time
 import tempfile
 import threading
 import unittest
@@ -331,6 +332,37 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(f2.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": "https://github.com/dono/repo/pull/9"})
         self.assertEqual(len(conferidos), 1)
         self.assertIn("feito.txt", conferidos[0])
+
+    def _reserva_no_remoto(self, nome, dias):
+        semente = self.remoto.parent / "semente"
+        quando = f"{int(time.time()) - dias * 86400} +0000"
+        git("checkout", "-q", "-b", nome, "main", cwd=semente)
+        (semente / "meio.txt").write_text("pela metade\n")
+        git("add", "meio.txt", cwd=semente)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "parcial"], cwd=semente, check=True,
+            env={**os.environ, "GIT_COMMITTER_DATE": quando, "GIT_AUTHOR_DATE": quando},
+        )
+        git("push", "-q", "origin", nome, cwd=semente)
+        git("checkout", "-q", "main", cwd=semente)
+
+    def test_entrega_apaga_reservas_paradas_de_outras_etapas_e_deixa_as_recentes(self):
+        self._reserva_no_remoto("fabrica/aaaaaaaa-parcial", dias=10)
+        self._reserva_no_remoto("fabrica/bbbbbbbb-parcial", dias=1)
+        f, gh = FlowFalso([tarefa()]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        ramos = git("branch", "--list", cwd=self.remoto)
+        self.assertNotIn("fabrica/aaaaaaaa-parcial", ramos)
+        self.assertIn("fabrica/bbbbbbbb-parcial", ramos)
+
+    def test_reserva_ignorada_porque_a_branch_ja_existia_sai_na_entrega(self):
+        self._reserva_no_remoto("fabrica/22222222-parcial", dias=0)
+        self._reserva_no_remoto("fabrica/22222222", dias=0)
+        f, gh = FlowFalso([tarefa(instrucoes="ESCREVE mais")]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(git("branch", "--list", "fabrica/22222222-parcial", cwd=self.remoto).strip(), "")
 
     def test_segundo_prazo_estourado_acumula_na_reserva(self):
         f, gh = FlowFalso([tarefa()]), GitHubFalso()

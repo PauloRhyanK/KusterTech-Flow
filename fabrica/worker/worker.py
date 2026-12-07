@@ -55,6 +55,9 @@ MOTIVO_DO_PRAZO = re.compile(r"^prazo de \d+ s estourado")
 MARCA_DO_PARCIAL = " (o que já estava feito ficou guardado; a próxima tentativa continua dele)"
 MAX_ARQUIVOS_DO_PARCIAL = 60
 SUFIXO_DA_RESERVA = "-parcial"
+# a reserva de uma etapa que não roda mais (cancelada, plano refeito) sai na limpeza de outra entrega
+DIAS_DA_RESERVA_PARADA = 3
+MAX_RESERVAS_POR_LIMPEZA = 5
 LIMITE_DO_RESUMO = 1000
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 # turnos do Estúdio que rodam pelo `estudio.turno` e o campo da tarefa onde vem o pacote de cada um
@@ -618,11 +621,7 @@ class Worker:
                 self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
             else:  # só o que a tentativa anterior guardou: vai para a branch da etapa como está
                 self.workspace.enviar(copia, branch, url, cabecalho)
-            if copia.da_reserva:
-                try:
-                    self.workspace.apagar_ramo(copia, reserva, url, cabecalho)
-                except Exception as erro:  # noqa: BLE001 - a entrega já saiu; o ramo de reserva que sobra não atrapalha
-                    print(f"ramo de reserva não apagado: {type(erro).__name__}", file=sys.stderr)
+            self._limpar_reservas(copia, reserva, url, cabecalho)
             if cancelar.is_set():
                 return {"tipo": "cancelada"}  # a branch ficou; quem reconcilia abre o PR
             if da_sessao:
@@ -888,6 +887,18 @@ class Worker:
         if "falha" in r:
             return {"falha": r["falha"]}
         return {"motivo": "checagem_vermelha", "resumo": r["saida"]}
+
+    def _limpar_reservas(self, copia, reserva, url, cabecalho) -> None:
+        """Depois da entrega: a reserva desta etapa sai (usada ou não) e, com ela, as reservas paradas há dias, de
+        etapas que não rodam mais (canceladas, plano refeito). A entrega já saiu: falha aqui só fica no registro."""
+        try:
+            sobras = [reserva] if reserva and copia.tem_reserva else []
+            velhas = self.workspace.ramos_parados(copia, SUFIXO_DA_RESERVA, DIAS_DA_RESERVA_PARADA)
+            sobras += [r for r in velhas if r not in sobras][:MAX_RESERVAS_POR_LIMPEZA]
+            for ramo in sobras:
+                self.workspace.apagar_ramo(copia, ramo, url, cabecalho)
+        except Exception as erro:  # noqa: BLE001
+            print(f"ramo de reserva não apagado: {type(erro).__name__}", file=sys.stderr)
 
     def _guardar_o_parcial(self, falha, tarefa, copia, reserva, base, url, cabecalho, cancelar) -> None:
         """O agente parou no prazo numa etapa ainda sem PR: o que ele já fez vai para o ramo de reserva (nunca a
