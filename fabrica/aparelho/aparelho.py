@@ -1,10 +1,11 @@
-"""Sobe os workers da Fábrica num aparelho fora da oficina (o Mac, uma VPS): `subir`, `entrar` e `parar`.
+"""Sobe os workers da Fábrica num aparelho fora da oficina (o Mac, uma VPS): `subir`, `entrar`, `parar` e `noturno`.
 
 O agente roda na caixa (imagem `fabrica-agente`); o worker roda como o usuário do aparelho, com os tokens em
 arquivos 0600 de `~/.fabrica`. O login das contas é feito uma vez por aparelho (`entrar`), em
 `~/.fabrica/contas/<conta>`, e serve a todos os workers dele. Só a biblioteca padrão.
 """
 import argparse
+import datetime
 import json
 import os
 import pathlib
@@ -22,6 +23,8 @@ import fabrica_agente  # noqa: E402
 IMAGEM = "fabrica-agente"
 PYTHON_MINIMO = (3, 13, 4)
 ROTULO = "tech.kuster.fabrica.worker-{n}"
+ROTULO_DO_NOTURNO = "tech.kuster.fabrica.noturno"
+MAX_WORKERS = fabrica_agente.MAX_VAGAS
 _NOME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 # os modelos que o dono liberou em cada executor (D4 do P3); o Flow é quem decide qual usar
 MODELOS = {
@@ -163,7 +166,11 @@ def _binarios() -> dict:
 
 def _garantir_imagem(reconstruir: bool) -> None:
     tem = _rodar("docker", "image", "inspect", IMAGEM, capture_output=True).returncode == 0
-    if tem and not reconstruir:
+    # imagem de quando o teto era menor não tem o usuário das vagas novas: o worker subiria sem conseguir rodar
+    completa = tem and _rodar(
+        "docker", "run", "--rm", "--entrypoint", "id", IMAGEM, f"fabrica-{MAX_WORKERS}", capture_output=True
+    ).returncode == 0
+    if completa and not reconstruir:
         return
     print("Construindo a caixa do agente (leva alguns minutos na primeira vez)…")
     if _rodar("docker", "build", "-t", IMAGEM, "-f", str(AQUI / "Dockerfile"), str(FABRICA)).returncode != 0:
@@ -183,48 +190,213 @@ def _parar_worker(n: int, mac: bool) -> None:
         _rodar("systemctl", "--user", "disable", "--now", f"fabrica-aparelho@{n}", capture_output=True)
 
 
-def subir(args) -> int:
+def _preparar(reconstruir: bool) -> tuple[pathlib.Path, bool, dict, str]:
+    """Confere o aparelho e devolve `(pasta, mac, contas, PATH)` para ligar workers."""
     pasta, mac = base(), sys.platform == "darwin"
-    if not _NOME.fullmatch(args.nome) or not 1 <= args.workers <= 8:
-        raise Falta("use um nome simples (letras minúsculas, números e hífen) e de 1 a 8 workers")
     falta = conferir_requisitos(pasta)
     if falta:
         raise Falta("falta " + "; ".join(falta))
-    _garantir_imagem(args.reconstruir)
+    _garantir_imagem(reconstruir)
     contas = contas_do_aparelho(pasta / "contas", _binarios())
     if not any(c["executor"] == "claude" for c in contas.values()):
         raise Falta("nenhuma conta do Claude com login neste aparelho; rode: fabrica/aparelho/entrar fabrica claude")
     caminho = os.pathsep.join(dict.fromkeys(
         [str(pathlib.Path(shutil.which("docker")).parent), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]
     ))
-    for n in range(1, 9):
-        _parar_worker(n, mac)
     if not mac:
         destino = pathlib.Path.home() / ".config" / "systemd" / "user" / "fabrica-aparelho@.service"
         destino.parent.mkdir(parents=True, exist_ok=True)
         destino.write_text(unit(pasta, sys.executable))
         _rodar("systemctl", "--user", "daemon-reload")
+    return pasta, mac, contas, caminho
+
+
+def _ligar_worker(n: int, flow: str, pasta: pathlib.Path, mac: bool, contas: dict, caminho: str) -> None:
+    (pasta / f"w{n}").mkdir(mode=0o700, exist_ok=True)
+    env = pasta / f"worker-{n}.env"
+    env.write_text(env_do_worker(n, flow, pasta, contas, mac))
+    env.chmod(0o600)
+    if mac:
+        arquivo = _servicos_do_mac() / f"{ROTULO.format(n=n)}.plist"
+        arquivo.parent.mkdir(parents=True, exist_ok=True)
+        arquivo.write_bytes(plist(n, pasta, sys.executable, caminho))
+        ligou = _rodar("launchctl", "bootstrap", f"gui/{os.getuid()}", str(arquivo)).returncode == 0
+    else:
+        ligou = _rodar("systemctl", "--user", "enable", "--now", f"fabrica-aparelho@{n}").returncode == 0
+    if not ligou:
+        raise Falta(f"o worker {n} não ligou")
+
+
+def _ligados(mac: bool) -> list[int]:
+    """Os workers deste aparelho que estão instalados como serviço."""
+    if mac:
+        return [n for n in range(1, MAX_WORKERS + 1) if (_servicos_do_mac() / f"{ROTULO.format(n=n)}.plist").exists()]
+    return [
+        n for n in range(1, MAX_WORKERS + 1)
+        if _rodar("systemctl", "--user", "is-enabled", f"fabrica-aparelho@{n}", capture_output=True).returncode == 0
+    ]
+
+
+def _conferir_pedido(nome: str, *quantos: int) -> None:
+    if not _NOME.fullmatch(nome) or not all(1 <= q <= MAX_WORKERS for q in quantos):
+        raise Falta(f"use um nome simples (letras minúsculas, números e hífen) e de 1 a {MAX_WORKERS} workers")
+
+
+def subir(args) -> int:
+    _conferir_pedido(args.nome, args.workers)
+    pasta, mac, contas, caminho = _preparar(args.reconstruir)
+    for n in range(1, MAX_WORKERS + 1):
+        _parar_worker(n, mac)
     for n in range(1, args.workers + 1):
-        (pasta / f"w{n}").mkdir(mode=0o700, exist_ok=True)
-        env = pasta / f"worker-{n}.env"
-        env.write_text(env_do_worker(n, args.flow, pasta, contas, mac))
-        env.chmod(0o600)
-        if mac:
-            arquivo = _servicos_do_mac() / f"{ROTULO.format(n=n)}.plist"
-            arquivo.parent.mkdir(parents=True, exist_ok=True)
-            arquivo.write_bytes(plist(n, pasta, sys.executable, caminho))
-            ligou = _rodar("launchctl", "bootstrap", f"gui/{os.getuid()}", str(arquivo)).returncode == 0
-        else:
-            ligou = _rodar("systemctl", "--user", "enable", "--now", f"fabrica-aparelho@{n}").returncode == 0
-        if not ligou:
-            raise Falta(f"o worker {n} não ligou")
+        _ligar_worker(n, args.flow, pasta, mac, contas, caminho)
     print(f"{args.workers} worker(s) de \"{args.nome}\" no ar, com as contas: {', '.join(contas)}.")
     print(f"Registro de cada um em {pasta}/w<n>/worker.log. Para desligar: fabrica/aparelho/parar")
     return 0
 
 
+# ---------------------------------------------------------------- modo noturno
+
+
+def eh_noite(hora: int, cfg: dict) -> bool:
+    """Dentro da janela `[inicio, fim)`, que pode virar o dia."""
+    inicio, fim = cfg["inicio"], cfg["fim"]
+    return inicio <= hora < fim if inicio < fim else hora >= inicio or hora < fim
+
+
+def workers_do_turno(hora: int, cfg: dict) -> int:
+    """Quantos workers valem nesta hora: `noite` dentro da janela; senão `dia`."""
+    return cfg["noite"] if eh_noite(hora, cfg) else cfg["dia"]
+
+
+def conteineres_de_fora(linhas: list[str]) -> list[str]:
+    """Dos `nome\timagem` em execução, os que não são da Fábrica (a caixa do agente, a verificação, o teste)."""
+    fora = []
+    for linha in linhas:
+        nome, _, imagem = linha.partition("\t")
+        if not nome or nome.startswith("fabrica-") or imagem.split(":")[0] == IMAGEM:
+            continue
+        fora.append(nome)
+    return fora
+
+
+def plist_do_noturno(cfg: dict, python: str, caminho: str, pasta: pathlib.Path) -> bytes:
+    """O launchd chama o `turno` na virada da noite e do dia, ao ligar e a cada 10 minutos."""
+    return plistlib.dumps({
+        "Label": ROTULO_DO_NOTURNO,
+        "ProgramArguments": [python, "-I", "-B", str(AQUI / "aparelho.py"), "turno"],
+        "EnvironmentVariables": {"PATH": caminho, "HOME": str(pasta.parent)},
+        # a cada 10 min, além das duas viradas: pega o Mac que acordou e desliga o worker que estava ocupado na virada
+        "StartCalendarInterval": [{"Hour": cfg["inicio"], "Minute": 0}, {"Hour": cfg["fim"], "Minute": 0}],
+        "StartInterval": 600,
+        "RunAtLoad": True,
+        "ProcessType": "Background",
+        "StandardOutPath": str(pasta / "noturno.log"),
+        "StandardErrorPath": str(pasta / "noturno.log"),
+    })
+
+
+def _arquivo_do_noturno(pasta: pathlib.Path) -> pathlib.Path:
+    return pasta / "noturno.json"
+
+
+def _parar_os_de_fora(pasta: pathlib.Path) -> None:
+    """De noite a máquina é da Fábrica: os outros contêineres param e ficam anotados para voltar de manhã."""
+    r = _rodar("docker", "ps", "--format", "{{.Names}}\t{{.Image}}", capture_output=True, text=True)
+    fora = conteineres_de_fora(r.stdout.splitlines()) if r.returncode == 0 else []
+    anotados = pasta / "noturno-parados.json"
+    antes = json.loads(anotados.read_text()) if anotados.exists() else []
+    if fora:
+        _rodar("docker", "stop", *fora, capture_output=True)
+    anotados.write_text(json.dumps(sorted({*antes, *fora})))
+
+
+def _voltar_os_de_fora(pasta: pathlib.Path) -> None:
+    anotados = pasta / "noturno-parados.json"
+    if not anotados.exists():
+        return
+    nomes = json.loads(anotados.read_text())
+    if nomes:
+        _rodar("docker", "start", *nomes, capture_output=True)
+    anotados.unlink()
+
+
+def _ocupado(n: int, pasta: pathlib.Path) -> bool:
+    """O worker `n` tem uma tarefa agora: ele mantém a marca `w<n>/ocupado` da reserva ao envio do resultado."""
+    return (pasta / f"w{n}" / "ocupado").exists()
+
+
+def ajuste_do_turno(ligados: list[int], alvo: int, ocupados: set[int]) -> tuple[list[int], list[int]]:
+    """`(parar, ligar)` para chegar ao alvo: para os de número acima que estão livres e liga os que faltam. O
+    ocupado fica até terminar; a conferência seguinte o desliga."""
+    parar = [n for n in ligados if n > alvo and n not in ocupados]
+    ligar = [n for n in range(1, alvo + 1) if n not in ligados]
+    return parar, ligar
+
+
+def turno(_args, agora=None) -> int:
+    """Põe o aparelho no número de workers da hora. Só mexe na diferença, e nunca desliga quem está trabalhando."""
+    pasta = base()
+    arquivo = _arquivo_do_noturno(pasta)
+    if not arquivo.exists():
+        raise Falta("o modo noturno não está ligado; rode: fabrica/aparelho/noturno --nome … --flow …")
+    cfg = json.loads(arquivo.read_text())
+    hora = (agora or datetime.datetime.now()).hour
+    alvo, de_noite = workers_do_turno(hora, cfg), eh_noite(hora, cfg)
+    mac = sys.platform == "darwin"
+    try:
+        if cfg.get("pararConteineres") and de_noite:
+            _parar_os_de_fora(pasta)
+        ligados = _ligados(mac)
+        parar_, ligar = ajuste_do_turno(ligados, alvo, {n for n in ligados if n > alvo and _ocupado(n, pasta)})
+        for n in parar_:
+            _parar_worker(n, mac)
+        if ligar:
+            pasta, mac, contas, caminho = _preparar(False)
+            for n in ligar:
+                _ligar_worker(n, cfg["flow"], pasta, mac, contas, caminho)
+    finally:
+        # de dia os contêineres do dono voltam mesmo que ligar um worker tenha falhado
+        if cfg.get("pararConteineres") and not de_noite:
+            _voltar_os_de_fora(pasta)
+    if parar_ or ligar:
+        print(f"{datetime.datetime.now():%d/%m %H:%M} turno {'da noite' if de_noite else 'do dia'}: alvo {alvo}, "
+              f"ligou {ligar or 'nenhum'}, desligou {parar_ or 'nenhum'}.")
+    return 0
+
+
+def noturno(args) -> int:
+    """Liga (ou desliga) o modo noturno: mais workers de noite, menos de dia, na hora marcada."""
+    if sys.platform != "darwin":
+        raise Falta("o modo noturno só existe no macOS por enquanto")
+    pasta = base()
+    servico = _servicos_do_mac() / f"{ROTULO_DO_NOTURNO}.plist"
+    _rodar("launchctl", "bootout", f"gui/{os.getuid()}/{ROTULO_DO_NOTURNO}", capture_output=True)
+    servico.unlink(missing_ok=True)
+    if args.desligar:
+        _voltar_os_de_fora(pasta)
+        _arquivo_do_noturno(pasta).unlink(missing_ok=True)
+        print("Modo noturno desligado. Os workers ficam como estão; use o subir para mudar a quantidade.")
+        return 0
+    if not args.nome or not args.flow:
+        raise Falta("diga --nome e --flow, como no subir")
+    _conferir_pedido(args.nome, args.noite, args.dia)
+    if not (0 <= args.inicio <= 23 and 0 <= args.fim <= 23) or args.inicio == args.fim:
+        raise Falta("--inicio e --fim são horas de 0 a 23, diferentes uma da outra")
+    cfg = {"nome": args.nome, "flow": args.flow, "noite": args.noite, "dia": args.dia, "inicio": args.inicio,
+           "fim": args.fim, "pararConteineres": bool(args.parar_conteineres)}
+    _pasta, _mac, _contas, caminho = _preparar(args.reconstruir)
+    _arquivo_do_noturno(pasta).write_text(json.dumps(cfg))
+    servico.parent.mkdir(parents=True, exist_ok=True)
+    servico.write_bytes(plist_do_noturno(cfg, sys.executable, caminho, pasta))
+    if _rodar("launchctl", "bootstrap", f"gui/{os.getuid()}", str(servico)).returncode != 0:
+        raise Falta("o modo noturno não ligou")
+    print(f"Modo noturno ligado: {args.noite} worker(s) das {args.inicio}h às {args.fim}h, {args.dia} no resto do dia.")
+    print(f"Registro em {pasta}/noturno.log. Para desligar: fabrica/aparelho/noturno --desligar")
+    return 0
+
+
 def parar(_args) -> int:
-    for n in range(1, 9):
+    for n in range(1, MAX_WORKERS + 1):
         _parar_worker(n, sys.platform == "darwin")
     print("Workers deste aparelho desligados. A tarefa em curso volta para a fila da Fábrica.")
     return 0
@@ -262,6 +434,18 @@ def principal(argv=None) -> int:
     s.add_argument("--reconstruir", action="store_true")
     s.set_defaults(rodar=subir)
     sub.add_parser("parar").set_defaults(rodar=parar)
+    t = sub.add_parser("noturno")
+    t.add_argument("--nome")
+    t.add_argument("--flow")
+    t.add_argument("--noite", type=int, default=10)
+    t.add_argument("--dia", type=int, default=2)
+    t.add_argument("--inicio", type=int, default=23)
+    t.add_argument("--fim", type=int, default=7)
+    t.add_argument("--parar-conteineres", action="store_true")
+    t.add_argument("--reconstruir", action="store_true")
+    t.add_argument("--desligar", action="store_true")
+    t.set_defaults(rodar=noturno)
+    sub.add_parser("turno").set_defaults(rodar=turno)
     e = sub.add_parser("entrar")
     e.add_argument("conta")
     e.add_argument("executor")

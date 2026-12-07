@@ -370,8 +370,12 @@ class AgenteEmCaixaTest(unittest.TestCase):
             ["docker", "kill", "abc", "def"],
         ])
 
+    def test_vaga_ate_o_teto_do_aparelho(self):
+        agente = workspace.AgenteEmCaixa("fabrica", "/casa/contas", "fabrica-agente", "/raiz", vaga=12)
+        self.assertEqual(agente.usuario, "fabrica-12")
+
     def test_conta_ou_vaga_invalida_e_recusada(self):
-        for conta, vaga in (("../x", 1), ("root; rm", 1), ("fabrica", 0), ("fabrica", 9)):
+        for conta, vaga in (("../x", 1), ("root; rm", 1), ("fabrica", 0), ("fabrica", 13)):
             with self.assertRaises(ValueError):
                 workspace.AgenteEmCaixa(conta, "/casa/contas", "fabrica-agente", "/raiz", vaga=vaga)
 

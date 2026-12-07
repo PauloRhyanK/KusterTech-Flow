@@ -252,6 +252,20 @@ Linux). Todos usam o token do aparelho com a própria vaga (`FABRICA_VAGA`), e o
 `<aparelho>-<vaga>` dentro do cartão do aparelho. `parar` desliga tudo; `subir --reconstruir` refaz a caixa (versão
 nova dos executores). Depois de um login novo, rode o `subir` de novo para a conta entrar.
 
+**Modo noturno (macOS).** Mais workers de noite, menos de dia, sem ninguém ligar e desligar:
+
+```bash
+~/.fabrica/kit/fabrica/aparelho/noturno --nome mac --flow <endereço do Flow> --noite 10 --dia 2 --inicio 23 --fim 7 --parar-conteineres
+~/.fabrica/kit/fabrica/aparelho/noturno --desligar
+```
+
+Nas duas viradas, ao ligar o Mac e a cada 10 minutos, o `turno` põe o aparelho no número da hora, mexendo só na
+diferença. O worker que está no meio de uma tarefa (ele mantém a marca `w<n>/ocupado`) não é desligado: a
+conferência seguinte o desliga quando ele terminar. Com `--parar-conteineres`, de noite os contêineres que não são da Fábrica param e ficam anotados em
+`~/.fabrica/noturno-parados.json`; de manhã voltam, mesmo que ligar um worker falhe. O teto é de 12 workers por
+aparelho (o mesmo no Flow, no worker e na imagem `fabrica-agente`); a imagem antiga, sem os usuários das vagas
+novas, é reconstruída sozinha.
+
 - **Login por aparelho:** a pasta da conta serve a todos os workers do aparelho (`X-Fabrica-Isolamento: caixa`); o
   Flow entrega a mesma conta a mais de um deles. Na oficina continua valendo uma conta por worker.
 - **Portátil:** o worker roda sob `caffeinate -is` (na tomada, o Mac não dorme sozinho). Tampa fechada: o Flow

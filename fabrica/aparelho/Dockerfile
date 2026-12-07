@@ -22,7 +22,7 @@ RUN CLAUDE_VERSAO="$CLAUDE_VERSAO" CODEX_VERSAO="$CODEX_VERSAO" ARQUITETURA="$TA
     bash /tmp/instalar-executores.sh && rm /tmp/instalar-executores.sh
 
 # um usuário por vaga do aparelho (o limite de processos é por usuário); a casa é o ponto de montagem do login
-RUN for n in 1 2 3 4 5 6 7 8; do \
+RUN for n in 1 2 3 4 5 6 7 8 9 10 11 12; do \
       useradd --uid $((1000 + n)) --no-create-home --home-dir /home/fabrica-$n --shell /usr/sbin/nologin fabrica-$n \
       && install -d -o fabrica-$n -g fabrica-$n -m 700 /home/fabrica-$n /srv/fabrica-agente-fabrica-$n; \
     done

@@ -268,7 +268,26 @@ class Worker:
         for execucao_id, envio in self.caixa.pendentes():
             self._enviar(execucao_id, envio)
 
+    def _marcar_ocupado(self, ocupado: bool) -> None:
+        """`<raiz>/ocupado` existe enquanto o worker tem uma tarefa (da reserva ao envio do resultado): o modo
+        noturno do aparelho lê a marca para não desligar quem está trabalhando."""
+        marca = pathlib.Path(self.config.raiz) / "ocupado"
+        try:
+            if ocupado:
+                marca.parent.mkdir(parents=True, exist_ok=True)
+                marca.touch()
+            else:
+                marca.unlink(missing_ok=True)
+        except OSError:
+            pass  # a marca é só um aviso: sem ela o worker trabalha igual
+
     def ciclo(self) -> str:
+        try:
+            return self._ciclo()
+        finally:
+            self._marcar_ocupado(False)
+
+    def _ciclo(self) -> str:
         try:
             self._reenviar_caixa()
             self._reenviar_conserto()
@@ -281,6 +300,7 @@ class Worker:
         if tarefa is None:
             return self._ciclo_do_conserto()
 
+        self._marcar_ocupado(True)
         cancelar = threading.Event()
         self._cancelar_atual = cancelar
         fim_do_sinal = threading.Event()
@@ -597,6 +617,7 @@ class Worker:
             c = self.flow.pegar_conserto()
             if c is None:
                 return "sem_tarefa"
+            self._marcar_ocupado(True)  # o `ciclo` tira a marca no fim
             self._orcamento = self._custo = None  # o conserto nunca herda o orçamento de uma tarefa
             self._definir_chave(None)  # nem a chave
             cancelar = threading.Event()

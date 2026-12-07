@@ -374,6 +374,38 @@ class WorkerTest(unittest.TestCase):
         r = f.enviados[0][1]["resultado"]
         self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
 
+    def test_marca_de_ocupado_existe_so_durante_a_tarefa(self):
+        f, visto = FlowFalso([tarefa()]), []
+        w = self.worker_com(f, GitHubFalso(), None, [])
+        marca = pathlib.Path(w.config.raiz) / "ocupado"
+        original = w.executar
+
+        def executar(*a, **k):
+            visto.append(marca.exists())
+            return original(*a, **k)
+
+        w.executar = executar
+        w.ciclo()
+        self.assertEqual(visto, [True])
+        self.assertFalse(marca.exists())
+        w.ciclo()  # sem tarefa: nada de marca
+        self.assertFalse(marca.exists())
+
+    def test_marca_de_ocupado_tambem_vale_durante_o_conserto(self):
+        f, visto = FlowFalso([], consertos=[conserto("ESCREVE: falta a variável")]), []
+        w = self.worker_com(f, GitHubFalso(), None, [])
+        marca = pathlib.Path(w.config.raiz) / "ocupado"
+        original = w.consertar
+
+        def consertar(*a, **k):
+            visto.append(marca.exists())
+            return original(*a, **k)
+
+        w.consertar = consertar
+        w.ciclo()
+        self.assertEqual(visto, [True])
+        self.assertFalse(marca.exists())
+
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
         self.com_config(protegidos=["feito.txt"])
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
@@ -1310,7 +1342,8 @@ class ContasDoAmbienteTest(unittest.TestCase):
             cfg._isolamento({"FABRICA_ISOLAMENTO": "nenhum"})
         self.assertIsNone(cfg._vaga({}))
         self.assertEqual(cfg._vaga({"FABRICA_VAGA": "3"}), 3)
-        for ruim in ("0", "9", "x", "1.5"):
+        self.assertEqual(cfg._vaga({"FABRICA_VAGA": "12"}), 12)
+        for ruim in ("0", "13", "x", "1.5"):
             with self.assertRaises(ValueError):
                 cfg._vaga({"FABRICA_VAGA": ruim})
 
