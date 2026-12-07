@@ -55,6 +55,9 @@ MOTIVO_DO_PRAZO = re.compile(r"^prazo de \d+ s estourado")
 MARCA_DO_PARCIAL = " (o que já estava feito ficou guardado; a próxima tentativa continua dele)"
 MAX_ARQUIVOS_DO_PARCIAL = 60
 SUFIXO_DA_RESERVA = "-parcial"
+# só o ramo que a própria Fábrica cria (`fabrica/<8 hex do id da etapa>-parcial`) é reserva: nunca o ramo de uma
+# pessoa ou de uma sessão que por acaso termine igual
+RESERVA_DA_FABRICA = re.compile(r"fabrica/[0-9a-f]{8}-parcial")
 # a reserva de uma etapa que não roda mais (cancelada, plano refeito) sai na limpeza de outra entrega
 DIAS_DA_RESERVA_PARADA = 3
 MAX_RESERVAS_POR_LIMPEZA = 5
@@ -531,7 +534,10 @@ class Worker:
         implementacao = tarefa["tipoDaEtapa"] == "implementacao"
         # o que o agente fez até parar no prazo fica neste ramo, fora da branch da etapa: a reconciliação nunca abre
         # PR dele, e a tentativa seguinte começa dali
-        reserva = f"{branch}{SUFIXO_DA_RESERVA}" if implementacao and not tarefa.get("prUrl") else None
+        reserva = (
+            f"{branch}{SUFIXO_DA_RESERVA}"
+            if implementacao and not tarefa.get("prUrl") and not tarefa.get("branch") else None
+        )
         copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho, reserva=reserva)
         try:
             # correção num PR que já existe: o branch alcança a base antes (resolve o conflito que travou o merge)
@@ -892,8 +898,8 @@ class Worker:
         """Depois da entrega: a reserva desta etapa sai (usada ou não) e, com ela, as reservas paradas há dias, de
         etapas que não rodam mais (canceladas, plano refeito). A entrega já saiu: falha aqui só fica no registro."""
         try:
-            sobras = [reserva] if reserva and copia.tem_reserva else []
-            velhas = self.workspace.ramos_parados(copia, SUFIXO_DA_RESERVA, DIAS_DA_RESERVA_PARADA)
+            sobras = [reserva] if reserva and copia.tem_reserva and RESERVA_DA_FABRICA.fullmatch(reserva) else []
+            velhas = self.workspace.ramos_parados(copia, RESERVA_DA_FABRICA, DIAS_DA_RESERVA_PARADA)
             sobras += [r for r in velhas if r not in sobras][:MAX_RESERVAS_POR_LIMPEZA]
             for ramo in sobras:
                 self.workspace.apagar_ramo(copia, ramo, url, cabecalho)

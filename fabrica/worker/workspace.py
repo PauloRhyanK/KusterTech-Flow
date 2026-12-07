@@ -16,6 +16,7 @@ import hashlib
 import dataclasses
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import time
@@ -472,15 +473,16 @@ class Workspace:
     def enviar(self, copia: Copia, branch: str, url: str, cabecalho: str | None = None) -> None:
         self._git_limpa(copia, "push", "-q", "--no-verify", url, f"HEAD:refs/heads/{branch}", cabecalho=cabecalho)
 
-    def ramos_parados(self, copia: Copia, sufixo: str, dias: int, agora: float | None = None) -> list[str]:
-        """Ramos do espelho (como vieram do último fetch) que terminam em `sufixo` e cujo último commit tem mais de
-        `dias` dias: reservas de etapas que não vão mais rodar (canceladas, plano refeito)."""
+    def ramos_parados(self, copia: Copia, padrao: re.Pattern, dias: int, agora: float | None = None) -> list[str]:
+        """Ramos do espelho (como vieram do último fetch) cujo nome inteiro casa com `padrao` e cujo último commit
+        tem mais de `dias` dias. O espelho traz todos os ramos do repositório, os de pessoas e de sessões também:
+        quem chama passa um padrão que só os ramos da Fábrica têm."""
         limite = (agora if agora is not None else time.time()) - dias * 86400
         saida = self._git_limpa(copia, "for-each-ref", "--format=%(committerdate:unix) %(refname:short)", "refs/heads/")
         parados = []
         for linha in saida.splitlines():
             quando, _, nome = linha.partition(" ")
-            if nome.endswith(sufixo) and quando.isdigit() and int(quando) < limite:
+            if padrao.fullmatch(nome) and quando.isdigit() and int(quando) < limite:
                 parados.append(nome)
         return parados
 

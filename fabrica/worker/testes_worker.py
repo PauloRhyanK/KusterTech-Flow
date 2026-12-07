@@ -349,12 +349,26 @@ class WorkerTest(unittest.TestCase):
     def test_entrega_apaga_reservas_paradas_de_outras_etapas_e_deixa_as_recentes(self):
         self._reserva_no_remoto("fabrica/aaaaaaaa-parcial", dias=10)
         self._reserva_no_remoto("fabrica/bbbbbbbb-parcial", dias=1)
+        # ramos de pessoas e de sessões que terminam igual nunca são da Fábrica: ficam, mesmo parados
+        de_gente = ("feat/pagamento-parcial", "fabrica/entrega-parcial", "outro/aaaaaaaa-parcial", "x-fabrica/aaaaaaaa-parcial")
+        for ramo in de_gente:
+            self._reserva_no_remoto(ramo, dias=10)
         f, gh = FlowFalso([tarefa()]), GitHubFalso()
         self.worker(f, gh).ciclo()
         self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
-        ramos = git("branch", "--list", cwd=self.remoto)
+        ramos = [r.strip() for r in git("branch", "--list", cwd=self.remoto).splitlines()]
         self.assertNotIn("fabrica/aaaaaaaa-parcial", ramos)
         self.assertIn("fabrica/bbbbbbbb-parcial", ramos)
+        for ramo in de_gente:
+            self.assertIn(ramo, ramos)
+
+    def test_etapa_com_ramo_de_sessao_nunca_cria_reserva(self):
+        f, gh = FlowFalso([tarefa(branch="feat/sessao")]), GitHubFalso()
+        w = self.worker(f, gh)
+        self._parar_no_prazo(w)
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "falha_tecnica", "motivo": "prazo de 3600 s estourado"})
+        self.assertEqual(git("branch", "--list", "*parcial*", cwd=self.remoto).strip(), "")
 
     def test_reserva_ignorada_porque_a_branch_ja_existia_sai_na_entrega(self):
         self._reserva_no_remoto("fabrica/22222222-parcial", dias=0)
