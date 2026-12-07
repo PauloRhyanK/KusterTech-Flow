@@ -446,3 +446,33 @@ describe('a conversa entrega telas e diagramas (E9)', () => {
     expect(telas[1]).toMatchObject({ html: '<main>Confirmar</main>', htmlCortado: false })
   })
 })
+
+describe('resposta do parceiro fora do formato', () => {
+  test('null nos opcionais e resumo de tela longo não derrubam a resposta', async () => {
+    const ideiaId = await ideiaEmConversa()
+    const t = await pedir()
+    const saida = {
+      mensagem: 'Desenhei a tela.',
+      pergunta: null,
+      especialista: null,
+      propostas: {
+        decisoes: [{ texto: 'Visão diária', substitui: null, ref: null }],
+        telas: [tela('Contatos', 'saida/telas/escolher-horario.html', 'r'.repeat(300))],
+      },
+    }
+    expect(await responder(t, saida, ARQUIVOS)).toBe('aplicado')
+    const msg = await db.mensagemDaIdeia.findFirstOrThrow({ where: { ideiaId, autor: 'parceiro' } })
+    expect(msg.texto).toBe('Desenhei a tela.')
+  })
+
+  test('resposta recusada grava qual campo quebrou', async () => {
+    await ideiaEmConversa()
+    const t = await pedir()
+    await responder(t, { mensagem: '' })
+    const turno = await db.turnoDePlanejamento.findUniqueOrThrow({ where: { id: t.execucaoId } })
+    expect(turno.falhou).toBe(true)
+    expect((turno.resultado as { motivo: string }).motivo).toMatch(
+      /^a resposta do agente não está no formato pedido \(mensagem: /,
+    )
+  })
+})

@@ -42,6 +42,7 @@ function Linha({
   selo,
   detalhe,
   fonte = null,
+  mensagemId = null,
   children,
 }: {
   texto: string
@@ -49,6 +50,8 @@ function Linha({
   detalhe: string | null
   /** A reunião citada (E16): "reunião 12/11 · min 14", tocar abre o trecho. */
   fonte?: RegistroNoPainel['fonte']
+  /** A mensagem de onde o registro veio: "ver na conversa" rola até ela. */
+  mensagemId?: string | null
   children?: React.ReactNode
 }) {
   const resumo = resumoDoRegistro(texto)
@@ -69,11 +72,22 @@ function Linha({
           <p className="mt-1 whitespace-pre-line">{texto}</p>
         </details>
       ) : null}
-      {detalhe || fonte ? (
+      {detalhe || fonte || mensagemId ? (
         <div className="mt-1 text-xs text-text-tertiary">
-          {detalhe}
+          {detalhe ? <span className="text-text-tertiary">{detalhe}</span> : null}
           {detalhe && fonte ? ' · ' : null}
           {fonte ? <CitacaoDaFonte rotulo={fonte.rotulo} trecho={fonte.trecho} /> : null}
+          {mensagemId ? (
+            <>
+              {detalhe || fonte ? ' · ' : null}
+              <a
+                href={`#mensagem-${mensagemId}`}
+                className="underline-offset-2 hover:text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              >
+                ver na conversa
+              </a>
+            </>
+          ) : null}
         </div>
       ) : null}
       {children}
@@ -200,6 +214,7 @@ export function Painel({
                     selo={r.selo}
                     detalhe={r.detalhe}
                     fonte={r.fonte ?? null}
+                    mensagemId={r.mensagemId ?? null}
                   >
                     {r.decidir ? <Decidir ideiaId={ideiaId} registro={r} /> : null}
                   </Linha>
@@ -216,7 +231,13 @@ export function Painel({
               <Ajuda>O que o parceiro ainda precisa saber de você ou fazer.</Ajuda>
               <ul>
                 {painel.pendencias.map((r) => (
-                  <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
+                  <Linha
+                    key={r.id}
+                    texto={r.texto}
+                    selo={r.selo}
+                    detalhe={r.detalhe}
+                    mensagemId={r.mensagemId ?? null}
+                  >
                     {r.resolver ? <Resolver ideiaId={ideiaId} registro={r} /> : null}
                   </Linha>
                 ))}

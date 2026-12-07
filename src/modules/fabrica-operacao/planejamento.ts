@@ -66,6 +66,7 @@ import { mascararTextos } from '@/modules/estudio/especialistas'
 import { aplicarDoEspecialista } from '@/modules/estudio/turno-especialista'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
 import { semMetaHttpEquiv } from '@/modules/estudio/visualizador'
+import { motivoDaRespostaDoParceiro } from '@/modules/estudio/contrato'
 import { log } from '@/lib/log'
 import { resumirErroParaLog } from '@/modules/github/model'
 import {
@@ -1545,7 +1546,12 @@ export async function receberResultadoDoTurno(
             },
           })
         } else {
-          r = { tipo: 'saida_invalida', motivo: 'a resposta do agente não está no formato pedido' }
+          // a conversa diz qual campo quebrou: sem isso, uma recusa repetida não tem como ser investigada
+          const campo = conversa ? motivoDaRespostaDoParceiro(saida) : null
+          r = {
+            tipo: 'saida_invalida',
+            motivo: `a resposta do agente não está no formato pedido${campo ? ` (${campo})` : ''}`,
+          }
         }
       }
       if (r.tipo === 'incerto') r = { tipo: 'falha_tecnica', motivo: 'resultado incerto' }

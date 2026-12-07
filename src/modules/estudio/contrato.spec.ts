@@ -10,6 +10,7 @@ import {
   refSchema,
   respostaDaConsolidacaoSchema,
   respostaDoParceiroSchema,
+  motivoDaRespostaDoParceiro,
   telasDaConversa,
   type FonteEntregue,
 } from './contrato'
@@ -39,13 +40,65 @@ describe('respostaDoParceiroSchema', () => {
   it('mensagem longa é cortada, não recusada', () => {
     expect(ler({ mensagem: 'a'.repeat(7000) }).mensagem).toHaveLength(6000)
   })
-  it('pergunta com 5 opções → inválida', () => {
+  it('pergunta com 5 opções fica com as 4 primeiras, não recusa a resposta', () => {
     expect(
-      respostaDoParceiroSchema.safeParse({
-        mensagem: 'x',
-        pergunta: { texto: 'Qual?', opcoes: ['a', 'b', 'c', 'd', 'e'] },
-      }).success,
-    ).toBe(false)
+      ler({ mensagem: 'x', pergunta: { texto: 'Qual?', opcoes: ['a', 'b', 'c', 'd', 'e'] } })
+        .pergunta?.opcoes,
+    ).toEqual(['a', 'b', 'c', 'd'])
+  })
+  it('null em campo opcional vale como ausente (o agente costuma escrever null)', () => {
+    const r = ler({
+      mensagem: 'x',
+      pergunta: null,
+      especialista: null,
+      propostas: {
+        decisoes: [{ texto: 'usar whatsapp', substitui: null, ref: null }],
+        telas: null,
+      },
+    })
+    expect(r.pergunta).toBeUndefined()
+    expect(r.especialista).toBeUndefined()
+    expect(r.propostas.decisoes).toEqual([{ texto: 'usar whatsapp' }])
+    expect(r.propostas.telas).toEqual([])
+  })
+  it('texto longo de proposta, pergunta e tela é cortado, não recusa a resposta', () => {
+    const r = ler({
+      mensagem: 'x',
+      pergunta: { texto: 'p'.repeat(1200), opcoes: ['o'.repeat(200)] },
+      propostas: {
+        decisoes: [{ texto: 'd'.repeat(700) }],
+        pendencias: [{ texto: 'e'.repeat(700) }],
+        materiais: [{ titulo: 't'.repeat(300), tipo: 'referencia' }],
+        telas: [
+          {
+            nome: 'n'.repeat(100),
+            trilha: 'Paciente',
+            arquivo: 'saida/telas/a.html',
+            resumo: 'r'.repeat(300),
+          },
+        ],
+      },
+    })
+    expect(r.pergunta?.texto).toHaveLength(1000)
+    expect(r.pergunta?.opcoes[0]).toHaveLength(120)
+    expect(r.propostas.decisoes[0]!.texto).toHaveLength(500)
+    expect(r.propostas.pendencias[0]!.texto).toHaveLength(500)
+    expect(r.propostas.materiais[0]!.titulo).toHaveLength(200)
+    expect(r.propostas.telas[0]!.nome).toHaveLength(80)
+    expect(r.propostas.telas[0]!.resumo).toHaveLength(120)
+  })
+  it('proposta fora do formato some sozinha; o resto da resposta vale', () => {
+    const r = ler({
+      mensagem: 'x',
+      propostas: {
+        decisoes: [{ texto: 'boa' }, { texto: '' }, { texto: 'com ref ruim', ref: 'http://x' }],
+        pendencias: [1, 2, 3, 4, 5, 6].map((i) => ({ texto: `p${i}` })),
+      },
+      especialista: { papel: 'astrologo', pergunta: 'x' },
+    })
+    expect(r.propostas.decisoes).toEqual([{ texto: 'boa' }, { texto: 'com ref ruim' }])
+    expect(r.propostas.pendencias).toHaveLength(5)
+    expect(r.especialista).toBeUndefined()
   })
   it('pergunta com padrões', () => {
     expect(ler({ mensagem: 'x', pergunta: { texto: 'Qual?' } }).pergunta).toEqual({
@@ -58,12 +111,11 @@ describe('respostaDoParceiroSchema', () => {
     expect(refSchema.safeParse('http://exemplo.test').success).toBe(false)
     expect(refSchema.safeParse(`item:${U1}`).success).toBe(false)
     expect(refSchema.safeParse(`demanda:nao-e-uuid`).success).toBe(false)
+    // na resposta do parceiro a ref ruim some e a decisão fica, sem ref
     expect(
-      respostaDoParceiroSchema.safeParse({
-        mensagem: 'x',
-        propostas: { decisoes: [{ texto: 'd', ref: 'qualquer' }] },
-      }).success,
-    ).toBe(false)
+      ler({ mensagem: 'x', propostas: { decisoes: [{ texto: 'd', ref: 'qualquer' }] } }).propostas
+        .decisoes,
+    ).toEqual([{ texto: 'd' }])
   })
   it('refs nos quatro formatos valem', () => {
     for (const ref of [
@@ -101,12 +153,16 @@ describe('respostaDoParceiroSchema', () => {
       false,
     )
   })
-  it('mais de 3 pedidos de ferramenta → inválida', () => {
+  it('mais de 3 pedidos de ferramenta: ficam os 3 primeiros', () => {
     const p = { ferramenta: 'conhecimento', consulta: 'agenda' }
     expect(
-      respostaDoParceiroSchema.safeParse({ mensagem: 'x', pedidosDeFerramenta: [p, p, p, p] })
-        .success,
-    ).toBe(false)
+      ler({ mensagem: 'x', pedidosDeFerramenta: [p, p, p, p] }).pedidosDeFerramenta,
+    ).toHaveLength(3)
+  })
+  it('resposta recusada diz qual campo quebrou', () => {
+    expect(motivoDaRespostaDoParceiro({ mensagem: '' })).toMatch(/^mensagem: /)
+    expect(motivoDaRespostaDoParceiro('nao é objeto')).toMatch(/formato/)
+    expect(motivoDaRespostaDoParceiro({ mensagem: 'ok' })).toBeNull()
   })
 })
 
@@ -402,7 +458,7 @@ describe('telas e diagramas da conversa (E9)', () => {
     resumo: 'Lista de horários do dia',
   }
 
-  it('tela proposta vale com formato padrão computador; arquivo fora de saida/telas → inválida', () => {
+  it('tela proposta vale com formato padrão computador; arquivo fora de saida/telas → tela descartada', () => {
     expect(ler({ mensagem: 'x', propostas: { telas: [TELA] } }).propostas.telas).toEqual([
       { ...TELA, formato: 'computador' },
     ])
@@ -413,11 +469,8 @@ describe('telas e diagramas da conversa (E9)', () => {
       'saida/diagramas/a.html',
     ]) {
       expect(
-        respostaDoParceiroSchema.safeParse({
-          mensagem: 'x',
-          propostas: { telas: [{ ...TELA, arquivo }] },
-        }).success,
-      ).toBe(false)
+        ler({ mensagem: 'x', propostas: { telas: [{ ...TELA, arquivo }] } }).propostas.telas,
+      ).toEqual([])
     }
   })
 
@@ -427,9 +480,7 @@ describe('telas e diagramas da conversa (E9)', () => {
       nome: `Tela ${i}`,
       arquivo: `saida/telas/t-${i}.html`,
     }))
-    expect(
-      respostaDoParceiroSchema.safeParse({ mensagem: 'x', propostas: { telas } }).success,
-    ).toBe(false)
+    expect(ler({ mensagem: 'x', propostas: { telas } }).propostas.telas).toHaveLength(6)
   })
 
   it('material diagrama aceita só arquivo de saida/diagramas', () => {
@@ -441,11 +492,11 @@ describe('telas e diagramas da conversa (E9)', () => {
       }).propostas.materiais[0],
     ).toMatchObject({ tipo: 'diagrama', arquivo: 'saida/diagramas/fluxo.html' })
     expect(
-      respostaDoParceiroSchema.safeParse({
+      ler({
         mensagem: 'x',
         propostas: { materiais: [{ ...m, arquivo: 'saida/telas/fluxo.html' }] },
-      }).success,
-    ).toBe(false)
+      }).propostas.materiais,
+    ).toEqual([])
   })
 
   it('diagrama sem a ferramenta liberada ou sem arquivo é descartado', () => {
@@ -674,15 +725,12 @@ describe('respostaDoParceiroSchema: especialista', () => {
       pergunta: 'O agendamento expõe dado de saúde?',
     })
   })
-  it("parceiro com especialista papel 'critico' ou 'auditoria' é inválido", () => {
+  it("parceiro com especialista papel 'critico' ou 'auditoria' não chama ninguém", () => {
     // o crítico tem chip próprio e a auditoria (E17) só o dono pede, com a ferramenta ligada
     for (const papel of ['critico', 'auditoria']) {
       expect(
-        respostaDoParceiroSchema.safeParse({
-          mensagem: 'x',
-          especialista: { papel, pergunta: 'Revise.' },
-        }).success,
-      ).toBe(false)
+        ler({ mensagem: 'x', especialista: { papel, pergunta: 'Revise.' } }).especialista,
+      ).toBe(undefined)
     }
   })
 })

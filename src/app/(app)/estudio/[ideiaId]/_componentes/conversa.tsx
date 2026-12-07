@@ -174,7 +174,10 @@ function Mensagem({
   const desenhos = m.ferramentas.find((f) => f.desenhos !== undefined)?.desenhos
   const achados = consultas.reduce((n, f) => n + f.fontes.length, 0)
   return (
-    <article className="flex gap-3">
+    <article
+      id={`mensagem-${m.id}`}
+      className="flex scroll-mt-4 gap-3 rounded-padrao target:bg-surface-subtle target:ring-2 target:ring-focus-ring"
+    >
       <span
         aria-hidden="true"
         className={cn(

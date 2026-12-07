@@ -38,6 +38,7 @@ const PAINEL: TelaDaConversa['painel'] = {
       detalhe: 'proposta do parceiro',
       decidir: true,
       resolver: false,
+      mensagemId: 'm-7',
     },
   ],
   pendencias: [
@@ -56,6 +57,18 @@ const PAINEL: TelaDaConversa['painel'] = {
 const linha = (texto: string) => screen.getByText(texto).closest('li') as HTMLElement
 
 describe('Painel', () => {
+  test('decisão proposta leva à mensagem do parceiro de onde veio', () => {
+    render(<Painel ideiaId="i-1" painel={PAINEL} />)
+    const link = within(linha('Não pedir o motivo da consulta.')).getByRole('link', {
+      name: /ver na conversa/i,
+    })
+    expect(link.getAttribute('href')).toBe('#mensagem-m-7')
+    expect(
+      within(linha('Paciente marca sem criar conta.')).queryByRole('link', {
+        name: /ver na conversa/i,
+      }),
+    ).toBeNull()
+  })
   test('abas com contadores; Desenhos não aparece', () => {
     render(<Painel ideiaId="i-1" painel={PAINEL} />)
     expect(screen.getByRole('tab', { name: /Decisões\s*3/ })).toHaveAttribute(
