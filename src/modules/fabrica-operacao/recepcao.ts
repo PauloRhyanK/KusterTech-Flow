@@ -206,7 +206,8 @@ export async function lerCorpo<T>(
 /**
  * `capacidades` vem do cabeçalho `X-Fabrica-Capacidades` (separadas por vírgula): só o worker que declara
  * `planejamento` recebe turnos do planejador e do crítico, e eles vêm antes das etapas (o dono espera);
- * só o que declara `estudio` recebe o turno de conversa do Estúdio, antes de todos.
+ * só o que declara `estudio` recebe o turno de conversa do Estúdio, antes de todos; o que declara também
+ * `so-estudio` recebe só esse turno (fica reservado para a conversa).
  */
 export async function pedirTarefa(
   authorization: string | null,
@@ -236,6 +237,12 @@ export async function pedirTarefa(
     // `estudio`: o worker roda o turno de conversa do Estúdio; ele vem antes de tudo (o dono está na
     // conversa), mas nada em execução é interrompido (decisão 4)
     const conversa = declaradas.includes('estudio') && moduloAtivo('estudio')
+    // `so-estudio`: o worker reservado para a conversa do Estúdio não pega mais nada, para estar livre
+    // quando o dono escrever
+    if (declaradas.includes('so-estudio')) {
+      const turno = conversa ? await pegarTurnoDaConversa(worker.id, agora, bloqueado) : null
+      return { status: 200, corpo: { tarefa: turno ? await comTelas(turno) : null } }
+    }
     const tarefa: TarefaParaWorker | null =
       (conversa ? await pegarTurnoDaConversa(worker.id, agora, bloqueado) : null) ??
       (planeja || testa || capacidadeDoTeste.temporario

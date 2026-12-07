@@ -34,6 +34,12 @@ class ClienteFlowTest(unittest.TestCase):
         self.assertEqual(headers["X-Fabrica-Capacidades"], "planejamento,estudio")
         self.assertNotIn("X-Fabrica-Toolkit", headers)
 
+    def test_worker_so_estudio_declara_so_a_conversa(self):
+        t = TransporteFalso([(200, {"tarefa": None})])
+        c = flow.ClienteFlow("http://flow.local/", "fw_abc", transporte=t, so_estudio=True)
+        c.pedir_tarefa(teste="teste=dono/repo")
+        self.assertEqual(t.chamadas[0][2]["X-Fabrica-Capacidades"], "estudio,so-estudio")
+
     def test_worker_de_aparelho_manda_o_token_com_a_vaga_e_o_isolamento(self):
         t = TransporteFalso([(200, {"tarefa": None}), (200, {"resultado": "renovado"})])
         c = flow.ClienteFlow("http://flow.local/", "fa_abc", transporte=t, vaga=2, isolamento="caixa")

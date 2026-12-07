@@ -144,6 +144,21 @@ describe('tarefa da demanda', () => {
     })
   })
 
+  test('worker só-estúdio não pega a etapa da demanda; o comum pega', async () => {
+    await demanda([], null)
+    const reservado = await criarWorker(admin, 'mac-3')
+    const r = await pedirTarefa(
+      `Bearer ${reservado.token}`,
+      AGORA,
+      'estudio,so-estudio',
+      null,
+      'fabrica',
+    )
+    expect(r.status).toBe(200)
+    expect((r.corpo as { tarefa: unknown }).tarefa).toBeNull()
+    expect(await pegarTarefa(w1, AGORA)).not.toBeNull()
+  })
+
   test('demanda sem fila: a resposta não tem a propriedade chaveApi', async () => {
     await demanda([], null)
     const t = await pegarTarefa(w1, AGORA)
@@ -226,6 +241,21 @@ describe('turno do Estúdio', () => {
       conta: 'fabrica-api',
       orcamentoUsd: 5,
       chaveApi: CHAVE_API_DE_TESTE,
+    })
+  })
+
+  test('worker só-estúdio pega o turno da conversa', async () => {
+    await ideiaEmConversa(a)
+    const r = await pedirTarefa(
+      `Bearer ${a.token}`,
+      AGORA_ESTUDIO,
+      'estudio,so-estudio',
+      null,
+      'fabrica',
+    )
+    expect(r.status).toBe(200)
+    expect((r.corpo as { tarefa: TarefaParaWorker | null }).tarefa).toMatchObject({
+      finalidade: 'conversar',
     })
   })
 

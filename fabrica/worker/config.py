@@ -115,6 +115,8 @@ class Config:
     vaga: int | None = None
     pasta_das_contas: pathlib.Path = pathlib.Path("~/.fabrica/contas")
     imagem_do_agente: str = "fabrica-agente"
+    # reservado para a conversa do Estúdio: não pega etapa, conserto, busca nem conhecimento
+    so_estudio: bool = False
 
     def contas_efetivas(self) -> dict[str, "Conta"]:
         if self.contas:
@@ -183,4 +185,5 @@ def do_ambiente(env=os.environ) -> Config:
         vaga=_vaga(env),
         pasta_das_contas=pathlib.Path(env.get("FABRICA_PASTA_DAS_CONTAS", "~/.fabrica/contas")).expanduser(),
         imagem_do_agente=env.get("FABRICA_IMAGEM_DO_AGENTE") or "fabrica-agente",
+        so_estudio=env.get("FABRICA_SO_ESTUDIO") == "1",
     )

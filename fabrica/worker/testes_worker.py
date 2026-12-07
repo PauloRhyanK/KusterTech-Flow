@@ -1003,6 +1003,20 @@ class WorkerTest(unittest.TestCase):
 
     # ------------------------------------------------------------ consertos de publicação (M6)
 
+    def test_worker_so_estudio_nao_pega_conserto(self):
+        import dataclasses
+        f = FlowFalso([], consertos=[conserto("ESCREVE: falta a variável")])
+        w = self.worker(f)
+        w.config = dataclasses.replace(self.config, so_estudio=True)
+        self.assertEqual(w.ciclo(), "sem_tarefa")
+        self.assertEqual(len(f.consertos), 1)
+
+    def test_so_estudio_vem_do_ambiente(self):
+        env = {"FABRICA_FLOW_URL": "http://f", "FABRICA_WORKER_TOKEN_ARQUIVO": __file__,
+               "FABRICA_GITHUB_TOKEN_ARQUIVO": __file__}
+        self.assertFalse(worker.config_.do_ambiente(env).so_estudio)
+        self.assertTrue(worker.config_.do_ambiente({**env, "FABRICA_SO_ESTUDIO": "1"}).so_estudio)
+
     def test_sem_tarefa_pega_o_conserto_e_abre_o_pr(self):
         f, gh = FlowFalso([], consertos=[conserto("ESCREVE: falta a variável")]), GitHubFalso()
         self.assertEqual(self.worker(f, gh).ciclo(), "consertou")
