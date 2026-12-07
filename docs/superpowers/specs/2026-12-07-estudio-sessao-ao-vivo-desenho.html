@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estúdio — conversa ao vivo (desenho)</title>
+<style>
+/* Desenho da conversa ao vivo do Estúdio (sessão contínua). Só desenho, dados do AgroFlow resumidos.
+   Tokens de docs/identidade-visual.md (tema escuro, o que o dono usa). */
+:root {
+  --bg: #0B1120; --surface: #121A2C; --subtle: #0F1728; --elevated: #1A2338;
+  --t1: #E8EFFF; --t2: #A7B4C9; --t3: #7E8DA6; --border: #26334A; --border-strong: #34445F;
+  --action: #2D6BE4; --context: #72D9C3; --focus: #5B8FF9;
+  --ok: #72D9A2; --info: #78A4FF; --warn: #F2B85B; --err: #FF8585; --exec: #B49AE8;
+  --nav-bg: #080D19; --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--t1); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.proto { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+.proto b { font-weight: 650; margin-right: 8px; }
+.proto .aviso { font-size: 11px; color: var(--t3); text-transform: uppercase; letter-spacing: .08em; margin-left: auto; }
+.proto button { border: 1px solid var(--border); background: none; padding: 5px 12px; border-radius: 99px; font-size: 12px; color: var(--t2); }
+.proto button.on { border-color: color-mix(in srgb, var(--action) 50%, transparent); background: color-mix(in srgb, var(--action) 14%, transparent); color: var(--t1); }
+
+.app { display: grid; grid-template-columns: 220px 1fr 340px; height: calc(100vh - 49px); }
+nav { background: var(--nav-bg); padding: 18px 14px; color: #A7B4C9; font-size: 13px; }
+nav .logo { font-weight: 700; font-size: 20px; color: #E8EFFF; margin-bottom: 22px; }
+nav .logo span { color: #72D9C3; }
+nav a { display: block; padding: 7px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
+nav a.on { background: #1A2338; color: #E8EFFF; box-shadow: inset 2px 0 0 #72D9C3; }
+
+main { display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
+header { padding: 12px 24px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; }
+header h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip { font-size: 12px; border: 1px solid var(--border); border-radius: 99px; padding: 2px 10px; color: var(--t2); }
+.chip.vivo { color: var(--context); border-color: color-mix(in srgb, var(--context) 40%, transparent); }
+.chip.vivo::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--context); margin-right: 6px; vertical-align: 1px; }
+.btn { background: var(--action); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font-weight: 600; font-size: 13px; }
+
+.rolo { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 20px; }
+.msg { display: flex; gap: 12px; }
+.av { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; background: var(--elevated); color: var(--t2); }
+.av.ia { background: var(--action); color: #fff; }
+.quem { font-size: 13px; font-weight: 600; }
+.quem span { font-weight: 400; color: var(--t3); }
+.corpo { margin-top: 4px; }
+.corpo ul { margin: 6px 0; padding-left: 20px; }
+
+.estado { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t2); margin-top: 6px; }
+.pulso { width: 8px; height: 8px; border-radius: 50%; background: var(--context); animation: p 1.2s ease-in-out infinite; }
+@keyframes p { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pulso, .cursor { animation: none; } }
+.cursor { display: inline-block; width: 7px; height: 15px; background: var(--t2); vertical-align: -2px; animation: p 1s steps(2) infinite; }
+
+details.passos { border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; background: var(--subtle); }
+details.passos summary { padding: 7px 12px; font-size: 12.5px; color: var(--t2); cursor: pointer; list-style: none; }
+details.passos summary::before { content: "▸ "; }
+details.passos[open] summary::before { content: "▾ "; }
+details.passos ol { margin: 0; padding: 0 12px 10px 30px; font-size: 12.5px; color: var(--t2); }
+details.passos li { padding: 2px 0; }
+details.passos li.agora { color: var(--t1); }
+details.passos li .ok { color: var(--ok); }
+.mono { font-family: var(--mono); font-size: 11.5px; }
+
+.aviso-sinal { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-radius: 10px; padding: 8px 12px; font-size: 13px; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.aviso-sinal button { margin-left: auto; border: 1px solid currentColor; background: none; color: inherit; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; }
+.nota { font-size: 12px; color: var(--t3); margin-top: 6px; }
+.cartao { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; max-width: 520px; margin-top: 10px; background: var(--surface); }
+.cartao b { font-size: 13px; }
+.cartao span { font-size: 12px; color: var(--t3); display: block; }
+
+.compositor { border-top: 1px solid var(--border); padding: 12px 24px 16px; }
+.caixa { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border-strong); border-radius: 12px; padding: 8px 8px 8px 14px; background: var(--surface); }
+.caixa .txt { flex: 1; color: var(--t3); }
+.parar { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 45%, transparent); border-radius: 10px; padding: 7px 12px; font-weight: 600; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.parar::before { content: ""; width: 9px; height: 9px; background: currentColor; border-radius: 2px; }
+.enviar { background: var(--action); color: #fff; border: 0; border-radius: 10px; width: 36px; height: 34px; }
+.dica { font-size: 12px; color: var(--t3); margin-top: 6px; }
+
+aside { padding: 14px 16px; overflow-y: auto; }
+.gasto { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; font-size: 13px; color: var(--t2); }
+.gasto b { color: var(--t1); }
+.abas { display: flex; border-bottom: 1px solid var(--border); margin-top: 14px; font-size: 13px; }
+.abas span { flex: 1; text-align: center; padding: 8px 0; color: var(--t2); }
+.abas span.on { color: var(--t1); font-weight: 600; box-shadow: inset 0 -2px 0 var(--action); }
+.ajuda { font-size: 12px; color: var(--t3); margin: 10px 0 4px; }
+.reg { border-bottom: 1px solid var(--border); padding: 10px 0; font-size: 13px; display: flex; gap: 8px; justify-content: space-between; }
+.selo { font-size: 11px; border-radius: 6px; padding: 1px 7px; height: fit-content; white-space: nowrap; }
+.selo.prop { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.selo.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.novo { animation: chega 1.6s ease-out; }
+@keyframes chega { from { background: color-mix(in srgb, var(--context) 18%, transparent); } }
+
+.estado-x { display: none; }
+body[data-e="trabalhando"] .e-trabalhando,
+body[data-e="semsinal"] .e-semsinal,
+body[data-e="pronta"] .e-pronta { display: revert; }
+body[data-e="trabalhando"] .msg.e-trabalhando,
+body[data-e="semsinal"] .msg.e-semsinal,
+body[data-e="pronta"] .msg.e-pronta { display: flex; }
+body[data-e="trabalhando"] .parar.e-trabalhando,
+body[data-e="semsinal"] .parar.e-semsinal { display: inline-flex; }
+</style>
+</head>
+<body data-e="trabalhando">
+<div class="proto">
+  <b>Estúdio · conversa ao vivo</b>
+  <button class="on" data-ir="trabalhando">1. Trabalhando</button>
+  <button data-ir="semsinal">2. Sem sinal</button>
+  <button data-ir="pronta">3. Resposta pronta</button>
+  <span class="aviso">desenho · dados resumidos</span>
+</div>
+
+<div class="app">
+  <nav>
+    <div class="logo">Kuster<span>Tech</span></div>
+    <a>Início</a><a class="on">Estúdio</a><a>Decidir</a><a>Demandas</a><a>Fábrica</a><a>Conhecimento</a>
+  </nav>
+
+  <main>
+    <header>
+      <h1>AgroFlow — planejamento completo</h1>
+      <span class="chip vivo">Sessão ao vivo</span>
+      <span class="chip">Assistido</span>
+      <button class="btn">Consolidar plano</button>
+    </header>
+
+    <div class="rolo">
+      <div class="msg">
+        <div class="av ia">C</div>
+        <div>
+          <div class="quem">Parceiro <span>· Claude Opus · 14:45</span></div>
+          <div class="corpo"><b>Inventário completo:</b> li as 95 telas, nas 13 áreas, e gravei o mapa de produto.</div>
+          <details class="passos"><summary>Passos (6) · leu 26 arquivos</summary></details>
+        </div>
+      </div>
+
+      <div class="msg">
+        <div class="av">P</div>
+        <div>
+          <div class="quem">Paulo Rhyan Kuster <span>· 16:02</span></div>
+          <div class="corpo">Desenhe a tela do Núcleo para eu ver melhor.</div>
+        </div>
+      </div>
+
+      <!-- 1. trabalhando -->
+      <div class="msg estado-x e-trabalhando">
+        <div class="av ia">C</div>
+        <div>
+          <div class="quem">Parceiro <span>· Claude Opus · agora</span></div>
+          <div class="estado" role="status" aria-live="polite"><span class="pulso"></span>Desenhando a tela <b>Núcleo · Pedido de compra</b> · 1 min 40 s</div>
+          <details class="passos" open>
+            <summary>Passos (4)</summary>
+            <ol>
+              <li><span class="ok">✓</span> Leu <span class="mono">02-canvas/01-design/design-system.md</span></li>
+              <li><span class="ok">✓</span> Leu <span class="mono">02-canvas/02-inventario/SUP.md</span> (7 telas)</li>
+              <li><span class="ok">✓</span> Propôs a decisão "Pedido de compra abre pelo fornecedor"</li>
+              <li class="agora">● Desenhando <span class="mono">saida/telas/nucleo-pedido.html</span></li>
+            </ol>
+          </details>
+          <div class="corpo" style="margin-top:10px">Comecei pela tela de <b>Pedido de compra</b>, que é a porta de entrada do Núcleo. Ela segue o design system do pacote:<span class="cursor"></span></div>
+        </div>
+      </div>
+
+      <!-- 2. sem sinal -->
+      <div class="msg estado-x e-semsinal">
+        <div class="av ia">C</div>
+        <div>
+          <div class="quem">Parceiro <span>· Claude Opus · 16:02</span></div>
+          <details class="passos"><summary>Passos (4) · último: Desenhando saida/telas/nucleo-pedido.html</summary></details>
+          <div class="corpo" style="margin-top:10px">Comecei pela tela de <b>Pedido de compra</b>, que é a porta de entrada do Núcleo…</div>
+          <div class="aviso-sinal" role="alert">Sem sinal do parceiro há 2 min. O que ele já escreveu está guardado.<button>Retomar</button></div>
+        </div>
+      </div>
+
+      <!-- 3. pronta -->
+      <div class="msg estado-x e-pronta">
+        <div class="av ia">C</div>
+        <div>
+          <div class="quem">Parceiro <span>· Claude Opus · 16:06 · US$ 0,41</span></div>
+          <details class="passos"><summary>Passos (6) · leu 3 arquivos, desenhou 1 tela, propôs 1 decisão</summary>
+            <ol>
+              <li><span class="ok">✓</span> Leu <span class="mono">02-canvas/01-design/design-system.md</span></li>
+              <li><span class="ok">✓</span> Leu <span class="mono">02-canvas/02-inventario/SUP.md</span></li>
+              <li><span class="ok">✓</span> Leu <span class="mono">02-canvas/03-jornadas/navegacao.md</span></li>
+              <li><span class="ok">✓</span> Propôs a decisão "Pedido de compra abre pelo fornecedor"</li>
+              <li><span class="ok">✓</span> Desenhou <span class="mono">saida/telas/nucleo-pedido.html</span></li>
+              <li><span class="ok">✓</span> Publicou no Canvas: Núcleo · Pedido de compra v1</li>
+            </ol>
+          </details>
+          <div class="corpo" style="margin-top:10px"><b>Desenhei a tela de Pedido de compra</b>, a porta de entrada do Núcleo.
+            <ul><li>Lista os pedidos abertos por fornecedor, com o total e a entrega prevista.</li>
+            <li>O botão <b>Novo pedido</b> abre já com o fornecedor escolhido.</li></ul>
+            Próximo passo: desenho a Conferência de compra. Quer mudar algo nesta antes?</div>
+          <div class="cartao"><span style="font-size:18px">▭</span><div><b>Núcleo · Pedido de compra (v1)</b><span>Canvas · abre em nova aba</span></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="compositor">
+      <div class="caixa">
+        <span class="txt">Escreva — ele recebe mesmo enquanto trabalha…</span>
+        <button class="parar estado-x e-trabalhando e-semsinal">Parar</button>
+        <button class="enviar" aria-label="Enviar">➤</button>
+      </div>
+      <div class="dica estado-x e-trabalhando">Ele está trabalhando. O que você escrever entra na conversa agora, sem esperar ele terminar.</div>
+    </div>
+  </main>
+
+  <aside>
+    <div class="gasto">Gasto até agora: <b>1,2 mi tokens · US$ 9,80</b></div>
+    <div class="abas"><span class="on">Decisões 4</span><span>Pendências 2</span><span>Materiais 3</span></div>
+    <p class="ajuda">O parceiro propõe; você decide. Aprovar faz valer no plano. Recusar descarta.</p>
+    <div class="reg novo"><span>Pedido de compra abre pelo fornecedor.</span><span class="selo prop">Proposta</span></div>
+    <div class="reg"><span>Núcleo (etapa 2) cobre J01, J02, J04, J05 e J12: 52 telas…</span><span class="selo ok">Aprovada</span></div>
+    <div class="reg"><span>Cada tela entra na primeira etapa que tem uma das suas jornadas.</span><span class="selo ok">Aprovada</span></div>
+    <div class="reg"><span>13 áreas do produto: Início, Fundação, Comercial, Compra…</span><span class="selo ok">Aprovada</span></div>
+  </aside>
+</div>
+<script>
+document.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => {
+  document.body.dataset.e = b.dataset.ir
+  document.querySelectorAll('[data-ir]').forEach((x) => x.classList.toggle('on', x === b))
+}))
+</script>
+</body>
+</html>
