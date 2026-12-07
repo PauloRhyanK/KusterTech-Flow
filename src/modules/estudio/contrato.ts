@@ -98,6 +98,7 @@ const ferramentasUsadasSchema = z
   .max(5)
   .default([])
 
+// texto longo de qualquer campo é cortado, nunca recusa a resposta inteira do parceiro (o dono perderia o turno)
 export const respostaDoParceiroSchema = z.object({
   mensagem: cortado(6000),
   ferramentasUsadas: ferramentasUsadasSchema,
@@ -106,7 +107,7 @@ export const respostaDoParceiroSchema = z.object({
       decisoes: z
         .array(
           z.object({
-            texto: texto(1, 500),
+            texto: cortado(500),
             substitui: z.uuid().optional(),
             ref: refSchema.optional(),
           }),
@@ -114,13 +115,13 @@ export const respostaDoParceiroSchema = z.object({
         .max(5)
         .default([]),
       pendencias: z
-        .array(z.object({ texto: texto(1, 500), bloqueia: z.boolean().default(false) }))
+        .array(z.object({ texto: cortado(500), bloqueia: z.boolean().default(false) }))
         .max(5)
         .default([]),
       materiais: z
         .array(
           z.object({
-            titulo: texto(1, 200),
+            titulo: cortado(200),
             tipo: z.enum(['referencia', 'pesquisa', 'diagrama']),
             ref: refSchema.optional(),
             resumo: cortado(500).optional(),
@@ -133,11 +134,11 @@ export const respostaDoParceiroSchema = z.object({
       telas: z
         .array(
           z.object({
-            nome: texto(1, 80),
+            nome: cortado(80),
             trilha: cortado(60),
             formato: z.enum(['computador', 'celular']).default('computador'),
             arquivo: z.string().regex(ARQUIVO_DE_TELA),
-            resumo: texto(1, 120),
+            resumo: cortado(120),
             /** Número da versão (de `canvas.telas[].versao`) sobre a qual esta foi feita. */
             sobre: z.number().int().min(1).optional(),
           }),
@@ -148,8 +149,8 @@ export const respostaDoParceiroSchema = z.object({
     .default({ decisoes: [], pendencias: [], materiais: [], telas: [] }),
   pergunta: z
     .object({
-      texto: texto(1, 1000),
-      opcoes: z.array(texto(1, 120)).max(4).default([]),
+      texto: cortado(1000),
+      opcoes: z.array(cortado(120)).max(4).default([]),
       bloqueia: z.boolean().default(false),
     })
     .optional(),
@@ -162,7 +163,7 @@ export const respostaDoParceiroSchema = z.object({
   especialista: z
     .object({
       papel: z.enum(['seguranca', 'dados', 'interface', 'segunda_opiniao']),
-      pergunta: texto(1, 500),
+      pergunta: cortado(500),
     })
     .optional(),
 })
