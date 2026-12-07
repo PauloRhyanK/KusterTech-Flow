@@ -175,17 +175,15 @@ describe('planejamentosEsperandoODono', () => {
           numero: 1,
           objetivo: 'Ver o custo de cada cliente.',
           mudanca: null,
-          porQue: [
-            'A triagem classificou o risco como médio.',
-            'O nível da demanda é “Planejar comigo”, não “Vai sozinho”.',
-          ],
+          // D88: o risco médio da triagem não é mais motivo para chamar o dono
+          porQue: ['O nível da demanda é “Planejar comigo”, não “Vai sozinho”.'],
           desde: r.criadaEm,
         },
       },
     ])
   })
 
-  test('o porQue vem da revisão e da crítica gravadas: achado médio e tela entram', async () => {
+  test('o porQue vem da revisão gravada: tela e nível entram; achado médio e risco não (D88)', async () => {
     await db.demanda.update({ where: { id: demandaId }, data: { temTela: true } })
     // com tela, o plano precisa de uma etapa de desenho antes do código
     const base = plano()
@@ -219,8 +217,6 @@ describe('planejamentosEsperandoODono', () => {
     )
     const [e] = await planejamentosEsperandoODono()
     expect(e!.espera.momento === 'aprovar' && e!.espera.porQue).toEqual([
-      'O crítico apontou um risco médio: Falta paginação.',
-      'A triagem classificou o risco como médio.',
       'A demanda tem tela.',
       'O nível da demanda é “Planejar comigo”, não “Vai sozinho”.',
     ])

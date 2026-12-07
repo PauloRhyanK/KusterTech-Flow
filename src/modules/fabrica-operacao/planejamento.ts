@@ -1292,9 +1292,12 @@ async function aplicarDoCritico(
   // o pedido de cliente fica gravado no escopo na aprovação do plano mestre (sem escopo legível, conta como dele)
   const escopo = lerEscopoDoPlano(demanda.escopoDoPlano)
   const filhaDeCliente = demanda.planoMestreId !== null && (escopo?.pedidoDoCliente ?? true)
-  // filha de pedido de cliente nunca é aprovada sozinha, nem pela política de baixo risco
+  // filha de pedido de cliente nunca é aprovada sozinha. D88: a política geral (motivo técnico não chama o dono)
+  // vale para a demanda avulsa; a filha de plano mestre segue o escopo que o dono aprovou nele (critérios,
+  // repositórios e o que o plano declarou tocar), conferido logo abaixo
   const politica =
     !filhaDeCliente &&
+    demanda.planoMestreId === null &&
     critica.veredito === 'aprovado' &&
     !pedidoPendente &&
     aprovavelPelaPolitica({
