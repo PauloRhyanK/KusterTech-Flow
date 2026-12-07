@@ -18,7 +18,7 @@ import {
   type Etapa,
   type TipoDaEtapa,
 } from './etapas'
-import { decidirGates } from './gates-da-etapa'
+import { arquivosQueARevisaoPede, decidirGates } from './gates-da-etapa'
 import { ROTULO_DA_FILA } from './fila-de-sessao'
 import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
@@ -73,6 +73,8 @@ async function aplicar(
   agora: Date,
   /** Auditoria do gate (por exemplo, os sensíveis que passaram pela declaração do plano mestre). */
   extra: Record<string, unknown> = {},
+  /** Arquivos fora do alcance que a revisão mandou corrigir: entram no alcance junto com o pedido. */
+  alcanceNovo: string[] = [],
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EtapaOperacional" WHERE "id" = ${etapaId} FOR UPDATE`
@@ -94,6 +96,11 @@ async function aplicar(
     const rodada = await tx.execucaoOperacional.count({
       where: { etapaId, finalidade: 'executar' },
     })
+    const nova = transformar(paraEtapa(l))
+    const ampliar =
+      decisao === 'corrigir' && nova.estado === 'pendente'
+        ? alcanceNovo.filter((a) => !l.arquivos.includes(a))
+        : []
     const { count } = await tx.eventoOperacional.createMany({
       data: [
         {
@@ -102,14 +109,17 @@ async function aplicar(
           entidadeId: etapaId,
           tipo: `gate_${decisao}`,
           origem: 'flow',
-          dados: { head, ...extra } as Prisma.InputJsonValue,
+          dados: {
+            head,
+            ...extra,
+            ...(ampliar.length > 0 ? { alcanceAmpliado: ampliar } : {}),
+          } as Prisma.InputJsonValue,
           em: agora,
         },
       ],
       skipDuplicates: true,
     })
     if (count === 0) return false
-    const nova = transformar(paraEtapa(l))
     await tx.etapaOperacional.update({
       where: { id: etapaId },
       data: {
@@ -121,6 +131,8 @@ async function aplicar(
         ...((decisao === 'corrigir' || decisao === 'nao_mergeavel') && nova.estado === 'pendente'
           ? { pedidoDeCorrecao: nova.motivo }
           : {}),
+        // o revisor apontou arquivo fora do alcance: a etapa passa a poder mudá-lo, em vez de repetir o pedido
+        ...(ampliar.length > 0 ? { arquivos: [...l.arquivos, ...ampliar] } : {}),
       },
     })
     return true
@@ -195,6 +207,14 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       r.decisao,
       (e) => aplicarDecisaoDeGate(e, r.decisao, r.motivos),
       agora,
+      {},
+      // só quando quem reprovou foi a revisão (verificação verde): o alcance cresce com o que ela apontou
+      r.decisao === 'corrigir' && verificacao?.codigo === 0
+        ? arquivosQueARevisaoPede(
+            doHead('revisao') as { resultado?: unknown; achados?: unknown } | null,
+            l.arquivos,
+          )
+        : [],
     )
     return false
   }
