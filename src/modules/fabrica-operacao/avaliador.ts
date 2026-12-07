@@ -18,7 +18,7 @@ import {
   type Etapa,
   type TipoDaEtapa,
 } from './etapas'
-import { arquivosQueARevisaoPede, decidirGates } from './gates-da-etapa'
+import { arquivosQueARevisaoPede, decidirGates, verificacaoDoGate } from './gates-da-etapa'
 import { ROTULO_DA_FILA } from './fila-de-sessao'
 import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
@@ -179,7 +179,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   const r = decidirGates({
     head: pr.head,
     ci: estadoDoCi(resumirChecks(checks), status),
-    verificacao: doHead('verificacao') as { codigo: number; saida?: unknown } | null,
+    verificacao: verificacaoDoGate(
+      doHead('verificacao') as { codigo: number; saida?: unknown } | null,
+    ),
     revisao: doHead('revisao') as { resultado: string } | null,
     arquivos: pr.arquivos,
     aprovadaPelaPolitica: l.revisao.aprovadaPelaPolitica,
@@ -209,7 +211,7 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       agora,
       {},
       // só quando quem reprovou foi a revisão (verificação verde): o alcance cresce com o que ela apontou
-      r.decisao === 'corrigir' && verificacao?.codigo === 0
+      r.decisao === 'corrigir' && (verificacao === null || verificacao.codigo === 0)
         ? arquivosQueARevisaoPede(
             doHead('revisao') as { resultado?: unknown; achados?: unknown } | null,
             l.arquivos,
@@ -246,7 +248,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     headDoItem: item.headSha,
     estadoDoPr: pr.estado,
     mainAtual: main.sha,
-    verificacao: doHead('verificacao') as { codigo: number; shaBase?: string } | null,
+    verificacao: verificacaoDoGate(
+      doHead('verificacao') as { codigo: number; shaBase?: string } | null,
+    ),
   })
   if (naVez === 'reverificar') {
     await db.evidenciaDaEtapa.deleteMany({

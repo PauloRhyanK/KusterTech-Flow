@@ -12,6 +12,7 @@ import { log } from '@/lib/log'
 import { abrirDemanda } from '@/modules/demandas/service'
 import type { FonteGitHub, PrComRotulo, RefRepositorio } from '@/modules/github/fonte'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { verificacaoPorPr } from './gates-da-etapa'
 import { hashDoPlano } from './plano'
 import type { EtapaDoPlano } from './service'
 
@@ -40,7 +41,10 @@ const seguraOPr = (e: { estado: string; headSha: string | null } | null, head: s
 export function verificacaoDaSessao(
   config: string | null,
 ): { comando: string } | { recusa: string } {
-  if (config === null) return { recusa: COMENTARIO_SEM_VERIFICACAO }
+  // sem verificação por PR (D86), qualquer repositório entra na fila: o comando só é exigido quando ela vale
+  const semComando = (): { comando: string } | { recusa: string } =>
+    verificacaoPorPr() ? { recusa: COMENTARIO_SEM_VERIFICACAO } : { comando: 'true' }
+  if (config === null) return semComando()
   let lido: unknown
   try {
     lido = JSON.parse(config)
@@ -51,9 +55,7 @@ export function verificacaoDaSessao(
     return { recusa: COMENTARIO_CONFIG_INVALIDA }
   }
   const valor = (lido as { verificacaoDaSessao?: unknown }).verificacaoDaSessao
-  return typeof valor === 'string' && valor.trim() !== ''
-    ? { comando: valor.trim() }
-    : { recusa: COMENTARIO_SEM_VERIFICACAO }
+  return typeof valor === 'string' && valor.trim() !== '' ? { comando: valor.trim() } : semComando()
 }
 
 /** O pedido que a revisão recebe: o título e a descrição do PR. */

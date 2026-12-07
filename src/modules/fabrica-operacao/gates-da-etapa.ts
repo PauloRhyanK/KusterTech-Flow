@@ -93,14 +93,30 @@ function decidirGatesSemAuditoria(e: EntradaDosGates): ResultadoDoGate {
   })
 }
 
+/**
+ * D86 (dono, 06/12): PR não passa por verificação em contêiner. O agente confere a própria entrega antes do push
+ * (checagem rápida), o revisor lê o PR, e o teste completo é um só, na rodada da noite, antes do lote publicar.
+ * A verificação por PR ocupava as vagas da máquina e era a maior espera da Fábrica. `FABRICA_VERIFICACAO_POR_PR=1`
+ * no ambiente do Flow volta ao que era, sem publicar código.
+ */
+export const verificacaoPorPr = (): boolean => process.env.FABRICA_VERIFICACAO_POR_PR === '1'
+
+/** A verificação que o gate enxerga: sem evidência e sem verificação por PR, conta como verde. */
+export function verificacaoDoGate<T extends { codigo: number }>(
+  evidencia: T | null,
+  porPr: boolean = verificacaoPorPr(),
+): T | { codigo: number } | null {
+  return evidencia ?? (porPr ? null : { codigo: 0 })
+}
+
 export function proximaTarefaDeGate(e: {
   head: string | null
   verificacao: { codigo: number } | null
   revisao: object | null
 }): 'verificar' | 'revisar' | null {
   if (e.head === null) return null
-  if (e.verificacao === null) return 'verificar'
-  if (e.verificacao.codigo !== 0) return null
+  if (e.verificacao === null && verificacaoPorPr()) return 'verificar'
+  if (e.verificacao !== null && e.verificacao.codigo !== 0) return null
   return e.revisao === null ? 'revisar' : null
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
   MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO,
   PROTEGIDOS_DA_ETAPA,
@@ -7,6 +7,8 @@ import {
   decidirGates,
   proximaTarefaDeGate,
   revisaoSoDeDefeitos,
+  verificacaoDoGate,
+  verificacaoPorPr,
   verificacaoSemVeredito,
 } from './gates-da-etapa'
 
@@ -268,5 +270,40 @@ describe('arquivosQueARevisaoPede', () => {
     expect(arquivosQueARevisaoPede(revisao(...muitos), alcance)).toHaveLength(
       MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO,
     )
+  })
+})
+
+describe('sem verificação por PR (D86)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  test('desligada por padrão; a variável liga', () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    expect(verificacaoPorPr()).toBe(false)
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '1')
+    expect(verificacaoPorPr()).toBe(true)
+  })
+
+  test('desligada: o gate vai direto à revisão e, revisado, não pede mais nada', () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    expect(proximaTarefaDeGate({ head: H, verificacao: null, revisao: null })).toBe('revisar')
+    expect(proximaTarefaDeGate({ head: H, verificacao: null, revisao: {} })).toBeNull()
+    // verificação vermelha que já existia continua segurando a revisão
+    expect(proximaTarefaDeGate({ head: H, verificacao: { codigo: 1 }, revisao: null })).toBeNull()
+  })
+
+  test('desligada: sem evidência a verificação conta como verde; a que existe vale', () => {
+    expect(verificacaoDoGate(null, false)).toEqual({ codigo: 0 })
+    expect(verificacaoDoGate({ codigo: 1 }, false)).toEqual({ codigo: 1 })
+    expect(verificacaoDoGate(null, true)).toBeNull()
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    expect(
+      decidirGates({
+        head: H,
+        ci: 'ausente',
+        verificacao: verificacaoDoGate(null),
+        revisao: aprovado,
+        arquivos: ['src/a.ts'],
+      }).decisao,
+    ).toBe('mergear')
   })
 })
