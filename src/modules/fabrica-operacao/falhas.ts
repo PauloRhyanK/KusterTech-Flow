@@ -53,6 +53,15 @@ const DE_CONFIGURACAO: readonly RegExp[] = [
 export const ehMotivoDeConfiguracao = (motivo: string) =>
   DE_CONFIGURACAO.some((p) => p.test(motivo))
 
+/**
+ * O motivo é de configuração já no começo (no meio de uma reprovação, o mesmo texto fala do código). O que
+ * vem depois de `verificador:` é a saída do Docker, onde o texto aparece em qualquer ponto.
+ */
+export const comecaComoConfiguracao = (motivo: string) =>
+  motivo.startsWith('verificador: ')
+    ? ehMotivoDeConfiguracao(motivo)
+    : DE_CONFIGURACAO.some((p) => motivo.search(p) === 0)
+
 /** Parece máquina, mas é o próprio commit: conflito com a base ou export recusado (symlink, caminho). */
 const DO_CODIGO = /conflito|conflict|export inválido|ExportInvalido/i
 

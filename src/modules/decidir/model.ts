@@ -8,6 +8,7 @@ import {
   type Origem,
   type TipoDeDemanda,
 } from '@/modules/demandas/model'
+import { comecaComoConfiguracao } from '@/modules/fabrica-operacao/falhas'
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import type { EsperaDoDono } from '@/modules/fabrica-operacao/tela-do-planejamento'
 import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecimento/reunioes'
@@ -347,6 +348,76 @@ function textoDoDesfecho(d: Desfecho): string {
   )
 }
 
+const PREFIXO_DA_ETAPA = /^A etapa "[^"]*" travou: /
+
+/**
+ * Erros de configuração do worker que não entram na classificação de `falhas.ts` (o worker já os marca com o
+ * tipo `erro_de_configuracao`, que não chega ao motivo gravado). Só no começo do motivo.
+ */
+const COMECOS_DE_CONFIGURACAO: readonly RegExp[] = [
+  // modelo recusado pelo Claude, Codex e Antigravity (vem o texto do próprio CLI)
+  /^There's an issue with the selected model\b/,
+  /^The '[^']*' model is not supported\b/,
+  /^(invalid model selection|unknown model|model not specified)\b/i,
+  // `.fabrica/config.json` do repositório
+  /^a \.fabrica\/config\.json do commit está ilegível/,
+  /^o (projeto|repositório) não tem `(qa|verificacao)` em \.fabrica\/config\.json/,
+  /^config `qa` inválida/,
+  /^(verificacaoDoPr|checagemRapida(\.\w+)?) inválid[ao] em \.fabrica\/config\.json/,
+  /^modelo fora da lista do worker:/,
+  // conta, executor e turno do Estúdio
+  /^a conta \S+ (não está neste worker|está sem )/,
+  /^o (executor \S+ não faz|Codex .*não roda o Estúdio|Antigravity não )/,
+  /^(auditoria de segurança sem repositório|o turno desenhar veio sem a tela)/,
+  // teste no navegador
+  /^(sem endereço de QA para|credenciais do QA:|o usuário de QA não conseguiu entrar)/,
+  /^a demanda está sem espaço para as capturas/,
+]
+
+/**
+ * O motivo do motor em uma frase e o próximo passo; o desconhecido volta igual. Só para mostrar: o motivo
+ * gravado não muda, porque outras regras o leem.
+ */
+export function explicarTrava(motivo: string): string {
+  const m = motivo.trim().replace(PREFIXO_DA_ETAPA, '')
+  const explicar = (frase: string, passo: string) => `${frase}\n\nPróximo passo: ${passo}`
+  const escalada = /^escalar:\s*/.exec(m)
+  if (escalada) {
+    return explicar(
+      `A Fábrica não conseguiu resolver sozinha: ${m.slice(escalada[0].length)}`,
+      'diga o que mudar e retome, ou encerre a demanda.',
+    )
+  }
+  if (m === 'resultado incerto') {
+    return explicar(
+      'A Fábrica não sabe se a execução terminou.',
+      'confira se há PR ou commits e então retome.',
+    )
+  }
+  if (m === 'execução terminou sem PR') {
+    return explicar(
+      'O agente terminou sem abrir um PR com a mudança.',
+      'retome dizendo o que falta fazer, ou encerre a demanda.',
+    )
+  }
+  const reconciliacao = /^reconciliação falhou (\d+) vezes/.exec(m)
+  if (reconciliacao) {
+    return explicar(
+      `A Fábrica tentou ${reconciliacao[1]} vezes recuperar o resultado da execução e não conseguiu.`,
+      'confira a sessão, os commits e o PR antes de retomar.',
+    )
+  }
+  const configuracao = /^erro de configuração:?\s*/i.exec(m)
+  if (configuracao || comecaComoConfiguracao(m) || COMECOS_DE_CONFIGURACAO.some((p) => p.test(m))) {
+    const detalhe = m.slice(configuracao?.[0].length ?? 0)
+    return explicar(
+      `A Fábrica parou num erro de configuração${detalhe ? `: ${detalhe}` : '.'}`,
+      'ajuste a configuração e retome.',
+    )
+  }
+  return motivo
+}
+
 /**
  * O texto da trava no Decidir; no teste que falhou, diz o que cada botão faz; com desfecho, o que o
  * orquestrador concluiu.
@@ -367,7 +438,7 @@ export function textoDaTrava(
   if (ehTravaDePublicacao(limpo)) {
     return `${motivoDaRessalva(limpo)}\n\n${BOTOES_DA_TRAVA_DE_PUBLICACAO}`
   }
-  return limpo || 'A demanda está travada e espera você.'
+  return limpo ? explicarTrava(limpo) : 'A demanda está travada e espera você.'
 }
 
 export function chaveDaDemanda(id: string, espera: Espera, desde: Date): string {
