@@ -312,8 +312,15 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(gh.abertos, [])
         self.assertNotIn("fabrica/22222222", git("branch", "--list", cwd=self.remoto))
 
+    def test_arquivo_fora_do_alcance_do_plano_e_entregue(self):
+        # o alcance orienta o agente; não barra a entrega (só protegidos e publicação barram)
+        f, gh, comandos = FlowFalso([tarefa(instrucoes="PLANTA_FORA", arquivos=["src/**"])]), GitHubFalso(), []
+        self.worker_com(f, gh, None, comandos).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
+        self.assertEqual(len(comandos), 1)
+
     def test_fora_do_escopo_volta_e_depois_sem_pr(self):
-        self.com_config(verificacao={"imagem": "node:22"})
+        self.com_config(verificacao={"imagem": "node:22"}, protegidos=["fora.txt"])
         f, gh, comandos = FlowFalso([tarefa(instrucoes="PLANTA_FORA", arquivos=["src/**"])]), GitHubFalso(), []
         v = self.verificador(0)
         self.worker_com(f, gh, v, comandos).ciclo()
@@ -368,6 +375,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
 
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
+        self.com_config(protegidos=["feito.txt"])
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []
         self.worker_com(f, gh, None, comandos).ciclo()
         r = f.enviados[0][1]["resultado"]
@@ -690,6 +698,39 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(resultado["tipo"], "saida_invalida")
         self.assertIn("LEIA.md", resultado["motivo"])
         self.assertEqual(git("rev-parse", "fabrica/22222222", cwd=self.remoto), antes)
+
+    def test_conflito_do_pr_de_sessao_e_resolvido_no_ramo_da_sessao(self):
+        """06/12/2026: o conflito do PR de sessão é da Fábrica. O agente trabalha no ramo da sessão (nunca abre outro
+        PR) e a checagem de escopo vale só para o que ele mexeu: o PR da sessão já foi revisado como um todo."""
+        trabalho = pathlib.Path(tempfile.mkdtemp()) / "t"
+        git("clone", "-q", str(self.remoto), str(trabalho), cwd=trabalho.parent)
+        cfg_git = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        git("checkout", "-qb", "sessao/plano", cwd=trabalho)
+        (trabalho / "LEIA.md").write_text("do branch\n")
+        (trabalho / ".fabrica" / "planejamento").mkdir(parents=True)
+        (trabalho / ".fabrica" / "planejamento" / "plano.md").write_text("plano da sessão\n")
+        git("add", "-A", cwd=trabalho)
+        git(*cfg_git, "commit", "-qm", "sessao", cwd=trabalho)
+        git("push", "-q", "origin", "sessao/plano", cwd=trabalho)
+        git("checkout", "-q", "main", cwd=trabalho)
+        (trabalho / "LEIA.md").write_text("da base\n")
+        git(*cfg_git, "commit", "-qam", "base", cwd=trabalho)
+        git("push", "-q", "origin", "main", cwd=trabalho)
+        pr = "https://github.com/dono/repo/pull/445"
+        f, gh = FlowFalso([tarefa(
+            instrucoes="RESOLVE", prUrl=pr, branch="sessao/plano", arquivos=["**"],
+            correcao="o GitHub recusou o merge: o PR tem conflito com a base.",
+        )]), GitHubFalso()
+        self.worker(f, gh).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": pr})
+        self.assertEqual(gh.abertos, [])
+        juntou = subprocess.run(["git", "merge-base", "--is-ancestor", "main", "sessao/plano"], cwd=self.remoto).returncode
+        self.assertEqual(juntou, 0)
+        self.assertEqual(git("show", "sessao/plano:LEIA.md", cwd=self.remoto), "do branch e da base")
+        sem_ramo_da_fabrica = subprocess.run(
+            ["git", "rev-parse", "--verify", "-q", "refs/heads/fabrica/22222222"], cwd=self.remoto, capture_output=True
+        ).returncode
+        self.assertNotEqual(sem_ramo_da_fabrica, 0)
 
     def test_conflitos_vao_no_pedido(self):
         p = worker.montar_pedido(tarefa(correcao="o GitHub recusou o merge"), conflitos=["src/a.ts", "b.md"])

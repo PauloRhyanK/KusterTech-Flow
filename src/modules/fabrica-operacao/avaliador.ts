@@ -12,13 +12,15 @@ import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
   PREFIXO_DA_EXTERNA_REPROVADA,
   aplicarConflitoComABase,
+  devolverPorConflito,
+  LIMITES_PADRAO,
   aplicarDecisaoDeGate,
   confirmarMerge,
   type EstadoDaEtapa,
   type Etapa,
   type TipoDaEtapa,
 } from './etapas'
-import { decidirGates } from './gates-da-etapa'
+import { arquivosQueARevisaoPede, decidirGates, verificacaoDoGate } from './gates-da-etapa'
 import { ROTULO_DA_FILA } from './fila-de-sessao'
 import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
@@ -73,6 +75,8 @@ async function aplicar(
   agora: Date,
   /** Auditoria do gate (por exemplo, os sensíveis que passaram pela declaração do plano mestre). */
   extra: Record<string, unknown> = {},
+  /** Arquivos fora do alcance que a revisão mandou corrigir: entram no alcance junto com o pedido. */
+  alcanceNovo: string[] = [],
 ): Promise<boolean> {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EtapaOperacional" WHERE "id" = ${etapaId} FOR UPDATE`
@@ -94,6 +98,11 @@ async function aplicar(
     const rodada = await tx.execucaoOperacional.count({
       where: { etapaId, finalidade: 'executar' },
     })
+    const nova = transformar(paraEtapa(l))
+    const ampliar =
+      decisao === 'corrigir' && nova.estado === 'pendente'
+        ? alcanceNovo.filter((a) => !l.arquivos.includes(a))
+        : []
     const { count } = await tx.eventoOperacional.createMany({
       data: [
         {
@@ -102,14 +111,17 @@ async function aplicar(
           entidadeId: etapaId,
           tipo: `gate_${decisao}`,
           origem: 'flow',
-          dados: { head, ...extra } as Prisma.InputJsonValue,
+          dados: {
+            head,
+            ...extra,
+            ...(ampliar.length > 0 ? { alcanceAmpliado: ampliar } : {}),
+          } as Prisma.InputJsonValue,
           em: agora,
         },
       ],
       skipDuplicates: true,
     })
     if (count === 0) return false
-    const nova = transformar(paraEtapa(l))
     await tx.etapaOperacional.update({
       where: { id: etapaId },
       data: {
@@ -121,6 +133,8 @@ async function aplicar(
         ...((decisao === 'corrigir' || decisao === 'nao_mergeavel') && nova.estado === 'pendente'
           ? { pedidoDeCorrecao: nova.motivo }
           : {}),
+        // o revisor apontou arquivo fora do alcance: a etapa passa a poder mudá-lo, em vez de repetir o pedido
+        ...(ampliar.length > 0 ? { arquivos: [...l.arquivos, ...ampliar] } : {}),
       },
     })
     return true
@@ -157,6 +171,12 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     await aplicar(l.id, pr.head, 'fechado', bloquear('o PR foi fechado sem merge'), agora)
     return false
   }
+  if (pr.emConflito === true) {
+    // o GitHub já sabe que o PR tem conflito com a base: o agente resolve antes de gastar verificação e revisão
+    await sairDaFilaDaEtapa(l.id, 'conflito com o main')
+    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
+    return false
+  }
   const [checks, status] = await Promise.all([
     fonte.listarChecks(ref, pr.head),
     fonte.lerStatusCombinado(ref, pr.head),
@@ -167,7 +187,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
   const r = decidirGates({
     head: pr.head,
     ci: estadoDoCi(resumirChecks(checks), status),
-    verificacao: doHead('verificacao') as { codigo: number; saida?: unknown } | null,
+    verificacao: verificacaoDoGate(
+      doHead('verificacao') as { codigo: number; saida?: unknown } | null,
+    ),
     revisao: doHead('revisao') as { resultado: string } | null,
     arquivos: pr.arquivos,
     aprovadaPelaPolitica: l.revisao.aprovadaPelaPolitica,
@@ -195,6 +217,14 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       r.decisao,
       (e) => aplicarDecisaoDeGate(e, r.decisao, r.motivos),
       agora,
+      {},
+      // só quando quem reprovou foi a revisão (verificação verde): o alcance cresce com o que ela apontou
+      r.decisao === 'corrigir' && (verificacao === null || verificacao.codigo === 0)
+        ? arquivosQueARevisaoPede(
+            doHead('revisao') as { resultado?: unknown; achados?: unknown } | null,
+            l.arquivos,
+          )
+        : [],
     )
     return false
   }
@@ -226,7 +256,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     headDoItem: item.headSha,
     estadoDoPr: pr.estado,
     mainAtual: main.sha,
-    verificacao: doHead('verificacao') as { codigo: number; shaBase?: string } | null,
+    verificacao: verificacaoDoGate(
+      doHead('verificacao') as { codigo: number; shaBase?: string } | null,
+    ),
   })
   if (naVez === 'reverificar') {
     await db.evidenciaDaEtapa.deleteMany({
@@ -520,6 +552,11 @@ export async function avaliarEtapasEmGates(
       log.warn({ etapaId: l.id, erro: resumirErroParaLog(erro) }, 'gates: falha ao avaliar a etapa')
     }
   }
+  try {
+    await devolverOsParadosEmConflito(fonte, agora)
+  } catch (erro) {
+    log.warn({ erro: resumirErroParaLog(erro) }, 'gates: falha ao devolver os PRs em conflito')
+  }
   // F2b: o PR de sessão reprovado nesta rodada já sai com o comentário (antes de a sessão pôr o rótulo de novo)
   try {
     await tirarDaFilaOsReprovados(fonte, agora)
@@ -604,6 +641,119 @@ export const comentarioDaSaida = (motivos: string) =>
  * F2b: o PR de sessão reprovado (etapa externa cancelada pelos gates) recebe o comentário com os motivos e perde
  * o rótulo `fila`, uma vez por head (evento `pr_saiu_da_fila:<etapa>:<head>`). O PR fica aberto: é da sessão.
  */
+const INCLUDE_DA_PARADA = {
+  repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
+  evidencias: { select: { tipo: true, sha: true, dados: true } },
+  revisao: {
+    select: {
+      aprovadaPelaPolitica: true,
+      politica: true,
+      plano: { select: { demanda: { select: { escopoDoPlano: true } } } },
+    },
+  },
+} as const
+
+const PARADA_COM_PR = {
+  estado: 'bloqueada',
+  prUrl: { not: null },
+  // no teto de falhas técnicas a etapa nunca volta: nem lê o PR no GitHub
+  falhasTecnicas: { lt: LIMITES_PADRAO.maxFalhasTecnicas - 1 },
+  revisao: { estado: 'aprovada', plano: { demanda: { encerrada: null } } },
+} as const
+
+/** A etapa mudou entre a leitura e a escrita: desfaz o evento e deixa para o próximo ciclo. */
+class SemMudanca extends Error {}
+
+/** Devolve ao agente a etapa parada cujo PR (já lido, em conflito no `head`) é este; uma vez por head. */
+async function devolverAParada(l: Linha, head: string, agora: Date): Promise<boolean> {
+  const nova = devolverPorConflito(paraEtapa(l))
+  if (nova.estado !== 'pendente') return false
+  try {
+    return await db.$transaction(async (tx) => {
+      const { count } = await tx.eventoOperacional.createMany({
+        data: [
+          {
+            idExterno: `conflito_devolvido:${l.id}:${head}`,
+            entidade: 'etapa',
+            entidadeId: l.id,
+            tipo: 'conflito_devolvido',
+            origem: 'flow',
+            dados: { head, motivoAnterior: l.motivo } as Prisma.InputJsonValue,
+            em: agora,
+          },
+        ],
+        skipDuplicates: true,
+      })
+      if (count === 0) return false
+      // só se nada mudou desde a leitura (o dono pode ter agido no Decidir neste meio tempo)
+      const r = await tx.etapaOperacional.updateMany({
+        where: { id: l.id, estado: 'bloqueada', motivo: l.motivo },
+        data: {
+          estado: 'pendente',
+          motivo: nova.motivo,
+          pedidoDeCorrecao: nova.motivo,
+          falhasTecnicas: nova.falhasTecnicas,
+        },
+      })
+      if (r.count === 0) throw new SemMudanca()
+      return true
+    })
+  } catch (erro) {
+    if (erro instanceof SemMudanca) return false
+    throw erro
+  }
+}
+
+/**
+ * Etapa parada no Decidir (bloqueada, com PR aberto) cujo PR ficou em conflito com a base: volta ao agente resolver,
+ * sem aparecer para o dono (06/12/2026: "ele tem que resolver o conflito, não eu"). Uma vez por head: se o agente
+ * não conseguir, a etapa não fica voltando no mesmo commit. Depois do conflito resolvido ela passa de novo pela
+ * verificação e pela revisão; se ainda precisar do dono, volta ao Decidir já sem conflito.
+ */
+export async function devolverOsParadosEmConflito(
+  fonte: FonteGitHub,
+  agora: Date,
+): Promise<number> {
+  const paradas = await db.etapaOperacional.findMany({
+    where: PARADA_COM_PR,
+    include: INCLUDE_DA_PARADA,
+  })
+  let devolvidas = 0
+  for (const l of paradas) {
+    const casa = PR.exec(l.prUrl ?? '')
+    if (!casa || casa[1]!.toLowerCase() !== l.repositorio.nomeCompleto.toLowerCase()) continue
+    try {
+      const pr = await fonte.lerPullRequestParaMerge(l.repositorio, Number(casa[2]))
+      if (pr === null || pr.estado !== 'ABERTO' || pr.emConflito !== true) continue
+      if (await devolverAParada(l, pr.head, agora)) devolvidas++
+    } catch (erro) {
+      log.warn(
+        { etapaId: l.id, erro: resumirErroParaLog(erro) },
+        'gates: falha ao devolver o PR em conflito',
+      )
+    }
+  }
+  return devolvidas
+}
+
+/**
+ * O Decidir tentou mergear e o GitHub recusou por conflito: a etapa parada deste PR volta ao agente resolver.
+ * `true` quando alguma etapa voltou (o Decidir avisa que o PR foi à Fábrica, em vez de mostrar o erro do GitHub).
+ */
+export async function devolverPrEmConflito(
+  prUrl: string,
+  head: string,
+  agora: Date,
+): Promise<boolean> {
+  const paradas = await db.etapaOperacional.findMany({
+    where: { ...PARADA_COM_PR, prUrl },
+    include: INCLUDE_DA_PARADA,
+  })
+  let alguma = false
+  for (const l of paradas) if (await devolverAParada(l, head, agora)) alguma = true
+  return alguma
+}
+
 async function tirarDaFilaOsReprovados(fonte: FonteGitHub, agora: Date): Promise<void> {
   const reprovadas = await db.etapaOperacional.findMany({
     where: {

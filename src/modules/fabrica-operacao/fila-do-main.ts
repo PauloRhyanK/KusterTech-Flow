@@ -52,7 +52,9 @@ export function decidirNaVez(e: EntradaNaVez): DecisaoNaVez {
   if (e.verificacao.codigo !== 0) return 'devolver'
   // worker antigo não diz o main usado: segue o caminho de antes (merge direto)
   if (e.verificacao.shaBase === undefined) return 'mergear'
-  return e.verificacao.shaBase === e.mainAtual ? 'mergear' : 'reverificar'
+  // D86: o main andou e a verificação continua valendo. Reverificar a cada merge alheio dobrava a espera na fila;
+  // o GitHub recusa o merge com conflito (volta ao agente) e a rodada da noite testa tudo junto
+  return 'mergear'
 }
 
 /**

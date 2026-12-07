@@ -70,7 +70,13 @@ export function pedidoDaTentativaSemPr(
 ): string {
   const novo = `${PREFIXO_SEM_PR} (${ROTULO_SEM_PR[motivo]}):\n${resumo ?? ''}`.trimEnd()
   const texto = anterior ? `${anterior}\n\n${novo}` : novo
-  return texto.length <= LIMITE_DO_PEDIDO ? texto : texto.slice(texto.length - LIMITE_DO_PEDIDO)
+  if (texto.length <= LIMITE_DO_PEDIDO) return texto
+  // o pedido de resolver o conflito abre o texto e nunca sai no corte: é ele que deixa o agente voltar ao PR de sessão
+  if (ehPedidoDeConflito(anterior)) {
+    const resto = LIMITE_DO_PEDIDO - PEDIDO_DO_CONFLITO.length - 2
+    return `${PEDIDO_DO_CONFLITO}\n\n${texto.slice(texto.length - resto)}`
+  }
+  return texto.slice(texto.length - LIMITE_DO_PEDIDO)
 }
 
 /** Motivos em que nada foi enviado: a etapa refaz com o pedido, mesmo com PR aberto. */
@@ -377,11 +383,11 @@ export const PEDIDO_DO_CONFLITO =
 
 /**
  * Conflito com a base (ou regra do repositório) no merge: volta ao agente sem gastar correção (o código foi
- * aprovado; quem mudou foi a base). Conta como falha técnica: na 3ª trava para o dono.
+ * aprovado; quem mudou foi a base). Conta como falha técnica: no teto trava para o dono. Vale também para o PR de
+ * sessão (06/12/2026): o conflito é da Fábrica resolver no ramo da sessão, nunca do dono.
  */
 export function aplicarConflitoComABase(etapa: Etapa, limites: Limites = LIMITES_PADRAO): Etapa {
   if (etapa.estado !== 'aguardando_gates') return etapa
-  if (etapa.externa) return reprovarExterna(etapa, 'conflito com o main')
   const falhasTecnicas = etapa.falhasTecnicas + 1
   if (falhasTecnicas >= limites.maxFalhasTecnicas) {
     return {
@@ -393,6 +399,30 @@ export function aplicarConflitoComABase(etapa: Etapa, limites: Limites = LIMITES
   }
   return { ...etapa, falhasTecnicas, estado: 'pendente', motivo: PEDIDO_DO_CONFLITO }
 }
+
+/**
+ * A etapa parada no Decidir cujo PR ficou em conflito com a base: volta ao agente para resolver (o dono nunca
+ * resolve conflito, e o "Aprovar e mergear" num PR em conflito o GitHub recusa). Depois ela passa de novo pela
+ * verificação e pela revisão; se ainda precisar do dono, volta ao Decidir já sem conflito. No teto de falhas
+ * técnicas fica como está.
+ */
+export function devolverPorConflito(etapa: Etapa, limites: Limites = LIMITES_PADRAO): Etapa {
+  if (etapa.estado !== 'bloqueada' || etapa.prUrl === null) return etapa
+  const falhasTecnicas = etapa.falhasTecnicas + 1
+  if (falhasTecnicas >= limites.maxFalhasTecnicas) return etapa
+  return { ...etapa, falhasTecnicas, estado: 'pendente', motivo: PEDIDO_DO_CONFLITO }
+}
+
+/**
+ * O pedido guardado é o de resolver o conflito com a base, mesmo com as tentativas sem PR acrescentadas depois
+ * (`pedidoDaTentativaSemPr` mantém o começo).
+ */
+export const ehPedidoDeConflito = (pedido: string | null | undefined): boolean =>
+  pedido?.startsWith(PEDIDO_DO_CONFLITO) ?? false
+
+/** O agente roda na etapa: sempre na da Fábrica; no PR de sessão, só para resolver o conflito com a base. */
+export const rodaNoAgente = (e: { externa: boolean; pedidoDeCorrecao: string | null }): boolean =>
+  !e.externa || ehPedidoDeConflito(e.pedidoDeCorrecao)
 
 /** Começo do motivo da etapa externa reprovada (o comentário no PR leva o resto). */
 export const PREFIXO_DA_EXTERNA_REPROVADA = 'PR de sessão reprovado: '

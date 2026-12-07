@@ -9,14 +9,7 @@
   "warren": {
     "prepararAutomatico": true
   },
-  "protegidos": [
-    ".warren/**",
-    ".claude/**",
-    ".fabrica/orquestrador.md",
-    ".fabrica/equipes/**",
-    ".fabrica/config.json",
-    ".env*"
-  ],
+  "protegidos": [".env*"],
   "modelos": {
     "orquestrador": {
       "agente": "claude-code",
@@ -128,7 +121,7 @@
   },
   "verificacaoDaSessao": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
   "verificacaoDoPr": {
-    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && A=($ARQUIVOS) && A=(\"${A[@]/#/./}\") && pnpm vitest related --run --passWithNoTests \"${A[@]}\" && if printf '%s\\n' \"${A[@]}\" | grep -E '^[.]/(prisma/|pnpm-lock[.]yaml$|vitest[.]integration[.]config|tests/integration/)' | grep -qvE '^[.]/tests/integration/.*[.]spec[.]ts$'; then pnpm test:integration; else pnpm vitest related --config vitest.integration.config.ts --run --passWithNoTests \"${A[@]}\"; fi"
+    "comando": "pnpm format:check && pnpm lint && pnpm typecheck && A=($ARQUIVOS) && A=(\"${A[@]/#/./}\") && pnpm vitest related --run --passWithNoTests \"${A[@]}\""
   },
   "checagemRapida": {
     "comando": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm vitest related --run --passWithNoTests $ARQUIVOS",

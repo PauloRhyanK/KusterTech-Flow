@@ -1,10 +1,14 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import {
+  MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO,
   PROTEGIDOS_DA_ETAPA,
   PROTEGIDOS_NO_MERGE,
+  arquivosQueARevisaoPede,
   decidirGates,
   proximaTarefaDeGate,
   revisaoSoDeDefeitos,
+  verificacaoDoGate,
+  verificacaoPorPr,
   verificacaoSemVeredito,
 } from './gates-da-etapa'
 
@@ -198,5 +202,117 @@ describe('verificacaoSemVeredito', () => {
 describe('revisaoSoDeDefeitos', () => {
   test('as duas primeiras rodadas pedem o que quiserem; a terceira só defeito', () => {
     expect([0, 1, 2, 3, 6].map(revisaoSoDeDefeitos)).toEqual([false, false, true, true, true])
+  })
+})
+
+describe('arquivosQueARevisaoPede', () => {
+  const alcance = ['src/app/(app)/estudio/page.tsx', 'src/app/(app)/estudio/_componentes/**']
+  const revisao = (...arquivos: unknown[]) => ({
+    resultado: 'correcoes',
+    achados: arquivos.map((arquivo) => ({ arquivo, motivo: 'falta' })),
+  })
+
+  test('devolve o arquivo fora do alcance que o revisor mandou corrigir', () => {
+    expect(
+      arquivosQueARevisaoPede(
+        revisao(
+          'src/app/(app)/estudio/page.tsx',
+          'src/modules/estudio/queries.ts',
+          'src/modules/estudio/queries.ts',
+          './src/app/(app)/estudio/_componentes/central.tsx',
+        ),
+        alcance,
+      ),
+    ).toEqual(['src/modules/estudio/queries.ts'])
+  })
+
+  test('não acrescenta protegido, sensível nem caminho estranho', () => {
+    expect(
+      arquivosQueARevisaoPede(
+        revisao(
+          '.fabrica/config.json',
+          '.env.local',
+          'prisma/schema.prisma',
+          '.Claude/settings.json',
+          '.Fabrica/config.json',
+          'CLAUDE.md',
+          'docs/AGENTS.md',
+          '.agents/politica-executor.py',
+          '.mcp.json',
+          'src/modules/fabrica-operacao/etapas.ts',
+          'geral',
+          '../fora.ts',
+          '/etc/passwd',
+          'src/**',
+          'src/a?.ts',
+          'src//a.ts',
+          'src/pasta/',
+          '',
+          null,
+          42,
+        ),
+        alcance,
+      ),
+    ).toEqual([])
+  })
+
+  test('aceita o caminho com linha no fim ou entre crases', () => {
+    expect(
+      arquivosQueARevisaoPede(revisao('src/m/a.ts:42', '`src/m/b.ts`', 'src/m/c.ts:10:3'), alcance),
+    ).toEqual(['src/m/a.ts', 'src/m/b.ts', 'src/m/c.ts'])
+  })
+
+  test('só vale para revisão que pediu correções e etapa com alcance', () => {
+    expect(arquivosQueARevisaoPede(null, alcance)).toEqual([])
+    expect(
+      arquivosQueARevisaoPede(
+        { resultado: 'aprovado', achados: [{ arquivo: 'src/x.ts' }] },
+        alcance,
+      ),
+    ).toEqual([])
+    expect(arquivosQueARevisaoPede({ resultado: 'correcoes', achados: 'x' }, alcance)).toEqual([])
+    expect(arquivosQueARevisaoPede(revisao('src/x.ts'), [])).toEqual([])
+  })
+
+  test('tem teto por revisão', () => {
+    const muitos = Array.from({ length: 30 }, (_, i) => `src/m/a${i}.ts`)
+    expect(arquivosQueARevisaoPede(revisao(...muitos), alcance)).toHaveLength(
+      MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO,
+    )
+  })
+})
+
+describe('sem verificação por PR (D86)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  test('desligada por padrão; a variável liga', () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    expect(verificacaoPorPr()).toBe(false)
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '1')
+    expect(verificacaoPorPr()).toBe(true)
+  })
+
+  test('desligada: o gate vai direto à revisão e, revisado, não pede mais nada', () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    expect(proximaTarefaDeGate({ head: H, verificacao: null, revisao: null })).toBe('revisar')
+    expect(proximaTarefaDeGate({ head: H, verificacao: null, revisao: {} })).toBeNull()
+    // verificação vermelha que já existia continua segurando a revisão
+    expect(proximaTarefaDeGate({ head: H, verificacao: { codigo: 1 }, revisao: null })).toBeNull()
+  })
+
+  test('desligada: sem evidência a verificação conta como verde; a que existe vale', () => {
+    expect(verificacaoDoGate(null, false)).toEqual({ codigo: 0 })
+    expect(verificacaoDoGate({ codigo: 1 }, false)).toEqual({ codigo: 1 })
+    expect(verificacaoDoGate(null, true)).toBeNull()
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    expect(
+      decidirGates({
+        head: H,
+        ci: 'ausente',
+        verificacao: verificacaoDoGate(null),
+        revisao: aprovado,
+        arquivos: ['src/a.ts'],
+      }).decisao,
+    ).toBe('mergear')
   })
 })

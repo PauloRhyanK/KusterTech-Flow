@@ -21,6 +21,8 @@ export default defineConfig({
           include: ['src/**/*.spec.ts', 'fabrica/worker/**/*.test.mjs'],
           exclude: ['node_modules', '.next', 'tests/integration/**', 'e2e/**'],
           environment: 'node',
+          // os testes cobrem a verificação por PR ligada; o modo desligado (padrão, D86) troca a variável no teste
+          env: { FABRICA_VERIFICACAO_POR_PR: '1' },
         },
       },
       {

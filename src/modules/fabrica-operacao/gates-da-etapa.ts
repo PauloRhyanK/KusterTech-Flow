@@ -4,6 +4,7 @@
  * a revisão (LLM) num código que nem passa nos testes.
  */
 import { avaliarMerge, type EstadoDoCi, type ResultadoDoGate } from './gates'
+import { casaGlob } from './globs'
 import { ehArquivoSensivel, sensivelDeclarado, type EscopoDoPlanoMestre } from './turnos'
 
 /** O que o agente de uma etapa nunca escreve (escopo do plano e do worker); no merge vale `PROTEGIDOS_NO_MERGE`. */
@@ -99,14 +100,30 @@ function decidirGatesSemAuditoria(e: EntradaDosGates): ResultadoDoGate {
   })
 }
 
+/**
+ * D86 (dono, 06/12): PR não passa por verificação em contêiner. O agente confere a própria entrega antes do push
+ * (checagem rápida), o revisor lê o PR, e o teste completo é um só, na rodada da noite, antes do lote publicar.
+ * A verificação por PR ocupava as vagas da máquina e era a maior espera da Fábrica. `FABRICA_VERIFICACAO_POR_PR=1`
+ * no ambiente do Flow volta ao que era, sem publicar código.
+ */
+export const verificacaoPorPr = (): boolean => process.env.FABRICA_VERIFICACAO_POR_PR === '1'
+
+/** A verificação que o gate enxerga: sem evidência e sem verificação por PR, conta como verde. */
+export function verificacaoDoGate<T extends { codigo: number }>(
+  evidencia: T | null,
+  porPr: boolean = verificacaoPorPr(),
+): T | { codigo: number } | null {
+  return evidencia ?? (porPr ? null : { codigo: 0 })
+}
+
 export function proximaTarefaDeGate(e: {
   head: string | null
   verificacao: { codigo: number } | null
   revisao: object | null
 }): 'verificar' | 'revisar' | null {
   if (e.head === null) return null
-  if (e.verificacao === null) return 'verificar'
-  if (e.verificacao.codigo !== 0) return null
+  if (e.verificacao === null && verificacaoPorPr()) return 'verificar'
+  if (e.verificacao !== null && e.verificacao.codigo !== 0) return null
   return e.revisao === null ? 'revisar' : null
 }
 
@@ -121,3 +138,71 @@ export const RODADAS_DE_MELHORIA_DA_REVISAO = 2
  */
 export const revisaoSoDeDefeitos = (rodadasComCorrecoes: number): boolean =>
   rodadasComCorrecoes >= RODADAS_DE_MELHORIA_DA_REVISAO
+
+/** Teto de arquivos que uma revisão acrescenta ao alcance da etapa de uma vez. */
+export const MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO = 10
+
+/**
+ * Além dos protegidos e dos sensíveis, o revisor nunca libera sozinho o que instrui agentes nem o código da
+ * própria Fábrica (em minúsculas): isso só entra no alcance pelo plano, que o dono ou a política aprovam.
+ */
+const NUNCA_PELA_REVISAO: readonly string[] = [
+  '**/agents.md',
+  '**/claude.md',
+  '**/gemini.md',
+  '.agents/**',
+  '.seeds/**',
+  '**/.mcp.json',
+  '**/.gitattributes',
+  '**/.gitmodules',
+  'src/modules/fabrica-operacao/**',
+]
+
+/** Caminho relativo do repositório, sem curinga nem volta de pasta (o texto vem do revisor, um modelo). */
+const ehCaminhoSimples = (c: string): boolean =>
+  c.length > 0 &&
+  c.length <= 300 &&
+  !/[*?\\\n\r\0]/.test(c) &&
+  !c.startsWith('/') &&
+  !c.endsWith('/') &&
+  c.split('/').every((parte) => parte !== '' && parte !== '.' && parte !== '..')
+
+/**
+ * Os arquivos que a revisão manda corrigir e que a etapa não pode tocar. O revisor apontava um defeito num
+ * arquivo fora do alcance, o agente respondia "não posso mexer nele" sem mudar nada, o veredito ficava e o
+ * mesmo pedido voltava até estourar o orçamento e cair no dono. Com estes caminhos o alcance cresce sozinho.
+ * Protegido e sensível ficam de fora: esses continuam exigindo o dono. Etapa sem `arquivos` já pode tudo.
+ */
+export function arquivosQueARevisaoPede(
+  revisao: { resultado?: unknown; achados?: unknown } | null,
+  arquivos: readonly string[],
+): string[] {
+  if (revisao === null || revisao.resultado !== 'correcoes' || arquivos.length === 0) return []
+  if (!Array.isArray(revisao.achados)) return []
+  const pedidos: string[] = []
+  for (const achado of revisao.achados) {
+    const bruto =
+      typeof achado === 'object' && achado !== null
+        ? (achado as { arquivo?: unknown }).arquivo
+        : null
+    if (typeof bruto !== 'string') continue
+    // o revisor às vezes escreve `src/a.ts:42` ou põe crases; sem extensão ("geral") não é arquivo
+    const caminho = bruto
+      .trim()
+      .replace(/^`+|`+$/g, '')
+      .replace(/(:\d+){1,2}$/, '')
+      .replace(/^\.\//, '')
+    if (!ehCaminhoSimples(caminho) || pedidos.includes(caminho)) continue
+    if (!/\.[A-Za-z0-9]+$/.test(caminho)) continue
+    if (arquivos.some((g) => casaGlob(caminho, g))) continue
+    // em minúsculas: `.Claude/settings.json` é o mesmo arquivo num disco que não diferencia caixa
+    const minusculo = caminho.toLowerCase()
+    const negado = [...PROTEGIDOS_DA_ETAPA, ...NUNCA_PELA_REVISAO].some((g) =>
+      casaGlob(minusculo, g),
+    )
+    if (negado || ehArquivoSensivel(caminho)) continue
+    pedidos.push(caminho)
+    if (pedidos.length === MAX_ARQUIVOS_PEDIDOS_PELA_REVISAO) break
+  }
+  return pedidos
+}

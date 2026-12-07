@@ -38,6 +38,7 @@ import {
   TETO_SEM_ORCAMENTO,
   ehSemPrQueRefaz,
   pedidoDaTentativaSemPr,
+  rodaNoAgente,
   type Etapa,
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
@@ -1309,7 +1310,16 @@ async function materializar(
     const id = plano[i]!.reaproveita
     if (id !== null) {
       reaproveitadas.add(id)
-      // ajuste não material: a mesma linha (estado, execuções, PR) recebe o texto novo
+      // ajuste não material: a mesma linha (estado, execuções, PR) recebe o texto novo. O que a revisão
+      // acrescentou ao alcance fica: o arquivo já está no PR, e sem ele a próxima correção o desfaria
+      const ampliacoes = await tx.eventoOperacional.findMany({
+        where: { entidade: 'etapa', entidadeId: id, tipo: 'gate_corrigir' },
+        select: { dados: true },
+      })
+      const daRevisao = ampliacoes.flatMap((ev) => {
+        const lista = (ev.dados as { alcanceAmpliado?: unknown } | null)?.alcanceAmpliado
+        return Array.isArray(lista) ? lista.filter((a): a is string => typeof a === 'string') : []
+      })
       await tx.etapaOperacional.update({
         where: { id },
         data: {
@@ -1317,7 +1327,7 @@ async function materializar(
           instrucoes: et.instrucoes,
           prioridade: et.prioridade,
           dependeDe: et.dependeDe,
-          arquivos: et.arquivos,
+          arquivos: [...new Set([...et.arquivos, ...daRevisao])],
         },
       })
     } else if (descartadas.has(et.chave)) {
@@ -2191,8 +2201,8 @@ export async function pegarTarefa(
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
         const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel)) && escolhaDa(grupo[i]!) !== null
-        // F2b: o agente nunca roda no PR de uma sessão (correção é da sessão)
-        const doAgente = !grupo[i]!.externa
+        // F2b: no PR de uma sessão o agente só roda para resolver o conflito com a base (a correção é da sessão)
+        const doAgente = rodaNoAgente(grupo[i]!)
         if (elegiveis.has(et.id) && doAgente && perfilOk && (espera === null || espera <= agora)) {
           candidatas.push(et)
         }
@@ -2267,6 +2277,8 @@ export async function pegarTarefa(
       papel: linha.papel,
       repo: linha.repositorio.nomeCompleto,
       prUrl: linha.prUrl,
+      // o PR de sessão em conflito: o agente resolve no ramo da sessão, nunca num `fabrica/<id>` novo
+      ...(linha.branch ? { branch: linha.branch } : {}),
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
       conta: escolha.conta,

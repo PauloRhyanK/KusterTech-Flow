@@ -424,6 +424,12 @@ class Workspace:
         )
         return p.returncode == 0
 
+    def arquivos_mudados_desde_o_head(self, copia: Copia) -> list[str]:
+        """Os caminhos do índice (depois do `add -A` de `arquivos_mudados`) que diferem do HEAD da branch: o que a
+        entrega muda além do que o branch já tinha, incluindo o que veio do merge da base."""
+        saida = self._git_limpa(copia, "diff", "--cached", "--name-only", "-z", "--no-renames", "HEAD")
+        return [c for c in saida.split("\0") if c]
+
     def mudou_desde_o_head(self, copia: Copia) -> bool:
         """O índice (depois do `add -A` de `arquivos_mudados`) difere do HEAD: há o que commitar. Uma correção em
         que o agente desfez tudo o que mudou não tem, mesmo com o PR mudando arquivos contra a base."""
