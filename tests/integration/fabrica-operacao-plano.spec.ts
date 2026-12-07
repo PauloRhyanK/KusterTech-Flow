@@ -183,6 +183,19 @@ describe('revisões do plano (M4a)', () => {
     const t = await pegarTarefa(w1, AGORA)
     const emCurso = await db.etapaOperacional.findUniqueOrThrow({ where: { id: t!.etapaId } })
 
+    // a revisão ampliou o alcance desta etapa: a versão nova do plano não desfaz
+    await db.eventoOperacional.create({
+      data: {
+        idExterno: `gate:${emCurso.id}:sha:corrigir:1`,
+        entidade: 'etapa',
+        entidadeId: emCurso.id,
+        tipo: 'gate_corrigir',
+        origem: 'flow',
+        dados: { alcanceAmpliado: ['src/fora/pedido.ts'] },
+        em: AGORA,
+      },
+    })
+
     const r2 = await propor([
       etapa('a', { instrucoes: 'Faça a com cuidado.' }),
       etapa('b', { instrucoes: 'Faça b com cuidado.' }),
@@ -194,6 +207,7 @@ describe('revisões do plano (M4a)', () => {
     const mesma = await db.etapaOperacional.findUniqueOrThrow({ where: { id: emCurso.id } })
     expect(mesma).toMatchObject({ revisaoId: r2.revisaoId, estado: 'executando' })
     expect(mesma.instrucoes).toMatch(/com cuidado/)
+    expect(mesma.arquivos).toEqual([...emCurso.arquivos, 'src/fora/pedido.ts'])
     expect(
       await receberResultado(
         w1,

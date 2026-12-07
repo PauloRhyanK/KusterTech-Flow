@@ -130,8 +130,11 @@ def montar_pedido(tarefa: dict, conflitos: list[str] | None = None) -> str:
             partes.append(f"A Fábrica confere a entrega com: `{tarefa['verificacao'].strip()}`. Rode antes de terminar.")
         if tarefa.get("arquivos"):
             partes.append(
-                "Mude só estes arquivos (globs) e os testes ao lado deles; o resto volta para você desfazer:\n"
+                "O plano previu a mudança nestes arquivos (globs):\n"
                 + "\n".join(f"- {a}" for a in tarefa["arquivos"])
+                + "\nComece por eles. Se a entrega só fecha mexendo em outro arquivo (um teste que passou a "
+                "falhar, um tipo, uma consulta que a tela usa), mexa: entregue funcionando, sem mudar o que não "
+                "tem a ver com o pedido."
             )
         partes.append(REGRA_DA_VERSAO)
     return "\n\n".join([*partes, regras])
@@ -149,11 +152,12 @@ def sem_pr(motivo: str, resumo: str | None = None) -> dict:
 def pedido_da_volta(problema: dict) -> str:
     if problema["motivo"] == "fora_do_escopo":
         return (
-            "Você mudou arquivos fora desta etapa. Desfaça a mudança nestes arquivos e não mexa neles:\n"
+            "Você mudou arquivos que a Fábrica nunca aceita numa etapa (protegidos ou da publicação). Desfaça a "
+            "mudança nestes arquivos e não mexa neles:\n"
             + problema["resumo"]
         )
     return (
-        "A checagem rápida da Fábrica falhou. Corrija sem sair dos arquivos da etapa e rode a checagem antes de "
+        "A checagem rápida da Fábrica falhou. Corrija o que for preciso (inclusive teste que ficou desatualizado) e rode a checagem antes de "
         "terminar. Fim da saída:\n" + problema["resumo"]
     )
 
@@ -804,7 +808,9 @@ class Worker:
     ) -> dict | None:
         """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta.
         `conferir`: os caminhos que passam pelo escopo (o PR de sessão confere só o que o agente mexeu); sem ele, todos."""
-        fora = escopo.fora_do_escopo(mudados if conferir is None else conferir, tarefa.get("arquivos") or [], protegidos, nunca)
+        # o alcance do plano orienta o agente, não o barra: barrar deixava a etapa sem saída quando o conserto
+        # passava por um arquivo vizinho (teste desatualizado, consulta da tela). Protegidos e publicação seguem valendo
+        fora = escopo.fora_do_escopo(mudados if conferir is None else conferir, [], protegidos, nunca)
         if campo_da_versao and "package.json" in mudados:
             pacote = copia.limpa / "package.json"
             atual = escopo.versao_do_package(pacote.read_text(errors="replace") if pacote.is_file() else None)

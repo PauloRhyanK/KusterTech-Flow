@@ -136,10 +136,10 @@ describe('Central do Estúdio', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Conte a ideia ou grave um áudio.')
   })
 
-  test('lista Continuar com selo e parceiro', () => {
+  test('lista Conversas com selo e parceiro', () => {
     render(<Central ideias={IDEIAS} />)
-    const continuar = within(screen.getByRole('region', { name: 'Continuar' }))
-    const agenda = continuar.getByRole('link', { name: /Agenda online da Clínica Exemplo/ })
+    const conversas = within(screen.getByRole('region', { name: 'Conversas' }))
+    const agenda = conversas.getByRole('link', { name: /Agenda online da Clínica Exemplo/ })
     expect(agenda).toHaveAttribute('href', '/estudio/i-1')
     expect(within(agenda).getByText('Ideia · sem projeto ainda')).toBeInTheDocument()
     expect(within(agenda).getByText('1 decisão aprovada')).toBeInTheDocument()
@@ -147,11 +147,19 @@ describe('Central do Estúdio', () => {
     expect(within(agenda).getByText('2 pendências')).toHaveAttribute('data-tom', 'atencao')
     expect(within(agenda).getByText('Claude · Opus')).toBeInTheDocument()
 
-    const portal = continuar.getByRole('link', { name: /Relatórios mensais/ })
+    const portal = conversas.getByRole('link', { name: /Relatórios mensais/ })
     // rascunho ainda não escolheu como trabalhar
     expect(portal).toHaveAttribute('href', '/estudio/nova?ideia=i-2')
     expect(within(portal).getByText('Evolução · Portal Exemplo')).toBeInTheDocument()
     expect(within(portal).getByText('Claude · Sonnet')).toBeInTheDocument()
+  })
+
+  test('ideia ligada a uma demanda mostra o título dela junto da origem', () => {
+    render(<Central ideias={[{ ...IDEIAS[0]!, demandaTitulo: 'Agendamento pelo site' }]} />)
+    const conversas = within(screen.getByRole('region', { name: 'Conversas' }))
+    const titulo = conversas.getByText('Agendamento pelo site')
+    expect(titulo).toHaveClass('truncate')
+    expect(titulo.parentElement).toContainElement(conversas.getByText('Ideia · sem projeto ainda'))
   })
 
   test('sem ideias mostra o estado vazio', () => {
@@ -340,5 +348,35 @@ describe('Central do Estúdio', () => {
       'Imagens ainda não entram no Estúdio. Descreva a imagem ou anexe um PDF.',
     )
     expect(screen.queryByText('foto.png')).toBeNull()
+  })
+})
+
+describe('Em andamento na Central', () => {
+  test('vem depois de Conversas, vazio por padrão', () => {
+    render(<Central ideias={IDEIAS} />)
+    const conversas = screen.getByRole('region', { name: 'Conversas' })
+    const andamento = screen.getByRole('region', { name: 'Em andamento' })
+    expect(conversas.compareDocumentPosition(andamento)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(within(andamento).getByText('Nada em andamento.')).toBeInTheDocument()
+  })
+
+  test('repassa as demandas recebidas', () => {
+    render(
+      <Central
+        ideias={IDEIAS}
+        emAndamento={[
+          {
+            id: 'd-9',
+            titulo: 'Demanda Exemplo',
+            projeto: 'Portal Exemplo',
+            situacao: { texto: 'Trabalhando', tom: 'execucao' },
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByRole('link', { name: /Demanda Exemplo/ })).toHaveAttribute(
+      'href',
+      '/estudio/demandas/d-9',
+    )
   })
 })

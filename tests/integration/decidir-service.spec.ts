@@ -593,15 +593,13 @@ describe('decidir / service (integração)', () => {
 
   test('abrirItem da trava: caminho protegido no PR aparece na mensagem e no cartão', async () => {
     const { chave } = await criarTravada()
-    const fonte = fonteDoPr500({ arquivos: ['front/a.ts', 'apps/web/.env.local'] })
+    const fonte = fonteDoPr500({ arquivos: ['front/a.ts', '.env.local'] })
     const { conversaId } = await abrirItem(admin, chave, AGORA, { fonte: () => fonte })
     expect((await mensagens(conversaId))[0]!.texto).toBe(
       `${MOTIVO_SEM_CI}\n\nPR #500 (${PR_500}): aberto, não há CI configurado, 2 arquivos. ` +
-        'Mexe em caminho protegido: apps/web/.env.local.',
+        'Mexe em caminho protegido: .env.local.',
     )
-    expect((await cartoes(conversaId))[0]!.conteudo).toMatchObject({
-      protegidos: ['apps/web/.env.local'],
-    })
+    expect((await cartoes(conversaId))[0]!.conteudo).toMatchObject({ protegidos: ['.env.local'] })
   })
 
   test('abrirItem da trava com o PR já mergeado, com o GitHub fora ou sem PR: sem cartão, e o link quando há', async () => {

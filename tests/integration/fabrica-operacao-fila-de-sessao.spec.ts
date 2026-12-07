@@ -586,7 +586,7 @@ describe('receberPrsDeSessao (F2b)', () => {
     await receberPrsDeSessao(como(f), AGORA)
     const [e] = await externas()
     const H2 = 'f'.repeat(40)
-    f.pr = { ...f.pr!, head: H2, arquivos: ['apps/web/.env.local'] }
+    f.pr = { ...f.pr!, head: H2, arquivos: ['.env.local'] }
     await avaliarEtapasEmGates(como(f), AGORA) // grava o head novo
     await db.evidenciaDaEtapa.create({
       data: { etapaId: e!.id, tipo: 'verificacao', sha: H2, dados: { codigo: 0, shaBase: MAIN } },

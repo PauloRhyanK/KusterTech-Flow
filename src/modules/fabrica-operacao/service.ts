@@ -1310,7 +1310,16 @@ async function materializar(
     const id = plano[i]!.reaproveita
     if (id !== null) {
       reaproveitadas.add(id)
-      // ajuste não material: a mesma linha (estado, execuções, PR) recebe o texto novo
+      // ajuste não material: a mesma linha (estado, execuções, PR) recebe o texto novo. O que a revisão
+      // acrescentou ao alcance fica: o arquivo já está no PR, e sem ele a próxima correção o desfaria
+      const ampliacoes = await tx.eventoOperacional.findMany({
+        where: { entidade: 'etapa', entidadeId: id, tipo: 'gate_corrigir' },
+        select: { dados: true },
+      })
+      const daRevisao = ampliacoes.flatMap((ev) => {
+        const lista = (ev.dados as { alcanceAmpliado?: unknown } | null)?.alcanceAmpliado
+        return Array.isArray(lista) ? lista.filter((a): a is string => typeof a === 'string') : []
+      })
       await tx.etapaOperacional.update({
         where: { id },
         data: {
@@ -1318,7 +1327,7 @@ async function materializar(
           instrucoes: et.instrucoes,
           prioridade: et.prioridade,
           dependeDe: et.dependeDe,
-          arquivos: et.arquivos,
+          arquivos: [...new Set([...et.arquivos, ...daRevisao])],
         },
       })
     } else if (descartadas.has(et.chave)) {
