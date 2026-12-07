@@ -734,6 +734,37 @@ describe('trava do PR de sessão no Decidir (F2b)', () => {
     return { etapaId: e.id, demandaId }
   }
 
+  test('PR de sessão fechado: a demanda não trava nem ganha evento de trava', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { externa: true } })
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    for (let i = 0; i < 3; i++) await sincronizarDemandasV2(AGORA)
+    const { demandaId } = (
+      await db.revisaoDoPlano.findUniqueOrThrow({
+        where: { id: e.revisaoId },
+        select: { plano: { select: { demandaId: true } } },
+      })
+    ).plano
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBeNull()
+    expect(await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'travada' } })).toBe(0)
+  })
+
+  test('a trava que já existia por PR de sessão fechado é solta depois da sincronização', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { motivo: 'o PR foi fechado sem merge' },
+    })
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    for (let i = 0; i < 3; i++) await sincronizarDemandasV2(AGORA)
+    expect((await ler(etapaId)).estado).toBe('cancelada')
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBeNull()
+  })
+
   test('a trava cita o PR e marca a etapa externa', async () => {
     const { demandaId } = await travada(new FonteFalsa())
     expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBe(
