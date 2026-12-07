@@ -555,6 +555,65 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   }
 }
 
+/** Quanto a demanda de um PR de sessão reprovado espera a sessão corrigir e pôr o rótulo de novo. */
+export const ESPERA_DA_SESSAO_MS = 2 * 60 * 60 * 1000
+
+/** O dono recusou ou o PR foi fechado: não há correção a esperar. */
+const SAIDA_DEFINITIVA =
+  /^(PR de sessão reprovado: recusado pelo dono|o PR de sessão foi fechado sem merge)/
+
+/**
+ * Demanda de PR de sessão cuja etapa (externa) saiu da fila: ficava aberta em "desenvolvida" para sempre, sem
+ * cartão e sem nada rodando. Recusada pelo dono ou com o PR fechado, encerra na hora; reprovada pelos gates,
+ * encerra depois de `ESPERA_DA_SESSAO_MS` sem a sessão voltar. Se o PR voltar depois, nasce uma demanda nova.
+ */
+export function sessaoQueSaiu(
+  etapas: { externa: boolean; estado: string; motivo: string | null; atualizadaEm: Date }[],
+  agora: Date,
+): boolean {
+  if (etapas.length === 0 || !etapas.every((e) => e.externa && e.estado === 'cancelada'))
+    return false
+  return etapas.every(
+    (e) =>
+      SAIDA_DEFINITIVA.test(e.motivo ?? '') ||
+      agora.getTime() - e.atualizadaEm.getTime() >= ESPERA_DA_SESSAO_MS,
+  )
+}
+
+async function encerrarSessaoQueSaiu(demandaId: string, agora: Date): Promise<boolean> {
+  const d = await db.demanda.findUnique({
+    where: { id: demandaId },
+    select: {
+      origem: true,
+      encerrada: true,
+      planoOperacional: {
+        select: {
+          revisoes: {
+            where: { aprovadaEm: { not: null } },
+            orderBy: { numero: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              etapas: { select: { externa: true, estado: true, motivo: true, atualizadaEm: true } },
+            },
+          },
+        },
+      },
+    },
+  })
+  const revisao = d?.planoOperacional?.revisoes[0]
+  if (!d || d.origem !== 'SESSAO' || d.encerrada !== null || !revisao) return false
+  if (!sessaoQueSaiu(revisao.etapas, agora)) return false
+  const r = await registrarEvento({
+    demandaId,
+    idExterno: `sessao-saiu:${revisao.id}`,
+    evento: { tipo: 'encerrada_pelo_paulo', dados: {}, ator: 'paulo' },
+    origem: 'flow',
+    em: agora,
+  })
+  return r.resultado !== 'recusado'
+}
+
 export async function sincronizarDemandasV2(
   agora: Date,
 ): Promise<{ demandas: number; passos: number }> {
@@ -565,6 +624,7 @@ export async function sincronizarDemandasV2(
   let passos = 0
   for (const { id } of demandas) {
     try {
+      if (await encerrarSessaoQueSaiu(id, agora)) continue
       await destravarEtapasRetomadas(id)
       for (let i = 0; i < PASSOS_POR_CICLO && (await aplicarPasso(id, agora)); i++) passos++
       // no ar ao mergear: com todas as partes no ar, a demanda fecha como faria a fila
