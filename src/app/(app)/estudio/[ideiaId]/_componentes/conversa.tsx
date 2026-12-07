@@ -316,15 +316,17 @@ export function Conversa({
     return () => clearInterval(t)
   }, [esperando, router])
 
-  // a conversa abre na mensagem mais recente e acompanha as novas, enquanto o dono estiver lá embaixo; se ele
-  // subiu para ler algo antigo, a chegada de uma mensagem não o tira de onde está
+  // a conversa abre na mensagem mais recente e acompanha o que chega, enquanto o dono estiver lá embaixo; se ele
+  // subiu para ler algo antigo, nada o tira de onde está
   const rolagem = useRef<HTMLDivElement>(null)
   const noFim = useRef(true)
-  const ultima = tela.mensagens.at(-1)?.id
+  // por valor: cada atualização traz objetos novos, e sem conteúdo novo a rolagem não deve se mexer; a espera
+  // fica fora da lista, mas encolhe a área visível quando aparece
+  const conteudo = JSON.stringify([tela.mensagens, tela.especialistas.fila, tela.espera, faixa])
   useLayoutEffect(() => {
     const el = rolagem.current
     if (el && noFim.current) el.scrollTop = el.scrollHeight
-  }, [ultima, tela.espera])
+  }, [conteudo])
 
   const pendencias = painel.pendencias.length
   const configurar = `/estudio/nova?ideia=${ideia.id}`

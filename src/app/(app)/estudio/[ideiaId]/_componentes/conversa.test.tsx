@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -688,5 +688,71 @@ describe('rolagem da conversa', () => {
       if (altura) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', altura)
       else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight
     }
+  })
+
+  /** O jsdom não mede nada: a lista ganha uma altura que o teste controla, numa janela de 300. */
+  const abrir = (tela: TelaDaConversa = TELA) => {
+    const { rerender } = render(<Conversa tela={tela} />)
+    const lista = screen.getByTestId('rolagem-da-conversa')
+    let altura = 900
+    Object.defineProperty(lista, 'scrollHeight', { configurable: true, get: () => altura })
+    Object.defineProperty(lista, 'clientHeight', { configurable: true, get: () => 300 })
+    return {
+      lista,
+      rolarPara: (topo: number) => {
+        lista.scrollTop = topo
+        fireEvent.scroll(lista)
+      },
+      chegar: (nova: TelaDaConversa, novaAltura = 1200) => {
+        altura = novaAltura
+        rerender(<Conversa tela={nova} />)
+      },
+    }
+  }
+  const comMensagemNova = com({ mensagens: [...TELA.mensagens, FALA_DO_ESPECIALISTA] })
+
+  test('no fim, acompanha a mensagem nova', () => {
+    const { lista, rolarPara, chegar } = abrir()
+    rolarPara(600)
+    chegar(comMensagemNova)
+    expect(lista.scrollTop).toBe(1200)
+  })
+
+  test('quem subiu para ler continua onde está; ao voltar ao fim, volta a acompanhar', () => {
+    const { lista, rolarPara, chegar } = abrir()
+    rolarPara(100)
+    chegar(comMensagemNova)
+    expect(lista.scrollTop).toBe(100)
+    rolarPara(900)
+    chegar(TELA, 1500)
+    expect(lista.scrollTop).toBe(1500)
+  })
+
+  test('no fim, acompanha a transcrição que chega na mesma mensagem', () => {
+    const { lista, rolarPara, chegar } = abrir(comAudio('transcrevendo'))
+    rolarPara(600)
+    chegar(comAudio('transcrito', 'Quero a agenda online.'))
+    expect(lista.scrollTop).toBe(1200)
+  })
+
+  test('no fim, acompanha o pedido que entra na fila', () => {
+    const { lista, rolarPara, chegar } = abrir()
+    rolarPara(600)
+    chegar(
+      com({
+        especialistas: {
+          ...TELA.especialistas,
+          fila: [{ id: 'p9', papel: 'critico', rotulo: 'Crítico', estado: 'aberto' }],
+        },
+      }),
+    )
+    expect(lista.scrollTop).toBe(1200)
+  })
+
+  test('atualização sem conteúdo novo não mexe na rolagem', () => {
+    const { lista, rolarPara, chegar } = abrir()
+    rolarPara(550)
+    chegar(structuredClone(TELA), 900)
+    expect(lista.scrollTop).toBe(550)
   })
 })
