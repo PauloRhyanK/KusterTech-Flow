@@ -6,6 +6,7 @@ import { retomarDemanda } from '@/modules/demandas/service'
 import {
   RESPOSTA_DA_RECUSA_DA_SESSAO,
   textoDaRetomadaDoMerge,
+  PEDIDO_DO_CONFLITO,
 } from '@/modules/fabrica-operacao/etapas'
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
@@ -276,6 +277,21 @@ describe('etapa externa (F2b)', () => {
     expect(await pegarTarefa(workerId, AGORA)).toBeNull()
   })
 
+  test('a externa em conflito recebe executar com o ramo e o PR da sessão (06/12/2026)', async () => {
+    const e = await externa({
+      estado: 'pendente',
+      motivo: PEDIDO_DO_CONFLITO,
+      pedidoDeCorrecao: PEDIDO_DO_CONFLITO,
+    })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({
+      etapaId: e.id,
+      finalidade: 'executar',
+      branch: 'feat/sessao',
+      prUrl: PR_URL,
+      correcao: PEDIDO_DO_CONFLITO,
+    })
+  })
+
   test('a externa em gates não ocupa o repositório inteiro', async () => {
     await externa({ headSha: null }) // sem head: nenhum gate a oferecer
     const comum = await demandaComEtapa('Comum')
@@ -299,7 +315,7 @@ describe('etapa externa (F2b)', () => {
     expect(await pegarTarefa(workerId, AGORA)).toBeNull()
   })
 
-  test('conflito com o main na externa cancela', async () => {
+  test('conflito com o main na externa volta à Fábrica resolver no ramo da sessão (06/12/2026)', async () => {
     const f = new FonteFalsa()
     const e = await externa()
     await evidencia(e.id, 'verificacao', {
@@ -308,9 +324,11 @@ describe('etapa externa (F2b)', () => {
     })
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(await ler(e.id)).toMatchObject({
-      estado: 'cancelada',
-      motivo: 'PR de sessão reprovado: conflito com o main',
+      estado: 'pendente',
+      motivo: PEDIDO_DO_CONFLITO,
+      pedidoDeCorrecao: PEDIDO_DO_CONFLITO,
     })
+    expect(f.merges).toEqual([])
   })
 
   test('aprovada, entra na fila como sessão e mergeia pela App', async () => {
@@ -563,6 +581,30 @@ describe('receberPrsDeSessao (F2b)', () => {
     expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(2)
   })
 
+  test('PR de sessão fechado sem merge: a etapa sai (cancelada), sem cartão para o dono', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'o PR de sessão foi fechado sem merge',
+    })
+  })
+
+  test('a externa que já estava travada por PR fechado é solta no ciclo seguinte', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await db.etapaOperacional.update({
+      where: { id: e!.id },
+      data: { estado: 'bloqueada', motivo: 'o PR foi fechado sem merge' },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+  })
+
   test('push na fila e o head novo vai ao dono: o rótulo não reabre nem comenta de novo', async () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)
@@ -709,6 +751,37 @@ describe('trava do PR de sessão no Decidir (F2b)', () => {
     ).plano.demandaId
     return { etapaId: e.id, demandaId }
   }
+
+  test('PR de sessão fechado: a demanda não trava nem ganha evento de trava', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const e = await db.etapaOperacional.findFirstOrThrow({ where: { externa: true } })
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    for (let i = 0; i < 3; i++) await sincronizarDemandasV2(AGORA)
+    const { demandaId } = (
+      await db.revisaoDoPlano.findUniqueOrThrow({
+        where: { id: e.revisaoId },
+        select: { plano: { select: { demandaId: true } } },
+      })
+    ).plano
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBeNull()
+    expect(await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'travada' } })).toBe(0)
+  })
+
+  test('a trava que já existia por PR de sessão fechado é solta depois da sincronização', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { motivo: 'o PR foi fechado sem merge' },
+    })
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    for (let i = 0; i < 3; i++) await sincronizarDemandasV2(AGORA)
+    expect((await ler(etapaId)).estado).toBe('cancelada')
+    expect((await db.demanda.findUniqueOrThrow({ where: { id: demandaId } })).espera).toBeNull()
+  })
 
   test('a trava cita o PR e marca a etapa externa', async () => {
     const { demandaId } = await travada(new FonteFalsa())

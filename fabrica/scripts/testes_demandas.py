@@ -2263,7 +2263,7 @@ class TestesTesteNoNavegador(BasePasso):
         return self.item()["runId"]
 
     def test_correcao_que_mexe_em_credencial_trava_sem_merge(self):
-        for caminho in (".env", "apps/web/.env.local"):
+        for caminho in (".env", "apps/web/.env.local", ".github/workflows/deploy.yml"):
             with self.subTest(caminho=caminho):
                 self.setUp()
                 self.entregar_correcao(self.corrigir_depois_da_falha(), arquivos=("src/app/clientes/page.tsx", caminho))

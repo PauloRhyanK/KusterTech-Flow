@@ -430,7 +430,9 @@ class Worker:
         except OSError as erro:
             os.environ.pop(ambiente.verificacao.VARIAVEL_CACHE, None)
             print(f"cache da verificação indisponível: {erro}", file=sys.stderr)
-        branch = f"fabrica/{tarefa['etapaId'][:8]}"
+        # o PR de sessão (etapa externa) traz o ramo dele: o agente só entra nele para resolver o conflito com a base
+        branch = tarefa.get("branch") or f"fabrica/{tarefa['etapaId'][:8]}"
+        da_sessao = bool(tarefa.get("branch")) and bool(tarefa.get("prUrl"))
         if tarefa["tipo"] == "reconciliar":
             # nunca roda o agente de novo: confere o que ficou no GitHub
             pr = self.github.pr_aberto_da_branch(repo, branch)
@@ -535,8 +537,14 @@ class Worker:
                 mudados = self.workspace.arquivos_mudados(copia, base)
                 if not mudados or not self.workspace.mudou_desde_o_head(copia):
                     return sem_pr("sem_mudancas", saida.texto)
+                # no PR de sessão o escopo vale só para o que o agente mexeu agora: o resto já foi revisado como PR
+                conferir = None
+                if da_sessao:
+                    desde_o_head = set(self.workspace.arquivos_mudados_desde_o_head(copia))
+                    conferir = [m for m in mudados if m in desde_o_head]
                 problema = self._problema_antes_do_push(
                     tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
+                    conferir=conferir,
                 )
                 if problema is None:
                     break
@@ -563,6 +571,8 @@ class Worker:
             self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
             if cancelar.is_set():
                 return {"tipo": "cancelada"}  # a branch ficou; quem reconcilia abre o PR
+            if da_sessao:
+                return {"tipo": "pr_aberto", "prUrl": tarefa["prUrl"]}  # o PR é o da sessão; nunca abre outro
             return {"tipo": "pr_aberto", "prUrl": self._abrir_pr(tarefa, branch, base)}
         finally:
             self.workspace.limpar(copia)
@@ -794,11 +804,13 @@ class Worker:
 
     def _problema_antes_do_push(
         self, tarefa, copia, mudados, protegidos, checar, cabecalho, nunca=(), campo_da_versao=False, versao_da_base=None,
+        conferir=None,
     ) -> dict | None:
-        """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta."""
+        """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta.
+        `conferir`: os caminhos que passam pelo escopo (o PR de sessão confere só o que o agente mexeu); sem ele, todos."""
         # o alcance do plano orienta o agente, não o barra: barrar deixava a etapa sem saída quando o conserto
         # passava por um arquivo vizinho (teste desatualizado, consulta da tela). Protegidos e publicação seguem valendo
-        fora = escopo.fora_do_escopo(mudados, [], protegidos, nunca)
+        fora = escopo.fora_do_escopo(mudados if conferir is None else conferir, [], protegidos, nunca)
         if campo_da_versao and "package.json" in mudados:
             pacote = copia.limpa / "package.json"
             atual = escopo.versao_do_package(pacote.read_text(errors="replace") if pacote.is_file() else None)

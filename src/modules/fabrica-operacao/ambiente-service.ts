@@ -5,6 +5,7 @@
  */
 import { db } from '@/lib/db'
 import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente, voltaDaTravaDeAmbiente } from './falhas'
+import { ehPedidoDeConflito } from './etapas'
 
 const TIPO_DA_VOLTA = 'trava_de_ambiente_voltou'
 
@@ -22,6 +23,7 @@ export async function voltarTravasDeAmbiente(
       id: true,
       motivo: true,
       externa: true,
+      pedidoDeCorrecao: true,
       prUrl: true,
       headSha: true,
       atualizadaEm: true,
@@ -67,6 +69,7 @@ export async function voltarTravasDeAmbiente(
         temPr: e.prUrl !== null && e.headSha !== null,
         bloqueadaEm: e.atualizadaEm,
         externa: e.externa,
+        resolvendoConflito: ehPedidoDeConflito(e.pedidoDeCorrecao),
       },
       voltas,
       agora,

@@ -1,8 +1,13 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
-import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
+import {
+  avaliarEtapasEmGates,
+  devolverOsParadosEmConflito,
+  devolverPrEmConflito,
+} from '@/modules/fabrica-operacao/avaliador'
+import { PEDIDO_DO_CONFLITO } from '@/modules/fabrica-operacao/etapas'
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import type { FonteGitHub, PullRequestParaMerge, ResultadoDoMerge } from '@/modules/github/fonte'
 import { criarUsuario } from '@/modules/usuarios/service'
@@ -165,6 +170,42 @@ async function rodouOAgente() {
     data: { etapaId, tentativa, papel: 'engenheiro', finalidade: 'executar', encerradaEm: AGORA },
   })
 }
+
+describe('sem verificação por PR (D86)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  test('revisão aprovada mergeia sem evidência de verificação', async () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    const f = fonte()
+    await evidencias(null, 'aprovado')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 7, head: SHA }])
+    expect((await etapa()).estado).toBe('mergeada')
+  })
+
+  test('revisão que pede correções devolve ao agente e amplia o alcance', async () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { arquivos: ['src/tela/**'] },
+    })
+    await evidencias(null, 'correcoes')
+    await avaliarEtapasEmGates(como(fonte()), AGORA)
+    expect(await etapa()).toMatchObject({
+      estado: 'pendente',
+      correcoes: 1,
+      arquivos: ['src/tela/**', 'src/a.ts'],
+    })
+  })
+
+  test('sem revisão ainda: espera', async () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    const f = fonte()
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([])
+    expect((await etapa()).estado).toBe('aguardando_gates')
+  })
+})
 
 describe('avaliarEtapasEmGates', () => {
   test('sem fonte do GitHub não faz nada', async () => {
@@ -541,9 +582,97 @@ describe('gate da política do plano mestre (E14b, revisão do #381)', () => {
   test('sensível não declarado: com os gates verdes mergeia (06/12/2026)', async () => {
     await comoFilha({ ...DEPS, infra: true })
     const f = fonte()
-    f.pr = { ...f.pr!, arquivos: ['.github/workflows/ci.yml'] }
+    f.pr = { ...f.pr!, arquivos: ['Dockerfile', 'scripts/infra/subir.sh'] }
     await evidencias(0, 'aprovado')
     expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
+  })
+})
+
+describe('conflito com o main volta à Fábrica, nunca ao dono (06/12/2026)', () => {
+  const etapa = () => db.etapaOperacional.findUniqueOrThrow({ where: { id: etapaId } })
+
+  test('PR em conflito nos gates vai ao agente antes da verificação e da revisão', async () => {
+    for (const externa of [false, true]) {
+      await db.etapaOperacional.update({
+        where: { id: etapaId },
+        data: { estado: 'aguardando_gates', externa, motivo: null, pedidoDeCorrecao: null },
+      })
+      await db.eventoOperacional.deleteMany({})
+      const f = fonte()
+      f.pr = { ...f.pr!, emConflito: true }
+      await avaliarEtapasEmGates(como(f), AGORA)
+      expect(f.merges).toEqual([])
+      expect(await etapa()).toMatchObject({
+        estado: 'pendente',
+        motivo: PEDIDO_DO_CONFLITO,
+        pedidoDeCorrecao: PEDIDO_DO_CONFLITO,
+      })
+    }
+  })
+
+  test('etapa parada no Decidir cujo PR ficou em conflito volta ao agente, uma vez por head', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', externa: true, motivo: 'toca arquivos protegidos: .env' },
+    })
+    const f = fonte()
+    f.pr = { ...f.pr!, emConflito: true }
+    expect(await devolverOsParadosEmConflito(como(f), AGORA)).toBe(1)
+    expect(await etapa()).toMatchObject({
+      estado: 'pendente',
+      motivo: PEDIDO_DO_CONFLITO,
+      pedidoDeCorrecao: PEDIDO_DO_CONFLITO,
+      falhasTecnicas: 1,
+    })
+    // o agente não conseguiu e a etapa parou de novo no mesmo head: não volta em laço
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', motivo: 'sem mudanças' },
+    })
+    expect(await devolverOsParadosEmConflito(como(f), AGORA)).toBe(0)
+    expect((await etapa()).estado).toBe('bloqueada')
+  })
+
+  test('parada no teto de falhas técnicas nem lê o PR', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: {
+        estado: 'bloqueada',
+        motivo: 'o GitHub recusou o merge 50 vezes',
+        falhasTecnicas: 49,
+      },
+    })
+    const f = fonte()
+    f.pr = { ...f.pr!, emConflito: true }
+    let lidas = 0
+    const ler = f.lerPullRequestParaMerge.bind(f)
+    f.lerPullRequestParaMerge = async (r: unknown, n: number) => {
+      lidas++
+      return ler(r, n)
+    }
+    expect(await devolverOsParadosEmConflito(como(f), AGORA)).toBe(0)
+    expect(lidas).toBe(0)
+  })
+
+  test('parada sem conflito fica onde está', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', motivo: 'toca arquivos protegidos: .env' },
+    })
+    expect(await devolverOsParadosEmConflito(como(fonte()), AGORA)).toBe(0)
+    expect((await etapa()).estado).toBe('bloqueada')
+  })
+
+  test('o merge do Decidir recusado por conflito devolve a etapa parada daquele PR', async () => {
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { estado: 'bloqueada', externa: true, motivo: 'toca arquivos protegidos: .env' },
+    })
+    expect(await devolverPrEmConflito('https://github.com/exemplo/flow/pull/8', SHA, AGORA)).toBe(
+      false,
+    )
+    expect(await devolverPrEmConflito(PR_URL, SHA, AGORA)).toBe(true)
+    expect(await etapa()).toMatchObject({ estado: 'pendente', motivo: PEDIDO_DO_CONFLITO })
   })
 })
 
