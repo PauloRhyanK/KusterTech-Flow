@@ -168,7 +168,7 @@ const eventosComuns = [
   evento(
     'travada',
     z.strictObject({
-      motivo: texto300,
+      motivo: texto4000,
       url: urlGithub.nullable(),
       // O orquestrador concluiu que não há plano (duplicada, já resolvida): o Flow oferece encerrar.
       desfecho: z
