@@ -184,11 +184,20 @@ export const SENSIVEIS: readonly RegExp[] = [...SEMPRE_O_DONO, ...DECLARAVEIS.ma
 export const ehArquivoSensivel = (caminho: string): boolean =>
   SENSIVEIS.some((r) => r.test(caminho.toLowerCase()))
 
-/** Na aprovação pela política, só comandos de verificação conhecidos (o dono não viu o comando). */
-const PNPM_CONHECIDO = String.raw`pnpm (?:test|lint|typecheck|format:check|exec vitest run|test:integration)(?: [\w./@:=-]+)*`
+/**
+ * Na aprovação pela política, só comandos de verificação conhecidos (o dono não viu o comando): scripts e testes
+ * do próprio repositório, por pnpm, npm, npx vitest ou node num arquivo dele. D88: a lista cresceu para os
+ * repositórios que não usam pnpm puro (`npm --prefix front run ...`, `corepack pnpm ...`), que iam todos ao dono.
+ */
+const ARGS = String.raw`(?: [\w./@:=-]+)*`
+const PNPM_CONHECIDO = String.raw`(?:corepack )?pnpm (?:install --frozen-lockfile|test|lint|typecheck|format:check|exec vitest(?: run)?|test:integration|run [\w:-]+)${ARGS}`
+const NPM_CONHECIDO = String.raw`npm (?:--prefix [\w./-]+ )?(?:test|ci|run [\w:-]+)${ARGS}`
+const NPX_CONHECIDO = String.raw`npx vitest run${ARGS}`
+/** Um arquivo do repositório (caminho relativo, sem `..`, nunca `-e`). */
+const NODE_CONHECIDO = String.raw`node (?![/-])(?![^ ]*\.\.)[\w./@-]+\.(?:m?js|ts)${ARGS}`
 /** Busca de texto só leitura num arquivo do repositório: padrão entre aspas simples, caminho relativo. */
 const BUSCA_DE_TEXTO = String.raw`grep -q[FE]? '(?!-)[^'\n]*' (?![/-])(?![^ ]*\.\.)[\w./@-]+`
-const PARTE = `(?:${PNPM_CONHECIDO}|${BUSCA_DE_TEXTO})`
+const PARTE = `(?:${PNPM_CONHECIDO}|${NPM_CONHECIDO}|${NPX_CONHECIDO}|${NODE_CONHECIDO}|${BUSCA_DE_TEXTO})`
 const VERIFICACAO_DA_POLITICA = new RegExp(`^${PARTE}(?: && ${PARTE})*$`)
 
 /** Os mesmos rótulos da tela; aqui para esta regra pura não depender da apresentação. */
@@ -197,56 +206,48 @@ const NOME_DO_NIVEL: Record<NivelDaDemanda, string> = {
   aprovar_desenho: 'Aprovar desenho',
   vai_sozinho: 'Vai sozinho',
 }
-const NOME_DO_RISCO: Record<string, string> = { medio: 'médio' }
 
 interface PlanoParaAPolitica {
   nivel: NivelDaDemanda
   temTela: boolean
   conteudo: unknown
   critica: 'aprovado' | 'ajustar' | null
-  /** Textos dos achados médios do crítico: não bloqueiam o plano, mas o dono precisa vê-los antes de aprovar. */
+  /** Textos dos achados médios do crítico: ficam como risco na crítica, visíveis na demanda; não chamam o dono (D88). */
   achadosMedios: string[]
   /** Achados altos que o crítico manteve depois do limite de versões: o dono decide se aprova assim mesmo. */
   achadosAltos?: string[]
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
 }
 
+/** Arquivo que é sempre do dono (segredo, o que controla a Fábrica, a autorização e a infraestrutura do Flow). */
+export const ehSempreDoDono = (caminho: string): boolean =>
+  SEMPRE_O_DONO.some((r) => r.test(caminho.toLowerCase()))
+
 /**
- * Por que o plano precisa do dono, em português simples, um item por motivo. Lista vazia: "vai sozinho" de baixo
- * risco, que a política aprova sem ele (crítico aprovou, sem tela, triagem em risco baixo, sem achado médio e
- * nenhum arquivo sensível nem comando de verificação fora da lista). A validação determinística (repositório da
- * demanda, caminhos protegidos) já passou antes do crítico.
+ * Por que o plano precisa do dono, em português simples, um item por motivo. Lista vazia: a política aprova
+ * sem ele. D88 (dono, 07/12/2026): motivo técnico não chama o dono, porque ele não tem como julgar e o plano
+ * ficava horas parado (o conserto da rodada da noite esperou 7 h). Risco da triagem, achado médio do crítico e
+ * arquivo sensível declarável (migração, dependência, config) deixaram de ser motivo: quem responde por eles é o
+ * crítico, o revisor do PR e a rodada da noite. Continuam chamando o dono: tela, nível diferente de "Vai
+ * sozinho", crítico que não aprovou, arquivo de `SEMPRE_O_DONO` e comando de verificação que não é do repositório.
+ * A validação determinística (repositório da demanda, caminhos protegidos) já passou antes do crítico.
  */
 export function motivosParaODono(e: PlanoParaAPolitica): string[] {
-  const sensiveis = new Set(e.etapas.flatMap((et) => et.arquivos.filter(ehArquivoSensivel)))
+  const doDono = new Set(e.etapas.flatMap((et) => et.arquivos.filter(ehSempreDoDono)))
   const foraDaLista = new Set(
     e.etapas
       .filter((et) => et.tipo === 'implementacao')
       .map((et) => et.verificacao.trim())
       .filter((comando) => !VERIFICACAO_DA_POLITICA.test(comando)),
   )
-  const triagem =
-    typeof e.conteudo === 'object' && e.conteudo !== null
-      ? (e.conteudo as { triagem?: { risco?: unknown } | null }).triagem
-      : undefined
-  const risco = triagem?.risco
-
   const motivos = [
-    ...[...sensiveis].map((arquivo) => `O plano mexe em um arquivo sensível: ${arquivo}`),
+    ...[...doDono].map((arquivo) => `O plano mexe em um arquivo que só você libera: ${arquivo}`),
     ...[...foraDaLista].map((comando) =>
       comando === ''
         ? 'Há uma etapa de implementação sem comando de verificação.'
         : `O comando de verificação não está na lista conhecida: “${comando}”`,
     ),
-    ...e.achadosMedios.map((texto) => `O crítico apontou um risco médio: ${texto}`),
   ]
-  if (risco !== 'baixo') {
-    motivos.push(
-      typeof risco === 'string'
-        ? `A triagem classificou o risco como ${NOME_DO_RISCO[risco] ?? risco}.`
-        : 'A triagem do plano não informa o risco.',
-    )
-  }
   if (e.temTela) motivos.push('A demanda tem tela.')
   if (e.nivel !== 'vai_sozinho') {
     motivos.push(`O nível da demanda é “${NOME_DO_NIVEL[e.nivel]}”, não “Vai sozinho”.`)

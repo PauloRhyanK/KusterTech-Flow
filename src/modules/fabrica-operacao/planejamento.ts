@@ -1342,7 +1342,7 @@ async function aplicarDoCritico(
     )
   }
   const texto = politica
-    ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, risco baixo, crítica aprovada) e comecei.`
+    ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, crítica aprovada) e comecei.${riscosMedios(critica.achados)}`
     : doPlanoMestre
       ? `Aprovei a versão ${revisao.numero} pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei.${riscosMedios(critica.achados)}`
       : pedidoPendente
