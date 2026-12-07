@@ -19,6 +19,11 @@ import { hashDoTokenDaFabrica } from '@/modules/fabrica/model'
 import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
 import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente } from './falhas'
 import {
+  podeComecarExecucao,
+  SINAL_DE_WORKER_VIVO_MS,
+  tetoDeCorrecoesDeSessao,
+} from './reserva-de-gates'
+import {
   avisoSaiUmaVez,
   jaFoiAvisado,
   novosAvisos,
@@ -2119,6 +2124,34 @@ async function aplicarResultadoDeGate(
  * A próxima tarefa para o worker. `bloqueado(perfil)`: o worker não tem as ferramentas daquele perfil
  * (toolkit do M4e); nenhuma tarefa desse perfil é oferecida a ele.
  */
+/** Workers vivos e execuções longas em curso (as de PR de sessão à parte), para `reserva-de-gates.ts`. */
+async function ocupacaoDaFrota(
+  tx: Tx,
+  agora: Date,
+): Promise<{ vivos: number; emCurso: number; deSessao: number }> {
+  const [vivos, emCurso, deSessao] = await Promise.all([
+    tx.workerDaFabrica.count({
+      where: {
+        revogadoEm: null,
+        pausado: false,
+        ultimoSinalEm: { gt: new Date(agora.getTime() - SINAL_DE_WORKER_VIVO_MS) },
+      },
+    }),
+    tx.execucaoOperacional.count({
+      where: { encerradaEm: null, finalidade: 'executar', reservaExpiraEm: { gt: agora } },
+    }),
+    tx.execucaoOperacional.count({
+      where: {
+        encerradaEm: null,
+        finalidade: 'executar',
+        reservaExpiraEm: { gt: agora },
+        etapa: { externa: true },
+      },
+    }),
+  ])
+  return { vivos, emCurso, deSessao }
+}
+
 export async function pegarTarefa(
   workerId: string,
   agora: Date,
@@ -2141,6 +2174,12 @@ export async function pegarTarefa(
     // gates primeiro: destravam merges e liberam a vaga das etapas
     const deGate = await oferecerGate(tx, workerId, agora, bloqueado, naFila)
     if (deGate) return deGate
+
+    // a execução é longa: o último worker livre (os dois últimos, numa frota grande) fica para os gates
+    const frota = await ocupacaoDaFrota(tx, agora)
+    if (!podeComecarExecucao(frota.vivos, frota.emCurso)) return null
+    // as correções de PR de sessão não tomam a frota inteira: as etapas das demandas têm a vez
+    const sessaoNoTeto = frota.deSessao >= tetoDeCorrecoesDeSessao(frota.vivos)
 
     const linhas = await etapasVigentes(tx)
     const conteudos = new Map(
@@ -2203,7 +2242,14 @@ export async function pegarTarefa(
         const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel)) && escolhaDa(grupo[i]!) !== null
         // F2b: no PR de uma sessão o agente roda quando há pedido (conflito com a base ou correção da revisão)
         const doAgente = rodaNoAgente(grupo[i]!)
-        if (elegiveis.has(et.id) && doAgente && perfilOk && (espera === null || espera <= agora)) {
+        const semVaga = grupo[i]!.externa && sessaoNoTeto
+        if (
+          elegiveis.has(et.id) &&
+          doAgente &&
+          !semVaga &&
+          perfilOk &&
+          (espera === null || espera <= agora)
+        ) {
           candidatas.push(et)
         }
       }

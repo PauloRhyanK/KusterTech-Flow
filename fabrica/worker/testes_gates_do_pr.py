@@ -391,6 +391,7 @@ class RevisarTest(Base):
         self.assertIn(self.sha, self.pedido)
         self.assertIn("novo.ts", self.diff)
         self.assertFalse((self.cwd / ".git").exists())
+        self.assertNotIn("só traz pacote de planejamento", self.pedido)  # o PR tem código: revisão comum
 
     def test_veredito_de_outro_sha_ou_ilegivel_e_saida_invalida(self):
         for texto in ("sem bloco", self.veredito({"sha": "x" * 40, "resultado": "aprovado", "achados": []})):
@@ -485,6 +486,40 @@ class PedidoDaRevisaoTest(unittest.TestCase):
         self.assertNotIn('"achados": [].', pedido)
         self.assertNotIn("Com problemas", pedido)
         self.assertTrue(pedido.rstrip().endswith('"achados" leva as observações (ou []).'))
+
+    def test_pr_so_de_pacote_de_planejamento_so_reprova_o_que_impede_executar(self):
+        pedido = gates.montar_pedido_da_revisao(self.TAREFA, "main", so_planejamento=True)
+        self.assertIn("só traz pacote de planejamento", pedido)
+        self.assertIn("Link quebrado", pedido)
+        self.assertIn("Observação:", pedido)
+        self.assertLess(pedido.index("só traz pacote"), pedido.index(gates.prompts.INICIO_VEREDITO))
+        self.assertTrue(pedido.rstrip().endswith('"achados" leva as observações (ou []).'))
+        # na terceira rodada vale a regra de só defeito, uma só
+        os_dois = gates.montar_pedido_da_revisao({**self.TAREFA, "soDefeitos": True}, "main", so_planejamento=True)
+        self.assertIn("só por defeito", os_dois)
+        self.assertNotIn("só traz pacote de planejamento", os_dois)
+
+    def test_o_que_conta_como_so_pacote_de_planejamento(self):
+        sim = [
+            [".fabrica/planejamento/aquisicao/plano.md", ".fabrica/planos/aquisicao.json"],
+            [".seeds/issues.jsonl", "docs/guias/aquisicao.md"],
+            ["docs/decisoes.MD"],
+        ]
+        nao = [
+            [],
+            [".fabrica/planos/a.json", "src/a.ts"],
+            [".fabrica/config.json"],
+            ["docs/CLAUDE.md"],
+            ["docs/AGENTS.md", ".fabrica/planos/a.json"],
+            ["docs/imagem.png"],
+            ["README.md"],
+            ["fabrica/planejamento/x.md"],
+            [".fabrica/planejamentos-x/a.md"],
+        ]
+        for arquivos in sim:
+            self.assertTrue(gates.eh_so_pacote_de_planejamento(arquivos), arquivos)
+        for arquivos in nao:
+            self.assertFalse(gates.eh_so_pacote_de_planejamento(arquivos), arquivos)
 
     def test_o_fim_do_pedido_comum_continua_igual(self):
         pedido = gates.montar_pedido_da_revisao(self.TAREFA, "main")
