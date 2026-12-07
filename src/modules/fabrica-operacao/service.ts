@@ -2268,6 +2268,8 @@ export async function pegarTarefa(
       papel: linha.papel,
       repo: linha.repositorio.nomeCompleto,
       prUrl: linha.prUrl,
+      // o PR de sessão em conflito: o agente resolve no ramo da sessão, nunca num `fabrica/<id>` novo
+      ...(linha.branch ? { branch: linha.branch } : {}),
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
       conta: escolha.conta,

@@ -277,6 +277,21 @@ describe('etapa externa (F2b)', () => {
     expect(await pegarTarefa(workerId, AGORA)).toBeNull()
   })
 
+  test('a externa em conflito recebe executar com o ramo e o PR da sessão (06/12/2026)', async () => {
+    const e = await externa({
+      estado: 'pendente',
+      motivo: PEDIDO_DO_CONFLITO,
+      pedidoDeCorrecao: PEDIDO_DO_CONFLITO,
+    })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({
+      etapaId: e.id,
+      finalidade: 'executar',
+      branch: 'feat/sessao',
+      prUrl: PR_URL,
+      correcao: PEDIDO_DO_CONFLITO,
+    })
+  })
+
   test('a externa em gates não ocupa o repositório inteiro', async () => {
     await externa({ headSha: null }) // sem head: nenhum gate a oferecer
     const comum = await demandaComEtapa('Comum')
