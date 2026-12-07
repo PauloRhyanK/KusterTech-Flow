@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
@@ -165,6 +165,42 @@ async function rodouOAgente() {
     data: { etapaId, tentativa, papel: 'engenheiro', finalidade: 'executar', encerradaEm: AGORA },
   })
 }
+
+describe('sem verificação por PR (D86)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  test('revisão aprovada mergeia sem evidência de verificação', async () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    const f = fonte()
+    await evidencias(null, 'aprovado')
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 7, head: SHA }])
+    expect((await etapa()).estado).toBe('mergeada')
+  })
+
+  test('revisão que pede correções devolve ao agente e amplia o alcance', async () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    await db.etapaOperacional.update({
+      where: { id: etapaId },
+      data: { arquivos: ['src/tela/**'] },
+    })
+    await evidencias(null, 'correcoes')
+    await avaliarEtapasEmGates(como(fonte()), AGORA)
+    expect(await etapa()).toMatchObject({
+      estado: 'pendente',
+      correcoes: 1,
+      arquivos: ['src/tela/**', 'src/a.ts'],
+    })
+  })
+
+  test('sem revisão ainda: espera', async () => {
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '')
+    const f = fonte()
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([])
+    expect((await etapa()).estado).toBe('aguardando_gates')
+  })
+})
 
 describe('avaliarEtapasEmGates', () => {
   test('sem fonte do GitHub não faz nada', async () => {
