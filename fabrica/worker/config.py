@@ -5,6 +5,8 @@ import os
 import pathlib
 import re
 
+from fabrica_agente import MAX_VAGAS
+
 MODELOS_PADRAO = {
     "engenheiro": "sonnet",
     "revisor": "opus",
@@ -132,10 +134,6 @@ def _isolamento(env) -> str:
     if valor not in ISOLAMENTOS:
         raise ValueError("FABRICA_ISOLAMENTO precisa ser usuario ou caixa")
     return valor
-
-
-# o mesmo teto de `MAX_VAGAS_DO_APARELHO` (Flow) e dos usuários da imagem `fabrica-agente`
-MAX_VAGAS = 12
 
 
 def _vaga(env) -> int | None:

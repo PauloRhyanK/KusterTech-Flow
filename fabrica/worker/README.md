@@ -259,10 +259,12 @@ nova dos executores). Depois de um login novo, rode o `subir` de novo para a con
 ~/.fabrica/kit/fabrica/aparelho/noturno --desligar
 ```
 
-Nas duas viradas (e ao ligar o Mac) o `turno` põe o aparelho no número da hora, mexendo só na diferença: quem está
-trabalhando continua. Com `--parar-conteineres`, de noite os contêineres que não são da Fábrica param e ficam
-anotados em `~/.fabrica/noturno-parados.json`; de manhã voltam. O teto é de 12 workers por aparelho (o mesmo no
-Flow, no worker e na imagem `fabrica-agente`; subir de 8 para mais pede `--reconstruir` uma vez).
+Nas duas viradas, ao ligar o Mac e a cada 10 minutos, o `turno` põe o aparelho no número da hora, mexendo só na
+diferença. O worker que está no meio de uma tarefa não é desligado: a conferência seguinte o desliga quando ele
+terminar. Com `--parar-conteineres`, de noite os contêineres que não são da Fábrica param e ficam anotados em
+`~/.fabrica/noturno-parados.json`; de manhã voltam, mesmo que ligar um worker falhe. O teto é de 12 workers por
+aparelho (o mesmo no Flow, no worker e na imagem `fabrica-agente`); a imagem antiga, sem os usuários das vagas
+novas, é reconstruída sozinha.
 
 - **Login por aparelho:** a pasta da conta serve a todos os workers do aparelho (`X-Fabrica-Isolamento: caixa`); o
   Flow entrega a mesma conta a mais de um deles. Na oficina continua valendo uma conta por worker.

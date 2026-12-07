@@ -86,6 +86,8 @@ FD_ENTRADA = 0
 
 
 _USUARIO = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+# vagas (workers) por aparelho: o mesmo teto de `MAX_VAGAS_DO_APARELHO` no Flow e dos usuários `fabrica-<n>` da imagem
+MAX_VAGAS = 12
 
 
 def base_do_usuario(nome: str) -> str:
