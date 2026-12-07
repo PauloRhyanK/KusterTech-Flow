@@ -179,11 +179,11 @@ export const respostaDoEspecialistaSchema = z.object({
   propostas: z
     .object({
       decisoes: z
-        .array(z.object({ texto: texto(1, 500), ref: refSchema.optional() }))
+        .array(z.object({ texto: cortado(500), ref: refSchema.optional() }))
         .max(3)
         .default([]),
       pendencias: z
-        .array(z.object({ texto: texto(1, 500), bloqueia: z.boolean().default(false) }))
+        .array(z.object({ texto: cortado(500), bloqueia: z.boolean().default(false) }))
         .max(3)
         .default([]),
     })
@@ -441,9 +441,9 @@ export function telasDaConversa(e: {
  */
 export const respostaDoDesenhoSchema = z.object({
   mensagem: cortado(2000),
-  resumo: texto(1, 120),
+  resumo: cortado(120),
   mudancas: z
-    .array(z.object({ sinal: z.enum(['+', '~', '-']), texto: texto(1, 200) }))
+    .array(z.object({ sinal: z.enum(['+', '~', '-']), texto: cortado(200) }))
     .min(1)
     .max(8),
   html: z.string().min(1).max(LIMITE_DO_HTML_DA_TELA),

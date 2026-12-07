@@ -714,3 +714,32 @@ describe('resposta do parceiro com texto longo', () => {
     expect(r.pergunta!.opcoes[0]).toHaveLength(120)
   })
 })
+
+describe('texto longo do especialista e do desenho é cortado, não recusado', () => {
+  const longo = 'começo ' + 'p'.repeat(2000)
+  const cortadoEm = (valor: string, limite: number) => {
+    expect(valor).toHaveLength(limite)
+    expect(valor.startsWith('começo ')).toBe(true)
+    expect(valor.endsWith('…')).toBe(true)
+  }
+
+  it('decisões e pendências do especialista', () => {
+    const r = respostaDoEspecialistaSchema.parse({
+      mensagem: 'x',
+      propostas: { decisoes: [{ texto: longo }], pendencias: [{ texto: longo }] },
+    })
+    cortadoEm(r.propostas.decisoes[0]!.texto, 500)
+    cortadoEm(r.propostas.pendencias[0]!.texto, 500)
+  })
+
+  it('resumo e mudanças do turno desenhar', () => {
+    const r = respostaDoDesenhoSchema.parse({
+      mensagem: 'x',
+      resumo: longo,
+      mudancas: [{ sinal: '+', texto: longo }],
+      html: '<p>tela</p>',
+    })
+    cortadoEm(r.resumo, 120)
+    cortadoEm(r.mudancas[0]!.texto, 200)
+  })
+})
