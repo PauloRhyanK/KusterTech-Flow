@@ -22,16 +22,22 @@ describe('lerCredencial', () => {
       vaga: 2,
     })
     expect(lerCredencial('Bearer fa_abc.8')).toEqual({ tipo: 'aparelho', token: 'fa_abc', vaga: 8 })
+    expect(lerCredencial('Bearer fa_abc.12')).toEqual({
+      tipo: 'aparelho',
+      token: 'fa_abc',
+      vaga: 12,
+    })
   })
 
-  test('aparelho sem vaga, com vaga fora de 1 a 8 ou com lixo: nada', () => {
+  test('aparelho sem vaga, com vaga fora de 1 a 12 ou com lixo: nada', () => {
     for (const v of [
       'fa_abc',
       'fa_abc.0',
-      'fa_abc.9',
+      'fa_abc.13',
+      'fa_abc.012',
+      'fa_abc.100',
       'fa_abc.x',
       'fa_abc.2.3',
-      'fa_abc.12',
       'fa_.1',
     ]) {
       expect(lerCredencial(`Bearer ${v}`)).toBeNull()

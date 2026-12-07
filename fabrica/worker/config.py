@@ -109,7 +109,7 @@ class Config:
     # aparelhos fora da oficina: `caixa` roda o agente num contêiner (o login das contas é do aparelho e serve a
     # todos os workers dele); `usuario` é a oficina (usuário Unix por conta, via sudo)
     isolamento: str = "usuario"
-    # a vaga deste worker no aparelho (1 a 8): com ela, o token é o do aparelho e o Flow registra `<aparelho>-<vaga>`
+    # a vaga deste worker no aparelho (1 a 12): com ela, o token é o do aparelho e o Flow registra `<aparelho>-<vaga>`
     vaga: int | None = None
     pasta_das_contas: pathlib.Path = pathlib.Path("~/.fabrica/contas")
     imagem_do_agente: str = "fabrica-agente"
@@ -134,6 +134,10 @@ def _isolamento(env) -> str:
     return valor
 
 
+# o mesmo teto de `MAX_VAGAS_DO_APARELHO` (Flow) e dos usuários da imagem `fabrica-agente`
+MAX_VAGAS = 12
+
+
 def _vaga(env) -> int | None:
     if not env.get("FABRICA_VAGA"):
         return None
@@ -141,8 +145,8 @@ def _vaga(env) -> int | None:
         vaga = int(env["FABRICA_VAGA"])
     except ValueError:
         vaga = 0
-    if not 1 <= vaga <= 8:
-        raise ValueError("FABRICA_VAGA precisa ser um número de 1 a 8")
+    if not 1 <= vaga <= MAX_VAGAS:
+        raise ValueError(f"FABRICA_VAGA precisa ser um número de 1 a {MAX_VAGAS}")
     return vaga
 
 

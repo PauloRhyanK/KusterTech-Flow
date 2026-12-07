@@ -92,5 +92,46 @@ class ArquivosTest(unittest.TestCase):
         self.assertIn("ExecStart=/usr/bin/python3 -I -B ", u)
 
 
+class NoturnoTest(unittest.TestCase):
+    CFG = {"nome": "mac", "flow": "https://flow", "noite": 10, "dia": 2, "inicio": 23, "fim": 7}
+
+    def test_janela_que_vira_o_dia(self):
+        for hora, quantos in ((22, 2), (23, 10), (0, 10), (6, 10), (7, 2), (12, 2)):
+            self.assertEqual(aparelho.workers_do_turno(hora, self.CFG), quantos, hora)
+
+    def test_janela_dentro_do_mesmo_dia(self):
+        cfg = {**self.CFG, "inicio": 1, "fim": 5}
+        for hora, quantos in ((0, 2), (1, 10), (4, 10), (5, 2), (23, 2)):
+            self.assertEqual(aparelho.workers_do_turno(hora, cfg), quantos, hora)
+
+    def test_so_param_os_conteineres_que_nao_sao_da_fabrica(self):
+        linhas = [
+            "supabase_db_x\tpublic.ecr.aws/supabase/postgres:17",
+            "serene_keller\tfabrica-agente",
+            "outro\tfabrica-agente:latest",
+            "fabrica-verif-abc\tnode:22-bookworm",
+            "fabrica-verif-abc-postgres\tpostgres:16-alpine",
+            "pg-447\tpostgres:16-alpine",
+            "",
+        ]
+        self.assertEqual(aparelho.conteineres_de_fora(linhas), ["supabase_db_x", "pg-447"])
+
+    def test_plist_chama_o_turno_nas_duas_viradas_e_ao_ligar(self):
+        pasta = pathlib.Path("/Users/x/.fabrica")
+        p = plistlib.loads(aparelho.plist_do_noturno(self.CFG, "/usr/bin/python3", "/bin", pasta))
+        self.assertEqual(p["Label"], "tech.kuster.fabrica.noturno")
+        self.assertEqual(p["ProgramArguments"][-1], "turno")
+        self.assertEqual(p["StartCalendarInterval"], [{"Hour": 23, "Minute": 0}, {"Hour": 7, "Minute": 0}])
+        self.assertTrue(p["RunAtLoad"])
+        self.assertEqual(p["EnvironmentVariables"]["HOME"], "/Users/x")
+
+    def test_teto_de_workers_e_o_das_vagas_do_worker(self):
+        import config
+        self.assertEqual(aparelho.MAX_WORKERS, config.MAX_VAGAS)
+        with self.assertRaises(aparelho.Falta):
+            aparelho._conferir_pedido("mac", aparelho.MAX_WORKERS + 1)
+        aparelho._conferir_pedido("mac", aparelho.MAX_WORKERS)
+
+
 if __name__ == "__main__":
     unittest.main()

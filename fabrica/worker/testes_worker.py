@@ -1310,7 +1310,8 @@ class ContasDoAmbienteTest(unittest.TestCase):
             cfg._isolamento({"FABRICA_ISOLAMENTO": "nenhum"})
         self.assertIsNone(cfg._vaga({}))
         self.assertEqual(cfg._vaga({"FABRICA_VAGA": "3"}), 3)
-        for ruim in ("0", "9", "x", "1.5"):
+        self.assertEqual(cfg._vaga({"FABRICA_VAGA": "12"}), 12)
+        for ruim in ("0", "13", "x", "1.5"):
             with self.assertRaises(ValueError):
                 cfg._vaga({"FABRICA_VAGA": ruim})
 
