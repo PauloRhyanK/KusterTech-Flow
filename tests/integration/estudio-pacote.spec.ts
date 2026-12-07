@@ -152,13 +152,13 @@ describe('anexarPacote', () => {
     const a = await anexarPacote(
       admin,
       ideiaId,
-      { titulo: 'CAIS-V2', leitura: leitura(zip) },
+      { titulo: 'CAIS-V2', substitui: true, leitura: leitura(zip) },
       AGORA,
     )
     const b = await anexarPacote(
       admin,
       ideiaId,
-      { titulo: 'CAIS-V2', leitura: leitura(zip) },
+      { titulo: 'CAIS-V2', substitui: true, leitura: leitura(zip) },
       AGORA,
     )
     expect(a.pacoteId).not.toBe(b.pacoteId)
@@ -174,19 +174,50 @@ describe('anexarPacote', () => {
     const aviso = await db.mensagemDaIdeia.findFirstOrThrow({ where: { pacoteId: b.pacoteId } })
     expect(aviso.texto).toContain('no lugar do anterior')
 
+    // arquivos soltos (sem `substitui`) somam; um zip chamado "3 arquivos" não tira os soltos de mesmo título,
+    // só o zip anterior de mesmo nome
     await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
     await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
     expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(3)
+    await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: '3 arquivos', substitui: true, leitura: leitura(zip) },
+      AGORA,
+    )
+    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(4)
+    await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: '3 arquivos', substitui: true, leitura: leitura(zip) },
+      AGORA,
+    )
+    expect(
+      await db.pacoteDaIdeia.groupBy({
+        by: ['origem'],
+        where: { estado: 'ativo', titulo: '3 arquivos' },
+        _count: true,
+        orderBy: { origem: 'asc' },
+      }),
+    ).toEqual([
+      { origem: 'arquivos', _count: 2 },
+      { origem: 'zip', _count: 1 },
+    ])
   })
 
   test('reenvio com conteúdo diferente: só o novo fica ativo e é o que se lê', async () => {
     const v1 = zipSync({ 'cais/regras.md': enc.encode('# Regras\nversão 1') })
     const v2 = zipSync({ 'cais/regras.md': enc.encode('# Regras\nversão 2') })
-    await anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(v1) }, AGORA)
+    await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', substitui: true, leitura: leitura(v1) },
+      AGORA,
+    )
     const novo = await anexarPacote(
       admin,
       ideiaId,
-      { titulo: 'CAIS-V2', leitura: leitura(v2) },
+      { titulo: 'CAIS-V2', substitui: true, leitura: leitura(v2) },
       AGORA,
     )
     const ativas = await db.fonteDeConhecimento.findMany({
@@ -201,11 +232,44 @@ describe('anexarPacote', () => {
     expect(ativas[0]!.revisoes[0]!.fragmentos.map((f) => f.texto).join('')).toContain('versão 2')
   })
 
+  test('fonte que ficou ativa num pacote substituído sai no envio seguinte', async () => {
+    const zip = zipDeTres()
+    const velho = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', substitui: true, leitura: leitura(zip) },
+      AGORA,
+    )
+    // simula a limpeza que falhou: o pacote saiu, as fontes ficaram
+    await db.pacoteDaIdeia.update({ where: { id: velho.pacoteId }, data: { estado: 'removido' } })
+    await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'OUTRO', substitui: true, leitura: leitura(zip) },
+      AGORA,
+    )
+    expect(
+      await db.fonteDeConhecimento.count({
+        where: { pacoteId: velho.pacoteId, estado: { not: 'removida' } },
+      }),
+    ).toBe(0)
+  })
+
   test('dois envios simultâneos do mesmo zip: fica exatamente um pacote ativo, inteiro', async () => {
     const zip = zipDeTres()
     const envios = await Promise.allSettled([
-      anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(zip) }, AGORA),
-      anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(zip) }, AGORA),
+      anexarPacote(
+        admin,
+        ideiaId,
+        { titulo: 'CAIS-V2', substitui: true, leitura: leitura(zip) },
+        AGORA,
+      ),
+      anexarPacote(
+        admin,
+        ideiaId,
+        { titulo: 'CAIS-V2', substitui: true, leitura: leitura(zip) },
+        AGORA,
+      ),
     ])
     expect(envios.every((e) => e.status === 'fulfilled')).toBe(true)
     const ativos = await db.pacoteDaIdeia.findMany({ where: { ideiaId, estado: 'ativo' } })
@@ -281,6 +345,20 @@ describe('POST /api/estudio/ideias/[id]/pacote', () => {
     const res = await requisicao(ideiaId, f)
     expect(res.status).toBe(201)
     expect((await db.pacoteDaIdeia.findFirstOrThrow()).titulo).toBe('2 arquivos')
+  })
+
+  test('pela rota, zip reenviado substitui e arquivos soltos somam, mesmo com o mesmo título', async () => {
+    const zip = zipSync({ 'a.md': enc.encode('# a'), 'b.md': enc.encode('# b') })
+    await requisicao(ideiaId, formComZip('2 arquivos.zip', 'application/zip', zip))
+    await requisicao(ideiaId, formComZip('2 arquivos.zip', 'application/zip', zip))
+    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(1)
+    for (let i = 0; i < 2; i++) {
+      const f = new FormData()
+      f.append('arquivos', new File(['# a'], 'a.md', { type: 'text/markdown' }))
+      f.append('arquivos', new File(['b'], 'b.txt', { type: 'text/plain' }))
+      expect((await requisicao(ideiaId, f)).status).toBe(201)
+    }
+    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(3)
   })
 
   test('zip com tipo errado: 415; zip corrompido: 422 zip_invalido', async () => {

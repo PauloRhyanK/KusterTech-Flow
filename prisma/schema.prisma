@@ -2417,6 +2417,8 @@ model PacoteDaIdeia {
   naoEntraram Json
   /// ativo, removido.
   estado      String                @default("ativo")
+  /// zip (o reenvio de mesmo nome substitui), arquivos (soltos: somam).
+  origem      String                @default("zip")
   ideia       Ideia                 @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
   fontes      FonteDeConhecimento[]
   mensagens   MensagemDaIdeia[]

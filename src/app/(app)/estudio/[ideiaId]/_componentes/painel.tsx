@@ -187,11 +187,9 @@ export function Painel({
             <Vazio>Nada decidido ainda.</Vazio>
           ) : (
             <>
-              {painel.decisoes.some((r) => r.decidir) ? (
-                <Ajuda>
-                  O parceiro propõe; você decide. Aprovar faz valer no plano. Recusar descarta.
-                </Ajuda>
-              ) : null}
+              <Ajuda>
+                O parceiro propõe; você decide. Aprovar faz valer no plano. Recusar descarta.
+              </Ajuda>
               <ul>
                 {painel.decisoes.map((r) => (
                   <Linha

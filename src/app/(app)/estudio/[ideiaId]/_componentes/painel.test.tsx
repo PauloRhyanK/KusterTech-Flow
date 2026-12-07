@@ -246,3 +246,13 @@ describe('resumo do registro', () => {
     expect(screen.getByText(LONGO)).toBeVisible()
   })
 })
+
+test('a linha de ajuda fica no topo de Decisões mesmo sem proposta esperando', () => {
+  render(
+    <Painel
+      ideiaId="i-1"
+      painel={{ ...PAINEL, decisoes: PAINEL.decisoes.filter((r) => !r.decidir) }}
+    />,
+  )
+  expect(screen.getByText(/O parceiro propõe; você decide/)).toBeVisible()
+})

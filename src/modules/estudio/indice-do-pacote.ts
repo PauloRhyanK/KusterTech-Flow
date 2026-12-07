@@ -145,3 +145,23 @@ export function arquivosParecidos(caminho: string, existentes: readonly string[]
   const nome = nomeSemExtensao(caminho)
   return existentes.filter((c) => nomeSemExtensao(c) === nome)
 }
+
+/**
+ * Para uma pasta pedida que não existe: o que há na pasta mais próxima acima dela que existe (a raiz, no limite),
+ * um nível só, com `/` no fim das subpastas. Regra pura.
+ */
+export function conteudoDaPastaMaisProxima(pasta: string, existentes: readonly string[]): string[] {
+  const partes = pasta.split('/').filter((x) => x !== '')
+  for (let n = partes.length - 1; n >= 0; n--) {
+    const base = n === 0 ? '' : `${partes.slice(0, n).join('/')}/`
+    const dentro = existentes.filter((c) => c.startsWith(base))
+    if (dentro.length === 0) continue
+    const filhos = dentro.map((c) => {
+      const resto = c.slice(base.length)
+      const barra = resto.indexOf('/')
+      return barra < 0 ? c : `${base}${resto.slice(0, barra + 1)}`
+    })
+    return [...new Set(filhos)].sort((a, b) => a.localeCompare(b))
+  }
+  return []
+}
