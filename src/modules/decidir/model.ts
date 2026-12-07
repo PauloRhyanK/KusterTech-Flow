@@ -11,6 +11,7 @@ import {
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import type { EsperaDoDono } from '@/modules/fabrica-operacao/tela-do-planejamento'
 import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecimento/reunioes'
+import { ehMotivoDeConfiguracao } from '@/modules/fabrica-operacao/falhas'
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
@@ -347,6 +348,52 @@ function textoDoDesfecho(d: Desfecho): string {
   )
 }
 
+const PREFIXO_DA_ETAPA = /^A etapa "[^"]*" travou: /
+
+/**
+ * O motivo do motor em uma frase e o próximo passo; o desconhecido volta igual. Só para mostrar: o motivo
+ * gravado não muda, porque outras regras o leem.
+ */
+export function explicarTrava(motivo: string): string {
+  const m = motivo.trim().replace(PREFIXO_DA_ETAPA, '')
+  const explicar = (frase: string, passo: string) => `${frase}\n\nPróximo passo: ${passo}`
+  const escalada = /^escalar:\s*/.exec(m)
+  if (escalada) {
+    return explicar(
+      `A Fábrica não conseguiu resolver sozinho: ${m.slice(escalada[0].length)}`,
+      'diga o que mudar e retome, ou encerre a demanda.',
+    )
+  }
+  if (m === 'resultado incerto') {
+    return explicar(
+      'A Fábrica não sabe se a execução terminou.',
+      'confira se há PR ou commits e então retome.',
+    )
+  }
+  if (m === 'execução terminou sem PR') {
+    return explicar(
+      'O agente terminou sem abrir um PR com a mudança.',
+      'retome dizendo o que falta fazer, ou encerre a demanda.',
+    )
+  }
+  const reconciliacao = /^reconciliação falhou (\d+) vezes/.exec(m)
+  if (reconciliacao) {
+    return explicar(
+      `A Fábrica tentou ${reconciliacao[1]} vezes recuperar o resultado da execução e não conseguiu.`,
+      'confira a sessão, os commits e o PR antes de retomar.',
+    )
+  }
+  const configuracao = /^erro de configuração:?\s*/i.exec(m)
+  if (configuracao || ehMotivoDeConfiguracao(m)) {
+    const detalhe = m.slice(configuracao?.[0].length ?? 0)
+    return explicar(
+      `A Fábrica parou num erro de configuração${detalhe ? `: ${detalhe}` : '.'}`,
+      'ajuste a configuração e retome.',
+    )
+  }
+  return motivo
+}
+
 /**
  * O texto da trava no Decidir; no teste que falhou, diz o que cada botão faz; com desfecho, o que o
  * orquestrador concluiu.
@@ -367,7 +414,7 @@ export function textoDaTrava(
   if (ehTravaDePublicacao(limpo)) {
     return `${motivoDaRessalva(limpo)}\n\n${BOTOES_DA_TRAVA_DE_PUBLICACAO}`
   }
-  return limpo || 'A demanda está travada e espera você.'
+  return limpo ? explicarTrava(limpo) : 'A demanda está travada e espera você.'
 }
 
 export function chaveDaDemanda(id: string, espera: Espera, desde: Date): string {

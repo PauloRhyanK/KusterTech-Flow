@@ -15,6 +15,7 @@ import {
   montarPilha,
   numeroDoPrDaTrava,
   travaDeCorrecao,
+  explicarTrava,
   motivosDaIssue,
   respostasDoItem,
   textoDaTrava,
@@ -27,6 +28,7 @@ import {
   type DemandaEsperando,
   type MarcaDaConversa,
 } from './model'
+import { ehTravaDePublicacao } from '@/modules/demandas/ressalva'
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 
 const AGORA = new Date('2026-11-21T15:00:00Z')
@@ -1115,5 +1117,52 @@ describe('etapa parada do roteiro (pacotes grandes, spec 3.5)', () => {
   it('a marca de encerrada tira a etapa da pilha', () => {
     const { itens } = pilha({ etapas: [parada], marcas: [marca(chave, { encerrada: true })] })
     expect(itens).toEqual([])
+  })
+})
+
+describe('explicarTrava', () => {
+  it.each([
+    ['escalar: CI vermelho', /não conseguiu resolver sozinho: CI vermelho\n\nPróximo passo: /],
+    ['resultado incerto', /se a execução terminou.*\n\nPróximo passo: /],
+    ['execução terminou sem PR', /sem abrir um PR.*\n\nPróximo passo: /],
+    ['reconciliação falhou 5 vezes: conferir sessão, commits e PR', /5 vezes.*\n\nPróximo passo: /],
+    ['erro de configuração: modelo inválido', /configuração.*: modelo inválido\n\nPróximo passo: /],
+    ['orçamento da chave esgotado', /configuração.*: orçamento da chave esgotado\n\nPróximo/],
+  ])('traduz %s, com ou sem o prefixo da etapa', (motivo, esperado) => {
+    expect(explicarTrava(motivo)).toMatch(esperado)
+    expect(explicarTrava(`A etapa "x" travou: ${motivo}`)).toBe(explicarTrava(motivo))
+  })
+
+  it('guarda todas as linhas do detalhe', () => {
+    expect(explicarTrava('escalar: CI vermelho\nlinha 2')).toContain('CI vermelho\nlinha 2')
+  })
+
+  it.each(['precisa do dono', 'A etapa "x" travou: precisa do dono', ''])(
+    'devolve igual o motivo desconhecido: %j',
+    (motivo) => {
+      expect(explicarTrava(motivo)).toBe(motivo)
+    },
+  )
+
+  it('textoDaTrava traduz só depois das checagens atuais', () => {
+    const motivo = 'A etapa "x" travou: execução terminou sem PR'
+    expect(textoDaTrava('travada', motivo)).toBe(explicarTrava(motivo))
+    expect(textoDaTrava('teste_falhou', motivo).startsWith(`${motivo}\n\n`)).toBe(true)
+    expect(
+      textoDaTrava('travada', 'escalar: x. Retomar publica mesmo assim; Encerrar não publica.'),
+    ).toMatch(/^escalar: x\.\n\nPublicar mesmo assim/)
+  })
+
+  it('regressão: as regras que leem o motivo gravado não mudam', () => {
+    const publicacao = 'Sem as rotas. Retomar publica mesmo assim; Encerrar não publica.'
+    const correcao = 'O revisor da Fábrica reprovou a correção: faltou teste'
+    expect(travaDeCorrecao(correcao)).toBe(true)
+    expect(travaDeCorrecao('escalar: x')).toBe(false)
+    expect(ehTravaDePublicacao(publicacao)).toBe(true)
+    expect(ehTravaDePublicacao('escalar: x')).toBe(false)
+    expect(explicarTrava(correcao)).toBe(correcao)
+    expect(explicarTrava(publicacao)).toBe(publicacao)
+    expect(explicarTrava(MOTIVO_CONFERIR_TELAS)).toBe(MOTIVO_CONFERIR_TELAS)
+    expect(textoDaTrava('travada', MOTIVO_CONFERIR_TELAS)).toMatch(/Conferi as telas, pode seguir/)
   })
 })
