@@ -147,10 +147,50 @@ class NoturnoTest(unittest.TestCase):
         self.assertEqual(aparelho.ajuste_do_turno([2, 4], 3, set()), ([4], [1, 3]))
         self.assertEqual(aparelho.ajuste_do_turno([1, 2], 2, set()), ([], []))
 
-    def test_worker_so_com_o_caffeinate_esta_livre(self):
-        self.assertFalse(aparelho.ocupado_pelos_filhos(["/usr/bin/caffeinate", ""]))
-        self.assertTrue(aparelho.ocupado_pelos_filhos(["/usr/bin/caffeinate", "/usr/local/bin/docker"]))
-        self.assertFalse(aparelho.ocupado_pelos_filhos([]))
+    def test_noite_igual_ao_dia_ainda_e_noite_pela_janela(self):
+        cfg = {**self.CFG, "noite": 4, "dia": 4}
+        self.assertTrue(aparelho.eh_noite(23, cfg))
+        self.assertFalse(aparelho.eh_noite(12, cfg))
+
+    def test_ocupado_e_a_marca_que_o_worker_deixa_na_pasta(self):
+        pasta = pathlib.Path(tempfile.mkdtemp())
+        (pasta / "w3").mkdir()
+        self.assertFalse(aparelho._ocupado(3, pasta))
+        (pasta / "w3" / "ocupado").touch()
+        self.assertTrue(aparelho._ocupado(3, pasta))
+        self.assertFalse(aparelho._ocupado(4, pasta))
+
+
+class ImagemTest(unittest.TestCase):
+    def garantir(self, tem_imagem: bool, tem_usuario: bool, reconstruir=False):
+        chamadas = []
+
+        def rodar(*args, **_k):
+            chamadas.append(args)
+            if args[:3] == ("docker", "image", "inspect"):
+                return ResultadoFalso(returncode=0 if tem_imagem else 1)
+            if args[:2] == ("docker", "run"):
+                return ResultadoFalso(returncode=0 if tem_usuario else 1)
+            return ResultadoFalso()
+
+        with mock.patch.object(aparelho, "_rodar", rodar), mock.patch("builtins.print"):
+            aparelho._garantir_imagem(reconstruir)
+        return chamadas
+
+    def construiu(self, chamadas):
+        return any(c[:2] == ("docker", "build") for c in chamadas)
+
+    def test_imagem_completa_fica_como_esta(self):
+        chamadas = self.garantir(True, True)
+        self.assertFalse(self.construiu(chamadas))
+        self.assertIn(f"fabrica-{aparelho.MAX_WORKERS}", [c[-1] for c in chamadas if c[:2] == ("docker", "run")])
+
+    def test_imagem_antiga_sem_o_usuario_da_ultima_vaga_e_reconstruida(self):
+        self.assertTrue(self.construiu(self.garantir(True, False)))
+
+    def test_sem_imagem_ou_a_pedido_constroi(self):
+        self.assertTrue(self.construiu(self.garantir(False, False)))
+        self.assertTrue(self.construiu(self.garantir(True, True, reconstruir=True)))
 
 
 class ResultadoFalso:
@@ -173,7 +213,7 @@ class TurnoTest(unittest.TestCase):
             ("base", lambda home=None: self.pasta),
             ("_rodar", self.rodar),
             ("_ligados", lambda mac: self.ligados),
-            ("_ocupado", lambda n, mac: n in self.ocupados),
+            ("_ocupado", lambda n, pasta: n in self.ocupados),
             ("_parar_worker", lambda n, mac: self.chamadas.append(("parar", n))),
             ("_ligar_worker", lambda n, *a: self.ligar(n)),
             ("_preparar", lambda reconstruir: (self.pasta, True, {}, "/bin")),
@@ -224,6 +264,11 @@ class TurnoTest(unittest.TestCase):
         with self.assertRaises(aparelho.Falta):
             aparelho.turno(None, self.hora(12))
         self.assertIn(("docker", "start", "supabase_db"), self.chamadas)
+
+    def test_noite_igual_ao_dia_tambem_para_os_de_fora(self):
+        (self.pasta / "noturno.json").write_text(json.dumps({**self.CFG, "noite": 1, "dia": 1}))
+        aparelho.turno(None, self.hora(23))
+        self.assertIn(("docker", "stop", "supabase_db"), self.chamadas)
 
     def test_sem_o_modo_ligado_o_turno_diz_o_que_fazer(self):
         (self.pasta / "noturno.json").unlink()

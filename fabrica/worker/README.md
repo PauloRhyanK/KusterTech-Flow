@@ -260,8 +260,8 @@ nova dos executores). Depois de um login novo, rode o `subir` de novo para a con
 ```
 
 Nas duas viradas, ao ligar o Mac e a cada 10 minutos, o `turno` põe o aparelho no número da hora, mexendo só na
-diferença. O worker que está no meio de uma tarefa não é desligado: a conferência seguinte o desliga quando ele
-terminar. Com `--parar-conteineres`, de noite os contêineres que não são da Fábrica param e ficam anotados em
+diferença. O worker que está no meio de uma tarefa (ele mantém a marca `w<n>/ocupado`) não é desligado: a
+conferência seguinte o desliga quando ele terminar. Com `--parar-conteineres`, de noite os contêineres que não são da Fábrica param e ficam anotados em
 `~/.fabrica/noturno-parados.json`; de manhã voltam, mesmo que ligar um worker falhe. O teto é de 12 workers por
 aparelho (o mesmo no Flow, no worker e na imagem `fabrica-agente`); a imagem antiga, sem os usuários das vagas
 novas, é reconstruída sozinha.

@@ -374,6 +374,23 @@ class WorkerTest(unittest.TestCase):
         r = f.enviados[0][1]["resultado"]
         self.assertEqual((r["tipo"], r.get("motivo")), ("sem_pr", "sem_mudancas"))
 
+    def test_marca_de_ocupado_existe_so_durante_a_tarefa(self):
+        f, visto = FlowFalso([tarefa()]), []
+        w = self.worker_com(f, GitHubFalso(), None, [])
+        marca = pathlib.Path(w.config.raiz) / "ocupado"
+        original = w.executar
+
+        def executar(*a, **k):
+            visto.append(marca.exists())
+            return original(*a, **k)
+
+        w.executar = executar
+        w.ciclo()
+        self.assertEqual(visto, [True])
+        self.assertFalse(marca.exists())
+        w.ciclo()  # sem tarefa: nada de marca
+        self.assertFalse(marca.exists())
+
     def test_agente_desfaz_tudo_vira_sem_mudancas(self):
         self.com_config(protegidos=["feito.txt"])
         f, gh, comandos = FlowFalso([tarefa(arquivos=["src/**"])]), GitHubFalso(), []

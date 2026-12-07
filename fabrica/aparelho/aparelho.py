@@ -257,11 +257,15 @@ def subir(args) -> int:
 # ---------------------------------------------------------------- modo noturno
 
 
-def workers_do_turno(hora: int, cfg: dict) -> int:
-    """Quantos workers valem nesta hora: `noite` dentro da janela `[inicio, fim)`, que pode virar o dia; senão `dia`."""
+def eh_noite(hora: int, cfg: dict) -> bool:
+    """Dentro da janela `[inicio, fim)`, que pode virar o dia."""
     inicio, fim = cfg["inicio"], cfg["fim"]
-    de_noite = inicio <= hora < fim if inicio < fim else hora >= inicio or hora < fim
-    return cfg["noite"] if de_noite else cfg["dia"]
+    return inicio <= hora < fim if inicio < fim else hora >= inicio or hora < fim
+
+
+def workers_do_turno(hora: int, cfg: dict) -> int:
+    """Quantos workers valem nesta hora: `noite` dentro da janela; senão `dia`."""
+    return cfg["noite"] if eh_noite(hora, cfg) else cfg["dia"]
 
 
 def conteineres_de_fora(linhas: list[str]) -> list[str]:
@@ -316,24 +320,9 @@ def _voltar_os_de_fora(pasta: pathlib.Path) -> None:
     anotados.unlink()
 
 
-def ocupado_pelos_filhos(comandos: list[str]) -> bool:
-    """O worker parado só tem o `caffeinate` de filho; rodando uma tarefa, tem o Docker, o git ou o executor."""
-    return any(c.strip() and not c.strip().endswith("caffeinate") for c in comandos)
-
-
-def _ocupado(n: int, mac: bool) -> bool:
-    """Se o worker `n` está no meio de uma tarefa. Na dúvida (não deu para ler), conta como ocupado."""
-    if not mac:
-        return False
-    r = _rodar("launchctl", "list", ROTULO.format(n=n), capture_output=True, text=True)
-    achado = re.search(r'"PID"\s*=\s*(\d+);', r.stdout or "")
-    if r.returncode != 0 or not achado:
-        return False  # serviço sem processo: nada a interromper
-    filhos = _rodar("pgrep", "-P", achado.group(1), capture_output=True, text=True).stdout.split()
-    if not filhos:
-        return False
-    nomes = _rodar("ps", "-o", "comm=", "-p", ",".join(filhos), capture_output=True, text=True)
-    return nomes.returncode != 0 or ocupado_pelos_filhos(nomes.stdout.splitlines())
+def _ocupado(n: int, pasta: pathlib.Path) -> bool:
+    """O worker `n` tem uma tarefa agora: ele mantém a marca `w<n>/ocupado` da reserva ao envio do resultado."""
+    return (pasta / f"w{n}" / "ocupado").exists()
 
 
 def ajuste_do_turno(ligados: list[int], alvo: int, ocupados: set[int]) -> tuple[list[int], list[int]]:
@@ -351,14 +340,14 @@ def turno(_args, agora=None) -> int:
     if not arquivo.exists():
         raise Falta("o modo noturno não está ligado; rode: fabrica/aparelho/noturno --nome … --flow …")
     cfg = json.loads(arquivo.read_text())
-    alvo = workers_do_turno((agora or datetime.datetime.now()).hour, cfg)
-    de_noite = alvo == cfg["noite"] and cfg["noite"] != cfg["dia"]
+    hora = (agora or datetime.datetime.now()).hour
+    alvo, de_noite = workers_do_turno(hora, cfg), eh_noite(hora, cfg)
     mac = sys.platform == "darwin"
     try:
         if cfg.get("pararConteineres") and de_noite:
             _parar_os_de_fora(pasta)
         ligados = _ligados(mac)
-        parar_, ligar = ajuste_do_turno(ligados, alvo, {n for n in ligados if n > alvo and _ocupado(n, mac)})
+        parar_, ligar = ajuste_do_turno(ligados, alvo, {n for n in ligados if n > alvo and _ocupado(n, pasta)})
         for n in parar_:
             _parar_worker(n, mac)
         if ligar:
