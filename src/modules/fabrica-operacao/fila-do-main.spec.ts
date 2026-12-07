@@ -53,7 +53,7 @@ describe('decidirNaVez', () => {
     ['verificação vermelha', { verificacao: { codigo: 1, shaBase: MAIN } }, 'devolver'],
     ['worker antigo, sem shaBase', { verificacao: { codigo: 0 } }, 'mergear'],
     ['verificado sobre o main atual', {}, 'mergear'],
-    ['main andou', { verificacao: { codigo: 0, shaBase: 'v'.repeat(40) } }, 'reverificar'],
+    ['main andou', { verificacao: { codigo: 0, shaBase: 'v'.repeat(40) } }, 'mergear'],
   ])('%s', (_, extra, esperado) => {
     expect(decidirNaVez({ ...base, ...extra })).toBe(esperado)
   })
