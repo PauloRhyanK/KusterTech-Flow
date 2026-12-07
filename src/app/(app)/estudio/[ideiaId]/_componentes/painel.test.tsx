@@ -11,7 +11,7 @@ vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
 
 import { decidirAction, resolverAction } from '@/app/(app)/estudio/[ideiaId]/actions'
 import type { TelaDaConversa } from '@/modules/estudio/queries'
-import { Painel } from './painel'
+import { Painel, resumoDoRegistro } from './painel'
 
 const PAINEL: TelaDaConversa['painel'] = {
   decisoes: [
@@ -209,5 +209,40 @@ describe('Painel', () => {
     expect(within(proposta).getByText('especialista em segurança')).toHaveClass(
       'text-text-tertiary',
     )
+  })
+})
+
+describe('resumo do registro', () => {
+  const LONGO =
+    'Divisão por perfil (proposta): Essencial = Início, Comercial, Compra, Estoque e Celular. Expansão adiciona Cadastros e Fiscal, e Avançado adiciona Gestão e Implantação.'
+
+  test('texto curto fica inteiro; longo vira a primeira frase', () => {
+    expect(resumoDoRegistro('Quem pode cancelar?')).toBe('Quem pode cancelar?')
+    expect(resumoDoRegistro(LONGO)).toBe(
+      'Divisão por perfil (proposta): Essencial = Início, Comercial, Compra, Estoque e Celular.',
+    )
+  })
+
+  test('primeira frase longa demais é cortada na palavra, com reticências', () => {
+    const r = resumoDoRegistro(`${'palavra '.repeat(30)}fim.`)
+    expect(r.length).toBeLessThanOrEqual(111)
+    expect(r.endsWith('palavra…')).toBe(true)
+  })
+
+  test('decisão longa mostra o resumo, a ajuda da aba e o texto inteiro em "Ver tudo"', async () => {
+    render(
+      <Painel
+        ideiaId="i-1"
+        painel={{ ...PAINEL, decisoes: [{ ...PAINEL.decisoes[2]!, texto: LONGO }] }}
+      />,
+    )
+    expect(screen.getByText(/O parceiro propõe; você decide/)).toBeVisible()
+    expect(
+      screen.getByText(
+        'Divisão por perfil (proposta): Essencial = Início, Comercial, Compra, Estoque e Celular.',
+      ),
+    ).toBeVisible()
+    await userEvent.click(screen.getByText('Ver tudo'))
+    expect(screen.getByText(LONGO)).toBeVisible()
   })
 })

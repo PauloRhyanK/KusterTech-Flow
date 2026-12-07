@@ -147,7 +147,7 @@ describe('anexarPacote', () => {
     expect(await db.tarefaDeConhecimento.count({ where: { revisao: { fonteId: pdf.id } } })).toBe(0)
   })
 
-  test('mesmo zip enviado duas vezes cria dois pacotes', async () => {
+  test('mesmo zip enviado de novo substitui o anterior; arquivos soltos somam', async () => {
     const zip = zipDeTres()
     const a = await anexarPacote(
       admin,
@@ -162,8 +162,60 @@ describe('anexarPacote', () => {
       AGORA,
     )
     expect(a.pacoteId).not.toBe(b.pacoteId)
-    expect(await db.pacoteDaIdeia.count()).toBe(2)
-    expect(await db.fonteDeConhecimento.count({ where: { ideiaId } })).toBe(6)
+    expect(await db.pacoteDaIdeia.findMany({ select: { id: true, estado: true } })).toEqual(
+      expect.arrayContaining([
+        { id: a.pacoteId, estado: 'removido' },
+        { id: b.pacoteId, estado: 'ativo' },
+      ]),
+    )
+    expect(
+      await db.fonteDeConhecimento.count({ where: { ideiaId, estado: { not: 'removida' } } }),
+    ).toBe(3)
+    const aviso = await db.mensagemDaIdeia.findFirstOrThrow({ where: { pacoteId: b.pacoteId } })
+    expect(aviso.texto).toContain('no lugar do anterior')
+
+    await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
+    await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
+    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(3)
+  })
+
+  test('reenvio com conteúdo diferente: só o novo fica ativo e é o que se lê', async () => {
+    const v1 = zipSync({ 'cais/regras.md': enc.encode('# Regras\nversão 1') })
+    const v2 = zipSync({ 'cais/regras.md': enc.encode('# Regras\nversão 2') })
+    await anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(v1) }, AGORA)
+    const novo = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(v2) },
+      AGORA,
+    )
+    const ativas = await db.fonteDeConhecimento.findMany({
+      where: { ideiaId, estado: { not: 'removida' } },
+      select: {
+        pacoteId: true,
+        revisoes: { select: { fragmentos: { select: { texto: true } } } },
+      },
+    })
+    expect(ativas).toHaveLength(1)
+    expect(ativas[0]!.pacoteId).toBe(novo.pacoteId)
+    expect(ativas[0]!.revisoes[0]!.fragmentos.map((f) => f.texto).join('')).toContain('versão 2')
+  })
+
+  test('dois envios simultâneos do mesmo zip: fica exatamente um pacote ativo, inteiro', async () => {
+    const zip = zipDeTres()
+    const envios = await Promise.allSettled([
+      anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(zip) }, AGORA),
+      anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(zip) }, AGORA),
+    ])
+    expect(envios.every((e) => e.status === 'fulfilled')).toBe(true)
+    const ativos = await db.pacoteDaIdeia.findMany({ where: { ideiaId, estado: 'ativo' } })
+    expect(ativos).toHaveLength(1)
+    const fontes = await db.fonteDeConhecimento.findMany({
+      where: { ideiaId, estado: { not: 'removida' } },
+      select: { pacoteId: true },
+    })
+    expect(fontes).toHaveLength(3)
+    expect(fontes.every((f) => f.pacoteId === ativos[0]!.id)).toBe(true)
   })
 
   test('sem permissão de editar a ideia → recusado, nada criado', async () => {

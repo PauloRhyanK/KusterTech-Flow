@@ -21,6 +21,22 @@ const BOTAO =
 const BOTAO_FANTASMA =
   'inline-flex items-center rounded-compacto px-2.5 py-1 text-xs text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60'
 
+const MAX_DO_RESUMO = 110
+
+/**
+ * A primeira frase do registro, para bater o olho; o texto inteiro fica em "Ver tudo". Frase acima do limite é
+ * cortada na última palavra que cabe.
+ */
+export function resumoDoRegistro(texto: string): string {
+  const limpo = texto.replace(/\s+/g, ' ').trim()
+  if (limpo.length <= MAX_DO_RESUMO) return limpo
+  const fim = limpo.search(/[.!?](\s|$)/)
+  const frase = fim < 0 ? limpo : limpo.slice(0, fim + 1)
+  if (frase.length <= MAX_DO_RESUMO) return frase
+  const corte = frase.slice(0, MAX_DO_RESUMO)
+  return `${corte.slice(0, Math.max(corte.lastIndexOf(' '), 1)).trimEnd()}…`
+}
+
 function Linha({
   texto,
   selo,
@@ -35,14 +51,24 @@ function Linha({
   fonte?: RegistroNoPainel['fonte']
   children?: React.ReactNode
 }) {
+  const resumo = resumoDoRegistro(texto)
+  const temMais = resumo !== texto.replace(/\s+/g, ' ').trim()
   return (
     <li className="border-b border-border py-3 last:border-b-0">
       <div className="flex items-start justify-between gap-3">
-        <p className="min-w-0 text-[13px] text-text-primary">{texto}</p>
+        <p className="min-w-0 text-[13px] font-medium text-text-primary">{resumo}</p>
         <BadgeDeEstado tom={selo.tom} className="shrink-0">
           {selo.texto}
         </BadgeDeEstado>
       </div>
+      {temMais ? (
+        <details className="mt-1 text-[13px] text-text-secondary">
+          <summary className="cursor-pointer text-xs text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
+            Ver tudo
+          </summary>
+          <p className="mt-1 whitespace-pre-line">{texto}</p>
+        </details>
+      ) : null}
       {detalhe || fonte ? (
         <div className="mt-1 text-xs text-text-tertiary">
           {detalhe}
@@ -104,6 +130,11 @@ function Vazio({ children }: { children: string }) {
   return <p className="py-4 text-[13px] text-text-secondary">{children}</p>
 }
 
+/** Uma linha no topo da aba dizendo para que ela serve. */
+function Ajuda({ children }: { children: string }) {
+  return <p className="pt-3 text-xs text-text-tertiary">{children}</p>
+}
+
 /** Decisões, pendências e materiais da ideia; Desenhos quando a ideia tem Canvas. */
 export function Painel({
   ideiaId,
@@ -155,32 +186,42 @@ export function Painel({
           painel.decisoes.length === 0 ? (
             <Vazio>Nada decidido ainda.</Vazio>
           ) : (
-            <ul>
-              {painel.decisoes.map((r) => (
-                <Linha
-                  key={r.id}
-                  texto={r.texto}
-                  selo={r.selo}
-                  detalhe={r.detalhe}
-                  fonte={r.fonte ?? null}
-                >
-                  {r.decidir ? <Decidir ideiaId={ideiaId} registro={r} /> : null}
-                </Linha>
-              ))}
-            </ul>
+            <>
+              {painel.decisoes.some((r) => r.decidir) ? (
+                <Ajuda>
+                  O parceiro propõe; você decide. Aprovar faz valer no plano. Recusar descarta.
+                </Ajuda>
+              ) : null}
+              <ul>
+                {painel.decisoes.map((r) => (
+                  <Linha
+                    key={r.id}
+                    texto={r.texto}
+                    selo={r.selo}
+                    detalhe={r.detalhe}
+                    fonte={r.fonte ?? null}
+                  >
+                    {r.decidir ? <Decidir ideiaId={ideiaId} registro={r} /> : null}
+                  </Linha>
+                ))}
+              </ul>
+            </>
           )
         ) : null}
         {aba === 'pendencias' ? (
           painel.pendencias.length === 0 ? (
             <Vazio>Nada esperando você.</Vazio>
           ) : (
-            <ul>
-              {painel.pendencias.map((r) => (
-                <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
-                  {r.resolver ? <Resolver ideiaId={ideiaId} registro={r} /> : null}
-                </Linha>
-              ))}
-            </ul>
+            <>
+              <Ajuda>O que o parceiro ainda precisa saber de você ou fazer.</Ajuda>
+              <ul>
+                {painel.pendencias.map((r) => (
+                  <Linha key={r.id} texto={r.texto} selo={r.selo} detalhe={r.detalhe}>
+                    {r.resolver ? <Resolver ideiaId={ideiaId} registro={r} /> : null}
+                  </Linha>
+                ))}
+              </ul>
+            </>
           )
         ) : null}
         {aba === 'materiais' ? (

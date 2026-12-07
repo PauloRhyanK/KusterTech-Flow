@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest'
-import { montarIndice, montarIndicesDoTurno, tituloDoArquivo } from './indice-do-pacote'
+import {
+  arquivosParecidos,
+  montarIndice,
+  montarIndicesDoTurno,
+  tituloDoArquivo,
+} from './indice-do-pacote'
 
 const pacote = (arquivos: { caminho: string; texto: string | null }[]) => ({
   id: 'p1',
@@ -80,6 +85,19 @@ describe('montarIndice', () => {
     expect(montarIndice(pacote([{ caminho: 'README.md', texto: null }])).pacote.readme).toBeNull()
   })
 
+  test('pacote de 115 arquivos que não cabe com títulos leva só os caminhos, sem agrupar', () => {
+    const arquivos = Array.from({ length: 115 }, (_, i) => ({
+      caminho: `agroflow-planejamento/02-canvas/02-inventario/AREA-${i}.md`,
+      texto: `# Ficha de telas da área número ${i} com um título bem comprido\ncorpo`,
+    }))
+    const { pacote: p, agrupado } = montarIndice(pacote(arquivos))
+    expect(agrupado).toBe(false)
+    expect(p.indice).toBeNull()
+    expect(p.pastas).toBeNull()
+    expect(p.caminhos).toHaveLength(115)
+    expect(p.caminhos).toContain('agroflow-planejamento/02-canvas/02-inventario/AREA-7.md')
+  })
+
   test('índice acima de 12 000 caracteres vira pastas e agrupado = true', () => {
     const arquivos = Array.from({ length: 300 }, (_, i) => ({
       caminho: `${i % 2 === 0 ? 'telas' : 'regras'}/documento-com-nome-comprido-${i}.md`,
@@ -95,7 +113,7 @@ describe('montarIndice', () => {
   })
 
   test('o teto é um parâmetro', () => {
-    const { agrupado } = montarIndice(pacote([{ caminho: 'a/b.md', texto: 'x' }]), 10)
+    const { agrupado } = montarIndice(pacote([{ caminho: 'a/b.md', texto: 'x' }]), 5)
     expect(agrupado).toBe(true)
   })
 
@@ -136,5 +154,24 @@ describe('montarIndicesDoTurno', () => {
     const r = montarIndicesDoTurno([grande('a', 3), grande('b', 3)], 12_000)
     expect(r.agrupado).toBe(false)
     expect(r.pacotes.every((p) => p.indice !== null)).toBe(true)
+  })
+})
+
+describe('arquivosParecidos', () => {
+  const existentes = ['p/inv/COM.md', 'p/inv/STK.md', 'p/prompts/COM.md', 'p/README.md']
+
+  test('caminho errado numa pasta que existe: os arquivos dessa pasta', () => {
+    expect(arquivosParecidos('p/inv/EST.md', existentes)).toEqual(['p/inv/COM.md', 'p/inv/STK.md'])
+  })
+
+  test('pasta que não existe: os arquivos de mesmo nome, sem caixa nem extensão', () => {
+    expect(arquivosParecidos('p/ux/com.txt', existentes)).toEqual([
+      'p/inv/COM.md',
+      'p/prompts/COM.md',
+    ])
+  })
+
+  test('nada parecido: lista vazia', () => {
+    expect(arquivosParecidos('x/y/z.md', existentes)).toEqual([])
   })
 })

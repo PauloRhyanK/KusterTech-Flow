@@ -24,8 +24,11 @@ function estadoQueAceita(estado: string): void {
   if (estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
 }
 
-const textoDoAviso = (titulo: string, n: number) =>
-  `Anexei o pacote ${titulo} (${n} ${n === 1 ? 'arquivo' : 'arquivos'}).`
+const textoDoAviso = (titulo: string, n: number, substitui: boolean) =>
+  `Anexei o pacote ${titulo} (${n} ${n === 1 ? 'arquivo' : 'arquivos'})${substitui ? ', no lugar do anterior com o mesmo nome' : ''}.`
+
+/** Arquivos soltos levam o título genérico "N arquivos": dois envios assim não são o mesmo pacote. */
+const TITULO_DE_SOLTOS = /^\d+ arquivos?$/
 
 /** O fluxo de texto/PDF das fontes só conhece o que o `MIMES_DA_FONTE` lista; CSV é lido como texto simples. */
 const mimeDaFonte = (a: ArquivoDoPacote) => (a.mime === 'text/csv' ? 'text/plain' : a.mime)
@@ -83,6 +86,7 @@ export async function anexarPacote(
     })
   })
 
+  let substituidosDoEnvio: { id: string }[] = []
   // 2. uma fonte por arquivo, pelo mesmo caminho do anexo avulso (fragmentos do texto; PDF espera o K2)
   try {
     for (const a of arquivos) {
@@ -103,25 +107,46 @@ export async function anexarPacote(
         agora,
       )
     }
-    // 3. a mensagem única do dono; a ideia só aceita se ainda estiver aberta
-    await db.$transaction(async (tx) => {
+    // 3. a mensagem única do dono; a ideia só aceita se ainda estiver aberta. Sob a mesma trava, o zip enviado de
+    // novo com o mesmo nome substitui os anteriores já concluídos (os que têm a mensagem): entre dois envios
+    // simultâneos, o último a concluir fica, e um pacote ainda gravando fontes nunca é tirado no meio.
+    substituidosDoEnvio = await db.$transaction(async (tx) => {
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
       const atual = await tx.ideia.findUniqueOrThrow({
         where: { id: ideiaId },
         select: { estado: true },
       })
       estadoQueAceita(atual.estado)
+      const anteriores = TITULO_DE_SOLTOS.test(titulo)
+        ? []
+        : await tx.pacoteDaIdeia.findMany({
+            where: {
+              ideiaId,
+              titulo,
+              estado: 'ativo',
+              id: { not: pacote.id },
+              mensagens: { some: {} },
+            },
+            select: { id: true },
+          })
+      if (anteriores.length > 0) {
+        await tx.pacoteDaIdeia.updateMany({
+          where: { id: { in: anteriores.map((a) => a.id) } },
+          data: { estado: 'removido' },
+        })
+      }
       await tx.mensagemDaIdeia.create({
         data: {
           ideiaId,
           autor: 'dono',
-          texto: textoDoAviso(titulo, arquivos.length),
+          texto: textoDoAviso(titulo, arquivos.length, anteriores.length > 0),
           pacoteId: pacote.id,
           usuarioId: s.usuarioId,
           criadaEm: agora,
         },
       })
       await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
+      return anteriores
     })
   } catch (erro) {
     // o pacote que não fechou não fica pela metade
@@ -129,6 +154,13 @@ export async function anexarPacote(
       log.error({ erro: resumirErroParaLog(x) }, 'pacote da ideia não concluído não saiu'),
     )
     throw erro
+  }
+  // o pacote substituído já saiu (estado `removido`, ninguém o lê); as fontes dele saem agora, e uma falha aqui
+  // não desfaz o envio que já valeu
+  for (const a of substituidosDoEnvio) {
+    await removerPacote(s, a.id, agora).catch((x) =>
+      log.error({ erro: resumirErroParaLog(x) }, 'fontes do pacote substituído não saíram'),
+    )
   }
   return { pacoteId: pacote.id, fontes: arquivos.length, naoEntraram }
 }

@@ -78,7 +78,9 @@ aprovado: o dono decide.
    formato do parceiro: `{"ferramenta": "conhecimento", "consulta": "..."}`,
    `{"ferramenta": "demandas_parecidas", "consulta": "..."}` ou
    `{"ferramenta": "ler_projeto", "projetoId": "<id de escopo.projetos>", "caminhos": ["README.md"]}` ou, com pacote anexado,
-   `{"ferramenta": "ler_material", "caminhos": [{"pacoteId": "<id de pacotes[]>", "caminho": "...", "secao": "..."}]}`. O worker
+   `{"ferramenta": "ler_material", "caminhos": [{"pacoteId": "<id de pacotes[]>", "caminho": "...", "secao": "..."}]}`
+   (copie o caminho de `pacotes[].indice` ou `pacotes[].caminhos`, nunca adivinhe; pasta com `/` no fim devolve a
+   lista dos arquivos dela). O worker
    devolve os resultados nesta mesma sessão (até 3 rodadas), cada um com uma `ref`; para citar, copie a `ref`
    exata em `ferramentasUsadas[].fontes` ou em `propostas.decisoes[].ref`. Ref inventada é descartada.
 

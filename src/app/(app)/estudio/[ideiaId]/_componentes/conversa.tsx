@@ -6,6 +6,7 @@ import { useActionState, useEffect, useState } from 'react'
 import { BookOpen, FolderArchive, Mic, PanelRight, Scale, Shield } from 'lucide-react'
 import { responderAction, type EstadoDaConversa } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { ListaDoQueNaoEntrou } from '@/app/(app)/estudio/_componentes/anexo'
+import { MensagemFormatada } from '@/app/(app)/decidir/_componentes/mensagem-formatada'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CitacaoDaFonte, type ReuniaoNaLista } from '@/lib/ui/anexar-reuniao'
 import { cn } from '@/lib/utils'
@@ -252,8 +253,8 @@ function Mensagem({
         ) : null}
         {m.achados && m.achados.length > 0 ? <AchadosDoCritico achados={m.achados} /> : null}
         {m.texto ? (
-          <div className="mt-1 whitespace-pre-wrap text-[14px] leading-relaxed text-text-primary">
-            {m.texto}
+          <div className="mt-1 text-[14px] leading-relaxed text-text-primary">
+            <MensagemFormatada texto={m.texto} />
           </div>
         ) : null}
         {m.cobertura ? (
