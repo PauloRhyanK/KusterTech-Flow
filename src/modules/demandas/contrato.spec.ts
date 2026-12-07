@@ -56,6 +56,18 @@ describe('eventoDaFabricaSchema', () => {
     expect(travada({ resultado: 'duplicada' })).toBe(false)
   })
 
+  test('travada aceita motivo de 4000 caracteres e recusa o de 4001', () => {
+    const travada = (motivo: string) =>
+      eventoDaFabricaSchema.safeParse({
+        id: ID,
+        em: EM,
+        tipo: 'travada',
+        dados: { motivo, url: PR },
+      }).success
+    expect(travada('x'.repeat(4000))).toBe(true)
+    expect(travada('x'.repeat(4001))).toBe(false)
+  })
+
   test('travada aceita o detalhe estruturado (D3); recusa o que passa dos limites', () => {
     const detalhe = {
       etapa: 'exportar-pessoas',
