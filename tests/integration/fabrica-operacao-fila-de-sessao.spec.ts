@@ -563,6 +563,30 @@ describe('receberPrsDeSessao (F2b)', () => {
     expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(2)
   })
 
+  test('PR de sessão fechado sem merge: a etapa sai (cancelada), sem cartão para o dono', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    f.pr = { ...f.pr!, estado: 'FECHADO' }
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({
+      estado: 'cancelada',
+      motivo: 'o PR de sessão foi fechado sem merge',
+    })
+  })
+
+  test('a externa que já estava travada por PR fechado é solta no ciclo seguinte', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await db.etapaOperacional.update({
+      where: { id: e!.id },
+      data: { estado: 'bloqueada', motivo: 'o PR foi fechado sem merge' },
+    })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('cancelada')
+  })
+
   test('push na fila e o head novo vai ao dono: o rótulo não reabre nem comenta de novo', async () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)
