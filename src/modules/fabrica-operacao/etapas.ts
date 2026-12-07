@@ -36,7 +36,10 @@ export interface Etapa {
   correcoes: number
   prUrl: string | null
   motivo: string | null
-  /** F2b: PR aberto por uma sessão; o agente nunca roda nela, e a reprovação a cancela. */
+  /**
+   * F2b: PR aberto por uma sessão. O agente roda nela para resolver o conflito com a base e para corrigir o que a
+   * revisão pediu (até `MAX_CORRECOES_DA_SESSAO`); depois disso a reprovação a cancela e o PR volta para a sessão.
+   */
   externa?: boolean
 }
 
@@ -152,6 +155,18 @@ export function aplicarResultado(
   if (r.tipo === 'falha_tecnica' && ehFalhaDeAmbiente(r)) {
     // a máquina falhou, não o código: tenta de novo mais tarde, sem gastar o teto nem chamar o dono
     const falhasDeAmbiente = (etapa.falhasDeAmbiente ?? 0) + 1
+    if (
+      etapa.externa &&
+      etapa.correcoes > 0 &&
+      falhasDeAmbiente >= MAX_FALHAS_NA_CORRECAO_DA_SESSAO
+    ) {
+      // a correção do PR de sessão que não fecha por falha da máquina (prazo, rede) volta para a sessão: travar
+      // levaria ao dono, que não tem o que decidir
+      return reprovarExterna(
+        { ...etapa, falhasDeAmbiente },
+        `${COMECO_DA_DESISTENCIA} e a máquina falhou ${falhasDeAmbiente} vezes seguidas (${r.motivo})`,
+      )
+    }
     if (falhasDeAmbiente >= MAX_FALHAS_DE_AMBIENTE) {
       return {
         ...etapa,
@@ -167,13 +182,41 @@ export function aplicarResultado(
       motivo: `esperando a máquina: ${r.motivo}`,
     }
   }
-  const nova = aplicarResultadoDaExecucao(etapa, r, limites)
+  const nova = devolverASessao(aplicarResultadoDaExecucao(etapa, r, limites))
   // limite de uso, cancelamento e incerto não dizem nada sobre a máquina: a sequência continua
   const neutro = r.tipo === 'limite_de_uso' || r.tipo === 'cancelada' || r.tipo === 'incerto'
   return nova === etapa || neutro || !etapa.falhasDeAmbiente
     ? nova
     : { ...nova, falhasDeAmbiente: 0 }
 }
+
+/**
+ * O PR de sessão que a Fábrica está corrigindo fica fora do orçamento das etapas: sem este teto, a correção que
+ * não fecha (checagem vermelha, prazo, nada mudado) repetiria até o teto geral e iria ao dono. Aqui ela volta
+ * para a sessão, com o que impediu.
+ */
+function devolverASessao(nova: Etapa): Etapa {
+  if (!nova.externa || nova.correcoes === 0 || nova.estado !== 'pendente') return nova
+  if (nova.falhasTecnicas < MAX_FALHAS_NA_CORRECAO_DA_SESSAO) return nova
+  return reprovarExterna(
+    nova,
+    `${COMECO_DA_DESISTENCIA} ${nova.falhasTecnicas} vezes e não conseguiu (${nova.motivo ?? 'sem motivo'})`,
+  )
+}
+
+/** Começo do motivo quando a Fábrica desiste de corrigir o PR de sessão (o comentário de saída depende dele). */
+const COMECO_DA_DESISTENCIA = 'a Fábrica tentou corrigir'
+
+/**
+ * O comentário no PR de sessão que saiu da fila. Quando a Fábrica desistiu da correção, o que a revisão tinha
+ * pedido vai junto, para a sessão saber o que falta (o motivo só diz o que impediu a correção).
+ */
+export const comentarioDaSaida = (motivos: string, pedido: string | null = null) =>
+  `Saiu da fila: ${motivos}.${
+    pedido?.trim() && motivos.startsWith(COMECO_DA_DESISTENCIA)
+      ? ` O que a revisão pediu: ${pedido.trim()}.`
+      : ''
+  } Corrija e ponha o rótulo fila de novo.`
 
 function aplicarResultadoDaExecucao(etapa: Etapa, r: ResultadoDaExecucao, limites: Limites): Etapa {
   if (etapa.tipo === 'desenho' && (r.tipo === 'pr_aberto' || r.tipo === 'sem_pr')) {
@@ -276,6 +319,8 @@ export function aplicarDecisaoDoDesenho(
   }
 }
 
+const MOTIVO_DA_CORRECAO_SEM_TEXTO = 'a revisão pediu correção sem dizer o motivo'
+
 export function aplicarDecisaoDeGate(
   etapa: Etapa,
   decisao: DecisaoDeGate,
@@ -284,7 +329,9 @@ export function aplicarDecisaoDeGate(
 ): Etapa {
   if (etapa.estado !== 'aguardando_gates') return etapa
   const texto = motivos.filter((m) => m.trim() !== '').join('; ')
-  if (etapa.externa && decisao === 'corrigir') return reprovarExterna(etapa, texto)
+  // a Fábrica corrige o PR da sessão no ramo dele; só depois do teto ele volta para a sessão
+  if (etapa.externa && decisao === 'corrigir' && etapa.correcoes >= MAX_CORRECOES_DA_SESSAO)
+    return reprovarExterna(etapa, texto)
   switch (decisao) {
     case 'aguardar':
       return etapa
@@ -301,10 +348,19 @@ export function aplicarDecisaoDeGate(
         return {
           ...etapa,
           estado: 'bloqueada',
-          motivo: `escalar: ${texto || 'a revisão pediu correção sem dizer o motivo'}`,
+          motivo: `escalar: ${texto || MOTIVO_DA_CORRECAO_SEM_TEXTO}`,
         }
       }
-      return { ...etapa, estado: 'pendente', correcoes: etapa.correcoes + 1, motivo: texto }
+      return {
+        ...etapa,
+        estado: 'pendente',
+        correcoes: etapa.correcoes + 1,
+        // no PR de sessão cada correção pedida tem as suas três execuções: o que falhou antes (conflitos
+        // resolvidos, correções anteriores) não conta contra esta
+        ...(etapa.externa ? { falhasTecnicas: 0 } : {}),
+        // sem texto a etapa externa ficaria pendente sem pedido: nenhum worker a pegaria
+        motivo: texto || MOTIVO_DA_CORRECAO_SEM_TEXTO,
+      }
     default:
       return etapa // decisão desconhecida vinda de fora
   }
@@ -420,9 +476,20 @@ export function devolverPorConflito(etapa: Etapa, limites: Limites = LIMITES_PAD
 export const ehPedidoDeConflito = (pedido: string | null | undefined): boolean =>
   pedido?.startsWith(PEDIDO_DO_CONFLITO) ?? false
 
-/** O agente roda na etapa: sempre na da Fábrica; no PR de sessão, só para resolver o conflito com a base. */
+/**
+ * Quantas vezes a Fábrica corrige o PR de uma sessão (o que a revisão pediu) antes de devolvê-lo a ela. Até
+ * 07/12/2026 a primeira reprovação já devolvia, e o PR ficava parado com worker livre esperando a sessão.
+ */
+export const MAX_CORRECOES_DA_SESSAO = 3
+/** Execuções da correção que podem falhar (sem entregar) antes de o PR voltar para a sessão. */
+export const MAX_FALHAS_NA_CORRECAO_DA_SESSAO = 3
+
+/**
+ * O agente roda na etapa: sempre na da Fábrica; no PR de sessão, quando há o que fazer nele (o conflito com a
+ * base ou a correção que a revisão pediu). Sem pedido, o PR de sessão só passa pelos gates.
+ */
 export const rodaNoAgente = (e: { externa: boolean; pedidoDeCorrecao: string | null }): boolean =>
-  !e.externa || ehPedidoDeConflito(e.pedidoDeCorrecao)
+  !e.externa || (e.pedidoDeCorrecao ?? '').trim() !== ''
 
 /** Começo do motivo da etapa externa reprovada (o comentário no PR leva o resto). */
 export const PREFIXO_DA_EXTERNA_REPROVADA = 'PR de sessão reprovado: '
@@ -461,7 +528,7 @@ export function sessaoQueSaiu(
   )
 }
 
-/** A sessão corrige o próprio PR: reprovada, a etapa externa sai (cancelada) em vez de voltar ao agente. */
+/** Depois do teto de correções da Fábrica (ou recusada), a etapa externa sai (cancelada): a sessão corrige o próprio PR. */
 function reprovarExterna(etapa: Etapa, motivos: string): Etapa {
   return { ...etapa, estado: 'cancelada', motivo: PREFIXO_DA_EXTERNA_REPROVADA + motivos }
 }

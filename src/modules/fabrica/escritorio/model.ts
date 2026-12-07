@@ -15,7 +15,7 @@ import type { RetratoRecebido } from '../queries'
 export type Area =
   'triagem' | 'planejamento' | 'desenho' | 'desenvolvimento' | 'teste' | 'publicacao' | 'copa'
 export type LugarDaCaixa = 'fila' | 'mesa' | 'entrega'
-export type SituacaoDaParte = 'fila' | 'execucao' | 'revisao' | 'entregue'
+export type SituacaoDaParte = 'fila' | 'execucao' | 'revisao' | 'entregue' | 'fora'
 export type MarcaDoCriterio = 'cinza' | 'verde' | 'vermelho'
 
 export interface DemandaDaTela {
@@ -240,10 +240,15 @@ export function lugarDaCaixa(situacao: string | null): LugarDaCaixa {
   return 'fila'
 }
 
+/** A parte cancelada (fora da fila) não conta no plano: nem no total, nem para a fase ficar feita. */
+export const contaNoPlano = (p: { situacao: SituacaoDaParte }): boolean => p.situacao !== 'fora'
+
 export function situacaoDaParte(situacao: string | null): SituacaoDaParte {
   if (situacao === 'mergeada' || situacao === 'concluida') return 'entregue'
   if (situacao === 'em_revisao' || situacao === 'aguardando_gates') return 'revisao'
   if (situacao === 'executando' || situacao === 'corrigindo') return 'execucao'
+  // cancelada (PR de sessão devolvido, plano refeito): ninguém vai pegar; "Na fila" enganava
+  if (situacao === 'cancelada') return 'fora'
   return 'fila'
 }
 
@@ -315,6 +320,8 @@ export function estadoDoParticipante(
     const idade = minutosDesde(ativa.ultimaAcao.em, agora)
     return idade === null || idade < MINUTOS_SEM_NOTICIAS ? 'trabalhando' : 'semNoticias'
   }
+  // a parte cancelada saiu da fila: não há quem esteja com ela (o boneco "falhou" contava como trabalhando)
+  if (raia?.situacao === 'cancelada') return 'livre'
   if (raia && (raia.estado === 'falhou' || raia.situacao === 'corrigindo')) return 'falha'
   return 'livre'
 }
@@ -454,7 +461,8 @@ function montarAndar(
         null,
       cor: cores.get(r.id) ?? 0,
     }))
-    const feita = partes.length > 0 && partes.every((p) => p.situacao === 'entregue')
+    const valem = partes.filter(contaNoPlano)
+    const feita = valem.length > 0 && valem.every((p) => p.situacao === 'entregue')
     return {
       id: f.id,
       situacao: feita ? 'feita' : f.id === plano.faseAtual ? 'atual' : 'futura',
@@ -486,7 +494,10 @@ function montarAndar(
     esperando: esperandoDesde(demanda, agora),
     semAgentes: agentes.every((a) => a.runId === null),
     progresso: {
-      partes: [todas.filter((p) => p.situacao === 'entregue').length, todas.length],
+      partes: [
+        todas.filter((p) => p.situacao === 'entregue').length,
+        todas.filter(contaNoPlano).length,
+      ],
       criterios: [criterios.filter((c) => c.marca === 'verde').length, criterios.length],
     },
     areaAtual: demanda ? (demanda.marco ? AREA_DO_MARCO[demanda.marco] : null) : 'desenvolvimento',

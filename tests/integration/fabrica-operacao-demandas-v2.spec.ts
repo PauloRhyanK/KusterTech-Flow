@@ -446,7 +446,8 @@ describe('sincronizarDemandasV2', () => {
       orderBy: { seq: 'desc' },
     })
     const dados = ev.dados as { motivo: string; detalhe: Record<string, unknown> }
-    expect(dados.motivo.length).toBeLessThanOrEqual(300)
+    // o contrato da trava passou a aceitar 4000 (commit 70707779)
+    expect(dados.motivo.length).toBeLessThanOrEqual(4000)
     expect(dados.detalhe).toMatchObject({
       etapa: etapa.chave,
       categoria: 'codigo',

@@ -7,6 +7,7 @@ import {
   RESPOSTA_DA_RECUSA_DA_SESSAO,
   textoDaRetomadaDoMerge,
   PEDIDO_DO_CONFLITO,
+  MAX_CORRECOES_DA_SESSAO,
 } from '@/modules/fabrica-operacao/etapas'
 import { sincronizarDemandasV2 } from '@/modules/fabrica-operacao/sincronizacao'
 import { avaliarEtapasEmGates } from '@/modules/fabrica-operacao/avaliador'
@@ -221,6 +222,10 @@ async function evidencia(etapaId: string, tipo: 'verificacao' | 'revisao', dados
 
 const ler = (id: string) => db.etapaOperacional.findUniqueOrThrow({ where: { id } })
 
+/** A Fábrica já corrigiu este PR o quanto podia: a próxima reprovação devolve à sessão. */
+const noTetoDeCorrecoes = (id: string) =>
+  db.etapaOperacional.update({ where: { id }, data: { correcoes: MAX_CORRECOES_DA_SESSAO } })
+
 describe('etapa externa (F2b)', () => {
   test('verificar e revisar levam a branch do PR', async () => {
     const e = await externa()
@@ -301,15 +306,37 @@ describe('etapa externa (F2b)', () => {
     })
   })
 
-  test('corrigir na externa cancela com o motivo, e o PR não é fechado', async () => {
+  test('corrigir na externa volta à Fábrica: o worker corrige no ramo da sessão, sem comentário nem perder o rótulo', async () => {
     const f = new FonteFalsa()
     const e = await externa()
     await evidencia(e.id, 'verificacao', { codigo: 1, saida: 'teste vermelho' })
     await avaliarEtapasEmGates(como(f), AGORA)
     const depois = await ler(e.id)
+    expect(depois.estado).toBe('pendente')
+    expect(depois.correcoes).toBe(1)
+    expect(depois.pedidoDeCorrecao).toMatch(/^verificação falhou \(código 1\)/)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.fechados).toEqual([])
+    expect(f.comentarios).toEqual([])
+    expect(f.rotulosRemovidos).toEqual([])
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({
+      etapaId: e.id,
+      finalidade: 'executar',
+      branch: 'feat/sessao',
+      prUrl: PR_URL,
+      correcao: expect.stringMatching(/^verificação falhou \(código 1\)/),
+    })
+  })
+
+  test('no teto de correções da Fábrica a externa cancela com o motivo, e o PR não é fechado', async () => {
+    const f = new FonteFalsa()
+    const e = await externa({ correcoes: MAX_CORRECOES_DA_SESSAO })
+    await evidencia(e.id, 'verificacao', { codigo: 1, saida: 'teste vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    const depois = await ler(e.id)
     expect(depois.estado).toBe('cancelada')
     expect(depois.motivo).toMatch(/^PR de sessão reprovado: verificação falhou \(código 1\)/)
-    expect(depois.correcoes).toBe(0)
+    expect(depois.correcoes).toBe(MAX_CORRECOES_DA_SESSAO)
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(f.fechados).toEqual([])
     expect(await pegarTarefa(workerId, AGORA)).toBeNull()
@@ -558,6 +585,7 @@ describe('receberPrsDeSessao (F2b)', () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)
     const [e] = await externas()
+    await noTetoDeCorrecoes(e!.id)
     await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
     await avaliarEtapasEmGates(como(f), AGORA)
     expect((await ler(e!.id)).estado).toBe('cancelada')
@@ -630,6 +658,21 @@ describe('receberPrsDeSessao (F2b)', () => {
     expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(1)
   })
 
+  test('a Fábrica corrigindo o PR e o head muda (push dela ou da sessão): a etapa não nasce de novo', async () => {
+    const f = new FonteFalsa()
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await externas()
+    await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'pendente', correcoes: 1 })
+    f.pr = { ...f.pr!, head: 'a1'.repeat(20) }
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await externas()).toHaveLength(1)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'pendente', correcoes: 1 })
+    expect((await ler(e!.id)).pedidoDeCorrecao).toMatch(/^verificação falhou/)
+    expect(f.comentarios.filter((c) => c.corpo === COMENTARIO_DE_ENTRADA)).toHaveLength(1)
+  })
+
   test('push na fila, reprovado no head novo e rotulado de novo sem push: nada muda', async () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)
@@ -637,6 +680,7 @@ describe('receberPrsDeSessao (F2b)', () => {
     const H2 = 'f'.repeat(40)
     f.pr = { ...f.pr!, head: H2 }
     await avaliarEtapasEmGates(como(f), AGORA)
+    await noTetoDeCorrecoes(e!.id)
     await db.evidenciaDaEtapa.create({
       data: { etapaId: e!.id, tipo: 'verificacao', sha: H2, dados: { codigo: 1, saida: 'x' } },
     })
@@ -689,9 +733,9 @@ describe('selo e saída da fila (F2b)', () => {
     expect((await ler(e.id)).estado).toBe('mergeada')
   })
 
-  test('externa reprovada recebe o comentário com os motivos e perde o rótulo, uma vez', async () => {
+  test('externa reprovada no teto de correções recebe o comentário com os motivos e perde o rótulo, uma vez', async () => {
     const f = new FonteFalsa()
-    const e = await externa()
+    const e = await externa({ correcoes: MAX_CORRECOES_DA_SESSAO })
     await evidencia(e.id, 'verificacao', { codigo: 0, shaBase: MAIN })
     await evidencia(e.id, 'revisao', {
       resultado: 'correcoes',
@@ -714,11 +758,13 @@ describe('selo e saída da fila (F2b)', () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)
     const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await noTetoDeCorrecoes(e!.id)
     await evidencia(e!.id, 'verificacao', { codigo: 1, saida: 'vermelho' })
     await avaliarEtapasEmGates(como(f), AGORA)
     const NOVO = 'e'.repeat(40)
     f.pr = { ...f.pr!, head: NOVO }
     await receberPrsDeSessao(como(f), AGORA)
+    await noTetoDeCorrecoes(e!.id)
     await db.evidenciaDaEtapa.create({
       data: { etapaId: e!.id, tipo: 'verificacao', sha: NOVO, dados: { codigo: 1, saida: 'x' } },
     })

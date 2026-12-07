@@ -50,6 +50,17 @@ REGRAS_DE_LEITURA = "Regras da Fábrica: só leia e analise; não altere arquivo
 REGRA_DA_VERSAO = "Não mude número de versão, CHANGELOG nem a pasta versoes/: isso é da publicação."
 # F1 da esteira: o agente corrige o que o escopo e a checagem rápida apontam até 2 vezes na mesma execução
 MAX_VOLTAS = 2
+# o agente que para no prazo numa etapa sem PR deixa o que fez no ramo; a tentativa seguinte continua dali
+MOTIVO_DO_PRAZO = re.compile(r"^prazo de \d+ s estourado")
+MARCA_DO_PARCIAL = " (o que já estava feito ficou guardado; a próxima tentativa continua dele)"
+MAX_ARQUIVOS_DO_PARCIAL = 60
+SUFIXO_DA_RESERVA = "-parcial"
+# só o ramo que a própria Fábrica cria (`fabrica/<8 hex do id da etapa>-parcial`) é reserva: nunca o ramo de uma
+# pessoa ou de uma sessão que por acaso termine igual
+RESERVA_DA_FABRICA = re.compile(r"fabrica/[0-9a-f]{8}-parcial")
+# a reserva de uma etapa que não roda mais (cancelada, plano refeito) sai na limpeza de outra entrega
+DIAS_DA_RESERVA_PARADA = 3
+MAX_RESERVAS_POR_LIMPEZA = 5
 LIMITE_DO_RESUMO = 1000
 MODELOS_ACEITOS = {"opus", "sonnet", "haiku"}
 # turnos do Estúdio que rodam pelo `estudio.turno` e o campo da tarefa onde vem o pacote de cada um
@@ -105,10 +116,16 @@ def _pedido_das_telas(telas: list[dict]) -> str:
     )
 
 
-def montar_pedido(tarefa: dict, conflitos: list[str] | None = None) -> str:
+def montar_pedido(tarefa: dict, conflitos: list[str] | None = None, parcial: list[str] | None = None) -> str:
     tipo = tarefa["tipoDaEtapa"]
     regras = {"implementacao": REGRAS_DE_ESCRITA, "desenho": REGRAS_DO_DESENHO}.get(tipo, REGRAS_DE_LEITURA)
     partes = [tarefa["instrucoes"].strip()]
+    if parcial:
+        partes.append(
+            "Uma tentativa anterior desta etapa parou no prazo e o que ela já tinha feito está nesta pasta. "
+            "Continue de onde ela parou, sem refazer o que já está pronto. Arquivos que ela mudou:\n"
+            + "\n".join(f"- {a}" for a in parcial[:MAX_ARQUIVOS_DO_PARCIAL])
+        )
     if tarefa.get("correcao") and tipo == "desenho":
         partes.append("Ajuste pedido pelo dono no desenho anterior (refaça o desenho com ele):\n" + tarefa["correcao"].strip())
     elif tarefa.get("correcao"):
@@ -162,10 +179,14 @@ def pedido_da_volta(problema: dict) -> str:
     )
 
 
-def pedido_seguinte(tarefa: dict, conflitos: list[str], problema: dict, retoma: bool) -> str:
+def pedido_seguinte(tarefa: dict, conflitos: list[str], problema: dict, retoma: bool, parcial=None) -> str:
     """Retomando a sessão, o agente já tem o pedido: vai só a volta. Sem retomar, o pedido inteiro e a volta."""
     volta = pedido_da_volta(problema)
-    return volta if retoma else montar_pedido(tarefa, conflitos) + "\n\n" + volta
+    return volta if retoma else montar_pedido(tarefa, conflitos, parcial) + "\n\n" + volta
+
+
+def estourou_o_prazo(falha: dict | None) -> bool:
+    return bool(falha) and falha.get("tipo") == "falha_tecnica" and MOTIVO_DO_PRAZO.match(falha.get("motivo") or "") is not None
 
 
 def _desistiu(motivo: str) -> dict:
@@ -450,7 +471,8 @@ class Worker:
         except OSError as erro:
             os.environ.pop(ambiente.verificacao.VARIAVEL_CACHE, None)
             print(f"cache da verificação indisponível: {erro}", file=sys.stderr)
-        # o PR de sessão (etapa externa) traz o ramo dele: o agente só entra nele para resolver o conflito com a base
+        # o PR de sessão (etapa externa) traz o ramo dele: o agente entra nele para resolver o conflito com a base ou
+        # corrigir o que a revisão pediu
         branch = tarefa.get("branch") or f"fabrica/{tarefa['etapaId'][:8]}"
         da_sessao = bool(tarefa.get("branch")) and bool(tarefa.get("prUrl"))
         if tarefa["tipo"] == "reconciliar":
@@ -509,20 +531,28 @@ class Worker:
         telas = self._baixar_telas(tarefa)
         if "tipo" in telas:
             return telas
-        copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho)
+        implementacao = tarefa["tipoDaEtapa"] == "implementacao"
+        # o que o agente fez até parar no prazo fica neste ramo, fora da branch da etapa: a reconciliação nunca abre
+        # PR dele, e a tentativa seguinte começa dali
+        reserva = (
+            f"{branch}{SUFIXO_DA_RESERVA}"
+            if implementacao and not tarefa.get("prUrl") and not tarefa.get("branch") else None
+        )
+        copia = self.workspace.preparar(url, repo, branch, base, tarefa["execucaoId"], cabecalho, reserva=reserva)
         try:
-            implementacao = tarefa["tipoDaEtapa"] == "implementacao"
             # correção num PR que já existe: o branch alcança a base antes (resolve o conflito que travou o merge)
             conflitos = self.workspace.juntar_base(copia, base) if implementacao and tarefa.get("prUrl") else []
             if telas:
                 # as telas vão no pacote do agente; o exclude as deixa fora do commit (o gate do PR confere)
                 self.workspace.excluir_do_git(copia, PASTA_DAS_TELAS + "/")
+            # a cópia saiu da reserva: a tentativa anterior parou no prazo e guardou o que fez
+            parcial = self.workspace.arquivos_do_diff(copia, base) if copia.da_reserva else []
             self.workspace.levar_ao_agente(copia, telas or None)
             desenho = tarefa["tipoDaEtapa"] == "desenho"
             adaptador = executores.ADAPTADORES[self._conta.executor]
             comando = adaptador.montar_comando(
                 self._conta.binario,
-                montar_pedido(tarefa, conflitos),
+                montar_pedido(tarefa, conflitos, parcial),
                 modelo,
                 "escrita" if implementacao or desenho else "leitura",
             )
@@ -531,12 +561,14 @@ class Worker:
             if falha is not None:
                 if "motivo" in falha:
                     falha["motivo"] = _motivo(falha["motivo"])
+                if reserva:
+                    self._guardar_o_parcial(falha, tarefa, copia, reserva, base, url, cabecalho, cancelar)
                 return falha
             if desenho:
                 return self._ler_desenho(copia)
             if not implementacao:
                 return sem_pr("nao_implementacao", saida.texto)
-            if not self.workspace.tem_mudancas(copia):
+            if not self.workspace.tem_mudancas(copia) and not parcial:
                 return sem_pr("sem_mudancas", saida.texto)
             config_da_base = self.workspace.ler_na_base(copia, base, ".fabrica/config.json")
             protegidos = [*escopo.PROTEGIDOS_FIXOS, *escopo.protegidos_da_config(config_da_base)]
@@ -555,7 +587,8 @@ class Worker:
                 if restantes:
                     return {"tipo": "saida_invalida", "motivo": _motivo("conflito com a base sem resolver: " + ", ".join(restantes))}
                 mudados = self.workspace.arquivos_mudados(copia, base)
-                if not mudados or not self.workspace.mudou_desde_o_head(copia):
+                # com o trabalho guardado da tentativa anterior, o ramo já tem o que entregar mesmo sem commit novo
+                if not mudados or not (parcial or self.workspace.mudou_desde_o_head(copia)):
                     return sem_pr("sem_mudancas", saida.texto)
                 # no PR de sessão o escopo vale só para o que o agente mexeu agora: o resto já foi revisado como PR
                 conferir = None
@@ -575,7 +608,7 @@ class Worker:
                 volta += 1
                 retoma = bool(getattr(adaptador, "RETOMA_SESSAO", False) and saida.sessao)
                 comando = adaptador.montar_comando(
-                    self._conta.binario, pedido_seguinte(tarefa, conflitos, problema, retoma), modelo, "escrita",
+                    self._conta.binario, pedido_seguinte(tarefa, conflitos, problema, retoma, parcial), modelo, "escrita",
                     sessao=saida.sessao if retoma else None,
                 )
                 saida = self._rodar_agente(comando, copia, cancelar, adaptador)
@@ -583,12 +616,18 @@ class Worker:
                 if falha is not None:
                     if "motivo" in falha:
                         falha["motivo"] = _motivo(falha["motivo"])
+                    if reserva:
+                        self._guardar_o_parcial(falha, tarefa, copia, reserva, base, url, cabecalho, cancelar)
                     return falha
-                if not self.workspace.tem_mudancas(copia):
+                if not self.workspace.tem_mudancas(copia) and not parcial:
                     return sem_pr("sem_mudancas", saida.texto)
             if cancelar.is_set():  # a reserva deixou de ser nossa: outro worker reconcilia
                 return {"tipo": "cancelada"}
-            self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
+            if self.workspace.mudou_desde_o_head(copia):
+                self.workspace.entregar(copia, branch, f"fabrica: {tarefa['etapaChave']}", url, cabecalho)
+            else:  # só o que a tentativa anterior guardou: vai para a branch da etapa como está
+                self.workspace.enviar(copia, branch, url, cabecalho)
+            self._limpar_reservas(copia, reserva, url, cabecalho)
             if cancelar.is_set():
                 return {"tipo": "cancelada"}  # a branch ficou; quem reconcilia abre o PR
             if da_sessao:
@@ -854,6 +893,42 @@ class Worker:
         if "falha" in r:
             return {"falha": r["falha"]}
         return {"motivo": "checagem_vermelha", "resumo": r["saida"]}
+
+    def _limpar_reservas(self, copia, reserva, url, cabecalho) -> None:
+        """Depois da entrega: a reserva desta etapa sai (usada ou não) e, com ela, as reservas paradas há dias, de
+        etapas que não rodam mais (canceladas, plano refeito). A entrega já saiu: falha aqui só fica no registro."""
+        try:
+            sobras = [reserva] if reserva and copia.tem_reserva and RESERVA_DA_FABRICA.fullmatch(reserva) else []
+            velhas = self.workspace.ramos_parados(copia, RESERVA_DA_FABRICA, DIAS_DA_RESERVA_PARADA)
+            sobras += [r for r in velhas if r not in sobras][:MAX_RESERVAS_POR_LIMPEZA]
+            for ramo in sobras:
+                self.workspace.apagar_ramo(copia, ramo, url, cabecalho)
+        except Exception as erro:  # noqa: BLE001
+            print(f"ramo de reserva não apagado: {type(erro).__name__}", file=sys.stderr)
+
+    def _guardar_o_parcial(self, falha, tarefa, copia, reserva, base, url, cabecalho, cancelar) -> None:
+        """O agente parou no prazo numa etapa ainda sem PR: o que ele já fez vai para o ramo de reserva (nunca a
+        branch da etapa, nunca um PR), e a próxima tentativa continua dali em vez de recomeçar do zero. Nunca leva
+        arquivo protegido nem a chave; se algo falhar, fica como era (a tentativa seguinte recomeça)."""
+        if not estourou_o_prazo(falha) or cancelar.is_set():
+            return
+        try:
+            if not self.workspace.tem_mudancas(copia):
+                return
+            mudados = self.workspace.arquivos_mudados(copia, base)
+            if not mudados or not self.workspace.mudou_desde_o_head(copia):
+                return
+            if (copia.gitdir / "MERGE_HEAD").is_file():
+                return
+            config_da_base = self.workspace.ler_na_base(copia, base, ".fabrica/config.json")
+            protegidos = [*escopo.PROTEGIDOS_FIXOS, *escopo.protegidos_da_config(config_da_base)]
+            nunca, _ = escopo.versionamento_da_config(config_da_base)
+            if escopo.fora_do_escopo(mudados, [], protegidos, nunca):
+                return
+            self.workspace.entregar(copia, reserva, f"fabrica: {tarefa['etapaChave']} (parcial: parou no prazo)", url, cabecalho)
+            falha["motivo"] = _motivo(falha["motivo"] + MARCA_DO_PARCIAL)
+        except Exception as erro:  # noqa: BLE001 - guardar é um extra: a falha do prazo segue como resultado
+            print(f"trabalho parcial não guardado: {type(erro).__name__}", file=sys.stderr)
 
     def _abrir_pr(self, tarefa: dict, branch: str, base: str) -> str:
         return self.github.abrir_pr(
