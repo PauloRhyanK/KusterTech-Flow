@@ -383,8 +383,21 @@ describe('planejamento (M4b)', () => {
     expect(t3!.planejamento!.mensagens.map((m) => m.texto)).toContain('Inclua por projeto.')
   })
 
-  test('"vai sozinho" com risco médio vai ao dono', async () => {
+  test('D88: "vai sozinho" com risco médio é aprovado pela política, sem o dono', async () => {
     await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
+    const t1 = await pegarTurno(w1, AGORA)
+    await responder(t1!.execucaoId, saida(plano('medio')))
+    const t2 = await pegarTurno(w1, depois(1))
+    await responder(t2!.execucaoId, saida({ veredito: 'aprovado' }), depois(2))
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev).toMatchObject({
+      estado: 'aprovada',
+      aprovadaPelaPolitica: true,
+      aprovadaPorId: null,
+    })
+  })
+
+  test('risco médio em "planejar comigo" continua esperando o dono', async () => {
     const t1 = await pegarTurno(w1, AGORA)
     await responder(t1!.execucaoId, saida(plano('medio')))
     const t2 = await pegarTurno(w1, depois(1))
@@ -479,7 +492,7 @@ describe('planejamento (M4b)', () => {
     })
   })
 
-  test('política: achado médio não pede outra versão; vai ao dono como risco, sem aprovação automática', async () => {
+  test('política (D88): achado médio não pede outra versão nem chama o dono; fica como risco na crítica', async () => {
     await db.demanda.update({ where: { id: demandaId }, data: { nivel: 'VAI_SOZINHO' } })
     const t1 = await pegarTurno(w1, AGORA)
     await responder(t1!.execucaoId, saida(plano()))
@@ -492,11 +505,13 @@ describe('planejamento (M4b)', () => {
     )
     const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
     expect(rev).toMatchObject({
-      estado: 'criticada',
-      aprovadaPelaPolitica: false,
+      estado: 'aprovada',
+      aprovadaPelaPolitica: true,
       critica: { veredito: 'aprovado', vereditoDoCritico: 'ajustar', achados: [medio] },
     })
-    expect(await pegarTurno(w1, depois(3))).toBeNull() // a vez é do dono
+    const mensagem = await db.mensagemDoPlanejamento.findFirstOrThrow({ orderBy: { seq: 'desc' } })
+    expect(mensagem.texto).toContain('pela política')
+    expect(mensagem.texto).toContain('falta o caso vazio')
   })
 
   test('saída fora do formato é falha com recuo; reserva vencida libera um turno novo', async () => {

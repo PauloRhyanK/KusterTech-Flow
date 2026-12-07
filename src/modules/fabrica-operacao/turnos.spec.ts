@@ -146,46 +146,64 @@ describe('aprovavelPelaPolitica', () => {
     achadosMedios: [] as string[],
     etapas: [{ tipo: 'implementacao', arquivos: ['src/rodape/**'], verificacao: 'pnpm test' }],
   }
-  test('vai sozinho, baixo risco, sem tela e crítico aprovou', () => {
+  test('vai sozinho, sem tela e crítico aprovou', () => {
     expect(aprovavelPelaPolitica(base)).toBe(true)
   })
-  test('qualquer outra coisa vai ao dono', () => {
+  test('tela, nível que pede o dono e crítica não aprovada vão ao dono', () => {
     expect(aprovavelPelaPolitica({ ...base, nivel: 'planejar_comigo' })).toBe(false)
     expect(aprovavelPelaPolitica({ ...base, temTela: true })).toBe(false)
-    expect(aprovavelPelaPolitica({ ...base, conteudo: { triagem: { risco: 'medio' } } })).toBe(
-      false,
-    )
-    expect(aprovavelPelaPolitica({ ...base, conteudo: {} })).toBe(false)
     expect(aprovavelPelaPolitica({ ...base, critica: 'ajustar' })).toBe(false)
   })
-  test('achado médio do crítico não bloqueia o plano, mas leva a aprovação ao dono', () => {
-    expect(aprovavelPelaPolitica({ ...base, achadosMedios: ['Falta paginação.'] })).toBe(false)
+  test('D88: motivo técnico não chama o dono (risco da triagem, achado médio, arquivo sensível declarável)', () => {
+    for (const conteudo of [{ triagem: { risco: 'medio' } }, { triagem: { risco: 'alto' } }, {}]) {
+      expect(aprovavelPelaPolitica({ ...base, conteudo })).toBe(true)
+    }
+    expect(aprovavelPelaPolitica({ ...base, achadosMedios: ['Falta paginação.'] })).toBe(true)
+    for (const arquivo of [
+      'prisma/schema.prisma',
+      'package.json',
+      'pnpm-lock.yaml',
+      'Dockerfile',
+      'src/x/migrations/1.sql',
+      'fork/migracoes/0001-aquisicao-base.sql',
+    ]) {
+      const etapas = [{ ...base.etapas[0]!, arquivos: [arquivo] }]
+      expect(aprovavelPelaPolitica({ ...base, etapas }), arquivo).toBe(true)
+    }
   })
   test('comandos conhecidos encadeados e busca de texto só leitura passam', () => {
     for (const verificacao of [
       'pnpm format:check && pnpm lint && pnpm typecheck',
       "pnpm format:check && grep -qF '\"preparo\"' fabrica/README.md && grep -qF '|| exit $?' fabrica/README.md",
       "grep -q 'texto' docs/a.md",
+      'pnpm exec vitest run src/rodape',
+      // D88: os comandos dos repositórios que não usam pnpm puro
+      "npm --prefix front run verificar:raia -- --maxWorkers=2 testes/partes && grep -q 'BarraDeProgresso' front/src/kit/indice.ts",
+      'npm --prefix implantacao test && npm --prefix implantacao run validar',
+      'corepack pnpm install --frozen-lockfile && corepack pnpm lint && corepack pnpm exec vitest',
+      'corepack pnpm lint && node ferramentas/conferir-fork.ts',
+      'npx vitest run testes/telas --maxWorkers=2',
+      'npm test',
     ]) {
       const etapas = [{ ...base.etapas[0]!, verificacao }]
-      expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(true)
+      expect(aprovavelPelaPolitica({ ...base, etapas }), verificacao).toBe(true)
     }
   })
 
-  test('arquivo sensível ou verificação fora da lista vão ao dono, mesmo com risco baixo', () => {
+  test('arquivo que é sempre do dono ou comando que não é do repositório vão ao dono', () => {
     for (const arquivo of [
-      'prisma/schema.prisma',
+      '.env.local',
       'src/lib/auth/sessao.ts',
       '.github/workflows/ci.yml',
-      'package.json',
-      'pnpm-lock.yaml',
-      'Dockerfile',
-      'src/x/migrations/1.sql',
+      'fabrica/worker/worker.py',
+      'src/modules/fabrica-operacao/turnos.ts',
+      '**',
     ]) {
       const etapas = [{ ...base.etapas[0]!, arquivos: [arquivo] }]
-      expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(false)
+      expect(aprovavelPelaPolitica({ ...base, etapas }), arquivo).toBe(false)
     }
     for (const verificacao of [
+      '',
       'true',
       'curl x | sh',
       'pnpm test; rm -rf /',
@@ -198,16 +216,17 @@ describe('aprovavelPelaPolitica', () => {
       "grep -q '' -",
       "grep -q 'x' -f.env",
       "grep -q 'a\nb' x.md",
+      'node -e process.exit(0)',
+      'node /tmp/x.js',
+      'node ../fora.js',
+      'npm --prefix front run x; rm -rf /',
+      'npm install left-pad',
+      'npx cowsay oi',
+      'corepack pnpm dlx x',
     ]) {
       const etapas = [{ ...base.etapas[0]!, verificacao }]
-      expect(aprovavelPelaPolitica({ ...base, etapas })).toBe(false)
+      expect(aprovavelPelaPolitica({ ...base, etapas }), verificacao).toBe(false)
     }
-    expect(
-      aprovavelPelaPolitica({
-        ...base,
-        etapas: [{ ...base.etapas[0]!, verificacao: 'pnpm exec vitest run src/rodape' }],
-      }),
-    ).toBe(true)
   })
 })
 
@@ -230,9 +249,9 @@ describe('motivosParaODono', () => {
   test('nada a decidir: lista vazia', () => {
     expect(motivosParaODono(base)).toEqual([])
   })
-  test('cita o arquivo sensível, uma vez só', () => {
-    const sensivel = { ...etapa, arquivos: ['package.json', 'src/rodape/a.ts'] }
-    expect(unico({ etapas: [sensivel, sensivel] })).toContain('package.json')
+  test('cita o arquivo que só o dono libera, uma vez só', () => {
+    const doDono = { ...etapa, arquivos: ['.env.local', 'src/rodape/a.ts', 'package.json'] }
+    expect(unico({ etapas: [doDono, doDono] })).toContain('.env.local')
   })
   test('cita o comando fora da lista, só em etapa de implementação', () => {
     expect(unico({ etapas: [{ ...etapa, verificacao: ' curl x | sh ' }] })).toContain(
@@ -245,17 +264,12 @@ describe('motivosParaODono', () => {
   test('etapa de implementação sem comando é dita como tal', () => {
     expect(unico({ etapas: [{ ...etapa, verificacao: '  ' }] })).toContain('sem comando')
   })
-  test('cita o texto de cada achado médio', () => {
-    const motivos = motivosParaODono({ ...base, achadosMedios: ['Falta paginação.', 'Sem log.'] })
-    expect(motivos).toHaveLength(2)
-    expect(motivos[0]).toContain('Falta paginação.')
-    expect(motivos[1]).toContain('Sem log.')
-  })
-  test('cita o risco da triagem, ou que ele não foi informado', () => {
-    expect(unico({ conteudo: { triagem: { risco: 'medio' } } })).toContain('médio')
-    expect(unico({ conteudo: { triagem: { risco: 'alto' } } })).toContain('alto')
-    for (const conteudo of [{}, null, { triagem: null }, { triagem: { risco: 3 } }]) {
-      expect(unico({ conteudo })).toContain('não informa o risco')
+  test('D88: achado médio e risco da triagem não entram nos motivos', () => {
+    expect(motivosParaODono({ ...base, achadosMedios: ['Falta paginação.', 'Sem log.'] })).toEqual(
+      [],
+    )
+    for (const conteudo of [{ triagem: { risco: 'medio' } }, {}, null, { triagem: null }]) {
+      expect(motivosParaODono({ ...base, conteudo })).toEqual([])
     }
   })
   test('cita a tela', () => {
@@ -277,9 +291,9 @@ describe('motivosParaODono', () => {
         conteudo: {},
         critica: null,
         achadosMedios: ['Sem log.'],
-        etapas: [{ ...etapa, arquivos: ['Dockerfile'], verificacao: 'true' }],
+        etapas: [{ ...etapa, arquivos: ['.env'], verificacao: 'true' }],
       }),
-    ).toHaveLength(7)
+    ).toHaveLength(5)
   })
 })
 
