@@ -179,6 +179,45 @@ describe('anexarPacote', () => {
     expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(3)
   })
 
+  test('reenvio com conteúdo diferente: só o novo fica ativo e é o que se lê', async () => {
+    const v1 = zipSync({ 'cais/regras.md': enc.encode('# Regras\nversão 1') })
+    const v2 = zipSync({ 'cais/regras.md': enc.encode('# Regras\nversão 2') })
+    await anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(v1) }, AGORA)
+    const novo = await anexarPacote(
+      admin,
+      ideiaId,
+      { titulo: 'CAIS-V2', leitura: leitura(v2) },
+      AGORA,
+    )
+    const ativas = await db.fonteDeConhecimento.findMany({
+      where: { ideiaId, estado: { not: 'removida' } },
+      select: {
+        pacoteId: true,
+        revisoes: { select: { fragmentos: { select: { texto: true } } } },
+      },
+    })
+    expect(ativas).toHaveLength(1)
+    expect(ativas[0]!.pacoteId).toBe(novo.pacoteId)
+    expect(ativas[0]!.revisoes[0]!.fragmentos.map((f) => f.texto).join('')).toContain('versão 2')
+  })
+
+  test('dois envios simultâneos do mesmo zip: fica exatamente um pacote ativo, inteiro', async () => {
+    const zip = zipDeTres()
+    const envios = await Promise.allSettled([
+      anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(zip) }, AGORA),
+      anexarPacote(admin, ideiaId, { titulo: 'CAIS-V2', leitura: leitura(zip) }, AGORA),
+    ])
+    expect(envios.every((e) => e.status === 'fulfilled')).toBe(true)
+    const ativos = await db.pacoteDaIdeia.findMany({ where: { ideiaId, estado: 'ativo' } })
+    expect(ativos).toHaveLength(1)
+    const fontes = await db.fonteDeConhecimento.findMany({
+      where: { ideiaId, estado: { not: 'removida' } },
+      select: { pacoteId: true },
+    })
+    expect(fontes).toHaveLength(3)
+    expect(fontes.every((f) => f.pacoteId === ativos[0]!.id)).toBe(true)
+  })
+
   test('sem permissão de editar a ideia → recusado, nada criado', async () => {
     const leitor: Sujeito = {
       usuarioId: admin.usuarioId,

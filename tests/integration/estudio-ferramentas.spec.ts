@@ -452,9 +452,23 @@ describe('ferramenta ler_material', () => {
         caminho: 'cais/inventario/',
         pasta: true,
         arquivos: ['cais/inventario/COM.md', 'cais/inventario/STK.md'],
+        total: 2,
+        cortado: false,
       },
       { caminho: 'cais/nada/', erro: 'nao_existe' },
     ])
+  })
+
+  test('parecidos acima do teto vêm cortados com o total', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(
+      ideiaId,
+      Array.from({ length: 41 }, (_, i) => ({ caminho: `cais/telas/T${i}.md`, texto: 't' })),
+    )
+    const r = await usar((await turno()).execucaoId, pedido(pacoteId, 'cais/telas/EST.md'))
+    const a = (r.corpo as Material).arquivos[0] as { parecidos: string[]; totalDeParecidos: number }
+    expect(a.parecidos).toHaveLength(40)
+    expect(a.totalDeParecidos).toBe(41)
   })
 
   test('pacote removido → nao_existe', async () => {

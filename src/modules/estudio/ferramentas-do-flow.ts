@@ -40,10 +40,13 @@ export type ResultadoDeFerramenta =
 
 export type ArquivoLido =
   | { caminho: string; secao?: string; texto: string; cortado: boolean; ref?: string }
-  /** `parecidos`: os arquivos que existem na mesma pasta (ou com o mesmo nome em outra), para não adivinhar de novo. */
-  | { caminho: string; erro: 'nao_existe'; parecidos?: string[] }
-  /** Pedido de uma pasta (caminho terminado em `/`): os arquivos dela, sem o texto. */
-  | { caminho: string; pasta: true; arquivos: string[] }
+  /**
+   * `parecidos`: os arquivos que existem na mesma pasta (ou com o mesmo nome em outra), para não adivinhar de novo;
+   * `totalDeParecidos` só quando a lista veio cortada.
+   */
+  | { caminho: string; erro: 'nao_existe'; parecidos?: string[]; totalDeParecidos?: number }
+  /** Pedido de uma pasta (caminho terminado em `/`): os arquivos dela, sem o texto; `cortado` quando passou do teto. */
+  | { caminho: string; pasta: true; arquivos: string[]; total: number; cortado: boolean }
   | { caminho: string; erro: 'secao_nao_existe'; secoes: string[] }
 
 export interface IdeiaDaFerramenta {
@@ -244,8 +247,11 @@ async function lerProjeto(
   }
 }
 
-/** Quantos caminhos o pedido de uma pasta (ou a lista de parecidos) devolve no máximo. */
+/** Quantos caminhos o pedido de uma pasta devolve no máximo; além disso, `cortado` e `total` avisam o agente. */
 export const MAX_DA_PASTA = 200
+/** Quantos `parecidos` um caminho errado devolve; além disso, `totalDeParecidos`. */
+export const MAX_PARECIDOS = 40
+
 /**
  * Lê arquivos do pacote anexado à ideia (texto dos fragmentos da revisão mais recente). Só vale pacote ativo
  * desta ideia e fonte não removida; o resto (de outra ideia, removido, sem texto ainda) responde `nao_existe`,
@@ -296,7 +302,13 @@ async function lerMaterial(
       if (naPasta.length === 0) {
         arquivos.push({ caminho: p.caminho, erro: 'nao_existe' })
       } else {
-        arquivos.push({ caminho: p.caminho, pasta: true, arquivos: naPasta.slice(0, MAX_DA_PASTA) })
+        arquivos.push({
+          caminho: p.caminho,
+          pasta: true,
+          arquivos: naPasta.slice(0, MAX_DA_PASTA),
+          total: naPasta.length,
+          cortado: naPasta.length > MAX_DA_PASTA,
+        })
       }
       continue
     }
@@ -307,7 +319,8 @@ async function lerMaterial(
       arquivos.push({
         caminho: p.caminho,
         erro: 'nao_existe',
-        ...(parecidos.length > 0 ? { parecidos } : {}),
+        ...(parecidos.length > 0 ? { parecidos: parecidos.slice(0, MAX_PARECIDOS) } : {}),
+        ...(parecidos.length > MAX_PARECIDOS ? { totalDeParecidos: parecidos.length } : {}),
       })
       continue
     }

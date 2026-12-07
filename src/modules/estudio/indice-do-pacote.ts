@@ -127,8 +127,6 @@ export function montarIndicesDoTurno(
   return { pacotes: saida, agrupado }
 }
 
-const MAX_PARECIDOS = 40
-
 const pastaComBarra = (c: string): string => c.slice(0, c.lastIndexOf('/') + 1)
 const nomeSemExtensao = (c: string): string =>
   c
@@ -143,7 +141,7 @@ const nomeSemExtensao = (c: string): string =>
 export function arquivosParecidos(caminho: string, existentes: readonly string[]): string[] {
   const pasta = pastaComBarra(caminho)
   const mesmaPasta = existentes.filter((c) => pastaComBarra(c) === pasta)
-  if (mesmaPasta.length > 0) return mesmaPasta.slice(0, MAX_PARECIDOS)
+  if (mesmaPasta.length > 0) return mesmaPasta
   const nome = nomeSemExtensao(caminho)
-  return existentes.filter((c) => nomeSemExtensao(c) === nome).slice(0, MAX_PARECIDOS)
+  return existentes.filter((c) => nomeSemExtensao(c) === nome)
 }
