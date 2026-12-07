@@ -5,6 +5,7 @@ import {
   cortarTexto,
   detalheDaEtapa,
   detalheDoTeste,
+  motivoParaGravar,
   recortarMotivo,
   MOTIVO_AUSENTE,
   resumoDaTentativa,
@@ -80,6 +81,30 @@ describe('recortarMotivo', () => {
   test('texto curto fica igual; vazio vira um traço', () => {
     expect(recortarMotivo('curto')).toBe('curto')
     expect(recortarMotivo('  ')).toBe(MOTIVO_AUSENTE)
+  })
+})
+
+describe('motivoParaGravar', () => {
+  const meiaLetra = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+  test('texto curto fica igual', () => {
+    expect(motivoParaGravar('curto\noutra linha')).toBe('curto\noutra linha')
+  })
+  test('guarda o começo e o fim', () => {
+    const r = motivoParaGravar(`A etapa "x" travou: escalar: ${'a'.repeat(5000)}FIM`)
+    expect(r.length).toBeLessThanOrEqual(4000)
+    expect(r.startsWith('A etapa "x" travou: escalar:')).toBe(true)
+    expect(r.endsWith('FIM')).toBe(true)
+  })
+  test('do começo fica só a primeira linha', () => {
+    expect(motivoParaGravar(`começo\n${'a'.repeat(200)}FIM`, 20)).toBe(
+      `começo…${'a'.repeat(10)}FIM`,
+    )
+  })
+  test('emoji nas pontas do corte não fica partido', () => {
+    const r = motivoParaGravar(`${'a'.repeat(299)}😀${'b'.repeat(100)}😀${'c'.repeat(98)}`, 399)
+    expect(r.length).toBeLessThanOrEqual(399)
+    expect(r).not.toMatch(meiaLetra)
   })
 })
 
