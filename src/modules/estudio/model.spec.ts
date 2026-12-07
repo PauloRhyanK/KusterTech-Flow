@@ -544,6 +544,18 @@ describe('esperaDaConversa', () => {
       ),
     ).toBe('Na fila: a Fábrica termina Etapa X em ~8 min.')
   })
+  it('previsão estourada mostra há quanto tempo, não fica em ~1 min', () => {
+    expect(
+      esperaDaConversa(
+        {
+          vezDoParceiro: true,
+          turnoEmCurso: false,
+          ocupando: { ...ocupando, previsaoMs: 5 * 60_000 },
+        },
+        AGORA,
+      ),
+    ).toBe('Na fila: a Fábrica está em Etapa X há 12 min.')
+  })
   it('vez do parceiro, Fábrica ocupada sem previsão', () => {
     expect(
       esperaDaConversa(
