@@ -14,7 +14,11 @@ import {
   type LinhaDaDemanda,
 } from '@/modules/demandas/busca/service'
 import { refSchema, type PedidoDeFerramenta } from './contrato'
-import { arquivosParecidos, textoDosFragmentos } from './indice-do-pacote'
+import {
+  arquivosParecidos,
+  conteudoDaPastaMaisProxima,
+  textoDosFragmentos,
+} from './indice-do-pacote'
 import { escopoPermitido, type EscopoDaIdeia } from './model'
 import { LIMITE_DO_MATERIAL, lerSecao } from './secao'
 
@@ -302,7 +306,13 @@ async function lerMaterial(
     if (p.caminho.endsWith('/')) {
       const naPasta = (await caminhosDo(p.pacoteId)).filter((c) => c.startsWith(p.caminho))
       if (naPasta.length === 0) {
-        arquivos.push({ caminho: p.caminho, erro: 'nao_existe' })
+        const parecidos = conteudoDaPastaMaisProxima(p.caminho, await caminhosDo(p.pacoteId))
+        arquivos.push({
+          caminho: p.caminho,
+          erro: 'nao_existe',
+          ...(parecidos.length > 0 ? { parecidos: parecidos.slice(0, MAX_PARECIDOS) } : {}),
+          ...(parecidos.length > MAX_PARECIDOS ? { totalDeParecidos: parecidos.length } : {}),
+        })
       } else {
         arquivos.push({
           caminho: p.caminho,

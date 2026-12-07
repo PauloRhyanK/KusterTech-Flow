@@ -17,6 +17,11 @@ import { TRAVA_DA_IDEIA } from './service'
 export interface EntradaDoPacote {
   titulo: string
   leitura: LeituraDoPacote & { ok: true }
+  /**
+   * Zip: o envio de mesmo nome é a versão nova e substitui o anterior. Arquivos soltos (título genérico
+   * "N arquivos") nunca substituem; quem diz é a origem do envio, não o nome.
+   */
+  substitui?: boolean
 }
 
 function estadoQueAceita(estado: string): void {
@@ -26,9 +31,6 @@ function estadoQueAceita(estado: string): void {
 
 const textoDoAviso = (titulo: string, n: number, substitui: boolean) =>
   `Anexei o pacote ${titulo} (${n} ${n === 1 ? 'arquivo' : 'arquivos'})${substitui ? ', no lugar do anterior com o mesmo nome' : ''}.`
-
-/** Arquivos soltos levam o título genérico "N arquivos": dois envios assim não são o mesmo pacote. */
-const TITULO_DE_SOLTOS = /^\d+ arquivos?$/
 
 /** O fluxo de texto/PDF das fontes só conhece o que o `MIMES_DA_FONTE` lista; CSV é lido como texto simples. */
 const mimeDaFonte = (a: ArquivoDoPacote) => (a.mime === 'text/csv' ? 'text/plain' : a.mime)
@@ -86,7 +88,6 @@ export async function anexarPacote(
     })
   })
 
-  let substituidosDoEnvio: { id: string }[] = []
   // 2. uma fonte por arquivo, pelo mesmo caminho do anexo avulso (fragmentos do texto; PDF espera o K2)
   try {
     for (const a of arquivos) {
@@ -110,14 +111,14 @@ export async function anexarPacote(
     // 3. a mensagem única do dono; a ideia só aceita se ainda estiver aberta. Sob a mesma trava, o zip enviado de
     // novo com o mesmo nome substitui os anteriores já concluídos (os que têm a mensagem): entre dois envios
     // simultâneos, o último a concluir fica, e um pacote ainda gravando fontes nunca é tirado no meio.
-    substituidosDoEnvio = await db.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
       const atual = await tx.ideia.findUniqueOrThrow({
         where: { id: ideiaId },
         select: { estado: true },
       })
       estadoQueAceita(atual.estado)
-      const anteriores = TITULO_DE_SOLTOS.test(titulo)
+      const anteriores = !entrada.substitui
         ? []
         : await tx.pacoteDaIdeia.findMany({
             where: {
@@ -146,7 +147,6 @@ export async function anexarPacote(
         },
       })
       await tx.ideia.update({ where: { id: ideiaId }, data: { atualizadaEm: agora } })
-      return anteriores
     })
   } catch (erro) {
     // o pacote que não fechou não fica pela metade
@@ -155,12 +155,18 @@ export async function anexarPacote(
     )
     throw erro
   }
-  // o pacote substituído já saiu (estado `removido`, ninguém o lê); as fontes dele saem agora, e uma falha aqui
-  // não desfaz o envio que já valeu
-  for (const a of substituidosDoEnvio) {
-    await removerPacote(s, a.id, agora).catch((x) =>
-      log.error({ erro: resumirErroParaLog(x) }, 'fontes do pacote substituído não saíram'),
-    )
+  // os pacotes substituídos já saíram (estado `removido`, ninguém os lê); as fontes deles saem agora. Uma falha
+  // aqui não desfaz o envio que já valeu: o próximo envio desta ideia tenta de novo (os removidos com fonte ativa)
+  if (entrada.substitui) {
+    const pendentes = await db.pacoteDaIdeia.findMany({
+      where: { ideiaId, estado: 'removido', fontes: { some: { estado: { not: 'removida' } } } },
+      select: { id: true },
+    })
+    for (const a of pendentes) {
+      await removerPacote(s, a.id, agora).catch((x) =>
+        log.error({ erro: resumirErroParaLog(x) }, 'fontes do pacote substituído não saíram'),
+      )
+    }
   }
   return { pacoteId: pacote.id, fontes: arquivos.length, naoEntraram }
 }

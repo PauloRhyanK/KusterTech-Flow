@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   arquivosParecidos,
+  conteudoDaPastaMaisProxima,
   montarIndice,
   montarIndicesDoTurno,
   tituloDoArquivo,
@@ -173,5 +174,25 @@ describe('arquivosParecidos', () => {
 
   test('nada parecido: lista vazia', () => {
     expect(arquivosParecidos('x/y/z.md', existentes)).toEqual([])
+  })
+})
+
+describe('conteudoDaPastaMaisProxima', () => {
+  const existentes = ['p/inv/COM.md', 'p/inv/STK.md', 'p/prompts/COM.md', 'p/README.md']
+
+  test('pasta que não existe: o que há um nível abaixo da pasta acima que existe', () => {
+    expect(conteudoDaPastaMaisProxima('p/inventario/', existentes)).toEqual([
+      'p/inv/',
+      'p/prompts/',
+      'p/README.md',
+    ])
+    expect(conteudoDaPastaMaisProxima('p/inv/telas/', existentes)).toEqual([
+      'p/inv/COM.md',
+      'p/inv/STK.md',
+    ])
+  })
+
+  test('nada acima: o topo do pacote', () => {
+    expect(conteudoDaPastaMaisProxima('x/y/', existentes)).toEqual(['p/'])
   })
 })

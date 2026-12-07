@@ -457,7 +457,11 @@ describe('ferramenta ler_material', () => {
         total: 2,
         cortado: false,
       },
-      { caminho: 'cais/nada/', erro: 'nao_existe' },
+      {
+        caminho: 'cais/nada/',
+        erro: 'nao_existe',
+        parecidos: ['cais/inventario/', 'cais/readme.md'],
+      },
     ])
   })
 

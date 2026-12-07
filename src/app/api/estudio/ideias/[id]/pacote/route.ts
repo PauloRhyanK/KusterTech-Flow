@@ -105,7 +105,7 @@ export async function POST(
     return resposta(422, { motivo: 'vazio', naoEntraram: leitura.naoEntraram })
   }
   try {
-    const r = await anexarPacote(sessao.sujeito, id, { titulo, leitura })
+    const r = await anexarPacote(sessao.sujeito, id, { titulo, leitura, substitui: eZip })
     return resposta(201, r)
   } catch (erro) {
     if (erro instanceof ErroDeAutorizacao) return resposta(403, { erro: 'Sem permissão.' })
