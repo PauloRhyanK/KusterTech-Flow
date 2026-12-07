@@ -416,6 +416,8 @@ describe('ferramenta ler_material', () => {
     })
     const meu = pacotes[ideiaId!]!
     const alheio = pacotes[ideiaId === primeira ? segunda : primeira]!
+    // os parecidos são só os arquivos ativos do pacote desta ideia (nunca o removido nem os da outra)
+    const meusAtivos = ideiaId === primeira ? ['cais/a.md'] : ['cais/b.md']
     const [caminhoAlheio] = Object.keys(alheio.fontes)
     const r = await usar(t.execucaoId, {
       ferramenta: 'ler_material',
@@ -427,8 +429,8 @@ describe('ferramenta ler_material', () => {
     })
     expect(r.status).toBe(200)
     expect((r.corpo as Material).arquivos).toEqual([
-      { caminho: 'cais/nao-tem.md', erro: 'nao_existe', parecidos: ['cais/a.md'] },
-      { caminho: 'cais/velho.md', erro: 'nao_existe', parecidos: ['cais/a.md'] },
+      { caminho: 'cais/nao-tem.md', erro: 'nao_existe', parecidos: meusAtivos },
+      { caminho: 'cais/velho.md', erro: 'nao_existe', parecidos: meusAtivos },
       { caminho: caminhoAlheio, erro: 'nao_existe' },
     ])
   })
@@ -456,6 +458,18 @@ describe('ferramenta ler_material', () => {
         cortado: false,
       },
       { caminho: 'cais/nada/', erro: 'nao_existe' },
+    ])
+  })
+
+  test('arquivo ainda sem texto (PDF processando) → processando, sem parecidos', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/contrato.pdf', texto: null },
+      { caminho: 'cais/a.md', texto: 'a' },
+    ])
+    const r = await usar((await turno()).execucaoId, pedido(pacoteId, 'cais/contrato.pdf'))
+    expect((r.corpo as Material).arquivos).toEqual([
+      { caminho: 'cais/contrato.pdf', erro: 'processando' },
     ])
   })
 

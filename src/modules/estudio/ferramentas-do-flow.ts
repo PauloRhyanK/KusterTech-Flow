@@ -45,6 +45,8 @@ export type ArquivoLido =
    * `totalDeParecidos` só quando a lista veio cortada.
    */
   | { caminho: string; erro: 'nao_existe'; parecidos?: string[]; totalDeParecidos?: number }
+  /** O arquivo existe no pacote, mas ainda não tem texto (PDF esperando a transcrição): pedir de novo agora não adianta. */
+  | { caminho: string; erro: 'processando' }
   /** Pedido de uma pasta (caminho terminado em `/`): os arquivos dela, sem o texto; `cortado` quando passou do teto. */
   | { caminho: string; pasta: true; arquivos: string[]; total: number; cortado: boolean }
   | { caminho: string; erro: 'secao_nao_existe'; secoes: string[] }
@@ -254,8 +256,8 @@ export const MAX_PARECIDOS = 40
 
 /**
  * Lê arquivos do pacote anexado à ideia (texto dos fragmentos da revisão mais recente). Só vale pacote ativo
- * desta ideia e fonte não removida; o resto (de outra ideia, removido, sem texto ainda) responde `nao_existe`,
- * sem dizer qual. Cada arquivo (ou seção) sai com até `LIMITE_DO_MATERIAL` caracteres.
+ * desta ideia e fonte não removida; o resto (de outra ideia, removido) responde `nao_existe`, sem dizer qual. O
+ * arquivo desta ideia ainda sem texto responde `processando`. Cada arquivo (ou seção) sai com até `LIMITE_DO_MATERIAL` caracteres.
  */
 async function lerMaterial(
   tx: Tx,
@@ -314,8 +316,15 @@ async function lerMaterial(
     }
     const fonte = fontes.find((f) => f.pacoteId === p.pacoteId && f.caminho === p.caminho)
     const completo = fonte ? textoDosFragmentos(fonte.revisoes[0]?.fragmentos ?? []) : null
+    if (fonte && completo === null) {
+      arquivos.push({ caminho: p.caminho, erro: 'processando' })
+      continue
+    }
     if (!fonte || completo === null) {
-      const parecidos = arquivosParecidos(p.caminho, await caminhosDo(p.pacoteId))
+      const parecidos = arquivosParecidos(
+        p.caminho,
+        (await caminhosDo(p.pacoteId)).filter((c) => c !== p.caminho),
+      )
       arquivos.push({
         caminho: p.caminho,
         erro: 'nao_existe',
