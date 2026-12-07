@@ -801,6 +801,22 @@ describe('trava do PR de sessão no Decidir (F2b)', () => {
     expect((await demandaDa(e.id)).encerrada).toBe('descartada')
   })
 
+  test('PR de sessão recusado pelo dono: a demanda encerra, registrada como da Fábrica', async () => {
+    const f = new FonteFalsa()
+    const { etapaId, demandaId } = await travada(f)
+    await retomarDemanda(admin, demandaId, RESPOSTA_DA_RECUSA_DA_SESSAO)
+    await sincronizarDemandasV2(AGORA)
+    await sincronizarDemandasV2(AGORA)
+    expect((await demandaDa(etapaId)).encerrada).toBe('descartada')
+    const ev = await db.eventoDaDemanda.findFirstOrThrow({
+      where: { demandaId, tipo: 'encerrada_pela_fabrica' },
+    })
+    expect(ev.origem).toBe('flow')
+    expect(
+      await db.eventoDaDemanda.count({ where: { demandaId, tipo: 'encerrada_pelo_paulo' } }),
+    ).toBe(0)
+  })
+
   test('PR de sessão reprovado: a demanda espera a sessão corrigir e encerra depois de duas horas', async () => {
     const f = new FonteFalsa()
     await receberPrsDeSessao(como(f), AGORA)

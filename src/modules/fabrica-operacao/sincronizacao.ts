@@ -11,11 +11,11 @@ import { categoriaDaTrava, ehTravaDeNegocio } from './trava'
 import { log } from '@/lib/log'
 import type { EtapaDefinida } from '@/modules/demandas/model'
 import { proporAprendizadoDaEntrega } from '@/modules/conhecimento/service'
-import { registrarEvento } from '@/modules/demandas/service'
+import { registrarEvento, registrarEventoNa } from '@/modules/demandas/service'
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { parteDoTeste } from './teste'
-import { ehEtapaDescartada } from './etapas'
+import { ehEtapaDescartada, sessaoQueSaiu } from './etapas'
 import { proximoPasso, type FotoDaDemandaV2 } from './demandas-v2'
 import { testeEsgotado } from './falhas'
 import { MAX_FALHAS_DO_TESTE, inicioDasTentativas } from './planejamento'
@@ -555,63 +555,49 @@ async function destravarEtapasRetomadas(demandaId: string): Promise<void> {
   }
 }
 
-/** Quanto a demanda de um PR de sessão reprovado espera a sessão corrigir e pôr o rótulo de novo. */
-export const ESPERA_DA_SESSAO_MS = 2 * 60 * 60 * 1000
-
-/** O dono recusou ou o PR foi fechado: não há correção a esperar. */
-const SAIDA_DEFINITIVA =
-  /^(PR de sessão reprovado: recusado pelo dono|o PR de sessão foi fechado sem merge)/
-
-/**
- * Demanda de PR de sessão cuja etapa (externa) saiu da fila: ficava aberta em "desenvolvida" para sempre, sem
- * cartão e sem nada rodando. Recusada pelo dono ou com o PR fechado, encerra na hora; reprovada pelos gates,
- * encerra depois de `ESPERA_DA_SESSAO_MS` sem a sessão voltar. Se o PR voltar depois, nasce uma demanda nova.
- */
-export function sessaoQueSaiu(
-  etapas: { externa: boolean; estado: string; motivo: string | null; atualizadaEm: Date }[],
-  agora: Date,
-): boolean {
-  if (etapas.length === 0 || !etapas.every((e) => e.externa && e.estado === 'cancelada'))
-    return false
-  return etapas.every(
-    (e) =>
-      SAIDA_DEFINITIVA.test(e.motivo ?? '') ||
-      agora.getTime() - e.atualizadaEm.getTime() >= ESPERA_DA_SESSAO_MS,
-  )
-}
-
+/** Encerra a demanda de sessão que saiu da fila (`sessaoQueSaiu`), com a demanda travada: a sessão que põe o
+ * rótulo no mesmo instante espera esta transação e nasce como demanda nova. */
 async function encerrarSessaoQueSaiu(demandaId: string, agora: Date): Promise<boolean> {
-  const d = await db.demanda.findUnique({
-    where: { id: demandaId },
-    select: {
-      origem: true,
-      encerrada: true,
-      planoOperacional: {
-        select: {
-          revisoes: {
-            where: { aprovadaEm: { not: null } },
-            orderBy: { numero: 'desc' },
-            take: 1,
-            select: {
-              id: true,
-              etapas: { select: { externa: true, estado: true, motivo: true, atualizadaEm: true } },
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Demanda" WHERE "id" = ${demandaId} FOR UPDATE`
+    const d = await tx.demanda.findUnique({
+      where: { id: demandaId },
+      select: {
+        origem: true,
+        encerrada: true,
+        planoOperacional: {
+          select: {
+            revisoes: {
+              where: { aprovadaEm: { not: null } },
+              orderBy: { numero: 'desc' },
+              take: 1,
+              select: {
+                id: true,
+                etapas: {
+                  select: { externa: true, estado: true, motivo: true, atualizadaEm: true },
+                },
+              },
             },
           },
         },
       },
-    },
+    })
+    const revisao = d?.planoOperacional?.revisoes[0]
+    if (!d || d.origem !== 'SESSAO' || d.encerrada !== null || !revisao) return false
+    if (!sessaoQueSaiu(revisao.etapas, agora)) return false
+    const r = await registrarEventoNa(tx, {
+      demandaId,
+      idExterno: `sessao-saiu:${revisao.id}`,
+      evento: {
+        tipo: 'encerrada_pela_fabrica',
+        dados: { motivo: revisao.etapas[0]?.motivo ?? 'o PR de sessão saiu da fila' },
+        ator: 'flow',
+      },
+      origem: 'flow',
+      em: agora,
+    })
+    return r.resultado !== 'recusado'
   })
-  const revisao = d?.planoOperacional?.revisoes[0]
-  if (!d || d.origem !== 'SESSAO' || d.encerrada !== null || !revisao) return false
-  if (!sessaoQueSaiu(revisao.etapas, agora)) return false
-  const r = await registrarEvento({
-    demandaId,
-    idExterno: `sessao-saiu:${revisao.id}`,
-    evento: { tipo: 'encerrada_pelo_paulo', dados: {}, ator: 'paulo' },
-    origem: 'flow',
-    em: agora,
-  })
-  return r.resultado !== 'recusado'
 }
 
 export async function sincronizarDemandasV2(

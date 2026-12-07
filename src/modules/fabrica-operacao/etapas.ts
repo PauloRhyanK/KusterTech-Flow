@@ -351,7 +351,7 @@ export function retomadaDaExterna(
   if (ehRetomadaDoMerge(resposta)) return { estado: 'aguardando_gates', motivo: null }
   const porque =
     resposta?.trim() === RESPOSTA_DA_RECUSA_DA_SESSAO
-      ? 'recusado pelo dono'
+      ? PORQUE_RECUSADA_PELO_DONO
       : 'o dono pediu nova tentativa'
   return { estado: 'cancelada', motivo: PREFIXO_DA_EXTERNA_REPROVADA + porque }
 }
@@ -426,6 +426,40 @@ export const rodaNoAgente = (e: { externa: boolean; pedidoDeCorrecao: string | n
 
 /** Começo do motivo da etapa externa reprovada (o comentário no PR leva o resto). */
 export const PREFIXO_DA_EXTERNA_REPROVADA = 'PR de sessão reprovado: '
+const PORQUE_RECUSADA_PELO_DONO = 'recusado pelo dono'
+/** O motivo da etapa externa cujo PR foi fechado sem merge (o avaliador grava). */
+export const MOTIVO_DA_SESSAO_FECHADA = 'o PR de sessão foi fechado sem merge'
+
+/** Quanto a demanda de um PR de sessão reprovado espera a sessão corrigir e pôr o rótulo de novo. */
+export const ESPERA_DA_SESSAO_MS = 2 * 60 * 60 * 1000
+
+/** O dono recusou ou o PR foi fechado: não há correção a esperar. */
+const ehSaidaDefinitiva = (motivo: string | null): boolean =>
+  motivo === PREFIXO_DA_EXTERNA_REPROVADA + PORQUE_RECUSADA_PELO_DONO ||
+  motivo === MOTIVO_DA_SESSAO_FECHADA
+
+/**
+ * Demanda de PR de sessão cuja etapa (externa) saiu da fila: ficava aberta em "desenvolvida" para sempre, sem
+ * cartão e sem nada rodando. Recusada pelo dono ou com o PR fechado, encerra na hora; reprovada pelos gates,
+ * encerra depois de `ESPERA_DA_SESSAO_MS` sem a sessão voltar. Se o PR voltar depois, nasce uma demanda nova.
+ */
+export function sessaoQueSaiu(
+  etapas: readonly {
+    externa: boolean
+    estado: string
+    motivo: string | null
+    atualizadaEm: Date
+  }[],
+  agora: Date,
+): boolean {
+  if (etapas.length === 0 || !etapas.every((e) => e.externa && e.estado === 'cancelada'))
+    return false
+  return etapas.every(
+    (e) =>
+      ehSaidaDefinitiva(e.motivo) ||
+      agora.getTime() - e.atualizadaEm.getTime() >= ESPERA_DA_SESSAO_MS,
+  )
+}
 
 /** A sessão corrige o próprio PR: reprovada, a etapa externa sai (cancelada) em vez de voltar ao agente. */
 function reprovarExterna(etapa: Etapa, motivos: string): Etapa {

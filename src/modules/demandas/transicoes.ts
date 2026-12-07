@@ -40,6 +40,8 @@ export type EventoAplicavel =
   | { tipo: 'retomada'; dados: { resposta?: string } }
   | { tipo: 'etapa_concluida_pelo_paulo'; dados: { chave: string } }
   | { tipo: 'encerrada_pelo_paulo'; dados: Record<string, never> }
+  /** A Fábrica encerra sozinha a demanda que não tem mais o que fazer (PR de sessão que saiu da fila). */
+  | { tipo: 'encerrada_pela_fabrica'; dados: { motivo: string } }
   /** O plano era só de desenho e o desenho foi aprovado: a Fábrica 2.0 encerra a demanda como entregue. */
   | { tipo: 'concluida_so_com_desenho'; dados: Record<string, never> }
   /** A última parte chegou ao ar (regra da seção 4); só o Flow, e só na etapa "No ar". */
@@ -89,6 +91,7 @@ const ATORES: Record<EventoAplicavel['tipo'], readonly Ator[]> = {
   retomada: ['paulo'],
   etapa_concluida_pelo_paulo: ['paulo'],
   encerrada_pelo_paulo: ['paulo'],
+  encerrada_pela_fabrica: ['flow'],
   concluida_so_com_desenho: ['fabrica'],
   no_ar: ['flow'],
   entrega_parcial: ['paulo'],
@@ -392,6 +395,7 @@ export function aplicarEvento(
       if (estado.espera !== 'triagem') return recusa('A demanda não está na triagem.')
       return aceita({ ...estado, espera: null, esperaMotivo: null })
     case 'encerrada_pelo_paulo':
+    case 'encerrada_pela_fabrica':
       return aceita({
         ...estado,
         espera: null,

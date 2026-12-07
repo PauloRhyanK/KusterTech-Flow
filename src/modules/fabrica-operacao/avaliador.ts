@@ -10,6 +10,7 @@ import { estadoDoCi } from '@/modules/decidir/cartao'
 import type { FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
 import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
+  MOTIVO_DA_SESSAO_FECHADA,
   PREFIXO_DA_EXTERNA_REPROVADA,
   aplicarConflitoComABase,
   devolverPorConflito,
@@ -145,7 +146,6 @@ const bloquear = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'bloqueada' 
 const cancelar = (motivo: string) => (e: Etapa) => ({ ...e, estado: 'cancelada' as const, motivo })
 
 const MOTIVO_DO_PR_FECHADO = 'o PR foi fechado sem merge'
-export const MOTIVO_DA_SESSAO_FECHADA = 'o PR de sessão foi fechado sem merge'
 
 /** As externas que travaram antes desta regra (PR de sessão fechado) saem do Decidir do mesmo jeito. */
 async function soltarSessoesFechadas(): Promise<void> {
