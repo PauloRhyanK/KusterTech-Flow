@@ -14,7 +14,7 @@ import {
   type LinhaDaDemanda,
 } from '@/modules/demandas/busca/service'
 import { refSchema, type PedidoDeFerramenta } from './contrato'
-import { textoDosFragmentos } from './indice-do-pacote'
+import { arquivosParecidos, textoDosFragmentos } from './indice-do-pacote'
 import { escopoPermitido, type EscopoDaIdeia } from './model'
 import { LIMITE_DO_MATERIAL, lerSecao } from './secao'
 
@@ -40,7 +40,10 @@ export type ResultadoDeFerramenta =
 
 export type ArquivoLido =
   | { caminho: string; secao?: string; texto: string; cortado: boolean; ref?: string }
-  | { caminho: string; erro: 'nao_existe' }
+  /** `parecidos`: os arquivos que existem na mesma pasta (ou com o mesmo nome em outra), para não adivinhar de novo. */
+  | { caminho: string; erro: 'nao_existe'; parecidos?: string[] }
+  /** Pedido de uma pasta (caminho terminado em `/`): os arquivos dela, sem o texto. */
+  | { caminho: string; pasta: true; arquivos: string[] }
   | { caminho: string; erro: 'secao_nao_existe'; secoes: string[] }
 
 export interface IdeiaDaFerramenta {
@@ -241,6 +244,8 @@ async function lerProjeto(
   }
 }
 
+/** Quantos caminhos o pedido de uma pasta (ou a lista de parecidos) devolve no máximo. */
+export const MAX_DA_PASTA = 200
 /**
  * Lê arquivos do pacote anexado à ideia (texto dos fragmentos da revisão mais recente). Só vale pacote ativo
  * desta ideia e fonte não removida; o resto (de outra ideia, removido, sem texto ainda) responde `nao_existe`,
@@ -271,11 +276,39 @@ async function lerMaterial(
   })
   const arquivos: ArquivoLido[] = []
   const refs: string[] = []
+  // os caminhos de todo o pacote só quando há pasta pedida ou arquivo não achado
+  let todos: { pacoteId: string | null; caminho: string | null }[] | null = null
+  const caminhosDo = async (pacoteId: string): Promise<string[]> => {
+    todos ??= await tx.fonteDeConhecimento.findMany({
+      where: {
+        pacote: { ideiaId: ideia.id, estado: 'ativo' },
+        pacoteId: { in: [...new Set(pedidos.map((x) => x.pacoteId))] },
+        estado: { not: 'removida' },
+      },
+      select: { pacoteId: true, caminho: true },
+      orderBy: { caminho: 'asc' },
+    })
+    return todos.filter((f) => f.pacoteId === pacoteId && f.caminho !== null).map((f) => f.caminho!)
+  }
   for (const p of pedidos) {
+    if (p.caminho.endsWith('/')) {
+      const naPasta = (await caminhosDo(p.pacoteId)).filter((c) => c.startsWith(p.caminho))
+      if (naPasta.length === 0) {
+        arquivos.push({ caminho: p.caminho, erro: 'nao_existe' })
+      } else {
+        arquivos.push({ caminho: p.caminho, pasta: true, arquivos: naPasta.slice(0, MAX_DA_PASTA) })
+      }
+      continue
+    }
     const fonte = fontes.find((f) => f.pacoteId === p.pacoteId && f.caminho === p.caminho)
     const completo = fonte ? textoDosFragmentos(fonte.revisoes[0]?.fragmentos ?? []) : null
     if (!fonte || completo === null) {
-      arquivos.push({ caminho: p.caminho, erro: 'nao_existe' })
+      const parecidos = arquivosParecidos(p.caminho, await caminhosDo(p.pacoteId))
+      arquivos.push({
+        caminho: p.caminho,
+        erro: 'nao_existe',
+        ...(parecidos.length > 0 ? { parecidos } : {}),
+      })
       continue
     }
     let texto = completo

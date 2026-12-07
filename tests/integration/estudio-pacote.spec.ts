@@ -147,7 +147,7 @@ describe('anexarPacote', () => {
     expect(await db.tarefaDeConhecimento.count({ where: { revisao: { fonteId: pdf.id } } })).toBe(0)
   })
 
-  test('mesmo zip enviado duas vezes cria dois pacotes', async () => {
+  test('mesmo zip enviado de novo substitui o anterior; arquivos soltos somam', async () => {
     const zip = zipDeTres()
     const a = await anexarPacote(
       admin,
@@ -162,8 +162,21 @@ describe('anexarPacote', () => {
       AGORA,
     )
     expect(a.pacoteId).not.toBe(b.pacoteId)
-    expect(await db.pacoteDaIdeia.count()).toBe(2)
-    expect(await db.fonteDeConhecimento.count({ where: { ideiaId } })).toBe(6)
+    expect(await db.pacoteDaIdeia.findMany({ select: { id: true, estado: true } })).toEqual(
+      expect.arrayContaining([
+        { id: a.pacoteId, estado: 'removido' },
+        { id: b.pacoteId, estado: 'ativo' },
+      ]),
+    )
+    expect(
+      await db.fonteDeConhecimento.count({ where: { ideiaId, estado: { not: 'removida' } } }),
+    ).toBe(3)
+    const aviso = await db.mensagemDaIdeia.findFirstOrThrow({ where: { pacoteId: b.pacoteId } })
+    expect(aviso.texto).toContain('no lugar do anterior')
+
+    await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
+    await anexarPacote(admin, ideiaId, { titulo: '3 arquivos', leitura: leitura(zip) }, AGORA)
+    expect(await db.pacoteDaIdeia.count({ where: { estado: 'ativo' } })).toBe(3)
   })
 
   test('sem permissão de editar a ideia → recusado, nada criado', async () => {

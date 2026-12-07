@@ -653,3 +653,23 @@ describe('cobertura do turno', () => {
     expect(screen.queryByTestId('cobertura-do-turno')).toBeNull()
   })
 })
+
+describe('texto da mensagem', () => {
+  test('markdown vira formatação: negrito e lista, sem os asteriscos', () => {
+    const tela: TelaDaConversa = {
+      ...TELA,
+      mensagens: [
+        {
+          ...TELA.mensagens[1]!,
+          texto: '**Li 8 de 13 áreas.**\n\n- **COM**: Comercial\n- **SUP**: Compra',
+        },
+      ],
+    }
+    render(<Conversa tela={tela} />)
+    expect(screen.getByText('Li 8 de 13 áreas.').tagName).toBe('STRONG')
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(
+      expect.arrayContaining(['COM: Comercial', 'SUP: Compra']),
+    )
+    expect(screen.queryByText(/\*\*/)).toBeNull()
+  })
+})

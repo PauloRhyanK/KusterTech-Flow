@@ -427,9 +427,33 @@ describe('ferramenta ler_material', () => {
     })
     expect(r.status).toBe(200)
     expect((r.corpo as Material).arquivos).toEqual([
-      { caminho: 'cais/nao-tem.md', erro: 'nao_existe' },
-      { caminho: 'cais/velho.md', erro: 'nao_existe' },
+      { caminho: 'cais/nao-tem.md', erro: 'nao_existe', parecidos: ['cais/a.md'] },
+      { caminho: 'cais/velho.md', erro: 'nao_existe', parecidos: ['cais/a.md'] },
       { caminho: caminhoAlheio, erro: 'nao_existe' },
+    ])
+  })
+
+  test('pasta pedida com / no fim lista os arquivos dela; pasta vazia → nao_existe', async () => {
+    const ideiaId = await ideia()
+    const { pacoteId } = await anexarPacote(ideiaId, [
+      { caminho: 'cais/inventario/STK.md', texto: 's' },
+      { caminho: 'cais/inventario/COM.md', texto: 'c' },
+      { caminho: 'cais/readme.md', texto: 'r' },
+    ])
+    const r = await usar((await turno()).execucaoId, {
+      ferramenta: 'ler_material',
+      caminhos: [
+        { pacoteId, caminho: 'cais/inventario/' },
+        { pacoteId, caminho: 'cais/nada/' },
+      ],
+    })
+    expect((r.corpo as Material).arquivos).toEqual([
+      {
+        caminho: 'cais/inventario/',
+        pasta: true,
+        arquivos: ['cais/inventario/COM.md', 'cais/inventario/STK.md'],
+      },
+      { caminho: 'cais/nada/', erro: 'nao_existe' },
     ])
   })
 

@@ -18,6 +18,8 @@ export type PacoteNoTurno = {
   pacoteId: string
   titulo: string
   indice: EntradaDoIndice[] | null
+  /** Pacote grande: só os caminhos de todos os arquivos (sem título e tamanho), quando o `indice` não cabe. */
+  caminhos: string[] | null
   pastas: { pasta: string; arquivos: number }[] | null
   readme: string | null
 }
@@ -72,7 +74,12 @@ export function montarIndice(
   const readme = readmeDaRaiz(pacote.arquivos)
   const base = { pacoteId: pacote.id, titulo: pacote.titulo, readme }
   if (JSON.stringify(indice).length <= teto) {
-    return { pacote: { ...base, indice, pastas: null }, agrupado: false }
+    return { pacote: { ...base, indice, caminhos: null, pastas: null }, agrupado: false }
+  }
+  // não cabe com título e tamanho: só os caminhos, para o agente nunca precisar adivinhar o nome de um arquivo
+  const caminhos = pacote.arquivos.map((a) => a.caminho)
+  if (JSON.stringify(caminhos).length <= teto) {
+    return { pacote: { ...base, indice: null, caminhos, pastas: null }, agrupado: false }
   }
   const pastas = agruparPorPasta(pacote.arquivos, pastaDe)
   // ainda acima do teto: só o primeiro nível de cada pasta
@@ -80,7 +87,7 @@ export function montarIndice(
     JSON.stringify(pastas).length <= teto
       ? pastas
       : agruparPorPasta(pacote.arquivos, (c) => (c.includes('/') ? c.split('/')[0]! : ''))
-  return { pacote: { ...base, indice: null, pastas: final }, agrupado: true }
+  return { pacote: { ...base, indice: null, caminhos: null, pastas: final }, agrupado: true }
 }
 
 function agruparPorPasta(
@@ -97,7 +104,8 @@ function agruparPorPasta(
     .sort((a, b) => a.pasta.localeCompare(b.pasta))
 }
 
-const tamanhoDoIndice = (p: PacoteNoTurno): number => JSON.stringify(p.indice ?? p.pastas).length
+const tamanhoDoIndice = (p: PacoteNoTurno): number =>
+  JSON.stringify(p.indice ?? p.caminhos ?? p.pastas).length
 
 /**
  * Os índices de todos os pacotes ativos do turno: o teto de caracteres vale para o turno inteiro, não por pacote.
@@ -117,4 +125,25 @@ export function montarIndicesDoTurno(
     saida.push(m.pacote)
   }
   return { pacotes: saida, agrupado }
+}
+
+const MAX_PARECIDOS = 40
+
+const pastaComBarra = (c: string): string => c.slice(0, c.lastIndexOf('/') + 1)
+const nomeSemExtensao = (c: string): string =>
+  c
+    .slice(c.lastIndexOf('/') + 1)
+    .replace(/\.[^.]+$/, '')
+    .toLowerCase()
+
+/**
+ * Para um caminho que não existe: os arquivos da mesma pasta; sem nenhum, os de mesmo nome (sem caixa nem extensão)
+ * em outra pasta. Regra pura.
+ */
+export function arquivosParecidos(caminho: string, existentes: readonly string[]): string[] {
+  const pasta = pastaComBarra(caminho)
+  const mesmaPasta = existentes.filter((c) => pastaComBarra(c) === pasta)
+  if (mesmaPasta.length > 0) return mesmaPasta.slice(0, MAX_PARECIDOS)
+  const nome = nomeSemExtensao(caminho)
+  return existentes.filter((c) => nomeSemExtensao(c) === nome).slice(0, MAX_PARECIDOS)
 }

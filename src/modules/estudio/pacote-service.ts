@@ -24,8 +24,11 @@ function estadoQueAceita(estado: string): void {
   if (estado === 'arquivada') throw new ErroDeDominio('Esta ideia está arquivada.')
 }
 
-const textoDoAviso = (titulo: string, n: number) =>
-  `Anexei o pacote ${titulo} (${n} ${n === 1 ? 'arquivo' : 'arquivos'}).`
+const textoDoAviso = (titulo: string, n: number, substitui: boolean) =>
+  `Anexei o pacote ${titulo} (${n} ${n === 1 ? 'arquivo' : 'arquivos'})${substitui ? ', no lugar do anterior com o mesmo nome' : ''}.`
+
+/** Arquivos soltos levam o título genérico "N arquivos": dois envios assim não são o mesmo pacote. */
+const TITULO_DE_SOLTOS = /^\d+ arquivos?$/
 
 /** O fluxo de texto/PDF das fontes só conhece o que o `MIMES_DA_FONTE` lista; CSV é lido como texto simples. */
 const mimeDaFonte = (a: ArquivoDoPacote) => (a.mime === 'text/csv' ? 'text/plain' : a.mime)
@@ -83,6 +86,13 @@ export async function anexarPacote(
     })
   })
 
+  // o zip enviado de novo com o mesmo nome é a versão nova: o anterior sai depois que este fechar
+  const anteriores = TITULO_DE_SOLTOS.test(titulo)
+    ? []
+    : await db.pacoteDaIdeia.findMany({
+        where: { ideiaId, titulo, estado: 'ativo', id: { not: pacote.id } },
+        select: { id: true },
+      })
   // 2. uma fonte por arquivo, pelo mesmo caminho do anexo avulso (fragmentos do texto; PDF espera o K2)
   try {
     for (const a of arquivos) {
@@ -115,7 +125,7 @@ export async function anexarPacote(
         data: {
           ideiaId,
           autor: 'dono',
-          texto: textoDoAviso(titulo, arquivos.length),
+          texto: textoDoAviso(titulo, arquivos.length, anteriores.length > 0),
           pacoteId: pacote.id,
           usuarioId: s.usuarioId,
           criadaEm: agora,
@@ -130,6 +140,7 @@ export async function anexarPacote(
     )
     throw erro
   }
+  for (const a of anteriores) await removerPacote(s, a.id, agora)
   return { pacoteId: pacote.id, fontes: arquivos.length, naoEntraram }
 }
 

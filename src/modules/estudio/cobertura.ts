@@ -35,7 +35,12 @@ export function coberturaDoTurno(e: {
   const readmes = e.pacotes.filter((p) => p.readme !== null)
   const inteiras = e.reunioes.filter((r) => !r.cortada && r.trechos > 0)
   const arquivos = e.pacotes.reduce(
-    (n, p) => n + (p.indice?.length ?? p.pastas?.reduce((soma, x) => soma + x.arquivos, 0) ?? 0),
+    (n, p) =>
+      n +
+      (p.indice?.length ??
+        p.caminhos?.length ??
+        p.pastas?.reduce((soma, x) => soma + x.arquivos, 0) ??
+        0),
     0,
   )
   return {

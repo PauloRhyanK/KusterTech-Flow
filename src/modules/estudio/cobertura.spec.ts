@@ -92,6 +92,7 @@ describe('coberturaDoTurno', () => {
     pacoteId: 'p',
     titulo: 'CAIS',
     indice: null,
+    caminhos: null,
     pastas: null,
     readme: null,
     ...o,
