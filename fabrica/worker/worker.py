@@ -493,6 +493,7 @@ class Worker:
             self._conta = conta or self.contas[self.conta_padrao]
             self.workspace.agente = agente or anterior
             try:
+                self.workspace.token_da_conta = self.workspace.agente.token()
                 resultado = self._executar(tarefa, cancelar)
                 if self.workspace.achou_segredo:  # nada que o agente devolveu com a chave segue adiante
                     return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_NO_PACOTE}
@@ -501,6 +502,7 @@ class Worker:
                 return {"tipo": "falha_tecnica", "motivo": MOTIVO_CHAVE_NO_PACOTE}
             finally:
                 self.workspace.agente = anterior
+                self.workspace.token_da_conta = None
                 self._conta = self.contas[self.conta_padrao]
 
     def _codex_sem_busca(self, conta) -> str | None:
@@ -737,6 +739,7 @@ class Worker:
             return _desistiu(f"não consegui copiar o repositório: {type(erro).__name__}")
         try:
             self.workspace.levar_ao_agente(copia)
+            self.workspace.token_da_conta = self.workspace.agente.token()
             comando = adaptador_claude.montar_comando(
                 self.contas[self.conta_padrao].binario, pedido_do_conserto(c), self.config.modelo("engenheiro"), "escrita"
             )
@@ -761,6 +764,7 @@ class Worker:
         except Exception as erro:  # noqa: BLE001 - qualquer imprevisto vira desistência com motivo curto
             return _desistiu(f"erro no worker: {type(erro).__name__}")
         finally:
+            self.workspace.token_da_conta = None
             self.workspace.limpar(copia)
 
     def _conversar(self, tarefa: dict, cancelar: threading.Event) -> dict:

@@ -789,6 +789,112 @@ class ContaDeApiTest(unittest.TestCase):
         self.assertEqual([d for _, d in escritas], [b"fim\n"])
 
 
+TOKEN_FALSO = "sk-ant-oat01-" + "t" * 40
+
+
+class TokenDeLongaDuracaoTest(unittest.TestCase):
+    """O token do `claude setup-token` na casa real: vale como assinatura, vai no ambiente e nada renova."""
+
+    def setUp(self):
+        self.base = pathlib.Path(tempfile.mkdtemp())
+        self.real = self.base / "real"
+        (self.real / ".claude").mkdir(parents=True)
+        (self.base / ID).mkdir()
+
+    def _casa_real(self):
+        return mock.patch.object(fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(self.real), pw_name="fabrica"))
+
+    def _token(self, valor=TOKEN_FALSO):
+        (self.real / "claude-oauth-token").write_text(valor + "\n")
+
+    def test_entregar_recusa_o_pacote_com_o_token_sem_escrever_nada(self):
+        self._token()
+        base = self.real.parent / "base-entrega"
+        pasta = pathlib.Path(fa.pasta_da_execucao(str(base), ID))
+        pasta.mkdir(parents=True)
+        (pasta / "ambiente.txt").write_text(f"CLAUDE_CODE_OAUTH_TOKEN={TOKEN_FALSO}\n")
+        saida = io.TextIOWrapper(io.BytesIO())
+        ler = fa.token_do_claude  # a casa real do teste no lugar da casa do usuário
+        casa = mock.patch.object(fa, "token_do_claude", lambda _: ler(str(self.real)))
+        with casa, mock.patch.object(fa.sys, "stdout", saida):
+            self.assertEqual(fa.principal(["entregar", ID], base=str(base)), fa.CODIGO_SEGREDO_NO_PACOTE)
+            self.assertEqual(saida.buffer.getvalue(), b"")
+            (pasta / "ambiente.txt").write_text("limpo\n")
+            self.assertEqual(fa.principal(["entregar", ID], base=str(base)), 0)
+        self.assertEqual(tarfile.open(fileobj=io.BytesIO(saida.buffer.getvalue())).getnames(), ["ambiente.txt"])
+
+    def test_conferir_aceita_o_token_como_login_de_assinatura(self):
+        self._token()
+        with self._casa_real():
+            self.assertEqual(fa.conferir("claude"), {"login": True, "assinatura": True, "api": False})
+            self.assertIs(fa.conferir("codex")["login"], False)
+
+    def test_chave_de_api_atalho_ou_lixo_no_lugar_do_token_nao_contam(self):
+        alvo = self.base / "fora"
+        alvo.write_text(TOKEN_FALSO)
+        for preparar in (
+            lambda: self._token("sk-ant-api03-" + "b" * 40),
+            lambda: self._token("lixo"),
+            lambda: self._token(TOKEN_FALSO + "x" * fa.MAX_TOKEN),
+            lambda: (self.real / "claude-oauth-token").symlink_to(alvo),
+        ):
+            (self.real / "claude-oauth-token").unlink(missing_ok=True)
+            preparar()
+            with self.subTest(), self._casa_real():
+                self.assertIsNone(fa.token_do_claude(str(self.real)))
+                self.assertIs(fa.conferir("claude")["assinatura"], False)
+
+    def _rodar(self, codigo: str):
+        programa = self.base / "falso.py"
+        programa.write_text(codigo)
+        saida, erro = io.BytesIO(), io.BytesIO()
+        with mock.patch.object(fa, "PREFIXOS", {"claude": "/"}), mock.patch.object(fa, "exigir_do_root"), \
+                self._casa_real(), mock.patch.object(fa.sys, "stdout", mock.Mock(buffer=saida)), \
+                mock.patch.object(fa.sys, "stderr", mock.Mock(buffer=erro)):
+            codigo = fa.principal(["rodar", ID, sys.executable, str(programa)], base=str(self.base))
+        self.assertEqual(codigo, 0)
+        return saida.getvalue(), erro.getvalue()
+
+    def test_rodar_poe_o_token_no_ambiente_sem_o_credentials_e_sem_renovar(self):
+        self._token()
+        velho = '{"claudeAiOauth": {"t": "velho"}}'
+        (self.real / ".claude" / ".credentials.json").write_text(velho)
+        saida, erro = self._rodar(
+            "import json, os, pathlib, sys\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "pathlib.Path('visto.json').write_text(json.dumps({'token': os.environ.get('CLAUDE_CODE_OAUTH_TOKEN'),"
+            " 'credencial': (casa / '.claude' / '.credentials.json').exists(),"
+            " 'chave': os.environ.get('ANTHROPIC_API_KEY')}))\n"
+            "(casa / '.claude' / '.credentials.json').write_text('{\"claudeAiOauth\": {\"t\": \"novo\"}}')\n"
+            "print('{\"k\": \"' + os.environ['CLAUDE_CODE_OAUTH_TOKEN'] + '\"}', flush=True)\n"
+            "print('erro ' + os.environ['CLAUDE_CODE_OAUTH_TOKEN'], file=sys.stderr, flush=True)\n"
+        )
+        visto = __import__("json").loads((self.base / ID / "visto.json").read_text())
+        self.assertEqual(visto, {"token": TOKEN_FALSO, "credencial": False, "chave": None})
+        # nada volta para a casa real: com o token não há renovação a guardar
+        self.assertEqual((self.real / ".claude" / ".credentials.json").read_text(), velho)
+        self.assertEqual(saida, b'{"k": "[chave]"}\n')
+        self.assertEqual(erro, b"erro [chave]\n")
+
+    def test_segunda_rodada_depois_do_token_tira_o_credentials_da_casa(self):
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        self._rodar("pass\n")
+        self.assertTrue((self.base / f"casa-{ID}" / ".claude" / ".credentials.json").exists())
+        self._token()
+        self._rodar("pass\n")
+        self.assertFalse((self.base / f"casa-{ID}" / ".claude" / ".credentials.json").exists())
+
+    def test_sem_token_segue_o_login_de_sempre(self):
+        (self.real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "velho"}}')
+        self._rodar(
+            "import os, pathlib\n"
+            "assert 'CLAUDE_CODE_OAUTH_TOKEN' not in os.environ\n"
+            "casa = pathlib.Path(os.environ['HOME'])\n"
+            "(casa / '.claude' / '.credentials.json').write_text('{\"claudeAiOauth\": {\"t\": \"novo\"}}')\n"
+        )
+        self.assertIn("novo", (self.real / ".claude" / ".credentials.json").read_text())
+
+
 class BaseDoUsuarioTest(unittest.TestCase):
     """Cada usuário de agente tem a sua pasta-mãe: workers em paralelo não dividem a mesma pasta 0700."""
 

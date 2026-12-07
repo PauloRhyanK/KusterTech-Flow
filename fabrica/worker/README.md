@@ -240,8 +240,9 @@ node scripts/fabrica-operacao.mjs aparelho-criar mac --portatil --email <admin> 
 # 2. o token do GitHub da Fábrica em ~/.fabrica/github-token (chmod 600)
 # 3. o kit, num clone só dele
 git clone https://github.com/PauloRhyanK/KusterTech-Flow.git ~/.fabrica/kit
-# 4. o login de cada conta, uma vez (a conta tem o mesmo nome que no Flow)
-~/.fabrica/kit/fabrica/aparelho/entrar fabrica claude
+# 4. o login de cada conta, uma vez (a conta tem o mesmo nome que no Flow). No Claude, o token de longa duração
+#    (abaixo, "Token de longa duração do Claude"); o `entrar fabrica claude` sem --token é o login comum
+~/.fabrica/kit/fabrica/aparelho/entrar fabrica claude --token
 ~/.fabrica/kit/fabrica/aparelho/entrar fabrica-codex codex
 # 5. subir (constrói a caixa na primeira vez)
 ~/.fabrica/kit/fabrica/aparelho/subir --nome mac --workers 2 --flow <endereço do Flow>
@@ -272,6 +273,34 @@ novas, é reconstruída sozinha.
   espera 15 min pelo sinal; voltou, a execução segue; não voltou, outro aparelho reconcilia e refaz.
 - **Só na oficina:** teste no navegador, transcrição, MCP do navegador do Estúdio e contas de chave de API.
 - No Linux, a pasta do login precisa ser legível pelo usuário `fabrica-<vaga>` da caixa (uid 1000 + vaga).
+
+**Token de longa duração do Claude (recomendado).** O login comum (`entrar fabrica claude`) grava em
+`~/.fabrica/contas/fabrica/.claude/.credentials.json` um acesso de cerca de 8 h com um token de renovação que muda a
+cada uso. Todos os workers do aparelho dividem esse arquivo: quando dois renovam ao mesmo tempo, um deles usa o token
+que o outro acabou de trocar, e o login cai para todos ("OAuth session expired and could not be refreshed"). O token
+do `claude setup-token` vale um ano e não se renova, então não há o que disputar. Ele exige plano de assinatura (Pro,
+Max, Team ou Enterprise) e, por ser fixo, é só para a Fábrica: quem o tiver usa a assinatura da conta. Uma vez por
+aparelho, com a conta do Claude da Fábrica:
+
+```bash
+# 1. em qualquer máquina com o Claude Code, logado na conta da Fábrica: abre o navegador e IMPRIME o token
+#    (não grava nada em disco). Copie o token (começa por sk-ant-oat)
+claude setup-token
+# 2. no aparelho: grava o token em ~/.fabrica/contas/fabrica/claude-oauth-token (0600), lido sem aparecer na tela,
+#    e confere na caixa (refaz a caixa se o auxiliar dela for de antes do token)
+~/.fabrica/kit/fabrica/aparelho/entrar fabrica claude --token
+# 3. sobe de novo para os workers lerem a conta (ou espere o `turno` do modo noturno religar os que estão parados)
+~/.fabrica/kit/fabrica/aparelho/subir --nome mac --workers 8 --flow <endereço do Flow>
+```
+
+Com o arquivo presente, o `fabrica-agente` roda o Claude com `CLAUDE_CODE_OAUTH_TOKEN`, sem copiar o
+`.credentials.json` para a casa descartável e sem devolver nada a ele; o `conferir` conta o token como login de
+assinatura, e o valor sai trocado por `[chave]` na saída do Claude. Uma entrega que traga o token em algum arquivo é
+recusada inteira, como a da chave de API (o auxiliar confere no `entregar`; no aparelho, o worker também). Só o formato do `setup-token` é aceito: uma chave
+de API (`sk-ant-api…`) é recusada pelo `entrar` e ignorada pelo auxiliar. O `.credentials.json` antigo pode ficar: sem o
+token ele volta a valer. Para trocar o token (ao vencer, em um ano, ou se vazar), gere outro e rode o `entrar … --token`
+de novo; para voltar ao login comum, apague `~/.fabrica/contas/fabrica/claude-oauth-token`. Vale também na oficina: o
+arquivo na casa do usuário do agente (`~fabrica/claude-oauth-token`, 0600, dele).
 
 Testes: `python3 -I -B -m unittest discover -s fabrica/aparelho -t fabrica/aparelho -p 'testes_*.py'`.
 

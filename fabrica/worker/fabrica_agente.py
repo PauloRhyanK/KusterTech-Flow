@@ -10,7 +10,7 @@ saída padrão, lido e escrito aqui com os privilégios do próprio agente (que 
     fabrica-agente rodar <id> <binário> ...                roda o Claude, o Codex ou o agy de /opt na pasta,
                                                            com uma casa (HOME) nova
     fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool, "api": bool},
-                                                           sem conteúdo
+                                                           sem conteúdo (o token de longa duração conta como login)
     fabrica-agente limpar <id>                             apaga a pasta e a casa da execução
     fabrica-agente limpar-tudo                             apaga tudo o que houver na pasta-mãe
     fabrica-agente matar                                   mata todos os outros processos do agente e limpa /tmp
@@ -19,6 +19,11 @@ A conta `api` (chave de API da Anthropic, só Claude) é a do usuário listado e
 0644, um usuário por linha). A chave não fica em disco da oficina: o worker a manda como PRIMEIRA linha da entrada
 padrão do `rodar`; o auxiliar a lê byte a byte (o resto da entrada segue para o Claude) e a passa só em
 `ANTHROPIC_API_KEY` do processo do Claude. Os outros usuários continuam recusando a chave paga (P3).
+
+O Claude também aceita um token de longa duração (`claude setup-token`, vale um ano) no arquivo `claude-oauth-token`
+da casa real (0600). Com ele, o Claude roda com `CLAUDE_CODE_OAUTH_TOKEN` e sem o `.credentials.json` na casa
+descartável: nenhuma renovação acontece, e os workers que dividem a conta não derrubam o login uns dos outros. O
+valor sai da saída trocado por `[chave]`, como a chave de API.
 
 Cada execução tem uma casa descartável (`casa-<id>`) com só a credencial do executor: o que o agente plantar
 na configuração (hooks, MCP, CLAUDE.md, .bashrc) some com ela.
@@ -48,6 +53,13 @@ CREDENCIAIS = {
     "codex": (".codex/auth.json",),
     "agy": (".gemini/antigravity-cli/antigravity-oauth-token",),
 }
+# token de longa duração do Claude (`claude setup-token`): arquivo na casa real; só o formato OAuth (`sk-ant-oat…`),
+# nunca uma chave de API paga
+TOKEN_DO_CLAUDE = "claude-oauth-token"
+VARIAVEL_DO_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
+FORMATO_DO_TOKEN = re.compile(r"^sk-ant-oat[0-9]*-[A-Za-z0-9_-]{20,}$")
+MAX_TOKEN = 1024
+CODIGO_SEGREDO_NO_PACOTE = 3  # saída do `entregar` quando a pasta traz o token: o worker recusa a entrega
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITE_DO_PACOTE = 512 * 1024 * 1024
 MAX_ARQUIVOS = 50_000
@@ -244,14 +256,35 @@ def _arquivo_comum(caminho: str) -> bool:
     return os.path.isfile(caminho) and not os.path.islink(caminho)
 
 
+def token_do_claude(real: str) -> str | None:
+    """O token de longa duração da casa real, se houver um arquivo comum (sem atalho) com um token no formato OAuth.
+    Fora disso, None: a conta segue no login de sempre."""
+    try:
+        fd = os.open(os.path.join(real, TOKEN_DO_CLAUDE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        bruto = os.read(fd, MAX_TOKEN + 1)
+    finally:
+        os.close(fd)
+    try:
+        token = bruto.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None
+    return token if len(bruto) <= MAX_TOKEN and FORMATO_DO_TOKEN.fullmatch(token) else None
+
+
 MARCA_DA_CASA = ".fabrica-executor"
 
 
-def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) -> str:
-    """A casa descartável do turno, com só a credencial do executor, copiada da casa real do agente. Devolve a casa
-    real. Vive o turno inteiro (revisão do #384): a rodada seguinte do mesmo turno e do mesmo executor reaproveita a
-    casa, onde ficou a sessão que o `--resume` (Claude) e o `--conversation` (agy) retomam; `preparar` (começo do
-    turno) e `limpar` (fim) a apagam. Outro executor na mesma pasta começa de uma casa nova."""
+def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False, sem_credencial: bool = False) -> str:
+    """A casa descartável do turno, com só a credencial do executor, copiada da casa real do agente (nenhuma com
+    `sem_credencial`: o Claude com token de longa duração). Devolve a casa real. Vive o turno inteiro (revisão do
+    #384): a rodada seguinte do mesmo turno e do mesmo executor reaproveita a casa, onde ficou a sessão que o
+    `--resume` (Claude) e o `--conversation` (agy) retomam; `preparar` (começo do turno) e `limpar` (fim) a apagam.
+    Outro executor na mesma pasta começa de uma casa nova."""
     real = pwd.getpwuid(os.getuid()).pw_dir
     marca = os.path.join(casa, MARCA_DA_CASA)
     try:
@@ -269,7 +302,10 @@ def _preparar_casa(casa: str, executor: str, pasta: str, leitura: bool = False) 
         origem = os.path.join(real, relativo)
         destino = os.path.join(casa, relativo)
         os.makedirs(os.path.dirname(destino), 0o700, exist_ok=True)
-        if _arquivo_comum(origem):
+        if sem_credencial:
+            if _arquivo_comum(destino):
+                os.unlink(destino)  # de uma rodada anterior do turno, antes de o token existir
+        elif _arquivo_comum(origem):
             shutil.copyfile(origem, destino)
     if executor == "claude":
         os.makedirs(os.path.join(casa, ".claude"), 0o700, exist_ok=True)
@@ -409,6 +445,7 @@ def conferir(executor: str) -> dict:
     credencial = os.path.join(real, CREDENCIAIS[executor][0])
     assinatura = credencial_de_assinatura(executor, credencial)
     if executor == "claude":
+        assinatura = assinatura or token_do_claude(real) is not None
         paga = bool(_json(os.path.join(real, ".claude.json")).get("primaryApiKey"))
         return {"login": assinatura or paga, "assinatura": assinatura and not paga, "api": _tem_chave_de_api(executor)}
     if executor == "codex":
@@ -460,9 +497,17 @@ def principal(args: list[str], base: str = BASE) -> int:
         desempacotar(pacote, pasta)
         return 0
     if comando == "entregar":
-        # a barreira contra a chave dentro do pacote é do worker, que compara os bytes exatos da chave que ele mandou;
-        # aqui o pacote sai igual para todos (um arquivo de teste com cara de chave não pode barrar a execução)
-        empacotar(pasta, saida=sys.stdout.buffer)
+        # a barreira contra a chave de API é do worker, que compara os bytes exatos da chave que ele mandou. O token
+        # só é legível aqui na oficina (a casa é do agente), então o auxiliar também o compara. Só o valor exato
+        # barra: um arquivo de teste com cara de chave não pode barrar a execução
+        token = token_do_claude(pwd.getpwuid(os.getuid()).pw_dir)
+        if token is None:
+            empacotar(pasta, saida=sys.stdout.buffer)
+            return 0
+        pacote = empacotar(pasta)
+        if token.encode() in pacote:
+            return CODIGO_SEGREDO_NO_PACOTE
+        sys.stdout.buffer.write(pacote)
         return 0
     if comando == "limpar":
         shutil.rmtree(pasta, ignore_errors=True)
@@ -484,9 +529,11 @@ def principal(args: list[str], base: str = BASE) -> int:
         elif not conferir(executor)["assinatura"]:
             raise Recusado("a conta não tem login de assinatura deste executor")
         casa = _casa(base, resto[0])
+        # Claude de assinatura com token de longa duração: vai no ambiente, e o `.credentials.json` fica fora
+        token = token_do_claude(pwd.getpwuid(os.getuid()).pw_dir) if executor == "claude" and chave is None else None
         # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
         leitura = executor == "agy" and "--mode" in resto and resto[resto.index("--mode") + 1 :][:1] == ["plan"]
-        real = _preparar_casa(casa, executor, pasta, leitura)
+        real = _preparar_casa(casa, executor, pasta, leitura, sem_credencial=token is not None)
         ambiente = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": casa,
@@ -495,17 +542,20 @@ def principal(args: list[str], base: str = BASE) -> int:
         }
         if chave is not None:
             ambiente[VARIAVEL_DA_CHAVE] = chave
-        if chave is None:
+        if token is not None:
+            ambiente[VARIAVEL_DO_TOKEN] = token
+        segredo = chave if chave is not None else token
+        if segredo is None:
             processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
                                        stdin=FD_ENTRADA)
             codigo = processo.wait()
         else:
-            # com a chave, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto o Claude
-            # roda), com o valor trocado por `[chave]`
+            # com a chave ou o token, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto
+            # o Claude roda), com o valor trocado por `[chave]`
             processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
                                         stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             leitores = [
-                threading.Thread(target=_repassar, args=(origem, destino, chave), daemon=True)
+                threading.Thread(target=_repassar, args=(origem, destino, segredo), daemon=True)
                 for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
             ]
             for leitor in leitores:
@@ -514,7 +564,8 @@ def principal(args: list[str], base: str = BASE) -> int:
             codigo = processo.wait()
             for leitor in leitores:
                 leitor.join(PRAZO_DOS_LEITORES_S)
-        _devolver_credencial(casa, real, executor)
+        if token is None:
+            _devolver_credencial(casa, real, executor)
         return codigo
     raise Recusado(f"comando desconhecido: {comando}")
 
