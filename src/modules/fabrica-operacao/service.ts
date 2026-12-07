@@ -38,6 +38,7 @@ import {
   TETO_SEM_ORCAMENTO,
   ehSemPrQueRefaz,
   pedidoDaTentativaSemPr,
+  rodaNoAgente,
   type Etapa,
   type EstadoDaEtapa,
   type ResultadoDaExecucao,
@@ -2200,8 +2201,8 @@ export async function pegarTarefa(
       for (const [i, et] of etapas.entries()) {
         const espera = grupo[i]!.proximaTentativaEm
         const perfilOk = !bloqueado(perfilDaEtapa(grupo[i]!.papel)) && escolhaDa(grupo[i]!) !== null
-        // F2b: o agente nunca roda no PR de uma sessão (correção é da sessão)
-        const doAgente = !grupo[i]!.externa
+        // F2b: no PR de uma sessão o agente só roda para resolver o conflito com a base (a correção é da sessão)
+        const doAgente = rodaNoAgente(grupo[i]!)
         if (elegiveis.has(et.id) && doAgente && perfilOk && (espera === null || espera <= agora)) {
           candidatas.push(et)
         }
@@ -2276,6 +2277,8 @@ export async function pegarTarefa(
       papel: linha.papel,
       repo: linha.repositorio.nomeCompleto,
       prUrl: linha.prUrl,
+      // o PR de sessão em conflito: o agente resolve no ramo da sessão, nunca num `fabrica/<id>` novo
+      ...(linha.branch ? { branch: linha.branch } : {}),
       expiraEm: execucao.reservaExpiraEm!.toISOString(),
       modelo: escolha.modelo,
       conta: escolha.conta,

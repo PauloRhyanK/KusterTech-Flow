@@ -611,6 +611,62 @@ describe('decidir / confirmação (integração)', () => {
     expect(base.escritas).toEqual([{ tipo: 'mergear', repositorio: REPO, numero: 412 }])
   })
 
+  test('trava com o PR da correção em conflito: o Decidir nem propõe nem tenta o merge (06/12/2026)', async () => {
+    const travada = async () => {
+      const id = await novaDemanda('Suporte por IA')
+      expect((await daFabrica(id, triagem('fila_de_agentes'))).resultado).toBe('aplicado')
+      await daFabrica(id, {
+        tipo: 'travada',
+        ator: 'fabrica',
+        dados: {
+          motivo: 'PR de correção sem CI: revise e faça o merge',
+          url: `https://github.com/${REPO}/pull/412`,
+        },
+      })
+      return id
+    }
+    // o PR entrou em conflito depois do cartão: o merge não é tentado (nem o selo)
+    const id = await travada()
+    const f = criarFonteFixtures()
+    const { conversaId } = await abrirItem(admin, await chaveAtual(id), AGORA, { fonte: () => f })
+    const cartao = await cartaoProposto(conversaId)
+    const emConflito: FonteGitHub = {
+      ...f,
+      lerPullRequestParaMerge: prCom(f, (pr) => ({ ...pr, emConflito: true })),
+    }
+    const r = await confirmarCartao(admin, cartao.id, AGORA, { fonte: emConflito })
+    expect(r.resultado).not.toBe('confirmado')
+    expect(f.escritas).toEqual([])
+
+    // recusa sem conflito (regra do repositório): o erro do GitHub, sem falar em conflito
+    const semConflito = await travada()
+    const h = criarFonteFixtures()
+    const recusa = await abrirItem(admin, await chaveAtual(semConflito), AGORA, { fonte: () => h })
+    const cartaoDaRecusa = await cartaoProposto(recusa.conversaId)
+    const recusaPorRegra: FonteGitHub = {
+      ...h,
+      mergearPullRequest: async () => ({ resultado: 'recusado', motivo: 'nao_mergeavel' }),
+    }
+    const r405 = await confirmarCartao(admin, cartaoDaRecusa.id, AGORA, { fonte: recusaPorRegra })
+    expect(r405).toMatchObject({ erro: 'O GitHub recusou o merge. Abra o PR para ver o motivo.' })
+
+    // já em conflito ao abrir: nenhum cartão de merge é proposto
+    const outra = await travada()
+    const g = criarFonteFixtures()
+    const comConflito: FonteGitHub = {
+      ...g,
+      lerPullRequestParaMerge: prCom(g, (pr) => ({ ...pr, emConflito: true })),
+    }
+    const aberto = await abrirItem(admin, await chaveAtual(outra), AGORA, {
+      fonte: () => comConflito,
+    })
+    const proposto = await db.cartaoDeFecho.findFirst({
+      where: { conversaId: aberto.conversaId, estado: 'PROPOSTO' },
+    })
+    expect(proposto?.conteudo).not.toMatchObject({ acao: 'aprovar_e_mergear' })
+    expect(g.escritas).toEqual([])
+  })
+
   test('trava com o PR da correção: a trava nova sem o PR recusa o cartão velho; protegido da config na hora do merge recusa', async () => {
     const id = await novaDemanda('Suporte por IA')
     expect((await daFabrica(id, triagem('fila_de_agentes'))).resultado).toBe('aplicado')

@@ -280,6 +280,18 @@ describe('voltaDaTravaDeAmbiente', () => {
       ),
     ).toEqual({ tipo: 'voltar', estado: 'aguardando_gates' })
   })
+  test('PR de sessão com o agente resolvendo o conflito volta à execução como a etapa da Fábrica', () => {
+    const e = {
+      motivo: NA_EXECUCAO,
+      temPr: true,
+      externa: true,
+      resolvendoConflito: true,
+    }
+    expect(voltaDaTravaDeAmbiente({ ...e, bloqueadaEm: ha(1) }, 0, AGORA)).toBeNull()
+    expect(voltaDaTravaDeAmbiente({ ...e, bloqueadaEm: velha }, 0, AGORA)).toMatchObject({
+      tipo: 'voltar',
+    })
+  })
   test('o motivo original é cortado sem partir um emoji', () => {
     const r = voltaDaTravaDeAmbiente(
       {
