@@ -686,3 +686,31 @@ describe('respostaDoParceiroSchema: especialista', () => {
     }
   })
 })
+
+describe('resposta do parceiro com texto longo', () => {
+  it('resumo de tela, decisão, pendência, pergunta e opções longos são cortados, não recusam a resposta', () => {
+    const longo = (n: number) => 'x'.repeat(n)
+    const r = respostaDoParceiroSchema.parse({
+      mensagem: 'Desenhei a tela.',
+      propostas: {
+        decisoes: [{ texto: longo(900) }],
+        pendencias: [{ texto: longo(900) }],
+        telas: [
+          {
+            nome: longo(200),
+            trilha: 'Núcleo',
+            arquivo: 'saida/telas/nucleo.html',
+            resumo: longo(300),
+          },
+        ],
+      },
+      pergunta: { texto: longo(2000), opcoes: [longo(300)] },
+    })
+    expect(r.propostas.telas[0]!.resumo).toHaveLength(120)
+    expect(r.propostas.telas[0]!.nome).toHaveLength(80)
+    expect(r.propostas.decisoes[0]!.texto).toHaveLength(500)
+    expect(r.propostas.pendencias[0]!.texto).toHaveLength(500)
+    expect(r.pergunta!.texto).toHaveLength(1000)
+    expect(r.pergunta!.opcoes[0]).toHaveLength(120)
+  })
+})
