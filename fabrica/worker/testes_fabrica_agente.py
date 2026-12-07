@@ -203,7 +203,7 @@ class PrincipalTest(unittest.TestCase):
         ), mock.patch.object(fa, "exigir_do_root"):
             return fa.principal(["rodar", ID, _sys.executable, str(programa)], base=str(self.base))
 
-    def _sessao(self, real, codigo: str, ideia: str = ID):
+    def _sessao(self, real, codigo: str, ideia: str = ID, estudio=None):
         programa = self.base / "programa.py"
         programa.write_text(codigo)
         import sys as _sys
@@ -211,7 +211,35 @@ class PrincipalTest(unittest.TestCase):
         with mock.patch.object(fa, "PREFIXOS", {"claude": "/"}), mock.patch.object(
             fa.pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(real))
         ), mock.patch.object(fa, "exigir_do_root"):
-            return fa.principal(["sessao", ideia, _sys.executable, str(programa)], base=str(self.base))
+            return fa.principal(["sessao", ideia, _sys.executable, str(programa)], base=str(self.base),
+                                estudio=str(estudio or self.base / "sem-estudio"))
+
+    def test_sessao_grava_a_saida_na_pasta_montada_e_le_o_pacote(self):
+        real = self.base / "real"
+        (real / ".claude").mkdir(parents=True)
+        (real / ".claude" / ".credentials.json").write_text('{"claudeAiOauth": {"t": "a"}}')
+        estudio = self.base / "run-estudio"
+        (estudio / "saida").mkdir(parents=True)
+        (estudio / "_ESTUDIO_TURNO.json").write_text('{"ideia": {"titulo": "T"}}')
+        # uma sessão antiga, com `saida/` de pasta comum, passa a apontar para a montada
+        (self.base / f"sessao-{ID}" / "saida").mkdir(parents=True)
+        grava = (
+            "import json, os, pathlib\n"
+            "pathlib.Path('saida/telas').mkdir()\n"
+            "pathlib.Path('saida/telas/a.html').write_text('<p>x</p>')\n"
+            "pathlib.Path('lido.txt').write_text(pathlib.Path('_ESTUDIO_TURNO.json').read_text())\n"
+        )
+        anterior = os.umask(0o077)  # a do auxiliar instalado
+        try:
+            self.assertEqual(self._sessao(real, grava, estudio=estudio), 0)
+        finally:
+            os.umask(anterior)
+        pasta = self.base / f"sessao-{ID}"
+        self.assertTrue((pasta / "saida").is_symlink())
+        self.assertEqual((estudio / "saida" / "telas" / "a.html").read_text(), "<p>x</p>")
+        # legível de fora da caixa (o atendente é outro usuário)
+        self.assertEqual((estudio / "saida" / "telas" / "a.html").stat().st_mode & 0o044, 0o044)
+        self.assertEqual((pasta / "lido.txt").read_text(), '{"ideia": {"titulo": "T"}}')
 
     def test_sessao_reaproveita_a_casa_da_ideia(self):
         real = self.base / "real"
