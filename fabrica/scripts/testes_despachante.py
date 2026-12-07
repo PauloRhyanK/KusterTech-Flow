@@ -887,7 +887,7 @@ class TestesJornada(Base):
         d = self.novo(config=config)
         d.iniciar()
         d.ciclo()
-        self.abrir_pr(H1, arquivos=(".github/workflows/ci.yml", "src/a/x.ts"))
+        self.abrir_pr(H1, arquivos=(".github/dependabot.yml", "src/a/x.ts"))
         d.ciclo()
         self.terminar_revisao(H1)
         d.ciclo()
@@ -905,7 +905,8 @@ class TestesJornada(Base):
         self.assertEqual(self.forja.merges, [])
 
     def test_credencial_para_mesmo_fora_da_config(self):
-        for arquivo in (".env", "apps/web/.env.local"):
+        # o workflow do CI usa os segredos de deploy: é credencial (Paulo, 06/12/2026)
+        for arquivo in (".env", "apps/web/.env.local", ".github/workflows/ci.yml", ".github/actions/subir/action.yml"):
             with self.subTest(arquivo=arquivo):
                 self.setUp()
                 self.publicar(plano(raia("a")))

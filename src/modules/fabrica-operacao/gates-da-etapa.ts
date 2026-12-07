@@ -17,12 +17,19 @@ export const PROTEGIDOS_DA_ETAPA: readonly string[] = [
 ]
 
 /**
- * O que ainda pede o dono no merge: só credencial. Desde 06/12/2026 (Paulo: "tudo sozinho"), PR com verificação e
+ * O que ainda pede o dono no merge: só credencial, e o workflow do CI e as ações compostas dele, que usam os
+ * segredos de deploy (Paulo,
+ * 06/12/2026). Desde 06/12/2026 (Paulo: "tudo sozinho"), PR com verificação e
  * revisão verdes mergeia sozinho, inclusive `.fabrica/**`, `.claude/**`, `.warren/**`, arquivo sensível e o próprio
  * gate. `PROTEGIDOS_DA_ETAPA` continua valendo para o que o agente pode escrever (`plano.ts`, `worker/escopo.py`).
  * Espelho: `PROTEGIDOS_FIXOS` em `fabrica/scripts/despachante.py` e `PROTEGIDOS_DA_FABRICA` em `decidir/cartao.ts`.
  */
-export const PROTEGIDOS_NO_MERGE: readonly string[] = ['.env*', '**/.env*']
+export const PROTEGIDOS_NO_MERGE: readonly string[] = [
+  '.env*',
+  '**/.env*',
+  '.github/workflows/**',
+  '.github/actions/**',
+]
 
 export interface EntradaDosGates {
   head: string

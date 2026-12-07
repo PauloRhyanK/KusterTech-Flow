@@ -119,7 +119,8 @@ PERMITIDOS_AO_ORQUESTRADOR = permitidos_ao_orquestrador(CAMINHO_PLANO)
 # Valem em todo PR de seed e de correção, somados aos `protegidos` da config do cliente. Desde 06/12/2026 (Paulo:
 # "tudo sozinho") só a credencial fica com o dono; `.fabrica/**`, `.claude/**` e `.warren/**` mergeiam com os gates
 # verdes, salvo se a config do repositório os listar. Espelho: `PROTEGIDOS_NO_MERGE` em `gates-da-etapa.ts`.
-PROTEGIDOS_FIXOS = (".env*", "**/.env*")
+# o workflow do CI e as ações compostas dele usam os segredos de deploy (chave SSH, tokens): é credencial e fica com o dono (Paulo, 06/12/2026)
+PROTEGIDOS_FIXOS = (".env*", "**/.env*", ".github/workflows/**", ".github/actions/**")
 # Ponto único da normalização de papel: `raias.ALIASES_DE_PAPEL` (`ux-engineer` → `ux-ui`).
 ALIASES_DE_PAPEL = dict(raias.ALIASES_DE_PAPEL)
 PAPEIS_OBRIGATORIOS = ("orquestrador", "revisor", "fixer")

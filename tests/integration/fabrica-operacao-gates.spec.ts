@@ -582,7 +582,7 @@ describe('gate da política do plano mestre (E14b, revisão do #381)', () => {
   test('sensível não declarado: com os gates verdes mergeia (06/12/2026)', async () => {
     await comoFilha({ ...DEPS, infra: true })
     const f = fonte()
-    f.pr = { ...f.pr!, arquivos: ['.github/workflows/ci.yml'] }
+    f.pr = { ...f.pr!, arquivos: ['Dockerfile', 'scripts/infra/subir.sh'] }
     await evidencias(0, 'aprovado')
     expect(await avaliarEtapasEmGates(como(f), AGORA)).toEqual({ avaliadas: 1, mergeadas: 1 })
   })
