@@ -38,17 +38,26 @@ export async function obterVisaoDasFeatures(s: Sujeito, agora: Date): Promise<Vi
       estado: 'aprovado',
       aprovadoEm: { not: null },
       demandas: { some: {} },
-      // plano todo no ar há mais de 7 dias não aparece: não precisa nem ser lido
+      // plano todo no ar há mais de 7 dias não aparece: não precisa nem ser lido.
+      // `not: null` é necessário: no SQL do `every`, `noArEm < x` com noArEm nulo não conta como exceção,
+      // e um plano sem nenhuma filha no ar sumiria da visão.
       NOT: {
         demandas: {
-          every: { noArEm: { lt: new Date(agora.getTime() - DIAS_NO_AR_NA_TELA * 86_400_000) } },
+          every: {
+            noArEm: {
+              not: null,
+              lt: new Date(agora.getTime() - DIAS_NO_AR_NA_TELA * 86_400_000),
+            },
+          },
         },
       },
     },
     select: {
+      id: true,
       ideiaId: true,
       titulo: true,
       aprovadoEm: true,
+      etapa: { select: { titulo: true } },
       projeto: { select: { nome: true } },
       ideia: { select: { clienteId: true, projetoId: true } },
       demandas: {
@@ -117,7 +126,9 @@ export async function obterVisaoDasFeatures(s: Sujeito, agora: Date): Promise<Vi
       return montarFilha(dados, andamentoDaFilha(fotos[i]!, fotos, ids, textos))
     })
     return {
+      planoId: p.id,
       ideiaId: p.ideiaId,
+      etapa: p.etapa?.titulo ?? null,
       titulo: p.titulo,
       projeto: p.projeto.nome,
       aprovadaEm: p.aprovadoEm!,

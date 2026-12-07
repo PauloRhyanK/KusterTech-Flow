@@ -5,7 +5,12 @@ import { db } from '@/lib/db'
 import { aprovarPlanoMestre } from '@/modules/estudio/plano-mestre-service'
 import { obterVisaoDasFeatures } from '@/modules/estudio/visao-queries'
 import { planoPronto } from './estudio-aprovacao-cenario'
-import { min, prepararAmbiente, type Ambiente } from './estudio-plano-mestre-cenario'
+import {
+  ideiaEmConversa,
+  min,
+  prepararAmbiente,
+  type Ambiente,
+} from './estudio-plano-mestre-cenario'
 
 vi.mock('@/lib/modulos', async (original) => {
   const real = await original<typeof import('@/lib/modulos')>()
@@ -39,7 +44,77 @@ async function aprovado() {
   return { p, ids: demandas.map((d) => d.id) }
 }
 
+/** Ideia com roteiro aprovado: um plano mestre aprovado por etapa, cada um com uma filha rodando. */
+async function roteiroComDoisPlanos() {
+  const ideiaId = await ideiaEmConversa(a)
+  const r = await db.roteiro.create({ data: { ideiaId, estado: 'aprovado' } })
+  const etapa = (chave: string, titulo: string) =>
+    db.etapaDoRoteiro.create({
+      data: {
+        roteiroId: r.id,
+        chave,
+        titulo,
+        objetivo: titulo,
+        criteriosDeSaida: [],
+        foraDoEscopo: [],
+        estado: 'em_execucao',
+      },
+    })
+  const plano = async (etapaId: string) => {
+    const p = await db.planoMestre.create({
+      data: {
+        ideiaId,
+        etapaId,
+        estado: 'aprovado',
+        aprovadoEm: min(0),
+        projetoId: a.portal,
+        titulo: 'Portal do paciente',
+      },
+    })
+    await db.demanda.create({
+      data: {
+        projetoId: a.portal,
+        repositorioId: a.repositorioId,
+        titulo: 'Tela da etapa',
+        nivel: 'VAI_SOZINHO',
+        temTela: false,
+        origem: 'FLOW',
+        etapas: [],
+        etapaAtual: 'desenvolvimento',
+        planoMestreId: p.id,
+        ordemNoPlano: 1,
+        liberadaEm: min(5),
+        criteriosDoPlano: ['A tela funciona.'],
+      },
+    })
+    return p.id
+  }
+  const base = await plano((await etapa('e1', 'Base')).id)
+  const painel = await plano((await etapa('e2', 'Painel')).id)
+  return { ideiaId, base, painel }
+}
+
 describe('visão das features', () => {
+  test('ideia com roteiro: cada plano mestre aprovado é uma linha, com o id do plano e a etapa', async () => {
+    const { ideiaId, base, painel } = await roteiroComDoisPlanos()
+    const v = await obterVisaoDasFeatures(a.admin, AGORA)
+    expect(v.features).toHaveLength(2)
+    const linhas = v.features.map(({ feature: f }) => [f.planoId, f.ideiaId, f.etapa])
+    expect(linhas).toEqual([
+      [base, ideiaId, 'Base'],
+      [painel, ideiaId, 'Painel'],
+    ])
+    expect(new Set(v.features.map(({ feature: f }) => f.planoId)).size).toBe(2)
+    expect(v.contadores.emAndamento).toBe(2)
+  })
+
+  test('plano da ideia sem roteiro não tem etapa', async () => {
+    const { p } = await aprovado()
+    const v = await obterVisaoDasFeatures(a.admin, AGORA)
+    const plano = await db.planoMestre.findFirstOrThrow({ where: { ideiaId: p.ideiaId } })
+    expect(v.features.map(({ feature: f }) => [f.planoId, f.etapa])).toEqual([[plano.id, null]])
+  })
+
   test('uma feature com filha no ar e filha travada pede atenção, com o motivo', async () => {
     const { ids } = await aprovado()
     await db.demanda.update({ where: { id: ids[0]! }, data: { noArEm: min(10) } })

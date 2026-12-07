@@ -28,9 +28,16 @@ function filha(ordem: number, p: Partial<FilhaDaVisao>): FilhaDaVisao {
   }
 }
 
-function feature(ideiaId: string, titulo: string, filhas: FilhaDaVisao[]): FeatureDaVisao {
+function feature(
+  ideiaId: string,
+  titulo: string,
+  filhas: FilhaDaVisao[],
+  plano: { planoId?: string; etapa?: string | null } = {},
+): FeatureDaVisao {
   return {
+    planoId: plano.planoId ?? `plano-${ideiaId}`,
     ideiaId,
+    etapa: plano.etapa ?? null,
     titulo,
     projeto: 'KusterTech Flow',
     aprovadaEm: dias(9),
@@ -99,7 +106,7 @@ describe('Visão das features', () => {
 
   test('a feature travada vem aberta com o motivo e há quanto tempo', () => {
     montar([busca])
-    const f = screen.getByTestId('feature-i1')
+    const f = screen.getByTestId('feature-plano-i1')
     expect(f).toHaveAttribute('open')
     expect(within(f).getByText(/d4: Teste falhou/)).toBeInTheDocument()
     expect(within(f).getAllByText(/há 2 d/).length).toBeGreaterThan(0)
@@ -133,6 +140,64 @@ describe('Visão das features', () => {
     montar([origem])
     await u.click(screen.getByRole('button', { name: /Travadas/ }))
     expect(screen.getByText('Nenhuma feature nesse filtro.')).toBeInTheDocument()
+  })
+
+  test('dois planos da mesma ideia viram duas linhas, cada uma com a sua etapa', () => {
+    const erro = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const base = feature('i9', 'Portal', [filha(1, { situacao: 'em_execucao', desde: dias(1) })], {
+      planoId: 'pa',
+      etapa: 'Base',
+    })
+    const painel = feature(
+      'i9',
+      'Portal',
+      [filha(1, { situacao: 'em_execucao', desde: dias(1) })],
+      {
+        planoId: 'pb',
+        etapa: 'Painel',
+      },
+    )
+    montar([painel, base])
+    expect(within(screen.getByTestId('feature-pa')).getByText('Etapa Base')).toBeInTheDocument()
+    expect(within(screen.getByTestId('feature-pb')).getByText('Etapa Painel')).toBeInTheDocument()
+    // sem chave React duplicada
+    expect(erro.mock.calls.flat().join(' ')).not.toMatch(/same key/)
+    erro.mockRestore()
+  })
+
+  test('o aberto ou fechado de cada plano sobrevive à atualização', async () => {
+    const u = userEvent.setup()
+    const base = feature('i9', 'Portal', [filha(1, { situacao: 'travada', desde: dias(1) })], {
+      planoId: 'pa',
+      etapa: 'Base',
+    })
+    const painel = feature(
+      'i9',
+      'Portal',
+      [filha(1, { situacao: 'em_execucao', desde: dias(1) })],
+      {
+        planoId: 'pb',
+        etapa: 'Painel',
+      },
+    )
+    const { rerender } = montar([base, painel])
+    expect(screen.getByTestId('feature-pa')).toHaveAttribute('open')
+    expect(screen.getByTestId('feature-pb')).not.toHaveAttribute('open')
+    await u.click(within(screen.getByTestId('feature-pa')).getByText('Etapa Base'))
+    await u.click(within(screen.getByTestId('feature-pb')).getByText('Etapa Painel'))
+    expect(screen.getByTestId('feature-pa')).not.toHaveAttribute('open')
+    expect(screen.getByTestId('feature-pb')).toHaveAttribute('open')
+    // a atualização traz os dados de novo, em outra ordem
+    const novas = [{ ...painel }, { ...base }]
+    rerender(
+      <Visao
+        agora={AGORA}
+        features={organizarFeatures(novas, AGORA)}
+        contadores={contadores(novas, AGORA)}
+      />,
+    )
+    expect(screen.getByTestId('feature-pa')).not.toHaveAttribute('open')
+    expect(screen.getByTestId('feature-pb')).toHaveAttribute('open')
   })
 
   test('sem features mostra o estado vazio', () => {

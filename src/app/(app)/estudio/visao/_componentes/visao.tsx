@@ -111,18 +111,21 @@ function LinhaDaFilha({ f, agora }: { f: FilhaDaVisao; agora: Date }) {
 
 function CartaoDaFeature({
   feature: f,
-  grupo,
+  aberta,
+  aoAlternar,
   agora,
 }: {
   feature: FeatureDaVisao
-  grupo: GrupoDaVisao
+  aberta: boolean
+  aoAlternar: (aberta: boolean) => void
   agora: Date
 }) {
   const motivo = f.motivo
   return (
     <details
-      data-testid={`feature-${f.ideiaId}`}
-      open={grupo === 'atencao'}
+      data-testid={`feature-${f.planoId}`}
+      open={aberta}
+      onToggle={(e) => aoAlternar(e.currentTarget.open)}
       className="rounded-padrao border border-border bg-surface open:border-border-strong"
     >
       <summary className="grid cursor-pointer list-none grid-cols-1 gap-x-3 gap-y-1.5 rounded-padrao px-4 py-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring sm:grid-cols-[minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
@@ -131,7 +134,14 @@ function CartaoDaFeature({
             {f.titulo}
           </span>
           <span className="block text-xs text-text-tertiary">
-            {f.projeto} · plano aprovado em{' '}
+            {f.projeto}
+            {f.etapa ? (
+              <>
+                {' · '}
+                <span data-testid="etapa-da-feature">Etapa {f.etapa}</span>
+              </>
+            ) : null}
+            {' · '}plano aprovado em{' '}
             {f.aprovadaEm.toLocaleDateString('pt-BR', {
               day: '2-digit',
               month: '2-digit',
@@ -184,6 +194,10 @@ export function Visao({
   agora: Date
 }) {
   const [filtro, setFiltro] = useState<Filtro | null>(null)
+  // aberto/fechado por plano: sobrevive à atualização a cada 15 s e à troca de filtro
+  const [abertas, setAbertas] = useState<Record<string, boolean>>({})
+  const alternar = (planoId: string, aberta: boolean) =>
+    setAbertas((atual) => (atual[planoId] === aberta ? atual : { ...atual, [planoId]: aberta }))
   const mostradas = features.filter((x) => passaNoFiltro(x.feature, filtro, agora))
   return (
     <div className="mx-auto max-w-[880px]">
@@ -245,9 +259,10 @@ export function Visao({
               <div className="grid gap-2">
                 {doGrupo.map((x) => (
                   <CartaoDaFeature
-                    key={x.feature.ideiaId}
+                    key={x.feature.planoId}
                     feature={x.feature}
-                    grupo={grupo}
+                    aberta={abertas[x.feature.planoId] ?? grupo === 'atencao'}
+                    aoAlternar={(aberta) => alternar(x.feature.planoId, aberta)}
                     agora={agora}
                   />
                 ))}

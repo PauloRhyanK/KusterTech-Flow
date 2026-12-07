@@ -52,7 +52,9 @@ function filha(situacao: SituacaoDaFilha, p: Partial<FilhaDaVisao> = {}): FilhaD
 
 function feature(filhas: FilhaDaVisao[]): FeatureDaVisao {
   return {
+    planoId: 'p-1',
     ideiaId: 'i-1',
+    etapa: null,
     titulo: 'Busca com IA',
     projeto: 'KusterTech Flow',
     aprovadaEm: dias(5),

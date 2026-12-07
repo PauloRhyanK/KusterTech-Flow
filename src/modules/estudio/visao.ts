@@ -46,7 +46,11 @@ export interface MotivoDaFeature {
 }
 
 export interface FeatureDaVisao {
+  /** Id do plano mestre: identifica a linha (uma ideia com roteiro tem um plano aprovado por etapa). */
+  planoId: string
   ideiaId: string
+  /** Título da etapa do roteiro a que o plano pertence; `null` no plano da ideia sem roteiro. */
+  etapa: string | null
   titulo: string
   projeto: string
   aprovadaEm: Date
@@ -212,7 +216,14 @@ export function organizarFeatures(
           : tempo(a.feature) < tempo(b.feature)
             ? -1
             : 1) ||
-        a.feature.titulo.localeCompare(b.feature.titulo, 'pt-BR'),
+        a.feature.titulo.localeCompare(b.feature.titulo, 'pt-BR') ||
+        // dois planos da mesma ideia podem ter o mesmo título: a etapa e o id mantêm a ordem estável
+        (a.feature.etapa ?? '').localeCompare(b.feature.etapa ?? '', 'pt-BR') ||
+        (a.feature.planoId < b.feature.planoId
+          ? -1
+          : a.feature.planoId > b.feature.planoId
+            ? 1
+            : 0),
     )
     .slice(0, max)
 }
