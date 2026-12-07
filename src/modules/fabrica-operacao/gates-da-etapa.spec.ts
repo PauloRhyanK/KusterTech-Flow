@@ -22,7 +22,7 @@ describe('decidirGates', () => {
     }
     for (const arquivos of [
       ['src/rodape/x.ts', 'src/lib/auth.ts'],
-      ['vitest.config.ts', 'tsconfig.json', '.github/workflows/ci.yml'],
+      ['vitest.config.ts', 'tsconfig.json', '.github/dependabot.yml'],
       ['prisma/schema.prisma', 'prisma/migrations/1/migration.sql', 'package.json'],
       ['fabrica/worker/worker.py', 'src/modules/fabrica-operacao/gates.ts'],
     ]) {
@@ -83,20 +83,23 @@ describe('decidirGates', () => {
     expect(r).toMatchObject({ decisao: 'corrigir', motivos: ['revisão pediu correções: a: b'] })
   })
 
-  test.each(['.env', '.env.example', 'apps/web/.env.local', '.fabrica/planejamento/x/.env'])(
-    '%s no diff vai para humano',
-    (arquivo) => {
-      const r = decidirGates({
-        ...base,
-        arquivos: ['src/a.ts', arquivo],
-        aprovadaPelaPolitica: true,
-      })
-      expect(r).toMatchObject({
-        decisao: 'humano',
-        motivos: [`toca arquivos protegidos: ${arquivo}`],
-      })
-    },
-  )
+  test.each([
+    '.env',
+    '.env.example',
+    'apps/web/.env.local',
+    '.fabrica/planejamento/x/.env',
+    '.github/workflows/ci.yml',
+  ])('%s no diff vai para humano', (arquivo) => {
+    const r = decidirGates({
+      ...base,
+      arquivos: ['src/a.ts', arquivo],
+      aprovadaPelaPolitica: true,
+    })
+    expect(r).toMatchObject({
+      decisao: 'humano',
+      motivos: [`toca arquivos protegidos: ${arquivo}`],
+    })
+  })
 
   test.each([
     '.fabrica/planejamento/m1-nucleo/pacote.json',
@@ -120,7 +123,7 @@ describe('decidirGates', () => {
   })
 
   test('no merge só a credencial é protegida; no escopo do agente, a Fábrica também', () => {
-    expect(PROTEGIDOS_NO_MERGE).toEqual(['.env*', '**/.env*'])
+    expect(PROTEGIDOS_NO_MERGE).toEqual(['.env*', '**/.env*', '.github/workflows/**'])
     expect(PROTEGIDOS_DA_ETAPA).toEqual([
       '.fabrica/**',
       '.claude/**',

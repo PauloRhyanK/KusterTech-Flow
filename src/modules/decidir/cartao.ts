@@ -605,9 +605,9 @@ function permitido(caminho: string, plano: string | null): boolean {
 
 /**
  * Os caminhos que a Fábrica nunca mergeia sozinha (`despachante.PROTEGIDOS_FIXOS`, `PROTEGIDOS_NO_MERGE` no
- * gate da etapa): só credencial, desde 06/12/2026. Os `protegidos` da config do repositório somam a estes.
+ * gate da etapa): só credencial e o workflow do CI (segredos de deploy), desde 06/12/2026. Os `protegidos` da config do repositório somam a estes.
  */
-export const PROTEGIDOS_DA_FABRICA = ['.env*', '**/.env*'] as const
+export const PROTEGIDOS_DA_FABRICA = ['.env*', '**/.env*', '.github/workflows/**'] as const
 
 /** O caminho da config da Fábrica no repositório (`CAMINHO_CONFIG_DO_REPO` no kit). */
 export const CONFIG_DA_FABRICA = '.fabrica/config.json'
