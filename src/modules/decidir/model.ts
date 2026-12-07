@@ -11,7 +11,6 @@ import {
 import type { PlanejamentoEsperandoODono } from '@/modules/fabrica-operacao/queries-do-planejamento'
 import type { EsperaDoDono } from '@/modules/fabrica-operacao/tela-do-planejamento'
 import type { ConflitoDeReunioes, ReuniaoComPropostas } from '@/modules/conhecimento/reunioes'
-import { ehMotivoDeConfiguracao } from '@/modules/fabrica-operacao/falhas'
 import { formatarIdade } from '@/modules/inicio/model'
 import { tituloDaDecisao } from './leitura'
 import { ehTravaDePublicacao, motivoDaRessalva } from '@/modules/demandas/ressalva'
@@ -351,6 +350,29 @@ function textoDoDesfecho(d: Desfecho): string {
 const PREFIXO_DA_ETAPA = /^A etapa "[^"]*" travou: /
 
 /**
+ * Como começam os erros de configuração que o worker grava (`fabrica/worker` e o verificador). Só no começo:
+ * o mesmo texto no meio de uma reprovação fala do código, não da configuração.
+ */
+const COMECOS_DE_CONFIGURACAO: readonly RegExp[] = [
+  // modelo recusado pelo Claude, Codex e Antigravity (vem o texto do próprio CLI)
+  /^There's an issue with the selected model\b/,
+  /^The '[^']*' model is not supported\b/,
+  /^(invalid model selection|unknown model|model not specified)\b/i,
+  // `.fabrica/config.json` do repositório
+  /^a \.fabrica\/config\.json do commit está ilegível/,
+  /^o (projeto|repositório) não tem `(qa|verificacao)` em \.fabrica\/config\.json/,
+  /^config `qa` inválida/,
+  /^(verificacaoDoPr|checagemRapida(\.\w+)?) inválid[ao] em \.fabrica\/config\.json/,
+  /^(verificador: )?(config de contêiner inválida|comando inválido$)/,
+  // conta, chave de API, orçamento e executor
+  /^a conta \S+ (não está neste worker|está sem )/,
+  /^(orçamento da chave esgotado|conta da chave de API sem orçamento)/,
+  /^(chave de API (exige agente isolado|em conta que não é de API)|tarefa da chave de API sem a chave)/,
+  /^(pacote com a chave de API|a chave de API só vale|orçamento só vale para a chave)/,
+  /^o (executor \S+ não faz|Codex .*não roda o Estúdio|Antigravity não )/,
+]
+
+/**
  * O motivo do motor em uma frase e o próximo passo; o desconhecido volta igual. Só para mostrar: o motivo
  * gravado não muda, porque outras regras o leem.
  */
@@ -384,7 +406,7 @@ export function explicarTrava(motivo: string): string {
     )
   }
   const configuracao = /^erro de configuração:?\s*/i.exec(m)
-  if (configuracao || ehMotivoDeConfiguracao(m)) {
+  if (configuracao || COMECOS_DE_CONFIGURACAO.some((p) => p.test(m))) {
     const detalhe = m.slice(configuracao?.[0].length ?? 0)
     return explicar(
       `A Fábrica parou num erro de configuração${detalhe ? `: ${detalhe}` : '.'}`,

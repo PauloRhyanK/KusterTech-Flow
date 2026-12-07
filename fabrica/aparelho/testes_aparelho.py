@@ -3,6 +3,7 @@ import pathlib
 import plistlib
 import tempfile
 import unittest
+from unittest import mock
 
 import aparelho
 
@@ -90,6 +91,203 @@ class ArquivosTest(unittest.TestCase):
         u = aparelho.unit(self.PASTA, "/usr/bin/python3")
         self.assertIn("EnvironmentFile=/casa/dono/.fabrica/worker-%i.env", u)
         self.assertIn("ExecStart=/usr/bin/python3 -I -B ", u)
+
+
+class NoturnoTest(unittest.TestCase):
+    CFG = {"nome": "mac", "flow": "https://flow", "noite": 10, "dia": 2, "inicio": 23, "fim": 7}
+
+    def test_janela_que_vira_o_dia(self):
+        for hora, quantos in ((22, 2), (23, 10), (0, 10), (6, 10), (7, 2), (12, 2)):
+            self.assertEqual(aparelho.workers_do_turno(hora, self.CFG), quantos, hora)
+
+    def test_janela_dentro_do_mesmo_dia(self):
+        cfg = {**self.CFG, "inicio": 1, "fim": 5}
+        for hora, quantos in ((0, 2), (1, 10), (4, 10), (5, 2), (23, 2)):
+            self.assertEqual(aparelho.workers_do_turno(hora, cfg), quantos, hora)
+
+    def test_so_param_os_conteineres_que_nao_sao_da_fabrica(self):
+        linhas = [
+            "supabase_db_x\tpublic.ecr.aws/supabase/postgres:17",
+            "serene_keller\tfabrica-agente",
+            "outro\tfabrica-agente:latest",
+            "fabrica-verif-abc\tnode:22-bookworm",
+            "fabrica-verif-abc-postgres\tpostgres:16-alpine",
+            "pg-447\tpostgres:16-alpine",
+            "",
+        ]
+        self.assertEqual(aparelho.conteineres_de_fora(linhas), ["supabase_db_x", "pg-447"])
+
+    def test_plist_chama_o_turno_nas_duas_viradas_e_ao_ligar(self):
+        pasta = pathlib.Path("/Users/x/.fabrica")
+        p = plistlib.loads(aparelho.plist_do_noturno(self.CFG, "/usr/bin/python3", "/bin", pasta))
+        self.assertEqual(p["Label"], "tech.kuster.fabrica.noturno")
+        self.assertEqual(p["ProgramArguments"][-1], "turno")
+        self.assertEqual(p["StartCalendarInterval"], [{"Hour": 23, "Minute": 0}, {"Hour": 7, "Minute": 0}])
+        self.assertTrue(p["RunAtLoad"])
+        self.assertEqual(p["EnvironmentVariables"]["HOME"], "/Users/x")
+
+    def test_teto_de_workers_e_o_das_vagas_do_worker(self):
+        import config
+        import fabrica_agente
+        self.assertEqual(aparelho.MAX_WORKERS, 12)
+        self.assertEqual(config.MAX_VAGAS, fabrica_agente.MAX_VAGAS)
+        with self.assertRaises(aparelho.Falta):
+            aparelho._conferir_pedido("mac", aparelho.MAX_WORKERS + 1)
+        aparelho._conferir_pedido("mac", aparelho.MAX_WORKERS)
+
+    def test_plist_tambem_confere_a_cada_dez_minutos(self):
+        p = plistlib.loads(aparelho.plist_do_noturno(self.CFG, "/usr/bin/python3", "/bin", pathlib.Path("/u/.fabrica")))
+        self.assertEqual(p["StartInterval"], 600)
+
+    def test_ajuste_desliga_os_de_cima_livres_e_liga_os_que_faltam(self):
+        self.assertEqual(aparelho.ajuste_do_turno([1, 2], 5, set()), ([], [3, 4, 5]))
+        self.assertEqual(aparelho.ajuste_do_turno([1, 2, 3, 4, 5, 6], 2, set()), ([3, 4, 5, 6], []))
+        # quem está trabalhando fica; a conferência seguinte o desliga
+        self.assertEqual(aparelho.ajuste_do_turno([1, 2, 3, 4], 2, {4}), ([3], []))
+        self.assertEqual(aparelho.ajuste_do_turno([2, 4], 3, set()), ([4], [1, 3]))
+        self.assertEqual(aparelho.ajuste_do_turno([1, 2], 2, set()), ([], []))
+
+    def test_noite_igual_ao_dia_ainda_e_noite_pela_janela(self):
+        cfg = {**self.CFG, "noite": 4, "dia": 4}
+        self.assertTrue(aparelho.eh_noite(23, cfg))
+        self.assertFalse(aparelho.eh_noite(12, cfg))
+
+    def test_ocupado_e_a_marca_que_o_worker_deixa_na_pasta(self):
+        pasta = pathlib.Path(tempfile.mkdtemp())
+        (pasta / "w3").mkdir()
+        self.assertFalse(aparelho._ocupado(3, pasta))
+        (pasta / "w3" / "ocupado").touch()
+        self.assertTrue(aparelho._ocupado(3, pasta))
+        self.assertFalse(aparelho._ocupado(4, pasta))
+
+
+class ImagemTest(unittest.TestCase):
+    def garantir(self, tem_imagem: bool, tem_usuario: bool, reconstruir=False):
+        chamadas = []
+
+        def rodar(*args, **_k):
+            chamadas.append(args)
+            if args[:3] == ("docker", "image", "inspect"):
+                return ResultadoFalso(returncode=0 if tem_imagem else 1)
+            if args[:2] == ("docker", "run"):
+                return ResultadoFalso(returncode=0 if tem_usuario else 1)
+            return ResultadoFalso()
+
+        with mock.patch.object(aparelho, "_rodar", rodar), mock.patch("builtins.print"):
+            aparelho._garantir_imagem(reconstruir)
+        return chamadas
+
+    def construiu(self, chamadas):
+        return any(c[:2] == ("docker", "build") for c in chamadas)
+
+    def test_imagem_completa_fica_como_esta(self):
+        chamadas = self.garantir(True, True)
+        self.assertFalse(self.construiu(chamadas))
+        self.assertIn(f"fabrica-{aparelho.MAX_WORKERS}", [c[-1] for c in chamadas if c[:2] == ("docker", "run")])
+
+    def test_imagem_antiga_sem_o_usuario_da_ultima_vaga_e_reconstruida(self):
+        self.assertTrue(self.construiu(self.garantir(True, False)))
+
+    def test_sem_imagem_ou_a_pedido_constroi(self):
+        self.assertTrue(self.construiu(self.garantir(False, False)))
+        self.assertTrue(self.construiu(self.garantir(True, True, reconstruir=True)))
+
+
+class ResultadoFalso:
+    def __init__(self, stdout="", returncode=0):
+        self.stdout, self.returncode = stdout, returncode
+
+
+class TurnoTest(unittest.TestCase):
+    CFG = {"nome": "mac", "flow": "https://flow", "noite": 4, "dia": 1, "inicio": 23, "fim": 7,
+           "pararConteineres": True}
+
+    def setUp(self):
+        self.casa = pathlib.Path(tempfile.mkdtemp())
+        self.pasta = self.casa / ".fabrica"
+        self.pasta.mkdir()
+        (self.pasta / "noturno.json").write_text(json.dumps(self.CFG))
+        self.chamadas = []
+        self.em_execucao = "supabase_db\tsupabase/postgres:17\nserene\tfabrica-agente\n"
+        for alvo, valor in (
+            ("base", lambda home=None: self.pasta),
+            ("_rodar", self.rodar),
+            ("_ligados", lambda mac: self.ligados),
+            ("_ocupado", lambda n, pasta: n in self.ocupados),
+            ("_parar_worker", lambda n, mac: self.chamadas.append(("parar", n))),
+            ("_ligar_worker", lambda n, *a: self.ligar(n)),
+            ("_preparar", lambda reconstruir: (self.pasta, True, {}, "/bin")),
+        ):
+            p = mock.patch.object(aparelho, alvo, valor)
+            p.start()
+            self.addCleanup(p.stop)
+        self.ligados, self.ocupados, self.falha_ao_ligar = [1], set(), False
+
+    def rodar(self, *args, **_k):
+        self.chamadas.append(args)
+        return ResultadoFalso(self.em_execucao if args[:2] == ("docker", "ps") else "")
+
+    def ligar(self, n):
+        if self.falha_ao_ligar:
+            raise aparelho.Falta(f"o worker {n} não ligou")
+        self.chamadas.append(("ligar", n))
+
+    def hora(self, hora):
+        import datetime
+        return datetime.datetime(2026, 12, 7, hora, 5)
+
+    def test_de_noite_para_os_de_fora_anota_e_liga_os_que_faltam(self):
+        self.assertEqual(aparelho.turno(None, self.hora(23)), 0)
+        self.assertIn(("docker", "stop", "supabase_db"), self.chamadas)
+        self.assertEqual(json.loads((self.pasta / "noturno-parados.json").read_text()), ["supabase_db"])
+        self.assertEqual([c for c in self.chamadas if c[0] == "ligar"], [("ligar", 2), ("ligar", 3), ("ligar", 4)])
+
+    def test_segunda_conferencia_da_noite_nao_perde_o_que_ja_anotou(self):
+        aparelho.turno(None, self.hora(23))
+        self.em_execucao = "novo\tredis:7\n"
+        self.ligados = [1, 2, 3, 4]
+        aparelho.turno(None, self.hora(2))
+        self.assertEqual(json.loads((self.pasta / "noturno-parados.json").read_text()), ["novo", "supabase_db"])
+
+    def test_de_dia_desliga_os_livres_poupa_o_ocupado_e_devolve_os_conteineres(self):
+        (self.pasta / "noturno-parados.json").write_text(json.dumps(["supabase_db"]))
+        self.ligados, self.ocupados = [1, 2, 3, 4], {3}
+        aparelho.turno(None, self.hora(7))
+        self.assertEqual([c for c in self.chamadas if c[0] == "parar"], [("parar", 2), ("parar", 4)])
+        self.assertIn(("docker", "start", "supabase_db"), self.chamadas)
+        self.assertFalse((self.pasta / "noturno-parados.json").exists())
+        self.assertNotIn(("docker", "stop", "supabase_db"), self.chamadas)
+
+    def test_de_dia_os_conteineres_voltam_mesmo_se_ligar_um_worker_falhar(self):
+        (self.pasta / "noturno-parados.json").write_text(json.dumps(["supabase_db"]))
+        self.ligados, self.falha_ao_ligar = [], True
+        with self.assertRaises(aparelho.Falta):
+            aparelho.turno(None, self.hora(12))
+        self.assertIn(("docker", "start", "supabase_db"), self.chamadas)
+
+    def test_noite_igual_ao_dia_tambem_para_os_de_fora(self):
+        (self.pasta / "noturno.json").write_text(json.dumps({**self.CFG, "noite": 1, "dia": 1}))
+        aparelho.turno(None, self.hora(23))
+        self.assertIn(("docker", "stop", "supabase_db"), self.chamadas)
+
+    def test_sem_o_modo_ligado_o_turno_diz_o_que_fazer(self):
+        (self.pasta / "noturno.json").unlink()
+        with self.assertRaises(aparelho.Falta):
+            aparelho.turno(None, self.hora(23))
+
+    def test_desligar_devolve_os_conteineres_e_apaga_a_configuracao(self):
+        (self.pasta / "noturno-parados.json").write_text(json.dumps(["supabase_db"]))
+        servicos = self.casa / "LaunchAgents"
+        servicos.mkdir()
+        (servicos / "tech.kuster.fabrica.noturno.plist").write_bytes(b"x")
+        args = mock.Mock(desligar=True)
+        with mock.patch.object(aparelho, "_servicos_do_mac", lambda: servicos), \
+                mock.patch.object(aparelho.sys, "platform", "darwin"):
+            self.assertEqual(aparelho.noturno(args), 0)
+        self.assertIn(("docker", "start", "supabase_db"), self.chamadas)
+        self.assertFalse((self.pasta / "noturno.json").exists())
+        self.assertFalse((servicos / "tech.kuster.fabrica.noturno.plist").exists())
+        self.assertTrue(any(c[:2] == ("launchctl", "bootout") for c in self.chamadas))
 
 
 if __name__ == "__main__":

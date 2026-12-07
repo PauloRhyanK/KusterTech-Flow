@@ -1127,10 +1127,42 @@ describe('explicarTrava', () => {
     ['execução terminou sem PR', /sem abrir um PR.*\n\nPróximo passo: /],
     ['reconciliação falhou 5 vezes: conferir sessão, commits e PR', /5 vezes.*\n\nPróximo passo: /],
     ['erro de configuração: modelo inválido', /configuração.*: modelo inválido\n\nPróximo passo: /],
-    ['orçamento da chave esgotado', /configuração.*: orçamento da chave esgotado\n\nPróximo/],
   ])('traduz %s, com ou sem o prefixo da etapa', (motivo, esperado) => {
     expect(explicarTrava(motivo)).toMatch(esperado)
     expect(explicarTrava(`A etapa "x" travou: ${motivo}`)).toBe(explicarTrava(motivo))
+  })
+
+  // textos que o worker e o verificador gravam (`fabrica/worker`, `fabrica/scripts/verificacao.py`)
+  it.each([
+    "There's an issue with the selected model (x). It may not exist or you may not have access to it.",
+    "The 'x' model is not supported when using Codex with a ChatGPT account.",
+    'invalid model selection (--model "x" --effort ""): model x is not recognized as a known model',
+    'a .fabrica/config.json do commit está ilegível',
+    'o projeto não tem `qa` em .fabrica/config.json neste commit',
+    'config `qa` inválida: porta',
+    'o repositório não tem `verificacao` em .fabrica/config.json',
+    'verificacaoDoPr inválida em .fabrica/config.json (esperado: {"comando": "..."})',
+    'checagemRapida.prazo inválido em .fabrica/config.json (de 60 a 1800 s)',
+    'a conta fabrica-codex não está neste worker',
+    'a conta fabrica-codex está sem login de assinatura',
+    'orçamento da chave esgotado',
+    'conta da chave de API sem orçamento',
+    'verificador: config de contêiner inválida: env.X',
+    'verificador: comando inválido',
+  ])('traduz o erro de configuração real: %s', (motivo) => {
+    const texto = explicarTrava(`A etapa "x" travou: ${motivo}`)
+    expect(texto).toBe(
+      `A Fábrica parou num erro de configuração: ${motivo}\n\nPróximo passo: ajuste a configuração e retome.`,
+    )
+  })
+
+  it.each([
+    'O revisor da Fábrica reprovou a correção: o teste não cobre comando inválido',
+    'a revisão pediu correção: tratar o caso de orçamento da chave esgotado',
+    'o teste falhou: unknown model no formulário',
+    'a máquina falhou 10 vezes seguidas: verificador: sem espaço',
+  ])('não confunde com configuração o texto no meio do motivo: %s', (motivo) => {
+    expect(explicarTrava(motivo)).toBe(motivo)
   })
 
   it('guarda todas as linhas do detalhe', () => {

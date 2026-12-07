@@ -218,7 +218,7 @@ class AgenteEmCaixa(AgenteIsolado):
     AUXILIAR = "/usr/local/sbin/fabrica-agente"
 
     def __init__(self, conta: str, pasta_das_contas, imagem: str, raiz, vaga: int = 1, docker: str = "docker"):
-        if not fabrica_agente._USUARIO.fullmatch(conta or "") or not 1 <= int(vaga) <= 8:
+        if not fabrica_agente._USUARIO.fullmatch(conta or "") or not 1 <= int(vaga) <= fabrica_agente.MAX_VAGAS:
             raise ValueError("conta ou vaga inválida para o agente na caixa")
         super().__init__(f"fabrica-{int(vaga)}", auxiliar=self.AUXILIAR)
         self.conta = conta
