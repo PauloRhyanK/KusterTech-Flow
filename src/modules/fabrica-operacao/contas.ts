@@ -18,15 +18,73 @@ export function lerContasDeclaradas(cabecalho: string | null): Set<string> {
   return contas
 }
 
-/** O que mudou no login das contas entre o último pedido do worker e este (`antes` e `agora`: contas com login vencido). */
-export function mudancasDeLogin(
-  antes: readonly string[],
-  agora: readonly string[],
-): { venceram: string[]; voltaram: string[] } {
-  return {
-    venceram: agora.filter((c) => !antes.includes(c)),
-    voltaram: antes.filter((c) => !agora.includes(c)),
+/** 2 h sem nenhum worker dizer que o login da conta venceu: ela voltou e o aviso é resolvido. */
+export const LOGIN_LIMPO_MS = 2 * 60 * 60 * 1000
+
+/** Enquanto a conta segue vencida, a última vez vista é regravada no máximo uma vez por minuto. */
+const MARCA_DO_LOGIN_MS = 60_000
+
+const DIA_EM_SP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' })
+
+/**
+ * Um aviso por conta e por dia em São Paulo, qualquer que seja o worker: o kit tira a conta do cabeçalho a cada
+ * 30 min para tentar de novo, e cada worker diz o mesmo.
+ */
+export function chaveDoLoginVencido(conta: string, quando: Date): string {
+  return `login-vencido:${conta}:${DIA_EM_SP.format(quando)}`
+}
+
+export interface LoginDaConta {
+  chave: string
+  /** Última vez que algum worker disse que o login venceu; `null`: nenhum aviso aberto. */
+  vistoVencidoEm: Date | null
+}
+
+/**
+ * O que um pedido de worker muda no login vencido das contas. `declaradas`: as que este worker diz vencidas agora.
+ * - `avisar`: declarada e ainda não vista hoje (a chave do dia decide; o aviso repetido não manda nada);
+ * - `marcar`: declarada; a marca é regravada no máximo uma vez por minuto (e sempre que o dia muda);
+ * - `talvezResolver`: fora do cabeçalho e sem ninguém ver há 2 h. Quem chama ainda confere se algum worker não
+ *   revogado tem a conta na coluna (worker parado com a conta vencida segura o aviso).
+ */
+export function passosDoLoginVencido(
+  contas: readonly LoginDaConta[],
+  declaradas: readonly string[],
+  agora: Date,
+): { avisar: string[]; marcar: string[]; talvezResolver: LoginDaConta[] } {
+  const vistas = new Map(contas.map((c) => [c.chave, c.vistoVencidoEm]))
+  const hoje = DIA_EM_SP.format(agora)
+  const avisar: string[] = []
+  const marcar: string[] = []
+  for (const conta of declaradas) {
+    const visto = vistas.get(conta) ?? null
+    const outroDia = visto === null || DIA_EM_SP.format(visto) !== hoje
+    if (outroDia) avisar.push(conta)
+    if (outroDia || agora.getTime() - visto.getTime() >= MARCA_DO_LOGIN_MS) marcar.push(conta)
   }
+  const talvezResolver = contas.filter(
+    (c) =>
+      c.vistoVencidoEm !== null &&
+      !declaradas.includes(c.chave) &&
+      agora.getTime() - c.vistoVencidoEm.getTime() >= LOGIN_LIMPO_MS,
+  )
+  return { avisar, marcar, talvezResolver }
+}
+
+/**
+ * Título do aviso (e da linha no Início): o rótulo da conta, com o executor quando o rótulo não diz qual é; na conta
+ * de API, é a chave que foi recusada.
+ */
+export function tituloDoLoginVencido(c: {
+  rotulo: string
+  executor: string
+  tipo: string
+}): string {
+  if (c.tipo === 'api') return `Chave de API recusada na conta ${c.rotulo}`
+  const executor = NOME_DO_EXECUTOR[c.executor as ContaLigada['executor']] ?? c.executor
+  return c.rotulo.toLowerCase().includes(executor.toLowerCase())
+    ? `Login vencido na conta ${c.rotulo}`
+    : `Login do ${executor} vencido na conta ${c.rotulo}`
 }
 
 export interface ContasDeUmWorker {

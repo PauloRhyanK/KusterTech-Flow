@@ -1793,6 +1793,9 @@ model ContaDeExecucao {
   chaveApiFinal        String?
   chaveApiTrocadaEm    DateTime?
   chaveApiTrocadaPorId String?
+  /// Última vez que algum worker disse que o login desta conta venceu (`X-Fabrica-Login-Vencido`); `null`: nenhum
+  /// aviso aberto. Fica de pé enquanto o cabeçalho pisca e só volta a `null` depois de 2 h sem ninguém dizer.
+  loginVencidoVistoEm  DateTime?
 }
 
 /// Catálogo de conhecimento da Fábrica (M4d): empresa, biblioteca reutilizável e projeto, com origem,

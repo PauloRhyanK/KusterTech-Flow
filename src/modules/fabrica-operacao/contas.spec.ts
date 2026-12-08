@@ -4,7 +4,10 @@ import {
   modeloMaisForte,
   lerContasDeclaradas,
   lerModeloEscolhido,
-  mudancasDeLogin,
+  chaveDoLoginVencido,
+  LOGIN_LIMPO_MS,
+  passosDoLoginVencido,
+  tituloDoLoginVencido,
   opcoesDaFila,
   opcoesDeModelo,
   rotuloDoModeloEscolhido,
@@ -300,11 +303,74 @@ describe('contasDeCadaWorker', () => {
   })
 })
 
-describe('mudancasDeLogin', () => {
-  test('conta nova no vencido venceu', () => {
-    expect(mudancasDeLogin(['a'], ['a', 'b'])).toEqual({ venceram: ['b'], voltaram: [] })
+describe('login vencido: um aviso por conta e dia, resolvido depois de 2 h limpa (I1)', () => {
+  // 15:00 UTC = 12:00 em São Paulo
+  const AGORA = new Date('2026-12-01T15:00:00.000Z')
+  const min = (n: number) => new Date(AGORA.getTime() + n * 60_000)
+
+  test('a chave é a conta e o dia em São Paulo, sem worker e sem minuto', () => {
+    expect(chaveDoLoginVencido('fabrica', AGORA)).toBe('login-vencido:fabrica:2026-12-01')
+    // 02:59 UTC do dia 2 ainda é dia 1 em São Paulo; 03:00 já é dia 2
+    expect(chaveDoLoginVencido('fabrica', new Date('2026-12-02T02:59:00Z'))).toBe(
+      'login-vencido:fabrica:2026-12-01',
+    )
+    expect(chaveDoLoginVencido('fabrica', new Date('2026-12-02T03:00:00Z'))).toBe(
+      'login-vencido:fabrica:2026-12-02',
+    )
   })
-  test('conta que saiu do vencido voltou', () => {
-    expect(mudancasDeLogin(['a'], [])).toEqual({ venceram: [], voltaram: ['a'] })
+
+  test('conta vista vencida pela primeira vez: avisa e marca', () => {
+    const p = passosDoLoginVencido([{ chave: 'a', vistoVencidoEm: null }], ['a'], AGORA)
+    expect(p).toEqual({ avisar: ['a'], marcar: ['a'], talvezResolver: [] })
+  })
+
+  test('já vista hoje: não avisa de novo; só remarca passado 1 min', () => {
+    const contas = [{ chave: 'a', vistoVencidoEm: min(-0.5) }]
+    expect(passosDoLoginVencido(contas, ['a'], AGORA)).toEqual({
+      avisar: [],
+      marcar: [],
+      talvezResolver: [],
+    })
+    const antiga = [{ chave: 'a', vistoVencidoEm: min(-30) }]
+    expect(passosDoLoginVencido(antiga, ['a'], AGORA)).toEqual({
+      avisar: [],
+      marcar: ['a'],
+      talvezResolver: [],
+    })
+  })
+
+  test('vista ontem e ainda vencida hoje: avisa de novo', () => {
+    const contas = [{ chave: 'a', vistoVencidoEm: new Date('2026-12-02T02:59:00Z') }]
+    const p = passosDoLoginVencido(contas, ['a'], new Date('2026-12-02T03:00:30Z'))
+    expect(p.avisar).toEqual(['a'])
+    expect(p.marcar).toEqual(['a'])
+  })
+
+  test('fora do cabeçalho: só depois de 2 h sem ninguém ver vira candidata a resolver', () => {
+    const contas = [
+      { chave: 'quase', vistoVencidoEm: new Date(AGORA.getTime() - LOGIN_LIMPO_MS + 1) },
+      { chave: 'limpa', vistoVencidoEm: new Date(AGORA.getTime() - LOGIN_LIMPO_MS) },
+      { chave: 'nunca', vistoVencidoEm: null },
+      { chave: 'declarada', vistoVencidoEm: min(-500) },
+    ]
+    const p = passosDoLoginVencido(contas, ['declarada'], AGORA)
+    expect(p.talvezResolver).toEqual([contas[1]])
+    expect(p.avisar).toEqual([])
+    expect(p.marcar).toEqual(['declarada'])
+  })
+
+  test('título: rótulo da conta, nome do executor quando o rótulo não diz, e "chave" na conta de API', () => {
+    expect(
+      tituloDoLoginVencido({ rotulo: 'Claude reserva', executor: 'claude', tipo: 'assinatura' }),
+    ).toBe('Login vencido na conta Claude reserva')
+    expect(
+      tituloDoLoginVencido({ rotulo: 'Principal', executor: 'codex', tipo: 'assinatura' }),
+    ).toBe('Login do Codex vencido na conta Principal')
+    expect(tituloDoLoginVencido({ rotulo: 'Oficina', executor: 'agy', tipo: 'assinatura' })).toBe(
+      'Login do Antigravity vencido na conta Oficina',
+    )
+    expect(tituloDoLoginVencido({ rotulo: 'Claude API', executor: 'claude', tipo: 'api' })).toBe(
+      'Chave de API recusada na conta Claude API',
+    )
   })
 })

@@ -73,8 +73,15 @@ import type {
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import type { PacoteDoDetalhamento } from '@/modules/estudio/turno-da-etapa'
 import { PREFIXO_DO_TOKEN_DO_APARELHO, PREFIXO_DO_TOKEN_DO_WORKER, lerCredencial } from './tokens'
-import { contasDeCadaWorker, lerContasDeclaradas, mudancasDeLogin, MODELOS } from './contas'
-import { avisarUmaVez, resolverAviso } from '@/modules/avisos/service'
+import {
+  chaveDoLoginVencido,
+  contasDeCadaWorker,
+  lerContasDeclaradas,
+  MODELOS,
+  passosDoLoginVencido,
+  tituloDoLoginVencido,
+} from './contas'
+import { avisarVarios, resolverAviso } from '@/modules/avisos/service'
 import { vagasLivres } from './vagas'
 import {
   contextoDaChave,
@@ -254,9 +261,10 @@ export async function registrarContas(
 }
 
 /**
- * Guarda (até 10, só contas que existem) as contas com login vencido que o worker declarou (`X-Fabrica-Login-Vencido`; sem o cabeçalho, nenhuma).
- * Conta que passou a vencer avisa uma vez (a chave leva o minuto da detecção); conta que voltou resolve o último
- * aviso dela, reconstruindo a chave a partir do evento gravado.
+ * Guarda (até 10, só contas que existem) as contas com login vencido que o worker declarou (`X-Fabrica-Login-Vencido`;
+ * sem o cabeçalho, nenhuma). I1: um aviso por conta e dia em São Paulo, qualquer que seja o worker; a conta só volta
+ * (aviso resolvido) depois de 2 h sem nenhum worker dizer que venceu e sem nenhum worker não revogado com ela na
+ * coluna. O cabeçalho sumir não resolve: o kit tira a conta a cada 30 min para tentar de novo.
  */
 export async function registrarLoginVencido(
   workerId: string,
@@ -265,45 +273,67 @@ export async function registrarLoginVencido(
 ): Promise<void> {
   const worker = await db.workerDaFabrica.findUnique({
     where: { id: workerId },
-    select: { nome: true, loginVencido: true },
+    select: { loginVencido: true },
   })
   if (worker === null) return
+  const contas = await db.contaDeExecucao.findMany({
+    select: {
+      chave: true,
+      rotulo: true,
+      executor: true,
+      tipo: true,
+      loginVencidoVistoEm: true,
+      atualizadaEm: true,
+    },
+  })
+  const porChave = new Map(contas.map((c) => [c.chave, c]))
   // só contas que existem no Flow (qualquer estado) e no máximo 10: o cabeçalho vem de fora
-  const conhecidas = new Set(
-    (await db.contaDeExecucao.findMany({ select: { chave: true } })).map((c) => c.chave),
-  )
   const novas = [...lerContasDeclaradas(cabecalho)]
-    .filter((c) => conhecidas.has(c))
+    .filter((c) => porChave.has(c))
     .slice(0, 10)
     .sort()
-  const { venceram, voltaram } = mudancasDeLogin(worker.loginVencido, novas)
-  if (venceram.length === 0 && voltaram.length === 0) return
-  const minuto = agora.toISOString().slice(0, 16)
-  for (const conta of venceram) {
-    await avisarUmaVez(
-      {
-        chave: `login-vencido:${conta}:${workerId}:${minuto}`,
-        titulo: `Login do Claude vencido na conta ${conta} (${worker.nome})`,
-        projeto: null,
-        href: '/fabrica/cotas',
-      },
-      agora,
-    )
-  }
-  for (const conta of voltaram) {
-    const ultimo = await db.eventoOperacional.findFirst({
-      where: {
-        tipo: 'aviso_do_plantao',
-        entidade: 'aviso',
-        entidadeId: { startsWith: `login-vencido:${conta}:${workerId}:` },
-      },
-      orderBy: { em: 'desc' },
-      select: { entidadeId: true },
+  const passos = passosDoLoginVencido(
+    contas.map((c) => ({ chave: c.chave, vistoVencidoEm: c.loginVencidoVistoEm })),
+    novas,
+    agora,
+  )
+  await avisarVarios(
+    passos.avisar.map((chave) => ({
+      chave: chaveDoLoginVencido(chave, agora),
+      titulo: tituloDoLoginVencido(porChave.get(chave)!),
+      projeto: null,
+      href: '/fabrica/cotas',
+    })),
+    agora,
+  )
+  // a marca vem depois do aviso: se ele falhar, o pedido seguinte tenta de novo (a chave do dia não repete).
+  // `atualizadaEm` fica como estava: é a data da configuração do dono, não do que o worker viu.
+  for (const chave of passos.marcar) {
+    await db.contaDeExecucao.update({
+      where: { chave },
+      data: { loginVencidoVistoEm: agora, atualizadaEm: porChave.get(chave)!.atualizadaEm },
     })
-    if (ultimo) await resolverAviso(ultimo.entidadeId, agora)
+  }
+  if (passos.talvezResolver.length > 0) {
+    const workers = await db.workerDaFabrica.findMany({
+      where: { revogadoEm: null },
+      select: { id: true, loginVencido: true },
+    })
+    const nasColunas = new Set(workers.flatMap((w) => (w.id === workerId ? novas : w.loginVencido)))
+    for (const c of passos.talvezResolver) {
+      if (nasColunas.has(c.chave)) continue
+      // só quem limpa a marca que leu resolve: outro worker pode ter visto a conta vencida agora mesmo
+      const { count } = await db.contaDeExecucao.updateMany({
+        where: { chave: c.chave, loginVencidoVistoEm: c.vistoVencidoEm },
+        data: { loginVencidoVistoEm: null, atualizadaEm: porChave.get(c.chave)!.atualizadaEm },
+      })
+      if (count === 1) await resolverAviso(chaveDoLoginVencido(c.chave, c.vistoVencidoEm!), agora)
+    }
   }
   // por último: se um aviso falhar, a coluna fica como estava e o próximo pedido tenta de novo (idempotente)
-  await db.workerDaFabrica.update({ where: { id: workerId }, data: { loginVencido: novas } })
+  if (worker.loginVencido.join(',') !== novas.join(',')) {
+    await db.workerDaFabrica.update({ where: { id: workerId }, data: { loginVencido: novas } })
+  }
 }
 
 export interface ContextoDeContas {

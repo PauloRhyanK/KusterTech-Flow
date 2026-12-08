@@ -34,6 +34,7 @@ let repositorioId: string
 let w1: string
 let w2: string
 let token1: string
+let token2: string
 
 beforeEach(async () => {
   await limparBanco()
@@ -78,7 +79,9 @@ beforeEach(async () => {
   const criado1 = await criarWorker(admin, 'oficina-1')
   w1 = criado1.id
   token1 = criado1.token
-  w2 = (await criarWorker(admin, 'oficina-2')).id
+  const criado2 = await criarWorker(admin, 'oficina-2')
+  w2 = criado2.id
+  token2 = criado2.token
 })
 
 afterAll(async () => {
@@ -142,34 +145,94 @@ describe('contas de execução (P3b)', () => {
     })
   })
 
-  test('login vencido: grava a coluna, avisa uma vez e, quando a conta volta, resolve o aviso', async () => {
-    const pedir = (agora: Date, vencido: string | null) =>
-      pedirTarefa(`Bearer ${token1}`, agora, null, null, 'fabrica', null, vencido)
-    await pedir(AGORA, 'fabrica-reserva, MAIÚSCULA')
-    expect(
-      (await db.workerDaFabrica.findUniqueOrThrow({ where: { id: w1 } })).loginVencido,
-    ).toEqual(['fabrica-reserva'])
-    const avisos = () => db.eventoOperacional.findMany({ where: { tipo: 'aviso_do_plantao' } })
-    expect(await avisos()).toHaveLength(1)
-    expect((await avisos())[0]!.entidadeId).toBe(
-      `login-vencido:fabrica-reserva:${w1}:2026-12-01T15:00`,
-    )
-    expect(enviar).toHaveBeenCalledTimes(1)
+  describe('login vencido (I1: um aviso por conta e dia; resolve depois de 2 h limpa)', () => {
+    const pedirDe = (token: string, agora: Date, vencido: string | null) =>
+      pedirTarefa(`Bearer ${token}`, agora, null, null, 'fabrica', null, vencido)
+    const pedir = (agora: Date, vencido: string | null) => pedirDe(token1, agora, vencido)
+    const avisos = () =>
+      db.eventoOperacional.findMany({ where: { tipo: 'aviso_do_plantao' }, orderBy: { em: 'asc' } })
+    const resolvidos = () => db.eventoOperacional.findMany({ where: { tipo: 'aviso_resolvido' } })
+    const coluna = async (id: string) =>
+      (await db.workerDaFabrica.findUniqueOrThrow({ where: { id } })).loginVencido
 
-    await pedir(depois(2), 'fabrica-reserva')
-    expect(await avisos()).toHaveLength(1)
-    expect(enviar).toHaveBeenCalledTimes(1)
+    test('grava a coluna e avisa uma vez, com a chave da conta e do dia e o rótulo no título', async () => {
+      await pedir(AGORA, 'fabrica-reserva, MAIÚSCULA')
+      expect(await coluna(w1)).toEqual(['fabrica-reserva'])
+      const [aviso] = await avisos()
+      expect(aviso!.entidadeId).toBe('login-vencido:fabrica-reserva:2026-12-01')
+      const { rotulo } = await db.contaDeExecucao.findUniqueOrThrow({
+        where: { chave: 'fabrica-reserva' },
+      })
+      expect(aviso!.dados).toMatchObject({
+        titulo: `Login vencido na conta ${rotulo}`,
+        href: '/fabrica/cotas',
+      })
+      expect(enviar).toHaveBeenCalledTimes(1)
 
-    await pedir(depois(5), null)
-    expect(
-      (await db.workerDaFabrica.findUniqueOrThrow({ where: { id: w1 } })).loginVencido,
-    ).toEqual([])
-    const resolvidos = await db.eventoOperacional.findMany({ where: { tipo: 'aviso_resolvido' } })
-    expect(resolvidos.map((e) => e.entidadeId)).toEqual([
-      `login-vencido:fabrica-reserva:${w1}:2026-12-01T15:00`,
-    ])
-    await pedir(depois(6), null)
-    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_resolvido' } })).toBe(1)
+      await pedir(depois(2), 'fabrica-reserva')
+      // o cabeçalho sumiu: a coluna limpa, mas o aviso não é resolvido só por isso
+      await pedir(depois(5), null)
+      expect(await coluna(w1)).toEqual([])
+      expect(await avisos()).toHaveLength(1)
+      expect(await resolvidos()).toEqual([])
+      expect(enviar).toHaveBeenCalledTimes(1)
+    })
+
+    test('cabeçalho piscando a cada 30 min por 6 h: um aviso só e nada resolvido', async () => {
+      for (let m = 0; m <= 360; m += 30) {
+        await pedir(depois(m), 'fabrica-reserva')
+        await pedir(depois(m + 15), null)
+      }
+      expect(await avisos()).toHaveLength(1)
+      expect(await resolvidos()).toEqual([])
+      expect(enviar).toHaveBeenCalledTimes(1)
+    })
+
+    test('dois workers com a mesma conta vencida: um aviso só', async () => {
+      await pedirDe(token1, AGORA, 'fabrica-reserva')
+      await pedirDe(token2, depois(1), 'fabrica-reserva')
+      expect(await coluna(w1)).toEqual(['fabrica-reserva'])
+      expect(await coluna(w2)).toEqual(['fabrica-reserva'])
+      expect(await avisos()).toHaveLength(1)
+      expect(enviar).toHaveBeenCalledTimes(1)
+    })
+
+    test('2 h sem nenhum worker com a conta vencida: o aviso é resolvido (e não antes)', async () => {
+      await pedir(AGORA, 'fabrica-reserva')
+      await pedir(depois(10), null)
+      await pedir(depois(60), null)
+      expect(await resolvidos()).toEqual([])
+      await pedir(depois(121), null)
+      expect((await resolvidos()).map((e) => e.entidadeId)).toEqual([
+        'login-vencido:fabrica-reserva:2026-12-01',
+      ])
+      await pedir(depois(130), null)
+      expect(await resolvidos()).toHaveLength(1)
+      // venceu de novo no mesmo dia: a chave do dia já foi avisada, nada de mensagem nova
+      await pedir(depois(140), 'fabrica-reserva')
+      expect(await avisos()).toHaveLength(1)
+      expect(enviar).toHaveBeenCalledTimes(1)
+    })
+
+    test('outro worker (não revogado) ainda com a conta na coluna segura a resolução', async () => {
+      await pedirDe(token2, AGORA, 'fabrica-reserva')
+      await pedirDe(token1, depois(1), null)
+      await pedirDe(token1, depois(180), null)
+      expect(await resolvidos()).toEqual([])
+      await db.workerDaFabrica.update({ where: { id: w2 }, data: { revogadoEm: depois(181) } })
+      await pedirDe(token1, depois(182), null)
+      expect(await resolvidos()).toHaveLength(1)
+    })
+
+    test('no dia seguinte, ainda vencida: um aviso novo', async () => {
+      await pedir(AGORA, 'fabrica-reserva')
+      await pedir(depois(24 * 60), 'fabrica-reserva')
+      expect((await avisos()).map((e) => e.entidadeId)).toEqual([
+        'login-vencido:fabrica-reserva:2026-12-01',
+        'login-vencido:fabrica-reserva:2026-12-02',
+      ])
+      expect(enviar).toHaveBeenCalledTimes(2)
+    })
   })
 
   test('login vencido: falha ao avisar não grava a coluna; o pedido seguinte avisa e grava', async () => {
