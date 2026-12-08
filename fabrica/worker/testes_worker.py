@@ -38,7 +38,7 @@ class FlowFalso:
         self.resposta_do_sinal = sinal
         self.fora = False
 
-    def pedir_tarefa(self, toolkit=None, teste=None, contas=None):
+    def pedir_tarefa(self, toolkit=None, teste=None, contas=None, login_vencido=None):
         self.toolkit = toolkit
         self.teste = teste
         self.contas = contas

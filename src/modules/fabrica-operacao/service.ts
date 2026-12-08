@@ -73,7 +73,8 @@ import type {
 import type { PacoteDaConsolidacao, PacoteDaCritica } from '@/modules/estudio/turno-plano-mestre'
 import type { PacoteDoDetalhamento } from '@/modules/estudio/turno-da-etapa'
 import { PREFIXO_DO_TOKEN_DO_APARELHO, PREFIXO_DO_TOKEN_DO_WORKER, lerCredencial } from './tokens'
-import { contasDeCadaWorker, lerContasDeclaradas, MODELOS } from './contas'
+import { contasDeCadaWorker, lerContasDeclaradas, mudancasDeLogin, MODELOS } from './contas'
+import { avisarUmaVez, resolverAviso } from '@/modules/avisos/service'
 import { vagasLivres } from './vagas'
 import {
   contextoDaChave,
@@ -250,6 +251,51 @@ export async function registrarContas(
       contas: { contas, em: agora.toISOString(), compartilha: isolamento?.trim() === 'caixa' },
     },
   })
+}
+
+/**
+ * Guarda as contas com login vencido que o worker declarou (`X-Fabrica-Login-Vencido`; sem o cabeçalho, nenhuma).
+ * Conta que passou a vencer avisa uma vez (a chave leva o minuto da detecção); conta que voltou resolve o último
+ * aviso dela, reconstruindo a chave a partir do evento gravado.
+ */
+export async function registrarLoginVencido(
+  workerId: string,
+  cabecalho: string | null,
+  agora: Date,
+): Promise<void> {
+  const worker = await db.workerDaFabrica.findUnique({
+    where: { id: workerId },
+    select: { nome: true, loginVencido: true },
+  })
+  if (worker === null) return
+  const novas = [...lerContasDeclaradas(cabecalho)].sort()
+  const { venceram, voltaram } = mudancasDeLogin(worker.loginVencido, novas)
+  if (venceram.length === 0 && voltaram.length === 0) return
+  await db.workerDaFabrica.update({ where: { id: workerId }, data: { loginVencido: novas } })
+  const minuto = agora.toISOString().slice(0, 16)
+  for (const conta of venceram) {
+    await avisarUmaVez(
+      {
+        chave: `login-vencido:${conta}:${workerId}:${minuto}`,
+        titulo: `Login do Claude vencido na conta ${conta} (${worker.nome})`,
+        projeto: null,
+        href: '/fabrica/cotas',
+      },
+      agora,
+    )
+  }
+  for (const conta of voltaram) {
+    const ultimo = await db.eventoOperacional.findFirst({
+      where: {
+        tipo: 'aviso_do_plantao',
+        entidade: 'aviso',
+        entidadeId: { startsWith: `login-vencido:${conta}:${workerId}:` },
+      },
+      orderBy: { em: 'desc' },
+      select: { entidadeId: true },
+    })
+    if (ultimo) await resolverAviso(ultimo.entidadeId, agora)
+  }
 }
 
 export interface ContextoDeContas {

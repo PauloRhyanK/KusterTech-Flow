@@ -26,6 +26,7 @@ import {
   ehExecucaoDeDesenho,
   guardarDesenhoDaExecucao,
   registrarContas,
+  registrarLoginVencido,
   registrarToolkit,
   autenticarWorker,
   pegarTarefa,
@@ -220,6 +221,8 @@ export async function pedirTarefa(
   contas: string | null = null,
   /** `X-Fabrica-Isolamento`: `caixa` quando o agente roda em contêiner (o login do aparelho serve a vários workers). */
   isolamento: string | null = null,
+  /** `X-Fabrica-Login-Vencido`: contas cujo login venceu; sem o cabeçalho, nenhuma. */
+  loginVencido: string | null = null,
 ): Promise<Saida<200 | 401 | 500>> {
   try {
     const worker = await autenticarWorker(authorization)
@@ -235,6 +238,7 @@ export async function pedirTarefa(
     const faltando = lerToolkit(toolkit)
     await registrarToolkit(worker.id, faltando)
     await registrarContas(worker.id, contas, agora, isolamento)
+    await registrarLoginVencido(worker.id, loginVencido, agora)
     const bloqueado = (perfil: string) => bloqueia(faltando, perfil)
     // `estudio`: o worker roda o turno de conversa do Estúdio; ele vem antes de tudo (o dono está na
     // conversa), mas nada em execução é interrompido (decisão 4)

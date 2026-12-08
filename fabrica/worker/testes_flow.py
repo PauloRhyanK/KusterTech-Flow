@@ -137,6 +137,13 @@ class ClienteFlowTest(unittest.TestCase):
         c.pedir_tarefa()
         self.assertNotIn("X-Fabrica-Contas", t.chamadas[2][2])
 
+    def test_pedido_de_tarefa_leva_contas_com_login_vencido(self):
+        c, t = cliente((200, {"tarefa": None}), (200, {"tarefa": None}))
+        c.pedir_tarefa(login_vencido="fabrica-reserva,fabrica")
+        self.assertEqual(t.chamadas[0][2]["X-Fabrica-Login-Vencido"], "fabrica-reserva,fabrica")
+        c.pedir_tarefa(login_vencido="")
+        self.assertNotIn("X-Fabrica-Login-Vencido", t.chamadas[1][2])
+
     def test_sem_tarefa_devolve_none(self):
         c, _ = cliente((200, {"tarefa": None}))
         self.assertIsNone(c.pedir_tarefa())

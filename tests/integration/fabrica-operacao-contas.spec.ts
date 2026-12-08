@@ -1,4 +1,7 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
+
+const enviar = vi.fn()
+vi.mock('@/modules/avisos/telegram', () => ({ enviarTelegram: (...a: unknown[]) => enviar(...a) }))
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
@@ -34,6 +37,8 @@ let token1: string
 
 beforeEach(async () => {
   await limparBanco()
+  enviar.mockReset()
+  enviar.mockResolvedValue('enviado')
   const usuario = await criarUsuario({
     email: 'admin-contas@local.test',
     nome: 'Admin Contas',
@@ -135,6 +140,36 @@ describe('contas de execução (P3b)', () => {
       conta: 'fabrica',
       contaPrevista: 'fabrica',
     })
+  })
+
+  test('login vencido: grava a coluna, avisa uma vez e, quando a conta volta, resolve o aviso', async () => {
+    const pedir = (agora: Date, vencido: string | null) =>
+      pedirTarefa(`Bearer ${token1}`, agora, null, null, 'fabrica', null, vencido)
+    await pedir(AGORA, 'fabrica-reserva, MAIÚSCULA')
+    expect(
+      (await db.workerDaFabrica.findUniqueOrThrow({ where: { id: w1 } })).loginVencido,
+    ).toEqual(['fabrica-reserva'])
+    const avisos = () => db.eventoOperacional.findMany({ where: { tipo: 'aviso_do_plantao' } })
+    expect(await avisos()).toHaveLength(1)
+    expect((await avisos())[0]!.entidadeId).toBe(
+      `login-vencido:fabrica-reserva:${w1}:2026-12-01T15:00`,
+    )
+    expect(enviar).toHaveBeenCalledTimes(1)
+
+    await pedir(depois(2), 'fabrica-reserva')
+    expect(await avisos()).toHaveLength(1)
+    expect(enviar).toHaveBeenCalledTimes(1)
+
+    await pedir(depois(5), null)
+    expect(
+      (await db.workerDaFabrica.findUniqueOrThrow({ where: { id: w1 } })).loginVencido,
+    ).toEqual([])
+    const resolvidos = await db.eventoOperacional.findMany({ where: { tipo: 'aviso_resolvido' } })
+    expect(resolvidos.map((e) => e.entidadeId)).toEqual([
+      `login-vencido:fabrica-reserva:${w1}:2026-12-01T15:00`,
+    ])
+    await pedir(depois(6), null)
+    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_resolvido' } })).toBe(1)
   })
 
   test('pedirTarefa não entrega tarefa de conta não declarada', async () => {

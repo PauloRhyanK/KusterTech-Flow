@@ -18,6 +18,17 @@ export function lerContasDeclaradas(cabecalho: string | null): Set<string> {
   return contas
 }
 
+/** O que mudou no login das contas entre o último pedido do worker e este (`antes` e `agora`: contas com login vencido). */
+export function mudancasDeLogin(
+  antes: readonly string[],
+  agora: readonly string[],
+): { venceram: string[]; voltaram: string[] } {
+  return {
+    venceram: agora.filter((c) => !antes.includes(c)),
+    voltaram: antes.filter((c) => !agora.includes(c)),
+  }
+}
+
 export interface ContasDeUmWorker {
   id: string
   contas: readonly string[]

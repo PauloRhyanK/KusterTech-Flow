@@ -338,7 +338,7 @@ class Worker:
             self._reenviar_conserto()
             tarefa = self.flow.pedir_tarefa(
                 self.toolkit.valor() if self.toolkit else None, teste=qa.capacidade(self.config),
-                contas=self.contas_declaradas(),
+                contas=self.contas_declaradas(), login_vencido=self.contas_com_login_vencido(),
             )
         except flow_.FlowIndisponivel:
             return "flow_indisponivel"
@@ -442,6 +442,10 @@ class Worker:
             self._contas_boas = frozenset(boas) if responderam else frozenset(self.contas)
             self._contas_conferidas_em = time.monotonic()
         return self._contas_declaradas
+
+    def contas_com_login_vencido(self) -> str:
+        """As contas cujo login venceu numa tarefa e ainda estão na espera, para o Flow avisar o dono."""
+        return ",".join(c for c in list(self._login_vencido) if self._com_login_vencido(c))
 
     def _com_login_vencido(self, chave: str) -> bool:
         quando = self._login_vencido.get(chave)

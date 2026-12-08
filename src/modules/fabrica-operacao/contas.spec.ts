@@ -4,6 +4,7 @@ import {
   modeloMaisForte,
   lerContasDeclaradas,
   lerModeloEscolhido,
+  mudancasDeLogin,
   opcoesDaFila,
   opcoesDeModelo,
   rotuloDoModeloEscolhido,
@@ -296,5 +297,14 @@ describe('contasDeCadaWorker', () => {
     ])
     expect(de(disputada, 'antigo')).toEqual([])
     expect(de(disputada, 'of-2')).toEqual(['fabrica'])
+  })
+})
+
+describe('mudancasDeLogin', () => {
+  test('conta nova no vencido venceu', () => {
+    expect(mudancasDeLogin(['a'], ['a', 'b'])).toEqual({ venceram: ['b'], voltaram: [] })
+  })
+  test('conta que saiu do vencido voltou', () => {
+    expect(mudancasDeLogin(['a'], [])).toEqual({ venceram: [], voltaram: ['a'] })
   })
 })

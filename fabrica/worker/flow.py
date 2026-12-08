@@ -176,11 +176,13 @@ class ClienteFlow:
             raise FlowIndisponivel(f"POST captura: HTTP {status}")
 
     def pedir_tarefa(
-        self, toolkit: str | None = None, teste: str | None = None, contas: str | None = None
+        self, toolkit: str | None = None, teste: str | None = None, contas: str | None = None,
+        login_vencido: str | None = None,
     ) -> dict | None:
         """`toolkit`: o que o worker conferiu (`ok` ou perfis com ferramenta faltando); None não manda.
         `teste`: a capacidade do teste no navegador (`teste=dono/repo;...`), se configurado.
-        `contas`: as contas com login de assinatura conferido (P3), separadas por vírgula; None não manda."""
+        `contas`: as contas com login de assinatura conferido (P3), separadas por vírgula; None não manda.
+        `login_vencido`: as contas cujo login venceu numa tarefa; vazio ou None não manda."""
         if self._so_estudio:
             extras = {"X-Fabrica-Capacidades": CAPACIDADES_SO_ESTUDIO}
         else:
@@ -189,6 +191,8 @@ class ClienteFlow:
             extras["X-Fabrica-Toolkit"] = toolkit
         if contas is not None:
             extras["X-Fabrica-Contas"] = contas
+        if login_vencido:
+            extras["X-Fabrica-Login-Vencido"] = login_vencido
         if self._isolamento:
             extras["X-Fabrica-Isolamento"] = self._isolamento
         _, r = self._post("/api/fabrica/operacao/tarefas", None, (200,), extras=extras)

@@ -164,3 +164,13 @@ describe('avisarDoPlantao', () => {
     expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_do_plantao' } })).toBe(1)
   })
 })
+
+describe('resolverAviso', () => {
+  test('grava aviso_resolvido uma vez só', async () => {
+    const { resolverAviso } = await import('@/modules/avisos/service')
+    await resolverAviso('plantao-1', agora)
+    await resolverAviso('plantao-1', agora)
+    const eventos = await db.eventoOperacional.findMany({ where: { tipo: 'aviso_resolvido' } })
+    expect(eventos.map((e) => e.entidadeId)).toEqual(['plantao-1'])
+  })
+})

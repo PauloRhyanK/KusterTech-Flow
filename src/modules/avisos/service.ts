@@ -32,3 +32,22 @@ export async function avisarUmaVez(a: AvisoDoPlantao, agora: Date): Promise<'nov
   await enviarTelegram(textoDoAviso(a, process.env.FLOW_URL_PUBLICA ?? ''))
   return 'novo'
 }
+
+/** Registra que o aviso `chave` deixou de valer. Idempotente: chamar de novo não grava outro evento. */
+export async function resolverAviso(chave: string, agora: Date): Promise<void> {
+  try {
+    await db.eventoOperacional.create({
+      data: {
+        idExterno: `aviso-resolvido:${chave}`,
+        entidade: 'aviso',
+        entidadeId: chave,
+        tipo: 'aviso_resolvido',
+        origem: 'flow',
+        dados: {},
+        em: agora,
+      },
+    })
+  } catch (erro) {
+    if (!ehUnicoRepetido(erro)) throw erro
+  }
+}

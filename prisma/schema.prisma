@@ -1742,6 +1742,8 @@ model WorkerDaFabrica {
   /// Contas com login conferido que o worker declarou no último pedido (P3): `{ contas: string[] | null, em }`.
   /// `contas: null`: worker antigo, sem o cabeçalho `X-Fabrica-Contas` (vale só `fabrica`).
   contas        Json?
+  /// Contas cujo login venceu, como o worker disse no último pedido (`X-Fabrica-Login-Vencido`).
+  loginVencido  String[]              @default([])
   revogadoEm    DateTime?
   /// O aparelho (oficina, Mac, VPS) onde o worker roda; `null`: worker antigo, sem aparelho.
   aparelhoId    String?
