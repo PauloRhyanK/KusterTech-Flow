@@ -2,6 +2,8 @@ import { afterAll, beforeEach, describe, expect, test } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { receberRodadaDaNoite, rodadasVermelhas } from '@/modules/fabrica-operacao/rodada-service'
+import { obterPilha } from '@/modules/decidir/queries'
+import { pegarTurno, receberResultadoDoTurno } from '@/modules/fabrica-operacao/planejamento'
 import { criarWorker } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
@@ -10,6 +12,7 @@ const AGORA = new Date('2026-12-06T22:10:00.000-03:00')
 const SHA1 = 'a'.repeat(40)
 const SHA2 = 'b'.repeat(40)
 let token: string
+let workerId: string
 let admin: Sujeito
 
 beforeEach(async () => {
@@ -36,7 +39,9 @@ beforeEach(async () => {
       catalogadoEm: AGORA,
     } as never,
   })
-  token = (await criarWorker(admin, 'oficina-1')).token
+  const worker = await criarWorker(admin, 'oficina-1')
+  token = worker.token
+  workerId = worker.id
 })
 
 afterAll(async () => {
@@ -65,6 +70,78 @@ const vermelha = (sha: string, saida = 'linha 1\nFAIL tests/integration/x.spec.t
 })
 
 const demandas = () => db.demanda.findMany({ orderBy: { criadaEm: 'asc' } })
+
+describe('conserto da rodada da noite (D92)', () => {
+  test('conserto da rodada é aprovado pela política com crítico "ajustar"', async () => {
+    const r = await enviar(vermelha(SHA1))
+    const demandaId = (r.corpo as { demandaId: string }).demandaId
+    let n = 0
+    const responder = (turnoId: string, saida: unknown, em: Date) =>
+      receberResultadoDoTurno(
+        workerId,
+        {
+          idExterno: `r-${++n}`,
+          turnoId,
+          geracao: 1,
+          resultado: { tipo: 'turno', modelo: 'opus', saida },
+        },
+        em,
+      )
+    const t1 = await pegarTurno(workerId, AGORA)
+    await responder(
+      t1!.execucaoId,
+      {
+        tipo: 'plano',
+        resumo: 'Conserto do teste que quebrou.',
+        conteudo: {
+          objetivo: 'Voltar a suíte ao verde.',
+          entregas: ['Teste consertado'],
+          foraDoEscopo: [],
+          riscos: [],
+          criterios: ['A suíte passa'],
+          suposicoes: [],
+          estimativa: { etapas: 1, horas: 1, cota: 'baixa' },
+          triagem: { risco: 'baixo' },
+          reutilizacao: [],
+          decisoes: [],
+        },
+        etapas: [
+          {
+            chave: 'conserto',
+            tipo: 'implementacao',
+            papel: 'engenheiro',
+            instrucoes: 'Conserte o teste.',
+            verificacao: 'pnpm test:integration',
+            repositorioId: (await db.demanda.findUniqueOrThrow({ where: { id: demandaId } }))
+              .repositorioId,
+            arquivos: ['src/conserto/**'],
+            dependeDe: [],
+            prioridade: 0,
+          },
+        ],
+      },
+      new Date(AGORA.getTime() + 60_000),
+    )
+    const t2 = await pegarTurno(workerId, new Date(AGORA.getTime() + 120_000))
+    await responder(
+      t2!.execucaoId,
+      {
+        veredito: 'ajustar',
+        resumo: 'falta detalhe',
+        achados: [{ gravidade: 'alta', texto: 'Falta cobrir o caso limite.' }],
+      },
+      new Date(AGORA.getTime() + 180_000),
+    )
+    const rev = await db.revisaoDoPlano.findFirstOrThrow({ where: { plano: { demandaId } } })
+    expect(rev).toMatchObject({
+      estado: 'aprovada',
+      aprovadaPelaPolitica: true,
+      aprovadaPorId: null,
+    })
+    const pilha = await obterPilha(admin, new Date(AGORA.getTime() + 240_000))
+    expect(pilha.itens.filter((i) => i.tipo === 'planejamento')).toHaveLength(0)
+  })
+})
 
 describe('rodada da noite: o worker manda o resultado da suíte inteira sobre o main', () => {
   test('sem o token do worker é recusado', async () => {

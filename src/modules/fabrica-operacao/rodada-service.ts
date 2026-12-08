@@ -1,4 +1,5 @@
 /** Recepção da rodada da noite (`POST /api/fabrica/operacao/rodadas`): registra e, se vermelha, abre a demanda. */
+import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { abrirDemanda } from '@/modules/demandas/service'
@@ -159,6 +160,14 @@ export async function receberRodadaDaNoite(
     log.error({ erro: resumirErroParaLog(erro) }, 'recepção da rodada da noite falhou')
     return { status: 500, corpo: { erro: 'Falha interna.' } }
   }
+}
+
+/** A demanda nasceu de uma rodada vermelha da noite (o evento `rodada_vermelha` guarda o id dela). */
+export async function ehDaRodadaDaNoite(tx: Prisma.TransactionClient, demandaId: string) {
+  const eventos = await tx.eventoOperacional.count({
+    where: { tipo: 'rodada_vermelha', dados: { path: ['demandaId'], equals: demandaId } },
+  })
+  return eventos > 0
 }
 
 /**
