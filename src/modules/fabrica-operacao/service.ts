@@ -2115,15 +2115,6 @@ async function aplicarResultadoDeGate(
   })
 }
 
-/**
- * Uma tarefa por chamada. Primeiro, uma execução com reserva vencida (para reconciliar); depois, uma etapa
- * elegível que não colide com nenhuma em curso. A admissão é serializada por trava de transação: dois
- * workers ao mesmo tempo nunca levam a mesma etapa.
- */
-/**
- * A próxima tarefa para o worker. `bloqueado(perfil)`: o worker não tem as ferramentas daquele perfil
- * (toolkit do M4e); nenhuma tarefa desse perfil é oferecida a ele.
- */
 /** Workers vivos e execuções longas em curso (as de PR de sessão à parte), para `reserva-de-gates.ts`. */
 async function ocupacaoDaFrota(
   tx: Tx,
@@ -2152,6 +2143,15 @@ async function ocupacaoDaFrota(
   return { vivos, emCurso, deSessao }
 }
 
+/**
+ * Uma tarefa por chamada. Primeiro, uma execução com reserva vencida (para reconciliar); depois, uma etapa
+ * elegível que não colide com nenhuma em curso. A admissão é serializada por trava de transação: dois
+ * workers ao mesmo tempo nunca levam a mesma etapa.
+ */
+/**
+ * A próxima tarefa para o worker. `bloqueado(perfil)`: o worker não tem as ferramentas daquele perfil
+ * (toolkit do M4e); nenhuma tarefa desse perfil é oferecida a ele.
+ */
 export async function pegarTarefa(
   workerId: string,
   agora: Date,

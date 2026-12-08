@@ -113,8 +113,8 @@ export async function receberPrsDeSessao(
       const padrao = await fonte.lerCabecaDoBranchPadrao(repo)
       for (const pr of prs) {
         if (pr.base !== padrao.branch) continue
-        const direto = numerosDiretos.has(pr.numero)
         try {
+          const direto = numerosDiretos.has(pr.numero) && !(await aFabricaJaMexeu(pr))
           if (await receberUm(fonte, repo, repo.projetoId!, pr, agora, direto)) entraram++
           if (direto) await aprovarPelaSessao(pr)
         } catch (erro) {
@@ -132,6 +132,36 @@ export async function receberPrsDeSessao(
     }
   }
   return { entraram }
+}
+
+/**
+ * O agente da Fábrica já rodou neste PR (conflito ou correção): o head pode ter commit que a sessão não revisou,
+ * então o `fila-direta` deixa de valer e o PR passa pelo revisor, mesmo com pushes posteriores.
+ */
+async function aFabricaJaMexeu(pr: PrComRotulo): Promise<boolean> {
+  const execucao = await db.execucaoOperacional.findFirst({
+    where: { finalidade: 'executar', etapa: { externa: true, prUrl: pr.urlHtml } },
+    select: { id: true },
+  })
+  return execucao !== null
+}
+
+/** Tira o PR da fila: os dois rótulos, um de cada vez (o que o PR não tem pode fazer o GitHub recusar). */
+export async function tirarRotulosDaFila(
+  fonte: FonteGitHub,
+  repo: RefRepositorio,
+  numero: number,
+): Promise<void> {
+  for (const rotulo of [ROTULO_DA_FILA, ROTULO_DIRETO]) {
+    try {
+      await fonte.removerRotulo(repo, numero, rotulo)
+    } catch (erro) {
+      log.warn(
+        { repo: repo.nomeCompleto, numero, rotulo, erro: resumirErroParaLog(erro) },
+        'fila de sessão: falha ao remover o rótulo',
+      )
+    }
+  }
 }
 
 /**
@@ -181,7 +211,7 @@ async function receberUm(
     if (count === 0) return false
     try {
       await fonte.comentarNoPr(repo, pr.numero, lida.recusa)
-      await fonte.removerRotulo(repo, pr.numero, ROTULO_DA_FILA)
+      await tirarRotulosDaFila(fonte, repo, pr.numero)
     } catch (erro) {
       log.warn(
         { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },

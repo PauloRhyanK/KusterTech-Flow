@@ -128,8 +128,11 @@ class FonteFalsa {
   async comentarNoPr(_ref: unknown, numero: number, corpo: string) {
     this.comentarios.push({ numero, corpo })
   }
-  async removerRotulo(_ref: unknown, numero: number) {
-    this.rotulosRemovidos.push(numero)
+  /** Os nomes removidos, na ordem; `rotulosRemovidos` conta uma vez por saída (pelo rótulo `fila`). */
+  nomesRemovidos: string[] = []
+  async removerRotulo(_ref: unknown, numero: number, rotulo: string) {
+    this.nomesRemovidos.push(rotulo)
+    if (rotulo === 'fila') this.rotulosRemovidos.push(numero)
   }
 }
 
@@ -755,6 +758,7 @@ describe('selo e saída da fila (F2b)', () => {
     ])
     expect(motivos).toMatch(/falta teste/)
     expect(f.rotulosRemovidos).toEqual([12])
+    expect(f.nomesRemovidos).toEqual(['fila', 'fila-direta'])
     expect(f.fechados).toEqual([])
   })
 
@@ -1061,5 +1065,27 @@ describe('rótulo fila-direta: a sessão já revisou (D89)', () => {
     await receberPrsDeSessao(como(f), AGORA)
     await receberPrsDeSessao(como(f), AGORA)
     expect((await revisoes(e!.id)).map((r) => r.sha).sort()).toEqual([SHA, NOVO].sort())
+  })
+
+  test('commit do agente da Fábrica no ramo da sessão passa pelo revisor', async () => {
+    const f = new FonteFalsa()
+    f.direto = true
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await db.execucaoOperacional.create({
+      data: {
+        etapaId: e!.id,
+        tentativa: 1,
+        papel: 'engenheiro',
+        finalidade: 'executar',
+        iniciadaEm: AGORA,
+        encerradaEm: AGORA,
+      },
+    })
+    const DA_FABRICA = 'c3'.repeat(20)
+    f.pr = { ...f.pr!, head: DA_FABRICA }
+    await db.etapaOperacional.update({ where: { id: e!.id }, data: { headSha: DA_FABRICA } })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await revisoes(e!.id)).map((r) => r.sha)).toEqual([SHA])
   })
 })

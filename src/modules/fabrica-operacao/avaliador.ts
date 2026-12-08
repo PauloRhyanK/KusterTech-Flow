@@ -23,7 +23,7 @@ import {
   type TipoDaEtapa,
 } from './etapas'
 import { arquivosQueARevisaoPede, decidirGates, verificacaoDoGate } from './gates-da-etapa'
-import { ROTULO_DA_FILA } from './fila-de-sessao'
+import { tirarRotulosDaFila } from './fila-de-sessao'
 import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
@@ -662,7 +662,7 @@ export { comentarioDaSaida }
 
 /**
  * F2b: o PR de sessão reprovado (etapa externa cancelada pelos gates) recebe o comentário com os motivos e perde
- * o rótulo `fila`, uma vez por head (evento `pr_saiu_da_fila:<etapa>:<head>`). O PR fica aberto: é da sessão.
+ * os rótulos `fila` e `fila-direta`, uma vez por head (evento `pr_saiu_da_fila:<etapa>:<head>`). O PR fica aberto: é da sessão.
  */
 const INCLUDE_DA_PARADA = {
   repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
@@ -822,7 +822,7 @@ async function tirarDaFilaOsReprovados(fonte: FonteGitHub, agora: Date): Promise
         numero,
         comentarioDaSaida(motivos, e.pedidoDeCorrecao),
       )
-      await fonte.removerRotulo(e.repositorio, numero, ROTULO_DA_FILA)
+      await tirarRotulosDaFila(fonte, e.repositorio, numero)
     } catch (erro) {
       log.warn(
         { etapaId: e.id, erro: resumirErroParaLog(erro) },
