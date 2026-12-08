@@ -4,16 +4,21 @@ import { podeVerVisaoGlobal } from '@/modules/clientes/model'
 import {
   classeDoItem,
   hrefDoItem,
+  separarPilha,
   type ClasseDoItem,
   type ItemDaPilha,
 } from '@/modules/decidir/model'
+import { tituloDoLoginVencido } from '@/modules/fabrica-operacao/contas'
 import type { CartaoDeCota } from '@/modules/fabrica-operacao/cotas'
 import type { IdeiaNaCentral } from '@/modules/estudio/queries'
 import type { FeatureDaVisao, SituacaoDaFilha } from '@/modules/estudio/visao'
 
-/** O Início A é de quem vê tudo e lê o desenvolvimento; os outros ficam com o Início de antes. */
-export function usaInicioA(sujeito: Sujeito): boolean {
-  return podeVerVisaoGlobal(sujeito) && autorizar(sujeito, 'desenvolvimento.ler')
+/**
+ * O Início A é de quem vê tudo e lê o desenvolvimento, com o Decidir ligado (sem ele, "nada espera você" não seria
+ * verdade); os outros ficam com o Início de antes.
+ */
+export function usaInicioA(sujeito: Sujeito, decidirAtivo: boolean): boolean {
+  return decidirAtivo && podeVerVisaoGlobal(sujeito) && autorizar(sujeito, 'desenvolvimento.ler')
 }
 
 export type SegmentoDoPlano = 'feito' | 'andando' | 'pendente'
@@ -67,6 +72,9 @@ export interface EntradaDoInicioA {
   noArHojeFalhou?: boolean
   resolveuFalhou?: boolean
   cotas: readonly Pick<CartaoDeCota, 'rotulo' | 'tokens7d' | 'estado'>[]
+  /** As contas que algum worker não revogado diz estar com o login vencido agora (I5). */
+  loginVencido?: readonly { chave: string; rotulo: string; executor: string; tipo: string }[]
+  loginVencidoFalhou?: boolean
 }
 
 const MAX_CONVERSANDO = 5
@@ -109,23 +117,25 @@ function planoAndando(f: FeatureDaVisao): InicioA['planos'][number] {
 }
 
 export function montarInicioA(e: EntradaDoInicioA): InicioA {
-  const esperaVoce: InicioA['esperaVoce'] = []
-  const plantaoNaoConseguiu: InicioA['placar']['plantaoNaoConseguiu'] = []
-  for (const i of e.pilha) {
-    const classe = classeDoItem(i)
-    if (classe === 'tecnico') {
-      plantaoNaoConseguiu.push({ id: i.chave, titulo: i.titulo, href: hrefDoItem(i) })
-    } else {
-      esperaVoce.push({
-        id: i.chave,
-        titulo: i.titulo,
-        classe,
-        href: hrefDoItem(i),
-        projeto: i.projeto,
-        contexto: i.linha,
-      })
-    }
-  }
+  // a mesma separação do Decidir: o que ainda está em andamento (conserto da publicação) não é de ninguém
+  const { doDono, doPlantao } = separarPilha(e.pilha)
+  const esperaVoce: InicioA['esperaVoce'] = doDono.map((i) => ({
+    id: i.chave,
+    titulo: i.titulo,
+    classe: classeDoItem(i) as Exclude<ClasseDoItem, 'tecnico'>,
+    href: hrefDoItem(i),
+    projeto: i.projeto,
+    contexto: i.linha,
+  }))
+  const plantaoNaoConseguiu: InicioA['placar']['plantaoNaoConseguiu'] = [
+    ...doPlantao.map((i) => ({ id: i.chave, titulo: i.titulo, href: hrefDoItem(i) })),
+    // o login vencido some quando nenhum worker não revogado tem mais a conta na coluna
+    ...(e.loginVencido ?? []).map((c) => ({
+      id: `login-vencido:${c.chave}`,
+      titulo: tituloDoLoginVencido(c),
+      href: '/fabrica/cotas',
+    })),
+  ]
 
   // plano todo no ar ou encerrado não está "andando"
   const planos = e.features
@@ -149,7 +159,7 @@ export function montarInicioA(e: EntradaDoInicioA): InicioA {
       plantaoResolveuHoje: e.plantaoResolveuHoje,
       noArHojeFalhou: e.noArHojeFalhou ?? false,
       resolveuFalhou: e.resolveuFalhou ?? false,
-      plantaoFalhou: e.esperaVoceFalhou ?? false,
+      plantaoFalhou: (e.esperaVoceFalhou ?? false) || (e.loginVencidoFalhou ?? false),
       plantaoNaoConseguiu,
       cotas: e.cotas.map((c) => ({ conta: c.rotulo, tokens7d: c.tokens7d, estado: c.estado })),
     },

@@ -7,7 +7,10 @@ import { obterPilha, resolvidosSozinhosHoje } from '@/modules/decidir/queries'
 import { listarIdeias } from '@/modules/estudio/queries'
 import { obterVisaoDasFeatures } from '@/modules/estudio/visao-queries'
 import { inicioDoDiaEmSaoPaulo } from '@/modules/fabrica-operacao/falhas'
-import { cartoesDasCotas } from '@/modules/fabrica-operacao/queries-das-cotas'
+import {
+  cartoesDasCotas,
+  contasComLoginVencido,
+} from '@/modules/fabrica-operacao/queries-das-cotas'
 import { montarInicioA, type EntradaDoInicioA, type InicioA } from './inicio-a-model'
 
 export type { InicioA } from './inicio-a-model'
@@ -40,41 +43,53 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
   const verEstudio = moduloAtivo('estudio') && leDesenvolvimento
   const verOperacao = moduloAtivo('fabrica-operacao') && leDesenvolvimento
 
-  const [pilha, visao, ideias, noArHoje, resolvidos, retentadas, cotas] = await Promise.all([
-    ou(
-      verDecidir,
-      [] as EntradaDoInicioA['pilha'],
-      async () => {
-        const p = await obterPilha(sujeito, agora)
-        return [...p.doDono, ...p.doPlantao]
-      },
-      'pilha',
-    ),
-    ou(
-      verEstudio,
-      [] as EntradaDoInicioA['features'],
-      async () => (await obterVisaoDasFeatures(sujeito, agora)).features.map((x) => x.feature),
-      'features',
-    ),
-    ou(verEstudio, [] as EntradaDoInicioA['ideias'], () => listarIdeias(sujeito, agora), 'ideias'),
-    ou(
-      moduloAtivo('demandas') && leDesenvolvimento,
-      0,
-      () => db.demanda.count({ where: { noArEm: { gte: desde } } }),
-      'no-ar-hoje',
-    ),
-    ou(verOperacao, 0, () => resolvidosSozinhosHoje(agora), 'resolvidos-sozinhos'),
-    ou(
-      moduloAtivo('fila-de-publicacao') && leDesenvolvimento,
-      0,
-      () =>
-        db.pedidoDePublicacao.count({
-          where: { estado: 'PUBLICADO', tentativa: { gt: 0 }, concluidoEm: { gte: desde } },
-        }),
-      'publicacoes-retentadas',
-    ),
-    ou(verOperacao, [] as EntradaDoInicioA['cotas'], () => cartoesDasCotas(agora), 'cotas'),
-  ])
+  const [pilha, visao, ideias, noArHoje, resolvidos, retentadas, cotas, loginVencido] =
+    await Promise.all([
+      ou(
+        verDecidir,
+        [] as EntradaDoInicioA['pilha'],
+        async () => {
+          const p = await obterPilha(sujeito, agora)
+          return [...p.doDono, ...p.doPlantao]
+        },
+        'pilha',
+      ),
+      ou(
+        verEstudio,
+        [] as EntradaDoInicioA['features'],
+        async () => (await obterVisaoDasFeatures(sujeito, agora)).features.map((x) => x.feature),
+        'features',
+      ),
+      ou(
+        verEstudio,
+        [] as EntradaDoInicioA['ideias'],
+        () => listarIdeias(sujeito, agora),
+        'ideias',
+      ),
+      ou(
+        moduloAtivo('demandas') && leDesenvolvimento,
+        0,
+        () => db.demanda.count({ where: { noArEm: { gte: desde } } }),
+        'no-ar-hoje',
+      ),
+      ou(verOperacao, 0, () => resolvidosSozinhosHoje(agora), 'resolvidos-sozinhos'),
+      ou(
+        moduloAtivo('fila-de-publicacao') && leDesenvolvimento,
+        0,
+        () =>
+          db.pedidoDePublicacao.count({
+            where: { estado: 'PUBLICADO', tentativa: { gt: 0 }, concluidoEm: { gte: desde } },
+          }),
+        'publicacoes-retentadas',
+      ),
+      ou(verOperacao, [] as EntradaDoInicioA['cotas'], () => cartoesDasCotas(agora), 'cotas'),
+      ou(
+        verOperacao,
+        [] as NonNullable<EntradaDoInicioA['loginVencido']>,
+        () => contasComLoginVencido(),
+        'login-vencido',
+      ),
+    ])
 
   return montarInicioA({
     pilha: pilha.valor,
@@ -87,5 +102,7 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
     planosFalhou: visao.falhou || ideias.falhou,
     noArHojeFalhou: noArHoje.falhou,
     resolveuFalhou: resolvidos.falhou || retentadas.falhou,
+    loginVencido: loginVencido.valor,
+    loginVencidoFalhou: loginVencido.falhou,
   })
 }

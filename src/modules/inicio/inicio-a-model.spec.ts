@@ -124,6 +124,51 @@ describe('montarInicioA', () => {
     ])
   })
 
+  it('conta com login vencido entra no "plantão não conseguiu", com o link das cotas', () => {
+    const r = montarInicioA({
+      ...base,
+      pilha: [tecnico],
+      loginVencido: [
+        {
+          chave: 'fabrica-reserva',
+          rotulo: 'Claude reserva',
+          executor: 'claude',
+          tipo: 'assinatura',
+        },
+        { chave: 'fabrica-api', rotulo: 'Chave', executor: 'claude', tipo: 'api' },
+      ],
+    })
+    expect(r.placar.plantaoNaoConseguiu).toEqual([
+      { id: 'tec', titulo: 'Loja Beta parou', href: '/publicacao' },
+      {
+        id: 'login-vencido:fabrica-reserva',
+        titulo: 'Login vencido na conta Claude reserva',
+        href: '/fabrica/cotas',
+      },
+      {
+        id: 'login-vencido:fabrica-api',
+        titulo: 'Chave de API recusada na conta Chave',
+        href: '/fabrica/cotas',
+      },
+    ])
+  })
+
+  it('falha ao ler o login vencido marca o plantão como não confiável', () => {
+    expect(montarInicioA({ ...base, loginVencidoFalhou: true }).placar.plantaoFalhou).toBe(true)
+  })
+
+  it('o conserto da publicação em andamento não é do dono nem do plantão', () => {
+    const andando = item({
+      chave: 'and',
+      tipo: 'publicacao',
+      titulo: 'Loja Beta: a publicação falhou',
+      ref: { tipo: 'publicacao', repositorioId: 'r', avisoId: 'falhou-r', tom: 'atencao' },
+    })
+    const r = montarInicioA({ ...base, pilha: [andando] })
+    expect(r.esperaVoce).toEqual([])
+    expect(r.placar.plantaoNaoConseguiu).toEqual([])
+  })
+
   it('feature com situacao encerrada não entra em planos', () => {
     const r = montarInicioA({
       ...base,
@@ -177,13 +222,16 @@ describe('usaInicioA', () => {
     papeis: [{ papel, clienteId }],
   })
   it('admin global usa o Início A', () => {
-    expect(usaInicioA(com('ADMIN', null))).toBe(true)
+    expect(usaInicioA(com('ADMIN', null), true)).toBe(true)
+  })
+  it('sem o módulo do Decidir, fica com o Início antigo ("nada espera você" não seria verdade)', () => {
+    expect(usaInicioA(com('ADMIN', null), false)).toBe(false)
   })
   it('aprovador global sem desenvolvimento.ler fica com o Início antigo', () => {
-    expect(usaInicioA(com('APROVADOR', null))).toBe(false)
+    expect(usaInicioA(com('APROVADOR', null), true)).toBe(false)
   })
   it('quem vê só um cliente fica com o Início antigo', () => {
-    expect(usaInicioA(com('LEITOR', 'c1'))).toBe(false)
+    expect(usaInicioA(com('LEITOR', 'c1'), true)).toBe(false)
   })
   it('as flags de falha vêm da entrada e começam em falso', () => {
     expect(montarInicioA(base)).toMatchObject({ esperaVoceFalhou: false, planosFalhou: false })

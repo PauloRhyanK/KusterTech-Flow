@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { obterSessao } from '@/lib/auth/sessao'
+import { moduloAtivo } from '@/lib/modulos'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
 import { usaInicioA } from '@/modules/inicio/inicio-a-model'
 import { obterInicioA } from '@/modules/inicio/inicio-a'
@@ -25,7 +26,7 @@ export default async function PaginaInicio() {
   const agora = new Date()
 
   // Quem vê só os próprios clientes continua com o Início deles (espera + projetos).
-  if (!usaInicioA(sujeito)) {
+  if (!usaInicioA(sujeito, moduloAtivo('decidir'))) {
     const inicio = await obterInicio(sujeito, agora)
     return (
       <div className="space-y-6">
