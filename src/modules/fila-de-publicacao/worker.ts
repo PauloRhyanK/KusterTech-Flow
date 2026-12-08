@@ -1161,36 +1161,113 @@ async function dispararNovasTentativas(
     orderBy: { criadoEm: 'asc' },
   })
   for (const anterior of vencidos) {
-    const maisNovo = await db.pedidoDePublicacao.findFirst({
-      where: {
-        repositorioId,
-        estado: { in: [...PENDENTES] },
-        atendidoPorId: null,
-        criadoEm: { gt: anterior.criadoEm },
-      },
-      select: { id: true },
-    })
-    if (maisNovo === null) {
-      await registrarChegada(
-        repositorioId,
-        { sistema: true },
-        {
-          commit: anterior.commit ?? undefined,
-          modo: anterior.modo === 'LOTE' ? 'lote' : 'imediato',
-          descricao: anterior.descricao ?? undefined,
+    try {
+      const fundidos = (
+        await db.pedidoDePublicacao.findMany({
+          where: { atendidoPorId: anterior.id, estado: 'FALHOU' },
+          select: { id: true },
+        })
+      ).map((f) => f.id)
+      const maisNovo = await db.pedidoDePublicacao.findFirst({
+        where: {
+          repositorioId,
+          estado: { in: [...PENDENTES] },
+          atendidoPorId: null,
+          criadoEm: { gt: anterior.criadoEm },
         },
-        anterior.demandaId,
-        configuracao,
-        agora,
-        anterior.parteId,
-        { tentativa: anterior.tentativa + 1 },
+        select: { id: true },
+      })
+      if (maisNovo !== null) {
+        // O pedido mais novo assume o resultado: a parte do velho e as dos que ele atendia seguem por ele.
+        await comTrava(repositorioId, (tx) =>
+          passarParaOPedido(tx, anterior.id, fundidos, maisNovo.id, true, agora),
+        )
+      } else {
+        const chegada = await registrarChegada(
+          repositorioId,
+          { sistema: true },
+          {
+            commit: anterior.commit ?? undefined,
+            modo: anterior.modo === 'LOTE' ? 'lote' : 'imediato',
+            descricao: anterior.descricao ?? undefined,
+          },
+          anterior.demandaId,
+          configuracao,
+          agora,
+          anterior.parteId,
+          { tentativa: anterior.tentativa + 1 },
+        )
+        await comTrava(repositorioId, async (tx) => {
+          if (chegada.tipo === 'criado') {
+            await passarParaOPedido(tx, anterior.id, fundidos, chegada.id, false, agora)
+          } else if (chegada.tipo === 'dispensado' && chegada.atendidoPor !== null) {
+            await passarParaOPedido(tx, anterior.id, fundidos, chegada.atendidoPor, false, agora)
+          } else {
+            // Recusado, ou já no ar: ninguém mais vai publicar; as partes dos atendidos levam o mesmo resultado.
+            for (const id of fundidos) {
+              await marcarResultadoNaParte(
+                tx,
+                id,
+                {
+                  estado: chegada.tipo === 'recusado' ? 'RECUSADO' : 'DISPENSADO',
+                  motivo: chegada.motivo,
+                  conserto: null,
+                  conferidoContendo: false,
+                },
+                agora,
+              )
+            }
+          }
+        })
+      }
+      await db.pedidoDePublicacao.update({
+        where: { id: anterior.id },
+        data: { novaTentativaEm: null },
+      })
+    } catch (erro) {
+      // Fica agendada: o ciclo seguinte tenta de novo.
+      log.error(
+        {
+          tarefa: 'processar-fila-de-publicacao',
+          repositorioId,
+          pedidoId: anterior.id,
+          erro: resumirErroParaLog(erro),
+        },
+        'nova tentativa de publicação não pedida',
       )
     }
-    await db.pedidoDePublicacao.update({
-      where: { id: anterior.id },
-      data: { novaTentativaEm: null },
+  }
+}
+
+/**
+ * Os pedidos atendidos pelo que falhou viram repetidos do `destino` (que vai publicar e dar o resultado a todos), e,
+ * quando `incluirProprio`, a parte do pedido que falhou passa a seguir o `destino`. Sob a trava do repositório.
+ */
+async function passarParaOPedido(
+  tx: Tx,
+  anteriorId: string,
+  fundidos: readonly string[],
+  destino: string,
+  incluirProprio: boolean,
+  agora: Date,
+) {
+  if (fundidos.length > 0) {
+    await tx.pedidoDePublicacao.updateMany({
+      where: { id: { in: [...fundidos] }, estado: 'FALHOU' },
+      data: { estado: 'DISPENSADO', atendidoPorId: destino, motivo: null, concluidoEm: agora },
     })
   }
+  if (!incluirProprio || !moduloAtivo('demandas')) return
+  const partes = await tx.parteDaDemanda.findMany({
+    where: { pedidoId: anteriorId, estado: 'PUBLICANDO' },
+    select: { id: true, demandaId: true },
+  })
+  if (partes.length === 0) return
+  await travarDemandas(tx, [...new Set(partes.map((x) => x.demandaId))])
+  await tx.parteDaDemanda.updateMany({
+    where: { id: { in: partes.map((x) => x.id) }, estado: 'PUBLICANDO' },
+    data: { pedidoId: destino },
+  })
 }
 
 export async function processarFilaDePublicacao(

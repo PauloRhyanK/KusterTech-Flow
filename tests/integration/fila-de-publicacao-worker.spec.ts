@@ -1321,6 +1321,88 @@ describe('partes da demanda', () => {
     expect(await lerDemanda(d.id)).toMatchObject({ encerrada: null, naoChegouDesde: minutos(2) })
   })
 
+  describe('nova tentativa por falha de rede não deixa parte parada', () => {
+    const REDE = 'ssh: connect to host 203.0.113.10 port 22: Connection timed out'
+
+    async function falharPorRede(commit: string, em: Date) {
+      f.logs.set(f.execucaoDe(PORTAL, commit)!.id, REDE)
+      f.concluir(PORTAL, commit, 'failure')
+      return ciclo(em)
+    }
+
+    test('a nova tentativa publica e a parte a segue até no ar', async () => {
+      await comVersao()
+      const d = await demandaNoAr(portalId)
+      const p = await parte(d.id, portalId, M2)
+      const id = await pedirDaParte(portalId, M2, p)
+      await ciclo()
+      await falharPorRede(M2, minutos(2))
+      expect((await pedido(id)).estado).toBe('FALHOU')
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: id })
+
+      await ciclo(minutos(4))
+      await ciclo(minutos(4))
+      const novo = await db.pedidoDePublicacao.findFirstOrThrow({
+        where: { repositorioId: portalId, tentativa: 1 },
+      })
+      expect(novo.parteId).toBe(p.id)
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: novo.id })
+
+      f.concluir(PORTAL, M2, 'success')
+      noSite = { tipo: 'lida', commit: M2 }
+      await ciclo(minutos(6))
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+
+    test('pedido mais novo cancela a nova tentativa e a parte passa a segui-lo', async () => {
+      await comVersao()
+      const d = await demandaNoAr(portalId)
+      const p = await parte(d.id, portalId, M2)
+      const id = await pedirDaParte(portalId, M2, p)
+      await ciclo()
+      await falharPorRede(M2, minutos(2))
+      const maisNovo = await pedir(portalId, M3, { criadoEm: minutos(3) })
+      await ciclo(minutos(4))
+
+      expect((await pedido(id)).novaTentativaEm).toBeNull()
+      const parada = await lerParte(p.id)
+      expect(parada.estado).toBe('PUBLICANDO')
+      expect(parada.pedidoId).toBe(maisNovo)
+
+      await ciclo(minutos(4))
+      f.concluir(PORTAL, M3, 'success')
+      noSite = { tipo: 'lida', commit: M3 }
+      await ciclo(minutos(6))
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+
+    test('a parte de um pedido que o falho atendia não fica órfã', async () => {
+      await comVersao()
+      const a = await demandaNoAr(portalId)
+      const b = await demandaNoAr(portalId)
+      const pa = await parte(a.id, portalId, M2)
+      const pb = await parte(b.id, portalId, M3)
+      const fundido = await pedirDaParte(portalId, M2, pa)
+      const atendente = await pedirDaParte(portalId, M3, pb)
+      await ciclo()
+      expect((await pedido(fundido)).atendidoPorId).toBe(atendente)
+      await falharPorRede(M3, minutos(2))
+
+      await ciclo(minutos(4))
+      await ciclo(minutos(4))
+      const novo = await db.pedidoDePublicacao.findFirstOrThrow({
+        where: { repositorioId: portalId, tentativa: 1 },
+      })
+      expect(await pedido(fundido)).toMatchObject({ estado: 'DISPENSADO', atendidoPorId: novo.id })
+
+      f.concluir(PORTAL, M3, 'success')
+      noSite = { tipo: 'lida', commit: M3 }
+      await ciclo(minutos(6))
+      expect(await lerParte(pa.id)).toMatchObject({ estado: 'NO_AR' })
+      expect(await lerParte(pb.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+  })
+
   test('FALHOU abre conserto com demandaId e parteId e a parte fica publicando com "Consertando a publicação"', async () => {
     const d = await demandaNoAr(portalId)
     const p = await parte(d.id, portalId, M2)
