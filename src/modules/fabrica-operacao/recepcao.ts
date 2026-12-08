@@ -86,6 +86,8 @@ export const resultadoSchema = z.discriminatedUnion('tipo', [
       .string()
       .max(300)
       .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/),
+    /** A checagem rápida estourou o tempo e o PR saiu sem ela (a Saúde mostra). */
+    semChecagem: z.literal(true).optional(),
   }),
   z.strictObject({
     tipo: z.literal('sem_pr'),

@@ -21,6 +21,26 @@ export interface EtapaNoPainel {
   falhasDeAmbiente?: number
   /** Última mudança da etapa: o "desde quando" de quem espera a máquina (não há campo melhor). */
   atualizadaEm?: Date | null
+  /** A última entrega saiu sem a checagem rápida (estourou o tempo). */
+  semChecagem?: boolean
+}
+
+/**
+ * As etapas cuja última entrega (execução `executar` encerrada) saiu sem a checagem rápida. Recebe as
+ * entregas em qualquer ordem: os gates que vêm depois não contam, quem consulta já os deixa de fora.
+ */
+export function etapasSemChecagem(
+  entregas: { etapaId: string; encerradaEm: Date | null; resultado: unknown }[],
+): Set<string> {
+  const ultimas = new Map<string, { em: number; semChecagem: boolean }>()
+  for (const { etapaId, encerradaEm, resultado } of entregas) {
+    if (!encerradaEm) continue
+    const em = encerradaEm.getTime()
+    if (em <= (ultimas.get(etapaId)?.em ?? -Infinity)) continue
+    const semChecagem = (resultado as { semChecagem?: unknown } | null)?.semChecagem === true
+    ultimas.set(etapaId, { em, semChecagem })
+  }
+  return new Set([...ultimas].filter(([, u]) => u.semChecagem).map(([id]) => id))
 }
 
 export interface DadosDoPainel {
@@ -360,6 +380,14 @@ function linhasDaSaude(
           titulo: `Esperando a máquina ${duracao(e.atualizadaEm, agora)}`,
           detalhe: `${onde}: a máquina falhou ${e.falhasDeAmbiente} vezes seguidas`,
           quem: MANUTENCAO,
+        })
+      }
+      if (e.semChecagem && e.estado !== 'concluida') {
+        problemas.push({
+          nivel: 'atencao',
+          titulo: 'Entregue sem checagem rápida',
+          detalhe: `${onde}: a checagem estourou o tempo`,
+          quem: 'só aviso',
         })
       }
       if (e.estado !== 'bloqueada') continue

@@ -33,7 +33,7 @@ Em caso de conflito entre documentos, pare e registre o ponto; não escolha sile
 - `pnpm lint` — executa o ESLint
 - `pnpm format` — formata os arquivos com Prettier
 - `pnpm format:check` — verifica a formatação com Prettier
-- `pnpm typecheck` — executa a checagem de tipos do TypeScript (`tsc --noEmit`)
+- `pnpm typecheck` — executa a checagem de tipos do TypeScript (`tsc --noEmit`, com 3 GB de heap: o padrão de 2 GB estoura no verificador da Fábrica)
 - `pnpm test` — executa os testes unitários com Vitest
 - `pnpm test:integration` — executa os testes de integração
 - `pnpm e2e` — executa os testes ponta a ponta com Playwright

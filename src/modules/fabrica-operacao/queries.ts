@@ -2,7 +2,7 @@
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
-import { montarPainel, type DadosDoPainel, type Painel } from './painel'
+import { etapasSemChecagem, montarPainel, type DadosDoPainel, type Painel } from './painel'
 import { FALHAS_PARA_O_PROBLEMA_DA_MAQUINA, problemaDaMaquina } from './falhas'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
 import { voltaDaCotaClaude } from './roteamento'
@@ -42,6 +42,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
                 etapas: {
                   orderBy: [{ criadaEm: 'asc' }, { chave: 'asc' }],
                   select: {
+                    id: true,
                     chave: true,
                     papel: true,
                     estado: true,
@@ -121,6 +122,21 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
     ),
   )
 
+  // as entregas de cada etapa: os gates que vêm depois empurram a última para fora das 3 mais novas
+  const entregas = await db.execucaoOperacional.findMany({
+    where: {
+      etapaId: {
+        in: demandas.flatMap((d) =>
+          (d.planoOperacional?.revisoes[0]?.etapas ?? []).map((e) => e.id),
+        ),
+      },
+      finalidade: 'executar',
+      encerradaEm: { not: null },
+    },
+    select: { etapaId: true, encerradaEm: true, resultado: true },
+  })
+  const semChecagem = etapasSemChecagem(entregas)
+
   const dados: DadosDoPainel = {
     demandas: demandas.map((d) => ({
       id: d.id,
@@ -141,6 +157,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         falhasDeAmbiente: e.falhasDeAmbiente,
         // não há o instante da primeira falha de ambiente: vale a última mudança da etapa
         atualizadaEm: e.atualizadaEm,
+        semChecagem: semChecagem.has(e.id),
       })),
     })),
     maquinas: workers.map((w) => {
