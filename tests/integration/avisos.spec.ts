@@ -5,7 +5,9 @@ import { limparBanco } from './banco-de-teste'
 const enviar = vi.fn()
 vi.mock('@/modules/avisos/telegram', () => ({ enviarTelegram: (...a: unknown[]) => enviar(...a) }))
 
+import { criarDemanda } from '@/modules/demandas/service'
 import { avisarUmaVez } from '@/modules/avisos/service'
+import { criarTarefasDoCiclo } from '@/worker/tarefas'
 
 const aviso = {
   chave: 'plantao-1',
@@ -54,5 +56,59 @@ describe('avisarUmaVez', () => {
     enviar.mockResolvedValue('falhou')
     expect(await avisarUmaVez(aviso, agora)).toBe('novo')
     expect(await db.eventoOperacional.count()).toBe(1)
+  })
+})
+
+describe('avisarDoPlantao', () => {
+  test('manda um aviso por item técnico, uma vez', async () => {
+    const projeto = await db.projeto.create({
+      data: { nome: 'Alfa', nomeNormalizado: 'alfa' },
+    })
+    const repo = await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9101),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'exemplo/alfa',
+        urlHtml: 'https://github.com/exemplo/alfa',
+        privado: true,
+        catalogadoEm: agora,
+        projetoId: projeto.id,
+      },
+    })
+    const admin = { usuarioId: 'u-admin', papeis: [{ papel: 'ADMIN' as const, clienteId: null }] }
+    await db.usuario.create({
+      data: { id: admin.usuarioId, email: 'admin@local.test', nome: 'Admin', senhaHash: 'x' },
+    })
+    const { id } = await criarDemanda(admin, {
+      projetoId: projeto.id,
+      repositorioId: repo.id,
+      titulo: 'Build quebrou',
+      descricao: null,
+      nivel: 'aprovar_desenho',
+      temTela: false,
+      anexos: [],
+    })
+    await db.demanda.update({
+      where: { id },
+      data: { espera: 'travada', esperaMotivo: 'falhas_seguidas', esperaDesde: agora },
+    })
+    const demanda = { id }
+    const tarefa = criarTarefasDoCiclo({
+      obterFonte: () => null,
+      intervaloMs: 60_000,
+      ativos: new Set(['decidir', 'demandas'] as never),
+    }).find((t) => t.nome === 'avisar-do-plantao')!
+    expect(tarefa).toBeDefined()
+    await tarefa.executar(agora)
+    await tarefa.executar(agora)
+    const eventos = await db.eventoOperacional.findMany({ where: { tipo: 'aviso_do_plantao' } })
+    expect(eventos).toHaveLength(1)
+    expect(eventos[0]!.entidadeId.startsWith(`item:demanda:${demanda.id}:`)).toBe(true)
+    expect(eventos[0]!.dados).toMatchObject({
+      titulo: 'Build quebrou',
+      projeto: 'Alfa',
+      href: `/demandas/${demanda.id}`,
+    })
+    expect(enviar).toHaveBeenCalledTimes(1)
   })
 })

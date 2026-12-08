@@ -2,6 +2,10 @@ import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import { describe, expect, it } from 'vitest'
 import {
   pedidoDaDemanda,
+  classeDoItem,
+  separarPilha,
+  type ClasseDoItem,
+  type ItemDaPilha,
   amanhaAsSeis,
   chaveDaDemanda,
   chaveDaIssue,
@@ -1207,5 +1211,105 @@ describe('explicarTrava', () => {
     expect(explicarTrava(publicacao)).toBe(publicacao)
     expect(explicarTrava(MOTIVO_CONFERIR_TELAS)).toBe(MOTIVO_CONFERIR_TELAS)
     expect(textoDaTrava('travada', MOTIVO_CONFERIR_TELAS)).toMatch(/Conferi as telas, pode seguir/)
+  })
+})
+
+describe('classeDoItem (D93: só o que é do dono chega ao dono)', () => {
+  const base = {
+    chave: 'k',
+    titulo: 't',
+    pergunta: 'p',
+    projeto: null,
+    repositorio: 'r',
+    linha: 'l',
+    desde: null,
+    fatos: [],
+    relato: null,
+  }
+  const demanda = (extra: Record<string, unknown> = {}) =>
+    ({
+      tipo: 'demanda',
+      demandaId: 'd1',
+      espera: 'travada',
+      nivel: 'normal',
+      tipoDeDemanda: null,
+      versaoDoDesenho: 0,
+      etapaAtual: 'x',
+      rotuloDaEtapa: 'x',
+      prDaTrava: null,
+      desfecho: null,
+      ...extra,
+    }) as unknown as ItemDaPilha['ref']
+  const item = (tipo: ItemDaPilha['tipo'], ref: ItemDaPilha['ref']): ItemDaPilha => ({
+    ...base,
+    tipo,
+    ref,
+  })
+  const plan = (momento: string) =>
+    ({
+      tipo: 'planejamento',
+      demandaId: 'd1',
+      momento,
+      href: '/h',
+    }) as unknown as ItemDaPilha['ref']
+  const etapa = (motivo?: string) =>
+    ({
+      tipo: 'etapa',
+      etapaId: 'e',
+      href: '/h',
+      ...(motivo ? { motivo } : {}),
+    }) as ItemDaPilha['ref']
+  const pub = { tipo: 'publicacao', repositorioId: 'r', avisoId: 'parado-r', tom: 'erro' } as const
+
+  const casos: [string, ItemDaPilha, ClasseDoItem][] = [
+    ['trava de conferir telas', item('trava', demanda({ conferirTelas: true })), 'conferir_tela'],
+    ['trava de código', item('trava', demanda({ categoriaDaTrava: 'codigo' })), 'tecnico'],
+    ['trava sem detalhe', item('trava', demanda()), 'tecnico'],
+    ['trava de decisão', item('trava', demanda({ categoriaDaTrava: 'decisao' })), 'negocio'],
+    [
+      'trava parte que não sai',
+      item('trava', demanda({ categoriaDaTrava: 'parte_que_nao_sai' })),
+      'negocio',
+    ],
+    ['trava da demanda inteira', { ...item('trava', demanda()), trava: {} as never }, 'negocio'],
+    ['trava com desfecho', item('trava', demanda({ desfecho: 'duplicada' })), 'negocio'],
+    ['ressalva de publicação', item('trava', demanda({ travaDePublicacao: true })), 'negocio'],
+    ['publicação parado', item('publicacao', pub), 'tecnico'],
+    [
+      'publicação pr-do-conserto',
+      item('publicacao', { ...pub, avisoId: 'pr-do-conserto-r' }),
+      'tecnico',
+    ],
+    ['planejamento aprovar', item('planejamento', plan('aprovar')), 'aprovar_plano'],
+    ['planejamento pergunta', item('planejamento', plan('pergunta')), 'negocio'],
+    ['planejamento aviso', item('planejamento', plan('aviso')), 'tecnico'],
+    ['etapa tela_nova', item('etapa_parada', etapa('tela_nova')), 'conferir_tela'],
+    ['etapa falhas_seguidas', item('etapa_parada', etapa('falhas_seguidas')), 'tecnico'],
+    ['etapa crítico esgotado', item('etapa_parada', etapa('critico_esgotado')), 'aprovar_plano'],
+    ['etapa pendência', item('etapa_parada', etapa('pendencia_bloqueante')), 'negocio'],
+    ['etapa sem motivo', item('etapa_parada', etapa()), 'tecnico'],
+    ['desenho', item('desenho', demanda({ espera: 'aprovar_desenho' })), 'conferir_tela'],
+    ['pedido', item('pedido', demanda({ espera: 'decidir_destino' })), 'negocio'],
+    ['triagem', item('triagem', demanda({ espera: 'triagem' })), 'negocio'],
+    ['nao_classificada', item('nao_classificada', demanda()), 'negocio'],
+    ['concluir_etapa', item('concluir_etapa', demanda({ espera: 'concluir_etapa' })), 'tecnico'],
+    ['reuniao', item('reuniao', { tipo: 'reuniao' } as ItemDaPilha['ref']), 'negocio'],
+    ['conflito', item('conflito', { tipo: 'conflito' } as ItemDaPilha['ref']), 'negocio'],
+    ['fim_de_fase', item('fim_de_fase', { tipo: 'issue' } as ItemDaPilha['ref']), 'aprovar_plano'],
+    [
+      'decisao_da_fabrica',
+      item('decisao_da_fabrica', { tipo: 'issue' } as ItemDaPilha['ref']),
+      'negocio',
+    ],
+  ]
+  it.each(casos)('%s', (_nome, i, classe) => {
+    expect(classeDoItem(i)).toBe(classe)
+  })
+
+  it('separarPilha manda só o técnico para o plantão, na mesma ordem', () => {
+    const a = item('pedido', demanda())
+    const b = item('concluir_etapa', demanda())
+    const c = item('desenho', demanda())
+    expect(separarPilha([a, b, c])).toEqual({ doDono: [a, c], doPlantao: [b] })
   })
 })

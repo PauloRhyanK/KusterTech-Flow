@@ -132,20 +132,12 @@ async function repositorioComPublicacao(
   return repositorio.id
 }
 
-test('fila PARADO aparece em "Espera você" com o tipo Publicação; sem desenvolvimento.ler não aparece', async () => {
+test('fila PARADO não aparece em "Espera você": é aviso técnico do plantão (D93); sem desenvolvimento.ler também não', async () => {
   await repositorioComPublicacao('PARADO')
 
   const inicio = await obterInicio(admin, AGORA)
   expect(inicio.espera.fontesComFalha).toEqual([])
-  expect(inicio.espera.itens.filter((i) => i.tipo === 'publicacao')).toEqual([
-    expect.objectContaining({
-      tipo: 'publicacao',
-      titulo: 'Projeto Beta parou: o agente não conseguiu consertar',
-      href: '/publicacao',
-      rotuloDoLink: 'Ver a publicação',
-      tom: 'erro',
-    }),
-  ])
+  expect(inicio.espera.itens.filter((i) => i.tipo === 'publicacao')).toEqual([])
 
   const aprovador: Sujeito = {
     usuarioId: admin.usuarioId,
@@ -156,7 +148,7 @@ test('fila PARADO aparece em "Espera você" com o tipo Publicação; sem desenvo
   expect(semLeitura.espera.fontesComFalha).toEqual([])
 })
 
-test('conserto COM_PR há mais de 1 h com o PR mergeado sem SHA do merge → "PR do conserto espera revisão" com o link do PR', async () => {
+test('conserto COM_PR há mais de 1 h com o PR mergeado sem SHA do merge: o aviso é do plantão, não de "Espera você"', async () => {
   const repositorioId = await repositorioComPublicacao('CONSERTANDO')
   const prUrl = 'https://github.com/kustertech-exemplo/beta/pull/31'
   const falhou = await db.pedidoDePublicacao.create({
@@ -199,16 +191,7 @@ test('conserto COM_PR há mais de 1 h com o PR mergeado sem SHA do merge → "PR
   })
 
   const inicio = await obterInicio(admin, AGORA)
-  expect(inicio.espera.itens.filter((i) => i.tipo === 'publicacao')).toEqual([
-    expect.objectContaining({
-      titulo: 'Projeto Beta: PR do conserto espera revisão',
-      contexto: 'PR #31 mergeado; o commit do merge ainda não chegou ao Flow',
-      href: prUrl,
-      externo: true,
-      rotuloDoLink: 'Ver o PR',
-      tom: 'atencao',
-    }),
-  ])
+  expect(inicio.espera.itens.filter((i) => i.tipo === 'publicacao')).toEqual([])
 })
 
 test('demanda esperando aprovação aparece em "Espera você" como item do Decidir; sem desenvolvimento.ler não aparece', async () => {

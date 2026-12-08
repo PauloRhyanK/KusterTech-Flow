@@ -90,7 +90,8 @@ beforeEach(async () => {
   })
   await sincronizarDemandasV2(AGORA)
   w1 = (await criarWorker(admin, 'oficina-1')).id
-  const chave = (await obterPilha(admin, AGORA)).itens[0]!.chave
+  // a trava de código é do plantão (D93), mas o item e a conversa são os mesmos
+  const chave = (await obterPilha(admin, AGORA)).doPlantao[0]!.chave
   conversaId = (await abrirItem(admin, chave, AGORA, comFixtures)).conversaId
 })
 

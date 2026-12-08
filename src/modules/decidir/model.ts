@@ -120,6 +120,8 @@ export interface EtapaParadaNaPilha {
   ideia: string
   projeto: string | null
   motivo: string
+  /** O código do motivo (`MOTIVOS_DA_PARADA`); sem ele, a etapa é do plantão. */
+  motivoDaParada?: string
   desde: Date
 }
 
@@ -149,6 +151,8 @@ export type RefDoItem =
       travaDePublicacao?: boolean
       /** Projeto sem teste no navegador: a resposta é conferir as telas na página da demanda. */
       conferirTelas?: boolean
+      /** A categoria da trava do motor v2 (`decisao` e `parte_que_nao_sai` são do dono; D93). */
+      categoriaDaTrava?: string
     }
   | {
       tipo: 'issue'
@@ -177,6 +181,8 @@ export type RefDoItem =
       etapaId: string
       /** A ideia no Estúdio, onde o roteiro e a conversa estão. */
       href: string
+      /** O código do motivo da parada (D93: decide se é do dono ou do plantão). */
+      motivo?: string
     }
   | {
       /** Decisões e regras que saíram de uma reunião (K2): uma por vez, respondidas aqui. */
@@ -691,6 +697,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
       desfecho: d.espera === 'travada' ? d.desfecho : null,
       travaDePublicacao,
       conferirTelas,
+      ...(d.detalheDaTrava ? { categoriaDaTrava: d.detalheDaTrava.categoria } : {}),
     },
   }
 }
@@ -819,7 +826,12 @@ function itemDaEtapaParada(e: EtapaParadaNaPilha, agora: Date): ItemDaPilha {
     fatos: [],
     relato: null,
     planejamento: { contexto: e.motivo, opcoes: [], rotulo: 'POR QUE PAROU' },
-    ref: { tipo: 'etapa', etapaId: e.etapaId, href: `/estudio/${e.ideiaId}` },
+    ref: {
+      tipo: 'etapa',
+      etapaId: e.etapaId,
+      href: `/estudio/${e.ideiaId}`,
+      ...(e.motivoDaParada ? { motivo: e.motivoDaParada } : {}),
+    },
   }
 }
 
@@ -868,6 +880,78 @@ function itemDoConflito(c: ConflitoDeReunioes, agora: Date): ItemDaPilha {
   }
 }
 
+/** D93: a quem cada item pertence. Só o que não é `tecnico` chega ao dono; o resto vai ao plantão. */
+export type ClasseDoItem = 'negocio' | 'aprovar_plano' | 'conferir_tela' | 'tecnico'
+
+const MOTIVOS_DA_ETAPA_DO_DONO: Record<string, ClasseDoItem> = {
+  tela_nova: 'conferir_tela',
+  critico_esgotado: 'aprovar_plano',
+  importantes_sem_decisao: 'aprovar_plano',
+  pendencia_bloqueante: 'negocio',
+}
+
+export function classeDoItem(item: ItemDaPilha): ClasseDoItem {
+  const ref = item.ref
+  switch (item.tipo) {
+    case 'trava':
+      if (ref.tipo !== 'demanda') return 'tecnico'
+      if (ref.conferirTelas) return 'conferir_tela'
+      // a ressalva de publicação e as decisões de produto são do dono; o resto é do plantão
+      if (ref.travaDePublicacao) return 'negocio'
+      if (ref.categoriaDaTrava === 'decisao' || ref.categoriaDaTrava === 'parte_que_nao_sai') {
+        return 'negocio'
+      }
+      // a trava da demanda inteira ("o pedido já está atendido?") e o desfecho (duplicada, já resolvida) são perguntas ao dono
+      if (!ref.categoriaDaTrava && (item.trava || ref.desfecho)) return 'negocio'
+      return 'tecnico'
+    case 'fim_de_fase':
+      return 'aprovar_plano'
+    case 'desenho':
+      return 'conferir_tela'
+    case 'decisao_da_fabrica':
+    case 'nao_classificada':
+    case 'pedido':
+    case 'triagem':
+    case 'reuniao':
+    case 'conflito':
+      return 'negocio'
+    case 'planejamento':
+      if (ref.tipo !== 'planejamento') return 'tecnico'
+      return ref.momento === 'aprovar'
+        ? 'aprovar_plano'
+        : ref.momento === 'pergunta'
+          ? 'negocio'
+          : 'tecnico'
+    case 'etapa_parada':
+      return (
+        (ref.tipo === 'etapa' && ref.motivo && MOTIVOS_DA_ETAPA_DO_DONO[ref.motivo]) || 'tecnico'
+      )
+    case 'publicacao':
+    case 'concluir_etapa':
+      return 'tecnico'
+  }
+}
+
+/** O link do Flow que o item já tem (o aviso do plantão manda o link interno, nunca o do GitHub). */
+export function hrefDoItem(item: ItemDaPilha): string {
+  const ref = item.ref
+  if (ref.tipo === 'planejamento' || ref.tipo === 'etapa') return ref.href
+  if (item.relato && !item.relato.externo) return item.relato.href
+  if (ref.tipo === 'demanda') return `/demandas/${ref.demandaId}`
+  if (ref.tipo === 'publicacao') return '/publicacao'
+  return '/decidir'
+}
+
+export function separarPilha(itens: readonly ItemDaPilha[]): {
+  doDono: ItemDaPilha[]
+  doPlantao: ItemDaPilha[]
+} {
+  const doDono: ItemDaPilha[] = []
+  const doPlantao: ItemDaPilha[] = []
+  for (const i of itens) (classeDoItem(i) === 'tecnico' ? doPlantao : doDono).push(i)
+  return { doDono, doPlantao }
+}
+
 function pesoDoTom(item: ItemDaPilha): number {
   return item.ref.tipo === 'publicacao' && item.ref.tom === 'atencao' ? 1 : 0
 }
@@ -912,10 +996,12 @@ export function montarPilha(e: {
   const itens: ItemDaPilha[] = []
   const guardados: ItemDaPilha[] = []
   const ocultos: ItemDaPilha[] = []
-  // A demanda que já tem item aberto (visível, adiado ou guardado) não aparece duas vezes.
+  // A demanda que já tem item aberto do dono (visível, adiado ou guardado) não aparece duas vezes; o técnico não esconde a pergunta do planejamento.
   const comItemDaDemanda = new Set(
     todos.flatMap((i) =>
-      i.ref.tipo === 'demanda' && !marcas.get(i.chave)?.encerrada ? [i.ref.demandaId] : [],
+      i.ref.tipo === 'demanda' && !marcas.get(i.chave)?.encerrada && classeDoItem(i) !== 'tecnico'
+        ? [i.ref.demandaId]
+        : [],
     ),
   )
   for (const item of todos) {

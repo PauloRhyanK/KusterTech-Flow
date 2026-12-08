@@ -255,8 +255,11 @@ async function detalharECriticar(agora: number, critica: unknown = APROVADO, sai
 }
 
 /** Os cartões de etapa parada no Decidir. */
-const cartoesDeEtapa = async (agora: Date) =>
-  (await obterPilha(a.admin, agora)).itens.filter((i) => i.ref.tipo === 'etapa')
+const cartoesDeEtapa = async (agora: Date) => {
+  const pilha = await obterPilha(a.admin, agora)
+  // as paradas técnicas vão ao plantão (D93), mas o cartão da etapa é o mesmo
+  return [...pilha.itens, ...pilha.doPlantao].filter((i) => i.ref.tipo === 'etapa')
+}
 
 /** A etapa parou pelo motivo, com um cartão no Decidir, e nada foi aberto (nem pela tarefa da liberação). */
 async function paradaComCartao(
@@ -272,7 +275,12 @@ async function paradaComCartao(
   expect(e.paradaEm).not.toBeNull()
   const cartoes = await cartoesDeEtapa(agora)
   expect(cartoes).toHaveLength(1)
-  expect(cartoes[0]!.ref).toEqual({ tipo: 'etapa', etapaId, href: `/estudio/${ideiaId}` })
+  expect(cartoes[0]!.ref).toMatchObject({
+    tipo: 'etapa',
+    etapaId,
+    href: `/estudio/${ideiaId}`,
+    motivo,
+  })
   expect(cartoes[0]!.planejamento?.contexto).toBeTruthy()
   expect(await db.demanda.count({ where: { ideiaId } })).toBe(0)
 }
@@ -719,8 +727,9 @@ describe('paradas da etapa (spec 3.5)', () => {
     expect((await db.etapaDoRoteiro.findUniqueOrThrow({ where: { id: e2!.id } })).estado).toBe(
       'aguardando',
     )
-    const pilha = (await obterPilha(a.admin, min(10))).itens
-    expect(pilha.filter((i) => i.ref.tipo === 'etapa').map((i) => i.ref)).toEqual([
+    const todas = await obterPilha(a.admin, min(10))
+    const pilha = [...todas.itens, ...todas.doPlantao]
+    expect(pilha.filter((i) => i.ref.tipo === 'etapa').map((i) => i.ref)).toMatchObject([
       { tipo: 'etapa', etapaId: e1!.id, href: `/estudio/${ideiaId}` },
     ])
     // sem o cartão da filha segura do plano da etapa (Ruling 21: um sinal só)
