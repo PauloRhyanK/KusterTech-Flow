@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ContaLigada } from '@/modules/fabrica-operacao/roteamento'
 import {
+  atendenteNoAr,
+  ideiaNaSessao,
+  podeContinuarNaSessao,
   siteParaAbrir,
   configuracaoAberta,
   contasDoTurno,
@@ -268,7 +271,18 @@ describe('vezDoTurnoDoEstudio', () => {
     ultimoTurno: null,
     falhasSeguidas: 0,
     ultimoAvisoEm: null,
+    naSessao: false,
     ...f,
+  })
+
+  it('ideia na sessão ao vivo → null (o atendente responde; a fila fica de reserva)', () => {
+    expect(vezDoTurnoDoEstudio(foto({ naSessao: true, donoNaoLido: true }), AGORA)).toBeNull()
+    expect(
+      vezDoTurnoDoEstudio(
+        foto({ naSessao: true, ultimaRespostaPediuContinuar: true, autonomia: 'autonomo' }),
+        AGORA,
+      ),
+    ).toBeNull()
   })
 
   it('rascunho → null', () => {
@@ -880,5 +894,50 @@ describe('podeLevarAoEstudio', () => {
     ['entregue', { entregueEm: new Date() }],
   ])('não vale para demanda %s', (_n, mudanca) => {
     expect(podeLevarAoEstudio({ ...base, ...mudanca })).toBe(false)
+  })
+})
+
+describe('atendente da sessão ao vivo', () => {
+  const ms = (n: number) => new Date(AGORA.getTime() - n)
+  it('atendenteNoAr: no ar até 60 s sem pedido; null → fora', () => {
+    expect(atendenteNoAr(ms(59_000), AGORA)).toBe(true)
+    expect(atendenteNoAr(ms(61_000), AGORA)).toBe(false)
+    expect(atendenteNoAr(null, AGORA)).toBe(false)
+  })
+  it('ideiaNaSessao: só Claude, com o interruptor ligado e o atendente no ar', () => {
+    const ideia = { sessaoAoVivo: true, parceiro: 'claude:opus' }
+    expect(ideiaNaSessao(ideia, true)).toBe(true)
+    expect(ideiaNaSessao({ ...ideia, parceiro: 'codex:gpt' }, true)).toBe(false)
+    expect(ideiaNaSessao({ ...ideia, sessaoAoVivo: false }, true)).toBe(false)
+    expect(ideiaNaSessao(ideia, false)).toBe(false)
+  })
+})
+
+describe('podeContinuarNaSessao', () => {
+  const base = {
+    autonomia: 'autonomo' as const,
+    perguntaBloqueia: false,
+    gastoUsd: 1,
+    tetoUsd: 10 as number | null,
+    respostasSemODono: 1,
+  }
+  it('assistido e colaborativo param no fim de cada resposta', () => {
+    expect(podeContinuarNaSessao({ ...base, autonomia: 'assistido' })).toBe(false)
+    expect(podeContinuarNaSessao({ ...base, autonomia: 'colaborativo' })).toBe(false)
+  })
+  it('autônomo segue até 7 respostas sem o dono; com 8 para', () => {
+    expect(podeContinuarNaSessao({ ...base, respostasSemODono: 7 })).toBe(true)
+    expect(podeContinuarNaSessao({ ...base, respostasSemODono: 8 })).toBe(false)
+  })
+  it('para em 90 % do teto de gasto', () => {
+    expect(podeContinuarNaSessao({ ...base, gastoUsd: 9 })).toBe(false)
+    expect(podeContinuarNaSessao({ ...base, gastoUsd: 8.99 })).toBe(true)
+  })
+  it('sem teto, depende só das outras condições', () => {
+    expect(podeContinuarNaSessao({ ...base, tetoUsd: null, gastoUsd: 1_000 })).toBe(true)
+    expect(podeContinuarNaSessao({ ...base, tetoUsd: null, respostasSemODono: 8 })).toBe(false)
+  })
+  it('pergunta bloqueante para', () => {
+    expect(podeContinuarNaSessao({ ...base, perguntaBloqueia: true })).toBe(false)
   })
 })

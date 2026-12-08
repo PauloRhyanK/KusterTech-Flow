@@ -117,6 +117,9 @@ class Config:
     imagem_do_agente: str = "fabrica-agente"
     # reservado para a conversa do Estúdio: não pega etapa, conserto, busca nem conhecimento
     so_estudio: bool = False
+    # atendente do Estúdio (sessão ao vivo): sessões abertas ao mesmo tempo e ociosidade até fechar a sessão
+    atendente_sessoes: int = 3
+    atendente_ociosidade_s: int = 1200
 
     def contas_efetivas(self) -> dict[str, "Conta"]:
         if self.contas:
@@ -186,4 +189,6 @@ def do_ambiente(env=os.environ) -> Config:
         pasta_das_contas=pathlib.Path(env.get("FABRICA_PASTA_DAS_CONTAS", "~/.fabrica/contas")).expanduser(),
         imagem_do_agente=env.get("FABRICA_IMAGEM_DO_AGENTE") or "fabrica-agente",
         so_estudio=env.get("FABRICA_SO_ESTUDIO") == "1",
+        atendente_sessoes=int(env.get("FABRICA_ATENDENTE_SESSOES", "3")),
+        atendente_ociosidade_s=int(env.get("FABRICA_ATENDENTE_OCIOSIDADE_S", "1200")),
     )

@@ -1,0 +1,18 @@
+# Atendente do Estúdio (sessão ao vivo): um Claude vivo por ideia, na caixa. Ver "Atendente do Estúdio" em
+# fabrica/worker/README.md. Token do worker `oficina-estudio` e configuração em ~/fabrica-2/atendente.env.
+[Unit]
+Description=Atendente do Estúdio (sessão ao vivo)
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/fabrica-2/atendente.env
+ExecStart=/usr/bin/python3 -I -B %h/fabrica-2/kit/fabrica/worker/atendente.py
+# SIGTERM só no atendente: ele fecha as respostas em curso com o texto parcial e encerra as caixas
+KillMode=mixed
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

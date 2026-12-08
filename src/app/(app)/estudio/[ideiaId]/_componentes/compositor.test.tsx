@@ -254,3 +254,50 @@ describe('anexar pacote', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('sessão ao vivo', () => {
+  test('com resposta ao vivo, mostra o Parar e envia mesmo assim', async () => {
+    const enviar = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', enviar)
+    render(
+      <Compositor
+        {...PROPS}
+        respostaAoVivo={{ iniciadaEm: '2026-12-07T19:02:00.000Z', semSinal: false }}
+      />,
+    )
+    const caixa = screen.getByLabelText('Mensagem')
+    expect(caixa).toHaveAttribute('placeholder', 'Escreva — ele recebe mesmo enquanto trabalha…')
+    expect(
+      screen.getByText(
+        'Ele está trabalhando. O que você escrever entra na conversa agora, sem esperar ele terminar.',
+      ),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Parar' }))
+    expect(enviar).toHaveBeenCalledWith('/api/estudio/ideias/i-1/parar', { method: 'POST' })
+    await userEvent.type(caixa, 'Use a cor da marca.')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+    await waitFor(() => expect(responderAction).toHaveBeenCalled())
+    expect(vi.mocked(responderAction).mock.calls[0]![1].get('texto')).toBe('Use a cor da marca.')
+    vi.unstubAllGlobals()
+  })
+
+  test('sem sinal: o Parar fica, a dica de trabalho some', () => {
+    render(
+      <Compositor
+        {...PROPS}
+        respostaAoVivo={{ iniciadaEm: '2026-12-07T19:02:00.000Z', semSinal: true }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Parar' })).toBeInTheDocument()
+    expect(screen.queryByText(/Ele está trabalhando/)).toBeNull()
+  })
+
+  test('sem resposta ao vivo, nada muda', () => {
+    render(<Compositor {...PROPS} />)
+    expect(screen.queryByRole('button', { name: 'Parar' })).toBeNull()
+    expect(screen.getByLabelText('Mensagem')).toHaveAttribute(
+      'placeholder',
+      'Converse, peça opções, uma comparação…',
+    )
+  })
+})

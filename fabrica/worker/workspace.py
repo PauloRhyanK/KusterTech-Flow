@@ -220,6 +220,9 @@ class AgenteIsolado:
             pass
 
 
+MONTAGEM_PERMITIDA = "/run/estudio/"
+
+
 class AgenteEmCaixa(AgenteIsolado):
     """O agente roda num contêiner (aparelhos fora da oficina: o Mac, uma VPS). Cada chamada do auxiliar é um
     `docker run` da imagem `fabrica-agente`, que traz o mesmo `fabrica_agente.py` e os executores em `/opt`, todos
@@ -245,8 +248,15 @@ class AgenteEmCaixa(AgenteIsolado):
         self.rotulo = f"fabrica.agente={pathlib.Path(raiz)}"
         self.volume = f"fabrica-agente-{hashlib.sha256(str(pathlib.Path(raiz)).encode()).hexdigest()[:12]}"
 
-    def _prefixo(self, executor: bool = False) -> list[str]:
+    def _prefixo(self, executor: bool = False, montagens: tuple[tuple[str, str, str], ...] = ()) -> list[str]:
         # só a caixa do executor leva o rótulo: o `matar` não derruba um `conferir` que roda fora da trava do agente
+        extras: list[str] = []
+        for origem, destino, modo in montagens:
+            # só `/run/estudio/` entra (o socket das ferramentas e a pasta de saída da sessão); sem `..`, sem `:`
+            if (not destino.startswith(MONTAGEM_PERMITIDA) or ".." in destino.split("/") or modo not in ("ro", "rw")
+                    or ":" in destino or ":" in str(origem)):
+                raise ValueError("montagem recusada: só /run/estudio/ pode ser montado, em ro ou rw")
+            extras += ["-v", f"{origem}:{destino}:{modo}"]
         return [
             self.docker, "run", "--rm", "-i", "--init",
             "--user", self.usuario,
@@ -255,6 +265,7 @@ class AgenteEmCaixa(AgenteIsolado):
             *(["--label", self.rotulo] if executor else []),
             "-v", f"{self.volume}:{fabrica_agente.base_do_usuario(self.usuario)}",
             "-v", f"{self.casa}:/home/{self.usuario}",
+            *extras,
             self.imagem, self.auxiliar,
         ]
 
@@ -264,6 +275,14 @@ class AgenteEmCaixa(AgenteIsolado):
 
     def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
         return [*self._prefixo(executor=True), "rodar", execucao_id, *comando], "/"
+
+    def comando_da_sessao(
+        self, ideia_id: str, comando: list[str], montagens: tuple[tuple[str, str, str], ...] = ()
+    ) -> tuple[list[str], str]:
+        """A sessão contínua de uma ideia do Estúdio: a mesma caixa, com as montagens extras e o subcomando `sessao`."""
+        if not fabrica_agente._ID.fullmatch(ideia_id or ""):
+            raise ValueError("id da ideia inválido")
+        return [*self._prefixo(executor=True, montagens=tuple(montagens)), "sessao", ideia_id, *comando], "/"
 
     def matar(self) -> None:
         """Derruba as caixas deste worker (o `matar` do auxiliar só alcançaria a caixa nova em que ele roda)."""

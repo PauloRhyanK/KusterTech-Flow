@@ -10,6 +10,7 @@ import {
   Paperclip,
   Scale,
   SendHorizontal,
+  Square,
   Workflow,
 } from 'lucide-react'
 import {
@@ -71,6 +72,38 @@ export interface PropsDoCompositor {
   siteDoProjeto?: string | null
   /** A folha "Chamar especialista" (E12); sem ela, o chip não aparece. */
   especialistas?: TelaDaConversa['especialistas'] | null
+  /** A resposta em curso da sessão ao vivo: o Parar ao lado do Enviar; o envio continua liberado. */
+  respostaAoVivo?: { iniciadaEm: string; semSinal: boolean } | null
+}
+
+/** "Parar" da sessão ao vivo: o atendente interrompe o passo atual (a sessão continua aberta). */
+function Parar({ ideiaId }: { ideiaId: string }) {
+  const [parando, setParando] = useState(false)
+  const [erro, setErro] = useState(false)
+  const parar = async () => {
+    setParando(true)
+    setErro(false)
+    try {
+      const r = await fetch(`/api/estudio/ideias/${ideiaId}/parar`, { method: 'POST' })
+      if (!r.ok) throw new Error(String(r.status))
+    } catch {
+      setErro(true)
+      setParando(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void parar()}
+      disabled={parando}
+      title={erro ? 'Não foi possível parar. Tente de novo.' : undefined}
+      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-compacto border border-erro/45 max-sm:w-9 max-sm:justify-center max-sm:px-0 bg-erro/15 px-3 text-[13px] font-semibold text-erro transition-colors hover:bg-erro/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-60"
+    >
+      <Square aria-hidden="true" className="size-2.5 fill-current" />
+      {/* no celular, só o quadrado: o texto fica para o leitor de tela */}
+      <span className="sr-only sm:not-sr-only">{parando ? 'Parando…' : 'Parar'}</span>
+    </button>
+  )
 }
 
 const ITEM_DO_MENU =
@@ -256,6 +289,7 @@ export function Compositor({
   reunioes = null,
   siteDoProjeto = null,
   especialistas = null,
+  respostaAoVivo = null,
 }: PropsDoCompositor) {
   const [estado, acao, enviando] = useActionState<EstadoDaConversa, FormData>(responderAction, {})
   const [pedidas, setPedidas] = useState<NomeDaFerramenta[]>([])
@@ -426,7 +460,11 @@ export function Compositor({
             rows={1}
             required
             maxLength={20_000}
-            placeholder="Converse, peça opções, uma comparação…"
+            placeholder={
+              respostaAoVivo
+                ? 'Escreva — ele recebe mesmo enquanto trabalha…'
+                : 'Converse, peça opções, uma comparação…'
+            }
             className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] text-text-primary placeholder:text-text-tertiary focus-visible:outline-none"
           />
           <GravadorDeAudio
@@ -434,6 +472,7 @@ export function Compositor({
             desabilitado={enviandoAnexo}
             aoTerminar={(a) => void enviar({ tipo: 'gravacao', ...a })}
           />
+          {respostaAoVivo ? <Parar key={respostaAoVivo.iniciadaEm} ideiaId={ideiaId} /> : null}
           <button
             type="submit"
             aria-label="Enviar"
@@ -446,6 +485,12 @@ export function Compositor({
             <SendHorizontal aria-hidden="true" className="size-4" />
           </button>
         </div>
+        {respostaAoVivo && !respostaAoVivo.semSinal ? (
+          <p className="mt-1.5 text-xs text-text-tertiary">
+            Ele está trabalhando. O que você escrever entra na conversa agora, sem esperar ele
+            terminar.
+          </p>
+        ) : null}
         {erroDoAnexo || estado.erro ? (
           <p role="alert" className="mt-1.5 text-sm text-erro">
             {erroDoAnexo ?? estado.erro}

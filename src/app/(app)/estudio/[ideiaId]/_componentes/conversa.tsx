@@ -16,6 +16,7 @@ import type {
   MensagemNaConversa,
   TelaDaConversa,
 } from '@/modules/estudio/queries'
+import { BalaoAoVivo } from './balao-ao-vivo'
 import { CartoesDeDesenho } from './cartoes-de-desenho'
 import { Compositor } from './compositor'
 import { Consolidar } from './consolidar'
@@ -23,6 +24,8 @@ import { PedidoNaFilaLinha } from './folha-do-especialista'
 import { BotaoCanvas } from './desenhos'
 import { FaixaDoRoteiro } from './faixa-do-roteiro'
 import { Painel } from './painel'
+import { Passos } from './passos'
+import { useAoVivo } from './use-ao-vivo'
 
 /** Enquanto o parceiro pensa ou a conversa está na fila, a tela se atualiza sozinha. */
 export const ATUALIZAR_A_CADA_MS = 4000
@@ -41,6 +44,10 @@ const NOME_DA_FERRAMENTA: Record<string, string> = {
   ler_projeto: 'o projeto',
   ler_material: 'o material do pacote',
 }
+
+/** "US$ 0,41": o custo do turno da sessão ao vivo, ao lado da hora. */
+const dolares = (n: number) =>
+  `US$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
 const duracao = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -207,6 +214,9 @@ function Mensagem({
             <b className="font-semibold text-text-primary">{dono ? m.quem : 'Parceiro'}</b>
             {' · '}
             {dono ? HORA.format(m.quando) : m.quem}
+            {/* a resposta da sessão ao vivo: a hora e o custo do turno */}
+            {!dono && m.passos ? ` · ${HORA.format(m.quando)}` : null}
+            {!dono && m.custoUsd != null ? ` · ${dolares(m.custoUsd)}` : null}
           </p>
         )}
         {m.audio ? (
@@ -223,6 +233,7 @@ function Mensagem({
           </p>
         ) : null}
         {m.pacote ? <PacoteAnexado pacote={m.pacote} /> : null}
+        {m.passos && m.passos.length > 0 ? <Passos passos={m.passos} /> : null}
         {consultas.length > 0 ? (
           <details className="mt-1.5 rounded-padrao border border-border bg-surface-subtle px-3 py-2 text-xs">
             <summary className="cursor-pointer text-text-secondary">
@@ -301,9 +312,12 @@ export function Conversa({
   const router = useRouter()
   const [painelAberto, setPainelAberto] = useState(false)
   const { ideia, painel } = tela
+  const aoVivo = useAoVivo(ideia.id, tela.aoVivo)
+  // com a sessão ao vivo no ar, a resposta aparece no balão: a linha da fila não vale
+  const espera = aoVivo.ligada && aoVivo.atendenteNoAr ? null : tela.espera
   // a resposta do parceiro ou a transcrição de um áudio ainda vão chegar
   const esperando =
-    tela.espera !== null ||
+    espera !== null ||
     tela.especialistas.fila.length > 0 ||
     tela.mensagens.some((m) => m.audio?.estado === 'transcrevendo' && !m.audio.aNoite)
 
@@ -324,7 +338,7 @@ export function Conversa({
   useLayoutEffect(() => {
     const el = rolagem.current
     if (el && noFim.current) el.scrollTop = el.scrollHeight
-  }, [ultima, tela.espera])
+  }, [ultima, espera, aoVivo.versao])
 
   const pendencias = painel.pendencias.length
   const configurar = `/estudio/nova?ideia=${ideia.id}`
@@ -345,6 +359,18 @@ export function Conversa({
               <Link href={configurar} className={CHIP_CLICAVEL}>
                 {ideia.autonomiaRotulo}
               </Link>
+              {aoVivo.ligada ? (
+                <Link
+                  href={configurar}
+                  className={cn(
+                    CHIP_CLICAVEL,
+                    'border-context-active/40 text-context-active hover:text-context-active',
+                  )}
+                >
+                  <span aria-hidden="true" className="size-[7px] rounded-full bg-context-active" />
+                  Sessão ao vivo
+                </Link>
+              ) : null}
               <span className={CHIP}>
                 {ideia.origemRotulo} · {ideia.projeto ?? 'sem projeto'}
               </span>
@@ -381,6 +407,14 @@ export function Conversa({
           {tela.mensagens.map((m) => (
             <Mensagem key={m.id} ideiaId={ideia.id} m={m} canvas={tela.canvas} />
           ))}
+          {aoVivo.resposta && !fechada ? (
+            <BalaoAoVivo
+              resposta={aoVivo.resposta}
+              atendenteNoAr={aoVivo.atendenteNoAr}
+              ideiaId={ideia.id}
+              quem={ideia.parceiroRotulo}
+            />
+          ) : null}
           {fechada
             ? null
             : tela.especialistas.fila.map((p) => (
@@ -389,13 +423,13 @@ export function Conversa({
         </div>
 
         <div className="z-10 shrink-0">
-          {tela.espera ? (
+          {espera ? (
             <p
               role="status"
               aria-live="polite"
               className="border-t border-border bg-surface-subtle px-4 py-1.5 text-xs text-text-secondary sm:px-6"
             >
-              {tela.espera}
+              {espera}
             </p>
           ) : null}
           <Compositor
@@ -408,6 +442,7 @@ export function Conversa({
             fechada={fechada}
             reunioes={reunioes}
             especialistas={tela.especialistas}
+            respostaAoVivo={aoVivo.resposta}
           />
         </div>
       </section>

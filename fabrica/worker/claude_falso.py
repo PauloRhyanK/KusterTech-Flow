@@ -7,6 +7,130 @@ import sys
 import time
 
 args = sys.argv[1:]
+
+
+def sessao_ao_vivo():
+    """Modo `--input-format stream-json` (atendente do Estúdio): lê as mensagens linha a linha e responde cada uma.
+    `ferramenta: <nome> <json>` chama a ferramenta pelo socket do MCP `flow-estudio`; `trava` fica no meio até um
+    `interrupt` ou outra mensagem; `cai agora` sai no meio da resposta (e a retomada cai de novo se houver
+    `_cai_sempre` na pasta); `login vencido` responde como o CLI sem login. Cada chamada fica em `_chamadas.jsonl`."""
+    import mcp_estudio
+
+    sessao = args[args.index("--resume") + 1] if "--resume" in args else "sessao-falsa-1"
+    with open("_chamadas.jsonl", "a") as f:
+        f.write(json.dumps(args) + "\n")
+    if sessao == "sessao-velha":  # a sessão guardada não existe mais neste aparelho
+        print(f"No conversation found with session ID: {sessao}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    config = json.loads(args[args.index("--mcp-config") + 1]) if "--mcp-config" in args else {}
+    caminho = ((config.get("mcpServers") or {}).get("flow-estudio") or {}).get("env", {}).get("FLOW_ESTUDIO_SOCKET")
+    # o CLI soma o custo por processo e, no --resume, começa do custo guardado da sessão
+    custos = pathlib.Path("_custo_falso.json")
+    guardados = json.loads(custos.read_text()) if custos.exists() else {}
+    custo = [float(guardados.get(sessao, 0.0)) if "--resume" in args else 0.0]
+
+    def sai(e):
+        print(json.dumps(e), flush=True)
+
+    def resultado(texto, erro=False, subtipo="success"):
+        custo[0] += 0.01  # o CLI soma o custo por processo
+        custos.write_text(json.dumps({**guardados, sessao: custo[0]}))
+        sai({"type": "result", "subtype": subtipo, "is_error": erro, "result": texto, "session_id": sessao,
+             "total_cost_usd": round(custo[0], 4),
+             "usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 1}})
+
+    def trecho(texto, mid, inicio=True):
+        if inicio:
+            sai({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid}}, "session_id": sessao})
+            sai({"type": "stream_event", "event": {"type": "content_block_start", "index": 0,
+                                                   "content_block": {"type": "text", "text": ""}}})
+        sai({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                               "delta": {"type": "text_delta", "text": texto}}})
+
+    def falar(texto, mid):
+        metade = len(texto) // 2
+        trecho(texto[:metade], mid)
+        trecho(texto[metade:], mid, inicio=False)
+        sai({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": texto}]},
+             "session_id": sessao})
+
+    travada = None
+    n = 0
+    for linha in sys.stdin:
+        mensagem = json.loads(linha)
+        if mensagem.get("type") == "control_request":
+            sai({"type": "control_response", "response": {"subtype": "success", "request_id": mensagem.get("request_id")}})
+            if travada is not None and (mensagem.get("request") or {}).get("subtype") == "interrupt":
+                travada = None
+                resultado(None, erro=True, subtipo="error_during_execution")
+            continue
+        texto = mensagem["message"]["content"]
+        n += 1
+        mid = f"msg-{n}"
+        sai({"type": "system", "subtype": "init", "session_id": sessao})
+        if travada is not None:  # a mensagem chega no meio do trabalho e entra na mesma resposta
+            trecho(f" e vi: {texto}", mid)
+            travada = None
+            resultado(f"vi: {texto}")
+            continue
+        if "trava" in texto:
+            trecho("trabalhando", mid)
+            travada = texto
+            continue
+        if "desenha" in texto:
+            # a ferramenta chega em trechos (input_json_delta): o caminho vem antes do conteúdo longo
+            sai({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid}}})
+            sai({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {
+                "type": "tool_use", "id": "w1", "name": "Write", "input": {}}}})
+            for parte in ('{"file_path": "/run/estudio/sa', 'ida/telas/agenda.html", "content": "<h1>', "Agenda"):
+                sai({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {
+                    "type": "input_json_delta", "partial_json": parte}}})
+            if "devagar" in texto:  # fica escrevendo até um interrupt
+                travada = texto
+                continue
+            sai({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {
+                "type": "input_json_delta", "partial_json": '</h1>"}'}}})
+            sai({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+            entrada = {"file_path": "/run/estudio/saida/telas/agenda.html", "content": "<h1>Agenda</h1>"}
+            sai({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [
+                {"type": "tool_use", "id": "w1", "name": "Write", "input": entrada}]}})
+            sai({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]}})
+            falar("desenhei", mid + "-b")
+            resultado("desenhei")
+            continue
+        if "cai agora" in texto:
+            trecho("comecei", mid)
+            sys.stdout.flush()
+            os._exit(1)
+        if texto == "Continue de onde parou.":
+            if pathlib.Path("_cai_sempre").exists():
+                os._exit(1)
+            falar("retomei", mid)
+            resultado("retomei")
+            continue
+        if "login vencido" in texto:
+            print("Failed to authenticate. API Error: 401", file=sys.stderr, flush=True)
+            resultado("Failed to authenticate. API Error: 401 {\"type\":\"error\"}", erro=True)
+            continue
+        if "ferramenta:" in texto:
+            nome, _, bruto = texto.split("ferramenta:", 1)[1].strip().partition(" ")
+            entrada = json.loads(bruto or "{}")
+            sai({"type": "assistant", "message": {"id": mid + "-f", "role": "assistant", "content": [
+                {"type": "tool_use", "id": "t1", "name": f"mcp__flow-estudio__{nome}", "input": entrada}]}})
+            r = mcp_estudio.chamar_socket(nome, entrada, caminho)
+            sai({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": json.dumps(r), "is_error": "erro" in r}]}})
+            falar(f"usei {nome}: {json.dumps(r, ensure_ascii=False)}", mid)
+            resultado("ok")
+            continue
+        falar(f"eco: {texto}", mid)
+        resultado(f"eco: {texto}")
+    sys.exit(0)
+
+
+if "--input-format" in args:
+    sessao_ao_vivo()
 pedido = args[args.index("-p") + 1]
 sessao = args[args.index("--resume") + 1] if "--resume" in args else "sessao-falsa-1"
 

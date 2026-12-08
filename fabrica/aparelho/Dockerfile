@@ -28,5 +28,7 @@ RUN for n in 1 2 3 4 5 6 7 8 9 10 11 12; do \
     done
 
 COPY --chown=root:root --chmod=755 worker/fabrica_agente.py /usr/local/sbin/fabrica-agente
+# servidor MCP do Estúdio (sessão ao vivo): o Claude o abre por stdio e ele só fala com o socket montado
+COPY --chown=root:root --chmod=755 worker/mcp_estudio.py /usr/local/sbin/mcp-estudio
 USER fabrica-1
 WORKDIR /

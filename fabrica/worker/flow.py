@@ -10,6 +10,8 @@ import urllib.error
 import urllib.request
 
 TIMEOUT_S = 30
+# a espera longa do atendente responde em até 25 s; o prazo da chamada passa disso
+TIMEOUT_DA_ESPERA_S = 35
 
 
 class FlowIndisponivel(Exception):
@@ -22,6 +24,10 @@ class ResultadoRecusado(Exception):
 
 class ArquivoRecusado(ResultadoRecusado):
     """O Flow recusou o arquivo por tamanho ou espaço (413): reenviar não adianta."""
+
+
+class IdeiaFechada(Exception):
+    """A ideia da sessão ao vivo foi fechada no Flow (409): o atendente encerra a sessão dela."""
 
 
 class TurnoObsoleto(Exception):
@@ -38,10 +44,10 @@ CAPACIDADES = "planejamento,estudio"
 CAPACIDADES_SO_ESTUDIO = "estudio,so-estudio"
 
 
-def _transporte_urllib(metodo, url, headers, corpo):
+def _transporte_urllib(metodo, url, headers, corpo, timeout=None):
     req = urllib.request.Request(url, data=corpo, headers=dict(headers), method=metodo)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+        with urllib.request.urlopen(req, timeout=timeout or TIMEOUT_S) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), e.read()
@@ -55,6 +61,15 @@ def _baixar_urllib(url, headers, destino, timeout=300):
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
+
+
+def tamanho_do_corpo(corpo: dict) -> int:
+    """Os bytes que uma rota do atendente manda (JSON em UTF-8, sem escapar acentos): o limite do Flow é sobre eles."""
+    return len(_json_da_sessao(corpo))
+
+
+def _json_da_sessao(corpo: dict) -> bytes:
+    return json.dumps(corpo, ensure_ascii=False).encode("utf-8")
 
 
 class ClienteFlow:
@@ -73,15 +88,18 @@ class ClienteFlow:
 
     def _post(
         self, caminho: str, corpo: dict | None, aceitos: tuple[int, ...], recusa_definitiva: bool = False,
-        extras: dict | None = None,
+        extras: dict | None = None, timeout: float | None = None, utf8: bool = False,
     ) -> tuple[int, dict]:
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json", **(extras or {})}
         dados = None
         if corpo is not None:
             headers["Content-Type"] = "application/json"
-            dados = json.dumps(corpo).encode()
+            dados = _json_da_sessao(corpo) if utf8 else json.dumps(corpo).encode()
         try:
-            status, _, bruto = self._transporte("POST", self.base + caminho, headers, dados)
+            if timeout is None:
+                status, _, bruto = self._transporte("POST", self.base + caminho, headers, dados)
+            else:
+                status, _, bruto = self._transporte("POST", self.base + caminho, headers, dados, timeout=timeout)
         except Exception as erro:  # noqa: BLE001 - rede: só o nome da classe sai daqui
             raise FlowIndisponivel(f"POST {caminho}: {type(erro).__name__}") from None
         if status not in aceitos:
@@ -95,6 +113,43 @@ class ClienteFlow:
         if not isinstance(resposta, dict):
             raise FlowIndisponivel(f"POST {caminho}: resposta inesperada")
         return status, resposta
+
+    def _post_da_sessao(self, caminho: str, corpo: dict, extras: dict | None = None, timeout=None) -> dict:
+        """Rotas do atendente: 409 é a ideia fechada (`IdeiaFechada`); o resto segue as regras do `_post`."""
+        status, resposta = self._post(caminho, corpo, (200, 409), extras=extras, timeout=timeout, utf8=True)
+        if status == 409:
+            raise IdeiaFechada(f"POST {caminho}: ideia fechada")
+        return resposta
+
+    def proximas_da_sessao(self, abertas: list[str], contas: str | None = None, esperando: list[str] | None = None,
+                           inicio: bool = False) -> dict:
+        """Espera longa (até 25 s no Flow): `{mensagens, fechar, parar}` das ideias com sessão ao vivo. `abertas` são
+        as ideias com processo aberto aqui; `contas`, as contas com login conferido; `esperando`, as que esperam vaga
+        (a tela mostra "Na fila do parceiro"); `inicio`, a primeira chamada depois de subir (o Flow devolve o que foi
+        entregue e não respondido)."""
+        extras = {"X-Fabrica-Contas": contas} if contas is not None else None
+        corpo: dict = {"abertas": list(abertas)}
+        if esperando:
+            corpo["esperando"] = list(esperando)
+        if inicio:
+            corpo["inicio"] = True
+        return self._post_da_sessao("/api/estudio/atendente/proximas", corpo, extras, timeout=TIMEOUT_DA_ESPERA_S)
+
+    def eventos_da_sessao(self, ideia_id: str, eventos: list[dict]) -> bool:
+        """Manda os eventos da sessão para a tela ao vivo; devolve `parar` (o dono apertou Parar)."""
+        resposta = self._post_da_sessao("/api/estudio/atendente/eventos", {"ideiaId": ideia_id, "eventos": eventos})
+        return bool(resposta.get("parar"))
+
+    def ferramenta_da_sessao(self, ideia_id: str, nome: str, entrada: dict) -> dict:
+        """Uma chamada de ferramenta do agente: `{resultado}` ou `{erro}`."""
+        return self._post_da_sessao(
+            "/api/estudio/atendente/ferramentas", {"ideiaId": ideia_id, "nome": nome, "entrada": entrada}
+        )
+
+    def fechar_resposta(self, ideia_id: str, envio: dict) -> dict:
+        """Fecha a resposta: `envio` leva texto, sessaoClaude, conta, modelo e, se houver, custoUsd, tokens, erro.
+        Devolve `{mensagemId, continuar}`."""
+        return self._post_da_sessao("/api/estudio/atendente/fechar", {"ideiaId": ideia_id, **envio})
 
     def enviar_captura(
         self, turno_id: str, captura_id: str, tela: str, png: bytes, papel: str = "implementada",

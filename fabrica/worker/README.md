@@ -472,6 +472,60 @@ entram só eles e o MCP do navegador da config do próprio worker:
 FABRICA_MCP_DO_NAVEGADOR_ARQUIVO=/home/devops/fabrica-2/mcp-navegador.json
 ```
 
+## Atendente do Estúdio
+
+O atendente (`atendente.py`, unit `fabrica-atendente`) mantém **um Claude vivo por ideia** com a sessão ao vivo ligada,
+na oficina, fora da fila da Fábrica. Ele faz espera longa em `/api/estudio/atendente/proximas`, escreve cada mensagem
+do dono na entrada do processo da ideia (`claude --input-format stream-json ...`, prompt `prompts/parceiro-sessao.md`),
+manda o andamento à tela a cada 500 ms e fecha cada resposta no Flow com o custo. No máximo
+`FABRICA_ATENDENTE_SESSOES` processos (padrão 3; a ideia seguinte espera vaga), fechados depois de
+`FABRICA_ATENDENTE_OCIOSIDADE_S` sem uso (padrão 1200) e retomados com `--resume`. Só o Claude; só com a caixa.
+
+Isolamento: o Claude roda na caixa `fabrica-agente` (como os outros aparelhos), sem shell, isolado da configuração da
+conta, escrita só em `saida/`, web e navegador só com a ideia liberada. A caixa vê do atendente só o que está em
+`/run/estudio/`: o socket das ferramentas, a pasta `saida/` da ideia, o pacote (só leitura) e o `mcp_estudio.py` (só
+leitura). O MCP `flow-estudio` fala só com o socket; quem chama o Flow, com o token, é o atendente. As pastas ficam em
+`<FABRICA_RAIZ>/estudio/<ideia>/` (a pasta `estudio/` é 0700).
+
+```bash
+# 1. no Flow, o worker `oficina-estudio` (tela da Fábrica, ou pela linha de comando); o token aparece uma vez só
+web node scripts/fabrica-operacao.mjs worker-criar oficina-estudio --email <admin> > ~/.fabrica-estudio-token
+chmod 600 ~/.fabrica-estudio-token
+# 2. a caixa (a mesma imagem dos aparelhos; refaça depois de atualizar o kit)
+docker build -t fabrica-agente -f ~/fabrica-2/kit/fabrica/aparelho/Dockerfile ~/fabrica-2/kit/fabrica
+# 3. o login da conta, uma vez, na pasta das contas da caixa (~/.fabrica/contas/fabrica); no Linux, a pasta precisa
+#    ser legível pelo usuário fabrica-11 da caixa (uid 1011)
+~/fabrica-2/kit/fabrica/aparelho/entrar fabrica claude
+# 4. a configuração (o binário é o de dentro da caixa: docker run --rm fabrica-agente cat /opt/fabrica/binarios.json)
+cat > ~/fabrica-2/atendente.env <<'FIM'
+FABRICA_FLOW_URL=<endereço do Flow>
+FABRICA_WORKER_TOKEN_ARQUIVO=/home/devops/.fabrica-estudio-token
+FABRICA_ISOLAMENTO=caixa
+FABRICA_VAGA=11
+FABRICA_ATENDENTE_SESSOES=3
+# pasta própria: o atendente derruba as caixas da raiz dele ao subir
+FABRICA_RAIZ=/home/devops/fabrica-2/atendente
+FABRICA_CONTAS={"fabrica":{"executor":"claude","binario":"/opt/claude/claude-<versão>","modelos":["opus","sonnet","haiku"]}}
+# opcional, como no worker: o navegador para as ideias com a web liberada
+# FABRICA_MCP_DO_NAVEGADOR_ARQUIVO=/home/devops/fabrica-2/mcp-navegador.json
+FIM
+chmod 600 ~/fabrica-2/atendente.env
+# 5. a unit
+cp ~/fabrica-2/kit/fabrica/servico/fabrica-atendente.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now fabrica-atendente
+journalctl --user -u fabrica-atendente -f
+```
+
+- `FABRICA_VAGA=11` só escolhe o usuário da caixa (`fabrica-11`), longe das vagas dos workers; o token é o do worker
+  `oficina-estudio`, nunca o do aparelho. O token do GitHub não é usado.
+- Parar (`systemctl --user stop fabrica-atendente`) fecha as respostas em curso com o texto parcial. Com o atendente
+  fora do ar há mais de 60 s, as ideias ligadas voltam sozinhas ao turno da fila.
+- Login vencido: a resposta fecha com "o login da conta X venceu" e a conta sai das declaradas até o atendente
+  reiniciar. Refaça o passo 3 e `systemctl --user restart fabrica-atendente`.
+
+Testes: `python3 -m unittest testes_atendente` (com o `claude_falso.py` no modo stream-json).
+
 ## Rodada da noite
 
 No meio do dia, o gate de cada PR roda só o que mudou. A suíte inteira roda uma vez por noite, sobre o `main`, e o que escapou vira demanda de defeito sozinho.

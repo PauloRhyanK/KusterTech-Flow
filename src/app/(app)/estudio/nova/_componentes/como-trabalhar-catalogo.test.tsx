@@ -4,6 +4,9 @@ import { describe, expect, test, vi } from 'vitest'
 vi.mock('@/app/(app)/estudio/nova/actions', () => ({
   configurarIdeiaAction: vi.fn(async () => ({})),
 }))
+vi.mock('@/app/(app)/estudio/[ideiaId]/actions', () => ({
+  sessaoAoVivoAction: vi.fn(async () => ({})),
+}))
 
 // um catálogo de teste: a tela lê o catálogo, então uma ferramenta nova aparece sem mudar o componente
 vi.mock('@/modules/estudio/ferramentas', async (original) => {

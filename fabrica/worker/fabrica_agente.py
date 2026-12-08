@@ -9,6 +9,9 @@ saída padrão, lido e escrito aqui com os privilégios do próprio agente (que 
     fabrica-agente entregar <id>            > pacote.tar   empacota a pasta, sem `.git` nem arquivos especiais
     fabrica-agente rodar <id> <binário> ...                roda o Claude, o Codex ou o agy de /opt na pasta,
                                                            com uma casa (HOME) nova
+    fabrica-agente sessao <ideia> <binário> ...            a sessão contínua de uma ideia do Estúdio: pasta e casa
+                                                           da ideia, que ficam; `saida/` aponta para
+                                                           /run/estudio/saida e o pacote vem de /run/estudio
     fabrica-agente conferir <executor>                     {"login": bool, "assinatura": bool, "api": bool},
                                                            sem conteúdo (o token de longa duração conta como login)
     fabrica-agente limpar <id>                             apaga a pasta e a casa da execução
@@ -463,7 +466,100 @@ def _limites() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def principal(args: list[str], base: str = BASE) -> int:
+def _rodar(resto: list[str], pasta: str, casa: str, umask: int | None = None) -> int:
+    if len(resto) < 2:
+        raise Recusado("falta o binário")
+    executor = executor_do_binario(resto[1])
+    binario = os.path.realpath(resto[1])
+    exigir_do_root(binario)
+    # usuário da lista: só o Claude, e a chave vem na primeira linha da entrada; os outros seguem na assinatura
+    # (sem ler a entrada)
+    chave = None
+    if conta_de_api():
+        if executor != "claude":
+            raise Recusado("a conta de API só roda o Claude")
+        chave = ler_chave_da_entrada()
+    elif not conferir(executor)["assinatura"]:
+        raise Recusado("a conta não tem login de assinatura deste executor")
+    # Claude de assinatura com token de longa duração: vai no ambiente, e o `.credentials.json` fica fora
+    token = token_do_claude(pwd.getpwuid(os.getuid()).pw_dir) if executor == "claude" and chave is None else None
+    # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
+    leitura = executor == "agy" and "--mode" in resto and resto[resto.index("--mode") + 1 :][:1] == ["plan"]
+    real = _preparar_casa(casa, executor, pasta, leitura, sem_credencial=token is not None)
+    ambiente = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": casa,
+        "TMPDIR": os.path.join(casa, "tmp"),
+        "LANG": "C.UTF-8",
+    }
+    if chave is not None:
+        ambiente[VARIAVEL_DA_CHAVE] = chave
+    if token is not None:
+        ambiente[VARIAVEL_DO_TOKEN] = token
+    segredo = chave if chave is not None else token
+
+    def preparar_filho() -> None:
+        _limites()
+        if umask is not None:
+            os.umask(umask)
+
+    if segredo is None:
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=preparar_filho,
+                                   stdin=FD_ENTRADA)
+        codigo = processo.wait()
+    else:
+        # com a chave ou o token, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto
+        # o Claude roda), com o valor trocado por `[chave]`
+        processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=preparar_filho,
+                                    stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        leitores = [
+            threading.Thread(target=_repassar, args=(origem, destino, segredo), daemon=True)
+            for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
+        ]
+        for leitor in leitores:
+            leitor.start()
+        # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
+        codigo = processo.wait()
+        for leitor in leitores:
+            leitor.join(PRAZO_DOS_LEITORES_S)
+    if token is None:
+        _devolver_credencial(casa, real, executor)
+    return codigo
+
+
+def _ligar_a_saida(pasta_da_sessao: str, estudio: str) -> bool:
+    """Com a pasta `saida` do atendente montada em `<estudio>/saida`, a `saida/` da sessão vira um atalho para ela
+    (o atendente lê os desenhos de fora da caixa); sem a montagem, uma pasta comum. Devolve se ligou."""
+    externa = os.path.join(estudio, "saida")
+    local = os.path.join(pasta_da_sessao, "saida")
+    if not os.path.isdir(externa) or os.path.islink(externa):
+        if os.path.islink(local):
+            os.unlink(local)
+        os.makedirs(local, 0o700, exist_ok=True)
+        return False
+    if os.path.islink(local) or os.path.isfile(local):
+        os.unlink(local)
+    elif os.path.isdir(local):
+        shutil.rmtree(local)
+    os.symlink(externa, local)
+    return True
+
+
+def _copiar_o_pacote(pasta_da_sessao: str, estudio: str) -> None:
+    """O pacote da abertura (montado só leitura) entra na pasta da sessão, onde o prompt manda ler."""
+    origem = os.path.join(estudio, ARQUIVO_DO_PACOTE_DA_SESSAO)
+    if _arquivo_comum(origem):
+        shutil.copyfile(origem, os.path.join(pasta_da_sessao, ARQUIVO_DO_PACOTE_DA_SESSAO))
+
+
+# o que o atendente do Estúdio monta na caixa da sessão (só em /run/estudio/, conferido pelo worker)
+ESTUDIO_DA_SESSAO = "/run/estudio"
+ARQUIVO_DO_PACOTE_DA_SESSAO = "_ESTUDIO_TURNO.json"
+# na sessão ligada à saída do atendente, o que o agente grava precisa ser legível de fora da caixa
+UMASK_DA_SAIDA = 0o022
+
+
+def principal(args: list[str], base: str = BASE, estudio: str = ESTUDIO_DA_SESSAO) -> int:
     if not args:
         raise Recusado("sem comando")
     comando, resto = args[0], args[1:]
@@ -514,59 +610,17 @@ def principal(args: list[str], base: str = BASE) -> int:
         shutil.rmtree(_casa(base, resto[0]), ignore_errors=True)
         return 0
     if comando == "rodar":
-        if len(resto) < 2:
-            raise Recusado("falta o binário")
-        executor = executor_do_binario(resto[1])
-        binario = os.path.realpath(resto[1])
-        exigir_do_root(binario)
-        # usuário da lista: só o Claude, e a chave vem na primeira linha da entrada; os outros seguem na assinatura
-        # (sem ler a entrada)
-        chave = None
-        if conta_de_api():
-            if executor != "claude":
-                raise Recusado("a conta de API só roda o Claude")
-            chave = ler_chave_da_entrada()
-        elif not conferir(executor)["assinatura"]:
-            raise Recusado("a conta não tem login de assinatura deste executor")
-        casa = _casa(base, resto[0])
-        # Claude de assinatura com token de longa duração: vai no ambiente, e o `.credentials.json` fica fora
-        token = token_do_claude(pwd.getpwuid(os.getuid()).pw_dir) if executor == "claude" and chave is None else None
-        # o agy em modo plano (leitura) não recebe nenhuma permissão no settings.json
-        leitura = executor == "agy" and "--mode" in resto and resto[resto.index("--mode") + 1 :][:1] == ["plan"]
-        real = _preparar_casa(casa, executor, pasta, leitura, sem_credencial=token is not None)
-        ambiente = {
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "HOME": casa,
-            "TMPDIR": os.path.join(casa, "tmp"),
-            "LANG": "C.UTF-8",
-        }
-        if chave is not None:
-            ambiente[VARIAVEL_DA_CHAVE] = chave
-        if token is not None:
-            ambiente[VARIAVEL_DO_TOKEN] = token
-        segredo = chave if chave is not None else token
-        if segredo is None:
-            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
-                                       stdin=FD_ENTRADA)
-            codigo = processo.wait()
-        else:
-            # com a chave ou o token, a saída passa pelo auxiliar, linha a linha (o worker lê o stream-json enquanto
-            # o Claude roda), com o valor trocado por `[chave]`
-            processo = subprocess.Popen([binario, *resto[2:]], cwd=pasta, env=ambiente, preexec_fn=_limites,
-                                        stdin=FD_ENTRADA, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            leitores = [
-                threading.Thread(target=_repassar, args=(origem, destino, segredo), daemon=True)
-                for origem, destino in ((processo.stdout, sys.stdout.buffer), (processo.stderr, sys.stderr.buffer))
-            ]
-            for leitor in leitores:
-                leitor.start()
-            # espera o processo e dá um prazo aos leitores: um descendente que herdou a saída não segura o auxiliar
-            codigo = processo.wait()
-            for leitor in leitores:
-                leitor.join(PRAZO_DOS_LEITORES_S)
-        if token is None:
-            _devolver_credencial(casa, real, executor)
-        return codigo
+        return _rodar(resto, pasta, _casa(base, resto[0]))
+    if comando == "sessao":
+        # conversa contínua do Estúdio: casa e pasta próprias da ideia, que sobrevivem entre aberturas
+        # (a sessão do Claude mora na casa); o `limpar` não as alcança, os nomes têm outro prefixo
+        pasta_da_sessao = os.path.join(base, "sessao-" + resto[0])
+        os.makedirs(pasta_da_sessao, 0o700, exist_ok=True)
+        # a `saida/` aponta para a pasta montada pelo atendente, e o pacote da abertura entra na pasta
+        ligada = _ligar_a_saida(pasta_da_sessao, estudio)
+        _copiar_o_pacote(pasta_da_sessao, estudio)
+        return _rodar(resto, pasta_da_sessao, os.path.join(base, "casa-sessao-" + resto[0]),
+                      umask=UMASK_DA_SAIDA if ligada else None)
     raise Recusado(f"comando desconhecido: {comando}")
 
 

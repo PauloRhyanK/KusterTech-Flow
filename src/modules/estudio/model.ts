@@ -302,6 +302,50 @@ export function podeVerIdeia(
   return podeLer(ideia, e)
 }
 
+// ---------------------------------------------------------------- sessão ao vivo
+
+/** O worker do atendente do Estúdio (sessão ao vivo): só ele usa as rotas `/api/estudio/atendente/*`. */
+export const NOME_DO_ATENDENTE = 'oficina-estudio'
+/** Sem pedido do atendente há mais que isto, ele está fora do ar e as ideias voltam ao turno da fila. */
+export const ATENDENTE_FORA_DEPOIS_MS = 60_000
+/** Resposta ao vivo sem evento há mais que isto: a tela diz "sem sinal". */
+export const SEM_SINAL_DEPOIS_MS = 120_000
+
+export function atendenteNoAr(ultimoSinalEm: Date | null, agora: Date): boolean {
+  return (
+    ultimoSinalEm !== null && agora.getTime() - ultimoSinalEm.getTime() <= ATENDENTE_FORA_DEPOIS_MS
+  )
+}
+
+/** A ideia é do atendente: interruptor ligado, parceiro Claude e atendente no ar. */
+export function ideiaNaSessao(
+  i: { sessaoAoVivo: boolean; parceiro: string },
+  atendenteVivo: boolean,
+): boolean {
+  return i.sessaoAoVivo && atendenteVivo && executorDoParceiro(i.parceiro) === 'claude'
+}
+
+/** Autônomo segue sozinho até esta quantidade de respostas sem o dono escrever. */
+export const MAX_RESPOSTAS_SEM_O_DONO = 8
+/** Fração do teto de gasto da ideia em que a sessão para de continuar sozinha. */
+export const PARA_NO_TETO = 0.9
+
+/**
+ * Ao fechar uma resposta, a sessão manda `continue` sozinha? Só em Autônomo, sem pergunta que bloqueia, abaixo de
+ * 90 % do teto (sem teto, não conta) e com menos de 8 respostas desde a última mensagem do dono.
+ */
+export function podeContinuarNaSessao(e: {
+  autonomia: Autonomia
+  perguntaBloqueia: boolean
+  gastoUsd: number
+  tetoUsd: number | null
+  respostasSemODono: number
+}): boolean {
+  if (e.autonomia !== 'autonomo' || e.perguntaBloqueia) return false
+  if (e.respostasSemODono >= MAX_RESPOSTAS_SEM_O_DONO) return false
+  return e.tetoUsd === null || e.gastoUsd < e.tetoUsd * PARA_NO_TETO
+}
+
 // ---------------------------------------------------------------- vez do turno
 
 export interface FotoDaIdeia {
@@ -322,6 +366,8 @@ export interface FotoDaIdeia {
   ultimoTurno: { falhou: boolean; em: Date; tentarDepoisDe: Date | null } | null
   falhasSeguidas: number
   ultimoAvisoEm: Date | null
+  /** A ideia está com o atendente da sessão ao vivo (interruptor ligado, Claude e atendente no ar). */
+  naSessao: boolean
 }
 
 export type VezDoEstudio =
@@ -331,7 +377,8 @@ export const AVISO_DE_FALHAS =
   'Não consegui continuar: o parceiro falhou três vezes seguidas. Escreva aqui para eu tentar de novo.'
 
 export function vezDoTurnoDoEstudio(f: FotoDaIdeia, agora: Date): VezDoEstudio | null {
-  if (f.estado !== 'explorando' || f.turnoEmCurso) return null
+  // o atendente responde a ideia na sessão ao vivo; o turno da fila fica de reserva
+  if (f.estado !== 'explorando' || f.turnoEmCurso || f.naSessao) return null
   const t = f.ultimoTurno
   if (f.falhasSeguidas >= MAX_FALHAS_SEGUIDAS) {
     // avisa uma vez: já houve aviso depois do último turno
