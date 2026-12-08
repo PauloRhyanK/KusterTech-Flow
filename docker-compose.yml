@@ -71,6 +71,10 @@ services:
       FLOW_ARQUIVOS_DIR: /var/lib/flow/arquivos
       # Canvas (D85): a web só conhece o endereço do editor do Doop para o iframe; nunca a chave.
       DOOP_URL_PUBLICA: ${DOOP_URL_PUBLICA:-}
+      # Aviso do plantão (D84): mesmo bot dos alertas; token e chat só no .env.
+      FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
+      FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
+      FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
     volumes:
       - flow_arquivos:/var/lib/flow/arquivos
     depends_on:
@@ -108,6 +112,10 @@ services:
       # Sistemas conectados (D83): a web cifra o token ao salvar e o worker o decifra para buscar.
       FLOW_CHAVE_DOS_SEGREDOS: ${FLOW_CHAVE_DOS_SEGREDOS:-}
       FLOW_ARQUIVOS_DIR: /var/lib/flow/arquivos
+      # Aviso do plantão (D84): mesmo bot dos alertas; token e chat só no .env.
+      FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
+      FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
+      FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
       # Canvas (D85): só o worker fala com o Doop; a chave nunca vai para a web.
       DOOP_URL_INTERNA: ${DOOP_URL_INTERNA:-}
       DOOP_CHAVE: ${DOOP_CHAVE:-}

@@ -48,6 +48,10 @@ services:
       BESZEL_USUARIO: ${BESZEL_USUARIO:-}
       BESZEL_SENHA: ${BESZEL_SENHA:-}
       BESZEL_LINK: ${BESZEL_LINK:-}
+      # Aviso do plantão (D84): mesmo bot dos alertas; token e chat só no .env.
+      FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
+      FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
+      FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
 
@@ -59,6 +63,10 @@ services:
     memswap_limit: 512m
     environment:
       NODE_OPTIONS: --max-old-space-size=256
+      # Aviso do plantão (D84): mesmo bot dos alertas; token e chat só no .env.
+      FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
+      FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
+      FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
     # default: Postgres e saída para a internet; doop: só para chamar http://doop:4400 (D85).
     networks: [default, doop]
 
