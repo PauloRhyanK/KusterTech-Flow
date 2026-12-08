@@ -191,4 +191,23 @@ describe('usaInicioA', () => {
       esperaVoceFalhou: true,
     })
   })
+
+  it('as flags do placar vêm da entrada', () => {
+    const r = montarInicioA({
+      ...base,
+      esperaVoceFalhou: true,
+      noArHojeFalhou: true,
+      resolveuFalhou: true,
+    })
+    expect(r.placar).toMatchObject({
+      plantaoFalhou: true,
+      noArHojeFalhou: true,
+      resolveuFalhou: true,
+    })
+    expect(montarInicioA(base).placar).toMatchObject({
+      plantaoFalhou: false,
+      noArHojeFalhou: false,
+      resolveuFalhou: false,
+    })
+  })
 })

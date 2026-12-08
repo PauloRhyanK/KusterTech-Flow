@@ -105,7 +105,11 @@ describe('obterInicioA', () => {
     const r = await obterInicioA(admin, AGORA)
     expect(r.esperaVoce).toEqual([])
     expect(r.esperaVoceFalhou).toBe(true)
+    expect(r.placar.plantaoFalhou).toBe(true)
+    expect(r.placar.noArHojeFalhou).toBe(false)
     // a leitura seguinte, sem falha, volta ao normal
-    expect((await obterInicioA(admin, AGORA)).esperaVoceFalhou).toBe(false)
+    const normal = await obterInicioA(admin, AGORA)
+    expect(normal.esperaVoceFalhou).toBe(false)
+    expect(normal.placar.plantaoFalhou).toBe(false)
   })
 })

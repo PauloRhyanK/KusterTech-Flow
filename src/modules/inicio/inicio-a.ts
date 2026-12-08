@@ -85,5 +85,7 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
     cotas: cotas.valor,
     esperaVoceFalhou: pilha.falhou,
     planosFalhou: visao.falhou || ideias.falhou,
+    noArHojeFalhou: noArHoje.falhou,
+    resolveuFalhou: resolvidos.falhou || retentadas.falhou,
   })
 }

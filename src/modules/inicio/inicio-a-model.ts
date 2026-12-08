@@ -45,6 +45,11 @@ export interface InicioA {
   placar: {
     noArHoje: number
     plantaoResolveuHoje: number
+    /** Leitura do contador falhou: a tela mostra "—", nunca um 0 falso. */
+    noArHojeFalhou: boolean
+    resolveuFalhou: boolean
+    /** A pilha falhou: a lista do plantão não é confiável. */
+    plantaoFalhou: boolean
     plantaoNaoConseguiu: { id: string; titulo: string; href: string }[]
     cotas: { conta: string; tokens7d: number; estado: string }[]
   }
@@ -59,6 +64,8 @@ export interface EntradaDoInicioA {
   plantaoResolveuHoje: number
   esperaVoceFalhou?: boolean
   planosFalhou?: boolean
+  noArHojeFalhou?: boolean
+  resolveuFalhou?: boolean
   cotas: readonly Pick<CartaoDeCota, 'rotulo' | 'tokens7d' | 'estado'>[]
 }
 
@@ -140,6 +147,9 @@ export function montarInicioA(e: EntradaDoInicioA): InicioA {
     placar: {
       noArHoje: e.noArHoje,
       plantaoResolveuHoje: e.plantaoResolveuHoje,
+      noArHojeFalhou: e.noArHojeFalhou ?? false,
+      resolveuFalhou: e.resolveuFalhou ?? false,
+      plantaoFalhou: e.esperaVoceFalhou ?? false,
       plantaoNaoConseguiu,
       cotas: e.cotas.map((c) => ({ conta: c.rotulo, tokens7d: c.tokens7d, estado: c.estado })),
     },

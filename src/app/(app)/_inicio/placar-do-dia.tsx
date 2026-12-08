@@ -8,7 +8,7 @@ function NumeroGrande({
   rotulo,
   className,
 }: {
-  valor: number
+  valor: number | null
   rotulo: string
   className: string
 }) {
@@ -20,7 +20,7 @@ function NumeroGrande({
           className,
         )}
       >
-        {valor}
+        {valor ?? '—'}
       </span>
       <span className="text-sm text-text-secondary">{rotulo}</span>
     </div>
@@ -43,41 +43,62 @@ const ESTADO_DA_COTA: Record<string, string> = {
 
 export function PlacarDoDia({ placar }: { placar: InicioA['placar'] }) {
   const falhas = placar.plantaoNaoConseguiu
+  // só conta ligada: desligada e sem chave são ruído no placar
+  const cotasLigadas = placar.cotas.filter(
+    (c) => c.estado !== 'desligada' && c.estado !== 'sem_chave',
+  )
   return (
     <section aria-labelledby="titulo-placar-do-dia" className="space-y-2.5">
       <TituloDeSecao id="titulo-placar-do-dia">Placar de hoje</TituloDeSecao>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
-        <NumeroGrande valor={placar.noArHoje} rotulo="chegaram ao ar" className="text-sucesso" />
         <NumeroGrande
-          valor={placar.plantaoResolveuHoje}
+          valor={placar.noArHojeFalhou ? null : placar.noArHoje}
+          rotulo="chegaram ao ar"
+          className="text-sucesso"
+        />
+        <NumeroGrande
+          valor={placar.resolveuFalhou ? null : placar.plantaoResolveuHoje}
           rotulo="o plantão resolveu sozinho"
           className="text-marca-flow"
         />
       </div>
-      {falhas.length > 0 && (
-        <div className="rounded-padrao border border-erro/45 bg-tonal-erro px-3.5 py-2.5">
-          <p className="mb-1.5 text-[13px] font-[600] text-erro">
-            O plantão não conseguiu · {falhas.length}
-          </p>
-          <ul className="space-y-1">
-            {falhas.map((f) => (
-              <li key={f.id} className="text-[13px] text-text-primary">
-                <span className="break-words">{f.titulo}</span>{' '}
-                <Link href={f.href} className="whitespace-nowrap text-text-link hover:underline">
-                  abrir →
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {placar.plantaoFalhou ? (
+        <p
+          role="alert"
+          className="rounded-padrao border border-erro/45 bg-tonal-erro px-3.5 py-2.5 text-[13px] text-erro"
+        >
+          Não consegui ler o plantão agora.
+        </p>
+      ) : (
+        falhas.length > 0 && (
+          <div className="rounded-padrao border border-erro/45 bg-tonal-erro px-3.5 py-2.5">
+            <p className="mb-1.5 text-[13px] font-[600] text-erro">
+              O plantão não conseguiu · {falhas.length}
+            </p>
+            <ul className="space-y-1">
+              {falhas.map((f) => (
+                <li key={f.id} className="text-[13px] text-text-primary">
+                  <span className="break-words">{f.titulo}</span>{' '}
+                  <Link href={f.href} className="whitespace-nowrap text-text-link hover:underline">
+                    abrir →
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
       )}
-      {placar.cotas.length > 0 && (
+      {cotasLigadas.length > 0 && (
         <ul aria-label="Cota da semana" className="space-y-1 px-0.5 text-xs text-text-tertiary">
-          {placar.cotas.map((c) => (
-            <li key={c.conta} className="flex flex-wrap items-baseline gap-x-2">
-              <span className="min-w-20 text-text-secondary">{c.conta}</span>
-              <span className="tabular-nums">{tokens(c.tokens7d)}</span>
-              <span>· {ESTADO_DA_COTA[c.estado] ?? c.estado}</span>
+          {cotasLigadas.map((c) => (
+            <li
+              key={c.conta}
+              className="grid grid-cols-[7rem_minmax(0,1fr)] items-baseline gap-x-2"
+            >
+              <span className="truncate text-text-secondary">{c.conta}</span>
+              <span className="text-right tabular-nums">
+                {tokens(c.tokens7d)} · {ESTADO_DA_COTA[c.estado] ?? c.estado}
+              </span>
             </li>
           ))}
         </ul>

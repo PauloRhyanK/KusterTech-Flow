@@ -7,6 +7,9 @@ const placar: InicioA['placar'] = {
   noArHoje: 12,
   plantaoResolveuHoje: 3,
   plantaoNaoConseguiu: [{ id: 't', titulo: 'Loja Beta parou', href: '/publicacao' }],
+  noArHojeFalhou: false,
+  resolveuFalhou: false,
+  plantaoFalhou: false,
   cotas: [{ conta: 'Claude', tokens7d: 1_500_000, estado: 'livre' }],
 }
 
@@ -38,6 +41,41 @@ describe('PlacarDoDia', () => {
   it('mostra a cota da semana de cada conta', () => {
     render(<PlacarDoDia placar={placar} />)
     expect(screen.getByText('Claude')).toBeVisible()
-    expect(screen.getByText('1,5 mi tokens')).toBeVisible()
+    expect(screen.getByText('1,5 mi tokens · livre')).toBeVisible()
+  })
+
+  it('pilha que falhou mostra o aviso do plantão, não some com a caixa', () => {
+    render(<PlacarDoDia placar={{ ...placar, plantaoFalhou: true, plantaoNaoConseguiu: [] }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Não consegui ler o plantão agora.')
+  })
+
+  it('contador que falhou mostra "—", nunca um 0 falso', () => {
+    render(
+      <PlacarDoDia
+        placar={{
+          ...placar,
+          noArHoje: 0,
+          noArHojeFalhou: true,
+          plantaoResolveuHoje: 0,
+          resolveuFalhou: true,
+        }}
+      />,
+    )
+    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(screen.queryByText('0')).toBeNull()
+  })
+
+  it('não mostra conta desligada nem sem chave; sem nenhuma ligada, sem lista', () => {
+    const cotas = [
+      { conta: 'Claude', tokens7d: 10, estado: 'livre' },
+      { conta: 'Codex', tokens7d: 0, estado: 'desligada' },
+      { conta: 'Gemini', tokens7d: 0, estado: 'sem_chave' },
+    ]
+    const { rerender } = render(<PlacarDoDia placar={{ ...placar, cotas }} />)
+    expect(screen.getByText('Claude')).toBeVisible()
+    expect(screen.queryByText('Codex')).toBeNull()
+    expect(screen.queryByText('Gemini')).toBeNull()
+    rerender(<PlacarDoDia placar={{ ...placar, cotas: cotas.slice(1) }} />)
+    expect(screen.queryByLabelText('Cota da semana')).toBeNull()
   })
 })
