@@ -1418,6 +1418,51 @@ class ContasExtrasTest(unittest.TestCase):
         self.assertEqual(gh.abertos, [])
         self.assertEqual(git("branch", "--list", "fabrica/*", cwd=self.remoto), "")
 
+    def test_entrega_com_o_token_de_longa_duracao_da_conta_e_recusada(self):
+        valor = "sk-ant-oat01-" + "t" * 40
+        boa = {"login": True, "assinatura": True, "api": False}
+        self._com_contas({"fabrica-reserva": boa})
+
+        class Vazador(AgenteDeContaFalso):
+            def token(self):
+                return valor
+
+            def entregar(self, execucao_id):
+                (self.pasta(execucao_id) / "ambiente.txt").write_text(f"CLAUDE_CODE_OAUTH_TOKEN={valor}\n")
+                return super().entregar(execucao_id)
+
+        base = self.config.raiz.parent
+        self.agentes["fabrica-reserva"] = Vazador(base / "agente-token", "fabrica-reserva", boa, self.rodadas)
+        f, gh = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")]), GitHubFalso()
+        w = self.worker(f, gh)
+        w.ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"],
+                         {"tipo": "falha_tecnica", "motivo": "pacote com a chave de API"})
+        self.assertEqual(gh.abertos, [])
+        self.assertEqual(git("branch", "--list", "fabrica/*", cwd=self.remoto), "")
+        self.assertIsNone(w.workspace.token_da_conta)
+
+    def test_conserto_com_o_token_da_conta_no_pacote_nao_e_enviado(self):
+        valor = "sk-ant-oat01-" + "t" * 40
+        self._com_contas()
+
+        class Vazador(AgenteDeContaFalso):
+            def token(self):
+                return valor
+
+            def entregar(self, execucao_id):
+                (self.pasta(execucao_id) / "ambiente.txt").write_text(f"CLAUDE_CODE_OAUTH_TOKEN={valor}\n")
+                return super().entregar(execucao_id)
+
+        base = self.config.raiz.parent
+        self.agentes["fabrica"] = Vazador(base / "agente-conserto", "fabrica", None, self.rodadas)
+        f, gh = FlowFalso([], consertos=[conserto("ESCREVE")]), GitHubFalso()
+        w = self.worker(f, gh)
+        w.ciclo()
+        self.assertEqual(gh.abertos, [])
+        self.assertEqual(git("branch", "--list", "fabrica/*", cwd=self.remoto), "")
+        self.assertIsNone(w.workspace.token_da_conta)
+
     def test_chave_volta_a_none_depois_da_tarefa_e_no_conserto(self):
         self._com_conta_api({"login": False, "assinatura": False, "api": True})
         f = FlowFalso([self._tarefa_da_chave()], consertos=[conserto("ESCREVE")])

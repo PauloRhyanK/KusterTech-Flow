@@ -53,7 +53,8 @@ class ErroDoAgente(Exception):
 
 
 class ChaveNoPacote(Exception):
-    """O pacote que o agente devolveu contém a chave de API da tarefa: nada dele chega à cópia nem ao commit."""
+    """O pacote que o agente devolveu contém a chave de API da tarefa ou o token de longa duração da conta: nada
+    dele chega à cópia nem ao commit."""
 
 
 def cabecalho_do_token(token: str) -> str:
@@ -135,6 +136,9 @@ class AgenteLocal:
         """Sem isolamento, o login é o do próprio worker (desenvolvimento): vale."""
         return {"login": True, "assinatura": True}
 
+    def token(self) -> str | None:
+        return None
+
     def matar(self) -> None:
         pass
 
@@ -163,6 +167,8 @@ class AgenteIsolado:
             )
         except subprocess.TimeoutExpired:
             raise ErroDoAgente(f"fabrica-agente {args[0]} passou do prazo") from None
+        if args[0] == "entregar" and p.returncode == fabrica_agente.CODIGO_SEGREDO_NO_PACOTE:
+            raise ChaveNoPacote("pacote com a chave de API")
         if p.returncode != 0:
             # só a linha do próprio auxiliar ("fabrica-agente: ..."), nunca o que o agente escreveu
             linhas = [l for l in p.stderr.decode(errors="replace").splitlines() if l.startswith("fabrica-agente:")]
@@ -196,6 +202,10 @@ class AgenteIsolado:
             "assinatura": dados.get("assinatura") is True,
             "api": dados.get("api") is True,
         }
+
+    def token(self) -> str | None:
+        """Na oficina o worker não lê a casa do agente: quem compara o token é o `entregar` do auxiliar."""
+        return None
 
     def matar(self) -> None:
         try:
@@ -259,6 +269,10 @@ class AgenteEmCaixa(AgenteIsolado):
             self.imagem, self.auxiliar,
         ]
 
+    def token(self) -> str | None:
+        """O token de longa duração da conta, lido antes de o agente rodar (ele divide a pasta e poderia apagá-lo)."""
+        return fabrica_agente.token_do_claude(str(self.casa))
+
     def comando(self, execucao_id: str, comando: list[str]) -> tuple[list[str], str]:
         return [*self._prefixo(executor=True), "rodar", execucao_id, *comando], "/"
 
@@ -290,7 +304,8 @@ class Workspace:
         self.raiz = pathlib.Path(raiz)
         self.agente = agente or AgenteLocal(self.raiz / "agente")
         self.segredo: str | None = None  # a chave de API da tarefa em curso (o worker define e limpa)
-        self.achou_segredo = False  # o pacote do agente trouxe o segredo; o worker lê e zera
+        self.token_da_conta: str | None = None  # o token de longa duração da conta em uso (idem)
+        self.achou_segredo = False  # o pacote do agente trouxe um dos dois; o worker lê e zera
 
     def _espelho(self, repo: str) -> pathlib.Path:
         return self.raiz / "espelhos" / (repo.replace("/", "__") + ".git")
@@ -392,10 +407,13 @@ class Workspace:
         shutil.rmtree(recebido, ignore_errors=True)
         recebido.mkdir(parents=True)
         try:
-            pacote = self.agente.entregar(copia.execucao_id)
-            if self.segredo and self.segredo.encode("utf-8") in pacote:
+            try:
+                pacote = self.agente.entregar(copia.execucao_id)
+                if any(s and s.encode("utf-8") in pacote for s in (self.segredo, self.token_da_conta)):
+                    raise ChaveNoPacote("pacote com a chave de API")
+            except ChaveNoPacote:
                 self.achou_segredo = True
-                raise ChaveNoPacote("pacote com a chave de API")
+                raise
             fabrica_agente.desempacotar(pacote, str(recebido))
             _sincronizar(recebido, copia.limpa)
         finally:
