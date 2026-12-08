@@ -242,6 +242,22 @@ async function montarCenario() {
 }
 
 describe('obterPilha', () => {
+  test('item técnico não conta no menu nem aparece no Decidir', async () => {
+    await db.retratoDaFabrica.deleteMany({})
+    const travada = await novaDemanda('Build quebrou')
+    await db.demanda.update({
+      where: { id: travada },
+      data: { espera: 'travada', esperaMotivo: 'falhas_seguidas', esperaDesde: AGORA },
+    })
+    const pedido = await novaDemanda('Botão de sair no menu')
+    expect((await daFabrica(pedido, triagem('decisao_do_paulo'))).resultado).toBe('aplicado')
+    const pilha = await obterPilha(admin, AGORA)
+    expect(pilha.itens.map((i) => i.tipo)).toEqual(['pedido'])
+    expect(pilha.doPlantao.map((i) => i.tipo)).toEqual(['trava'])
+    expect(pilha.doDono).toBe(pilha.itens)
+    expect(await contarPilha(admin, AGORA)).toBe(1)
+  })
+
   test('junta a demanda que espera destino, a aprovação de desenho e as decisões do retrato, na ordem do model', async () => {
     const { pedido, desenho } = await montarCenario()
     const pilha = await obterPilha(admin, AGORA)
@@ -495,7 +511,7 @@ describe('planejamento na pilha', () => {
       where: { id: demandaId },
       data: {
         espera,
-        esperaMotivo: espera ? 'Falta uma decisão.' : null,
+        esperaMotivo: espera ? 'o agente não conseguiu concluir a etapa' : null,
         esperaDesde: espera ? AGORA : null,
       },
     })
@@ -551,13 +567,14 @@ describe('planejamento na pilha', () => {
     expect(await itensDoPlanejamento()).toEqual([])
   })
 
-  test('demanda travada com pergunta aparece uma vez', async () => {
+  test('demanda com trava técnica: a trava vai ao plantão e a pergunta do planejamento segue com o dono', async () => {
     await levarAteODono(admin, repositorioId, 'pergunta')
     const chave = await chaveNaPilha()
     await travar('travada')
     const pilha = await obterPilha(admin, AGORA)
-    expect(pilha.itens.map((i) => i.tipo)).toEqual(['trava'])
-    // Oculto, o item do planejamento continua valendo.
+    // trava técnica (sem pergunta de negócio): é do plantão e não esconde a pergunta do planejamento
+    expect(pilha.itens.map((i) => i.tipo)).toEqual(['planejamento'])
+    expect(pilha.doPlantao.map((i) => i.tipo)).toEqual(['trava'])
     expect(await obterItem(admin, chave, AGORA)).toMatchObject({ chave })
   })
 

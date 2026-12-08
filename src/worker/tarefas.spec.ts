@@ -137,7 +137,7 @@ describe('tarefa liberar-demandas-do-plano (E14b)', () => {
 })
 
 describe('tarefas do worker', () => {
-  test('com os módulos padrão o ciclo tem onze tarefas, nesta ordem', () => {
+  test('com os módulos padrão o ciclo tem doze tarefas, nesta ordem', () => {
     const nomes = criarTarefasDoCiclo({ ...fonte, ativos: resolverModulosAtivos(undefined) }).map(
       (t) => t.nome,
     )
@@ -149,6 +149,7 @@ describe('tarefas do worker', () => {
       'limpar-arquivos-de-demandas',
       'marcar-partes-sem-publicacao',
       'decidir:arquivar',
+      'avisar-do-plantao',
       'buscar-erros-do-glitchtip',
       'buscar-relatos',
       'enviar-andamento',
@@ -295,7 +296,7 @@ describe('tarefas do worker', () => {
     )
   })
 
-  test('com todos os módulos ligados o ciclo tem as dezoito tarefas na ordem original', () => {
+  test('com todos os módulos ligados o ciclo tem as dezenove tarefas na ordem original', () => {
     const todos = resolverModulosAtivos('entregas,ambientes,homologacao,publicacao')
     expect(criarTarefasDoCiclo({ ...fonte, ativos: todos }).map((t) => t.nome)).toEqual([
       'processar-eventos-de-webhook',
@@ -312,6 +313,7 @@ describe('tarefas do worker', () => {
       'limpar-arquivos-de-demandas',
       'marcar-partes-sem-publicacao',
       'decidir:arquivar',
+      'avisar-do-plantao',
       'buscar-erros-do-glitchtip',
       'buscar-relatos',
       'enviar-andamento',
@@ -355,6 +357,9 @@ describe('tarefas do worker', () => {
     semDecidir.delete('decidir')
     expect(criarTarefasDoCiclo({ ...fonte, ativos: semDecidir }).map((t) => t.nome)).not.toContain(
       'decidir:arquivar',
+    )
+    expect(criarTarefasDoCiclo({ ...fonte, ativos: semDecidir }).map((t) => t.nome)).not.toContain(
+      'avisar-do-plantao',
     )
   })
 

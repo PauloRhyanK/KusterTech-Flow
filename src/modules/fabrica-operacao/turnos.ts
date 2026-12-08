@@ -217,6 +217,8 @@ interface PlanoParaAPolitica {
   /** Achados altos que o crítico manteve depois do limite de versões: o dono decide se aprova assim mesmo. */
   achadosAltos?: string[]
   etapas: { arquivos: string[]; verificacao: string; tipo: string }[]
+  /** Conserto da rodada da noite (D92): só arquivo de `SEMPRE_O_DONO` chama o dono; o resto o revisor do PR confere. */
+  daRodadaDaNoite?: boolean
 }
 
 /** Arquivo que é sempre do dono (segredo, o que controla a Fábrica, a autorização e a infraestrutura do Flow). */
@@ -240,8 +242,13 @@ export function motivosParaODono(e: PlanoParaAPolitica): string[] {
       .map((et) => et.verificacao.trim())
       .filter((comando) => !VERIFICACAO_DA_POLITICA.test(comando)),
   )
+  const motivoDoArquivo = [...doDono].map(
+    (arquivo) => `O plano mexe em um arquivo que só você libera: ${arquivo}`,
+  )
+  // D92: a rodada vermelha é defeito do main; o conserto não espera o dono por crítico, comando ou nível
+  if (e.daRodadaDaNoite) return motivoDoArquivo
   const motivos = [
-    ...[...doDono].map((arquivo) => `O plano mexe em um arquivo que só você libera: ${arquivo}`),
+    ...motivoDoArquivo,
     ...[...foraDaLista].map((comando) =>
       comando === ''
         ? 'Há uma etapa de implementação sem comando de verificação.'

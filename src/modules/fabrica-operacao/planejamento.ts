@@ -26,6 +26,7 @@ import {
   type TrechoParaOPlanejador,
 } from '@/modules/conhecimento/service'
 import { comChave } from './chave-para-o-worker'
+import { ehDaRodadaDaNoite } from './rodada-service'
 import { proximaTentativa, proximaTentativaDeAmbiente } from './agenda'
 import { contaParaOTetoDoTeste, ehFalhaDeAmbiente, testeEsgotado } from './falhas'
 import { registrarEventoNa, usadoNaDemanda } from '@/modules/demandas/service'
@@ -1295,12 +1296,18 @@ async function aplicarDoCritico(
   // filha de pedido de cliente nunca é aprovada sozinha. D88: a política geral (motivo técnico não chama o dono)
   // vale para a demanda avulsa; a filha de plano mestre segue o escopo que o dono aprovou nele (critérios,
   // repositórios e o que o plano declarou tocar), conferido logo abaixo
+  // D92: o conserto da rodada da noite segue com crítico "ajustar" também; só arquivo de SEMPRE_O_DONO o segura
+  const daRodadaDaNoite =
+    !filhaDeCliente &&
+    demanda.planoMestreId === null &&
+    (await ehDaRodadaDaNoite(tx, revisao.plano.demandaId))
   const politica =
     !filhaDeCliente &&
     demanda.planoMestreId === null &&
-    critica.veredito === 'aprovado' &&
+    (critica.veredito === 'aprovado' || daRodadaDaNoite) &&
     !pedidoPendente &&
     aprovavelPelaPolitica({
+      daRodadaDaNoite,
       nivel: nivelDe(revisao.plano.demanda.nivel),
       temTela: revisao.plano.demanda.temTela,
       conteudo: revisao.conteudo,
@@ -1339,13 +1346,14 @@ async function aplicarDoCritico(
   if (politica || doPlanoMestre) {
     await aprovarRevisaoNa(
       tx,
-      { revisaoId: revisao.id, hash: revisao.hash },
+      // crítico "ajustar" da rodada deixa a versão "validada": a política a aprova sem a crítica
+      { revisaoId: revisao.id, hash: revisao.hash, semCritica: estado === 'validada' },
       { aprovadaPorId: null, politica: true, qual: politica ? 'vai_sozinho' : 'plano_mestre' },
       agora,
     )
   }
   const texto = politica
-    ? `Aprovei a versão ${revisao.numero} pela política (vai sozinho, crítica aprovada) e comecei.${riscosMedios(critica.achados)}`
+    ? `Aprovei a versão ${revisao.numero} pela política (${daRodadaDaNoite && critica.veredito !== 'aprovado' ? 'conserto da rodada da noite, sem esperar você' : 'vai sozinho, crítica aprovada'}) e comecei.${riscosMedios(critica.achados)}`
     : doPlanoMestre
       ? `Aprovei a versão ${revisao.numero} pela política do plano mestre aprovado (dentro do escopo, sem bloqueador) e comecei.${riscosMedios(critica.achados)}`
       : pedidoPendente

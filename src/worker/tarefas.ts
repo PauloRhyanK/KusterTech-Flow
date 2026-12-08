@@ -12,6 +12,9 @@ import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import { INTERVALO_PADRAO_MS, resumirErroParaLog } from '@/modules/github/model'
 import { executarCiclo } from '@/modules/github/reconciliacao'
 import { reterOriginais } from '@/modules/conhecimento/worker'
+import { avisarVarios } from '@/modules/avisos/service'
+import { chaveDoAvisoDoItem, hrefDoItem } from '@/modules/decidir/model'
+import { itensDoPlantao } from '@/modules/decidir/queries'
 import { arquivarConversasResolvidas, limparParciaisDeConversas } from '@/modules/decidir/worker'
 import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/demandas/worker'
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
@@ -297,6 +300,26 @@ export function criarTarefasDoCiclo(d: {
             { tarefa: 'decidir:arquivar', encerradas, parciais },
             'conversas do Decidir arquivadas',
           )
+        }
+      },
+    },
+    {
+      nome: 'avisar-do-plantao',
+      modulo: 'decidir',
+      // D93: o que é técnico não vai ao Decidir; o plantão avisa uma vez por item (chave `item:<id>`), e um
+      // ciclo com mais de 3 avisos novos manda um resumo só (D84: nada de rajada no Telegram).
+      async executar(agora) {
+        const novos = await avisarVarios(
+          (await itensDoPlantao(agora)).map((item) => ({
+            chave: chaveDoAvisoDoItem(item),
+            titulo: item.titulo,
+            projeto: item.projeto,
+            href: hrefDoItem(item),
+          })),
+          agora,
+        )
+        if (novos.length > 0) {
+          log.info({ tarefa: 'avisar-do-plantao', novos: novos.length }, 'avisos do plantão')
         }
       },
     },

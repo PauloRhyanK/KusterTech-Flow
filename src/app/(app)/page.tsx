@@ -1,15 +1,15 @@
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
-import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { moduloAtivo } from '@/lib/modulos'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
+import { usaInicioA } from '@/modules/inicio/inicio-a-model'
+import { obterInicioA } from '@/modules/inicio/inicio-a'
 import { obterInicio } from '@/modules/inicio/queries'
-import { Atividade } from './_inicio/atividade'
 import { EsperaVoce } from './_inicio/espera-voce'
-import { FabricaAgora } from './_inicio/fabrica-agora'
-import { QuadroDasMaquinas } from './_inicio/quadro-das-maquinas'
-import { QuadroDoCadastro } from './_inicio/quadro-do-cadastro'
+import { EsperaVoceA } from './_inicio/espera-voce-a'
+import { PlacarDoDia } from './_inicio/placar-do-dia'
+import { PlanosAndando } from './_inicio/planos-andando'
 import { SeusProjetos } from './_inicio/seus-projetos'
 
 export const metadata: Metadata = {
@@ -24,46 +24,40 @@ export default async function PaginaInicio() {
   const { sujeito } = sessao
 
   const agora = new Date()
-  const inicio = await obterInicio(sujeito, agora)
-  const verFabrica =
-    inicio.escopo === 'total' && moduloAtivo('fabrica') && autorizar(sujeito, 'desenvolvimento.ler')
 
+  // Quem vê só os próprios clientes continua com o Início deles (espera + projetos).
+  if (!usaInicioA(sujeito, moduloAtivo('decidir'))) {
+    const inicio = await obterInicio(sujeito, agora)
+    return (
+      <div className="space-y-6">
+        <CabecalhoDePagina
+          trilhas={[{ rotulo: 'Início' }]}
+          titulo="Início"
+          contexto="O que espera você nos seus clientes."
+        />
+        <EsperaVoce espera={inicio.espera} agora={agora} />
+        <SeusProjetos resumo={inicio.seusProjetos} />
+      </div>
+    )
+  }
+
+  const inicio = await obterInicioA(sujeito, agora)
   return (
     <div className="space-y-6">
       <CabecalhoDePagina
         trilhas={[{ rotulo: 'Início' }]}
         titulo="Início"
-        contexto={
-          inicio.escopo === 'cliente'
-            ? 'O que espera você nos seus clientes.'
-            : 'O que espera você, o que a Fábrica está fazendo e como estão as máquinas.'
-        }
+        contexto="O que espera você, o que está andando e como foi o dia."
       />
-      {inicio.escopo === 'cliente' ? (
-        <div className="space-y-6">
-          <EsperaVoce espera={inicio.espera} agora={agora} />
-          <SeusProjetos resumo={inicio.seusProjetos} />
-        </div>
-      ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="min-w-0 space-y-6">
-            <EsperaVoce espera={inicio.espera} agora={agora} />
-            {inicio.atividade !== null && <Atividade atividade={inicio.atividade} agora={agora} />}
-            {verFabrica && (
-              <FabricaAgora
-                fabrica={inicio.fabrica}
-                semNoticias={inicio.semNoticias}
-                falhou={inicio.espera.fontesComFalha.includes('decisao')}
-                agora={agora}
-              />
-            )}
-          </div>
-          <div className="min-w-0 space-y-6">
-            <QuadroDasMaquinas maquinas={inicio.maquinas} agora={agora} />
-            {inicio.cadastro && <QuadroDoCadastro cadastro={inicio.cadastro} />}
-          </div>
-        </div>
-      )}
+      <EsperaVoceA itens={inicio.esperaVoce} falhou={inicio.esperaVoceFalhou} />
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <PlanosAndando
+          planos={inicio.planos}
+          conversando={inicio.conversando}
+          falhou={inicio.planosFalhou}
+        />
+        <PlacarDoDia placar={inicio.placar} />
+      </div>
     </div>
   )
 }

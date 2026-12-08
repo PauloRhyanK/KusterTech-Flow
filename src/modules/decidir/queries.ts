@@ -38,6 +38,8 @@ import type { Cartao } from './cartao'
 import {
   chaveValida,
   montarPilha,
+  separarPilha,
+  travasDaManutencaoNoPlantao,
   type AvisoDaPublicacaoNaPilha,
   type EtapaParadaNaPilha,
   type DecisaoDoRetrato,
@@ -120,6 +122,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       desfecho: desfecho.get(d.id) ?? null,
       detalheDaTrava: detalhe.get(d.id) ?? null,
       esperaDesde: d.esperaDesde ?? d.atualizadaEm,
+      ...(d.esperaDesde === null ? { esperaDesdeEstimada: true } : {}),
       versaoDoDesenho: d.versaoDoDesenho,
       etapaAtual: d.etapaAtual,
       rotuloDaEtapa:
@@ -325,14 +328,21 @@ export async function obterItem(
 // Pilha, contador e conversa da tela
 
 export interface PilhaDoDecidir {
+  /** D93: só o que é do dono (negócio, aprovar plano, conferir tela). */
   itens: ItemDaPilha[]
+  /** O mesmo array de `itens` (nome do contrato da F0). */
+  doDono: ItemDaPilha[]
   guardados: ItemDaPilha[]
+  /** D93: o que é técnico; não aparece no Decidir nem no menu, o plantão avisa uma vez. */
+  doPlantao: ItemDaPilha[]
   /** Chave do item → id da conversa aberta dele. */
   conversas: Record<string, string>
   /** Perguntas técnicas que a Fábrica resolveu sozinha nos últimos 7 dias (do último retrato). */
   resolvidasSemVoce: number
   /** Etapas com falha da máquina hoje que a Fábrica resolveu tentando de novo (D9). */
   resolvidosSozinhosHoje: number
+  /** Publicações, planejamentos ou etapas não foram lidos: a pilha está incompleta, não vazia. */
+  leituraIncompleta: boolean
 }
 
 /** D9: as execuções encerradas hoje; a regra pura acha as falhas da máquina seguidas de sucesso. */
@@ -349,6 +359,31 @@ export async function resolvidosSozinhosHoje(agora: Date): Promise<number> {
 /** A pilha do Paulo: o que espera resposta (demandas, decisões do retrato e planejamentos), na ordem do model. */
 export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDoDecidir> {
   exigirLeituraDoDecidir(sujeito)
+  return lerPilha(agora, {
+    retrato: () => obterRetratoMaisRecente(sujeito),
+    reunioes: () => reunioesNaPilha(sujeito),
+  })
+}
+
+/**
+ * O que é técnico, para o plantão avisar uma vez (D93). Roda no worker, sem sujeito: reuniões e conflitos são
+ * sempre do dono, então não entram aqui.
+ */
+export async function itensDoPlantao(agora: Date): Promise<ItemDaPilha[]> {
+  const pilha = await lerPilha(agora, {
+    retrato: () => lerRetratoMaisRecente(),
+    reunioes: async () => ({ reunioes: [], conflitos: [] }),
+  })
+  return pilha.doPlantao
+}
+
+async function lerPilha(
+  agora: Date,
+  fontes: {
+    retrato: () => Promise<Awaited<ReturnType<typeof obterRetratoMaisRecente>>>
+    reunioes: () => ReturnType<typeof reunioesNaPilha>
+  },
+): Promise<PilhaDoDecidir> {
   const [
     demandas,
     recebido,
@@ -359,10 +394,10 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     etapasLidas,
   ] = await Promise.all([
     demandasEsperando(),
-    obterRetratoMaisRecente(sujeito),
+    fontes.retrato(),
     publicacoesNaPilha(agora),
     planejamentosNaPilha(agora),
-    reunioesNaPilha(sujeito),
+    fontes.reunioes(),
     resolvidosSozinhosHoje(agora),
     etapasNaPilha(),
   ])
@@ -404,7 +439,7 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
             puladaEm: true,
           },
         })
-  const { itens, guardados } = montarPilha({
+  const montada = montarPilha({
     demandas,
     decisoes,
     publicacoes,
@@ -422,6 +457,12 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
     agora,
     nomeDoProjeto,
   })
+  const { doDono: itens } = separarPilha(montada.itens)
+  // o técnico que o dono guardou também é do plantão: não some em silêncio
+  const guardados = separarPilha(montada.guardados).doDono
+  const { doPlantao } = separarPilha([...montada.itens, ...montada.guardados])
+  // a trava da máquina e da configuração não vai ao Decidir, mas o plantão avisa e o Início mostra
+  doPlantao.push(...travasDaManutencaoNoPlantao(demandas, agora))
   const naPilha = new Set([...itens, ...guardados].map((i) => i.chave))
   const conversas: Record<string, string> = {}
   for (const c of linhas) {
@@ -429,10 +470,13 @@ export async function obterPilha(sujeito: Sujeito, agora: Date): Promise<PilhaDo
   }
   return {
     itens,
+    doDono: itens,
     guardados,
+    doPlantao,
     conversas,
     resolvidasSemVoce: resolvidasNaSemana(recebido?.retrato.arbitragens, agora),
     resolvidosSozinhosHoje: sozinhos,
+    leituraIncompleta: lidas === null || planejamentosLidos === null || etapasLidas === null,
   }
 }
 

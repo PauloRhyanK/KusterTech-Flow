@@ -396,6 +396,7 @@ export async function etapasParadasEsperandoODono(): Promise<EtapaParadaNaPilha[
     ideia: e.roteiro.ideia.titulo,
     projeto: e.roteiro.ideia.projeto?.nome ?? null,
     motivo: textoDaParada(e.motivoDaParada ?? '', importantes.get(e.id) ?? 0),
+    ...(e.motivoDaParada ? { motivoDaParada: e.motivoDaParada } : {}),
     // as paradas de antes do `paradaEm` (Task 12) ficam no instante mais próximo que se sabe
     desde: e.paradaEm ?? e.detalhandoDesde ?? e.roteiro.aprovadoEm ?? new Date(0),
   }))

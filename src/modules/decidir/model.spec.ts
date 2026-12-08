@@ -2,6 +2,14 @@ import { MOTIVO_CONFERIR_TELAS } from '@/modules/demandas/model'
 import { describe, expect, it } from 'vitest'
 import {
   pedidoDaDemanda,
+  chaveDoAvisoDoItem,
+  classeDoItem,
+  emAndamento,
+  hrefDoItem,
+  separarPilha,
+  travasDaManutencaoNoPlantao,
+  type ClasseDoItem,
+  type ItemDaPilha,
   amanhaAsSeis,
   chaveDaDemanda,
   chaveDaIssue,
@@ -1207,5 +1215,330 @@ describe('explicarTrava', () => {
     expect(explicarTrava(publicacao)).toBe(publicacao)
     expect(explicarTrava(MOTIVO_CONFERIR_TELAS)).toBe(MOTIVO_CONFERIR_TELAS)
     expect(textoDaTrava('travada', MOTIVO_CONFERIR_TELAS)).toMatch(/Conferi as telas, pode seguir/)
+  })
+})
+
+describe('classeDoItem (D93: só o que é do dono chega ao dono)', () => {
+  const base = {
+    chave: 'k',
+    titulo: 't',
+    pergunta: 'p',
+    projeto: null,
+    repositorio: 'r',
+    linha: 'l',
+    desde: null,
+    fatos: [],
+    relato: null,
+  }
+  const demanda = (extra: Record<string, unknown> = {}) =>
+    ({
+      tipo: 'demanda',
+      demandaId: 'd1',
+      espera: 'travada',
+      nivel: 'normal',
+      tipoDeDemanda: null,
+      versaoDoDesenho: 0,
+      etapaAtual: 'x',
+      rotuloDaEtapa: 'x',
+      prDaTrava: null,
+      desfecho: null,
+      ...extra,
+    }) as unknown as ItemDaPilha['ref']
+  const item = (tipo: ItemDaPilha['tipo'], ref: ItemDaPilha['ref']): ItemDaPilha => ({
+    ...base,
+    tipo,
+    ref,
+  })
+  const plan = (momento: string) =>
+    ({
+      tipo: 'planejamento',
+      demandaId: 'd1',
+      momento,
+      href: '/h',
+    }) as unknown as ItemDaPilha['ref']
+  const etapa = (motivo?: string) =>
+    ({
+      tipo: 'etapa',
+      etapaId: 'e',
+      href: '/h',
+      ...(motivo ? { motivo } : {}),
+    }) as ItemDaPilha['ref']
+  const pub = { tipo: 'publicacao', repositorioId: 'r', avisoId: 'parado-r', tom: 'erro' } as const
+
+  const casos: [string, ItemDaPilha, ClasseDoItem][] = [
+    ['trava de conferir telas', item('trava', demanda({ conferirTelas: true })), 'conferir_tela'],
+    ['trava de código', item('trava', demanda({ categoriaDaTrava: 'codigo' })), 'tecnico'],
+    [
+      'trava de código com PR da trava',
+      item('trava', demanda({ categoriaDaTrava: 'codigo', prDaTrava: 12 })),
+      'negocio',
+    ],
+    [
+      'desfecho vale mais que a categoria',
+      item('trava', demanda({ categoriaDaTrava: 'codigo', desfecho: 'duplicada' })),
+      'negocio',
+    ],
+    ['trava sem detalhe', item('trava', demanda()), 'tecnico'],
+    ['trava de decisão', item('trava', demanda({ categoriaDaTrava: 'decisao' })), 'negocio'],
+    [
+      'trava parte que não sai',
+      item('trava', demanda({ categoriaDaTrava: 'parte_que_nao_sai' })),
+      'negocio',
+    ],
+    ['trava da demanda inteira', { ...item('trava', demanda()), trava: {} as never }, 'negocio'],
+    ['trava com desfecho', item('trava', demanda({ desfecho: 'duplicada' })), 'negocio'],
+    ['ressalva de publicação', item('trava', demanda({ travaDePublicacao: true })), 'negocio'],
+    ['publicação parado', item('publicacao', pub), 'tecnico'],
+    [
+      'publicação pr-do-conserto',
+      item('publicacao', { ...pub, avisoId: 'pr-do-conserto-r' }),
+      'tecnico',
+    ],
+    ['planejamento aprovar', item('planejamento', plan('aprovar')), 'aprovar_plano'],
+    ['planejamento pergunta', item('planejamento', plan('pergunta')), 'negocio'],
+    ['planejamento aviso', item('planejamento', plan('aviso')), 'tecnico'],
+    ['etapa tela_nova', item('etapa_parada', etapa('tela_nova')), 'conferir_tela'],
+    ['etapa falhas_seguidas', item('etapa_parada', etapa('falhas_seguidas')), 'tecnico'],
+    ['etapa crítico esgotado', item('etapa_parada', etapa('critico_esgotado')), 'aprovar_plano'],
+    ['etapa divisões esgotadas', item('etapa_parada', etapa('divisoes_esgotadas')), 'negocio'],
+    ['etapa base não foi ao ar', item('etapa_parada', etapa('base_nao_foi_ao_ar')), 'negocio'],
+    ['etapa pendência', item('etapa_parada', etapa('pendencia_bloqueante')), 'negocio'],
+    ['etapa sem motivo', item('etapa_parada', etapa()), 'tecnico'],
+    ['desenho', item('desenho', demanda({ espera: 'aprovar_desenho' })), 'conferir_tela'],
+    ['pedido', item('pedido', demanda({ espera: 'decidir_destino' })), 'negocio'],
+    ['triagem', item('triagem', demanda({ espera: 'triagem' })), 'negocio'],
+    ['nao_classificada', item('nao_classificada', demanda()), 'negocio'],
+    ['concluir_etapa', item('concluir_etapa', demanda({ espera: 'concluir_etapa' })), 'tecnico'],
+    ['reuniao', item('reuniao', { tipo: 'reuniao' } as ItemDaPilha['ref']), 'negocio'],
+    ['conflito', item('conflito', { tipo: 'conflito' } as ItemDaPilha['ref']), 'negocio'],
+    ['fim_de_fase', item('fim_de_fase', { tipo: 'issue' } as ItemDaPilha['ref']), 'aprovar_plano'],
+    [
+      'decisao_da_fabrica',
+      item('decisao_da_fabrica', { tipo: 'issue' } as ItemDaPilha['ref']),
+      'negocio',
+    ],
+  ]
+  it.each(casos)('%s', (_nome, i, classe) => {
+    expect(classeDoItem(i)).toBe(classe)
+  })
+
+  it('separarPilha manda só o técnico para o plantão, na mesma ordem', () => {
+    const a = item('pedido', demanda())
+    const b = item('concluir_etapa', demanda())
+    const c = item('desenho', demanda())
+    expect(separarPilha([a, b, c])).toEqual({ doDono: [a, c], doPlantao: [b] })
+  })
+})
+
+describe('montarPilha: a trava técnica não esconde o planejamento do dono (D93)', () => {
+  const DESDE = new Date('2026-11-21T13:00:00Z')
+  const planejamento: PlanejamentoEsperandoODono = {
+    demandaId: 'd1',
+    titulo: 'Avisos do cadastro',
+    projeto: 'Projeto Alfa',
+    repositorio: 'kustertech-exemplo/alfa',
+    espera: {
+      momento: 'pergunta',
+      texto: 'Por onde avisamos?',
+      contexto: 'ctx',
+      opcoes: [],
+      desde: DESDE,
+    },
+  }
+  const travaTecnica = demanda({
+    id: 'd1',
+    espera: 'travada',
+    esperaMotivo: 'o agente falhou',
+    detalheDaTrava: {
+      etapa: 'e1',
+      tipoDaEtapa: 'implementacao',
+      categoria: 'codigo',
+      motivo: 'erro',
+      tentativas: [],
+      prUrl: null,
+      falhasTecnicas: 1,
+      correcoes: 0,
+    } as never,
+  })
+
+  it('o item do planejamento fica visível e a trava é a única técnica, sem duplicar', () => {
+    const { itens, ocultos } = pilha({ demandas: [travaTecnica], planejamentos: [planejamento] })
+    expect(ocultos).toEqual([])
+    expect(itens.filter((i) => i.tipo === 'planejamento')).toHaveLength(1)
+    const { doDono, doPlantao } = separarPilha(itens)
+    expect(doDono.map((i) => i.tipo)).toEqual(['planejamento'])
+    expect(doPlantao.map((i) => i.tipo)).toEqual(['trava'])
+  })
+
+  it('a trava do dono (decisão) continua escondendo o planejamento da mesma demanda', () => {
+    const decisao = {
+      ...travaTecnica,
+      detalheDaTrava: { ...travaTecnica.detalheDaTrava!, categoria: 'decisao' as const },
+    }
+    const { itens, ocultos } = pilha({ demandas: [decisao], planejamentos: [planejamento] })
+    expect(itens.map((i) => i.tipo)).toEqual(['trava'])
+    expect(ocultos.map((i) => i.tipo)).toEqual(['planejamento'])
+  })
+})
+
+describe('em andamento: o conserto da publicação e a verificação atrasada não são do dono nem do plantão (D93)', () => {
+  const pub = (avisoId: string): ItemDaPilha => ({
+    chave: `publicacao:${avisoId}:1`,
+    tipo: 'publicacao',
+    titulo: avisoId,
+    pergunta: 'p',
+    projeto: null,
+    repositorio: 'r',
+    linha: 'l',
+    desde: null,
+    fatos: [],
+    relato: null,
+    ref: { tipo: 'publicacao', repositorioId: 'r', avisoId, tom: 'atencao' },
+  })
+
+  it.each([
+    ['falhou-r', true],
+    ['verificacao-r', true],
+    ['dispensado-r', false],
+    ['pr-do-conserto-r', false],
+    ['parado-r', false],
+    ['historico-r', false],
+  ])('%s em andamento: %s', (avisoId, esperado) => {
+    expect(emAndamento(pub(avisoId))).toBe(esperado)
+  })
+
+  it('separarPilha deixa o que está em andamento fora das duas listas, pelo id e não pelo tom', () => {
+    const itens = ['falhou-r', 'verificacao-r', 'dispensado-r', 'pr-do-conserto-r', 'parado-r'].map(
+      pub,
+    )
+    const { doDono, doPlantao } = separarPilha(itens)
+    expect(doDono).toEqual([])
+    expect(doPlantao.map((i) => i.ref.tipo === 'publicacao' && i.ref.avisoId)).toEqual([
+      'dispensado-r',
+      'pr-do-conserto-r',
+      'parado-r',
+    ])
+  })
+})
+
+describe('travas da manutenção no plantão (D93)', () => {
+  const trava = (id: string, categoria: string, tipoDaEtapa = 'implementacao') =>
+    demanda({
+      id,
+      titulo: `Trava ${categoria}`,
+      espera: 'travada',
+      esperaMotivo: 'a máquina não tem o docker',
+      detalheDaTrava: {
+        etapa: 'e1',
+        tipoDaEtapa,
+        categoria,
+        motivo: 'sem docker',
+        tentativas: [],
+        prUrl: null,
+        falhasTecnicas: 1,
+        correcoes: 0,
+      } as never,
+    })
+
+  it('ambiente e configuração vão ao plantão; orçamento e trava comum não', () => {
+    const demandas = [
+      trava('d-amb', 'ambiente'),
+      trava('d-conf', 'configuracao'),
+      trava('d-orc', 'orcamento'),
+      trava('d-cod', 'codigo'),
+      trava('d-teste', 'ambiente', 'teste'),
+    ]
+    const itens = travasDaManutencaoNoPlantao(demandas, AGORA)
+    expect(itens.map((i) => i.ref.tipo === 'demanda' && i.ref.demandaId)).toEqual([
+      'd-amb',
+      'd-conf',
+    ])
+    expect(itens.map(classeDoItem)).toEqual(['tecnico', 'tecnico'])
+    expect(itens.map(hrefDoItem)).toEqual(['/demandas/d-amb', '/demandas/d-conf'])
+  })
+
+  it('continuam fora da pilha do Decidir', () => {
+    const { itens } = pilha({ demandas: [trava('d-amb', 'ambiente')] })
+    expect(itens).toEqual([])
+  })
+})
+
+describe('hrefDoItem: o que não tem página própria abre o item no Decidir', () => {
+  const base = {
+    titulo: 't',
+    pergunta: 'p',
+    projeto: null,
+    repositorio: 'r',
+    linha: 'l',
+    desde: null,
+    fatos: [],
+    relato: null,
+  }
+  it.each([
+    [
+      'issue',
+      {
+        ...base,
+        chave: 'issue:https://github.com/x/y/issues/7',
+        tipo: 'decisao_da_fabrica',
+        ref: { tipo: 'issue' },
+      },
+    ],
+    ['reunião', { ...base, chave: 'reuniao:f1', tipo: 'reuniao', ref: { tipo: 'reuniao' } }],
+    ['conflito', { ...base, chave: 'conflito:c1', tipo: 'conflito', ref: { tipo: 'conflito' } }],
+  ])('%s', (_nome, i) => {
+    const item = i as unknown as ItemDaPilha
+    expect(hrefDoItem(item)).toBe(`/decidir?item=${encodeURIComponent(item.chave)}`)
+  })
+})
+
+describe('chaveDoAvisoDoItem: a chave do aviso não muda quando a data é estimada', () => {
+  const avisoPub = (desde: Date, desdeEstimado?: boolean): AvisoDaPublicacaoNaPilha => ({
+    id: 'parado-r1',
+    repositorioId: 'r1',
+    titulo: 'CAIS parou',
+    contexto: 'c',
+    href: '#r1',
+    externo: false,
+    tom: 'erro',
+    desde,
+    ...(desdeEstimado ? { desdeEstimado } : {}),
+    projeto: 'CAIS',
+    repositorio: 'kustertech-exemplo/cais',
+  })
+  const depois = new Date(AGORA.getTime() + 30_000)
+
+  it('com a data conhecida, a chave do aviso é a do item', () => {
+    const [item] = pilha({ publicacoes: [avisoPub(AGORA)] }).itens
+    expect(chaveDoAvisoDoItem(item!)).toBe(`item:${item!.chave}`)
+  })
+
+  it('publicação com a data estimada (agora a cada ciclo): a mesma chave nos dois ciclos', () => {
+    const [a] = pilha({ publicacoes: [avisoPub(AGORA, true)] }).itens
+    const [b] = montarPilha({
+      demandas: [],
+      decisoes: [],
+      marcas: [],
+      agora: depois,
+      nomeDoProjeto,
+      publicacoes: [avisoPub(depois, true)],
+    }).itens
+    expect(a!.chave).not.toBe(b!.chave)
+    expect(chaveDoAvisoDoItem(a!)).toBe('item:publicacao:parado-r1')
+    expect(chaveDoAvisoDoItem(b!)).toBe(chaveDoAvisoDoItem(a!))
+  })
+
+  it('demanda sem esperaDesde (data emprestada de atualizadaEm): a chave do aviso não leva a data', () => {
+    const travada = (esperaDesde: Date) =>
+      demanda({
+        espera: 'travada',
+        esperaMotivo: 'falhas_seguidas',
+        esperaDesde,
+        esperaDesdeEstimada: true,
+      })
+    const [a] = pilha({ demandas: [travada(AGORA)] }).itens
+    const [b] = pilha({ demandas: [travada(depois)] }).itens
+    expect(chaveDoAvisoDoItem(a!)).toBe('item:demanda:d1:travada')
+    expect(chaveDoAvisoDoItem(b!)).toBe(chaveDoAvisoDoItem(a!))
   })
 })

@@ -131,8 +131,8 @@ model Projeto {
   autorizacoesProd        AutorizacaoProd[]
   recursos                RecursoProjeto[]
   modeloDeEtapasId        String?
-  /// Motor das demandas novas do projeto: `legado` (kit + Warren) ou `v2` (Fábrica 2.0).
-  motorPadrao             String                   @default("legado")
+  /// Motor das demandas novas do projeto: `legado` (kit + Warren) ou `v2` (Fábrica 2.0), o padrão dos projetos novos.
+  motorPadrao             String                   @default("v2")
   nivelPadraoDeDemanda    NivelDeAcompanhamento    @default(APROVAR_DESENHO)
   modeloDeEtapas          ModeloDeEtapas?          @relation(fields: [modeloDeEtapasId], references: [id], onDelete: SetNull)
   demandas                Demanda[]
@@ -974,6 +974,10 @@ model PedidoDePublicacao {
   // O workflow terminou verde e o Flow está conferindo a versão no ar.
   conferindoDesde  DateTime?
   concluidoEm      DateTime?
+  /// Quantas novas tentativas por falha de rede este pedido já é (0 = o original).
+  tentativa        Int                        @default(0)
+  /// FALHOU por rede: o horário em que o Flow pede a publicação de novo. Nulo quando não há nada agendado.
+  novaTentativaEm  DateTime?
   repositorio      RepositorioGitHub          @relation(fields: [repositorioId], references: [id], onDelete: Cascade)
   fonte            FonteDePublicacao?         @relation(fields: [fonteId], references: [id], onDelete: SetNull)
   usuario          Usuario?                   @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
@@ -1738,6 +1742,8 @@ model WorkerDaFabrica {
   /// Contas com login conferido que o worker declarou no último pedido (P3): `{ contas: string[] | null, em }`.
   /// `contas: null`: worker antigo, sem o cabeçalho `X-Fabrica-Contas` (vale só `fabrica`).
   contas        Json?
+  /// Contas cujo login venceu, como o worker disse no último pedido (`X-Fabrica-Login-Vencido`).
+  loginVencido  String[]              @default([])
   revogadoEm    DateTime?
   /// O aparelho (oficina, Mac, VPS) onde o worker roda; `null`: worker antigo, sem aparelho.
   aparelhoId    String?
@@ -1787,6 +1793,9 @@ model ContaDeExecucao {
   chaveApiFinal        String?
   chaveApiTrocadaEm    DateTime?
   chaveApiTrocadaPorId String?
+  /// Última vez que algum worker disse que o login desta conta venceu (`X-Fabrica-Login-Vencido`); `null`: nenhum
+  /// aviso aberto. Fica de pé enquanto o cabeçalho pisca e só volta a `null` depois de 2 h sem ninguém dizer.
+  loginVencidoVistoEm  DateTime?
 }
 
 /// Catálogo de conhecimento da Fábrica (M4d): empresa, biblioteca reutilizável e projeto, com origem,

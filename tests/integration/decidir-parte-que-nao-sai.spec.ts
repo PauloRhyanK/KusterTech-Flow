@@ -222,7 +222,7 @@ describe('Decidir só com negócio (F3)', () => {
     const listar = await db.etapaOperacional.findFirstOrThrow({ where: { chave: 'listar' } })
     await db.etapaOperacional.update({
       where: { id: listar.id },
-      data: { estado: 'bloqueada', motivo: 'humano: toca .env' },
+      data: { estado: 'bloqueada', motivo: 'toca arquivos protegidos: .env' },
     })
     await sincronizarDemandasV2(AGORA)
     const d = await db.demanda.findUniqueOrThrow({ where: { id } })
@@ -233,7 +233,7 @@ describe('Decidir só com negócio (F3)', () => {
   })
 
   test('arquivo protegido (humano) continua no Decidir', async () => {
-    const { chave } = await parteQueNaoSai(['exportar'], 'humano: toca .env')
+    const { chave } = await parteQueNaoSai(['exportar'], 'toca arquivos protegidos: .env')
     const pilha = await obterPilha(admin, AGORA)
     expect(pilha.itens.some((i) => i.chave === chave)).toBe(true)
   })

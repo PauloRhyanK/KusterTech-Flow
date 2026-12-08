@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import {
   MOTIVOS,
+  assumeANovaTentativa,
+  ehFalhaPassageira,
+  novaTentativa,
   aplicarEstadoReportado,
   aposFalha,
   avaliarPedido,
@@ -312,6 +315,54 @@ describe('escolherProximo', () => {
         }),
       ),
     ).toEqual({ tipo: 'publicar', ids: ['a', 'c'], obrigatorioId: 'c', lote: null })
+  })
+  test('fila manual: a nova tentativa sai como o "Publicar agora" que ela repete, sem levar o resto', () => {
+    expect(
+      escolherProximo(
+        entrada({
+          automatico: false,
+          pedidos: [pedido('n', { novaTentativa: true }), pedido('a')],
+        }),
+      ),
+    ).toEqual({ tipo: 'publicar', ids: ['n'], obrigatorioId: null, lote: null })
+  })
+  test('nova tentativa não fura pausa, fila parada nem conserto', () => {
+    const pedidos = [pedido('n', { novaTentativa: true })]
+    for (const extra of [
+      { pausado: true },
+      { pausaGeral: true },
+      { situacao: 'parado' as const },
+      { situacao: 'consertando' as const, consertoAbertoId: 'k1' },
+    ]) {
+      expect(escolherProximo(entrada({ automatico: false, pedidos, ...extra }))).toEqual({
+        tipo: 'nada',
+      })
+    }
+  })
+})
+
+describe('assumeANovaTentativa', () => {
+  const base = {
+    publicando: false,
+    modo: 'imediato' as const,
+    origem: 'fonte' as const,
+    testado: false,
+    novaTentativa: false,
+  }
+  test('o que já está publicando assume', () => {
+    expect(assumeANovaTentativa({ ...base, publicando: true, modo: 'lote' }, false)).toBe(true)
+  })
+  test('fila automática: o imediato e o testado assumem; o lote que espera a noite não', () => {
+    expect(assumeANovaTentativa(base, true)).toBe(true)
+    expect(assumeANovaTentativa({ ...base, modo: 'lote', testado: true }, true)).toBe(true)
+    expect(assumeANovaTentativa({ ...base, modo: 'lote' }, true)).toBe(false)
+  })
+  test('fila manual: só o "Publicar agora" ou outra nova tentativa assumem', () => {
+    expect(assumeANovaTentativa(base, false)).toBe(false)
+    expect(assumeANovaTentativa({ ...base, modo: 'lote', testado: true }, false)).toBe(false)
+    expect(assumeANovaTentativa({ ...base, origem: 'usuario' }, false)).toBe(true)
+    expect(assumeANovaTentativa({ ...base, novaTentativa: true }, false)).toBe(true)
+    expect(assumeANovaTentativa({ ...base, origem: 'usuario', modo: 'lote' }, false)).toBe(false)
   })
 })
 
@@ -752,5 +803,39 @@ describe('decidirConferencia', () => {
       acao: 'falhou',
       motivo: 'o deploy terminou, mas a versão no ar não traz um commit válido',
     })
+  })
+})
+
+describe('ehFalhaPassageira', () => {
+  test.each([
+    'ssh: connect to host 203.0.113.10 port 22: Connection timed out',
+    'kex_exchange_identification: read: Connection reset by peer',
+    'Could not resolve host: github.com',
+    'curl: (22) The requested URL returned error: 502 Bad Gateway',
+  ])('passageira: %s', (t) => expect(ehFalhaPassageira(t)).toBe(true))
+  test.each([
+    'root@203.0.113.10: Permission denied (publickey).',
+    'npm ERR! code ELIFECYCLE',
+    'Error: Cannot find module',
+    'ssh: connect to host 203.0.113.10 port 22: Connection timed out\nPermission denied (publickey).',
+    'Bind for 0.0.0.0:2222 failed: port 2222 is already allocated',
+  ])('não passageira: %s', (t) => expect(ehFalhaPassageira(t)).toBe(false))
+  test('a porta 22 conta sozinha (o SSH não respondeu)', () => {
+    expect(ehFalhaPassageira('ssh: connect to host 203.0.113.10 port 22: No route to host')).toBe(
+      true,
+    )
+  })
+})
+
+describe('novaTentativa', () => {
+  const rede = 'ssh: connect to host 203.0.113.10 port 22: Connection timed out'
+  test('1ª, 2ª e 3ª tentativas esperam 2, 10 e 30 min', () => {
+    expect(novaTentativa({ trecho: rede, tentativa: 0 })).toEqual({ esperaMs: 120_000 })
+    expect(novaTentativa({ trecho: rede, tentativa: 1 })).toEqual({ esperaMs: 600_000 })
+    expect(novaTentativa({ trecho: rede, tentativa: 2 })).toEqual({ esperaMs: 1_800_000 })
+  })
+  test('depois da 3ª, ou sem ser passageira, não tenta', () => {
+    expect(novaTentativa({ trecho: rede, tentativa: 3 })).toBeNull()
+    expect(novaTentativa({ trecho: 'npm ERR! code ELIFECYCLE', tentativa: 0 })).toBeNull()
   })
 })

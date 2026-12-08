@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Início A — desenho para aprovação (F0, D74)</title>
+<style>
+  /* tokens copiados de src/app/globals.css (.dark) — só para o desenho */
+  :root {
+    --background:#0b1120; --surface:#121a2c; --surface-subtle:#0f1728; --surface-elevated:#1a2338;
+    --text-primary:#e8efff; --text-secondary:#a7b4c9; --text-tertiary:#7e8da6; --text-link:#78a4ff;
+    --border:#26334a; --border-strong:#34445f; --action-primary:#2d6be4; --action-foreground:#fff;
+    --cor-sucesso:#72d9a2; --cor-informacao:#78a4ff; --cor-atencao:#f2b85b; --cor-erro:#ff8585;
+    --cor-neutro:#a7b4c9; --cor-execucao:#b49ae8; --marca-flow:#72d9c3; --marca-tech:#5b8ff9;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:#060a14; color:var(--text-primary); font:14px/1.45 'Inter Variable', Inter, system-ui, sans-serif }
+  .folha { padding:28px; display:flex; flex-direction:column; gap:36px }
+  .legenda { color:var(--text-tertiary); font-size:12px; letter-spacing:.08em; text-transform:uppercase; margin:0 0 10px }
+  .lado { display:flex; gap:28px; align-items:flex-start; flex-wrap:wrap }
+
+  /* moldura desktop */
+  .desk { width:1160px; height:720px; background:var(--background); border:1px solid var(--border); border-radius:14px; display:flex; overflow:hidden }
+  .menu { width:220px; border-right:1px solid var(--border); padding:18px 14px; display:flex; flex-direction:column; gap:4px }
+  .marca { font-weight:800; font-size:20px; margin:0 6px 16px } .marca b { color:var(--marca-tech) } .marca i { color:var(--marca-flow); font-size:9px; font-style:normal; letter-spacing:.12em; margin-left:4px }
+  .mi { padding:8px 10px; border-radius:8px; color:var(--text-secondary) } .mi.on { background:var(--surface-elevated); color:var(--text-primary); outline:1px solid var(--border-strong) }
+  .principal { flex:1; padding:26px 30px; overflow:hidden; display:flex; flex-direction:column; gap:22px }
+  h1 { margin:0; font-size:24px } .sub { color:var(--text-tertiary); font-size:13px }
+
+  .sec-t { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--text-tertiary); margin:0 0 10px; display:flex; gap:8px; align-items:center }
+  .badge { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; padding:2px 9px; border-radius:999px; font-weight:600 }
+  .b-plano { background:color-mix(in srgb, var(--cor-informacao) 22%, transparent); color:var(--cor-informacao) }
+  .b-negocio { background:color-mix(in srgb, var(--cor-atencao) 22%, transparent); color:var(--cor-atencao) }
+  .b-tela { background:color-mix(in srgb, var(--cor-execucao) 22%, transparent); color:var(--cor-execucao) }
+  .b-conv { background:color-mix(in srgb, var(--cor-neutro) 18%, transparent); color:var(--text-secondary) }
+
+  .espera { display:flex; flex-direction:column; gap:8px }
+  .it { background:var(--surface); border:1px solid var(--border); border-left:3px solid var(--cor-atencao); border-radius:10px; padding:12px 14px; display:flex; align-items:center; gap:14px }
+  .it .tx { flex:1 } .it .tt { font-weight:600; font-size:15px } .it .pj { color:var(--text-tertiary); font-size:12.5px; margin-top:2px }
+  .btn { background:var(--action-primary); color:var(--action-foreground); border:0; border-radius:8px; padding:7px 14px; font-weight:600; font-size:13px }
+  .vazio { background:var(--surface); border:1px dashed var(--border-strong); border-radius:10px; padding:18px; display:flex; gap:12px; align-items:center; color:var(--text-secondary) }
+  .ok { width:28px; height:28px; border-radius:50%; background:color-mix(in srgb, var(--cor-sucesso) 22%, transparent); color:var(--cor-sucesso); display:flex; align-items:center; justify-content:center; font-weight:800 }
+
+  .grade { display:grid; grid-template-columns: 1.6fr 1fr; gap:22px; min-height:0 }
+  .planos { display:flex; flex-direction:column; gap:8px }
+  .pl { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px 14px }
+  .pl .l1 { display:flex; align-items:baseline; gap:10px } .pl .nm { font-weight:600; font-size:14.5px; flex:1 } .pl .n { font-variant-numeric:tabular-nums; font-weight:700 } .pl .n small { color:var(--text-tertiary); font-weight:500 }
+  .barra { display:flex; gap:3px; margin:9px 0 7px } .barra i { flex:1; height:8px; border-radius:3px; background:var(--surface-elevated); outline:1px solid var(--border) } .barra i.f { background:var(--cor-sucesso); outline:0 } .barra i.a { background:var(--cor-informacao); outline:0 }
+  .pl .fase { color:var(--text-secondary); font-size:12.5px } .pl .fase b { color:var(--cor-informacao); font-weight:600 }
+  .conv { display:flex; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle); color:var(--text-secondary) }
+
+  .placar { display:flex; flex-direction:column; gap:10px }
+  .num { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px 14px; display:flex; align-items:center; gap:14px }
+  .num .v { font-size:30px; font-weight:800; font-variant-numeric:tabular-nums; min-width:44px } .num .r { color:var(--text-secondary) }
+  .v.vd { color:var(--cor-sucesso) } .v.pl2 { color:var(--marca-flow) }
+  .falhou { background:color-mix(in srgb, var(--cor-erro) 10%, var(--surface)); border:1px solid color-mix(in srgb, var(--cor-erro) 45%, var(--border)); border-radius:10px; padding:10px 14px }
+  .falhou .t { color:var(--cor-erro); font-weight:600; font-size:13px; margin-bottom:6px } .falhou a { color:var(--text-link); text-decoration:none; font-size:13px }
+  .falhou li { margin:3px 0; color:var(--text-primary); font-size:13px }
+  .cota { color:var(--text-tertiary); font-size:12px; display:flex; flex-direction:column; gap:5px; padding:4px 2px }
+  .cota .c { display:flex; align-items:center; gap:8px } .cota .c span { width:86px } .cota .c em { flex:1; height:5px; background:var(--surface-elevated); border-radius:3px; overflow:hidden; font-style:normal } .cota .c em i { display:block; height:100%; background:var(--cor-neutro) }
+
+  /* celular */
+  .cel { width:380px; height:780px; background:var(--background); border:1px solid var(--border); border-radius:28px; padding:20px 16px; overflow:hidden; display:flex; flex-direction:column; gap:18px }
+  .cel .topo { display:flex; justify-content:space-between; align-items:center } .cel h1 { font-size:21px }
+  .cel .it { padding:11px 12px } .cel .it .tt { font-size:14px } .cel .nums { display:grid; grid-template-columns:1fr 1fr; gap:8px } .cel .num { flex-direction:column; align-items:flex-start; gap:2px; padding:10px 12px } .cel .num .v { font-size:24px }
+  .nota { max-width:1160px; color:var(--text-secondary); font-size:13px; line-height:1.6; background:#0d1424; border:1px solid var(--border); border-radius:10px; padding:14px 18px }
+  .nota b { color:var(--text-primary) }
+</style>
+</head>
+<body>
+<div class="folha">
+
+  <div class="nota"><b>Início A · desenho para aprovação (fase 0, D74).</b> Dados de exemplo. Três blocos: <b>Espera você</b> (só aprovar plano, decisão de negócio e conferir tela), <b>Andando agora</b> (cada plano como barra "N de M no ar" e a fase em curso; conversas sem plano como "conversando") e <b>Placar do dia</b> (chegou ao ar, o plantão resolveu sozinho, o que o plantão não conseguiu, e a cota da semana discreta). Os blocos atuais (Fábrica agora, máquinas, cadastro) saem da tela. Abaixo: computador com itens, computador vazio, e celular.</div>
+
+  <div>
+    <p class="legenda">Computador · com itens</p>
+    <div class="desk">
+      <div class="menu">
+        <div class="marca">Kuster<b>Tech</b><i>FLOW</i></div>
+        <div class="mi on">Início</div><div class="mi">Estúdio</div><div class="mi">Decidir</div><div class="mi">Demandas</div><div class="mi">Publicação</div><div class="mi">Fábrica</div><div class="mi">Conhecimento</div>
+      </div>
+      <div class="principal">
+        <div><h1>Início</h1><div class="sub">segunda, 8 de dezembro</div></div>
+
+        <div>
+          <div class="sec-t">Espera você · 2</div>
+          <div class="espera">
+            <div class="it"><span class="badge b-plano">Aprovar plano</span><div class="tx"><div class="tt">Plano de Aquisição · 8 demandas, 3 telas</div><div class="pj">Projeto Alfa · a conversa terminou há 20 min</div></div><button class="btn">Abrir</button></div>
+            <div class="it" style="border-left-color:var(--cor-execucao)"><span class="badge b-tela">Conferir tela</span><div class="tx"><div class="tt">Tela de distribuição de leads no ar</div><div class="pj">Loja Beta · 4 capturas, computador e celular</div></div><button class="btn">Conferir</button></div>
+          </div>
+        </div>
+
+        <div class="grade">
+          <div>
+            <div class="sec-t">Andando agora</div>
+            <div class="planos">
+              <div class="pl"><div class="l1"><span class="nm">Aquisição e Performance</span><span class="n">5 <small>de 8 no ar</small></span></div><div class="barra"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="a"></i><i></i><i></i></div><div class="fase">Projeto Alfa · <b>construindo</b> Distribuição de leads</div></div>
+              <div class="pl"><div class="l1"><span class="nm">Modo editor</span><span class="n">2 <small>de 4 no ar</small></span></div><div class="barra"><i class="f"></i><i class="f"></i><i class="a"></i><i></i></div><div class="fase">Loja Beta · <b>em revisão</b> Rotas de sessão</div></div>
+              <div class="conv"><span class="badge b-conv">conversando</span>Fundação do app · App Gama</div>
+            </div>
+          </div>
+          <div>
+            <div class="sec-t">Placar de hoje</div>
+            <div class="placar">
+              <div class="num"><span class="v vd">12</span><span class="r">chegaram ao ar</span></div>
+              <div class="num"><span class="v pl2">3</span><span class="r">o plantão resolveu sozinho</span></div>
+              <div class="falhou"><div class="t">O plantão não conseguiu · 1</div><ul style="margin:0;padding-left:16px"><li>Loja Beta parou: a publicação falhou de novo <a href="#">abrir →</a></li></ul></div>
+              <div class="cota"><div class="c"><span>Claude</span><em><i style="width:46%"></i></em>46%</div><div class="c"><span>ChatGPT</span><em><i style="width:72%"></i></em>72%</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lado">
+    <div>
+      <p class="legenda">Computador · nada esperando</p>
+      <div class="desk" style="width:760px;height:430px">
+        <div class="principal">
+          <div><h1>Início</h1><div class="sub">segunda, 8 de dezembro</div></div>
+          <div><div class="sec-t">Espera você</div><div class="vazio"><span class="ok">✓</span>Nada espera você agora.</div></div>
+          <div class="grade">
+            <div><div class="sec-t">Andando agora</div><div class="conv">Nenhum plano em andamento. Abra uma conversa para começar.</div></div>
+            <div><div class="sec-t">Placar de hoje</div><div class="placar"><div class="num"><span class="v vd">0</span><span class="r">chegaram ao ar</span></div><div class="num"><span class="v pl2">0</span><span class="r">o plantão resolveu sozinho</span></div></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <p class="legenda">Celular</p>
+      <div class="cel">
+        <div class="topo"><h1>Início</h1><span class="sub">8 dez</span></div>
+        <div><div class="sec-t">Espera você · 2</div><div class="espera">
+          <div class="it"><div class="tx"><span class="badge b-plano">Aprovar plano</span><div class="tt" style="margin-top:6px">Plano de Aquisição</div><div class="pj">Projeto Alfa · 8 demandas</div></div><button class="btn">Abrir</button></div>
+          <div class="it" style="border-left-color:var(--cor-execucao)"><div class="tx"><span class="badge b-tela">Conferir tela</span><div class="tt" style="margin-top:6px">Distribuição de leads</div><div class="pj">Loja Beta · 4 capturas</div></div><button class="btn">Ver</button></div>
+        </div></div>
+        <div><div class="sec-t">Andando agora</div><div class="planos">
+          <div class="pl"><div class="l1"><span class="nm">Aquisição</span><span class="n">5 <small>de 8</small></span></div><div class="barra"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="a"></i><i></i><i></i></div><div class="fase"><b>construindo</b> Distribuição de leads</div></div>
+          <div class="conv"><span class="badge b-conv">conversando</span>Fundação do app</div>
+        </div></div>
+        <div><div class="sec-t">Placar de hoje</div><div class="nums"><div class="num"><span class="v vd">12</span><span class="r">no ar</span></div><div class="num"><span class="v pl2">3</span><span class="r">plantão resolveu</span></div></div>
+          <div class="falhou" style="margin-top:8px"><div class="t">O plantão não conseguiu · 1</div><a href="#">Loja Beta parou · abrir →</a></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

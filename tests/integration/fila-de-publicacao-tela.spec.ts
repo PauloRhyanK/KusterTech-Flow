@@ -374,8 +374,10 @@ describe('versão no ar: tela, Início e Decidir', () => {
       linkDoRun: RUN,
     })
 
+    // D93: o aviso técnico da publicação é do plantão, não do Decidir
     const pilha = await obterPilha(admin, AGORA)
-    const item = pilha.itens.find(
+    expect(pilha.itens.some((i) => i.tipo === 'publicacao')).toBe(false)
+    const item = pilha.doPlantao.find(
       (i) => i.ref.tipo === 'publicacao' && i.ref.repositorioId === cais,
     )
     expect(item).toMatchObject({
@@ -388,7 +390,7 @@ describe('versão no ar: tela, Início e Decidir', () => {
     // Retomada a fila, o aviso sai da pilha.
     await retomarFila(admin, cais)
     const depois = await obterPilha(admin, AGORA)
-    expect(depois.itens.some((i) => i.chave === item!.chave)).toBe(false)
+    expect(depois.doPlantao.some((i) => i.chave === item!.chave)).toBe(false)
   })
 
   test('pedido dispensado por "já está no ar" aparece com a versão conferida', async () => {

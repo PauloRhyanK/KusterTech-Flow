@@ -26,6 +26,26 @@ export interface Cotas {
 
 const SETE_DIAS_MS = 7 * 24 * 60 * 60_000
 
+/**
+ * As contas que algum worker não revogado diz estar com o login vencido agora (a coluna de cada worker), para o
+ * Início (I5). Sem checar permissão: quem chama já checou.
+ */
+export async function contasComLoginVencido(): Promise<
+  { chave: string; rotulo: string; executor: string; tipo: string }[]
+> {
+  const workers = await db.workerDaFabrica.findMany({
+    where: { revogadoEm: null },
+    select: { loginVencido: true },
+  })
+  const chaves = [...new Set(workers.flatMap((w) => w.loginVencido))]
+  // o kit esvazia a coluna 30 min depois; o aviso segue aberto (marca na conta) até 2 h sem ninguém reclamar
+  return db.contaDeExecucao.findMany({
+    where: { OR: [{ chave: { in: chaves } }, { loginVencidoVistoEm: { not: null } }] },
+    select: { chave: true, rotulo: true, executor: true, tipo: true },
+    orderBy: { ordem: 'asc' },
+  })
+}
+
 /** Os cartões sem checar permissão: quem chama já checou (Operação e Cotas). */
 export async function cartoesDasCotas(agora: Date): Promise<CartaoDeCota[]> {
   const desde = new Date(agora.getTime() - SETE_DIAS_MS)

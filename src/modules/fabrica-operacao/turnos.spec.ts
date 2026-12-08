@@ -137,6 +137,40 @@ describe('proximoTurno', () => {
   })
 })
 
+describe('motivosParaODono: conserto da rodada da noite', () => {
+  const base = {
+    nivel: 'vai_sozinho' as const,
+    temTela: false,
+    conteudo: { triagem: { risco: 'baixo' } },
+    critica: 'aprovado' as const,
+    achadosMedios: [] as string[],
+    etapas: [{ tipo: 'implementacao', arquivos: ['src/a.ts'], verificacao: 'pnpm test' }],
+  }
+  test('plano da rodada com crítico "ajustar" e comando fora da lista não chama o dono', () => {
+    expect(
+      motivosParaODono({
+        ...base,
+        daRodadaDaNoite: true,
+        critica: 'ajustar',
+        etapas: [
+          { tipo: 'implementacao', verificacao: 'pnpm test:integration', arquivos: ['src/a.ts'] },
+        ],
+      }),
+    ).toEqual([])
+  })
+  test('plano da rodada que mexe em arquivo de SEMPRE_O_DONO ainda chama o dono', () => {
+    expect(
+      motivosParaODono({
+        ...base,
+        daRodadaDaNoite: true,
+        etapas: [
+          { tipo: 'implementacao', verificacao: 'pnpm test', arquivos: ['.env.production'] },
+        ],
+      }),
+    ).toContain('O plano mexe em um arquivo que só você libera: .env.production')
+  })
+})
+
 describe('aprovavelPelaPolitica', () => {
   const base = {
     nivel: 'vai_sozinho' as const,

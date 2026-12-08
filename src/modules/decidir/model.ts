@@ -69,6 +69,8 @@ export interface DemandaEsperando {
   /** Os fatos do último `travada` do motor v2 (D3); sem eles, a trava antiga. */
   detalheDaTrava?: DetalheDaTrava | null
   esperaDesde: Date
+  /** A demanda não tem `esperaDesde`: `esperaDesde` é o `atualizadaEm` (a chave do aviso não usa a data). */
+  esperaDesdeEstimada?: boolean
   versaoDoDesenho: number
   etapaAtual: string
   rotuloDaEtapa: string
@@ -105,6 +107,8 @@ export interface AvisoDaPublicacaoNaPilha {
   externo: boolean
   tom: 'erro' | 'atencao'
   desde: Date
+  /** A fila não guardou desde quando: `desde` é o agora da leitura (a chave do aviso não usa a data). */
+  desdeEstimado?: boolean
   projeto: string
   repositorio: string
 }
@@ -120,6 +124,8 @@ export interface EtapaParadaNaPilha {
   ideia: string
   projeto: string | null
   motivo: string
+  /** O código do motivo (`MOTIVOS_DA_PARADA`); sem ele, a etapa é do plantão. */
+  motivoDaParada?: string
   desde: Date
 }
 
@@ -149,6 +155,8 @@ export type RefDoItem =
       travaDePublicacao?: boolean
       /** Projeto sem teste no navegador: a resposta é conferir as telas na página da demanda. */
       conferirTelas?: boolean
+      /** A categoria da trava do motor v2 (`decisao` e `parte_que_nao_sai` são do dono; D93). */
+      categoriaDaTrava?: string
     }
   | {
       tipo: 'issue'
@@ -177,6 +185,8 @@ export type RefDoItem =
       etapaId: string
       /** A ideia no Estúdio, onde o roteiro e a conversa estão. */
       href: string
+      /** O código do motivo da parada (D93: decide se é do dono ou do plantão). */
+      motivo?: string
     }
   | {
       /** Decisões e regras que saíram de uma reunião (K2): uma por vez, respondidas aqui. */
@@ -201,6 +211,8 @@ export interface ItemDaPilha {
   repositorio: string
   linha: string
   desde: Date | null
+  /** `desde` é uma estimativa que muda de uma leitura para outra: a chave do aviso do plantão não usa a data. */
+  desdeEstimado?: true
   fatos: { rotulo: string; valor: string }[]
   relato: { resumo: string; href: string; externo: boolean } | null
   /** O que foi pedido, nas palavras de quem pediu (a descrição da demanda), antes de qualquer análise. */
@@ -670,6 +682,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,
     desde: d.esperaDesde,
+    ...(d.esperaDesdeEstimada ? { desdeEstimado: true as const } : {}),
     fatos,
     relato: resumoDoRelato(d),
     pedido: pedidoDaDemanda(d.descricao),
@@ -691,6 +704,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
       desfecho: d.espera === 'travada' ? d.desfecho : null,
       travaDePublicacao,
       conferirTelas,
+      ...(d.detalheDaTrava ? { categoriaDaTrava: d.detalheDaTrava.categoria } : {}),
     },
   }
 }
@@ -752,6 +766,7 @@ function itemDaPublicacao(a: AvisoDaPublicacaoNaPilha, agora: Date): ItemDaPilha
     repositorio: a.repositorio,
     linha: `Publicação · ${formatarIdade(a.desde, agora)}`,
     desde: a.desde,
+    ...(a.desdeEstimado ? { desdeEstimado: true as const } : {}),
     fatos: [],
     // O run do GitHub quando há; sem ele, a linha do repositório na tela Publicação.
     relato: {
@@ -819,7 +834,12 @@ function itemDaEtapaParada(e: EtapaParadaNaPilha, agora: Date): ItemDaPilha {
     fatos: [],
     relato: null,
     planejamento: { contexto: e.motivo, opcoes: [], rotulo: 'POR QUE PAROU' },
-    ref: { tipo: 'etapa', etapaId: e.etapaId, href: `/estudio/${e.ideiaId}` },
+    ref: {
+      tipo: 'etapa',
+      etapaId: e.etapaId,
+      href: `/estudio/${e.ideiaId}`,
+      ...(e.motivoDaParada ? { motivo: e.motivoDaParada } : {}),
+    },
   }
 }
 
@@ -868,6 +888,130 @@ function itemDoConflito(c: ConflitoDeReunioes, agora: Date): ItemDaPilha {
   }
 }
 
+/** D93: a quem cada item pertence. Só o que não é `tecnico` chega ao dono; o resto vai ao plantão. */
+export type ClasseDoItem = 'negocio' | 'aprovar_plano' | 'conferir_tela' | 'tecnico'
+
+const MOTIVOS_DA_ETAPA_DO_DONO: Record<string, ClasseDoItem> = {
+  tela_nova: 'conferir_tela',
+  divisoes_esgotadas: 'negocio',
+  base_nao_foi_ao_ar: 'negocio',
+  critico_esgotado: 'aprovar_plano',
+  importantes_sem_decisao: 'aprovar_plano',
+  pendencia_bloqueante: 'negocio',
+}
+
+export function classeDoItem(item: ItemDaPilha): ClasseDoItem {
+  const ref = item.ref
+  switch (item.tipo) {
+    case 'trava':
+      if (ref.tipo !== 'demanda') return 'tecnico'
+      if (ref.conferirTelas) return 'conferir_tela'
+      // o desfecho (duplicada, já resolvida) e o PR da trava ("Aprovar e mergear") são perguntas ao dono, qualquer que seja a categoria
+      if (ref.desfecho || ref.prDaTrava !== null) return 'negocio'
+      // a ressalva de publicação e as decisões de produto são do dono; o resto é do plantão
+      if (ref.travaDePublicacao) return 'negocio'
+      if (ref.categoriaDaTrava === 'decisao' || ref.categoriaDaTrava === 'parte_que_nao_sai') {
+        return 'negocio'
+      }
+      // a trava da demanda inteira ("o pedido já está atendido?") e o desfecho (duplicada, já resolvida) são perguntas ao dono
+      if (!ref.categoriaDaTrava && item.trava) return 'negocio'
+      return 'tecnico'
+    case 'fim_de_fase':
+      return 'aprovar_plano'
+    case 'desenho':
+      return 'conferir_tela'
+    case 'decisao_da_fabrica':
+    case 'nao_classificada':
+    case 'pedido':
+    case 'triagem':
+    case 'reuniao':
+    case 'conflito':
+      return 'negocio'
+    case 'planejamento':
+      if (ref.tipo !== 'planejamento') return 'tecnico'
+      return ref.momento === 'aprovar'
+        ? 'aprovar_plano'
+        : ref.momento === 'pergunta'
+          ? 'negocio'
+          : 'tecnico'
+    case 'etapa_parada':
+      return (
+        (ref.tipo === 'etapa' && ref.motivo && MOTIVOS_DA_ETAPA_DO_DONO[ref.motivo]) || 'tecnico'
+      )
+    case 'publicacao':
+    case 'concluir_etapa':
+      return 'tecnico'
+  }
+}
+
+/** O link do Flow que o item já tem (o aviso do plantão manda o link interno, nunca o do GitHub). */
+export function hrefDoItem(item: ItemDaPilha): string {
+  const ref = item.ref
+  if (ref.tipo === 'planejamento' || ref.tipo === 'etapa') return ref.href
+  if (item.relato && !item.relato.externo) return item.relato.href
+  if (ref.tipo === 'demanda') return `/demandas/${ref.demandaId}`
+  if (ref.tipo === 'publicacao') return '/publicacao'
+  // issue, reunião e conflito não têm página própria: o Decidir abre o item
+  return `/decidir?item=${encodeURIComponent(item.chave)}`
+}
+
+/**
+ * A chave do aviso do plantão (`item:<chave do item>`). Com a data estimada (a fonte não guardou desde quando), a
+ * chave do item mudaria a cada leitura e o plantão avisaria a cada ciclo: a do aviso fica sem a data.
+ */
+export function chaveDoAvisoDoItem(item: ItemDaPilha): string {
+  return `item:${item.desdeEstimado ? item.chave.replace(/:\d+$/, '') : item.chave}`
+}
+
+/** Avisos da publicação que ainda andam sozinhos: o conserto da Fábrica (`falhou-`) e o GitHub atrasado (`verificacao-`). */
+const AVISOS_EM_ANDAMENTO = ['falhou-', 'verificacao-']
+
+/**
+ * D93: o que ainda está em andamento não é do dono nem do plantão (nada de aviso, nem "o plantão não conseguiu").
+ * Pelo id do aviso, não pelo tom: `dispensado-` e `pr-do-conserto-` são técnicos. Se o conserto desiste ou para, o
+ * aviso vira `parado-` ou `pr-do-conserto-` e vai ao plantão.
+ */
+export function emAndamento(item: ItemDaPilha): boolean {
+  const ref = item.ref
+  return ref.tipo === 'publicacao' && AVISOS_EM_ANDAMENTO.some((p) => ref.avisoId.startsWith(p))
+}
+
+export function separarPilha(itens: readonly ItemDaPilha[]): {
+  doDono: ItemDaPilha[]
+  doPlantao: ItemDaPilha[]
+} {
+  const doDono: ItemDaPilha[] = []
+  const doPlantao: ItemDaPilha[] = []
+  for (const i of itens) {
+    if (emAndamento(i)) continue
+    if (classeDoItem(i) === 'tecnico') doPlantao.push(i)
+    else doDono.push(i)
+  }
+  return { doDono, doPlantao }
+}
+
+/** As travas da manutenção que o plantão avisa: máquina e configuração. O orçamento a Fábrica refaz sozinha. */
+const MANUTENCAO_DO_PLANTAO: readonly string[] = ['ambiente', 'configuracao']
+
+/**
+ * D93: a trava da máquina ou da configuração não entra no Decidir (`travaDaManutencao`), mas também não some: o
+ * item dela vai só ao plantão (aviso e "o plantão não conseguiu" no Início).
+ */
+export function travasDaManutencaoNoPlantao(
+  demandas: readonly DemandaEsperando[],
+  agora: Date,
+): ItemDaPilha[] {
+  const itens: ItemDaPilha[] = []
+  for (const d of demandas) {
+    if (!travaDaManutencao(d) || !MANUTENCAO_DO_PLANTAO.includes(d.detalheDaTrava!.categoria)) {
+      continue
+    }
+    const tipo = tipoDaDemanda(d)
+    if (tipo !== null) itens.push(itemDaDemanda(d, tipo, agora))
+  }
+  return itens
+}
+
 function pesoDoTom(item: ItemDaPilha): number {
   return item.ref.tipo === 'publicacao' && item.ref.tom === 'atencao' ? 1 : 0
 }
@@ -912,10 +1056,12 @@ export function montarPilha(e: {
   const itens: ItemDaPilha[] = []
   const guardados: ItemDaPilha[] = []
   const ocultos: ItemDaPilha[] = []
-  // A demanda que já tem item aberto (visível, adiado ou guardado) não aparece duas vezes.
+  // A demanda que já tem item aberto do dono (visível, adiado ou guardado) não aparece duas vezes; o técnico não esconde a pergunta do planejamento.
   const comItemDaDemanda = new Set(
     todos.flatMap((i) =>
-      i.ref.tipo === 'demanda' && !marcas.get(i.chave)?.encerrada ? [i.ref.demandaId] : [],
+      i.ref.tipo === 'demanda' && !marcas.get(i.chave)?.encerrada && classeDoItem(i) !== 'tecnico'
+        ? [i.ref.demandaId]
+        : [],
     ),
   )
   for (const item of todos) {

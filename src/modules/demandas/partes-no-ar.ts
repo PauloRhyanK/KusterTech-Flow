@@ -160,13 +160,29 @@ export async function situacaoDoPedido(
 > {
   const pedido = await tx.pedidoDePublicacao.findUnique({
     where: { id: pedidoId },
-    select: { id: true, estado: true, motivo: true, atendidoPorId: true, repositorioId: true },
+    select: {
+      id: true,
+      estado: true,
+      motivo: true,
+      atendidoPorId: true,
+      repositorioId: true,
+      novaTentativaEm: true,
+    },
   })
   if (!pedido) return { tipo: 'ausente' }
   if (PEDIDO_PENDENTE.includes(pedido.estado)) return { tipo: 'pendente' }
   const estado = pedido.estado as EntradaDoResultado['estado']
   let conserto: EntradaDoResultado['conserto'] = null
   if (estado === 'FALHOU') {
+    // Falhou por rede e vai tentar de novo (ele, ou o pedido que o atendia): a publicação ainda está a caminho.
+    if (pedido.novaTentativaEm !== null) return { tipo: 'pendente' }
+    if (pedido.atendidoPorId !== null) {
+      const atendente = await tx.pedidoDePublicacao.findUnique({
+        where: { id: pedido.atendidoPorId },
+        select: { novaTentativaEm: true },
+      })
+      if (atendente?.novaTentativaEm != null) return { tipo: 'pendente' }
+    }
     const c = await tx.pedidoDeConserto.findFirst({
       where: { pedidoId: { in: [pedido.id, pedido.atendidoPorId].filter((x) => x !== null) } },
       orderBy: { abertoEm: 'desc' },

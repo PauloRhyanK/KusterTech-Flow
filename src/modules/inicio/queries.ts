@@ -358,7 +358,8 @@ function comDecidir(
   if (!pilha) return fontes
   // Só o que a pilha conta sai do Início; adiado, guardado e descartado continuam na lista.
   const daPilha = { demandas: new Set<string>(), decisoes: new Set<string>() }
-  for (const i of pilha.itens) {
+  // D93: o técnico não é "espera você" (o plantão avisa); sai da lista como o item da pilha.
+  for (const i of [...pilha.itens, ...(pilha.doPlantao ?? [])]) {
     if (i.ref.tipo === 'demanda' || i.ref.tipo === 'planejamento') {
       daPilha.demandas.add(i.ref.demandaId)
     } else if (i.ref.tipo === 'issue') daPilha.decisoes.add(i.ref.url)
@@ -368,7 +369,9 @@ function comDecidir(
       ? f
       : f.tipo === 'decisao' || f.tipo === 'demanda'
         ? { tipo: f.tipo, itens: esperasComDecidir(f.itens, 0, daPilha) }
-        : f,
+        : f.tipo === 'publicacao'
+          ? { tipo: f.tipo, itens: [] }
+          : f,
   )
   const [unico] = esperasComDecidir([], pilha.itens.length)
   if (unico) resultado.push({ tipo: 'decidir', itens: [unico] })
