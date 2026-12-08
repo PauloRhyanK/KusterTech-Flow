@@ -245,6 +245,95 @@ describe('avisarDoPlantao', () => {
   })
 })
 
+describe('travas da manutenção no plantão (D93)', () => {
+  async function travaDaManutencao(
+    admin: { usuarioId: string },
+    repoId: string,
+    projetoId: string,
+    categoria: string,
+  ) {
+    const { id } = await criarDemanda(
+      { usuarioId: admin.usuarioId, papeis: [{ papel: 'ADMIN', clienteId: null }] },
+      {
+        projetoId,
+        repositorioId: repoId,
+        titulo: `Máquina sem docker (${categoria})`,
+        descricao: null,
+        nivel: 'aprovar_desenho',
+        temTela: false,
+        anexos: [],
+      },
+    )
+    await db.demanda.update({
+      where: { id },
+      data: { espera: 'travada', esperaMotivo: 'a máquina não tem o docker', esperaDesde: agora },
+    })
+    await db.eventoDaDemanda.create({
+      data: {
+        idExterno: `travada-${id}`,
+        demandaId: id,
+        tipo: 'travada',
+        origem: 'fabrica',
+        em: agora,
+        dados: {
+          motivo: 'a máquina não tem o docker',
+          url: null,
+          detalhe: {
+            etapa: 'e1',
+            tipoDaEtapa: 'implementacao',
+            categoria,
+            motivo: 'docker ausente',
+            tentativas: [],
+            prUrl: null,
+            falhasTecnicas: 1,
+            correcoes: 0,
+          },
+        },
+      },
+    })
+    return id
+  }
+
+  test('ambiente e configuração: fora do Decidir, no plantão e avisadas; orçamento fica de fora', async () => {
+    const projeto = await db.projeto.create({ data: { nome: 'Alfa', nomeNormalizado: 'alfa' } })
+    const repo = await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9104),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'exemplo/alfa4',
+        urlHtml: 'https://github.com/exemplo/alfa4',
+        privado: true,
+        catalogadoEm: agora,
+        projetoId: projeto.id,
+      },
+    })
+    const admin = { usuarioId: 'u-admin4', papeis: [{ papel: 'ADMIN' as const, clienteId: null }] }
+    await db.usuario.create({
+      data: { id: admin.usuarioId, email: 'admin4@local.test', nome: 'Admin', senhaHash: 'x' },
+    })
+    const ambiente = await travaDaManutencao(admin, repo.id, projeto.id, 'ambiente')
+    const configuracao = await travaDaManutencao(admin, repo.id, projeto.id, 'configuracao')
+    await travaDaManutencao(admin, repo.id, projeto.id, 'orcamento')
+
+    const pilha = await obterPilha(admin, agora)
+    expect(pilha.doDono).toEqual([])
+    expect(pilha.guardados).toEqual([])
+    const doPlantao = pilha.doPlantao.map((i) => i.ref.tipo === 'demanda' && i.ref.demandaId)
+    expect(doPlantao.sort()).toEqual([ambiente, configuracao].sort())
+
+    const tarefa = criarTarefasDoCiclo({
+      obterFonte: () => null,
+      intervaloMs: 60_000,
+      ativos: new Set(['decidir', 'demandas'] as never),
+    }).find((t) => t.nome === 'avisar-do-plantao')!
+    await tarefa.executar(agora)
+    const avisados = await db.eventoOperacional.findMany({ where: { tipo: 'aviso_do_plantao' } })
+    expect(avisados.map((e) => e.entidadeId.split(':')[2]).sort()).toEqual(
+      [ambiente, configuracao].sort(),
+    )
+  })
+})
+
 describe('resolverAviso', () => {
   test('grava aviso_resolvido uma vez só', async () => {
     const { resolverAviso } = await import('@/modules/avisos/service')

@@ -124,6 +124,8 @@ export interface AvisoDePublicacao {
   externo: boolean
   tom: 'erro' | 'atencao'
   desde: Date
+  /** A fila não guardou desde quando (`situacaoDesde` vazio): `desde` é o agora da leitura, muda a cada ciclo. */
+  desdeEstimado?: true
   /** Presente: o link é o do próprio aviso (o PR do conserto), também no Início. */
   rotuloDoLink?: string
   /** O texto do botão da faixa, quando não é "Ver o que falhou". */
@@ -459,6 +461,7 @@ function avisosDaLinha(linha: LinhaDaFila, agora: Date): AvisoDePublicacao[] {
       externo: url !== null,
       tom: 'erro',
       desde: c.situacaoDesde ?? agora,
+      ...(c.situacaoDesde ? {} : { desdeEstimado: true as const }),
     })
   }
   // Com o PR do conserto aberto, o aviso do PR (depois de 1 h) toma o lugar deste.
@@ -473,6 +476,7 @@ function avisosDaLinha(linha: LinhaDaFila, agora: Date): AvisoDePublicacao[] {
       externo: url !== null,
       tom: 'atencao',
       desde: c.situacaoDesde ?? agora,
+      ...(c.situacaoDesde ? {} : { desdeEstimado: true as const }),
     })
   }
   const dispensado = avisoDoDispensado(linha, agora)

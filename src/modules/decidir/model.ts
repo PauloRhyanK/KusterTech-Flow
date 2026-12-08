@@ -69,6 +69,8 @@ export interface DemandaEsperando {
   /** Os fatos do último `travada` do motor v2 (D3); sem eles, a trava antiga. */
   detalheDaTrava?: DetalheDaTrava | null
   esperaDesde: Date
+  /** A demanda não tem `esperaDesde`: `esperaDesde` é o `atualizadaEm` (a chave do aviso não usa a data). */
+  esperaDesdeEstimada?: boolean
   versaoDoDesenho: number
   etapaAtual: string
   rotuloDaEtapa: string
@@ -105,6 +107,8 @@ export interface AvisoDaPublicacaoNaPilha {
   externo: boolean
   tom: 'erro' | 'atencao'
   desde: Date
+  /** A fila não guardou desde quando: `desde` é o agora da leitura (a chave do aviso não usa a data). */
+  desdeEstimado?: boolean
   projeto: string
   repositorio: string
 }
@@ -207,6 +211,8 @@ export interface ItemDaPilha {
   repositorio: string
   linha: string
   desde: Date | null
+  /** `desde` é uma estimativa que muda de uma leitura para outra: a chave do aviso do plantão não usa a data. */
+  desdeEstimado?: true
   fatos: { rotulo: string; valor: string }[]
   relato: { resumo: string; href: string; externo: boolean } | null
   /** O que foi pedido, nas palavras de quem pediu (a descrição da demanda), antes de qualquer análise. */
@@ -676,6 +682,7 @@ function itemDaDemanda(d: DemandaEsperando, tipo: TipoDeItem, agora: Date): Item
     repositorio: d.repositorio,
     linha: `${rotuloDoTipo} · ${ROTULO_DA_ORIGEM[d.origem]} · ${formatarIdade(d.esperaDesde, agora)}`,
     desde: d.esperaDesde,
+    ...(d.esperaDesdeEstimada ? { desdeEstimado: true as const } : {}),
     fatos,
     relato: resumoDoRelato(d),
     pedido: pedidoDaDemanda(d.descricao),
@@ -759,6 +766,7 @@ function itemDaPublicacao(a: AvisoDaPublicacaoNaPilha, agora: Date): ItemDaPilha
     repositorio: a.repositorio,
     linha: `Publicação · ${formatarIdade(a.desde, agora)}`,
     desde: a.desde,
+    ...(a.desdeEstimado ? { desdeEstimado: true as const } : {}),
     fatos: [],
     // O run do GitHub quando há; sem ele, a linha do repositório na tela Publicação.
     relato: {
@@ -943,7 +951,29 @@ export function hrefDoItem(item: ItemDaPilha): string {
   if (item.relato && !item.relato.externo) return item.relato.href
   if (ref.tipo === 'demanda') return `/demandas/${ref.demandaId}`
   if (ref.tipo === 'publicacao') return '/publicacao'
-  return '/decidir'
+  // issue, reunião e conflito não têm página própria: o Decidir abre o item
+  return `/decidir?item=${encodeURIComponent(item.chave)}`
+}
+
+/**
+ * A chave do aviso do plantão (`item:<chave do item>`). Com a data estimada (a fonte não guardou desde quando), a
+ * chave do item mudaria a cada leitura e o plantão avisaria a cada ciclo: a do aviso fica sem a data.
+ */
+export function chaveDoAvisoDoItem(item: ItemDaPilha): string {
+  return `item:${item.desdeEstimado ? item.chave.replace(/:\d+$/, '') : item.chave}`
+}
+
+/** Avisos da publicação que ainda andam sozinhos: o conserto da Fábrica (`falhou-`) e o GitHub atrasado (`verificacao-`). */
+const AVISOS_EM_ANDAMENTO = ['falhou-', 'verificacao-']
+
+/**
+ * D93: o que ainda está em andamento não é do dono nem do plantão (nada de aviso, nem "o plantão não conseguiu").
+ * Pelo id do aviso, não pelo tom: `dispensado-` e `pr-do-conserto-` são técnicos. Se o conserto desiste ou para, o
+ * aviso vira `parado-` ou `pr-do-conserto-` e vai ao plantão.
+ */
+export function emAndamento(item: ItemDaPilha): boolean {
+  const ref = item.ref
+  return ref.tipo === 'publicacao' && AVISOS_EM_ANDAMENTO.some((p) => ref.avisoId.startsWith(p))
 }
 
 export function separarPilha(itens: readonly ItemDaPilha[]): {
@@ -952,8 +982,34 @@ export function separarPilha(itens: readonly ItemDaPilha[]): {
 } {
   const doDono: ItemDaPilha[] = []
   const doPlantao: ItemDaPilha[] = []
-  for (const i of itens) (classeDoItem(i) === 'tecnico' ? doPlantao : doDono).push(i)
+  for (const i of itens) {
+    if (emAndamento(i)) continue
+    if (classeDoItem(i) === 'tecnico') doPlantao.push(i)
+    else doDono.push(i)
+  }
   return { doDono, doPlantao }
+}
+
+/** As travas da manutenção que o plantão avisa: máquina e configuração. O orçamento a Fábrica refaz sozinha. */
+const MANUTENCAO_DO_PLANTAO: readonly string[] = ['ambiente', 'configuracao']
+
+/**
+ * D93: a trava da máquina ou da configuração não entra no Decidir (`travaDaManutencao`), mas também não some: o
+ * item dela vai só ao plantão (aviso e "o plantão não conseguiu" no Início).
+ */
+export function travasDaManutencaoNoPlantao(
+  demandas: readonly DemandaEsperando[],
+  agora: Date,
+): ItemDaPilha[] {
+  const itens: ItemDaPilha[] = []
+  for (const d of demandas) {
+    if (!travaDaManutencao(d) || !MANUTENCAO_DO_PLANTAO.includes(d.detalheDaTrava!.categoria)) {
+      continue
+    }
+    const tipo = tipoDaDemanda(d)
+    if (tipo !== null) itens.push(itemDaDemanda(d, tipo, agora))
+  }
+  return itens
 }
 
 function pesoDoTom(item: ItemDaPilha): number {

@@ -396,6 +396,22 @@ describe('avisosDaPublicacao', () => {
       ...extra,
     })
 
+  test('sem situacaoDesde, a data do aviso é estimada (agora) e o aviso diz isso; com ela, não', () => {
+    const semData = parada(MOTIVOS.desistiu, {
+      configuracao: {
+        pausado: false,
+        horaDoLote: '22:00',
+        situacao: 'parado',
+        situacaoDesde: null,
+        situacaoMotivo: MOTIVOS.desistiu,
+      },
+    })
+    const [estimado] = avisosDaPublicacao([semData], AGORA)
+    expect(estimado).toMatchObject({ id: 'parado-rb', desde: AGORA, desdeEstimado: true })
+    const [comData] = avisosDaPublicacao([parada(MOTIVOS.desistiu)], AGORA)
+    expect(comData!.desdeEstimado).toBeUndefined()
+  })
+
   test('fila parada por desistência há 40 min → título e contexto do desenho, tom erro; nada parado → []', () => {
     const l = parada(MOTIVOS.desistiu, {
       conserto: {

@@ -13,7 +13,7 @@ import { INTERVALO_PADRAO_MS, resumirErroParaLog } from '@/modules/github/model'
 import { executarCiclo } from '@/modules/github/reconciliacao'
 import { reterOriginais } from '@/modules/conhecimento/worker'
 import { avisarVarios } from '@/modules/avisos/service'
-import { hrefDoItem } from '@/modules/decidir/model'
+import { chaveDoAvisoDoItem, hrefDoItem } from '@/modules/decidir/model'
 import { itensDoPlantao } from '@/modules/decidir/queries'
 import { arquivarConversasResolvidas, limparParciaisDeConversas } from '@/modules/decidir/worker'
 import { limparArquivosDeDemandas, marcarPartesSemPublicacao } from '@/modules/demandas/worker'
@@ -311,7 +311,7 @@ export function criarTarefasDoCiclo(d: {
       async executar(agora) {
         const novos = await avisarVarios(
           (await itensDoPlantao(agora)).map((item) => ({
-            chave: `item:${item.chave}`,
+            chave: chaveDoAvisoDoItem(item),
             titulo: item.titulo,
             projeto: item.projeto,
             href: hrefDoItem(item),

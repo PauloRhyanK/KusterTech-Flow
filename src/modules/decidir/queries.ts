@@ -39,6 +39,7 @@ import {
   chaveValida,
   montarPilha,
   separarPilha,
+  travasDaManutencaoNoPlantao,
   type AvisoDaPublicacaoNaPilha,
   type EtapaParadaNaPilha,
   type DecisaoDoRetrato,
@@ -121,6 +122,7 @@ export async function demandasEsperando(ids?: readonly string[]): Promise<Demand
       desfecho: desfecho.get(d.id) ?? null,
       detalheDaTrava: detalhe.get(d.id) ?? null,
       esperaDesde: d.esperaDesde ?? d.atualizadaEm,
+      ...(d.esperaDesde === null ? { esperaDesdeEstimada: true } : {}),
       versaoDoDesenho: d.versaoDoDesenho,
       etapaAtual: d.etapaAtual,
       rotuloDaEtapa:
@@ -457,6 +459,8 @@ async function lerPilha(
   // o técnico que o dono guardou também é do plantão: não some em silêncio
   const guardados = separarPilha(montada.guardados).doDono
   const { doPlantao } = separarPilha([...montada.itens, ...montada.guardados])
+  // a trava da máquina e da configuração não vai ao Decidir, mas o plantão avisa e o Início mostra
+  doPlantao.push(...travasDaManutencaoNoPlantao(demandas, agora))
   const naPilha = new Set([...itens, ...guardados].map((i) => i.chave))
   const conversas: Record<string, string> = {}
   for (const c of linhas) {

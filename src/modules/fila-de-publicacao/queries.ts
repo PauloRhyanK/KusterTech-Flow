@@ -374,6 +374,7 @@ export async function avisosParaODecidir(agora: Date): Promise<AvisoDaPublicacao
       externo: a.externo,
       tom: a.tom,
       desde: a.desde,
+      ...(a.desdeEstimado ? { desdeEstimado: true } : {}),
       projeto: linha?.projeto ?? '',
       repositorio: linha?.repositorio ?? linha?.rotulo ?? '',
     }
