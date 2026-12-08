@@ -43,6 +43,8 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
   const verEstudio = moduloAtivo('estudio') && leDesenvolvimento
   const verOperacao = moduloAtivo('fabrica-operacao') && leDesenvolvimento
 
+  // uma fonte da pilha (publicações, planejamentos, etapas) que não leu deixa a pilha incompleta
+  let incompleta = false
   const [pilha, visao, ideias, noArHoje, resolvidos, retentadas, cotas, loginVencido] =
     await Promise.all([
       ou(
@@ -50,6 +52,7 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
         [] as EntradaDoInicioA['pilha'],
         async () => {
           const p = await obterPilha(sujeito, agora)
+          incompleta = p.leituraIncompleta
           return [...p.doDono, ...p.doPlantao]
         },
         'pilha',
@@ -99,7 +102,7 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
     plantaoResolveuHoje: resolvidos.valor + retentadas.valor,
     cotas: cotas.valor,
     cotasFalhou: cotas.falhou,
-    esperaVoceFalhou: pilha.falhou,
+    esperaVoceFalhou: pilha.falhou || incompleta,
     planosFalhou: visao.falhou || ideias.falhou,
     noArHojeFalhou: noArHoje.falhou,
     resolveuFalhou: resolvidos.falhou || retentadas.falhou,

@@ -42,6 +42,7 @@ class FlowFalso:
         self.toolkit = toolkit
         self.teste = teste
         self.contas = contas
+        self.login_vencido = login_vencido
         if self.fora:
             raise flow.FlowIndisponivel("fora")
         return self.tarefas.pop(0) if self.tarefas else None
@@ -1237,6 +1238,16 @@ class ContasExtrasTest(unittest.TestCase):
         f.tarefas.append(tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet"))
         w.ciclo()
         self.assertEqual(f.enviados[-1][1]["resultado"]["tipo"], "erro_de_configuracao")
+
+    def test_login_vencido_numa_tarefa_vai_no_pedido_seguinte_ao_flow(self):
+        self._com_contas({"fabrica-reserva": {"login": True, "assinatura": True}})
+        f = FlowFalso([tarefa(conta="fabrica-reserva", executor="claude", modelo="sonnet")])
+        w = self.worker(f)
+        self._falhar_no_login(w)
+        w.ciclo()
+        self.assertFalse(f.login_vencido)  # o pedido que trouxe a tarefa ainda não tinha o aviso
+        w.ciclo()
+        self.assertEqual(f.login_vencido, "fabrica-reserva")
 
     def test_a_conta_volta_a_ser_declarada_depois_da_espera(self):
         self._com_contas({"fabrica-reserva": {"login": True, "assinatura": True}})

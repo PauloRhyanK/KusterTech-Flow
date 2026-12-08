@@ -341,6 +341,8 @@ export interface PilhaDoDecidir {
   resolvidasSemVoce: number
   /** Etapas com falha da máquina hoje que a Fábrica resolveu tentando de novo (D9). */
   resolvidosSozinhosHoje: number
+  /** Publicações, planejamentos ou etapas não foram lidos: a pilha está incompleta, não vazia. */
+  leituraIncompleta: boolean
 }
 
 /** D9: as execuções encerradas hoje; a regra pura acha as falhas da máquina seguidas de sucesso. */
@@ -474,6 +476,7 @@ async function lerPilha(
     conversas,
     resolvidasSemVoce: resolvidasNaSemana(recebido?.retrato.arbitragens, agora),
     resolvidosSozinhosHoje: sozinhos,
+    leituraIncompleta: lidas === null || planejamentosLidos === null || etapasLidas === null,
   }
 }
 
