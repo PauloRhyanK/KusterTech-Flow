@@ -42,6 +42,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
                 etapas: {
                   orderBy: [{ criadaEm: 'asc' }, { chave: 'asc' }],
                   select: {
+                    id: true,
                     chave: true,
                     papel: true,
                     estado: true,
@@ -121,6 +122,27 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
     ),
   )
 
+  // a última entrega de cada etapa: os gates que vêm depois empurram essa execução para fora das 3 mais novas
+  const entregas = await db.execucaoOperacional.findMany({
+    where: {
+      etapaId: {
+        in: demandas.flatMap((d) =>
+          (d.planoOperacional?.revisoes[0]?.etapas ?? []).map((e) => e.id),
+        ),
+      },
+      finalidade: 'executar',
+      encerradaEm: { not: null },
+    },
+    orderBy: { encerradaEm: 'desc' },
+    distinct: ['etapaId'],
+    select: { etapaId: true, resultado: true },
+  })
+  const semChecagem = new Set(
+    entregas
+      .filter((x) => (x.resultado as { semChecagem?: boolean } | null)?.semChecagem === true)
+      .map((x) => x.etapaId),
+  )
+
   const dados: DadosDoPainel = {
     demandas: demandas.map((d) => ({
       id: d.id,
@@ -141,6 +163,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
         falhasDeAmbiente: e.falhasDeAmbiente,
         // não há o instante da primeira falha de ambiente: vale a última mudança da etapa
         atualizadaEm: e.atualizadaEm,
+        semChecagem: semChecagem.has(e.id),
       })),
     })),
     maquinas: workers.map((w) => {

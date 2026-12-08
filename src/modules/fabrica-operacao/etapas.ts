@@ -87,7 +87,7 @@ export const ehSemPrQueRefaz = (motivo: MotivoSemPr | undefined) =>
   motivo === 'checagem_vermelha' || motivo === 'fora_do_escopo'
 
 export type ResultadoDaExecucao =
-  | { tipo: 'pr_aberto'; prUrl: string }
+  | { tipo: 'pr_aberto'; prUrl: string; semChecagem?: true }
   | { tipo: 'sem_pr'; motivo?: MotivoSemPr; resumo?: string }
   | { tipo: 'falha_tecnica'; motivo: string }
   | { tipo: 'limite_de_uso'; retornoEm: string | null }

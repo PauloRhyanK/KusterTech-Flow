@@ -77,6 +77,10 @@ class GitHubFalso:
         self.pr = pr
         self.branch = branch
         self.abertos = []
+        self.comentarios = []
+
+    def comentar_pr(self, repo, pr_url, texto):
+        self.comentarios.append((repo, pr_url, texto))
 
     def branch_existe(self, repo, branch):
         return self.branch
@@ -619,9 +623,22 @@ class WorkerTest(unittest.TestCase):
         self.com_config(verificacao={"imagem": "node:22"})
         f, gh, comandos = FlowFalso([tarefa(verificacao="pnpm test")]), GitHubFalso(), []
         self.worker_com(f, gh, self.verificador(124), comandos).ciclo()
-        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": "https://github.com/dono/repo/pull/9"})
+        url = "https://github.com/dono/repo/pull/9"
+        self.assertEqual(f.enviados[0][1]["resultado"], {"tipo": "pr_aberto", "prUrl": url, "semChecagem": True})
+        self.assertEqual(gh.comentarios, [("dono/repo", url, worker.AVISO_SEM_CHECAGEM)])
         self.assertEqual(len(comandos), 1)  # o agente não roda de novo
         self.assertIn("feito.txt", git("show", "--name-only", "--format=", "fabrica/22222222", cwd=self.remoto))
+
+    def test_comentario_que_falha_nao_derruba_a_entrega_sem_checagem(self):
+        self.com_config(verificacao={"imagem": "node:22"})
+        f, gh = FlowFalso([tarefa(verificacao="pnpm test")]), GitHubFalso()
+
+        def recusado(*_):
+            raise RuntimeError("HTTP 403")
+
+        gh.comentar_pr = recusado
+        self.worker_com(f, gh, self.verificador(124), []).ciclo()
+        self.assertEqual(f.enviados[0][1]["resultado"]["tipo"], "pr_aberto")
 
     def test_falha_do_proprio_verificador_continua_segurando_a_entrega(self):
         self.com_config(verificacao={"imagem": "node:22"})

@@ -12,6 +12,7 @@ import { criarDemanda } from '@/modules/demandas/service'
 import { anexarNaIdeia } from './audio'
 import { telasParaConsolidar, versoesEscolhidas } from './canvas-consolidacao'
 import { cancelarRoteiroAberto, recusarComRoteiroAprovado } from './roteiro-service'
+import { ateSeqRespondido, fecharRespostaOrfa } from './resposta-ao-vivo'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { conferirFilaParaSalvar, herdarFilaDaIdeia } from '@/modules/fabrica-operacao/fila-do-banco'
 import { TRAVA_DO_PLANEJAMENTO } from '@/modules/fabrica-operacao/turnos-reserva'
@@ -543,6 +544,84 @@ export async function liberarWeb(
       where: { id: ideiaId, webLiberadaEm: null },
       data: { webLiberadaEm: agora },
     })
+  })
+}
+
+// ---------------------------------------------------------------- sessão ao vivo
+
+/**
+ * O interruptor "Sessão ao vivo (em teste)" da ideia. Ao ligar, as mensagens do dono que já existem contam como
+ * entregues (o atendente não reenvia o histórico; ele chega pelo pacote). Ao desligar, a resposta em curso sai e
+ * a conversa volta ao turno da fila.
+ */
+export async function definirSessaoAoVivo(
+  s: Sujeito,
+  ideiaId: string,
+  ligada: boolean,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+    const ideia = await ideiaDoSujeito(tx, s, ideiaId)
+    if (ligada) exigirConversa(ideia.estado)
+    await tx.ideia.update({ where: { id: ideiaId }, data: { sessaoAoVivo: ligada } })
+    if (ligada) {
+      // só o que a conversa já respondeu (ou o turno da fila em curso vai responder) não volta ao atendente;
+      // a mensagem do dono ainda sem resposta fica para ele, que abre a sessão com ela
+      const respondido = await ateSeqRespondido(tx, ideiaId)
+      if (respondido !== null) {
+        await tx.mensagemDaIdeia.updateMany({
+          where: {
+            ideiaId,
+            autor: 'dono',
+            entregueAoAtendenteEm: null,
+            seq: { lte: respondido },
+          },
+          data: { entregueAoAtendenteEm: agora },
+        })
+      }
+    } else {
+      await tx.respostaAoVivo.deleteMany({ where: { ideiaId } })
+    }
+  })
+}
+
+/** "Parar": o atendente interrompe o passo atual da resposta em curso (a sessão continua aberta). */
+export async function pedirParada(s: Sujeito, ideiaId: string): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    await ideiaDoSujeito(tx, s, ideiaId)
+    await tx.respostaAoVivo.updateMany({ where: { ideiaId }, data: { pararPedido: true } })
+  })
+}
+
+/**
+ * "Retomar" depois de "sem sinal": a resposta órfã vira mensagem com a nota de erro e a última mensagem do dono
+ * volta para a entrega ao atendente. Sem resposta órfã (viva, com sinal, ou já fechada), nada muda.
+ */
+export async function retomarAoVivo(
+  s: Sujeito,
+  ideiaId: string,
+  agora: Date = new Date(),
+): Promise<void> {
+  exigirPermissao(s, 'configuracoes.gerenciar')
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw(TRAVA_DA_IDEIA(ideiaId))
+    const ideia = await ideiaDoSujeito(tx, s, ideiaId)
+    exigirConversa(ideia.estado)
+    if (!(await fecharRespostaOrfa(tx, ideiaId, agora))) return
+    const ultima = await tx.mensagemDaIdeia.findFirst({
+      where: { ideiaId, autor: 'dono' },
+      orderBy: { seq: 'desc' },
+      select: { id: true },
+    })
+    if (ultima) {
+      await tx.mensagemDaIdeia.update({
+        where: { id: ultima.id },
+        data: { entregueAoAtendenteEm: null },
+      })
+    }
   })
 }
 

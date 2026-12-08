@@ -1,8 +1,9 @@
 'use client'
 
-import { useActionState, useState, type ReactNode } from 'react'
+import { useActionState, useState, useTransition, type ReactNode } from 'react'
 import { CircleCheck } from 'lucide-react'
 import { configurarIdeiaAction, type EstadoDaConfiguracao } from '@/app/(app)/estudio/nova/actions'
+import { sessaoAoVivoAction } from '@/app/(app)/estudio/[ideiaId]/actions'
 import { CartaoDeOpcao } from '@/lib/ui/cartao-de-opcao'
 import { SeletorSegmentado } from '@/lib/ui/seletor-segmentado'
 import { cn } from '@/lib/utils'
@@ -34,6 +35,8 @@ export interface PropsDoComoTrabalhar {
     pedidoDoCliente: boolean
     /** Veio de relato ou ticket: a chave fica ligada e não desliga. */
     pedidoDoClienteFixo: boolean
+    /** O interruptor "Sessão ao vivo (em teste)": a conversa pelo atendente contínuo do Claude. */
+    sessaoAoVivo?: boolean
   }
   clientes: { id: string; nome: string }[]
   projetos: { id: string; nome: string }[]
@@ -110,6 +113,9 @@ function Bloco({
 const opcoes = (tres = false) =>
   cn('grid grid-cols-1 gap-2 sm:grid-cols-2', tres && 'sm:grid-cols-3')
 
+const CHAVE =
+  "relative mt-0.5 h-[22px] w-[38px] flex-none rounded-full bg-border-strong transition-colors after:absolute after:top-[3px] after:left-[3px] after:size-4 after:rounded-full after:bg-surface after:transition-[left] after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-checked:bg-action-primary aria-checked:after:left-[19px] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none motion-reduce:after:transition-none"
+
 /**
  * "Pedido do cliente" (desenho 9 D): ligada, cada demanda do plano mestre passa pelo dono antes de começar;
  * desligada, a Fábrica faz tudo sozinha depois do plano aprovado. Vinda de relato ou ticket, fica ligada.
@@ -134,7 +140,7 @@ function ChaveDoPedidoDoCliente({
         aria-describedby="pedido-do-cliente-ajuda"
         disabled={fixa}
         onClick={() => aoMudar(!ligada)}
-        className="relative mt-0.5 h-[22px] w-[38px] flex-none rounded-full bg-border-strong transition-colors after:absolute after:top-[3px] after:left-[3px] after:size-4 after:rounded-full after:bg-surface after:transition-[left] after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring aria-checked:bg-action-primary aria-checked:after:left-[19px] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none motion-reduce:after:transition-none"
+        className={CHAVE}
       />
       <span>
         <strong
@@ -153,6 +159,71 @@ function ChaveDoPedidoDoCliente({
         {fixa ? (
           <span className="mt-1 block text-xs text-text-secondary">
             Veio de relato ou ticket: fica ligado.
+          </span>
+        ) : null}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * "Sessão ao vivo (em teste)": a conversa passa pelo atendente contínuo (só com o Claude). Vale na hora, fora do
+ * "Salvar" da configuração; só aparece com a conversa já começada.
+ */
+function ChaveDaSessaoAoVivo({
+  ideiaId,
+  ligada: inicial,
+  soComClaude,
+}: {
+  ideiaId: string
+  ligada: boolean
+  soComClaude: boolean
+}) {
+  const [ligada, setLigada] = useState(inicial)
+  const [erro, setErro] = useState<string | null>(null)
+  const [mudando, iniciar] = useTransition()
+  const mudar = () => {
+    const nova = !ligada
+    setErro(null)
+    iniciar(async () => {
+      const form = new FormData()
+      form.set('ideiaId', ideiaId)
+      form.set('ligada', nova ? 'sim' : 'nao')
+      const r = await sessaoAoVivoAction({}, form)
+      if (r.erro) setErro(r.erro)
+      else setLigada(nova)
+    })
+  }
+  return (
+    <div className="mt-2 flex max-w-[520px] items-start gap-3 rounded-padrao border border-border bg-surface p-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={ligada}
+        aria-labelledby="sessao-ao-vivo"
+        aria-describedby="sessao-ao-vivo-ajuda"
+        // fora do Claude, só dá para desligar
+        disabled={(soComClaude && !ligada) || mudando}
+        onClick={mudar}
+        className={CHAVE}
+      />
+      <span>
+        <strong id="sessao-ao-vivo" className="block text-[13px] font-semibold text-text-primary">
+          Sessão ao vivo (em teste)
+        </strong>
+        <span
+          id="sessao-ao-vivo-ajuda"
+          className="mt-0.5 block text-xs leading-snug text-text-secondary"
+        >
+          O parceiro fica aberto na conversa: a resposta aparece enquanto ele trabalha e você pode
+          escrever ou parar no meio.
+        </span>
+        {soComClaude ? (
+          <span className="mt-1 block text-xs text-text-secondary">Só com o Claude.</span>
+        ) : null}
+        {erro ? (
+          <span role="alert" className="mt-1 block text-xs text-erro">
+            {erro}
           </span>
         ) : null}
       </span>
@@ -255,6 +326,13 @@ export function ComoTrabalhar({ ideia, clientes, projetos, parceiros }: PropsDoC
               />
             ))}
           </div>
+          {rascunho ? null : (
+            <ChaveDaSessaoAoVivo
+              ideiaId={ideia.id}
+              ligada={ideia.sessaoAoVivo ?? false}
+              soComClaude={!ideia.parceiro.startsWith('claude')}
+            />
+          )}
         </Bloco>
 
         <Bloco id="como-desenhos" titulo="Desenhos" ajuda="Aprovação visual é separada do plano.">

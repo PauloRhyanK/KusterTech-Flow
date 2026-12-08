@@ -174,6 +174,12 @@ def montar_pedido(tarefa: dict, conflitos: list[str] | None = None, parcial: lis
     return "\n\n".join([*partes, regras])
 
 
+AVISO_SEM_CHECAGEM = (
+    "⚠️ Entregue sem a checagem rápida: ela estourou o tempo (código 124) e não deu veredito. "
+    "Quem confere é a revisão deste PR e a rodada da noite."
+)
+
+
 def sem_pr(motivo: str, resumo: str | None = None) -> dict:
     """O `sem_pr` do contrato com o motivo; o resumo é o fim do texto (o agente ou a checagem dizem ali o porquê)."""
     resultado = {"tipo": "sem_pr", "motivo": motivo}
@@ -650,7 +656,8 @@ class Worker:
                     tarefa, copia, mudados, protegidos, checar, cabecalho, versao_nunca, campo_da_versao, versao_da_base,
                     conferir=conferir,
                 )
-                if problema is None:
+                sem_checagem = bool(problema and problema.get("semChecagem"))
+                if problema is None or sem_checagem:
                     break
                 if "falha" in problema:
                     return problema["falha"]
@@ -681,9 +688,16 @@ class Worker:
             self._limpar_reservas(copia, reserva, url, cabecalho)
             if cancelar.is_set():
                 return {"tipo": "cancelada"}  # a branch ficou; quem reconcilia abre o PR
-            if da_sessao:
-                return {"tipo": "pr_aberto", "prUrl": tarefa["prUrl"]}  # o PR é o da sessão; nunca abre outro
-            return {"tipo": "pr_aberto", "prUrl": self._abrir_pr(tarefa, branch, base)}
+            # o PR de sessão é o da sessão; nunca abre outro
+            pr = tarefa["prUrl"] if da_sessao else self._abrir_pr(tarefa, branch, base)
+            if not sem_checagem:
+                return {"tipo": "pr_aberto", "prUrl": pr}
+            # comentário, e não o corpo: vale também para o PR que já existia (correção e PR de sessão)
+            try:
+                self.github.comentar_pr(repo, pr, AVISO_SEM_CHECAGEM)
+            except Exception as erro:  # noqa: BLE001 - a entrega já saiu; a Saúde do Flow ainda mostra
+                print(f"aviso de checagem não comentado no PR: {type(erro).__name__}", file=sys.stderr)
+            return {"tipo": "pr_aberto", "prUrl": pr, "semChecagem": True}
         finally:
             self.workspace.limpar(copia)
 
@@ -919,7 +933,7 @@ class Worker:
         self, tarefa, copia, mudados, protegidos, checar, cabecalho, nunca=(), campo_da_versao=False, versao_da_base=None,
         conferir=None,
     ) -> dict | None:
-        """None quando a entrega pode sair; `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta.
+        """None quando a entrega pode sair (`{"semChecagem": True}`: sai sem veredito); `{"motivo", "resumo"}` para o agente corrigir; `{"falha"}` sem volta.
         `conferir`: os caminhos que passam pelo escopo (o PR de sessão confere só o que o agente mexeu); sem ele, todos."""
         # o alcance do plano orienta o agente, não o barra: barrar deixava a etapa sem saída quando o conserto
         # passava por um arquivo vizinho (teste desatualizado, consulta da tela). Protegidos e publicação seguem valendo
@@ -949,7 +963,7 @@ class Worker:
                 # entrega jogava fora o trabalho do agente e a tentativa seguinte recomeçava do zero (em 07/12, cinco
                 # execuções de 44 min cada). Quem confere depois é o revisor do PR e a rodada da noite (D87)
                 print("checagem rápida estourou o tempo: a entrega segue sem ela", file=sys.stderr)
-                return None
+                return {"semChecagem": True}
             return {"falha": r["falha"]}
         return {"motivo": "checagem_vermelha", "resumo": r["saida"]}
 

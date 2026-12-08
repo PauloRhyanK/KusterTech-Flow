@@ -21,6 +21,8 @@ export interface EtapaNoPainel {
   falhasDeAmbiente?: number
   /** Última mudança da etapa: o "desde quando" de quem espera a máquina (não há campo melhor). */
   atualizadaEm?: Date | null
+  /** A última entrega saiu sem a checagem rápida (estourou o tempo). */
+  semChecagem?: boolean
 }
 
 export interface DadosDoPainel {
@@ -360,6 +362,14 @@ function linhasDaSaude(
           titulo: `Esperando a máquina ${duracao(e.atualizadaEm, agora)}`,
           detalhe: `${onde}: a máquina falhou ${e.falhasDeAmbiente} vezes seguidas`,
           quem: MANUTENCAO,
+        })
+      }
+      if (e.semChecagem && e.estado !== 'concluida') {
+        problemas.push({
+          nivel: 'atencao',
+          titulo: 'Entregue sem checagem rápida',
+          detalhe: `${onde}: a checagem estourou o tempo`,
+          quem: 'só aviso',
         })
       }
       if (e.estado !== 'bloqueada') continue

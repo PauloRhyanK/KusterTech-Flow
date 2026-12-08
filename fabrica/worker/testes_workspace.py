@@ -341,6 +341,29 @@ class AgenteEmCaixaTest(unittest.TestCase):
         self.assertEqual(comando[comando.index("--cap-drop") + 1], "ALL")
         self.assertIn("no-new-privileges", comando)
 
+    def test_montagem_extra_vira_v_com_modo(self):
+        comando = self.agente._prefixo(montagens=(("/run/e/s.sock", "/run/estudio/ferramentas.sock", "rw"),
+                                                  ("/x/saida", "/run/estudio/saida", "ro")))
+        montagens = [comando[i + 1] for i, a in enumerate(comando) if a == "-v"]
+        self.assertEqual(montagens[2:], ["/run/e/s.sock:/run/estudio/ferramentas.sock:rw", "/x/saida:/run/estudio/saida:ro"])
+        self.assertLess(comando.index("-v", len(comando) - 12), comando.index("fabrica-agente"))
+
+    def test_montagem_fora_de_run_estudio_e_recusada(self):
+        for destino, modo in (("/etc", "ro"), ("/run/estudio/../etc", "ro"), ("/run/estudio", "ro"),
+                              ("/run/estudio/a:b", "ro"), ("/run/estudio/a", "rwx")):
+            with self.subTest(destino=destino), self.assertRaises(ValueError):
+                self.agente._prefixo(montagens=(("/x", destino, modo),))
+
+    def test_comando_da_sessao_usa_o_subcomando_sessao(self):
+        ideia = "22222222-2222-4222-8222-222222222222"
+        comando, cwd = self.agente.comando_da_sessao(ideia, ["/opt/claude/claude-2", "-p"],
+                                                     (("/x", "/run/estudio/ferramentas.sock", "rw"),))
+        self.assertEqual(comando[-4:], ["sessao", ideia, "/opt/claude/claude-2", "-p"])
+        self.assertIn("/x:/run/estudio/ferramentas.sock:rw", comando)
+        self.assertEqual(cwd, "/")
+        with self.assertRaises(ValueError):
+            self.agente.comando_da_sessao("../x", ["/opt/claude/claude-2"], ())
+
     def test_o_comando_do_executor_passa_pela_caixa(self):
         comando, cwd = self.agente.comando("11111111-1111-4111-8111-111111111111", ["/opt/claude/claude-2", "-p"])
         self.assertEqual(cwd, "/")

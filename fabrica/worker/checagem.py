@@ -1,4 +1,6 @@
-"""Checagem rápida antes do push (F1 da esteira): o PR só sai depois de passar nela.
+"""Checagem rápida antes do push (F1 da esteira): vermelha, segura o PR.
+
+Sem veredito por tempo (124), o worker entrega assim mesmo e avisa no PR e na Saúde do Flow.
 
 Roda no mesmo contêiner da verificação (o `verificacao` do `.fabrica/config.json` da base), sobre um commit local
 que nunca sai da máquina, com o prazo da checagem. A config vem sempre da base: o agente não afrouxa a checagem.

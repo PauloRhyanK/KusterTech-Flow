@@ -423,6 +423,23 @@ describe('Saúde da Fábrica (F3)', () => {
     expect(p.saude.map((l) => l.titulo)).toEqual(['Configuração inválida'])
   })
 
+  test('entregue sem a checagem rápida: avisa até a etapa concluir', () => {
+    const com = (estado: EtapaNoPainel['estado']) =>
+      montarPainel(
+        dados({ demandas: [demanda([etapa('exportar', { estado, semChecagem: true })])] }),
+        AGORA,
+      )
+    expect(com('aguardando_gates').saude).toEqual([
+      {
+        nivel: 'atencao',
+        titulo: 'Entregue sem checagem rápida',
+        detalhe: 'etapa “exportar” (CAIS v2): a checagem estourou o tempo',
+        quem: 'só aviso',
+      },
+    ])
+    expect(com('concluida').saude.map((l) => l.nivel)).toEqual(['ok'])
+  })
+
   test('parada pela máquina (teto de falhas de ambiente): vai para a Saúde', () => {
     const p = montarPainel(
       dados({
