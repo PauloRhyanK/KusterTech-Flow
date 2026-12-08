@@ -1,0 +1,132 @@
+/** Início opção A (D93, F0): montagem pura dos três blocos. Não lê banco; `inicio-a.ts` traz os dados. */
+import {
+  classeDoItem,
+  hrefDoItem,
+  type ClasseDoItem,
+  type ItemDaPilha,
+} from '@/modules/decidir/model'
+import type { CartaoDeCota } from '@/modules/fabrica-operacao/cotas'
+import type { IdeiaNaCentral } from '@/modules/estudio/queries'
+import type { FeatureDaVisao, SituacaoDaFilha } from '@/modules/estudio/visao'
+
+export type SegmentoDoPlano = 'feito' | 'andando' | 'pendente'
+
+export interface InicioA {
+  esperaVoce: {
+    id: string
+    titulo: string
+    classe: Exclude<ClasseDoItem, 'tecnico'>
+    href: string
+    projeto: string | null
+    contexto: string
+  }[]
+  planos: {
+    id: string
+    titulo: string
+    projeto: string
+    noAr: number
+    total: number
+    fase: string
+    emCurso: string | null
+    segmentos: SegmentoDoPlano[]
+  }[]
+  conversando: { id: string; titulo: string; projeto: string | null }[]
+  placar: {
+    noArHoje: number
+    plantaoResolveuHoje: number
+    plantaoNaoConseguiu: { id: string; titulo: string; href: string }[]
+    cotas: { conta: string; tokens7d: number; estado: string }[]
+  }
+}
+
+export interface EntradaDoInicioA {
+  /** Todos os itens da pilha; a classe decide quem vê (técnico vai ao plantão). */
+  pilha: readonly ItemDaPilha[]
+  features: readonly FeatureDaVisao[]
+  ideias: readonly IdeiaNaCentral[]
+  noArHoje: number
+  plantaoResolveuHoje: number
+  cotas: readonly Pick<CartaoDeCota, 'rotulo' | 'tokens7d' | 'estado'>[]
+}
+
+const MAX_CONVERSANDO = 5
+
+const SEGMENTO: Record<SituacaoDaFilha, SegmentoDoPlano> = {
+  no_ar: 'feito',
+  em_execucao: 'andando',
+  travada: 'andando',
+  espera_voce: 'andando',
+  nao_liberada: 'pendente',
+  encerrada: 'pendente',
+}
+
+const FASE: Partial<Record<SituacaoDaFilha, string>> = {
+  em_execucao: 'construindo',
+  travada: 'travada',
+  espera_voce: 'esperando você',
+  nao_liberada: 'na fila',
+}
+
+const DESTAQUE: readonly SituacaoDaFilha[] = [
+  'travada',
+  'espera_voce',
+  'em_execucao',
+  'nao_liberada',
+]
+
+function planoAndando(f: FeatureDaVisao): InicioA['planos'][number] {
+  const destaque = DESTAQUE.map((s) => f.filhas.find((x) => x.situacao === s)).find(Boolean)
+  return {
+    id: f.planoId,
+    titulo: f.titulo,
+    projeto: f.projeto,
+    noAr: f.noAr,
+    total: f.total,
+    fase: destaque ? (FASE[destaque.situacao] ?? '') : '',
+    emCurso: destaque?.titulo ?? null,
+    segmentos: f.filhas.map((x) => SEGMENTO[x.situacao]),
+  }
+}
+
+export function montarInicioA(e: EntradaDoInicioA): InicioA {
+  const esperaVoce: InicioA['esperaVoce'] = []
+  const plantaoNaoConseguiu: InicioA['placar']['plantaoNaoConseguiu'] = []
+  for (const i of e.pilha) {
+    const classe = classeDoItem(i)
+    if (classe === 'tecnico') {
+      plantaoNaoConseguiu.push({ id: i.chave, titulo: i.titulo, href: hrefDoItem(i) })
+    } else {
+      esperaVoce.push({
+        id: i.chave,
+        titulo: i.titulo,
+        classe,
+        href: hrefDoItem(i),
+        projeto: i.projeto,
+        contexto: i.linha,
+      })
+    }
+  }
+
+  // plano todo no ar ou encerrado não está "andando"
+  const planos = e.features
+    .filter((f) => f.situacao !== 'encerrada' && f.total > 0 && f.noAr < f.total)
+    .map(planoAndando)
+
+  const comPlano = new Set(e.features.map((f) => f.ideiaId))
+  const conversando = e.ideias
+    .filter((i) => (i.estado === 'explorando' || i.estado === 'rascunho') && !comPlano.has(i.id))
+    .slice(0, MAX_CONVERSANDO)
+    .map((i) => ({ id: i.id, titulo: i.titulo, projeto: i.projeto }))
+
+  return {
+    esperaVoce,
+    planos,
+    conversando,
+    placar: {
+      noArHoje: e.noArHoje,
+      plantaoResolveuHoje: e.plantaoResolveuHoje,
+      plantaoNaoConseguiu,
+      cotas: e.cotas.map((c) => ({ conta: c.rotulo, tokens7d: c.tokens7d, estado: c.estado })),
+    },
+  }
+}
