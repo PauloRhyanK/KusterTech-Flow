@@ -38,9 +38,9 @@ export async function contasComLoginVencido(): Promise<
     select: { loginVencido: true },
   })
   const chaves = [...new Set(workers.flatMap((w) => w.loginVencido))]
-  if (chaves.length === 0) return []
+  // o kit esvazia a coluna 30 min depois; o aviso segue aberto (marca na conta) até 2 h sem ninguém reclamar
   return db.contaDeExecucao.findMany({
-    where: { chave: { in: chaves } },
+    where: { OR: [{ chave: { in: chaves } }, { loginVencidoVistoEm: { not: null } }] },
     select: { chave: true, rotulo: true, executor: true, tipo: true },
     orderBy: { ordem: 'asc' },
   })

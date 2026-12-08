@@ -88,7 +88,12 @@ export function PlacarDoDia({ placar }: { placar: InicioA['placar'] }) {
           </div>
         )
       )}
-      {cotasLigadas.length > 0 && (
+      {placar.cotasFalhou && (
+        <p role="alert" className="px-0.5 text-xs text-erro">
+          Não consegui ler as cotas agora.
+        </p>
+      )}
+      {!placar.cotasFalhou && cotasLigadas.length > 0 && (
         <ul aria-label="Cota da semana" className="space-y-1 px-0.5 text-xs text-text-tertiary">
           {cotasLigadas.map((c) => (
             <li

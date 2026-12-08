@@ -11,6 +11,7 @@ const placar: InicioA['placar'] = {
   resolveuFalhou: false,
   plantaoFalhou: false,
   cotas: [{ conta: 'Claude', tokens7d: 1_500_000, estado: 'livre' }],
+  cotasFalhou: false,
 }
 
 describe('PlacarDoDia', () => {
@@ -47,6 +48,11 @@ describe('PlacarDoDia', () => {
   it('pilha que falhou mostra o aviso do plantão, não some com a caixa', () => {
     render(<PlacarDoDia placar={{ ...placar, plantaoFalhou: true, plantaoNaoConseguiu: [] }} />)
     expect(screen.getByRole('alert')).toHaveTextContent('Não consegui ler o plantão agora.')
+  })
+
+  it('cotas que falharam mostram o aviso, não a lista vazia', () => {
+    render(<PlacarDoDia placar={{ ...placar, cotas: [], cotasFalhou: true }} />)
+    expect(screen.getByText('Não consegui ler as cotas agora.')).toBeVisible()
   })
 
   it('contador que falhou mostra "—", nunca um 0 falso', () => {

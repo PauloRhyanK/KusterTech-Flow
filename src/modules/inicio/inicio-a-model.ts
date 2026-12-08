@@ -57,6 +57,8 @@ export interface InicioA {
     plantaoFalhou: boolean
     plantaoNaoConseguiu: { id: string; titulo: string; href: string }[]
     cotas: { conta: string; tokens7d: number; estado: string }[]
+    /** A leitura das cotas falhou: a lista vazia não quer dizer "sem contas". */
+    cotasFalhou: boolean
   }
 }
 
@@ -75,6 +77,7 @@ export interface EntradaDoInicioA {
   /** As contas que algum worker não revogado diz estar com o login vencido agora (I5). */
   loginVencido?: readonly { chave: string; rotulo: string; executor: string; tipo: string }[]
   loginVencidoFalhou?: boolean
+  cotasFalhou?: boolean
 }
 
 const MAX_CONVERSANDO = 5
@@ -162,6 +165,7 @@ export function montarInicioA(e: EntradaDoInicioA): InicioA {
       plantaoFalhou: (e.esperaVoceFalhou ?? false) || (e.loginVencidoFalhou ?? false),
       plantaoNaoConseguiu,
       cotas: e.cotas.map((c) => ({ conta: c.rotulo, tokens7d: c.tokens7d, estado: c.estado })),
+      cotasFalhou: e.cotasFalhou ?? false,
     },
   }
 }

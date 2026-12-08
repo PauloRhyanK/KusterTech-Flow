@@ -240,6 +240,11 @@ describe('usaInicioA', () => {
     })
   })
 
+  it('cotasFalhou vem da entrada e começa em falso', () => {
+    expect(montarInicioA(base).placar.cotasFalhou).toBe(false)
+    expect(montarInicioA({ ...base, cotasFalhou: true }).placar.cotasFalhou).toBe(true)
+  })
+
   it('as flags do placar vêm da entrada', () => {
     const r = montarInicioA({
       ...base,
