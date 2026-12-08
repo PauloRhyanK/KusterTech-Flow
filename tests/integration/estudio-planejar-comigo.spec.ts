@@ -192,6 +192,7 @@ describe('Planejar comigo abre o Estúdio', () => {
       data: {
         nome: 'Legado Exemplo',
         nomeNormalizado: 'legado exemplo',
+        motorPadrao: 'legado',
         clientes: { create: { clienteId: clinica } },
       },
     })

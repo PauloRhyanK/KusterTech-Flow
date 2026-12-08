@@ -179,7 +179,7 @@ beforeEach(async () => {
   fonteId = fonte.id
   token = fonte.token
   const projeto = await db.projeto.create({
-    data: { nome: 'Projeto Alfa', nomeNormalizado: 'projeto alfa' },
+    data: { nome: 'Projeto Alfa', nomeNormalizado: 'projeto alfa', motorPadrao: 'legado' },
   })
   projetoId = projeto.id
   repositorioId = (await repositorio('alfa', projeto.id)).id

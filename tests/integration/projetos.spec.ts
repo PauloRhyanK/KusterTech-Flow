@@ -65,6 +65,12 @@ afterAll(async () => {
 })
 
 describe('projetos (integração)', () => {
+  test('criarProjeto sem motor nasce v2', async () => {
+    const { id } = await criarProjeto(adminSujeito, { nome: 'Projeto Motor Novo' })
+    const projeto = await db.projeto.findUniqueOrThrow({ where: { id } })
+    expect(projeto.motorPadrao).toBe('v2')
+  })
+
   test('projeto associado a A e B aparece uma vez em listarProjetos (ADMIN) e em obterClienteComProjetos de cada cliente (A02, UX-02)', async () => {
     const { id: idA } = await criarCliente(adminSujeito, { nome: 'Cliente Alpha' })
     const { id: idB } = await criarCliente(adminSujeito, { nome: 'Cliente Beta' })

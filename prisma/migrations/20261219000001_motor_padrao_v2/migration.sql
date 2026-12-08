@@ -1,0 +1,1 @@
+ALTER TABLE "Projeto" ALTER COLUMN "motorPadrao" SET DEFAULT 'v2';
