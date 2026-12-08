@@ -21,6 +21,7 @@ import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import { avancarConsertosComPr, desistirNaParte } from './consertos'
 import {
   aposFalha,
+  assumeANovaTentativa,
   avaliarPedido,
   commitQueSegueMain,
   contarPublicacoesAusentes,
@@ -45,7 +46,7 @@ import {
   type SituacaoDaFila,
 } from './model'
 import { filtroDoNoAr, ORDEM_DO_NO_AR } from './no-ar'
-import { registrarChegada } from './recepcao'
+import { registrarChegadaNa } from './recepcao'
 import { lerVersaoNoAr, type LerVersaoNoAr } from './versao-no-ar'
 
 export interface ResumoDaFila {
@@ -883,6 +884,7 @@ class CicloDoRepositorio {
       estado: p.estado === 'VERIFICANDO' ? 'verificando' : 'na_fila',
       criadoEm: p.criadoEm,
       testado: p.testadoNaRodada,
+      novaTentativa: p.tentativa > 0,
     }))
     // Repositório na rodada da noite: o lote só sai com o pedido testado. A última rodada vermelha segura sem
     // prazo (o conserto ainda não passou no teste); a verde vale enquanto a rodada segue rodando (o carimbo `em`
@@ -1147,127 +1149,273 @@ async function vigiarConsertos(repositorioId: string, agora: Date, resumo: Resum
   }
 }
 
+/** Os estados da parte que seguem o pedido corrente dela (os mesmos que `ligarParte` liga a um pedido). */
+const PARTE_QUE_SEGUE = ['EM_CURSO', 'FEITA', 'PUBLICANDO', 'NAO_CHEGOU'] as const
+
+/**
+ * O pedido mais novo que `p` na ordem da fila (criadoEm, id), sem atendente: o que espera a vez ou publica, ou o que
+ * falhou por rede e ainda vai tentar de novo.
+ */
+function maisNovoQue(
+  cliente: Tx | typeof db,
+  p: { id: string; repositorioId: string; criadoEm: Date },
+) {
+  return cliente.pedidoDePublicacao.findFirst({
+    where: {
+      repositorioId: p.repositorioId,
+      atendidoPorId: null,
+      AND: [
+        { OR: [{ criadoEm: { gt: p.criadoEm } }, { criadoEm: p.criadoEm, id: { gt: p.id } }] },
+        {
+          OR: [
+            { estado: { in: [...PENDENTES] } },
+            { estado: 'FALHOU', novaTentativaEm: { not: null } },
+          ],
+        },
+      ],
+    },
+    orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }],
+    select: {
+      id: true,
+      estado: true,
+      commit: true,
+      modo: true,
+      usuarioId: true,
+      consertoId: true,
+      testadoNaRodada: true,
+      tentativa: true,
+    },
+  })
+}
+
+/** O commit `cabeca` contém `base` (a mesma convenção do compare da fila); commit que o GitHub não conhece não contém. */
+async function contemOCommit(
+  fonte: FonteGitHub,
+  ref: RefRepositorio,
+  cabeca: string | null,
+  base: string | null,
+): Promise<boolean> {
+  if (cabeca === null || base === null) return false
+  if (cabeca === base) return true
+  try {
+    const r = relacaoDoCompare((await fonte.compararCommits(ref, base, cabeca)).status)
+    return r === 'a_frente' || r === 'identico'
+  } catch (erro) {
+    if (erro instanceof ErroDeIntegracao && erro.categoria === 'commit-desconhecido') return false
+    throw erro
+  }
+}
+
 /**
  * Falhou por rede e o horário da nova tentativa chegou: pede a publicação de novo, do mesmo commit, como o próprio
- * Flow. Se entrou um pedido mais novo do repositório, o commit velho não volta: só cancela a nova tentativa.
+ * Flow, no lugar do pedido que falhou na fila e tão elegível quanto ele (imediata; testada na rodada se ele era).
+ * O mais novo primeiro: a nova tentativa dele pode assumir a dos mais velhos, nunca o contrário.
  */
 async function dispararNovasTentativas(
-  repositorioId: string,
-  configuracao: { modoPadrao: 'IMEDIATO' | 'LOTE'; baseRedefinidaEm: Date | null },
+  fonte: FonteGitHub,
+  repo: Repositorio,
+  configuracao: {
+    modoPadrao: 'IMEDIATO' | 'LOTE'
+    baseRedefinidaEm: Date | null
+    automatico: boolean
+  },
   agora: Date,
 ) {
   const vencidos = await db.pedidoDePublicacao.findMany({
-    where: { repositorioId, estado: 'FALHOU', novaTentativaEm: { lte: agora } },
-    orderBy: { criadoEm: 'asc' },
+    where: { repositorioId: repo.id, estado: 'FALHOU', novaTentativaEm: { lte: agora } },
+    orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }],
+    select: { id: true },
   })
-  for (const anterior of vencidos) {
+  for (const { id } of vencidos) {
     try {
-      const fundidos = (
-        await db.pedidoDePublicacao.findMany({
-          where: { atendidoPorId: anterior.id, estado: 'FALHOU' },
-          select: { id: true },
-        })
-      ).map((f) => f.id)
-      const maisNovo = await db.pedidoDePublicacao.findFirst({
-        where: {
-          repositorioId,
-          estado: { in: [...PENDENTES] },
-          atendidoPorId: null,
-          criadoEm: { gt: anterior.criadoEm },
-        },
-        select: { id: true },
-      })
-      if (maisNovo !== null) {
-        // O pedido mais novo assume o resultado: a parte do velho e as dos que ele atendia seguem por ele.
-        await comTrava(repositorioId, (tx) =>
-          passarParaOPedido(tx, anterior.id, fundidos, maisNovo.id, true, agora),
-        )
-      } else {
-        const chegada = await registrarChegada(
-          repositorioId,
-          { sistema: true },
-          {
-            commit: anterior.commit ?? undefined,
-            modo: anterior.modo === 'LOTE' ? 'lote' : 'imediato',
-            descricao: anterior.descricao ?? undefined,
-          },
-          anterior.demandaId,
-          configuracao,
-          agora,
-          anterior.parteId,
-          { tentativa: anterior.tentativa + 1 },
-        )
-        await comTrava(repositorioId, async (tx) => {
-          if (chegada.tipo === 'criado') {
-            await passarParaOPedido(tx, anterior.id, fundidos, chegada.id, false, agora)
-          } else if (chegada.tipo === 'dispensado' && chegada.atendidoPor !== null) {
-            await passarParaOPedido(tx, anterior.id, fundidos, chegada.atendidoPor, false, agora)
-          } else {
-            // Recusado, ou já no ar: ninguém mais vai publicar; as partes dos atendidos levam o mesmo resultado.
-            for (const id of fundidos) {
-              await marcarResultadoNaParte(
-                tx,
-                id,
-                {
-                  estado: chegada.tipo === 'recusado' ? 'RECUSADO' : 'DISPENSADO',
-                  motivo: chegada.motivo,
-                  conserto: null,
-                  conferidoContendo: false,
-                },
-                agora,
-              )
-            }
-          }
-        })
-      }
-      await db.pedidoDePublicacao.update({
-        where: { id: anterior.id },
-        data: { novaTentativaEm: null },
-      })
+      await tentarDeNovo(fonte, repo, configuracao, id, agora)
     } catch (erro) {
       // Fica agendada: o ciclo seguinte tenta de novo.
-      log.error(
-        {
-          tarefa: 'processar-fila-de-publicacao',
-          repositorioId,
-          pedidoId: anterior.id,
-          erro: resumirErroParaLog(erro),
-        },
-        'nova tentativa de publicação não pedida',
-      )
+      const contexto = {
+        tarefa: 'processar-fila-de-publicacao',
+        repositorioId: repo.id,
+        pedidoId: id,
+        erro: resumirErroParaLog(erro),
+      }
+      if (erro instanceof ErroDeIntegracao) {
+        log.warn(contexto, 'nova tentativa de publicação adiada: GitHub indisponível')
+      } else {
+        log.error(contexto, 'nova tentativa de publicação não pedida')
+      }
     }
   }
 }
 
 /**
- * Os pedidos atendidos pelo que falhou viram repetidos do `destino` (que vai publicar e dar o resultado a todos), e,
- * quando `incluirProprio`, a parte do pedido que falhou passa a seguir o `destino`. Sob a trava do repositório.
+ * Um pedido vencido. Mais novo que também falhou por rede e vai tentar de novo: este espera a nova tentativa dele.
+ * Mais novo que contém o commit e sai tão cedo quanto a nova tentativa (`assumeANovaTentativa`): ele assume, e as
+ * partes passam a segui-lo. Senão a nova tentativa entra na fila no lugar do pedido que falhou, e a fila decide como
+ * sempre: junta com o mais novo que a contém, dispensa o que já está no ar, recusa o que ficou para trás.
+ */
+async function tentarDeNovo(
+  fonte: FonteGitHub,
+  repo: Repositorio,
+  configuracao: {
+    modoPadrao: 'IMEDIATO' | 'LOTE'
+    baseRedefinidaEm: Date | null
+    automatico: boolean
+  },
+  id: string,
+  agora: Date,
+) {
+  const anterior = await db.pedidoDePublicacao.findUniqueOrThrow({ where: { id } })
+  // Fora da trava (a comparação vai ao GitHub); sob a trava, a decisão só vale com o mesmo mais novo.
+  const maisNovo = await maisNovoQue(db, anterior)
+  if (maisNovo?.estado === 'FALHOU') return
+  const assume =
+    maisNovo !== null &&
+    assumeANovaTentativa(
+      {
+        publicando: maisNovo.estado === 'PUBLICANDO',
+        modo: maisNovo.modo === 'LOTE' ? 'lote' : 'imediato',
+        origem: origemDe(maisNovo),
+        testado: maisNovo.testadoNaRodada,
+        novaTentativa: maisNovo.tentativa > 0,
+      },
+      configuracao.automatico,
+    ) &&
+    (await contemOCommit(fonte, repo, maisNovo.commit, anterior.commit))
+
+  await comTrava(repo.id, async (tx) => {
+    const vencido = await tx.pedidoDePublicacao.count({
+      where: { id, estado: 'FALHOU', novaTentativaEm: { lte: agora } },
+    })
+    if (vencido === 0) return
+    const agoraMaisNovo = await maisNovoQue(tx, anterior)
+    const mesmo =
+      agoraMaisNovo?.id === maisNovo?.id &&
+      agoraMaisNovo?.estado === maisNovo?.estado &&
+      agoraMaisNovo?.commit === maisNovo?.commit
+    // Mudou entre a leitura e a trava: o ciclo seguinte decide.
+    if (!mesmo) return
+    const seguidores = await seguidoresDe(tx, anterior.id)
+    // Ordem das travas: repositório, depois todas as demandas envolvidas de uma vez (em ordem de id).
+    if (moduloAtivo('demandas')) {
+      const envolvidas = await tx.parteDaDemanda.findMany({
+        where: {
+          OR: [
+            { pedidoId: { in: [anterior.id, ...seguidores] } },
+            ...(anterior.parteId ? [{ id: anterior.parteId }] : []),
+          ],
+        },
+        select: { demandaId: true },
+      })
+      await travarDemandas(tx, [...new Set(envolvidas.map((x) => x.demandaId))])
+    }
+
+    let destino: string
+    let recusada: string | null = null
+    if (assume) {
+      destino = maisNovo!.id
+    } else {
+      // A parte do pedido que falhou vai junto só se ainda o segue (um pedido mais novo dela pode tê-la levado).
+      const daParte = anterior.parteId
+        ? await tx.parteDaDemanda.findUnique({
+            where: { id: anterior.parteId },
+            select: { pedidoId: true },
+          })
+        : null
+      const chegada = await registrarChegadaNa(
+        tx,
+        repo.id,
+        { sistema: true },
+        {
+          commit: anterior.commit ?? undefined,
+          modo: 'imediato',
+          descricao: anterior.descricao ?? undefined,
+        },
+        anterior.demandaId,
+        configuracao,
+        agora,
+        daParte?.pedidoId === anterior.id ? anterior.parteId : null,
+        {
+          tentativa: anterior.tentativa + 1,
+          // logo depois do pedido que falhou: nunca mais nova que o que chegou depois dele
+          criadoEm: new Date(anterior.criadoEm.getTime() + 1),
+          testadoNaRodada: anterior.testadoNaRodada,
+        },
+      )
+      destino = chegada.id
+      if (chegada.tipo === 'recusado') recusada = chegada.motivo
+    }
+    await passarParaOPedido(tx, anterior.id, seguidores, destino, agora)
+    // Recusada (fila sem configuração), ninguém vai publicar: os seguidores levam o mesmo resultado. Já no ar, as
+    // partes seguem o pedido dispensado e fecham pela versão conferida (ou pela vigia das partes, sem ela).
+    if (recusada !== null && moduloAtivo('demandas')) {
+      for (const seguidor of seguidores) {
+        await marcarResultadoNaParte(
+          tx,
+          seguidor,
+          { estado: 'RECUSADO', motivo: recusada, conserto: null, conferidoContendo: false },
+          agora,
+        )
+      }
+    }
+    await tx.pedidoDePublicacao.update({ where: { id }, data: { novaTentativaEm: null } })
+  })
+}
+
+/** Quem segue o pedido que falhou: os que ele atendia (FALHOU com ele) e os que chegaram repetidos dele. */
+async function seguidoresDe(tx: Tx, anteriorId: string): Promise<string[]> {
+  const linhas = await tx.pedidoDePublicacao.findMany({
+    where: { atendidoPorId: anteriorId, estado: { in: ['FALHOU', 'DISPENSADO'] } },
+    select: { id: true },
+  })
+  return linhas.map((l) => l.id)
+}
+
+/**
+ * Os seguidores do pedido que falhou passam a ser atendidos pelo `destino` (os FALHOU viram repetidos dele, que vai
+ * publicar e dar o resultado a todos), e toda parte que seguia o que falhou ou um seguidor passa a seguir o `destino`,
+ * como `ligarParte` faz (a que estava em "não chegou" volta a publicando). Sob a trava do repositório e das demandas.
  */
 async function passarParaOPedido(
   tx: Tx,
   anteriorId: string,
-  fundidos: readonly string[],
+  seguidores: readonly string[],
   destino: string,
-  incluirProprio: boolean,
   agora: Date,
 ) {
-  if (fundidos.length > 0) {
+  if (seguidores.length > 0) {
     await tx.pedidoDePublicacao.updateMany({
-      where: { id: { in: [...fundidos] }, estado: 'FALHOU' },
-      data: { estado: 'DISPENSADO', atendidoPorId: destino, motivo: null, concluidoEm: agora },
+      where: { id: { in: [...seguidores] }, estado: 'FALHOU' },
+      data: { estado: 'DISPENSADO', motivo: null, concluidoEm: agora },
+    })
+    await tx.pedidoDePublicacao.updateMany({
+      where: { id: { in: [...seguidores] } },
+      data: { atendidoPorId: destino },
     })
   }
-  if (!incluirProprio || !moduloAtivo('demandas')) return
+  if (!moduloAtivo('demandas')) return
+  const seguiam = { pedidoId: { in: [anteriorId, ...seguidores] } }
   const partes = await tx.parteDaDemanda.findMany({
-    where: { pedidoId: anteriorId, estado: 'PUBLICANDO' },
+    where: { ...seguiam, estado: { in: [...PARTE_QUE_SEGUE] } },
     select: { id: true, demandaId: true },
   })
   if (partes.length === 0) return
-  await travarDemandas(tx, [...new Set(partes.map((x) => x.demandaId))])
+  const demandas = [...new Set(partes.map((x) => x.demandaId))]
+  await travarDemandas(tx, demandas)
+  const ids = partes.map((x) => x.id)
   await tx.parteDaDemanda.updateMany({
-    where: { id: { in: partes.map((x) => x.id) }, estado: 'PUBLICANDO' },
+    where: { id: { in: ids }, ...seguiam, estado: 'EM_CURSO' },
     data: { pedidoId: destino },
   })
+  await tx.parteDaDemanda.updateMany({
+    where: { id: { in: ids }, ...seguiam, estado: { in: ['FEITA', 'PUBLICANDO', 'NAO_CHEGOU'] } },
+    data: { pedidoId: destino, estado: 'PUBLICANDO', motivo: null },
+  })
+  // sem outra parte em "não chegou", a demanda sai desse grupo enquanto espera a publicação
+  for (const demandaId of demandas.sort()) {
+    const restam = await tx.parteDaDemanda.count({ where: { demandaId, estado: 'NAO_CHEGOU' } })
+    if (restam === 0) {
+      await tx.demanda.updateMany({ where: { id: demandaId }, data: { naoChegouDesde: null } })
+    }
+  }
 }
 
 export async function processarFilaDePublicacao(
@@ -1307,7 +1455,7 @@ export async function processarFilaDePublicacao(
         continue
       }
       resumo.repositorios += 1
-      await dispararNovasTentativas(repositorio.id, configuracao, agora)
+      if (fonte !== null) await dispararNovasTentativas(fonte, repositorio, configuracao, agora)
       // Antes do ciclo, o pedido da correção mergeada já entra na vez; depois, a publicação
       // recém-terminada encerra o conserto. Só o banco: o PR vem do sincronismo do GitHub.
       resumo.parados += await avancarConsertosComPr(repositorio.id, agora)

@@ -82,6 +82,17 @@ type Chegada =
  */
 export type OrigemDoPedido = { fonteId: string } | { usuarioId: string } | { sistema: true }
 
+/**
+ * Nova tentativa de uma publicação que falhou por rede (o worker da fila a cria). `criadoEm` guarda o lugar dela na
+ * fila (logo depois do pedido que falhou, nunca mais nova que o que chegou depois dele) e `testadoNaRodada` vem do
+ * pedido que falhou: ela sai como ele sairia.
+ */
+export interface NovaTentativaDaChegada {
+  tentativa: number
+  criadoEm: Date
+  testadoNaRodada: boolean
+}
+
 // A trava por repositório torna "classificar e inserir" atômico: dois pedidos do mesmo commit
 // ao mesmo tempo viram um aceito e um dispensado.
 export async function registrarChegada(
@@ -92,107 +103,134 @@ export async function registrarChegada(
   configuracao: { modoPadrao: 'IMEDIATO' | 'LOTE'; baseRedefinidaEm: Date | null } | null,
   agora: Date,
   parteId: string | null = null,
-  opcoes: { tentativa?: number } = {},
 ): Promise<Chegada> {
-  const modoPadrao = configuracao?.modoPadrao
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${repositorioId}))`
-    const commit = pedido.commit ?? null
-    // O mesmo "no ar" do worker: depois de redefinido, o publicado antes não conta; com a versão
-    // no ar configurada, só o commit conferido no site (lido sob a trava).
-    const versao = await tx.configuracaoDePublicacao.findUnique({
-      where: { repositorioId },
-      select: { urlDaVersao: true, versaoNoAr: true },
-    })
-    const urlDaVersao = versao?.urlDaVersao ?? null
-    const ultimo = urlDaVersao
-      ? null
-      : await tx.pedidoDePublicacao.findFirst({
-          where: filtroDoNoAr(repositorioId, configuracao?.baseRedefinidaEm ?? null),
-          orderBy: ORDEM_DO_NO_AR,
-          select: { commit: true },
-        })
-    const commitNoAr = noArParaAvaliar({
-      urlDaVersao,
-      versaoNoAr: versao?.versaoNoAr ?? null,
-      ultimoPublicado: ultimo?.commit ?? null,
-    })
-    const pendentes = await tx.pedidoDePublicacao.findMany({
-      where: { repositorioId, estado: { in: [...PENDENTES] }, atendidoPorId: null },
-      select: { id: true, commit: true },
-    })
-    const decisao = classificarChegada({
-      configurada: modoPadrao !== undefined,
-      commit,
-      commitNoAr,
-      pendentes,
-    })
-    const modo: 'IMEDIATO' | 'LOTE' = pedido.modo
-      ? pedido.modo === 'lote'
-        ? 'LOTE'
-        : 'IMEDIATO'
-      : (modoPadrao ?? 'IMEDIATO')
-    const base = {
+    return registrarChegadaNa(
+      tx,
       repositorioId,
-      commit,
-      modo,
-      descricao: pedido.descricao ?? null,
+      origem,
+      pedido,
       demandaId,
+      configuracao,
+      agora,
       parteId,
-      tentativa: opcoes.tentativa ?? 0,
-      ...('sistema' in origem ? {} : origem),
-    } satisfies Partial<Prisma.PedidoDePublicacaoUncheckedCreateInput>
+    )
+  })
+}
 
-    if (decisao.resultado === 'aceito') {
-      const criado = await tx.pedidoDePublicacao.create({ data: base, select: { id: true } })
-      if (parteId) {
-        await ligarParte(tx, parteId, { id: criado.id, commit, atendidoPorId: null })
-      }
-      return { tipo: 'criado', id: criado.id }
-    }
-    const estado = decisao.resultado === 'recusado' ? 'RECUSADO' : 'DISPENSADO'
-    const atendidoPorId = decisao.resultado === 'dispensado' ? decisao.atendidoPorId : null
-    const criado = await tx.pedidoDePublicacao.create({
-      data: { ...base, estado, motivo: decisao.motivo, atendidoPorId, concluidoEm: agora },
-      select: { id: true },
-    })
+/**
+ * `registrarChegada` dentro de uma transação que já segura a trava do repositório. A nova tentativa não é repetida
+ * de outro pedido: ela já tinha a vez (o pedido que ela repete estava publicando), então entra na fila mesmo com
+ * outro pedido do mesmo commit esperando; a fila junta os dois na hora de publicar.
+ */
+export async function registrarChegadaNa(
+  tx: Prisma.TransactionClient,
+  repositorioId: string,
+  origem: OrigemDoPedido,
+  pedido: Pick<PedidoRecebido, 'commit' | 'modo' | 'descricao'>,
+  demandaId: string | null,
+  configuracao: { modoPadrao: 'IMEDIATO' | 'LOTE'; baseRedefinidaEm: Date | null } | null,
+  agora: Date,
+  parteId: string | null = null,
+  novaTentativa: NovaTentativaDaChegada | null = null,
+): Promise<Chegada> {
+  const modoPadrao = configuracao?.modoPadrao
+  const commit = pedido.commit ?? null
+  // O mesmo "no ar" do worker: depois de redefinido, o publicado antes não conta; com a versão
+  // no ar configurada, só o commit conferido no site (lido sob a trava).
+  const versao = await tx.configuracaoDePublicacao.findUnique({
+    where: { repositorioId },
+    select: { urlDaVersao: true, versaoNoAr: true },
+  })
+  const urlDaVersao = versao?.urlDaVersao ?? null
+  const ultimo = urlDaVersao
+    ? null
+    : await tx.pedidoDePublicacao.findFirst({
+        where: filtroDoNoAr(repositorioId, configuracao?.baseRedefinidaEm ?? null),
+        orderBy: ORDEM_DO_NO_AR,
+        select: { commit: true },
+      })
+  const commitNoAr = noArParaAvaliar({
+    urlDaVersao,
+    versaoNoAr: versao?.versaoNoAr ?? null,
+    ultimoPublicado: ultimo?.commit ?? null,
+  })
+  const pendentes = await tx.pedidoDePublicacao.findMany({
+    where: { repositorioId, estado: { in: [...PENDENTES] }, atendidoPorId: null },
+    select: { id: true, commit: true },
+  })
+  const decisao = classificarChegada({
+    configurada: modoPadrao !== undefined,
+    commit,
+    commitNoAr,
+    pendentes: novaTentativa ? [] : pendentes,
+  })
+  const modo: 'IMEDIATO' | 'LOTE' = pedido.modo
+    ? pedido.modo === 'lote'
+      ? 'LOTE'
+      : 'IMEDIATO'
+    : (modoPadrao ?? 'IMEDIATO')
+  const base = {
+    repositorioId,
+    commit,
+    modo,
+    descricao: pedido.descricao ?? null,
+    demandaId,
+    parteId,
+    ...(novaTentativa ?? {}),
+    ...('sistema' in origem ? {} : origem),
+  } satisfies Partial<Prisma.PedidoDePublicacaoUncheckedCreateInput>
+
+  if (decisao.resultado === 'aceito') {
+    const criado = await tx.pedidoDePublicacao.create({ data: base, select: { id: true } })
     if (parteId) {
-      await ligarParte(tx, parteId, { id: criado.id, commit, atendidoPorId })
-      if (decisao.resultado === 'recusado') {
+      await ligarParte(tx, parteId, { id: criado.id, commit, atendidoPorId: null })
+    }
+    return { tipo: 'criado', id: criado.id }
+  }
+  const estado = decisao.resultado === 'recusado' ? 'RECUSADO' : 'DISPENSADO'
+  const atendidoPorId = decisao.resultado === 'dispensado' ? decisao.atendidoPorId : null
+  const criado = await tx.pedidoDePublicacao.create({
+    data: { ...base, estado, motivo: decisao.motivo, atendidoPorId, concluidoEm: agora },
+    select: { id: true },
+  })
+  if (parteId) {
+    await ligarParte(tx, parteId, { id: criado.id, commit, atendidoPorId })
+    if (decisao.resultado === 'recusado') {
+      await marcarResultadoNaParte(
+        tx,
+        criado.id,
+        { estado: 'RECUSADO', motivo: decisao.motivo, conserto: null, conferidoContendo: false },
+        agora,
+      )
+    } else if (atendidoPorId === null) {
+      // Já está no ar. Só a versão conferida igual ao commit da parte (o `commitAlvo` dela, ou o
+      // do pedido) a fecha (o worker faz isso); sem ela, a parte vai a "Publicação dispensada".
+      const daParte = await tx.parteDaDemanda.findUnique({
+        where: { id: parteId },
+        select: { commitAlvo: true },
+      })
+      const alvo = daParte?.commitAlvo ?? commit
+      const conferida = urlDaVersao !== null && alvo !== null && versao?.versaoNoAr === alvo
+      if (!conferida) {
         await marcarResultadoNaParte(
           tx,
           criado.id,
-          { estado: 'RECUSADO', motivo: decisao.motivo, conserto: null, conferidoContendo: false },
+          {
+            estado: 'DISPENSADO',
+            motivo: decisao.motivo,
+            conserto: null,
+            conferidoContendo: false,
+          },
           agora,
         )
-      } else if (atendidoPorId === null) {
-        // Já está no ar. Só a versão conferida igual ao commit da parte (o `commitAlvo` dela, ou o
-        // do pedido) a fecha (o worker faz isso); sem ela, a parte vai a "Publicação dispensada".
-        const daParte = await tx.parteDaDemanda.findUnique({
-          where: { id: parteId },
-          select: { commitAlvo: true },
-        })
-        const alvo = daParte?.commitAlvo ?? commit
-        const conferida = urlDaVersao !== null && alvo !== null && versao?.versaoNoAr === alvo
-        if (!conferida) {
-          await marcarResultadoNaParte(
-            tx,
-            criado.id,
-            {
-              estado: 'DISPENSADO',
-              motivo: decisao.motivo,
-              conserto: null,
-              conferidoContendo: false,
-            },
-            agora,
-          )
-        }
       }
     }
-    return decisao.resultado === 'recusado'
-      ? { tipo: 'recusado', id: criado.id, motivo: decisao.motivo }
-      : { tipo: 'dispensado', id: criado.id, motivo: decisao.motivo, atendidoPor: atendidoPorId }
-  })
+  }
+  return decisao.resultado === 'recusado'
+    ? { tipo: 'recusado', id: criado.id, motivo: decisao.motivo }
+    : { tipo: 'dispensado', id: criado.id, motivo: decisao.motivo, atendidoPor: atendidoPorId }
 }
 
 /**

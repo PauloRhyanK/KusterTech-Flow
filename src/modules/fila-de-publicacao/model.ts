@@ -167,6 +167,8 @@ export interface PedidoNaFila {
   criadoEm: Date
   /** O commit deste pedido passou no teste completo da rodada da noite: é o teto do lote. */
   testado?: boolean
+  /** Nova tentativa de uma publicação que já estava saindo e falhou por rede: sai no horário dela. */
+  novaTentativa?: boolean
 }
 
 export interface EntradaDaEscolha {
@@ -255,7 +257,29 @@ export function escolherProximo(e: EntradaDaEscolha): Escolha {
       return { tipo: 'publicar', ids: ids(imediatos), obrigatorioId: null, lote: null }
     }
   }
+  // Fila manual: a nova tentativa repete um "Publicar agora" que falhou por rede e sai sozinha no horário dela, sem
+  // levar o que chegou depois (isso espera o dono). Na automática ela é imediata e sai com os imediatos.
+  const novasTentativas = fila.filter((p) => p.novaTentativa === true)
+  if (novasTentativas.length > 0) {
+    return { tipo: 'publicar', ids: ids(novasTentativas), obrigatorioId: null, lote: null }
+  }
   return nada
+}
+
+/**
+ * O pedido mais novo que contém o commit de uma nova tentativa a assume (a nova tentativa não é criada) só quando sai
+ * tão cedo quanto ela: já está publicando, ou espera a vez por uma regra que o dispara na mesma volta (o imediato e o
+ * testado da rodada na fila automática; o "Publicar agora" ou outra nova tentativa em qualquer fila). O que espera o
+ * lote da noite, ou o dono na fila manual, não segura a publicação que já estava saindo.
+ */
+export function assumeANovaTentativa(
+  p: Pick<PedidoNaFila, 'modo' | 'origem' | 'testado' | 'novaTentativa'> & { publicando: boolean },
+  automatico: boolean,
+): boolean {
+  if (p.publicando) return true
+  if (automatico && p.testado === true) return true
+  if (p.modo !== 'imediato') return false
+  return automatico || p.origem === 'usuario' || p.novaTentativa === true
 }
 
 function partesLocais(instante: Date) {
@@ -371,7 +395,7 @@ export const ESPERAS_DA_NOVA_TENTATIVA_MS: readonly number[] = [120_000, 600_000
 const SINAIS_DE_FALHA_PASSAGEIRA: readonly RegExp[] = [
   /Connection timed out/i,
   /Connection (refused|reset)/i,
-  /port 22/i,
+  /port 22\b/i,
   /kex_exchange_identification/i,
   /Could not resolve host/i,
   /Temporary failure in name resolution/i,

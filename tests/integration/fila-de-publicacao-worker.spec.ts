@@ -9,6 +9,7 @@ import {
 import { registrarChegada } from '@/modules/fila-de-publicacao/recepcao'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { registrarEvento } from '@/modules/demandas/service'
+import { marcarPartesSemPublicacao } from '@/modules/demandas/worker'
 import { commitNoAr, processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import { ErroDeIntegracao } from '@/modules/github/erros'
 import type { ExecucaoDaFonte, FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
@@ -691,6 +692,90 @@ describe('processarFilaDePublicacao', () => {
       expect((await pedido(id)).novaTentativaEm).toBeNull()
       expect(await db.pedidoDePublicacao.count({ where: { commit: M2, tentativa: 1 } })).toBe(0)
     })
+
+    const commits = () => f.disparos.map((d) => d.entradas.commit)
+
+    test('nova tentativa de um pedido do lote sai no horário dela, sem esperar o lote seguinte (I3)', async () => {
+      const lote = new Date('2026-11-20T01:00:00.000Z') // 22:00 em São Paulo
+      const depoisDoLote = (min: number) => new Date(lote.getTime() + min * 60_000)
+      await pedir(portalId, M2, { modo: 'LOTE' })
+      await ciclo()
+      expect(commits()).toEqual([])
+      await ciclo(depoisDoLote(0))
+      expect(commits()).toEqual([M2])
+      await falharExecucao(M2, depoisDoLote(2))
+      // o lote que espera a próxima noite não segura a nova tentativa
+      const doLote = await pedir(portalId, M3, { modo: 'LOTE', criadoEm: depoisDoLote(3) })
+
+      await ciclo(depoisDoLote(4))
+      expect(commits()).toEqual([M2, M2])
+      expect(
+        await db.pedidoDePublicacao.findFirstOrThrow({ where: { tentativa: 1 } }),
+      ).toMatchObject({ estado: 'PUBLICANDO', commit: M2 })
+      expect(await pedido(doLote)).toMatchObject({ estado: 'NA_FILA', atendidoPorId: null })
+    })
+
+    test('nova tentativa do pedido testado na rodada sai no horário dela e segue testada (I3)', async () => {
+      await db.eventoOperacional.create({
+        data: {
+          idExterno: 'rodada:teste:verde',
+          entidade: 'repositorio',
+          entidadeId: portalId,
+          tipo: 'rodada_verde',
+          origem: 'worker',
+          dados: {},
+          em: AGORA,
+        },
+      })
+      const id = await pedir(portalId, M2, { modo: 'LOTE' })
+      await db.pedidoDePublicacao.update({ where: { id }, data: { testadoNaRodada: true } })
+      await ciclo()
+      expect(commits()).toEqual([M2])
+      await falharExecucao(M2, minutos(2))
+
+      await ciclo(minutos(4))
+      expect(commits()).toEqual([M2, M2])
+      expect(
+        await db.pedidoDePublicacao.findFirstOrThrow({ where: { tentativa: 1 } }),
+      ).toMatchObject({ estado: 'PUBLICANDO', testadoNaRodada: true })
+    })
+
+    test('fila manual: a nova tentativa do "Publicar agora" sai no horário dela, sem levar o que chegou depois (I3)', async () => {
+      await db.configuracaoDePublicacao.update({
+        where: { repositorioId: portalId },
+        data: { automatico: false },
+      })
+      await pedir(portalId, M2, { usuario: true })
+      await ciclo()
+      expect(commits()).toEqual([M2])
+      await falharExecucao(M2, minutos(2))
+      // na fila manual, o pedido da fonte espera o dono: ele não assume a nova tentativa
+      const daFonte = await pedir(portalId, M3, { criadoEm: minutos(3) })
+
+      await ciclo(minutos(4))
+      expect(commits()).toEqual([M2, M2])
+      expect(await pedido(daFonte)).toMatchObject({ estado: 'NA_FILA', atendidoPorId: null })
+    })
+
+    test('nova tentativa de um commit velho depois de um mais novo já publicado é dispensada, não publicada por cima (M6)', async () => {
+      const id = await pedir(portalId, M2)
+      await ciclo()
+      await falharExecucao(M2, minutos(2))
+      await pedir(portalId, M3, { criadoEm: minutos(2) })
+      await ciclo(minutos(2.5))
+      f.concluir(PORTAL, M3, 'success')
+      await ciclo(minutos(3))
+      expect(await commitNoAr(portalId)).toBe(M3)
+
+      await ciclo(minutos(4))
+      await ciclo(minutos(5))
+      expect(commits()).toEqual([M2, M3])
+      expect(await commitNoAr(portalId)).toBe(M3)
+      expect((await pedido(id)).novaTentativaEm).toBeNull()
+      expect(
+        await db.pedidoDePublicacao.findFirstOrThrow({ where: { tentativa: 1 } }),
+      ).toMatchObject({ estado: 'DISPENSADO', motivo: MOTIVOS.jaNoAr })
+    })
   })
 
   test('falha de novo com a fila consertando → fila PARADO "a publicação seguinte falhou de novo"', async () => {
@@ -1217,8 +1302,9 @@ describe('partes da demanda', () => {
     commit: string,
     p: { id: string; demandaId: string },
     modo: 'IMEDIATO' | 'LOTE' = 'IMEDIATO',
+    criadoEm?: Date,
   ) => {
-    const id = await pedir(repositorioId, commit, { modo })
+    const id = await pedir(repositorioId, commit, { modo, criadoEm })
     await db.pedidoDePublicacao.update({
       where: { id },
       data: { parteId: p.id, demandaId: p.demandaId },
@@ -1397,6 +1483,173 @@ describe('partes da demanda', () => {
 
       f.concluir(PORTAL, M3, 'success')
       noSite = { tipo: 'lida', commit: M3 }
+      await ciclo(minutos(6))
+      expect(await lerParte(pa.id)).toMatchObject({ estado: 'NO_AR' })
+      expect(await lerParte(pb.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+
+    /** A vigia das partes (a cada 10 min) não leva nenhuma parte nem demanda para "não chegou". */
+    async function nadaNaoChegou(em: Date, demandas: readonly { id: string }[]) {
+      expect(await marcarPartesSemPublicacao(em)).toBe(0)
+      for (const d of demandas) {
+        expect(await lerDemanda(d.id)).toMatchObject({ naoChegouDesde: null })
+        const partes = await db.parteDaDemanda.findMany({ where: { demandaId: d.id } })
+        for (const p of partes) expect(p.estado).toBe('PUBLICANDO')
+      }
+    }
+
+    test('na espera da nova tentativa, nenhuma parte vira "não chegou", nem a de quem o falho atendia (I1)', async () => {
+      await comVersao()
+      const a = await demandaNoAr(portalId)
+      const b = await demandaNoAr(portalId)
+      const pa = await parte(a.id, portalId, M2)
+      const pb = await parte(b.id, portalId, M3)
+      await pedirDaParte(portalId, M2, pa)
+      await pedirDaParte(portalId, M3, pb)
+      await ciclo()
+      await falharPorRede(M3, minutos(2))
+      await nadaNaoChegou(minutos(3), [a, b])
+
+      await ciclo(minutos(4))
+      await nadaNaoChegou(minutos(5), [a, b])
+      f.concluir(PORTAL, M3, 'success')
+      noSite = { tipo: 'lida', commit: M3 }
+      await ciclo(minutos(6))
+      expect(await lerParte(pa.id)).toMatchObject({ estado: 'NO_AR' })
+      expect(await lerParte(pb.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+
+    test('na espera, e depois que o pedido mais novo assume, a parte não vira "não chegou" (I1)', async () => {
+      await comVersao()
+      const d = await demandaNoAr(portalId)
+      const p = await parte(d.id, portalId, M2)
+      await pedirDaParte(portalId, M2, p)
+      await ciclo()
+      await falharPorRede(M2, minutos(2))
+      const maisNovo = await pedir(portalId, M3, { criadoEm: minutos(3) })
+      await nadaNaoChegou(minutos(3), [d])
+
+      await ciclo(minutos(4))
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: maisNovo })
+      await nadaNaoChegou(minutos(5), [d])
+    })
+
+    test('parte que já estava em "não chegou" volta a publicando com o pedido mais novo que assume (I1)', async () => {
+      await comVersao()
+      const d = await demandaNoAr(portalId)
+      const p = await parte(d.id, portalId, M2)
+      await pedirDaParte(portalId, M2, p)
+      await ciclo()
+      await falharPorRede(M2, minutos(2))
+      const maisNovo = await pedir(portalId, M3, { criadoEm: minutos(3) })
+      // como a vigia antiga deixava: a parte foi para "não chegou" durante a espera
+      await db.parteDaDemanda.update({
+        where: { id: p.id },
+        data: { estado: 'NAO_CHEGOU', motivo: 'Publicação falhou', naoChegouEm: minutos(3) },
+      })
+      await db.demanda.update({ where: { id: d.id }, data: { naoChegouDesde: minutos(3) } })
+
+      await ciclo(minutos(4))
+      expect(await lerParte(p.id)).toMatchObject({
+        estado: 'PUBLICANDO',
+        pedidoId: maisNovo,
+        motivo: null,
+      })
+      expect(await lerDemanda(d.id)).toMatchObject({ naoChegouDesde: null })
+    })
+
+    test('A e B falham por rede um depois do outro: o commit de B é o publicado e A segue B (I2)', async () => {
+      await comVersao()
+      const a = await demandaNoAr(portalId)
+      const b = await demandaNoAr(portalId)
+      const pa = await parte(a.id, portalId, M2)
+      const pb = await parte(b.id, portalId, M3)
+      const pedidoA = await pedirDaParte(portalId, M2, pa)
+      await ciclo()
+      await falharPorRede(M2, minutos(2)) // A tenta de novo às 4 min
+      await pedirDaParte(portalId, M3, pb, 'IMEDIATO', minutos(2))
+      await ciclo(minutos(2.5))
+      await falharPorRede(M3, minutos(3)) // B tenta de novo às 5 min
+
+      // A não volta enquanto B, mais novo, espera a nova tentativa dele
+      await ciclo(minutos(4))
+      expect(f.disparos.map((x) => x.entradas.commit)).toEqual([M2, M3])
+      await ciclo(minutos(5))
+      expect(f.disparos.map((x) => x.entradas.commit)).toEqual([M2, M3, M3])
+      const deB = await db.pedidoDePublicacao.findFirstOrThrow({
+        where: { repositorioId: portalId, commit: M3, tentativa: 1 },
+      })
+      expect(await db.pedidoDePublicacao.count({ where: { commit: M2, tentativa: 1 } })).toBe(0)
+      expect((await pedido(pedidoA)).novaTentativaEm).toBeNull()
+      expect(await lerParte(pa.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: deB.id })
+      expect(await lerParte(pb.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: deB.id })
+
+      f.concluir(PORTAL, M3, 'success')
+      noSite = { tipo: 'lida', commit: M3 }
+      await ciclo(minutos(6))
+      expect(await lerParte(pa.id)).toMatchObject({ estado: 'NO_AR' })
+      expect(await lerParte(pb.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+
+    test('pedido mais novo que não contém o commit não assume a parte: a nova tentativa sai depois dele (I2)', async () => {
+      await comVersao()
+      const d = await demandaNoAr(portalId)
+      const p = await parte(d.id, portalId, M3)
+      await pedirDaParte(portalId, M3, p)
+      await ciclo()
+      await falharPorRede(M3, minutos(2))
+      // pedido mais novo de um commit mais velho: ele não contém o M3
+      const velho = await pedir(portalId, M2, { criadoEm: minutos(3) })
+      await ciclo(minutos(3))
+      expect((await pedido(velho)).estado).toBe('PUBLICANDO')
+
+      await ciclo(minutos(4))
+      const novo = await db.pedidoDePublicacao.findFirstOrThrow({
+        where: { repositorioId: portalId, commit: M3, tentativa: 1 },
+      })
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: novo.id })
+
+      f.concluir(PORTAL, M2, 'success')
+      noSite = { tipo: 'lida', commit: M2 }
+      await ciclo(minutos(5))
+      expect(f.disparos.map((x) => x.entradas.commit)).toEqual([M3, M2, M3])
+      f.concluir(PORTAL, M3, 'success')
+      noSite = { tipo: 'lida', commit: M3 }
+      await ciclo(minutos(6))
+      expect(await lerParte(p.id)).toMatchObject({ estado: 'NO_AR' })
+    })
+
+    test('a parte de um pedido que chegou repetido do que falhou segue a nova tentativa (M4)', async () => {
+      await comVersao()
+      const a = await demandaNoAr(portalId)
+      const b = await demandaNoAr(portalId)
+      const pa = await parte(a.id, portalId, M2)
+      const pb = await parte(b.id, portalId, M2)
+      const id = await pedirDaParte(portalId, M2, pa)
+      await ciclo()
+      const repetido = await registrarChegada(
+        portalId,
+        { usuarioId },
+        { commit: M2 },
+        b.id,
+        { modoPadrao: 'IMEDIATO', baseRedefinidaEm: null },
+        minutos(1),
+        pb.id,
+      )
+      expect(repetido).toMatchObject({ tipo: 'dispensado', atendidoPor: id })
+      expect(await lerParte(pb.id)).toMatchObject({ pedidoId: id })
+      await falharPorRede(M2, minutos(2))
+
+      await ciclo(minutos(4))
+      const novo = await db.pedidoDePublicacao.findFirstOrThrow({
+        where: { repositorioId: portalId, tentativa: 1 },
+      })
+      expect(await lerParte(pa.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: novo.id })
+      expect(await lerParte(pb.id)).toMatchObject({ estado: 'PUBLICANDO', pedidoId: novo.id })
+      await nadaNaoChegou(minutos(5), [a, b])
+
+      f.concluir(PORTAL, M2, 'success')
+      noSite = { tipo: 'lida', commit: M2 }
       await ciclo(minutos(6))
       expect(await lerParte(pa.id)).toMatchObject({ estado: 'NO_AR' })
       expect(await lerParte(pb.id)).toMatchObject({ estado: 'NO_AR' })
