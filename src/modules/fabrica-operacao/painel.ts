@@ -25,6 +25,24 @@ export interface EtapaNoPainel {
   semChecagem?: boolean
 }
 
+/**
+ * As etapas cuja última entrega (execução `executar` encerrada) saiu sem a checagem rápida. Recebe as
+ * entregas em qualquer ordem: os gates que vêm depois não contam, quem consulta já os deixa de fora.
+ */
+export function etapasSemChecagem(
+  entregas: { etapaId: string; encerradaEm: Date | null; resultado: unknown }[],
+): Set<string> {
+  const ultimas = new Map<string, { em: number; semChecagem: boolean }>()
+  for (const { etapaId, encerradaEm, resultado } of entregas) {
+    if (!encerradaEm) continue
+    const em = encerradaEm.getTime()
+    if (em <= (ultimas.get(etapaId)?.em ?? -Infinity)) continue
+    const semChecagem = (resultado as { semChecagem?: unknown } | null)?.semChecagem === true
+    ultimas.set(etapaId, { em, semChecagem })
+  }
+  return new Set([...ultimas].filter(([, u]) => u.semChecagem).map(([id]) => id))
+}
+
 export interface DadosDoPainel {
   demandas: { id: string; titulo: string; projeto: string; etapas: EtapaNoPainel[] }[]
   maquinas: {

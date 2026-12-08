@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { montarPainel, type DadosDoPainel, type EtapaNoPainel } from './painel'
+import { etapasSemChecagem, montarPainel, type DadosDoPainel, type EtapaNoPainel } from './painel'
 
 const AGORA = new Date('2026-11-28T19:00:00.000Z') // 16:00 em Brasília
 const minAtras = (m: number) => new Date(AGORA.getTime() - m * 60_000)
@@ -600,5 +600,32 @@ describe('aparelhos', () => {
       AGORA,
     )
     expect(p.aparelhos[0]).toMatchObject({ estado: 'normal', resumo: '2 workers · 0 trabalhando' })
+  })
+})
+
+describe('entregas sem a checagem rápida', () => {
+  const entrega = (etapaId: string, minutos: number, semChecagem?: true) => ({
+    etapaId,
+    encerradaEm: minAtras(minutos),
+    resultado: { tipo: 'pr_aberto', ...(semChecagem && { semChecagem }) },
+  })
+
+  test('marca a etapa cuja última entrega saiu sem ela, em qualquer ordem de chegada', () => {
+    const entregas = [entrega('a', 5, true), entrega('a', 50), entrega('b', 10)]
+    expect([...etapasSemChecagem(entregas)]).toEqual(['a'])
+    expect([...etapasSemChecagem([...entregas].reverse())]).toEqual(['a'])
+  })
+
+  test('uma entrega mais nova com a checagem tira a marca', () => {
+    expect(etapasSemChecagem([entrega('a', 50, true), entrega('a', 5)]).size).toBe(0)
+  })
+
+  test('execução aberta ou sem resultado não marca', () => {
+    expect(
+      etapasSemChecagem([
+        { ...entrega('a', 5, true), encerradaEm: null },
+        { etapaId: 'b', encerradaEm: minAtras(5), resultado: null },
+      ]).size,
+    ).toBe(0)
   })
 })

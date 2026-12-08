@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "NODE_OPTIONS=--max-old-space-size=3072 tsc --noEmit",
+    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "e2e": "playwright test",

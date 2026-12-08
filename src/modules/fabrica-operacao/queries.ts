@@ -2,7 +2,7 @@
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import type { EstadoDaEtapa } from './etapas'
-import { montarPainel, type DadosDoPainel, type Painel } from './painel'
+import { etapasSemChecagem, montarPainel, type DadosDoPainel, type Painel } from './painel'
 import { FALHAS_PARA_O_PROBLEMA_DA_MAQUINA, problemaDaMaquina } from './falhas'
 import { lerToolkitGuardado, resumoDoToolkit } from './toolkit'
 import { voltaDaCotaClaude } from './roteamento'
@@ -122,7 +122,7 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
     ),
   )
 
-  // a última entrega de cada etapa: os gates que vêm depois empurram essa execução para fora das 3 mais novas
+  // as entregas de cada etapa: os gates que vêm depois empurram a última para fora das 3 mais novas
   const entregas = await db.execucaoOperacional.findMany({
     where: {
       etapaId: {
@@ -133,15 +133,9 @@ export async function obterPainelDeOperacao(sujeito: Sujeito, agora: Date): Prom
       finalidade: 'executar',
       encerradaEm: { not: null },
     },
-    orderBy: { encerradaEm: 'desc' },
-    distinct: ['etapaId'],
-    select: { etapaId: true, resultado: true },
+    select: { etapaId: true, encerradaEm: true, resultado: true },
   })
-  const semChecagem = new Set(
-    entregas
-      .filter((x) => (x.resultado as { semChecagem?: boolean } | null)?.semChecagem === true)
-      .map((x) => x.etapaId),
-  )
+  const semChecagem = etapasSemChecagem(entregas)
 
   const dados: DadosDoPainel = {
     demandas: demandas.map((d) => ({
