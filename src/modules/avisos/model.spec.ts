@@ -31,4 +31,27 @@ describe('textoDoAviso', () => {
     )
     expect(textoDoAviso(aviso, 'https://flow.exemplo.test/')).not.toContain('test//')
   })
+
+  test.each(['https://outro.exemplo.test/x', '#ancora', '//outro.exemplo.test/x', 'projetos/abc'])(
+    'link só para um caminho do Flow: %s não vira link',
+    (href) => {
+      expect(textoDoAviso({ ...aviso, href }, 'https://flow.exemplo.test')).toBe(
+        'Entrega travada\nProjeto Alfa',
+      )
+    },
+  )
+
+  test('do título, só a primeira linha (nada de trecho de log)', () => {
+    expect(
+      textoDoAviso(
+        { ...aviso, titulo: 'Publicação falhou\nnpm ERR! code ELIFECYCLE\nsegredo=abc' },
+        '',
+      ),
+    ).toBe('Publicação falhou\nProjeto Alfa')
+  })
+
+  test('título longo para em 200 caracteres', () => {
+    const texto = textoDoAviso({ ...aviso, titulo: 'x'.repeat(500), projeto: null }, '')
+    expect(texto).toBe('x'.repeat(200))
+  })
 })
