@@ -1,10 +1,16 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { criarFonteFixtures } from '@/modules/github/fonte-fixtures'
 import { sincronizarCatalogo } from '@/modules/github/reconciliacao'
+import * as decidir from '@/modules/decidir/queries'
 import { obterInicioA } from '@/modules/inicio/inicio-a'
 import { limparBanco } from './banco-de-teste'
+
+vi.mock('@/modules/decidir/queries', async (importarOriginal) => {
+  const original = await importarOriginal<typeof import('@/modules/decidir/queries')>()
+  return { ...original, obterPilha: vi.fn(original.obterPilha) }
+})
 
 // 12:00 UTC = 09:00 em São Paulo; o dia começa às 03:00 UTC
 const AGORA = new Date('2026-12-08T12:00:00Z')
@@ -92,5 +98,14 @@ describe('obterInicioA', () => {
     expect(r.planos).toEqual([])
     expect(r.conversando).toEqual([])
     expect(r.placar).toMatchObject({ noArHoje: 0, plantaoResolveuHoje: 0, plantaoNaoConseguiu: [] })
+  })
+
+  test('pilha que falha marca esperaVoceFalhou em vez de parecer vazia', async () => {
+    vi.mocked(decidir.obterPilha).mockRejectedValueOnce(new Error('banco fora'))
+    const r = await obterInicioA(admin, AGORA)
+    expect(r.esperaVoce).toEqual([])
+    expect(r.esperaVoceFalhou).toBe(true)
+    // a leitura seguinte, sem falha, volta ao normal
+    expect((await obterInicioA(admin, AGORA)).esperaVoceFalhou).toBe(false)
   })
 })

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { ItemDaPilha } from '@/modules/decidir/model'
 import type { FeatureDaVisao } from '@/modules/estudio/visao'
 import type { IdeiaNaCentral } from '@/modules/estudio/queries'
-import { montarInicioA } from './inicio-a-model'
+import type { Sujeito } from '@/lib/auth/autorizar'
+import { montarInicioA, usaInicioA } from './inicio-a-model'
 
 function item(extra: Partial<ItemDaPilha>): ItemDaPilha {
   return {
@@ -166,6 +167,28 @@ describe('montarInicioA', () => {
       noArHoje: 4,
       plantaoResolveuHoje: 2,
       cotas: [{ conta: 'Claude', tokens7d: 10, estado: 'livre' }],
+    })
+  })
+})
+
+describe('usaInicioA', () => {
+  const com = (papel: Sujeito['papeis'][number]['papel'], clienteId: string | null): Sujeito => ({
+    usuarioId: 'u',
+    papeis: [{ papel, clienteId }],
+  })
+  it('admin global usa o Início A', () => {
+    expect(usaInicioA(com('ADMIN', null))).toBe(true)
+  })
+  it('aprovador global sem desenvolvimento.ler fica com o Início antigo', () => {
+    expect(usaInicioA(com('APROVADOR', null))).toBe(false)
+  })
+  it('quem vê só um cliente fica com o Início antigo', () => {
+    expect(usaInicioA(com('LEITOR', 'c1'))).toBe(false)
+  })
+  it('as flags de falha vêm da entrada e começam em falso', () => {
+    expect(montarInicioA(base)).toMatchObject({ esperaVoceFalhou: false, planosFalhou: false })
+    expect(montarInicioA({ ...base, esperaVoceFalhou: true })).toMatchObject({
+      esperaVoceFalhou: true,
     })
   })
 })

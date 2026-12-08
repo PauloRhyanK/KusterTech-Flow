@@ -13,13 +13,23 @@ import { montarInicioA, type EntradaDoInicioA, type InicioA } from './inicio-a-m
 export type { InicioA } from './inicio-a-model'
 
 // Uma fonte que falha deixa o bloco dela vazio; o resto do Início segue.
-async function ou<T>(ativa: boolean, vazio: T, ler: () => Promise<T>, fonte: string): Promise<T> {
-  if (!ativa) return vazio
+interface Leitura<T> {
+  valor: T
+  falhou: boolean
+}
+
+async function ou<T>(
+  ativa: boolean,
+  vazio: T,
+  ler: () => Promise<T>,
+  fonte: string,
+): Promise<Leitura<T>> {
+  if (!ativa) return { valor: vazio, falhou: false }
   try {
-    return await ler()
+    return { valor: await ler(), falhou: false }
   } catch (erro) {
     log.error({ fonte, erro: erro instanceof Error ? erro.message : String(erro) }, 'inicio-a')
-    return vazio
+    return { valor: vazio, falhou: true }
   }
 }
 
@@ -67,11 +77,13 @@ export async function obterInicioA(sujeito: Sujeito, agora: Date): Promise<Inici
   ])
 
   return montarInicioA({
-    pilha,
-    features: visao,
-    ideias,
-    noArHoje,
-    plantaoResolveuHoje: resolvidos + retentadas,
-    cotas,
+    pilha: pilha.valor,
+    features: visao.valor,
+    ideias: ideias.valor,
+    noArHoje: noArHoje.valor,
+    plantaoResolveuHoje: resolvidos.valor + retentadas.valor,
+    cotas: cotas.valor,
+    esperaVoceFalhou: pilha.falhou,
+    planosFalhou: visao.falhou || ideias.falhou,
   })
 }

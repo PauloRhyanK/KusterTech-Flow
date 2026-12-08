@@ -39,17 +39,26 @@ function BarraDoPlano({
 export function PlanosAndando({
   planos,
   conversando,
+  falhou = false,
 }: {
   planos: InicioA['planos']
   conversando: InicioA['conversando']
+  falhou?: boolean
 }) {
   const vazio = planos.length === 0 && conversando.length === 0
   return (
     <section aria-labelledby="titulo-andando-agora">
       <TituloDeSecao id="titulo-andando-agora">Andando agora</TituloDeSecao>
-      {vazio ? (
+      {vazio && falhou ? (
+        <p
+          role="alert"
+          className="rounded-padrao border border-erro/45 bg-tonal-erro p-3 text-sm text-erro"
+        >
+          Não consegui ler os planos agora.
+        </p>
+      ) : vazio ? (
         <p className="rounded-padrao border border-border bg-surface-subtle p-3 text-sm text-text-secondary">
-          Nenhum plano em andamento.
+          Nenhum plano em andamento. Abra uma conversa para começar.
         </p>
       ) : (
         <ul className="space-y-2">

@@ -1,4 +1,6 @@
 /** Início opção A (D93, F0): montagem pura dos três blocos. Não lê banco; `inicio-a.ts` traz os dados. */
+import { autorizar, type Sujeito } from '@/lib/auth/autorizar'
+import { podeVerVisaoGlobal } from '@/modules/clientes/model'
 import {
   classeDoItem,
   hrefDoItem,
@@ -9,9 +11,18 @@ import type { CartaoDeCota } from '@/modules/fabrica-operacao/cotas'
 import type { IdeiaNaCentral } from '@/modules/estudio/queries'
 import type { FeatureDaVisao, SituacaoDaFilha } from '@/modules/estudio/visao'
 
+/** O Início A é de quem vê tudo e lê o desenvolvimento; os outros ficam com o Início de antes. */
+export function usaInicioA(sujeito: Sujeito): boolean {
+  return podeVerVisaoGlobal(sujeito) && autorizar(sujeito, 'desenvolvimento.ler')
+}
+
 export type SegmentoDoPlano = 'feito' | 'andando' | 'pendente'
 
 export interface InicioA {
+  /** A leitura da pilha do Decidir falhou: "nada espera você" não é verdade. */
+  esperaVoceFalhou: boolean
+  /** A leitura dos planos do Estúdio falhou. */
+  planosFalhou: boolean
   esperaVoce: {
     id: string
     titulo: string
@@ -46,6 +57,8 @@ export interface EntradaDoInicioA {
   ideias: readonly IdeiaNaCentral[]
   noArHoje: number
   plantaoResolveuHoje: number
+  esperaVoceFalhou?: boolean
+  planosFalhou?: boolean
   cotas: readonly Pick<CartaoDeCota, 'rotulo' | 'tokens7d' | 'estado'>[]
 }
 
@@ -119,6 +132,8 @@ export function montarInicioA(e: EntradaDoInicioA): InicioA {
     .map((i) => ({ id: i.id, titulo: i.titulo, projeto: i.projeto }))
 
   return {
+    esperaVoceFalhou: e.esperaVoceFalhou ?? false,
+    planosFalhou: e.planosFalhou ?? false,
     esperaVoce,
     planos,
     conversando,

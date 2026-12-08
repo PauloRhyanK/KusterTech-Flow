@@ -58,4 +58,10 @@ describe('EsperaVoceA', () => {
       '/demandas/c',
     )
   })
+
+  it('leitura que falhou mostra o aviso de erro, não o vazio', () => {
+    render(<EsperaVoceA itens={[]} falhou />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Não consegui ler o que espera você agora.')
+    expect(screen.queryByText('Nada espera você agora.')).toBeNull()
+  })
 })

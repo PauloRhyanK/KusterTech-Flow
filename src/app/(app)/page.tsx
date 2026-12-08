@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { obterSessao } from '@/lib/auth/sessao'
 import { CabecalhoDePagina } from '@/lib/ui/cabecalho-de-pagina'
-import { podeVerVisaoGlobal } from '@/modules/clientes/model'
+import { usaInicioA } from '@/modules/inicio/inicio-a-model'
 import { obterInicioA } from '@/modules/inicio/inicio-a'
 import { obterInicio } from '@/modules/inicio/queries'
 import { EsperaVoce } from './_inicio/espera-voce'
@@ -25,7 +25,7 @@ export default async function PaginaInicio() {
   const agora = new Date()
 
   // Quem vê só os próprios clientes continua com o Início deles (espera + projetos).
-  if (!podeVerVisaoGlobal(sujeito)) {
+  if (!usaInicioA(sujeito)) {
     const inicio = await obterInicio(sujeito, agora)
     return (
       <div className="space-y-6">
@@ -48,9 +48,13 @@ export default async function PaginaInicio() {
         titulo="Início"
         contexto="O que espera você, o que está andando e como foi o dia."
       />
-      <EsperaVoceA itens={inicio.esperaVoce} />
+      <EsperaVoceA itens={inicio.esperaVoce} falhou={inicio.esperaVoceFalhou} />
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <PlanosAndando planos={inicio.planos} conversando={inicio.conversando} />
+        <PlanosAndando
+          planos={inicio.planos}
+          conversando={inicio.conversando}
+          falhou={inicio.planosFalhou}
+        />
         <PlacarDoDia placar={inicio.placar} />
       </div>
     </div>

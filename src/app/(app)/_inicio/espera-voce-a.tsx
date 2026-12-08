@@ -31,13 +31,26 @@ const POR_CLASSE: Record<
   },
 }
 
-export function EsperaVoceA({ itens }: { itens: InicioA['esperaVoce'] }) {
+export function EsperaVoceA({
+  itens,
+  falhou = false,
+}: {
+  itens: InicioA['esperaVoce']
+  falhou?: boolean
+}) {
   return (
     <section aria-labelledby="titulo-espera-voce-a">
       <TituloDeSecao id="titulo-espera-voce-a">
         {itens.length > 0 ? `Espera você · ${itens.length}` : 'Espera você'}
       </TituloDeSecao>
-      {itens.length === 0 ? (
+      {falhou && itens.length === 0 ? (
+        <p
+          role="alert"
+          className="rounded-padrao border border-erro/45 bg-tonal-erro p-4 text-sm text-erro"
+        >
+          Não consegui ler o que espera você agora.
+        </p>
+      ) : itens.length === 0 ? (
         <div
           role="status"
           className="flex items-center gap-3 rounded-padrao border border-dashed border-border-strong bg-surface p-4 text-text-secondary"

@@ -44,6 +44,14 @@ describe('PlanosAndando', () => {
 
   it('sem nada mostra o vazio', () => {
     render(<PlanosAndando planos={[]} conversando={[]} />)
-    expect(screen.getByText('Nenhum plano em andamento.')).toBeVisible()
+    expect(
+      screen.getByText('Nenhum plano em andamento. Abra uma conversa para começar.'),
+    ).toBeVisible()
+  })
+
+  it('leitura que falhou mostra o aviso de erro, não o vazio', () => {
+    render(<PlanosAndando planos={[]} conversando={[]} falhou />)
+    expect(screen.getByRole('alert')).toBeVisible()
+    expect(screen.queryByText(/Nenhum plano em andamento/)).toBeNull()
   })
 })
