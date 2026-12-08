@@ -131,7 +131,7 @@ model Projeto {
   autorizacoesProd        AutorizacaoProd[]
   recursos                RecursoProjeto[]
   modeloDeEtapasId        String?
-  /// Motor das demandas novas do projeto: `legado` (kit + Warren) ou `v2` (Fábrica 2.0).
+  /// Motor das demandas novas do projeto: `legado` (kit + Warren) ou `v2` (Fábrica 2.0), o padrão dos projetos novos.
   motorPadrao             String                   @default("v2")
   nivelPadraoDeDemanda    NivelDeAcompanhamento    @default(APROVAR_DESENHO)
   modeloDeEtapas          ModeloDeEtapas?          @relation(fields: [modeloDeEtapasId], references: [id], onDelete: SetNull)
