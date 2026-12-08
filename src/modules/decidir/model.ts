@@ -885,6 +885,8 @@ export type ClasseDoItem = 'negocio' | 'aprovar_plano' | 'conferir_tela' | 'tecn
 
 const MOTIVOS_DA_ETAPA_DO_DONO: Record<string, ClasseDoItem> = {
   tela_nova: 'conferir_tela',
+  divisoes_esgotadas: 'negocio',
+  base_nao_foi_ao_ar: 'negocio',
   critico_esgotado: 'aprovar_plano',
   importantes_sem_decisao: 'aprovar_plano',
   pendencia_bloqueante: 'negocio',
@@ -896,13 +898,15 @@ export function classeDoItem(item: ItemDaPilha): ClasseDoItem {
     case 'trava':
       if (ref.tipo !== 'demanda') return 'tecnico'
       if (ref.conferirTelas) return 'conferir_tela'
+      // o desfecho (duplicada, já resolvida) e o PR da trava ("Aprovar e mergear") são perguntas ao dono, qualquer que seja a categoria
+      if (ref.desfecho || ref.prDaTrava !== null) return 'negocio'
       // a ressalva de publicação e as decisões de produto são do dono; o resto é do plantão
       if (ref.travaDePublicacao) return 'negocio'
       if (ref.categoriaDaTrava === 'decisao' || ref.categoriaDaTrava === 'parte_que_nao_sai') {
         return 'negocio'
       }
       // a trava da demanda inteira ("o pedido já está atendido?") e o desfecho (duplicada, já resolvida) são perguntas ao dono
-      if (!ref.categoriaDaTrava && (item.trava || ref.desfecho)) return 'negocio'
+      if (!ref.categoriaDaTrava && item.trava) return 'negocio'
       return 'tecnico'
     case 'fim_de_fase':
       return 'aprovar_plano'

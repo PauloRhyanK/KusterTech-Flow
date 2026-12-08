@@ -328,6 +328,8 @@ export async function obterItem(
 export interface PilhaDoDecidir {
   /** D93: só o que é do dono (negócio, aprovar plano, conferir tela). */
   itens: ItemDaPilha[]
+  /** O mesmo array de `itens` (nome do contrato da F0). */
+  doDono: ItemDaPilha[]
   guardados: ItemDaPilha[]
   /** D93: o que é técnico; não aparece no Decidir nem no menu, o plantão avisa uma vez. */
   doPlantao: ItemDaPilha[]
@@ -451,8 +453,10 @@ async function lerPilha(
     agora,
     nomeDoProjeto,
   })
-  const { doDono: itens, doPlantao } = separarPilha(montada.itens)
+  const { doDono: itens } = separarPilha(montada.itens)
+  // o técnico que o dono guardou também é do plantão: não some em silêncio
   const guardados = separarPilha(montada.guardados).doDono
+  const { doPlantao } = separarPilha([...montada.itens, ...montada.guardados])
   const naPilha = new Set([...itens, ...guardados].map((i) => i.chave))
   const conversas: Record<string, string> = {}
   for (const c of linhas) {
@@ -460,6 +464,7 @@ async function lerPilha(
   }
   return {
     itens,
+    doDono: itens,
     guardados,
     doPlantao,
     conversas,

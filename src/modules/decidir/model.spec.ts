@@ -1264,6 +1264,16 @@ describe('classeDoItem (D93: só o que é do dono chega ao dono)', () => {
   const casos: [string, ItemDaPilha, ClasseDoItem][] = [
     ['trava de conferir telas', item('trava', demanda({ conferirTelas: true })), 'conferir_tela'],
     ['trava de código', item('trava', demanda({ categoriaDaTrava: 'codigo' })), 'tecnico'],
+    [
+      'trava de código com PR da trava',
+      item('trava', demanda({ categoriaDaTrava: 'codigo', prDaTrava: 12 })),
+      'negocio',
+    ],
+    [
+      'desfecho vale mais que a categoria',
+      item('trava', demanda({ categoriaDaTrava: 'codigo', desfecho: 'duplicada' })),
+      'negocio',
+    ],
     ['trava sem detalhe', item('trava', demanda()), 'tecnico'],
     ['trava de decisão', item('trava', demanda({ categoriaDaTrava: 'decisao' })), 'negocio'],
     [
@@ -1286,6 +1296,8 @@ describe('classeDoItem (D93: só o que é do dono chega ao dono)', () => {
     ['etapa tela_nova', item('etapa_parada', etapa('tela_nova')), 'conferir_tela'],
     ['etapa falhas_seguidas', item('etapa_parada', etapa('falhas_seguidas')), 'tecnico'],
     ['etapa crítico esgotado', item('etapa_parada', etapa('critico_esgotado')), 'aprovar_plano'],
+    ['etapa divisões esgotadas', item('etapa_parada', etapa('divisoes_esgotadas')), 'negocio'],
+    ['etapa base não foi ao ar', item('etapa_parada', etapa('base_nao_foi_ao_ar')), 'negocio'],
     ['etapa pendência', item('etapa_parada', etapa('pendencia_bloqueante')), 'negocio'],
     ['etapa sem motivo', item('etapa_parada', etapa()), 'tecnico'],
     ['desenho', item('desenho', demanda({ espera: 'aprovar_desenho' })), 'conferir_tela'],
@@ -1311,5 +1323,56 @@ describe('classeDoItem (D93: só o que é do dono chega ao dono)', () => {
     const b = item('concluir_etapa', demanda())
     const c = item('desenho', demanda())
     expect(separarPilha([a, b, c])).toEqual({ doDono: [a, c], doPlantao: [b] })
+  })
+})
+
+describe('montarPilha: a trava técnica não esconde o planejamento do dono (D93)', () => {
+  const DESDE = new Date('2026-11-21T13:00:00Z')
+  const planejamento: PlanejamentoEsperandoODono = {
+    demandaId: 'd1',
+    titulo: 'Avisos do cadastro',
+    projeto: 'Projeto Alfa',
+    repositorio: 'kustertech-exemplo/alfa',
+    espera: {
+      momento: 'pergunta',
+      texto: 'Por onde avisamos?',
+      contexto: 'ctx',
+      opcoes: [],
+      desde: DESDE,
+    },
+  }
+  const travaTecnica = demanda({
+    id: 'd1',
+    espera: 'travada',
+    esperaMotivo: 'o agente falhou',
+    detalheDaTrava: {
+      etapa: 'e1',
+      tipoDaEtapa: 'implementacao',
+      categoria: 'codigo',
+      motivo: 'erro',
+      tentativas: [],
+      prUrl: null,
+      falhasTecnicas: 1,
+      correcoes: 0,
+    } as never,
+  })
+
+  it('o item do planejamento fica visível e a trava é a única técnica, sem duplicar', () => {
+    const { itens, ocultos } = pilha({ demandas: [travaTecnica], planejamentos: [planejamento] })
+    expect(ocultos).toEqual([])
+    expect(itens.filter((i) => i.tipo === 'planejamento')).toHaveLength(1)
+    const { doDono, doPlantao } = separarPilha(itens)
+    expect(doDono.map((i) => i.tipo)).toEqual(['planejamento'])
+    expect(doPlantao.map((i) => i.tipo)).toEqual(['trava'])
+  })
+
+  it('a trava do dono (decisão) continua escondendo o planejamento da mesma demanda', () => {
+    const decisao = {
+      ...travaTecnica,
+      detalheDaTrava: { ...travaTecnica.detalheDaTrava!, categoria: 'decisao' as const },
+    }
+    const { itens, ocultos } = pilha({ demandas: [decisao], planejamentos: [planejamento] })
+    expect(itens.map((i) => i.tipo)).toEqual(['trava'])
+    expect(ocultos.map((i) => i.tipo)).toEqual(['planejamento'])
   })
 })

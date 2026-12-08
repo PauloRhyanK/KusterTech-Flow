@@ -6,6 +6,7 @@ import { receberRetratoDaFabrica } from '@/modules/fabrica/recepcao'
 import { criarFonteDaFabrica } from '@/modules/fabrica/service'
 import { criarFonteFixtures } from '@/modules/github/fonte-fixtures'
 import { sincronizarCatalogo } from '@/modules/github/reconciliacao'
+import { obterPilha } from '@/modules/decidir/queries'
 import { obterInicio } from '@/modules/inicio/queries'
 import { criarProjeto } from '@/modules/projetos/service'
 import { criarUsuario } from '@/modules/usuarios/service'
@@ -138,6 +139,7 @@ test('fila PARADO não aparece em "Espera você": é aviso técnico do plantão 
   const inicio = await obterInicio(admin, AGORA)
   expect(inicio.espera.fontesComFalha).toEqual([])
   expect(inicio.espera.itens.filter((i) => i.tipo === 'publicacao')).toEqual([])
+  expect((await obterPilha(admin, AGORA)).doPlantao.map((i) => i.tipo)).toEqual(['publicacao'])
 
   const aprovador: Sujeito = {
     usuarioId: admin.usuarioId,
@@ -192,6 +194,7 @@ test('conserto COM_PR há mais de 1 h com o PR mergeado sem SHA do merge: o avis
 
   const inicio = await obterInicio(admin, AGORA)
   expect(inicio.espera.itens.filter((i) => i.tipo === 'publicacao')).toEqual([])
+  expect((await obterPilha(admin, AGORA)).doPlantao.map((i) => i.tipo)).toEqual(['publicacao'])
 })
 
 test('demanda esperando aprovação aparece em "Espera você" como item do Decidir; sem desenvolvimento.ler não aparece', async () => {

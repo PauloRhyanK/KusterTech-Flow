@@ -254,6 +254,7 @@ describe('obterPilha', () => {
     const pilha = await obterPilha(admin, AGORA)
     expect(pilha.itens.map((i) => i.tipo)).toEqual(['pedido'])
     expect(pilha.doPlantao.map((i) => i.tipo)).toEqual(['trava'])
+    expect(pilha.doDono).toBe(pilha.itens)
     expect(await contarPilha(admin, AGORA)).toBe(1)
   })
 
@@ -510,7 +511,7 @@ describe('planejamento na pilha', () => {
       where: { id: demandaId },
       data: {
         espera,
-        esperaMotivo: espera ? 'Falta uma decisão.' : null,
+        esperaMotivo: espera ? 'o agente não conseguiu concluir a etapa' : null,
         esperaDesde: espera ? AGORA : null,
       },
     })
