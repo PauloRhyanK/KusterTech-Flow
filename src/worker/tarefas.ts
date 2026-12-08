@@ -12,7 +12,7 @@ import { processarFilaDePublicacao } from '@/modules/fila-de-publicacao/worker'
 import { INTERVALO_PADRAO_MS, resumirErroParaLog } from '@/modules/github/model'
 import { executarCiclo } from '@/modules/github/reconciliacao'
 import { reterOriginais } from '@/modules/conhecimento/worker'
-import { avisarUmaVez } from '@/modules/avisos/service'
+import { avisarVarios } from '@/modules/avisos/service'
 import { hrefDoItem } from '@/modules/decidir/model'
 import { itensDoPlantao } from '@/modules/decidir/queries'
 import { arquivarConversasResolvidas, limparParciaisDeConversas } from '@/modules/decidir/worker'
@@ -306,22 +306,21 @@ export function criarTarefasDoCiclo(d: {
     {
       nome: 'avisar-do-plantao',
       modulo: 'decidir',
-      // D93: o que é técnico não vai ao Decidir; o plantão avisa uma vez por item (chave `item:<id>`).
+      // D93: o que é técnico não vai ao Decidir; o plantão avisa uma vez por item (chave `item:<id>`), e um
+      // ciclo com mais de 3 avisos novos manda um resumo só (D84: nada de rajada no Telegram).
       async executar(agora) {
-        let novos = 0
-        for (const item of await itensDoPlantao(agora)) {
-          const r = await avisarUmaVez(
-            {
-              chave: `item:${item.chave}`,
-              titulo: item.titulo,
-              projeto: item.projeto,
-              href: hrefDoItem(item),
-            },
-            agora,
-          )
-          if (r === 'novo') novos += 1
+        const novos = await avisarVarios(
+          (await itensDoPlantao(agora)).map((item) => ({
+            chave: `item:${item.chave}`,
+            titulo: item.titulo,
+            projeto: item.projeto,
+            href: hrefDoItem(item),
+          })),
+          agora,
+        )
+        if (novos.length > 0) {
+          log.info({ tarefa: 'avisar-do-plantao', novos: novos.length }, 'avisos do plantão')
         }
-        if (novos > 0) log.info({ tarefa: 'avisar-do-plantao', novos }, 'avisos do plantão')
       },
     },
     {

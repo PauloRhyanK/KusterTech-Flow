@@ -10,7 +10,7 @@ import { obterPilha } from '@/modules/decidir/queries'
 import { abrirItem } from '@/modules/decidir/service'
 import { criarFonteFixtures } from '@/modules/github/fonte-fixtures'
 import { criarDemanda } from '@/modules/demandas/service'
-import { avisarUmaVez } from '@/modules/avisos/service'
+import { avisarUmaVez, avisarVarios } from '@/modules/avisos/service'
 import { criarTarefasDoCiclo } from '@/worker/tarefas'
 
 const aviso = {
@@ -60,6 +60,41 @@ describe('avisarUmaVez', () => {
     enviar.mockResolvedValue('falhou')
     expect(await avisarUmaVez(aviso, agora)).toBe('novo')
     expect(await db.eventoOperacional.count()).toBe(1)
+  })
+})
+
+describe('avisarVarios', () => {
+  const varios = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...aviso, chave: `lote-${i}`, titulo: `Aviso ${i}` }))
+
+  test('2 avisos novos: 2 mensagens, e os dois voltam como novos', async () => {
+    const novos = await avisarVarios(varios(2), agora)
+    expect(novos.map((a) => a.chave)).toEqual(['lote-0', 'lote-1'])
+    expect(enviar).toHaveBeenCalledTimes(2)
+    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_do_plantao' } })).toBe(2)
+  })
+
+  test('10 avisos novos: todos gravados, um resumo só no Telegram', async () => {
+    const novos = await avisarVarios(varios(10), agora)
+    expect(novos).toHaveLength(10)
+    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_do_plantao' } })).toBe(10)
+    expect(enviar).toHaveBeenCalledTimes(1)
+    expect(enviar.mock.calls[0]![0]).toMatch(/^10 avisos novos do plantão — veja o Início/)
+  })
+
+  test('o mesmo ciclo de novo: nada novo e nenhuma mensagem', async () => {
+    await avisarVarios(varios(10), agora)
+    enviar.mockClear()
+    expect(await avisarVarios(varios(10), agora)).toEqual([])
+    expect(enviar).not.toHaveBeenCalled()
+  })
+
+  test('só os novos contam: 8 repetidos e 2 novos mandam 2 mensagens', async () => {
+    await avisarVarios(varios(8), agora)
+    enviar.mockClear()
+    const novos = await avisarVarios(varios(10), agora)
+    expect(novos.map((a) => a.chave)).toEqual(['lote-8', 'lote-9'])
+    expect(enviar).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -113,6 +148,51 @@ describe('avisarDoPlantao', () => {
       projeto: 'Alfa',
       href: `/demandas/${demanda.id}`,
     })
+    expect(enviar).toHaveBeenCalledTimes(1)
+  })
+
+  test('primeiro ciclo com 4 itens técnicos: 4 avisos gravados, um resumo só; o ciclo seguinte, nada', async () => {
+    const projeto = await db.projeto.create({ data: { nome: 'Alfa', nomeNormalizado: 'alfa' } })
+    const repo = await db.repositorioGitHub.create({
+      data: {
+        githubId: BigInt(9103),
+        instalacaoId: BigInt(1),
+        nomeCompleto: 'exemplo/alfa3',
+        urlHtml: 'https://github.com/exemplo/alfa3',
+        privado: true,
+        catalogadoEm: agora,
+        projetoId: projeto.id,
+      },
+    })
+    const admin = { usuarioId: 'u-admin3', papeis: [{ papel: 'ADMIN' as const, clienteId: null }] }
+    await db.usuario.create({
+      data: { id: admin.usuarioId, email: 'admin3@local.test', nome: 'Admin', senhaHash: 'x' },
+    })
+    for (let i = 0; i < 4; i++) {
+      const { id } = await criarDemanda(admin, {
+        projetoId: projeto.id,
+        repositorioId: repo.id,
+        titulo: `Build quebrou ${i}`,
+        descricao: null,
+        nivel: 'aprovar_desenho',
+        temTela: false,
+        anexos: [],
+      })
+      await db.demanda.update({
+        where: { id },
+        data: { espera: 'travada', esperaMotivo: 'falhas_seguidas', esperaDesde: agora },
+      })
+    }
+    const tarefa = criarTarefasDoCiclo({
+      obterFonte: () => null,
+      intervaloMs: 60_000,
+      ativos: new Set(['decidir', 'demandas'] as never),
+    }).find((t) => t.nome === 'avisar-do-plantao')!
+    await tarefa.executar(agora)
+    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_do_plantao' } })).toBe(4)
+    expect(enviar).toHaveBeenCalledTimes(1)
+    expect(enviar.mock.calls[0]![0]).toMatch(/^4 avisos novos do plantão — veja o Início/)
+    await tarefa.executar(agora)
     expect(enviar).toHaveBeenCalledTimes(1)
   })
 

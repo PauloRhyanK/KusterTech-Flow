@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { textoDoAviso, type AvisoDoPlantao } from './model'
+import { mensagensDosAvisos, textoDoAviso, type AvisoDoPlantao } from './model'
 
 const aviso: AvisoDoPlantao = {
   chave: 'k1',
@@ -53,5 +53,32 @@ describe('textoDoAviso', () => {
   test('título longo para em 200 caracteres', () => {
     const texto = textoDoAviso({ ...aviso, titulo: 'x'.repeat(500), projeto: null }, '')
     expect(texto).toBe('x'.repeat(200))
+  })
+})
+
+describe('mensagensDosAvisos', () => {
+  const varios = (n: number): AvisoDoPlantao[] =>
+    Array.from({ length: n }, (_, i) => ({ ...aviso, chave: `k${i}`, titulo: `Aviso ${i}` }))
+
+  test('nenhum aviso novo: nenhuma mensagem', () => {
+    expect(mensagensDosAvisos([], 'https://flow.exemplo.test')).toEqual([])
+  })
+
+  test('até 3 avisos novos: uma mensagem curta por aviso', () => {
+    expect(mensagensDosAvisos(varios(3), 'https://flow.exemplo.test')).toEqual([
+      'Aviso 0\nProjeto Alfa\nhttps://flow.exemplo.test/projetos/abc',
+      'Aviso 1\nProjeto Alfa\nhttps://flow.exemplo.test/projetos/abc',
+      'Aviso 2\nProjeto Alfa\nhttps://flow.exemplo.test/projetos/abc',
+    ])
+  })
+
+  test('mais de 3: um resumo só, com o número e o link do Início', () => {
+    expect(mensagensDosAvisos(varios(10), 'https://flow.exemplo.test/')).toEqual([
+      '10 avisos novos do plantão — veja o Início\nhttps://flow.exemplo.test/',
+    ])
+  })
+
+  test('resumo sem endereço do Flow: sem link', () => {
+    expect(mensagensDosAvisos(varios(4), '')).toEqual(['4 avisos novos do plantão — veja o Início'])
   })
 })

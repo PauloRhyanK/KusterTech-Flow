@@ -1,18 +1,14 @@
 import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
-import { textoDoAviso, type AvisoDoPlantao } from './model'
+import { mensagensDosAvisos, type AvisoDoPlantao } from './model'
 import { enviarTelegram } from './telegram'
 
 function ehUnicoRepetido(erro: unknown): boolean {
   return erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002'
 }
 
-/**
- * Avisa uma vez por chave. O evento é criado antes do envio: a unicidade de `idExterno` decide quem avisa,
- * então duas chamadas simultâneas nunca mandam duas mensagens. Se o Telegram falhar, o evento fica e o
- * aviso não é reenviado (o plantão também aparece no painel).
- */
-export async function avisarUmaVez(a: AvisoDoPlantao, agora: Date): Promise<'novo' | 'repetido'> {
+/** Grava o evento do aviso; `false` quando a chave já foi avisada (a unicidade de `idExterno` decide). */
+async function registrarAviso(a: AvisoDoPlantao, agora: Date): Promise<boolean> {
   try {
     await db.eventoOperacional.create({
       data: {
@@ -25,12 +21,34 @@ export async function avisarUmaVez(a: AvisoDoPlantao, agora: Date): Promise<'nov
         em: agora,
       },
     })
+    return true
   } catch (erro) {
-    if (ehUnicoRepetido(erro)) return 'repetido'
+    if (ehUnicoRepetido(erro)) return false
     throw erro
   }
-  await enviarTelegram(textoDoAviso(a, process.env.FLOW_URL_PUBLICA ?? ''))
-  return 'novo'
+}
+
+/**
+ * Avisa os avisos de um ciclo, cada chave uma vez só. Os eventos são criados antes do envio: a unicidade de
+ * `idExterno` decide quem avisa, então duas chamadas simultâneas nunca mandam a mesma mensagem duas vezes. Até 3
+ * novos, uma mensagem por aviso; mais que isso, um resumo só (`mensagensDosAvisos`). Se o Telegram falhar, os
+ * eventos ficam e nada é reenviado (o plantão também aparece no Início). Devolve os que eram novos.
+ */
+export async function avisarVarios(
+  avisos: readonly AvisoDoPlantao[],
+  agora: Date,
+): Promise<AvisoDoPlantao[]> {
+  const novos: AvisoDoPlantao[] = []
+  for (const a of avisos) if (await registrarAviso(a, agora)) novos.push(a)
+  for (const texto of mensagensDosAvisos(novos, process.env.FLOW_URL_PUBLICA ?? '')) {
+    await enviarTelegram(texto)
+  }
+  return novos
+}
+
+/** Um aviso só: `avisarVarios` com uma chave. */
+export async function avisarUmaVez(a: AvisoDoPlantao, agora: Date): Promise<'novo' | 'repetido'> {
+  return (await avisarVarios([a], agora)).length > 0 ? 'novo' : 'repetido'
 }
 
 /** Registra que o aviso `chave` deixou de valer. Idempotente: chamar de novo não grava outro evento. */
