@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import type { TipoDaEtapa } from './etapas'
 import { afetadasPelaPendente, quadroDaMudanca, type MudancaNaTela } from './mudanca'
 import { mudancaSchema, type DefinicaoDaEtapa } from './plano'
+import { ehDaRodadaDaNoite } from './rodada-service'
 import { andamentoDaDemanda, pedidoNaoLidoPelaVersao } from './service'
 import {
   esperaDoDono,
@@ -153,9 +154,12 @@ export interface PlanejamentoEsperandoODono {
   espera: EsperaDoDono
 }
 
-/** Por que a versão criticada voltou para o dono: os motivos da política, da revisão e da crítica gravadas. */
+/**
+ * Por que a versão criticada voltou para o dono: os motivos da política, da revisão e da crítica gravadas. O conserto
+ * da rodada da noite (D92) mostra só os motivos que a política ainda usa para ele, como em `aplicarDoCritico`.
+ */
 async function motivosDaRevisao(
-  d: { nivel: string; temTela: boolean },
+  d: { id: string; nivel: string; temTela: boolean; planoMestreId: string | null },
   revisaoId: string,
 ): Promise<string[]> {
   const r = await db.revisaoDoPlano.findUnique({
@@ -164,7 +168,9 @@ async function motivosDaRevisao(
   })
   if (r === null) return []
   const critica = r.critica as RevisaoLida['critica']
+  const daRodadaDaNoite = d.planoMestreId === null && (await ehDaRodadaDaNoite(db, d.id))
   return motivosParaODono({
+    daRodadaDaNoite,
     nivel: d.nivel.toLowerCase() as NivelDaDemanda,
     temTela: d.temTela,
     conteudo: r.conteudo,
@@ -197,6 +203,7 @@ export async function planejamentosEsperandoODono(): Promise<PlanejamentoEsperan
       titulo: true,
       temTela: true,
       nivel: true,
+      planoMestreId: true,
       projeto: { select: { nome: true } },
       repositorio: { select: { nomeCompleto: true } },
       mensagensDoPlanejamento: {
