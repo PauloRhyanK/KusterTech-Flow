@@ -32,6 +32,7 @@ import {
   ESPERA_PELA_EXECUCAO_MS,
   MOTIVOS,
   noArParaAvaliar,
+  novaTentativa,
   procurarExecucaoDoCommit,
   relacaoDoCompare,
   resultadoDaExecucao,
@@ -44,6 +45,7 @@ import {
   type SituacaoDaFila,
 } from './model'
 import { filtroDoNoAr, ORDEM_DO_NO_AR } from './no-ar'
+import { registrarChegada } from './recepcao'
 import { lerVersaoNoAr, type LerVersaoNoAr } from './versao-no-ar'
 
 export interface ResumoDaFila {
@@ -558,6 +560,7 @@ class CicloDoRepositorio {
     consertoId: string | null
     motivo: string | null
     conferindoDesde: Date | null
+    tentativa: number
   }): Promise<boolean> {
     const commit = candidato.commit!
     let execucao: ExecucaoDaFonte | null
@@ -725,6 +728,7 @@ class CicloDoRepositorio {
       execucaoUrl: string | null
       consertoId: string | null
       motivo: string | null
+      tentativa: number
     },
     motivo: string | null,
     execucao: ExecucaoDaFonte | null,
@@ -754,6 +758,10 @@ class CicloDoRepositorio {
         trecho = semLog
       }
     }
+    // Só o pedido que abriria conserto tenta de novo: o do conserto e a fila parada seguem como antes.
+    const espera = decisao.abrirConserto
+      ? (novaTentativa({ trecho, tentativa: candidato.tentativa })?.esperaMs ?? null)
+      : null
 
     await comTrava(this.repo.id, async (tx) => {
       const { count } = await tx.pedidoDePublicacao.updateMany({
@@ -761,6 +769,38 @@ class CicloDoRepositorio {
         data: { estado: 'FALHOU', motivo, concluidoEm: this.agora },
       })
       if (count === 0) return
+      if (espera !== null) {
+        // Falha de rede: nada de conserto. O pedido (e o que ele atendia) fica FALHOU e a parte segue publicando
+        // até o pedido novo assumir; o ciclo seguinte ao horário pede de novo.
+        await tx.pedidoDePublicacao.updateMany({
+          where: { atendidoPorId: candidato.id, estado: 'PUBLICANDO' },
+          data: { estado: 'FALHOU', motivo, concluidoEm: this.agora },
+        })
+        await tx.pedidoDePublicacao.update({
+          where: { id: candidato.id },
+          data: { novaTentativaEm: new Date(this.agora.getTime() + espera) },
+        })
+        await tx.eventoOperacional.createMany({
+          data: [
+            {
+              idExterno: `plantao-publicacao:${candidato.id}`,
+              entidade: 'repositorio',
+              entidadeId: this.repo.id,
+              tipo: 'plantao_nova_tentativa',
+              origem: 'flow',
+              dados: {
+                pedidoId: candidato.id,
+                tentativa: candidato.tentativa + 1,
+                esperaMs: espera,
+              },
+              em: this.agora,
+            },
+          ],
+          skipDuplicates: true,
+        })
+        this.resumo.falhas += 1
+        return
+      }
       const fundidos = await tx.pedidoDePublicacao.findMany({
         where: { atendidoPorId: candidato.id, estado: 'PUBLICANDO' },
         select: { id: true, demandaId: true, parteId: true },
@@ -1107,6 +1147,52 @@ async function vigiarConsertos(repositorioId: string, agora: Date, resumo: Resum
   }
 }
 
+/**
+ * Falhou por rede e o horário da nova tentativa chegou: pede a publicação de novo, do mesmo commit, como o próprio
+ * Flow. Se entrou um pedido mais novo do repositório, o commit velho não volta: só cancela a nova tentativa.
+ */
+async function dispararNovasTentativas(
+  repositorioId: string,
+  configuracao: { modoPadrao: 'IMEDIATO' | 'LOTE'; baseRedefinidaEm: Date | null },
+  agora: Date,
+) {
+  const vencidos = await db.pedidoDePublicacao.findMany({
+    where: { repositorioId, estado: 'FALHOU', novaTentativaEm: { lte: agora } },
+    orderBy: { criadoEm: 'asc' },
+  })
+  for (const anterior of vencidos) {
+    const maisNovo = await db.pedidoDePublicacao.findFirst({
+      where: {
+        repositorioId,
+        estado: { in: [...PENDENTES] },
+        atendidoPorId: null,
+        criadoEm: { gt: anterior.criadoEm },
+      },
+      select: { id: true },
+    })
+    if (maisNovo === null) {
+      await registrarChegada(
+        repositorioId,
+        { sistema: true },
+        {
+          commit: anterior.commit ?? undefined,
+          modo: anterior.modo === 'LOTE' ? 'lote' : 'imediato',
+          descricao: anterior.descricao ?? undefined,
+        },
+        anterior.demandaId,
+        configuracao,
+        agora,
+        anterior.parteId,
+        { tentativa: anterior.tentativa + 1 },
+      )
+    }
+    await db.pedidoDePublicacao.update({
+      where: { id: anterior.id },
+      data: { novaTentativaEm: null },
+    })
+  }
+}
+
 export async function processarFilaDePublicacao(
   fonte: FonteGitHub | null,
   agora: Date,
@@ -1137,13 +1223,14 @@ export async function processarFilaDePublicacao(
       },
     },
   })
-  for (const { repositorio } of configuracoes) {
+  for (const { repositorio, ...configuracao } of configuracoes) {
     try {
       if (repositorio.projetoId === null || repositorio.removidoDaInstalacaoEm !== null) {
         await cancelarPendentes(repositorio.id, agora)
         continue
       }
       resumo.repositorios += 1
+      await dispararNovasTentativas(repositorio.id, configuracao, agora)
       // Antes do ciclo, o pedido da correção mergeada já entra na vez; depois, a publicação
       // recém-terminada encerra o conserto. Só o banco: o PR vem do sincronismo do GitHub.
       resumo.parados += await avancarConsertosComPr(repositorio.id, agora)

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import {
   MOTIVOS,
+  ehFalhaPassageira,
+  novaTentativa,
   aplicarEstadoReportado,
   aposFalha,
   avaliarPedido,
@@ -752,5 +754,33 @@ describe('decidirConferencia', () => {
       acao: 'falhou',
       motivo: 'o deploy terminou, mas a versão no ar não traz um commit válido',
     })
+  })
+})
+
+describe('ehFalhaPassageira', () => {
+  test.each([
+    'ssh: connect to host 203.0.113.10 port 22: Connection timed out',
+    'kex_exchange_identification: read: Connection reset by peer',
+    'Could not resolve host: github.com',
+    'curl: (22) The requested URL returned error: 502 Bad Gateway',
+  ])('passageira: %s', (t) => expect(ehFalhaPassageira(t)).toBe(true))
+  test.each([
+    'root@203.0.113.10: Permission denied (publickey).',
+    'npm ERR! code ELIFECYCLE',
+    'Error: Cannot find module',
+    'ssh: connect to host 203.0.113.10 port 22: Connection timed out\nPermission denied (publickey).',
+  ])('não passageira: %s', (t) => expect(ehFalhaPassageira(t)).toBe(false))
+})
+
+describe('novaTentativa', () => {
+  const rede = 'ssh: connect to host 203.0.113.10 port 22: Connection timed out'
+  test('1ª, 2ª e 3ª tentativas esperam 2, 10 e 30 min', () => {
+    expect(novaTentativa({ trecho: rede, tentativa: 0 })).toEqual({ esperaMs: 120_000 })
+    expect(novaTentativa({ trecho: rede, tentativa: 1 })).toEqual({ esperaMs: 600_000 })
+    expect(novaTentativa({ trecho: rede, tentativa: 2 })).toEqual({ esperaMs: 1_800_000 })
+  })
+  test('depois da 3ª, ou sem ser passageira, não tenta', () => {
+    expect(novaTentativa({ trecho: rede, tentativa: 3 })).toBeNull()
+    expect(novaTentativa({ trecho: 'npm ERR! code ELIFECYCLE', tentativa: 0 })).toBeNull()
   })
 })

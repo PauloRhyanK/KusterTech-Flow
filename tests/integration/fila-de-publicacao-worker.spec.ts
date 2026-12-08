@@ -601,6 +601,98 @@ describe('processarFilaDePublicacao', () => {
     expect(conserto.trechoDoLog).toBe('')
   })
 
+  describe('falha passageira de rede tenta de novo sozinha', () => {
+    const REDE = 'ssh: connect to host 203.0.113.10 port 22: Connection timed out'
+
+    /** A execução mais nova do commit falha com `log` e o ciclo de `em` a processa. */
+    async function falharExecucao(commit: string, em: Date, log: string = REDE) {
+      const execucao = f.execucaoDe(PORTAL, commit)!
+      f.logs.set(execucao.id, log)
+      f.concluir(PORTAL, commit, 'failure')
+      return ciclo(em)
+    }
+
+    test('falha passageira não abre conserto e marca nova tentativa', async () => {
+      const id = await pedir(portalId, M2)
+      await ciclo()
+      const r = await falharExecucao(M2, minutos(2))
+      expect(r.falhas).toBe(1)
+      expect(r.consertosAbertos).toBe(0)
+      const falhou = await pedido(id)
+      expect(falhou.estado).toBe('FALHOU')
+      expect(falhou.novaTentativaEm).toEqual(minutos(4))
+      expect((await config(portalId)).situacao).toBe('NORMAL')
+      expect(await db.pedidoDeConserto.count()).toBe(0)
+      const evento = await db.eventoOperacional.findUniqueOrThrow({
+        where: { idExterno: `plantao-publicacao:${id}` },
+      })
+      expect(evento).toMatchObject({
+        entidade: 'repositorio',
+        entidadeId: portalId,
+        tipo: 'plantao_nova_tentativa',
+      })
+    })
+
+    test('no horário, cria o pedido de novo com o mesmo commit e tentativa 1', async () => {
+      const id = await pedir(portalId, M2)
+      await ciclo()
+      await falharExecucao(M2, minutos(2))
+      await ciclo(minutos(3))
+      expect(await db.pedidoDePublicacao.count({ where: { commit: M2 } })).toBe(1)
+
+      await ciclo(minutos(4))
+      const novos = await db.pedidoDePublicacao.findMany({
+        where: { repositorioId: portalId, id: { not: id } },
+      })
+      expect(novos).toHaveLength(1)
+      expect(novos[0]).toMatchObject({ commit: M2, tentativa: 1, usuarioId: null, fonteId: null })
+      expect((await pedido(id)).novaTentativaEm).toBeNull()
+    })
+
+    test('quarta falha passageira segue para o conserto', async () => {
+      await pedir(portalId, M2)
+      await ciclo()
+      await falharExecucao(M2, minutos(2))
+      for (const [chega, falha] of [
+        [4, 6],
+        [16, 18],
+        [48, 50],
+      ] as const) {
+        await ciclo(minutos(chega))
+        await ciclo(minutos(chega))
+        const r = await falharExecucao(M2, minutos(falha))
+        expect(r.falhas).toBe(1)
+        if (chega < 48) expect(r.consertosAbertos).toBe(0)
+      }
+      expect(await db.pedidoDeConserto.count()).toBe(1)
+      expect((await config(portalId)).situacao).toBe('CONSERTANDO')
+      const tentativas = await db.pedidoDePublicacao.findMany({
+        where: { repositorioId: portalId },
+        orderBy: { criadoEm: 'asc' },
+        select: { tentativa: true },
+      })
+      expect(tentativas.map((t) => t.tentativa)).toEqual([0, 1, 2, 3])
+    })
+
+    test('falha que não é de rede abre o conserto direto', async () => {
+      const id = await pedir(portalId, M2)
+      await ciclo()
+      const r = await falharExecucao(M2, minutos(2), 'npm ERR! code ELIFECYCLE')
+      expect(r.consertosAbertos).toBe(1)
+      expect((await pedido(id)).novaTentativaEm).toBeNull()
+    })
+
+    test('pedido mais novo na fila cancela a nova tentativa do commit velho', async () => {
+      const id = await pedir(portalId, M2)
+      await ciclo()
+      await falharExecucao(M2, minutos(2))
+      await pedir(portalId, M3, { criadoEm: minutos(3) })
+      await ciclo(minutos(4))
+      expect((await pedido(id)).novaTentativaEm).toBeNull()
+      expect(await db.pedidoDePublicacao.count({ where: { commit: M2, tentativa: 1 } })).toBe(0)
+    })
+  })
+
   test('falha de novo com a fila consertando → fila PARADO "a publicação seguinte falhou de novo"', async () => {
     await pedir(portalId, M2)
     await ciclo()

@@ -365,6 +365,38 @@ export function resultadoDaExecucao(
   return run.conclusao === 'success' ? 'sucesso' : 'falha'
 }
 
+/** Esperas antes de cada nova tentativa de uma publicação que falhou por rede: 2, 10 e 30 min. */
+export const ESPERAS_DA_NOVA_TENTATIVA_MS: readonly number[] = [120_000, 600_000, 1_800_000]
+
+const SINAIS_DE_FALHA_PASSAGEIRA: readonly RegExp[] = [
+  /Connection timed out/i,
+  /Connection (refused|reset)/i,
+  /port 22/i,
+  /kex_exchange_identification/i,
+  /Could not resolve host/i,
+  /Temporary failure in name resolution/i,
+  /Broken pipe/i,
+  /ETIMEDOUT/i,
+  /ECONNRESET/i,
+  /\b50[234]\b/,
+]
+
+/** O fim do log aponta rede ou servidor fora do ar, e não erro do código. Credencial recusada nunca é passageira. */
+export function ehFalhaPassageira(trecho: string): boolean {
+  if (/Permission denied/i.test(trecho)) return false
+  return SINAIS_DE_FALHA_PASSAGEIRA.some((sinal) => sinal.test(trecho))
+}
+
+/** `tentativa` é quantas nova tentativas o pedido já é (0 = o pedido original). */
+export function novaTentativa(e: {
+  trecho: string
+  tentativa: number
+}): { esperaMs: number } | null {
+  const esperaMs = ESPERAS_DA_NOVA_TENTATIVA_MS[e.tentativa]
+  if (esperaMs === undefined || !ehFalhaPassageira(e.trecho)) return null
+  return { esperaMs }
+}
+
 export function aposFalha(
   situacao: SituacaoDaFila,
   eraDoConserto: boolean,

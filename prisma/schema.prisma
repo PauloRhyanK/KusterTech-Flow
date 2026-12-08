@@ -974,6 +974,10 @@ model PedidoDePublicacao {
   // O workflow terminou verde e o Flow está conferindo a versão no ar.
   conferindoDesde  DateTime?
   concluidoEm      DateTime?
+  /// Quantas novas tentativas por falha de rede este pedido já é (0 = o original).
+  tentativa        Int                        @default(0)
+  /// FALHOU por rede: o horário em que o Flow pede a publicação de novo. Nulo quando não há nada agendado.
+  novaTentativaEm  DateTime?
   repositorio      RepositorioGitHub          @relation(fields: [repositorioId], references: [id], onDelete: Cascade)
   fonte            FonteDePublicacao?         @relation(fields: [fonteId], references: [id], onDelete: SetNull)
   usuario          Usuario?                   @relation(fields: [usuarioId], references: [id], onDelete: SetNull)

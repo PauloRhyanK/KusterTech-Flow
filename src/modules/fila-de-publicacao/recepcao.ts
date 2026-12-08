@@ -92,6 +92,7 @@ export async function registrarChegada(
   configuracao: { modoPadrao: 'IMEDIATO' | 'LOTE'; baseRedefinidaEm: Date | null } | null,
   agora: Date,
   parteId: string | null = null,
+  opcoes: { tentativa?: number } = {},
 ): Promise<Chegada> {
   const modoPadrao = configuracao?.modoPadrao
   return db.$transaction(async (tx) => {
@@ -138,6 +139,7 @@ export async function registrarChegada(
       descricao: pedido.descricao ?? null,
       demandaId,
       parteId,
+      tentativa: opcoes.tentativa ?? 0,
       ...('sistema' in origem ? {} : origem),
     } satisfies Partial<Prisma.PedidoDePublicacaoUncheckedCreateInput>
 
