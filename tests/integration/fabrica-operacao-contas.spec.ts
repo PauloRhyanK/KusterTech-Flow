@@ -172,6 +172,40 @@ describe('contas de execução (P3b)', () => {
     expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_resolvido' } })).toBe(1)
   })
 
+  test('login vencido: falha ao avisar não grava a coluna; o pedido seguinte avisa e grava', async () => {
+    const pedir = (agora: Date, vencido: string) =>
+      pedirTarefa(`Bearer ${token1}`, agora, null, null, 'fabrica', null, vencido)
+    const coluna = async () =>
+      (await db.workerDaFabrica.findUniqueOrThrow({ where: { id: w1 } })).loginVencido
+    enviar.mockRejectedValueOnce(new Error('telegram fora'))
+    expect((await pedir(AGORA, 'fabrica-reserva')).status).toBe(500)
+    expect(await coluna()).toEqual([])
+    await pedir(AGORA, 'fabrica-reserva')
+    expect(await coluna()).toEqual(['fabrica-reserva'])
+    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_do_plantao' } })).toBe(1)
+  })
+
+  test('login vencido: conta desconhecida e a 11ª são ignoradas', async () => {
+    const extras = Array.from({ length: 10 }, (_, i) => `conta-extra-${String(i).padStart(2, '0')}`)
+    await db.contaDeExecucao.createMany({
+      data: extras.map((chave, i) => ({
+        chave,
+        executor: 'claude',
+        rotulo: chave,
+        ordem: 100 + i,
+        ligada: false,
+        modeloPadrao: 'sonnet',
+        modelos: ['sonnet'],
+      })),
+    })
+    const cabecalho = ['desconhecida', ...extras, 'fabrica-reserva'].join(',')
+    await pedirTarefa(`Bearer ${token1}`, AGORA, null, null, 'fabrica', null, cabecalho)
+    const salvas = (await db.workerDaFabrica.findUniqueOrThrow({ where: { id: w1 } })).loginVencido
+    expect(salvas).toHaveLength(10)
+    expect(salvas).not.toContain('desconhecida')
+    expect(await db.eventoOperacional.count({ where: { tipo: 'aviso_do_plantao' } })).toBe(10)
+  })
+
   test('pedirTarefa não entrega tarefa de conta não declarada', async () => {
     await db.contaDeExecucao.update({ where: { chave: 'fabrica-codex' }, data: { ligada: true } })
     await registrarContas(w2, 'fabrica', AGORA)

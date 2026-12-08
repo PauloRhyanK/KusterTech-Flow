@@ -254,7 +254,7 @@ export async function registrarContas(
 }
 
 /**
- * Guarda as contas com login vencido que o worker declarou (`X-Fabrica-Login-Vencido`; sem o cabeçalho, nenhuma).
+ * Guarda (até 10, só contas que existem) as contas com login vencido que o worker declarou (`X-Fabrica-Login-Vencido`; sem o cabeçalho, nenhuma).
  * Conta que passou a vencer avisa uma vez (a chave leva o minuto da detecção); conta que voltou resolve o último
  * aviso dela, reconstruindo a chave a partir do evento gravado.
  */
@@ -268,10 +268,16 @@ export async function registrarLoginVencido(
     select: { nome: true, loginVencido: true },
   })
   if (worker === null) return
-  const novas = [...lerContasDeclaradas(cabecalho)].sort()
+  // só contas que existem no Flow (qualquer estado) e no máximo 10: o cabeçalho vem de fora
+  const conhecidas = new Set(
+    (await db.contaDeExecucao.findMany({ select: { chave: true } })).map((c) => c.chave),
+  )
+  const novas = [...lerContasDeclaradas(cabecalho)]
+    .filter((c) => conhecidas.has(c))
+    .slice(0, 10)
+    .sort()
   const { venceram, voltaram } = mudancasDeLogin(worker.loginVencido, novas)
   if (venceram.length === 0 && voltaram.length === 0) return
-  await db.workerDaFabrica.update({ where: { id: workerId }, data: { loginVencido: novas } })
   const minuto = agora.toISOString().slice(0, 16)
   for (const conta of venceram) {
     await avisarUmaVez(
@@ -296,6 +302,8 @@ export async function registrarLoginVencido(
     })
     if (ultimo) await resolverAviso(ultimo.entidadeId, agora)
   }
+  // por último: se um aviso falhar, a coluna fica como estava e o próximo pedido tenta de novo (idempotente)
+  await db.workerDaFabrica.update({ where: { id: workerId }, data: { loginVencido: novas } })
 }
 
 export interface ContextoDeContas {
