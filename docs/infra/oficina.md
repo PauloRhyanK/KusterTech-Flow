@@ -136,7 +136,7 @@ journalctl --user -u fabrica-worker -n 100
 
 No Flow, a aba **Fábrica → Operação** mostra o andamento. Ela depende do módulo `fabrica-operacao` (abaixo).
 
-A Fábrica mergeia um PR por vez em cada repositório, sempre verificado sobre o main atual. A Fábrica só abre PR que passou na checagem rápida e que mexe só nos arquivos da etapa. Quando não passa, o agente corrige na hora, até 2 vezes. Se ainda assim não der, nada vai para o GitHub e a execução registra o motivo (ver `fabrica/worker/README.md`, seção "Checagem rápida e escopo").
+A Fábrica mergeia um PR por vez em cada repositório, sempre verificado sobre o main atual. A Fábrica não abre PR com a checagem rápida vermelha nem com arquivo protegido ou da publicação. Se a checagem estoura o tempo, o PR sai sem ela, com um comentário avisando e uma linha na Saúde da Fábrica. Quando não passa, o agente corrige na hora, até 2 vezes. Se ainda assim não der, nada vai para o GitHub e a execução registra o motivo (ver `fabrica/worker/README.md`, seção "Checagem rápida e escopo").
 
 Quando uma demanda do motor novo trava porque uma etapa bloqueou, o botão "Tentar de novo" na página da demanda manda a etapa de volta. No próximo ciclo, o worker do Flow (não o fabrica-worker da oficina) volta a etapa para a fila e zera as falhas técnicas dela; as correções continuam contando. Se a etapa bloquear de novo, a demanda trava outra vez.
 

@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'vitest'
-import { podeComecarExecucao, reservaParaGates, tetoDeCorrecoesDeSessao } from './reserva-de-gates'
+import {
+  podeComecarExecucao,
+  reservaParaGates,
+  temContaParaTrabalhar,
+  tetoDeCorrecoesDeSessao,
+} from './reserva-de-gates'
 
 describe('reserva de workers para os gates', () => {
   test('frota pequena não reserva; de três em diante um; de oito em diante dois', () => {
@@ -28,5 +33,14 @@ describe('reserva de workers para os gates', () => {
   test('as correções de PR de sessão ficam com um terço da frota, pelo menos uma', () => {
     expect([0, 1, 2, 3, 5].map(tetoDeCorrecoesDeSessao)).toEqual([1, 1, 1, 1, 1])
     expect([6, 10, 13].map(tetoDeCorrecoesDeSessao)).toEqual([2, 3, 4])
+  })
+
+  test('worker que declarou nenhuma conta com login não conta para a frota', () => {
+    expect(temContaParaTrabalhar({ contas: [] })).toBe(false)
+    expect(temContaParaTrabalhar({ contas: ['fabrica'] })).toBe(true)
+    // worker antigo, sem a declaração: vale pela conta principal
+    expect(temContaParaTrabalhar(null)).toBe(true)
+    expect(temContaParaTrabalhar({ contas: null })).toBe(true)
+    expect(temContaParaTrabalhar({})).toBe(true)
   })
 })

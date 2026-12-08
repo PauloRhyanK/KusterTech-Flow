@@ -321,7 +321,8 @@ encerradas como descartadas. Isso é feito por script com a lista conferida pelo
   - A fila (F2) só liga para um repositório quando todos os workers declaram a capacidade `fila` no
     cabeçalho `X-Fabrica-Capacidades`.
   - Enquanto isso, o merge segue como hoje.
-- **Checagem rápida que estoura o prazo:** é falha de ambiente (não gasta tentativa) e vai para a Saúde.
+- **Checagem rápida que estoura o prazo:** não deu veredito e não segura a entrega (revisto em 07/12). O PR
+  sai com um comentário avisando e vai para a Saúde; quem confere é o revisor e a rodada da noite (D87).
 - **PR de sessão sem rótulo:** não entra na fila. Com o ruleset, também não entra no main.
 - **App sem permissão de status ou de ruleset no repositório:** a fila não liga naquele repositório e
   a Saúde mostra o motivo.

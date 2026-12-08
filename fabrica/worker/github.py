@@ -61,6 +61,10 @@ class GitHub:
         prs = self._chamar("GET", f"/repos/{repo}/pulls?{consulta}")
         return prs[0]["html_url"] if prs else None
 
+    def comentar_pr(self, repo: str, pr_url: str, texto: str) -> None:
+        numero = int(pr_url.rstrip("/").rsplit("/", 1)[1])
+        self._chamar("POST", f"/repos/{repo}/issues/{numero}/comments", {"body": texto})
+
     def abrir_pr(self, repo: str, branch: str, base: str, titulo: str, corpo: str) -> str:
         existente = self.pr_aberto_da_branch(repo, branch)
         if existente:

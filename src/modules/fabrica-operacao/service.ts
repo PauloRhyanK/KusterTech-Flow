@@ -21,6 +21,7 @@ import { MAX_FALHAS_DE_AMBIENTE, ehFalhaDeAmbiente } from './falhas'
 import {
   podeComecarExecucao,
   SINAL_DE_WORKER_VIVO_MS,
+  temContaParaTrabalhar,
   tetoDeCorrecoesDeSessao,
 } from './reserva-de-gates'
 import {
@@ -2129,13 +2130,14 @@ async function ocupacaoDaFrota(
   tx: Tx,
   agora: Date,
 ): Promise<{ vivos: number; emCurso: number; deSessao: number }> {
-  const [vivos, emCurso, deSessao] = await Promise.all([
-    tx.workerDaFabrica.count({
+  const [comSinal, emCurso, deSessao] = await Promise.all([
+    tx.workerDaFabrica.findMany({
       where: {
         revogadoEm: null,
         pausado: false,
         ultimoSinalEm: { gt: new Date(agora.getTime() - SINAL_DE_WORKER_VIVO_MS) },
       },
+      select: { contas: true },
     }),
     tx.execucaoOperacional.count({
       where: { encerradaEm: null, finalidade: 'executar', reservaExpiraEm: { gt: agora } },
@@ -2149,6 +2151,8 @@ async function ocupacaoDaFrota(
       },
     }),
   ])
+  // o worker com login vencido dá sinal mas não trabalha: não conta para a reserva nem para o teto
+  const vivos = comSinal.filter((w) => temContaParaTrabalhar(w.contas)).length
   return { vivos, emCurso, deSessao }
 }
 
