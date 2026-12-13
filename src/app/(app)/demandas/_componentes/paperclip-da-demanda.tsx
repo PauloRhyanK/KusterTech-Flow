@@ -12,7 +12,7 @@ const ESTADOS: Record<string, string> = {
   in_progress: 'Em execução',
   in_review: 'Aguardando revisão',
   blocked: 'Bloqueada',
-  done: 'Execução concluída',
+  done: 'Execução concluída · diff para revisão',
   cancelled: 'Execução cancelada',
 }
 

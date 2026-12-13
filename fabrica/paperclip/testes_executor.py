@@ -31,6 +31,18 @@ class ExecutorPaperclipTest(unittest.TestCase):
                 if guardiao.poll() is None:
                     guardiao.kill()
 
+    def test_guardiao_preserva_sucesso_do_filho_com_consumidor_vivo(self):
+        with subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("executor.py")), "--guardiao",
+             sys.executable, "-c", "pass"],
+            start_new_session=True, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as guardiao:
+            try:
+                self.assertEqual(guardiao.wait(timeout=5), 0, guardiao.stderr.read())
+            finally:
+                if guardiao.poll() is None:
+                    guardiao.kill()
+
     def test_aceita_somente_pacote_coerente_de_repositorio_permitido(self):
         mensagem = json.dumps({
             "protocolo": "flow.paperclip.v1", "demanda": DEMANDA, "empresa": EMPRESA,

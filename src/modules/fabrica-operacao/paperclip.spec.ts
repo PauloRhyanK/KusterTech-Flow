@@ -6,6 +6,7 @@ const empresa = '83ad3c55-8aff-4140-9f43-7b0fcd5e22ca'
 const demanda = '75b039aa-ed44-4d46-ac17-7897b82b4a70'
 const tarefa = '975dbfee-1067-4036-b351-5380434672b7'
 const env = {
+  NODE_ENV: 'test' as const,
   PAPERCLIP_URL: 'https://paperclip.example/',
   PAPERCLIP_EMPRESA: empresa,
   PAPERCLIP_CANAL: 'flow/entregas',

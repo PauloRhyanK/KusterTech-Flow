@@ -22,6 +22,17 @@ PROTOCOLO = "flow.paperclip.v1"
 MODELO = "gpt-5.6-luna"
 RESERVA_SEGUNDOS = 30
 TETO_SEGUNDOS = 90
+ESQUEMA_RESULTADO = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["resumo", "evidencias", "aprendizado", "bloqueado"],
+    "properties": {
+        "resumo": {"type": "string"},
+        "evidencias": {"type": "array", "items": {"type": "string"}},
+        "aprendizado": {"type": ["string", "null"]},
+        "bloqueado": {"type": "boolean"},
+    },
+}
 
 
 class SemRedirecionamento(HTTPRedirectHandler):
@@ -138,7 +149,8 @@ def git(pasta, *args):
 def guardiao(comando):
     # O pipe fecha também se o consumidor morrer sem executar finally.
     def vigiar():
-        sys.stdin.buffer.read(1)
+        # A leitura bloqueante sem buffer deixa o Python encerrar quando o filho termina.
+        os.read(sys.stdin.fileno(), 1)
         os.killpg(os.getpgrp(), signal.SIGKILL)
 
     threading.Thread(target=vigiar, daemon=True).start()
@@ -174,20 +186,23 @@ def codex(pasta, escopo, renovar, ecc_tdd):
         "Faça TDD quando aplicável. Preserve a worktree para revisão. "
         "Sem commit, rede, publicação, produção, dados de clientes ou segredos. "
         + ecc +
-        'Responda com um único JSON com resumo, evidencias (lista de comandos e resultados) '
-        'e aprendizado (opcional, sem dados de cliente). Se não puder validar responda {"bloqueado":true}.\n\n'
+        'Responda com um único JSON com resumo, evidencias (lista de comandos e resultados), '
+        'aprendizado (null se ausente) e bloqueado (true se não puder validar).\n\n'
         + escopo
     )
     env = {k: os.environ[k] for k in ("HOME", "PATH", "USER") if k in os.environ}
     temp = pasta.parent / "temporarios"
     temp.mkdir(mode=0o700)
     env["TMPDIR"] = str(temp)
+    esquema = temp / "resultado.schema.json"
+    esquema.write_text(json.dumps(ESQUEMA_RESULTADO), encoding="utf-8")
     git_comum = git(pasta, "rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()
     inicio = time.monotonic()
     processo = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "--guardiao",
-         "codex", "--ask-for-approval", "never", "exec", "--ignore-user-config", "--ephemeral",
-         "--json", "--strict-config", "-m", MODELO,
+         "codex", "--ask-for-approval", "never", "--disable", "apps", "--disable", "plugins",
+         "exec", "--ignore-user-config", "--ephemeral",
+         "--json", "--strict-config", "--output-schema", str(esquema), "-m", MODELO,
          "-c", 'forced_login_method="chatgpt"', "-c", 'model_reasoning_effort="low"',
          *perfil_de_permissoes(git_comum, ecc_tdd), "--", prompt],
         cwd=pasta, env=env, start_new_session=True, stdin=subprocess.PIPE,

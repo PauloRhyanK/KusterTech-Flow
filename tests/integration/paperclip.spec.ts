@@ -51,7 +51,7 @@ async function dadosDoTeste(empresa: string, canal: string) {
       projetoId: projeto.id,
       nomeCompleto: nomeDoRepo,
       githubId: BigInt(`0x${sufixo}`),
-      instalacaoId: 10n,
+      instalacaoId: BigInt(10),
       privado: false,
       urlHtml: 'https://github.com/' + nomeDoRepo,
       catalogadoEm: new Date(),
