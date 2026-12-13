@@ -348,7 +348,7 @@ export async function receberEventoDaFabrica(
 
 async function ehDoMotorNovo(demandaId: string): Promise<boolean> {
   const d = await db.demanda.findUnique({ where: { id: demandaId }, select: { motor: true } })
-  return d?.motor === 'v2'
+  return d !== null && d.motor !== 'legado'
 }
 
 export async function receberArquivoDaFabrica(

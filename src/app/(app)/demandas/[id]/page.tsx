@@ -28,6 +28,8 @@ import { PartesDaDemanda } from '../_componentes/partes-da-demanda'
 import { QuadrosDeImpacto } from '../_componentes/quadros-de-impacto'
 import { TelasDoEstudio } from '../_componentes/telas-do-estudio'
 import { TrilhoAteOAr } from '../_componentes/trilho-ate-o-ar'
+import { PaperclipDaDemanda } from '../_componentes/paperclip-da-demanda'
+import { obterExecucaoPaperclip } from '@/modules/fabrica-operacao/paperclip-service'
 
 export default async function PaginaDaDemanda({ params }: { params: Promise<{ id: string }> }) {
   const sessao = await obterSessao()
@@ -50,6 +52,27 @@ export default async function PaginaDaDemanda({ params }: { params: Promise<{ id
   const { id } = await params
   const p = await obterPaginaDaDemanda(sessao.sujeito, id, new Date())
   if (!p) notFound()
+  const paperclip = moduloAtivo('fabrica-operacao')
+    ? await obterExecucaoPaperclip(sessao.sujeito, p.id)
+    : null
+  if (paperclip) {
+    return (
+      <div className="space-y-5">
+        <CabecalhoDePagina
+          trilhas={[{ rotulo: 'Demandas', href: '/demandas' }, { rotulo: 'Demanda' }]}
+          titulo={p.titulo}
+        />
+        <PaperclipDaDemanda
+          demandaId={p.id}
+          execucao={paperclip}
+          podeAgir={autorizar(sessao.sujeito, 'configuracoes.gerenciar')}
+        />
+        <TrilhoAteOAr grande pontos={p.trilho} />
+        <PartesDaDemanda ordem={p.ordem} partes={p.partes} />
+        <HistoricoDaDemanda eventos={p.historico} />
+      </div>
+    )
+  }
   // mudança no meio do caminho: só com a Fábrica 2.0 e plano em andamento
   const comFabrica = moduloAtivo('fabrica-operacao') && p.planejamento
   const mudanca = comFabrica ? await obterMudancaDaDemanda(sessao.sujeito, p.id) : null
