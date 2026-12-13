@@ -12,6 +12,15 @@ import {
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 
+vi.mock('@/lib/modulos', async (importarOriginal) => {
+  const original = await importarOriginal<typeof import('@/lib/modulos')>()
+  return {
+    ...original,
+    moduloAtivo: (id: Parameters<typeof original.moduloAtivo>[0]) =>
+      id === 'fabrica-operacao' || original.moduloAtivo(id),
+  }
+})
+
 const repo = 'kustertech-exemplo/ensaio-flow'
 const origem = 'http://127.0.0.1:43199'
 const ambiente = process.env.PAPERCLIP_TEST_CONTAINER
