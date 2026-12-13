@@ -9,6 +9,7 @@ import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
 import {
   desvincularRepositorio,
+  salvarFichaDoRepositorio,
   solicitarSincronizacao,
   vincularRepositorio,
 } from '@/modules/github/service'
@@ -379,5 +380,29 @@ export async function solicitarSincronizacaoAction(
     return { sucesso: 'Sincronização solicitada; o worker atende em até 30 s.' }
   } catch (erro) {
     return estadoDeErro(erro, 'Erro inesperado ao solicitar sincronização do projeto.')
+  }
+}
+
+export async function salvarFichaDoRepositorioAction(
+  _estado: EstadoProjeto,
+  form: FormData,
+): Promise<EstadoProjeto> {
+  const sessao = await obterSessao()
+  if (!sessao) redirect('/entrar')
+  const ids = vinculoSchema.safeParse({
+    projetoId: form.get('projetoId'),
+    repositorioId: form.get('repositorioId'),
+  })
+  if (!ids.success) return { erro: 'Vínculo inválido.' }
+  try {
+    const { projetoId, repositorioId } = ids.data
+    await salvarFichaDoRepositorio(sessao.sujeito, projetoId, repositorioId, {
+      papel: form.get('papel'),
+      ref: form.get('ref'),
+    })
+    revalidarConfiguracaoDoProjeto(projetoId)
+    return { sucesso: 'Ficha salva.' }
+  } catch (erro) {
+    return estadoDeErro(erro, 'Erro ao salvar ficha do repositório.')
   }
 }

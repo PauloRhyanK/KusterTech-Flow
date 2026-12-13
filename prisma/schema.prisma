@@ -202,6 +202,8 @@ model RepositorioGitHub {
   instalacaoId               BigInt
   nomeCompleto               String
   urlHtml                    String
+  papelTecnico               String?
+  refReferencia              String?
   privado                    Boolean
   arquivadoNoGitHub          Boolean                   @default(false)
   removidoDaInstalacaoEm     DateTime?

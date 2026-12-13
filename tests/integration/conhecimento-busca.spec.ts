@@ -7,6 +7,7 @@ import { db } from '@/lib/db'
 import { buscarConhecimento } from '@/modules/conhecimento/busca'
 import { adicionarFonte, removerFonte } from '@/modules/conhecimento/fontes'
 import { criarItem, mudarSituacao } from '@/modules/conhecimento/itens'
+import { importarConhecimento } from '@/modules/conhecimento/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -149,6 +150,38 @@ describe('busca do conhecimento (K1)', () => {
     expect((await buscarConhecimento(admin, 'elefante', {}, AGORA)).trechos).toMatchObject([
       { revisao: 2 },
     ])
+  })
+
+  test('importa e encontra capacidades por escopo sem duplicar fichas em paralelo', async () => {
+    const base = {
+      tipo: 'capacidade',
+      resumo: 'Guia de uso do conector.',
+      situacao: 'confirmado',
+      versao: '1',
+      origemUrl: 'https://example.invalid/contrato',
+    }
+    const comum = { ...base, camada: 'biblioteca', chave: 'comum', titulo: 'Conector comum' }
+    const resultados = await Promise.all([
+      importarConhecimento(admin, [comum]),
+      importarConhecimento(admin, [comum]),
+    ])
+    expect(resultados.reduce((total, r) => total + r.criados, 0)).toBe(1)
+    await importarConhecimento(admin, [
+      { ...base, camada: 'projeto', chave: 'alfa', projeto: 'Portal A', titulo: 'Conector alfa' },
+      { ...base, camada: 'projeto', chave: 'beta', projeto: 'Portal B', titulo: 'Conector beta' },
+    ])
+    const filtros = { somenteCapacidades: true, projetoId: projetoA }
+    const resultado = await buscarConhecimento(doA, 'conector', filtros, AGORA)
+    expect(resultado.itens.map((item) => item.titulo).sort()).toEqual([
+      'Conector alfa',
+      'Conector comum',
+    ])
+    expect(resultado.itens[0]?.origemUrl).toBe(base.origemUrl)
+    expect(resultado.trechos).toEqual([])
+    expect(await buscarConhecimento(doA, 'conector', { ...filtros, projetoId: projetoB })).toEqual({
+      itens: [],
+      trechos: [],
+    })
   })
 
   test('leitor sem permissão de conhecimento não busca', async () => {
