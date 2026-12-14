@@ -104,6 +104,8 @@ services:
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
       GITHUB_INTERVALO_MS: ${GITHUB_INTERVALO_MS:-}
+      # Piloto D17 (fila mecânica sem IA): lista de dono/repo autorizados; vazio = desligado.
+      FABRICA_FILA_MECANICA_REPOSITORIOS: ${FABRICA_FILA_MECANICA_REPOSITORIOS:-}
       GITHUB_API_URL: ${GITHUB_API_URL:-}
       # Erros do GlitchTip (D81): o worker lê a API; a web mostra a aba Erros. Token só no .env.
       GLITCHTIP_URL: ${GLITCHTIP_URL:-}
