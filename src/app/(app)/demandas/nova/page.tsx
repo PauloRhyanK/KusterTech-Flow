@@ -9,6 +9,7 @@ import { obterFormularioDeDemanda, obterResolucao } from '@/modules/demandas/que
 import { opcoesDeModelo } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { contasParaAFila } from '@/modules/fabrica-operacao/queries-da-fila'
+import { configurarPaperclip } from '@/modules/fabrica-operacao/paperclip'
 import { FormularioNovaDemanda } from '../_componentes/formulario-nova-demanda'
 
 const TRILHAS = [{ rotulo: 'Demandas', href: '/demandas' }, { rotulo: 'Nova demanda' }]
@@ -43,6 +44,10 @@ export default async function PaginaNovaDemanda({
     : []
   // a fila de contas lista as do executor do modelo escolhido, com o rótulo do dono
   const contasDaFila = moduloAtivo('fabrica-operacao') ? await contasParaAFila() : []
+  const paperclip =
+    moduloAtivo('fabrica-operacao') && autorizar(sessao.sujeito, 'configuracoes.gerenciar')
+      ? (configurarPaperclip()?.repositorios ?? [])
+      : []
 
   return (
     <div className="space-y-6">
@@ -60,6 +65,7 @@ export default async function PaginaNovaDemanda({
           estudioAtivo={moduloAtivo('estudio')}
           modelos={modelos}
           contasDaFila={contasDaFila}
+          repositoriosPaperclip={paperclip}
         />
       )}
     </div>

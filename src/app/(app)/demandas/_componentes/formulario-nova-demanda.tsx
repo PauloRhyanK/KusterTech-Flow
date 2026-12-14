@@ -33,6 +33,7 @@ export interface FormularioNovaDemandaProps {
   modelos?: GrupoDeModelos[]
   /** As contas ligadas, com rótulo: a fila lista as do executor do modelo escolhido. */
   contasDaFila?: ContaParaAFila[]
+  repositoriosPaperclip?: string[]
 }
 
 const CLASSE_CAMPO =
@@ -182,6 +183,7 @@ export function FormularioNovaDemanda({
   estudioAtivo = false,
   modelos = [],
   contasDaFila = [],
+  repositoriosPaperclip = [],
 }: FormularioNovaDemandaProps) {
   const [estado, criar, criando] = useActionState(criarDemandaAction, {})
   // Projeto sem repositório não está na lista: aí o Paulo escolhe.
@@ -415,6 +417,20 @@ export function FormularioNovaDemanda({
         valor={temTela}
         aoMudar={setTemTela}
       />
+
+      {!inicial &&
+        nivel === 'vai_sozinho' &&
+        temTela === 'nao' &&
+        projeto?.repositorios.some(
+          (r) =>
+            (projeto.repositorios.length === 1 || r.id === repositorioId) &&
+            repositoriosPaperclip.includes(r.nomeCompleto.toLowerCase()),
+        ) && (
+          <label className="flex items-start gap-2 text-sm text-text-primary">
+            <input name="paperclip" type="checkbox" value="sim" />
+            Usar Paperclip. Inclua apenas escopo técnico sem dados de cliente.
+          </label>
+        )}
 
       {modelos.length > 0 && (
         <div className="space-y-1">

@@ -39,6 +39,7 @@ ssh -i ~/.ssh/id_ed25519_dev_agents -o IdentitiesOnly=yes <usuario>@<ip-da-tails
 | Backup externo              | `oficina-backup.timer`, às 03:30, ativo desde 18/11/2026 (ver [Backup](#backup-externo))       |
 | KusterTech Flow             | preparado, ainda não publicado (ver [KusterTech Flow](#kustertech-flow))                                       |
 | Doop (editor do Canvas, D85) | projeto compose `doop` em `~devops/doop`, rede sem saída, Tailscale Serve na 8445 (ver [Doop](#doop-editor-do-canvas)) |
+| Paperclip (fila de entregas, opcional) | projeto compose `kustertech-paperclip` em `/opt/kustertech/paperclip` (unidade systemd `kustertech-paperclip`), API só em `127.0.0.1:13100` e Tailscale Serve na 8446; só a `web` do Flow entra na rede `kustertech-paperclip_default` e chama `http://paperclip:3100`, e só quando o `docker-compose.paperclip.yml` é copiado para `~devops/flow` e somado com `-f` (o atualizador faz isso sozinho se o arquivo existir). Sem ele o `docker-compose.oficina.yml` sobe normalmente, sem Paperclip e sem a rede; com ele, instale o projeto antes, senão o `up` falha por falta da rede (ver [guia do Paperclip](../guias/paperclip.md)) |
 
 ## Status da Fábrica
 

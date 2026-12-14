@@ -1,4 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import {
+  configurarPaperclip,
+  decidirMotor,
+  entradaPaperclip,
+} from '@/modules/fabrica-operacao/paperclip'
 import { lerModeloEscolhido } from '@/modules/fabrica-operacao/contas'
 import { contasLigadas } from '@/modules/fabrica-operacao/contas-do-banco'
 import { conferirFilaParaSalvar } from '@/modules/fabrica-operacao/fila-do-banco'
@@ -196,6 +201,7 @@ export function modeloDoProjeto(
 }
 
 export interface AberturaDeDemanda {
+  paperclip?: boolean
   projetoId: string
   repositorioId: string
   titulo: string
@@ -244,7 +250,7 @@ export async function abrirDemanda(
   if (!projeto) throw new ErroDeDominio(PROJETO_NAO_ENCONTRADO)
   const repositorio = await tx.repositorioGitHub.findUnique({
     where: { id: e.repositorioId },
-    select: { projetoId: true },
+    select: { projetoId: true, nomeCompleto: true },
   })
   if (repositorio?.projetoId !== e.projetoId) {
     throw new ErroDeDominio('O repositório não é deste projeto.')
@@ -252,7 +258,23 @@ export async function abrirDemanda(
 
   const modelo = await modeloDoProjetoCom(tx, e.projetoId)
   const nivel = e.nivel ?? paraOFio.nivel(projeto.nivelPadraoDeDemanda)
-  const motor = projeto.motorPadrao === 'v2' ? 'v2' : 'legado'
+  const paperclip = e.paperclip === true ? configurarPaperclip() : null
+  const motor = decidirMotor(
+    projeto.motorPadrao,
+    e.paperclip === true,
+    paperclip,
+    repositorio.nomeCompleto,
+  )
+  const entrada = paperclip?.empresa
+    ? entradaPaperclip.safeParse({
+        empresa: paperclip.empresa,
+        canal: paperclip.canal,
+        repositorio: repositorio.nomeCompleto,
+        escopo: [e.titulo, e.descricao].filter(Boolean).join('\n\n'),
+      })
+    : undefined
+  if (entrada && !entrada.success)
+    throw new ErroDeDominio('O escopo de execução deve ter até 4.000 caracteres.')
   const inicial = estadoInicial(modelo.etapas, e.temTela, nivel)
   // F4: no motor v2 o pedido de usuário espera a triagem; o legado segue como sempre
   const estado = motor === 'v2' ? { ...inicial, espera: triar(e.origem) } : inicial
@@ -277,8 +299,8 @@ export async function abrirDemanda(
       modeloId: modelo.modeloId,
       etapas: modelo.etapas as unknown as Prisma.InputJsonValue,
       prs: [],
-      // um motor por demanda, decidido na criação pelo projeto (Fábrica 2.0, M3)
       motor,
+      ...(entrada?.success ? { paperclipEntrada: entrada.data } : {}),
       ...colunasDoEstado(estado, null, null, agora),
     },
     select: { id: true },
@@ -344,6 +366,7 @@ function textoOuNulo(v: string | null, maximo: number, campo: string): string | 
 export async function criarDemanda(
   sujeito: Sujeito,
   e: {
+    paperclip?: boolean
     projetoId: string
     repositorioId: string | null
     titulo: string
@@ -379,6 +402,24 @@ export async function criarDemanda(
     throw new ErroDeDominio('Escolher o modelo só vale com a Fábrica 2.0 ligada.')
   }
   const fila = e.filaDeContas ?? []
+  if (e.paperclip) {
+    exigirPermissao(sujeito, 'configuracoes.gerenciar')
+    if (
+      !moduloAtivo('fabrica-operacao') ||
+      nivel !== 'vai_sozinho' ||
+      e.temTela ||
+      e.anexos.length ||
+      e.resolve ||
+      e.ideiaId ||
+      e.planejamentoPesado ||
+      modeloEscolhido ||
+      fila.length
+    ) {
+      throw new ErroDeDominio(
+        'Paperclip recebe demandas simples, sem tela ou anexos, no nível Vai sozinho e com o modelo padrão.',
+      )
+    }
+  }
   // o modelo precisa de uma conta de assinatura; a chave de API só vale se a fila desta entrada a tiver
   const servem = (await contasLigadas()).filter((c) => c.tipo !== 'api' || fila.includes(c.chave))
   if (modeloEscolhido !== null && lerModeloEscolhido(modeloEscolhido, servem) === null) {
@@ -434,6 +475,7 @@ export async function criarDemanda(
     const criada = await abrirDemanda(
       tx,
       {
+        ...(e.paperclip ? { paperclip: true } : {}),
         projetoId: e.projetoId,
         repositorioId,
         titulo,
@@ -700,6 +742,15 @@ export async function registrarEventoNa(
   if (travada.length === 0) throw new ErroDeDominio(DEMANDA_NAO_ENCONTRADA)
   const demanda = await tx.demanda.findUniqueOrThrow({ where: { id: e.demandaId } })
   const estado = estadoDaLinha(demanda)
+  if (
+    demanda.motor === 'paperclip' &&
+    (e.origem === 'fabrica' || e.evento.tipo === 'encerrada_pelo_paulo')
+  ) {
+    return {
+      resultado: 'recusado',
+      motivo: 'Reconcilie a execução no Paperclip antes de encerrar a demanda.',
+    }
+  }
 
   const guardado = await tx.eventoDaDemanda.findUnique({
     where: { idExterno: e.idExterno },

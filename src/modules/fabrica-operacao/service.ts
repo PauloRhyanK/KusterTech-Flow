@@ -1167,6 +1167,7 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
   const demanda = await tx.demanda.findUnique({
     where: { id: demandaId },
     select: {
+      motor: true,
       repositorioId: true,
       encerrada: true,
       entregueEm: true,
@@ -1176,6 +1177,8 @@ async function demandaQueAceitaPlano(tx: Tx | typeof db, demandaId: string) {
     },
   })
   if (!demanda) throw new ErroDeDominio('Demanda não encontrada.')
+  if (demanda.motor === 'paperclip')
+    throw new ErroDeDominio('A demanda está sob execução do Paperclip.')
   if (demanda.encerrada !== null || demanda.entregueEm !== null) {
     throw new ErroDeDominio(
       'A demanda já foi entregue ou encerrada; abra uma demanda nova para mudar.',
