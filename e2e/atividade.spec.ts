@@ -77,11 +77,19 @@ test('atividade de PRs continua no projeto e não entra no placar de entregas do
   page,
 }, testInfo) => {
   const projeto = await criarProjetoNoBanco(nomeDeTeste('Atividade Início'))
-  await semearAtividadeNoBanco(projeto.id, testInfo.project.name, new Date())
   const { email, senha } = obterAdmin()
   await entrarComo(page, email, senha)
+  const entregas = page
+    .getByRole('region', { name: 'Placar de hoje' })
+    .getByText('chegaram ao ar', { exact: true })
+    .locator('..')
+    .getByText(/^\d+$/)
+  await expect(entregas).toBeVisible()
+  const antes = await entregas.innerText()
 
-  await expect(titulo(page, 'Placar de hoje')).toBeVisible()
+  await semearAtividadeNoBanco(projeto.id, testInfo.project.name, new Date())
+  await page.reload()
+  await expect(entregas).toHaveText(antes)
   await expect(titulo(page, 'Atividade')).toHaveCount(0)
   await page.goto(`/projetos/${projeto.id}/desenvolvimento`)
   const secao = page.getByRole('region', { name: 'Atividade do projeto' })
@@ -123,7 +131,21 @@ test('aba Desenvolvimento: quadros 4 e 2, merges (inclui o de 30 h, fora da jane
   await capturar(page, testInfo.project.name, 'projeto-desenvolvimento.png')
 })
 
-test('TESTADOR escopado por cliente não vê o título Atividade no Início', async ({ page }) => {
+test('TESTADOR de outro cliente não acessa a atividade nem os PRs do projeto', async ({
+  page,
+}, testInfo) => {
+  const dono = await criarClienteNoBanco(nomeDeTeste('Cliente dono da atividade'))
+  const projeto = await criarProjetoNoBanco(nomeDeTeste('Projeto com atividade restrita'), [
+    dono.id,
+  ])
+  await semearAtividadeNoBanco(projeto.id, testInfo.project.name, new Date())
+  const caminho = `/projetos/${projeto.id}/desenvolvimento`
+  const admin = obterAdmin()
+  await entrarComo(page, admin.email, admin.senha)
+  await page.goto(caminho)
+  await expect(page.getByText('Corrige PDF cortado')).toBeVisible()
+  await page.context().clearCookies()
+
   const cliente = await criarClienteNoBanco(nomeDeTeste('Cliente Atividade'))
   const testador = {
     email: `${nomeDeTeste('testador-atividade').replace(/\W+/g, '-').toLowerCase()}@local.test`,
@@ -137,6 +159,8 @@ test('TESTADOR escopado por cliente não vê o título Atividade no Início', as
   })
   await entrarComo(page, testador.email, testador.senha)
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
-  await expect(titulo(page, 'Atividade')).toHaveCount(0)
+  await page.goto(caminho)
+  await expect(page.getByText(/Sem permissão para esta área|Registro não encontrado/)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Atividade do projeto' })).toHaveCount(0)
+  await expect(page.getByText('Corrige PDF cortado')).toHaveCount(0)
 })

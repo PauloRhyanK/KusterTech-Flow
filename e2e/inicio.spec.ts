@@ -96,7 +96,7 @@ test('decisão publicada pela Fábrica aparece como item individual no Início',
   await capturar(page, projeto, 'inicio-admin-escuro.png')
 })
 
-test('testador de cliente não vê "Fábrica agora" nem o quadro das máquinas, e vê "Seus projetos"', async ({
+test('testador de cliente vê os próprios projetos e não vê os painéis globais', async ({
   page,
   request,
 }, testInfo) => {
@@ -124,9 +124,8 @@ test('testador de cliente não vê "Fábrica agora" nem o quadro das máquinas, 
   await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
   await expect(titulo(page, 'Espera você')).toBeVisible()
   await expect(titulo(page, 'Seus projetos')).toBeVisible()
-  await expect(titulo(page, 'Fábrica agora')).toHaveCount(0)
-  await expect(titulo(page, 'Máquinas')).toHaveCount(0)
-  await expect(titulo(page, 'Cadastro')).toHaveCount(0)
+  await expect(titulo(page, 'Andando agora')).toHaveCount(0)
+  await expect(titulo(page, 'Placar de hoje')).toHaveCount(0)
   await expect(page.getByText('Homologar o painel da Fábrica')).toHaveCount(0)
 
   const projeto = testInfo.project.name
