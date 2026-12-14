@@ -1157,8 +1157,10 @@ model Demanda {
   planejamentoPesado      Boolean                  @default(false)
   /// Modelo escolhido pelo dono (P3): `executor:modelo`, ex. `codex:gpt-6.2-astra`. Vazio: a Fábrica escolhe.
   modeloEscolhido         String?
-  /// Motor responsável pela demanda: `legado` (kit + Warren) ou `v2` (Fábrica 2.0). Nunca os dois.
+  /// Autoridade única da demanda: legado (Warren), v2 (worker do Flow) ou paperclip.
   motor                   String                   @default("legado")
+  paperclipEntrada        Json?
+  paperclipTarefaId       String?                  @unique
   temTela                 Boolean
   origem                  OrigemDaDemanda
   fonteId                 String?

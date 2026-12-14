@@ -769,4 +769,12 @@ describe('Fábrica 2.0: o kit legado não vê demandas do motor novo', () => {
     expect(r.status).toBe(409)
     expect(await db.eventoDaDemanda.count({ where: { demandaId: id, tipo: 'triagem' } })).toBe(0)
   })
+
+  test('evento do kit para demanda do Paperclip também é recusado com 409', async () => {
+    const id = await novaDemanda('Foi para o Paperclip')
+    await db.demanda.update({ where: { id }, data: { motor: 'paperclip' } })
+    const r = await pedirEvento(id, triagem())
+    expect(r.status).toBe(409)
+    expect(await db.eventoDaDemanda.count({ where: { demandaId: id, tipo: 'triagem' } })).toBe(0)
+  })
 })

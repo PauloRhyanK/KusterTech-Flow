@@ -27,6 +27,7 @@ import {
 } from '@/modules/demandas/ressalva-service'
 import { resumirErroParaLog } from '@/modules/github/model'
 import { lerTetos } from '@/modules/fabrica-operacao/fila'
+import { encaminharAoPaperclip } from '@/modules/fabrica-operacao/paperclip-service'
 
 export interface EstadoDaDecisao {
   erro?: string
@@ -83,6 +84,16 @@ async function decidir<T extends z.ZodRawShape>(
   } catch (erro) {
     return traduzirErro(erro, contexto)
   }
+}
+
+export async function encaminharAoPaperclipAction(_estado: EstadoDaDecisao, form: FormData) {
+  return decidir(
+    form,
+    { demandaId },
+    'encaminhar ao Paperclip',
+    'Demanda encaminhada ao Paperclip.',
+    (s, d) => encaminharAoPaperclip(s, d.demandaId),
+  )
 }
 
 export async function aprovarDesenhoAction(
