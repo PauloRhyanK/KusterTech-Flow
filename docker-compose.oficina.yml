@@ -11,6 +11,8 @@
 # - O volume flow_arquivos (arquivos das demandas) vem do compose base em web e worker; a lista
 #   de volumes do web aqui se soma à do base (o /oficina não substitui o flow_arquivos).
 # - Limite de memória por contêiner, com o heap do Node abaixo do limite para o GC agir antes do OOM.
+# - Paperclip (opcional): a rede dele NÃO é exigida aqui. Quem instalou o Paperclip acrescenta
+#   -f docker-compose.paperclip.yml (só a web entra na rede; o worker nunca chama o Paperclip).
 # - Doop (editor do Canvas, D85): só o worker entra na rede doop_interno, criada pelo projeto `doop`.
 #   Instale o Doop (docs/infra/oficina.md, seção "Doop (editor do Canvas)") antes de copiar este
 #   arquivo para a oficina: sem a rede `doop_interno`, o `up` falha.
@@ -54,9 +56,6 @@ services:
       FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
-    # paperclip: só a web chama http://paperclip:3100 (fila de entregas, sem sair da máquina). A rede
-    # kustertech-paperclip_default vem do projeto `paperclip`: instale-o antes ou o `up` falha (como no Doop).
-    networks: [default, paperclip]
 
   worker:
     image: ${FLOW_IMAGEM:-ghcr.io/paulorhyank/kustertech-flow:main}
@@ -77,6 +76,3 @@ networks:
   doop:
     external: true
     name: doop_interno
-  paperclip:
-    external: true
-    name: kustertech-paperclip_default

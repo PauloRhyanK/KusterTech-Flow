@@ -28,7 +28,12 @@ FLOW_REGISTRO_RODADAS="${FLOW_REGISTRO_RODADAS:-12}"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 agora() { date --iso-8601=seconds; }
-compose() { (cd "$FLOW_DIR" && docker compose -f docker-compose.yml -f docker-compose.oficina.yml "$@"); }
+# Paperclip é opcional: o override da rede só entra se o arquivo foi copiado para a oficina.
+arquivos_compose() {
+  printf '%s\n' -f docker-compose.yml -f docker-compose.oficina.yml
+  if [ -f "$FLOW_DIR/docker-compose.paperclip.yml" ]; then printf '%s\n' -f docker-compose.paperclip.yml; fi
+}
+compose() { (cd "$FLOW_DIR" && mapfile -t f < <(arquivos_compose) && docker compose "${f[@]}" "$@"); }
 
 # --- funções injetáveis nos testes ---
 
@@ -49,7 +54,7 @@ puxar() { docker pull -q "$1" >/dev/null; }
 subir() { # ref [argumentos extras do "up -d"]
   local ref="$1"
   shift
-  (cd "$FLOW_DIR" && FLOW_IMAGEM="$ref" docker compose -f docker-compose.yml -f docker-compose.oficina.yml up -d "$@")
+  (cd "$FLOW_DIR" && mapfile -t f < <(arquivos_compose) && FLOW_IMAGEM="$ref" docker compose "${f[@]}" up -d "$@")
 }
 
 # porta do web: WEB_PORT do .env do Flow, se estiver lá; senão do ambiente; senão 3000
