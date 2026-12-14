@@ -60,27 +60,20 @@ test.afterAll(async () => {
   await arquivarProjetosComRepositorioNoBanco()
 })
 
-test('sem atividade: título Atividade com aviso entre "Espera você" e "Fábrica agora"', async ({
+test('projeto sem atividade mostra o estado vazio no Desenvolvimento', async ({
   page,
 }, testInfo) => {
+  const projeto = await criarProjetoNoBanco(nomeDeTeste('Projeto sem atividade'))
   const { email, senha } = obterAdmin()
   await entrarComo(page, email, senha)
-
-  await expect(titulo(page, 'Atividade')).toBeVisible()
-  await expect(page.getByText('Nenhuma atividade nas últimas 24 horas.')).toBeVisible()
-  const ordem = await page
-    .getByRole('heading', { level: 2 })
-    .evaluateAll((hs) => hs.map((h) => h.textContent?.trim()))
-  const i = ordem.indexOf('Atividade')
-  expect(ordem[i - 1]).toBe('Espera você')
-  expect(ordem[i + 1]).toBe('Fábrica agora')
-  if (testInfo.project.name === 'mobile') {
-    expect(await semRolagemHorizontal(page)).toBe(true)
-  }
-  await capturar(page, testInfo.project.name, 'inicio-sem-atividade.png')
+  await page.goto(`/projetos/${projeto.id}/desenvolvimento`)
+  const secao = page.getByRole('region', { name: 'Atividade do projeto' })
+  await expect(secao).toBeVisible()
+  await expect(secao.getByRole('list', { name: 'Últimos merges' })).toHaveCount(0)
+  if (testInfo.project.name === 'mobile') expect(await semRolagemHorizontal(page)).toBe(true)
 })
 
-test('com atividade em dois repositórios: linha com 4 mergeados e 2 abertos', async ({
+test('atividade de PRs continua no projeto e não entra no placar de entregas do Início', async ({
   page,
 }, testInfo) => {
   const projeto = await criarProjetoNoBanco(nomeDeTeste('Atividade Início'))
@@ -88,17 +81,12 @@ test('com atividade em dois repositórios: linha com 4 mergeados e 2 abertos', a
   const { email, senha } = obterAdmin()
   await entrarComo(page, email, senha)
 
-  await expect(page.getByText('4 PRs mergeados nas últimas 24 h')).toBeVisible()
-  const linha = page
-    .getByRole('listitem')
-    .filter({ has: page.getByRole('link', { name: projeto.nome }) })
-  await expect(linha.getByText('4', { exact: true })).toBeVisible()
-  await expect(linha.getByText('mergeados hoje')).toBeVisible()
-  await expect(linha.getByText('2', { exact: true })).toBeVisible()
-  await expect(linha.getByText('abertos')).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Legenda da origem' })).toBeVisible()
-  expect(await semRolagemHorizontal(page)).toBe(true)
-  await capturar(page, testInfo.project.name, 'inicio-atividade.png')
+  await expect(titulo(page, 'Placar de hoje')).toBeVisible()
+  await expect(titulo(page, 'Atividade')).toHaveCount(0)
+  await page.goto(`/projetos/${projeto.id}/desenvolvimento`)
+  const secao = page.getByRole('region', { name: 'Atividade do projeto' })
+  await expect(secao.getByText('4', { exact: true })).toBeVisible()
+  await expect(secao.getByText('2', { exact: true })).toBeVisible()
 })
 
 test('aba Desenvolvimento: quadros 4 e 2, merges (inclui o de 30 h, fora da janela) em ordem e links externos', async ({

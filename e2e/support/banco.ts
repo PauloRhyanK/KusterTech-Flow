@@ -67,6 +67,7 @@ export async function criarClienteNoBanco(
 export async function criarProjetoNoBanco(
   nome: string,
   clientesIds?: string[],
+  motorPadrao?: 'legado' | 'v2',
 ): Promise<{ id: string; nome: string }> {
   const nomeValido = validarNomeDeProjeto(nome)
   const nomeNormalizado = normalizarNome(nomeValido)
@@ -74,6 +75,7 @@ export async function criarProjetoNoBanco(
     data: {
       nome: nomeValido,
       nomeNormalizado,
+      motorPadrao,
       clientes:
         clientesIds && clientesIds.length > 0
           ? {
