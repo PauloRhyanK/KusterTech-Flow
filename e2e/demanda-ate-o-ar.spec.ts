@@ -52,7 +52,11 @@ async function entrar(page: Page): Promise<void> {
 
 async function prepararCenario(projectName: string): Promise<Cenario> {
   const repositorio = repositorioDePublicacaoE2E(projectName)
-  const projeto = await criarProjetoNoBanco(nomeDeTeste('Projeto Alfa até o ar'))
+  const projeto = await criarProjetoNoBanco(
+    nomeDeTeste('Projeto Alfa até o ar'),
+    undefined,
+    'legado',
+  )
   await configurarPublicacaoNoBanco(projeto.id, repositorio)
   return {
     repositorio,

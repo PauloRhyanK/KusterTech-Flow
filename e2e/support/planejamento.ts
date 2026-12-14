@@ -75,7 +75,14 @@ export async function criarPlanejamentoCriticadoNoBanco(
             riscos: [],
             estimativa: { etapas: 1, horas: 1, cota: 'baixa' },
           },
-          etapasPropostas: [{ chave: 'custos', tipo: 'implementacao' }],
+          etapasPropostas: [
+            {
+              chave: 'custos',
+              tipo: 'implementacao',
+              arquivos: ['src/custos/**'],
+              verificacao: 'pnpm test',
+            },
+          ],
           problemas: [],
           critica: { veredito: 'aprovado', achados: [] },
         },
