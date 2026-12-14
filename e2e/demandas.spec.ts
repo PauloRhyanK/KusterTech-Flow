@@ -56,8 +56,8 @@ async function capturar(page: Page, projeto: string, nome: string): Promise<void
 
 // Projeto Alfa (portal) e Projeto Beta (api), uma fonte da Fábrica e uma fonte de demandas.
 async function prepararCenario(): Promise<Cenario> {
-  const alfa = await criarProjetoNoBanco(nomeDeTeste('Projeto Alfa'))
-  const beta = await criarProjetoNoBanco(nomeDeTeste('Projeto Beta'))
+  const alfa = await criarProjetoNoBanco(nomeDeTeste('Projeto Alfa'), undefined, 'legado')
+  const beta = await criarProjetoNoBanco(nomeDeTeste('Projeto Beta'), undefined, 'legado')
   await vincularNoBanco(alfa.id, REPO_ALFA)
   await vincularNoBanco(beta.id, REPO_BETA)
   await exibirProjetoComoNoBanco(alfa.id, 'Projeto Alfa')
@@ -511,6 +511,7 @@ test('Fábrica simulada: etapa_concluida desenvolvida, duas capturas (desktop e 
   const falta = page.getByRole('region', { name: /^Falta: a parte do portal/ })
   await expect(falta).toContainText('Publicada sem conferir o site.')
   await falta.getByRole('button', { name: 'Conferi no ar' }).click()
+  await falta.getByRole('button', { name: 'Sim, testei e funciona' }).click()
   await expect.poll(async () => (await consultarPelaSessao(request, c, id)).encerrada).toBe('no_ar')
 
   await page.reload()
@@ -524,29 +525,22 @@ test('Fábrica simulada: etapa_concluida desenvolvida, duas capturas (desktop e 
   await capturar(page, testInfo.project.name, 'entregue')
 })
 
-// Com o Decidir ativo, o desenho a aprovar entra na pilha: o Início conta o item no resumo do
-// Decidir (sem a linha própria) e a conta cai depois de aprovar.
-async function itensNoDecidir(page: Page): Promise<number> {
-  await page.goto('/')
-  await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
-  await expect(page.getByText(`Aprovar o desenho de ${TITULO}`)).toHaveCount(0)
-  const resumo = page.getByText(/^\d+ (itens esperam|item espera) sua resposta$/)
-  if ((await resumo.count()) === 0) return 0
-  return Number((await resumo.textContent())!.split(' ')[0])
-}
-
-test('Início conta o desenho a aprovar no resumo do Decidir e a conta cai depois de aprovar', async ({
+test('Início mostra o desenho em Espera você e retira o item depois da aprovação', async ({
   page,
   request,
 }) => {
   const id = await ateEsperarODesenho(request, c)
   await buscarPelaFabrica(request, c)
   await entrar(page)
-  const antes = await itensNoDecidir(page)
-  expect(antes).toBeGreaterThan(0)
+  const item = page
+    .getByRole('region', { name: /^Espera você/ })
+    .getByRole('link', { name: 'Conferir' })
+    .and(page.locator(`a[href="/demandas/${id}"]`))
+  await expect(item).toBeVisible()
 
   await aprovarPelaTela(page, id)
-  expect(await itensNoDecidir(page)).toBe(antes - 1)
+  await page.goto('/')
+  await expect(item).toHaveCount(0)
 })
 
 test('configuração do projeto: seção Demandas com o modelo de etapas e o nível padrão; captura configuracao', async ({

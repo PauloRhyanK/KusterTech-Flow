@@ -57,26 +57,18 @@ test.afterAll(async () => {
   await revogarFontesDaFabricaNoBanco()
 })
 
-test('admin sem retrato vê "A Fábrica ainda não enviou dados." e "Nada espera você…"', async ({
-  page,
-}) => {
+test('admin sem retrato vê a pilha, os planos e o placar do Início', async ({ page }) => {
   const { email, senha } = obterAdmin()
   await entrarComo(page, email, senha)
 
   await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
   await expect(titulo(page, 'Espera você')).toBeVisible()
-  await expect(page.getByText('Nada espera você nas fontes disponíveis.')).toBeVisible()
-  await expect(titulo(page, 'Fábrica agora')).toBeVisible()
-  await expect(page.getByText('A Fábrica ainda não enviou dados.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Configurar o envio' })).toHaveAttribute(
-    'href',
-    '/configuracoes/fabrica',
-  )
-  await expect(titulo(page, 'Cadastro')).toBeVisible()
-  await expect(page.locator('[data-tom="sucesso"]')).toHaveCount(0)
+  await expect(page.getByText('Nada espera você agora.')).toBeVisible()
+  await expect(titulo(page, 'Andando agora')).toBeVisible()
+  await expect(titulo(page, 'Placar de hoje')).toBeVisible()
 })
 
-test('com um retrato com plano ativo e decisão, o admin vê a decisão resumida no Decidir e a linha do plano', async ({
+test('decisão publicada pela Fábrica aparece como item individual no Início', async ({
   page,
   request,
 }, testInfo) => {
@@ -88,47 +80,23 @@ test('com um retrato com plano ativo e decisão, o admin vê a decisão resumida
   expect(envio.status).toBe(200)
 
   await page.goto('/')
-  const espera = page.getByRole('list', { name: 'Espera você' })
-  // Com o Decidir ativo, a decisão da Fábrica entra na pilha: o Início mostra o resumo dela.
+  const espera = page.getByRole('region', { name: /^Espera você/ })
   await expect(
     espera.getByRole('listitem').filter({ hasText: 'Homologar o painel da Fábrica' }),
-  ).toHaveCount(0)
-  const decidir = espera.getByRole('listitem').filter({ hasText: /esperam? sua resposta/ })
-  await expect(decidir).toContainText(
-    'Decisões da Fábrica, pedidos das demandas e avisos da publicação',
+  ).toBeVisible()
+  await expect(espera.getByText(/esperam? sua resposta/)).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Andando agora' }).getByText(feature)).toHaveCount(
+    0,
   )
-  await expect(decidir.getByRole('link', { name: /Abrir Decidir/ })).toHaveAttribute(
-    'href',
-    '/decidir',
-  )
-
-  const plano = page
-    .getByRole('list', { name: 'Planos em curso' })
-    .getByRole('listitem')
-    .filter({ hasText: feature })
-  await expect(plano).toContainText('Fase 1 de 1 · 0 de 1 raias concluídas · 1 executando')
-  await expect(plano.getByRole('img')).toHaveAttribute(
-    'aria-label',
-    '0 de 1 raias concluídas, 1 executando, 0 falharam',
-  )
-  await expect(plano).toContainText('Aguarda decisão')
-  await expect(page.getByText('Vagas: 1 de 2 ocupadas · memória disponível 5,0 GB')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Abrir a Fábrica' })).toHaveAttribute(
-    'href',
-    '/fabrica',
-  )
-  await expect(page.locator('[data-tom="sucesso"]')).toHaveCount(0)
 
   const projeto = testInfo.project.name
-  if (projeto === 'mobile') {
-    expect(await semRolagemHorizontal(page)).toBe(true)
-  }
+  if (projeto === 'mobile') expect(await semRolagemHorizontal(page)).toBe(true)
   await capturar(page, projeto, 'inicio-admin.png')
   await page.emulateMedia({ colorScheme: 'dark' })
   await capturar(page, projeto, 'inicio-admin-escuro.png')
 })
 
-test('testador de cliente não vê "Fábrica agora" nem o quadro das máquinas, e vê "Seus projetos"', async ({
+test('testador de cliente vê os próprios projetos e não vê os painéis globais', async ({
   page,
   request,
 }, testInfo) => {
@@ -156,9 +124,8 @@ test('testador de cliente não vê "Fábrica agora" nem o quadro das máquinas, 
   await expect(page.getByRole('heading', { level: 1, name: 'Início' })).toBeVisible()
   await expect(titulo(page, 'Espera você')).toBeVisible()
   await expect(titulo(page, 'Seus projetos')).toBeVisible()
-  await expect(titulo(page, 'Fábrica agora')).toHaveCount(0)
-  await expect(titulo(page, 'Máquinas')).toHaveCount(0)
-  await expect(titulo(page, 'Cadastro')).toHaveCount(0)
+  await expect(titulo(page, 'Andando agora')).toHaveCount(0)
+  await expect(titulo(page, 'Placar de hoje')).toHaveCount(0)
   await expect(page.getByText('Homologar o painel da Fábrica')).toHaveCount(0)
 
   const projeto = testInfo.project.name
