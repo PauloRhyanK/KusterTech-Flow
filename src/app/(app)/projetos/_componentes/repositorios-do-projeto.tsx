@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState } from 'react'
+import { useActionState, useState } from 'react'
 import { BotaoDeConfirmacao } from '@/app/(app)/clientes/_componentes/botao-de-confirmacao'
 import { Button } from '@/components/ui/button'
 import { formatarDataHora } from '@/lib/data'
@@ -8,9 +8,11 @@ import { BadgeDeEstado } from '@/lib/ui/badge-de-estado'
 import { EstadoVazio } from '@/lib/ui/estado-vazio'
 import { ListaOperacional, type LinhaOperacional } from '@/lib/ui/lista-operacional'
 import { apresentarEstado } from '@/modules/github/model'
+import { PAPEIS_TECNICOS } from '@/modules/github/ficha-tecnica'
 import type { RepositorioVinculado, SituacaoDaIntegracao } from '@/modules/github/service'
 import {
   desvincularRepositorioAction,
+  salvarFichaDoRepositorioAction,
   solicitarSincronizacaoAction,
   vincularRepositorioAction,
 } from '../actions'
@@ -48,6 +50,60 @@ function Mensagens({ sucesso, erro }: { sucesso?: string; erro?: string }) {
         {erro ?? ''}
       </div>
     </>
+  )
+}
+
+function EditarFicha({ projetoId, repo }: { projetoId: string; repo: RepositorioVinculado }) {
+  const [aberta, abrir] = useState(false)
+  const [estado, salvar, salvando] = useActionState(salvarFichaDoRepositorioAction, {})
+
+  return (
+    <div className="space-y-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-expanded={aberta}
+        onClick={() => abrir(!aberta)}
+      >
+        {aberta ? 'Ocultar ficha' : 'Editar ficha'}
+      </Button>
+      {aberta && (
+        <form action={salvar} className="space-y-2 text-sm">
+          <input type="hidden" name="projetoId" value={projetoId} />
+          <input type="hidden" name="repositorioId" value={repo.id} />
+          <label className="block text-text-secondary">
+            Papel técnico
+            <select
+              name="papel"
+              defaultValue={repo.papelTecnico ?? ''}
+              className="block rounded-compacto border border-border bg-surface p-1"
+            >
+              <option value="">A definir</option>
+              {Object.entries(PAPEIS_TECNICOS).map(([valor, rotulo]) => (
+                <option key={valor} value={valor}>
+                  {rotulo}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-text-secondary">
+            Ref de referência
+            <input
+              name="ref"
+              defaultValue={repo.refReferencia ?? ''}
+              maxLength={160}
+              placeholder="Ex.: main"
+              className="block max-w-full rounded-compacto border border-border bg-surface p-1"
+            />
+          </label>
+          <Button type="submit" size="sm" disabled={salvando}>
+            Salvar ficha
+          </Button>
+          <Mensagens {...estado} />
+        </form>
+      )}
+    </div>
   )
 }
 
@@ -89,6 +145,11 @@ export function RepositoriosDoProjeto({
       ),
       contexto: (
         <>
+          <span className="block">
+            {repo.papelTecnico ? PAPEIS_TECNICOS[repo.papelTecnico] : 'Papel a definir'}
+            {' · '}
+            {repo.refReferencia ?? 'Ref a definir'}
+          </span>
           {repo.sincronizadoEm ? (
             <span>Última sincronização: {formatarDataHora(repo.sincronizadoEm)}</span>
           ) : (
@@ -101,12 +162,15 @@ export function RepositoriosDoProjeto({
       ),
       estado: <BadgeDeEstado tom={tom}>{texto}</BadgeDeEstado>,
       acoes: (
-        <BotaoDeConfirmacao
-          rotulo="Desvincular"
-          rotuloDeConfirmacao="Confirmar desvinculação"
-          action={desvincularRepositorioAction}
-          camposOcultos={{ projetoId, repositorioId: repo.id }}
-        />
+        <div className="space-y-2">
+          <EditarFicha projetoId={projetoId} repo={repo} />
+          <BotaoDeConfirmacao
+            rotulo="Desvincular"
+            rotuloDeConfirmacao="Confirmar desvinculação"
+            action={desvincularRepositorioAction}
+            camposOcultos={{ projetoId, repositorioId: repo.id }}
+          />
+        </div>
       ),
     }
   })

@@ -20,6 +20,7 @@ import { ErroDeDominio } from '@/lib/erros'
 import {
   desvincularRepositorio,
   obterRepositoriosDoProjeto,
+  salvarFichaDoRepositorio,
   solicitarSincronizacao,
   vincularRepositorio,
 } from './service'
@@ -35,6 +36,24 @@ beforeEach(() => {
 })
 
 describe('github / service (unitário, db simulado)', () => {
+  test('só grava a ficha com permissão e vínculo ativo ao projeto informado', async () => {
+    const ficha = { papel: 'backend', ref: 'release/v2' }
+    await expect(
+      salvarFichaDoRepositorio(testadorEscopado, 'p-1', 'r-1', ficha),
+    ).rejects.toBeInstanceOf(ErroDeAutorizacao)
+    expect(mockDb.repositorioGitHub.updateMany).not.toHaveBeenCalled()
+    mockDb.repositorioGitHub.updateMany.mockResolvedValueOnce({ count: 0 })
+    await expect(salvarFichaDoRepositorio(admin, 'p-1', 'r-1', ficha)).rejects.toThrow('vínculo')
+    expect(mockDb.repositorioGitHub.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'r-1',
+        projetoId: 'p-1',
+        removidoDaInstalacaoEm: null,
+        projeto: { arquivadoEm: null },
+      },
+      data: { papelTecnico: 'backend', refReferencia: 'release/v2' },
+    })
+  })
   test('TESTADOR escopado recebe ErroDeAutorizacao antes de consultar', async () => {
     await expect(obterRepositoriosDoProjeto(testadorEscopado, 'p-1')).rejects.toBeInstanceOf(
       ErroDeAutorizacao,
@@ -127,7 +146,7 @@ describe('github / service (unitário, db simulado)', () => {
     )
     expect(mockDb.repositorioGitHub.updateMany).toHaveBeenCalledWith({
       where: { id: 'r-1', projetoId: 'p-1' },
-      data: { projetoId: null, vinculadoEm: null },
+      data: { projetoId: null, vinculadoEm: null, papelTecnico: null, refReferencia: null },
     })
   })
 })

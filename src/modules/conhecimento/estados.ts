@@ -52,5 +52,6 @@ export const TIPOS_DE_ITEM = [
   'ideia',
   'conceito',
   'solucao',
+  'capacidade',
 ] as const
 export const DIMENSOES = ['negocio', 'produto', 'engenharia', 'compartilhada'] as const

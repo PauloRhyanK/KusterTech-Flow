@@ -7,6 +7,7 @@ import { db } from '@/lib/db'
 import { buscarConhecimento } from '@/modules/conhecimento/busca'
 import { adicionarFonte, removerFonte } from '@/modules/conhecimento/fontes'
 import { criarItem, mudarSituacao } from '@/modules/conhecimento/itens'
+import { importarConhecimento } from '@/modules/conhecimento/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -149,6 +150,79 @@ describe('busca do conhecimento (K1)', () => {
     expect((await buscarConhecimento(admin, 'elefante', {}, AGORA)).trechos).toMatchObject([
       { revisao: 2 },
     ])
+  })
+
+  test('importa e encontra capacidades por escopo sem duplicar fichas em paralelo', async () => {
+    const base = {
+      tipo: 'capacidade',
+      resumo: 'Guia de uso do conector.',
+      situacao: 'confirmado',
+      versao: '1',
+      origemUrl: 'https://example.invalid/contrato',
+    }
+    const comum = { ...base, camada: 'biblioteca', chave: 'comum', titulo: 'Conector comum' }
+    const resultados = await Promise.all([
+      importarConhecimento(admin, [comum]),
+      importarConhecimento(admin, [comum]),
+    ])
+    expect(resultados.reduce((total, r) => total + r.criados, 0)).toBe(1)
+    await importarConhecimento(admin, [
+      { ...base, camada: 'projeto', chave: 'alfa', projeto: 'Portal A', titulo: 'Conector alfa' },
+      { ...base, camada: 'projeto', chave: 'beta', projeto: 'Portal B', titulo: 'Conector beta' },
+    ])
+    const filtros = { somenteCapacidades: true, projetoId: projetoA }
+    const resultado = await buscarConhecimento(doA, 'conector', filtros, AGORA)
+    expect(resultado.itens.map((item) => item.titulo).sort()).toEqual([
+      'Conector alfa',
+      'Conector comum',
+    ])
+    expect(resultado.itens[0]?.origemUrl).toBe(base.origemUrl)
+    expect(resultado.trechos).toEqual([])
+    expect(await buscarConhecimento(doA, 'conector', { ...filtros, projetoId: projetoB })).toEqual({
+      itens: [],
+      trechos: [],
+    })
+  })
+
+  test('capacidade de outro cliente não aparece na busca do projeto, nem para o admin', async () => {
+    const base = {
+      tipo: 'capacidade',
+      camada: 'biblioteca',
+      resumo: 'Guia de uso do conector.',
+      situacao: 'confirmado',
+      versao: '1',
+    }
+    await importarConhecimento(admin, [
+      { ...base, chave: 'do-a', cliente: 'A', titulo: 'Conector do cliente A' },
+      { ...base, chave: 'do-b', cliente: 'B', titulo: 'Conector do cliente B' },
+    ])
+    const filtros = { somenteCapacidades: true, projetoId: projetoA }
+    const doAdmin = await buscarConhecimento(admin, 'conector', filtros, AGORA)
+    expect(doAdmin.itens.map((i) => i.titulo)).toEqual(['Conector do cliente A'])
+    const doUsuarioA = await buscarConhecimento(doA, 'conector', filtros, AGORA)
+    expect(doUsuarioA.itens.map((i) => i.titulo)).toEqual(['Conector do cliente A'])
+  })
+
+  test('reimportar com outro tipo guarda o tipo anterior na versão', async () => {
+    const base = {
+      camada: 'biblioteca',
+      chave: 'regra-x',
+      titulo: 'Regra X',
+      resumo: 'Texto.',
+      situacao: 'confirmado',
+      versao: '1',
+    }
+    await importarConhecimento(admin, [{ ...base, tipo: 'capacidade' }])
+    // o importador só aceita capacidade; o tipo anterior vem de um item que já existia como decisão
+    await db.itemDeConhecimento.updateMany({
+      where: { chave: 'regra-x' },
+      data: { tipo: 'decisao' },
+    })
+    await importarConhecimento(admin, [{ ...base, tipo: 'capacidade', titulo: 'Regra X v2' }])
+    const item = await db.itemDeConhecimento.findFirstOrThrow({ where: { chave: 'regra-x' } })
+    expect(item.tipo).toBe('capacidade')
+    const versoes = await db.versaoDoItem.findMany({ where: { itemId: item.id } })
+    expect(versoes).toMatchObject([{ numero: 1, tipo: 'decisao' }])
   })
 
   test('leitor sem permissão de conhecimento não busca', async () => {
