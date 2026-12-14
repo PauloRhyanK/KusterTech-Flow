@@ -12,6 +12,7 @@ import { log } from '@/lib/log'
 import { abrirDemanda } from '@/modules/demandas/service'
 import type { FonteGitHub, PrComRotulo, RefRepositorio } from '@/modules/github/fonte'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { filaMecanicaHabilitada, POLITICA_DA_FILA_MECANICA } from './fila-do-main'
 import { verificacaoPorPr } from './gates-da-etapa'
 import { hashDoPlano } from './plano'
 import type { EtapaDoPlano } from './service'
@@ -105,6 +106,7 @@ export async function receberPrsDeSessao(
       const entra = (pr: PrComRotulo) => pr.doProprioRepositorio && !pr.rascunho
       const diretos = (await fonte.listarPrsComRotulo(repo, ROTULO_DIRETO)).filter(entra)
       const numerosDiretos = new Set(diretos.map((pr) => pr.numero))
+      const mecanica = filaMecanicaHabilitada(repo.nomeCompleto)
       const comuns = (await fonte.listarPrsComRotulo(repo, ROTULO_DA_FILA)).filter(
         (pr) => entra(pr) && !numerosDiretos.has(pr.numero),
       )
@@ -115,7 +117,7 @@ export async function receberPrsDeSessao(
         if (pr.base !== padrao.branch) continue
         const direto = numerosDiretos.has(pr.numero)
         try {
-          if (await receberUm(fonte, repo, repo.projetoId!, pr, agora, direto)) entraram++
+          if (await receberUm(fonte, repo, repo.projetoId!, pr, agora, direto, mecanica)) entraram++
           if (direto) await aprovarPelaSessao(pr)
         } catch (erro) {
           log.warn(
@@ -140,7 +142,13 @@ export async function receberPrsDeSessao(
  */
 async function aprovarPelaSessao(pr: PrComRotulo): Promise<void> {
   const etapa = await db.etapaOperacional.findFirst({
-    where: { externa: true, prUrl: pr.urlHtml, estado: 'aguardando_gates', headSha: pr.head },
+    where: {
+      externa: true,
+      prUrl: pr.urlHtml,
+      estado: 'aguardando_gates',
+      headSha: pr.head,
+      revisao: { OR: [{ politica: null }, { politica: { not: POLITICA_DA_FILA_MECANICA } }] },
+    },
     orderBy: { criadaEm: 'desc' },
     select: { id: true },
   })
@@ -161,17 +169,42 @@ async function receberUm(
   pr: PrComRotulo,
   agora: Date,
   direto = false,
+  habilitada = false,
 ): Promise<boolean> {
   const idExterno = idDoEvento(repo.nomeCompleto, pr)
   if (await db.eventoOperacional.findUnique({ where: { idExterno } })) return false
   const anterior = await db.etapaOperacional.findFirst({
     where: { externa: true, prUrl: pr.urlHtml },
     orderBy: { criadaEm: 'desc' },
-    select: { estado: true, headSha: true, correcoes: true },
+    select: {
+      estado: true,
+      headSha: true,
+      correcoes: true,
+      revisao: { select: { politica: true } },
+    },
   })
   if (seguraOPr(anterior, pr.head)) return false
+  // Conservar a autoridade já atribuída. O piloto admite PRs novos apenas com fila-direta.
+  const prontoParaAFila = async () => {
+    const estado = await fonte.lerEstadoDoPrNaFila?.(repo, pr.numero)
+    return (
+      !!estado && estado.naFila && estado.aprovado && !estado.rascunho && estado.head === pr.head
+    )
+  }
+  let mecanica: boolean
+  if (anterior) {
+    mecanica = anterior.revisao.politica === POLITICA_DA_FILA_MECANICA
+    if (mecanica && (!habilitada || !direto || !(await prontoParaAFila()))) return false
+  } else {
+    // PR novo: o fila-direta aprovado entra na fila mecânica; o fila-direta ainda sem aprovação espera por ela
+    // (não cai no motor legado, que dispensaria a aprovação); só o rótulo fila segue no motor legado
+    mecanica = habilitada && direto
+    if (mecanica && !(await prontoParaAFila())) return false
+  }
 
-  const lida = verificacaoDaSessao(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
+  const lida = mecanica
+    ? { comando: '' }
+    : verificacaoDaSessao(await fonte.lerArquivo(repo, CONFIG_DA_FABRICA))
   if ('recusa' in lida) {
     // uma tentativa só por head: o evento vem antes, e uma falha no GitHub não repete o comentário
     const { count } = await db.eventoOperacional.createMany({
@@ -194,11 +227,6 @@ async function receberUm(
   const verificacao = lida.comando
   const entrou = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sessao-na-fila:${repo.nomeCompleto}#${pr.numero}`}))`
-    const { count } = await tx.eventoOperacional.createMany({
-      data: [evento(idExterno, repo.id, 'sessao_na_fila', pr, agora)],
-      skipDuplicates: true,
-    })
-    if (count === 0) return false
     const ultima = await tx.etapaOperacional.findFirst({
       where: { externa: true, prUrl: pr.urlHtml },
       orderBy: { criadaEm: 'desc' },
@@ -207,10 +235,17 @@ async function receberUm(
         estado: true,
         headSha: true,
         correcoes: true,
-        revisao: { select: { plano: { select: { demanda: true } } } },
+        revisao: { select: { politica: true, plano: { select: { demanda: true } } } },
       },
     })
     if (seguraOPr(ultima, pr.head)) return false
+    // A configuração muda só admissões novas. Uma demanda existente conserva seu motor.
+    if (ultima && (ultima.revisao.politica === POLITICA_DA_FILA_MECANICA) !== mecanica) return false
+    const { count } = await tx.eventoOperacional.createMany({
+      data: [evento(idExterno, repo.id, 'sessao_na_fila', pr, agora)],
+      skipDuplicates: true,
+    })
+    if (count === 0) return false
     // com a demanda travada e relida: quem a encerra no mesmo instante (sessão que saiu da fila) termina antes
     const idDaDemanda = ultima?.revisao.plano.demanda.id
     if (idDaDemanda) {
@@ -242,7 +277,7 @@ async function receberUm(
       })
       return true
     }
-    await criarDemandaDaSessao(tx, repo.id, projetoId, pr, verificacao, agora)
+    await criarDemandaDaSessao(tx, repo.id, projetoId, pr, verificacao, agora, mecanica)
     return true
   })
   if (!entrou) return false
@@ -250,7 +285,11 @@ async function receberUm(
     await fonte.comentarNoPr(
       repo,
       pr.numero,
-      direto ? COMENTARIO_DE_ENTRADA_DIRETA : COMENTARIO_DE_ENTRADA,
+      mecanica
+        ? 'PR aprovado no GitHub admitido na fila mecânica. A integração e os checks são do GitHub.'
+        : direto
+          ? COMENTARIO_DE_ENTRADA_DIRETA
+          : COMENTARIO_DE_ENTRADA,
     )
   } catch (erro) {
     log.warn(
@@ -291,6 +330,7 @@ async function criarDemandaDaSessao(
   pr: PrComRotulo,
   verificacao: string,
   agora: Date,
+  mecanica: boolean,
 ) {
   const { id: demandaId } = await abrirDemanda(
     tx,
@@ -330,7 +370,7 @@ async function criarDemandaDaSessao(
       criadaEm: agora,
       aprovadaEm: agora,
       aprovadaPelaPolitica: true,
-      politica: 'vai_sozinho',
+      politica: mecanica ? POLITICA_DA_FILA_MECANICA : 'vai_sozinho',
     },
     select: { id: true },
   })

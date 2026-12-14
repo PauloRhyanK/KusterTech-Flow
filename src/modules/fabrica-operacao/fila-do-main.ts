@@ -31,15 +31,13 @@ export function promover(itens: readonly ItemParaPromover[]): string[] {
   return [...primeiro.values()].map((i) => i.id)
 }
 
-export type DecisaoNaVez =
-  'mergear' | 'reverificar' | 'aguardar' | 'devolver' | 'cancelar' | 'ja_mergeado'
+export type DecisaoNaVez = 'mergear' | 'aguardar' | 'devolver' | 'cancelar' | 'ja_mergeado'
 
 export type EntradaNaVez = {
   /** Head atual do PR no GitHub; null quando o PR sumiu. */
   headDoPr: string | null
   headDoItem: string
   estadoDoPr: 'ABERTO' | 'FECHADO' | 'MERGEADO'
-  mainAtual: string
   /** Evidência de verificação do `headDoItem`; sem `shaBase` = worker antigo. */
   verificacao: { codigo: number; shaBase?: string } | null
 }
@@ -55,6 +53,32 @@ export function decidirNaVez(e: EntradaNaVez): DecisaoNaVez {
   // D86: o main andou e a verificação continua valendo. Reverificar a cada merge alheio dobrava a espera na fila;
   // o GitHub recusa o merge com conflito (volta ao agente) e a rodada da noite testa tudo junto
   return 'mergear'
+}
+
+/** Identifica no plano a autoridade de merge escolhida no momento da admissão. */
+export const POLITICA_DA_FILA_MECANICA = 'fila_mecanica'
+
+export function filaMecanicaHabilitada(repo: string): boolean {
+  return (process.env.FABRICA_FILA_MECANICA_REPOSITORIOS ?? '')
+    .split(',')
+    .some((item) => item.trim().toLowerCase() === repo.toLowerCase())
+}
+
+export function decidirIntegracaoMecanica(e: {
+  aprovado: boolean
+  rascunho: boolean
+  protegido: boolean
+  integracao: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
+  contemBase: boolean
+  ci: 'SUCCESS' | 'PENDING' | 'EXPECTED' | 'FAILURE' | 'ERROR' | null
+}): 'aguardar' | 'mergear' | 'atualizar' | 'conflito' | 'protegido' | 'ci_falhou' {
+  if (e.rascunho || !e.aprovado) return 'aguardar'
+  if (e.protegido) return 'protegido'
+  if (e.integracao === 'UNKNOWN') return 'aguardar'
+  if (e.integracao === 'CONFLICTING') return 'conflito'
+  if (!e.contemBase) return 'atualizar'
+  if (e.ci === 'FAILURE' || e.ci === 'ERROR') return 'ci_falhou'
+  return e.ci === 'SUCCESS' ? 'mergear' : 'aguardar'
 }
 
 /**

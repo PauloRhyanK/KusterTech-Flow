@@ -31,6 +31,7 @@ import {
   type AvisoDaChave,
   type NovoAviso,
 } from './avisos-da-chave'
+import { POLITICA_DA_FILA_MECANICA } from './fila-do-main'
 import { proximaTarefaDeGate, revisaoSoDeDefeitos, verificacaoSemVeredito } from './gates-da-etapa'
 import { guardarArquivo, registrarEventoNa } from '@/modules/demandas/service'
 import { telasDaDemanda } from '@/modules/estudio/telas-da-demanda'
@@ -1974,7 +1975,10 @@ async function oferecerGate(
       headSha: { not: null },
       OR: [{ proximaTentativaEm: null }, { proximaTentativaEm: { lte: agora } }],
       execucoes: { none: { encerradaEm: null } },
-      revisao: { plano: { demanda: { encerrada: null } } },
+      revisao: {
+        OR: [{ politica: null }, { politica: { not: POLITICA_DA_FILA_MECANICA } }],
+        plano: { demanda: { encerrada: null } },
+      },
     },
     orderBy: { atualizadaEm: 'asc' },
     include: {

@@ -171,3 +171,13 @@ Quando o trabalho vem de uma **demanda** do Flow, a publicação já faz parte d
 2. Rode `scripts/flow-publicar --esperar --descricao "<o que muda>"` (ou o `POST` + `GET` acima).
 3. `publicado` ou `dispensado`: pronto. `recusado` por base antiga ou fora de `main`: atualize a partir de `main` e peça de novo. `falhou`: a fila entra em conserto; acompanhe o PR do agente.
 4. Nunca publique por fora da fila nem de outro branch que não `main`.
+
+## D17 do plano mestre da Fábrica
+
+A opção inicial usa a mesma fila do main e o mesmo worker de publicação. A GitHub App integra o PR à base e solicita o merge nativo com a opção de bypass desativada. O Flow espera a confirmação do GitHub para marcar a etapa como mergeada. A fila de publicação agrupa pedidos compatíveis e confirma a versão. O workflow de cada projeto realiza o deploy autorizado.
+
+- O piloto admite PR novo, de branch do próprio repositório, fora de rascunho, com `fila-direta` e aprovação vigente no GitHub. `FABRICA_FILA_MECANICA_REPOSITORIOS` deve conter apenas o repositório autorizado. Uma etapa já admitida mantém a política registrada. Sem a opção de ambiente, etapas mecânicas em andamento ficam pausadas.
+- Antes de habilitar, confira as regras nativas do destino. A branch padrão deve exigir aprovação vigente para alterações enviadas e checks de qualidade de fonte independente do selo `fabrica/fila`, com a base atualizada. No repositório piloto, restrinja a operação a um destino de merge. A API de PR recebe o SHA esperado do head, sem condição atômica para a branch-alvo. Valide essa restrição no repositório descartável antes da ativação.
+- A atualização do branch usa a integração nativa do GitHub e volta a consultar checks e aprovação do commit resultante. Conflito confirmado, arquivo protegido, CI vermelho e teto de tentativas ficam visíveis no Flow. Encaminhe ao Paperclip apenas correções semânticas confirmadas, pela admissão já autorizada, depois de verificar que o motor anterior não está executando a mesma demanda.
+- Preserve a política de publicação já autorizada. Para um destino usado por mais de um repositório, confirme o controle de exclusão no próprio destino de deploy. O grupo `concurrency` do GitHub Actions só serializa execuções dentro de um repositório. A conferência precisa observar o SHA no ambiente.
+- Para pausar, retire o repositório da lista do piloto e revise os itens que já trocaram de estado no GitHub. Preserve os vínculos e deixe concluir ou drene as operações já aceitas antes de transferir responsabilidade.

@@ -91,6 +91,17 @@ export interface PullRequestParaMerge {
 }
 
 /** F2b: PR aberto com um rótulo (o `fila` das sessões). */
+export interface EstadoDoPrNaFila {
+  head: string
+  base: string
+  shaBase: string
+  rascunho: boolean
+  aprovado: boolean
+  naFila: boolean
+  integracao: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
+  ci: 'SUCCESS' | 'PENDING' | 'EXPECTED' | 'FAILURE' | 'ERROR' | null
+}
+
 export interface PrComRotulo {
   numero: number
   titulo: string
@@ -180,6 +191,11 @@ export interface FonteGitHub {
     repo: RefRepositorio,
     numero: number,
   ): Promise<PullRequestParaMerge | null>
+  /** GitHub mantém a autoridade sobre aprovação, merge e checks do SHA atual. */
+  lerEstadoDoPrNaFila?(repo: RefRepositorio, numero: number): Promise<EstadoDoPrNaFila | null>
+  lerProtecaoDaFila?(repo: RefRepositorio, branch: string): Promise<boolean>
+  atualizarBranchDoPr?(repo: RefRepositorio, numero: number, head: string): Promise<boolean>
+  solicitarMergeDaFila?(repo: RefRepositorio, numero: number, head: string): Promise<void>
   /** `null` quando o commit não tem nenhum status. */
   lerStatusCombinado(
     repo: RefRepositorio,

@@ -33,6 +33,7 @@ class FonteFalsa {
   checks: { status: string; conclusao: string | null }[] = []
   merge: ResultadoDoMerge = { resultado: 'mergeado' }
   merges: { numero: number; head: string }[] = []
+  conflitaAoMergear = false
   /** PRs por número (fila do main com dois PRs); sem entrada, o `pr` de sempre. */
   prs: Record<number, PullRequestParaMerge> = {}
   async lerPullRequestParaMerge(_ref: unknown, numero: number) {
@@ -47,7 +48,9 @@ class FonteFalsa {
   /** package.json por sha (E14b): base = branch padrão. */
   pacotes: Record<string, string | null> = {}
   main = 'b'.repeat(40)
+  leiturasDaBase = 0
   async lerCabecaDoBranchPadrao() {
+    this.leiturasDaBase++
     return { branch: 'main', sha: this.main }
   }
   async lerArquivoBinario(_ref: unknown, _caminho: string, sha: string) {
@@ -61,6 +64,7 @@ class FonteFalsa {
   }
   async mergearPullRequest(_ref: unknown, numero: number, head: string) {
     this.merges.push({ numero, head })
+    if (this.pr && this.conflitaAoMergear) this.pr.emConflito = true
     return this.merge
   }
 }
@@ -350,6 +354,7 @@ describe('avaliarEtapasEmGates', () => {
   test('conflito com a base volta ao agente sem gastar correção e trava na 3ª', async () => {
     const f = fonte()
     f.merge = { resultado: 'recusado', motivo: 'nao_mergeavel' }
+    f.conflitaAoMergear = true
     await evidencias(0, 'aprovado')
     await avaliarEtapasEmGates(como(f), AGORA)
     expect(await etapa()).toMatchObject({
@@ -778,12 +783,23 @@ describe('fila do main (F2a)', () => {
     f.main = OUTRO_MAIN
     await verificacao(etapaId, SHA)
     await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.leiturasDaBase).toBe(0)
     expect(f.merges).toEqual([{ numero: 7, head: SHA }])
+  })
+
+  test('recusa sem conflito confirmado devolve a etapa ao agente para atualizar o branch', async () => {
+    const f = fonte()
+    f.merge = { resultado: 'recusado', motivo: 'nao_mergeavel' }
+    await verificacao(etapaId, SHA, MAIN)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect((await itens()).map((i) => i.estado)).toEqual(['devolvido'])
+    expect((await etapa()).estado).toBe('pendente')
   })
 
   test('nao_mergeavel na hora do merge devolve o item e a etapa volta para resolver o conflito', async () => {
     const f = fonte()
     f.merge = { resultado: 'recusado', motivo: 'nao_mergeavel' }
+    f.conflitaAoMergear = true
     await verificacao(etapaId, SHA, MAIN)
     await avaliarEtapasEmGates(como(f), AGORA)
     expect((await itens()).map((i) => i.estado)).toEqual(['devolvido'])

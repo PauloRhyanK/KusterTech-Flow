@@ -45,6 +45,41 @@ function tempoEsgotado(e: unknown): boolean {
   return e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')
 }
 
+const esquemaPrNaFila = z.object({
+  data: z.object({
+    repository: z
+      .object({
+        pullRequest: z
+          .object({
+            headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+            baseRefName: z.string().min(1),
+            baseRefOid: z.string().regex(/^[a-f0-9]{40}$/),
+            isDraft: z.boolean(),
+            labels: z.object({ nodes: z.array(z.object({ name: z.string() })) }),
+            reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
+            mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']),
+            commits: z.object({
+              nodes: z
+                .array(
+                  z.object({
+                    commit: z.object({
+                      oid: z.string(),
+                      statusCheckRollup: z
+                        .object({
+                          state: z.enum(['SUCCESS', 'PENDING', 'EXPECTED', 'FAILURE', 'ERROR']),
+                        })
+                        .nullable(),
+                    }),
+                  }),
+                )
+                .max(1),
+            }),
+          })
+          .nullable(),
+      })
+      .nullable(),
+  }),
+})
 const esquemaInstalacoes = z.array(z.object({ id: z.number().int() }))
 const esquemaToken = z.object({ token: z.string().min(1), expires_at: z.string() })
 
@@ -139,6 +174,7 @@ export function criarFonteApp(
     em404?: CategoriaDeFalha | 'vazio',
     corpoJson?: unknown,
     tolerar: readonly number[] = [],
+    versao = '2022-11-28',
   ): Promise<{ corpo: unknown; link: string | null; status: number }> {
     let resposta: Response
     try {
@@ -147,7 +183,7 @@ export function criarFonteApp(
         signal: sinal(),
         headers: {
           Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
+          'X-GitHub-Api-Version': versao,
           Authorization: `Bearer ${autorizacao}`,
           ...(corpoJson === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
@@ -640,6 +676,100 @@ export function criarFonteApp(
         url = proximaPagina(pagina.link)
       }
       return mapearPullParaMerge(corpo, arquivos)
+    },
+
+    async lerEstadoDoPrNaFila(repo, numero) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      const [owner, name] = repo.nomeCompleto.split('/')
+      const { corpo } = await chamar('POST', `${apiUrl}/graphql`, token, undefined, {
+        query: `query EstadoDaFila($owner: String!, $name: String!, $numero: Int!) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $numero) {
+              headRefOid baseRefName baseRefOid isDraft reviewDecision mergeable
+              labels(first: 100) { nodes { name } }
+              commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+            }
+          }
+        }`,
+        variables: { owner, name, numero },
+      })
+      const resposta = esquemaPrNaFila.safeParse(corpo)
+      if (!resposta.success) throw new ErroDeIntegracao('resposta-invalida')
+      const pr = resposta.data.data.repository?.pullRequest
+      if (!pr) return null
+      const ultimo = pr.commits.nodes[0]?.commit
+      return {
+        head: pr.headRefOid,
+        base: pr.baseRefName,
+        shaBase: pr.baseRefOid,
+        rascunho: pr.isDraft,
+        aprovado: pr.reviewDecision === 'APPROVED',
+        naFila: pr.labels.nodes.some((rotulo) => rotulo.name === 'fila-direta'),
+        integracao: pr.mergeable,
+        ci: ultimo?.oid === pr.headRefOid ? (ultimo?.statusCheckRollup?.state ?? null) : null,
+      }
+    },
+
+    async lerProtecaoDaFila(repo, branch) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      const { corpo } = await chamar(
+        'GET',
+        `${apiUrl}${caminhoDoRepo(repo)}/rules/branches/${encodeURIComponent(branch)}`,
+        token,
+      )
+      const resposta = z
+        .array(z.object({ type: z.string(), parameters: z.unknown() }))
+        .safeParse(corpo)
+      if (!resposta.success) throw new ErroDeIntegracao('resposta-invalida')
+      const regras = resposta.data
+      const revisao = z
+        .object({
+          required_approving_review_count: z.number().int().min(1),
+          dismiss_stale_reviews_on_push: z.boolean().optional(),
+          require_last_push_approval: z.boolean().optional(),
+        })
+        .refine((r) => r.dismiss_stale_reviews_on_push || r.require_last_push_approval)
+      const checks = z.object({
+        strict_required_status_checks_policy: z.literal(true),
+        required_status_checks: z.array(z.object({ context: z.string() })),
+      })
+      return (
+        regras.some((r) => r.type === 'pull_request' && revisao.safeParse(r.parameters).success) &&
+        regras.some((r) => {
+          if (r.type !== 'required_status_checks') return false
+          const lida = checks.safeParse(r.parameters)
+          return (
+            lida.success &&
+            lida.data.required_status_checks.some((c) => c.context !== 'fabrica/fila')
+          )
+        })
+      )
+    },
+
+    async solicitarMergeDaFila(repo, numero, head) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      await chamar(
+        'PUT',
+        `${apiUrl}${caminhoDoRepo(repo)}/pulls/${numero}/merge-async`,
+        token,
+        undefined,
+        { sha: head, merge_method: 'merge', merge_action: 'direct_merge', bypass_rules: false },
+        [200, 202, 409],
+        '2026-03-10',
+      )
+    },
+
+    async atualizarBranchDoPr(repo, numero, head) {
+      const token = await tokenDaInstalacao(repo.instalacaoId)
+      const { status } = await chamar(
+        'PUT',
+        `${apiUrl}${caminhoDoRepo(repo)}/pulls/${numero}/update-branch`,
+        token,
+        undefined,
+        { expected_head_sha: head },
+        [202, 422],
+      )
+      return status === 202
     },
 
     async lerStatusCombinado(repo, sha) {
