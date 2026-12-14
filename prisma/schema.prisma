@@ -1856,6 +1856,8 @@ model VersaoDoItem {
   resumo   String
   situacao String
   versao   String
+  /// Tipo do item na época; nulo nas versões anteriores a esta coluna.
+  tipo     String?
   autorId  String?
   motivo   String?
   criadaEm DateTime           @default(now())

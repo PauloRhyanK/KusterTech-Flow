@@ -184,6 +184,42 @@ describe('busca do conhecimento (K1)', () => {
     })
   })
 
+  test('capacidade de outro cliente não aparece na busca do projeto, nem para o admin', async () => {
+    const base = {
+      tipo: 'capacidade',
+      camada: 'biblioteca',
+      resumo: 'Guia de uso do conector.',
+      situacao: 'confirmado',
+      versao: '1',
+    }
+    await importarConhecimento(admin, [
+      { ...base, chave: 'do-a', cliente: 'A', titulo: 'Conector do cliente A' },
+      { ...base, chave: 'do-b', cliente: 'B', titulo: 'Conector do cliente B' },
+    ])
+    const filtros = { somenteCapacidades: true, projetoId: projetoA }
+    const doAdmin = await buscarConhecimento(admin, 'conector', filtros, AGORA)
+    expect(doAdmin.itens.map((i) => i.titulo)).toEqual(['Conector do cliente A'])
+    const doUsuarioA = await buscarConhecimento(doA, 'conector', filtros, AGORA)
+    expect(doUsuarioA.itens.map((i) => i.titulo)).toEqual(['Conector do cliente A'])
+  })
+
+  test('reimportar com outro tipo guarda o tipo anterior na versão', async () => {
+    const base = {
+      camada: 'biblioteca',
+      chave: 'regra-x',
+      titulo: 'Regra X',
+      resumo: 'Texto.',
+      situacao: 'confirmado',
+      versao: '1',
+    }
+    await importarConhecimento(admin, [{ ...base, tipo: 'decisao' }])
+    await importarConhecimento(admin, [{ ...base, tipo: 'capacidade' }])
+    const item = await db.itemDeConhecimento.findFirstOrThrow({ where: { chave: 'regra-x' } })
+    expect(item.tipo).toBe('capacidade')
+    const versoes = await db.versaoDoItem.findMany({ where: { itemId: item.id } })
+    expect(versoes).toMatchObject([{ numero: 1, tipo: 'decisao' }])
+  })
+
   test('leitor sem permissão de conhecimento não busca', async () => {
     const leitor: Sujeito = {
       usuarioId: admin.usuarioId,
