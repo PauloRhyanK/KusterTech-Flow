@@ -1027,6 +1027,56 @@ describe('Decidir: issue, PR, status e merge', () => {
     }
   })
 
+  test('D17 atualiza pelo SHA esperado e solicita merge nativo sem bypass', async () => {
+    const { fonte, chamadas } = criar({
+      [TOKEN_PATH]: tokenRota(),
+      [`PUT ${R}/pulls/412/update-branch`]: { status: 202 },
+      [`PUT ${R}/pulls/412/merge-async`]: { status: 202 },
+    })
+    expect(await fonte.atualizarBranchDoPr!(repo, 412, HEAD)).toBe(true)
+    await fonte.solicitarMergeDaFila!(repo, 412, HEAD)
+    const puts = chamadas.filter((c) => c.metodo === 'PUT').map((c) => JSON.parse(c.corpo!))
+    expect(puts).toEqual([
+      { expected_head_sha: HEAD },
+      { sha: HEAD, merge_method: 'merge', merge_action: 'direct_merge', bypass_rules: false },
+    ])
+  })
+
+  test('D17 exige aprovação atual e CI independente com política estrita na branch', async () => {
+    const rules = [
+      {
+        type: 'pull_request',
+        parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true },
+      },
+      {
+        type: 'required_status_checks',
+        parameters: {
+          strict_required_status_checks_policy: true,
+          required_status_checks: [{ context: 'Qualidade' }],
+        },
+      },
+    ]
+    const key = `GET ${R}/rules/branches/main`
+    const { fonte } = criar({ [TOKEN_PATH]: tokenRota(), [key]: { corpo: rules } })
+    expect(await fonte.lerProtecaoDaFila!(repo, 'main')).toBe(true)
+    const { fonte: incompleta } = criar({
+      [TOKEN_PATH]: tokenRota(),
+      [key]: {
+        corpo: [
+          rules[0],
+          {
+            ...rules[1],
+            parameters: {
+              ...rules[1]?.parameters,
+              required_status_checks: [{ context: 'fabrica/fila' }],
+            },
+          },
+        ],
+      },
+    })
+    expect(await incompleta.lerProtecaoDaFila!(repo, 'main')).toBe(false)
+  })
+
   test('403 "Resource not accessible by integration" no PUT ou no POST → categoria sem-permissao com a mensagem da GitHub App', async () => {
     const negado = { status: 403, corpo: { message: 'Resource not accessible by integration' } }
     const { fonte } = criar({

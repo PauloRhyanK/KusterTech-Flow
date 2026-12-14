@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
@@ -25,6 +25,7 @@ import {
   registrarPlanoAprovado,
 } from '@/modules/fabrica-operacao/service'
 import type {
+  EstadoDoPrNaFila,
   FonteGitHub,
   PrComRotulo,
   PullRequestParaMerge,
@@ -56,6 +57,37 @@ class FonteFalsa {
   merges: { numero: number; head: string }[] = []
   fechados: { numero: number; comentario: string }[] = []
   main = MAIN
+  protecao = true
+  estadoMecanico: Partial<EstadoDoPrNaFila> = {}
+  comparacao: 'ahead' | 'diverged' = 'ahead'
+  atualizacoes: string[] = []
+  async lerEstadoDoPrNaFila(): Promise<EstadoDoPrNaFila | null> {
+    if (!this.pr) return null
+    return {
+      head: this.pr.head,
+      base: this.pr.base,
+      shaBase: this.main,
+      rascunho: false,
+      aprovado: true,
+      naFila: true,
+      integracao: 'MERGEABLE',
+      ci: 'SUCCESS',
+      ...this.estadoMecanico,
+    }
+  }
+  async compararCommits() {
+    return { status: this.comparacao, commits: [], truncada: false }
+  }
+  async lerProtecaoDaFila() {
+    return this.protecao
+  }
+  async solicitarMergeDaFila(_ref: unknown, numero: number, head: string) {
+    this.merges.push({ numero, head })
+  }
+  async atualizarBranchDoPr(_ref: unknown, _numero: number, head: string) {
+    this.atualizacoes.push(head)
+    return true
+  }
   async lerPullRequestParaMerge() {
     return this.pr
   }
@@ -164,6 +196,8 @@ beforeEach(async () => {
   ).id
   workerId = (await criarWorker(admin, 'oficina-1')).id
 })
+
+afterEach(() => vi.unstubAllEnvs())
 
 afterAll(async () => {
   await db.$disconnect()
@@ -1061,5 +1095,81 @@ describe('rótulo fila-direta: a sessão já revisou (D89)', () => {
     await receberPrsDeSessao(como(f), AGORA)
     await receberPrsDeSessao(como(f), AGORA)
     expect((await revisoes(e!.id)).map((r) => r.sha).sort()).toEqual([SHA, NOVO].sort())
+  })
+})
+
+describe('D17 na fila existente, sem executor de IA', () => {
+  const passo = (segundos: number) => new Date(AGORA.getTime() + segundos * 1000)
+
+  function filaMecanica() {
+    vi.stubEnv('FABRICA_FILA_MECANICA_REPOSITORIOS', 'exemplo/flow')
+    vi.stubEnv('FABRICA_VERIFICACAO_POR_PR', '1')
+    const f = new FonteFalsa()
+    f.direto = true
+    return f
+  }
+
+  test('valida a aprovação e o SHA novo depois da atualização nativa e retoma sem outra execução', async () => {
+    const f = filaMecanica()
+    f.comparacao = 'diverged'
+    f.estadoMecanico = { aprovado: false }
+    expect(await receberPrsDeSessao(como(f), AGORA)).toEqual({ entraram: 0 })
+    f.estadoMecanico = {}
+    expect(await receberPrsDeSessao(como(f), AGORA)).toEqual({ entraram: 1 })
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), passo(30))
+    expect(f.atualizacoes).toEqual([SHA])
+    expect(f.merges).toEqual([])
+
+    const headNovo = 'c'.repeat(40)
+    f.pr = { ...f.pr!, head: headNovo }
+    f.comparacao = 'ahead'
+    f.estadoMecanico = { ci: 'PENDING' }
+    await avaliarEtapasEmGates(como(f), passo(45))
+    expect(f.merges).toEqual([])
+    f.estadoMecanico = {}
+    f.solicitarMergeDaFila = async (_repo, numero, head) => {
+      f.merges.push({ numero, head })
+      f.pr = { ...f.pr!, estado: 'MERGEADO' }
+      throw new Error('resposta perdida após merge no GitHub de teste')
+    }
+    await avaliarEtapasEmGates(como(f), passo(55))
+    await avaliarEtapasEmGates(como(f), passo(100))
+    expect(f.merges).toEqual([{ numero: 12, head: headNovo }])
+    const etapa = await db.etapaOperacional.findFirstOrThrow({ where: { prUrl: PR_URL } })
+    expect(etapa.estado).toBe('mergeada')
+    expect(
+      await db.itemDaFila.findFirst({ where: { etapaId: etapa.id, estado: 'mergeado' } }),
+    ).toMatchObject({ headSha: headNovo })
+    expect(await db.execucaoOperacional.count({ where: { etapaId: etapa.id } })).toBe(0)
+  })
+
+  test('isola conflito real sem devolver ao executor legado', async () => {
+    const f = filaMecanica()
+    f.estadoMecanico = { integracao: 'CONFLICTING' }
+    f.pr = { ...f.pr!, emConflito: true }
+    await receberPrsDeSessao(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), passo(90))
+    expect(await db.etapaOperacional.findFirst({ where: { prUrl: PR_URL } })).toMatchObject({
+      estado: 'bloqueada',
+      pedidoDeCorrecao: null,
+    })
+    expect(f.merges).toEqual([])
+    expect(f.atualizacoes).toEqual([])
+    expect(await pegarTarefa(workerId, AGORA)).toBeNull()
+  })
+
+  test('mantém bloqueio se a proteção nativa do destino é insuficiente', async () => {
+    const f = filaMecanica()
+    f.protecao = false
+    await receberPrsDeSessao(como(f), AGORA)
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(await db.etapaOperacional.findFirst({ where: { prUrl: PR_URL } })).toMatchObject({
+      estado: 'bloqueada',
+      motivo: expect.stringContaining('branch padrão precisa exigir'),
+    })
+    expect(f.merges).toEqual([])
   })
 })

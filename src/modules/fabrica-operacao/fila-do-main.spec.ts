@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { decidirNaVez, promover } from './fila-do-main'
+import { decidirIntegracaoMecanica, decidirNaVez, promover } from './fila-do-main'
 
 const em = (min: number) => new Date(Date.UTC(2026, 11, 5, 12, min))
 const MAIN = 'm'.repeat(40)
@@ -56,5 +56,32 @@ describe('decidirNaVez', () => {
     ['main andou', { verificacao: { codigo: 0, shaBase: 'v'.repeat(40) } }, 'mergear'],
   ])('%s', (_, extra, esperado) => {
     expect(decidirNaVez({ ...base, ...extra })).toBe(esperado)
+  })
+})
+
+describe('decidirIntegracaoMecanica', () => {
+  const pronto = {
+    aprovado: true,
+    rascunho: false,
+    protegido: false,
+    integracao: 'MERGEABLE' as const,
+    contemBase: true,
+    ci: 'SUCCESS' as const,
+  }
+
+  test.each([
+    [{}, 'mergear'],
+    [{ aprovado: false }, 'aguardar'],
+    [{ rascunho: true }, 'aguardar'],
+    [{ protegido: true }, 'protegido'],
+    [{ integracao: 'UNKNOWN' }, 'aguardar'],
+    [{ integracao: 'CONFLICTING' }, 'conflito'],
+    [{ contemBase: false, ci: 'PENDING' }, 'atualizar'],
+    [{ ci: null }, 'aguardar'],
+    [{ ci: 'PENDING' }, 'aguardar'],
+    [{ ci: 'FAILURE' }, 'ci_falhou'],
+    [{ ci: 'ERROR' }, 'ci_falhou'],
+  ] as const)('com %j devolve %s', (entrada, esperado) => {
+    expect(decidirIntegracaoMecanica({ ...pronto, ...entrada })).toBe(esperado)
   })
 })

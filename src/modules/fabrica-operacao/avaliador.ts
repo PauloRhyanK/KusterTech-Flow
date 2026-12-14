@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { estadoDoCi } from '@/modules/decidir/cartao'
-import type { FonteGitHub, RefRepositorio } from '@/modules/github/fonte'
+import type { FonteGitHub, PullRequestParaMerge, RefRepositorio } from '@/modules/github/fonte'
 import { resumirChecks, resumirErroParaLog } from '@/modules/github/model'
 import {
   MOTIVO_DA_SESSAO_FECHADA,
@@ -22,9 +22,22 @@ import {
   type Etapa,
   type TipoDaEtapa,
 } from './etapas'
-import { arquivosQueARevisaoPede, decidirGates, verificacaoDoGate } from './gates-da-etapa'
+import {
+  arquivosQueARevisaoPede,
+  decidirGates,
+  PROTEGIDOS_NO_MERGE,
+  verificacaoDoGate,
+} from './gates-da-etapa'
 import { ROTULO_DA_FILA } from './fila-de-sessao'
-import { SELO_DA_FILA, decidirNaVez, promover } from './fila-do-main'
+import {
+  decidirIntegracaoMecanica,
+  decidirNaVez,
+  filaMecanicaHabilitada,
+  POLITICA_DA_FILA_MECANICA,
+  promover,
+  SELO_DA_FILA,
+} from './fila-do-main'
+import { tocaProtegidos } from './gates'
 import { afetadasPelaPendente } from './mudanca'
 import { lerEscopoDoPlano } from './turnos'
 import type { DefinicaoDaEtapa } from './plano'
@@ -178,6 +191,10 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     })
   }
   if (pr.estado === 'MERGEADO') {
+    await db.itemDaFila.updateMany({
+      where: { etapaId: l.id, headSha: pr.head, estado: { in: ['aguardando', 'na_vez'] } },
+      data: { estado: 'mergeado', motivo: null },
+    })
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora)
   }
   if (pr.estado === 'FECHADO') {
@@ -190,6 +207,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       agora,
     )
     return false
+  }
+  if (l.revisao.politica === POLITICA_DA_FILA_MECANICA) {
+    return avaliarFilaMecanica(fonte, l, pr, numero, agora)
   }
   if (pr.emConflito === true) {
     // o GitHub já sabe que o PR tem conflito com a base: o agente resolve antes de gastar verificação e revisão
@@ -301,11 +321,181 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
   }
   if (merge.motivo === 'nao_mergeavel') {
-    // a base andou: o agente atualiza o branch e resolve (o worker junta a base antes de rodá-lo)
-    await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
-    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
+    // 405/422 também indica regras e checks do GitHub. Só um conflito confirmado retorna ao legado.
+    const relido = await fonte.lerPullRequestParaMerge(ref, numero)
+    if (relido?.estado === 'ABERTO' && relido.head === pr.head && relido.emConflito === true) {
+      await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
+      await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
+    }
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
+}
+
+const INTERVALO_DA_TENTATIVA_MECANICA_MS = 60_000
+const MAX_TENTATIVAS_MECANICAS = 2
+
+/** Persiste a tentativa antes do PUT. O head esperado também protege a operação no GitHub. */
+async function reservarTentativaMecanica(
+  etapaId: string,
+  head: string,
+  base: string,
+  acao: 'atualizar' | 'mergear',
+  agora: Date,
+): Promise<'reservada' | 'aguardar' | 'esgotada'> {
+  const chave = `fila_mecanica:${etapaId}:${head}:${base}:${acao}:`
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "EtapaOperacional" WHERE "id" = ${etapaId} FOR UPDATE`
+    const etapa = await tx.etapaOperacional.findUnique({
+      where: { id: etapaId },
+      select: {
+        estado: true,
+        headSha: true,
+        revisao: {
+          select: {
+            plano: { select: { demanda: { select: { encerrada: true } } } },
+          },
+        },
+      },
+    })
+    if (
+      etapa?.estado !== 'aguardando_gates' ||
+      etapa.headSha !== head ||
+      etapa.revisao.plano.demanda.encerrada !== null
+    )
+      return 'aguardar'
+    const tentativas = await tx.eventoOperacional.findMany({
+      where: { entidadeId: etapaId, idExterno: { startsWith: chave } },
+      orderBy: { seq: 'desc' },
+      select: { em: true },
+      take: MAX_TENTATIVAS_MECANICAS,
+    })
+    const ultima = tentativas[0]
+    if (ultima && agora.getTime() - ultima.em.getTime() < INTERVALO_DA_TENTATIVA_MECANICA_MS)
+      return 'aguardar'
+    if (tentativas.length === MAX_TENTATIVAS_MECANICAS) return 'esgotada'
+    await tx.eventoOperacional.create({
+      data: {
+        idExterno: chave + (tentativas.length + 1),
+        entidade: 'etapa',
+        entidadeId: etapaId,
+        tipo: 'fila_mecanica_' + acao,
+        origem: 'flow',
+        dados: { head, base, tentativa: tentativas.length + 1 },
+        em: agora,
+      },
+    })
+    return 'reservada'
+  })
+}
+
+async function avaliarFilaMecanica(
+  fonte: FonteGitHub,
+  l: Linha,
+  pr: PullRequestParaMerge,
+  numero: number,
+  agora: Date,
+): Promise<boolean> {
+  const ref = l.repositorio
+  if (!filaMecanicaHabilitada(ref.nomeCompleto)) {
+    await sairDaFilaDaEtapa(l.id, 'admissão mecânica pausada')
+    return false
+  }
+  if (
+    !fonte.lerEstadoDoPrNaFila ||
+    !fonte.atualizarBranchDoPr ||
+    !fonte.lerProtecaoDaFila ||
+    !fonte.solicitarMergeDaFila
+  )
+    return false
+  const estado = await fonte.lerEstadoDoPrNaFila(ref, numero)
+  if (!estado || estado.head !== pr.head) return false
+  const parar = async (codigo: string, motivo: string) => {
+    if (await aplicar(l.id, pr.head, codigo, bloquear(motivo), agora)) {
+      await sairDaFilaDaEtapa(l.id, motivo)
+    }
+    return false
+  }
+  if (!estado.naFila || !estado.aprovado || estado.rascunho) {
+    await sairDaFilaDaEtapa(l.id, 'PR sem admissão ou aprovação vigente')
+    return false
+  }
+  const main = await fonte.lerCabecaDoBranchPadrao(ref)
+  if (estado.base !== main.branch || pr.base !== main.branch)
+    return parar('fila_base_invalida', 'O PR deve apontar para a branch padrão.')
+  if (estado.shaBase !== main.sha) return false
+  const protegido = tocaProtegidos(pr.arquivos, [...PROTEGIDOS_NO_MERGE]).length > 0
+  const mudanca = await seguradaPelaMudanca(l.revisaoId, l.chave)
+  if (mudanca === 'segurada') {
+    await sairDaFilaDaEtapa(l.id, 'segurada pela versão pendente do plano')
+    return false
+  }
+  if (mudanca !== null) return parar('superada', 'Etapa substituída por uma versão do plano.')
+  const comparacao =
+    protegido || estado.integracao !== 'MERGEABLE'
+      ? null
+      : await fonte.compararCommits(ref, main.sha, pr.head)
+  const decisao = decidirIntegracaoMecanica({
+    ...estado,
+    protegido,
+    contemBase: comparacao?.status === 'ahead' || comparacao?.status === 'identical',
+  })
+  switch (decisao) {
+    case 'aguardar':
+      return false
+    case 'conflito':
+      return parar(
+        'fila_conflito',
+        'O GitHub confirmou conflito com a base. Revisão da integração necessária.',
+      )
+    case 'protegido':
+      return parar(
+        'fila_protegido',
+        'O PR altera arquivos protegidos. Aprovação do dono necessária.',
+      )
+    case 'ci_falhou':
+      return parar(
+        'fila_ci_falhou',
+        'Checks do GitHub falharam no commit integrado. Revisão necessária.',
+      )
+  }
+  if (!(await fonte.lerProtecaoDaFila(ref, main.branch))) {
+    return parar(
+      'fila_protecao_ausente',
+      'A branch padrão precisa exigir revisão e checks na base atualizada.',
+    )
+  }
+  const item = await entrarNaFila(l.id, l.repositorioId, numero, l.prUrl!, pr.head, l.externa)
+  if (item.estado !== 'na_vez') return false
+  const tentativa = await reservarTentativaMecanica(l.id, pr.head, main.sha, decisao, agora)
+  if (tentativa === 'aguardar') return false
+  if (tentativa === 'esgotada') {
+    return parar(
+      'fila_tentativas_esgotadas',
+      'A operação do GitHub atingiu o limite de tentativas.',
+    )
+  }
+  if (decisao === 'atualizar') {
+    await fonte.atualizarBranchDoPr(ref, numero, pr.head)
+    return false
+  }
+  await gravarSelo(fonte, ref, pr.head, l.id)
+  const atual = await fonte.lerEstadoDoPrNaFila(ref, numero)
+  if (
+    !atual ||
+    atual.head !== pr.head ||
+    atual.base !== main.branch ||
+    atual.shaBase !== main.sha ||
+    !atual.naFila ||
+    !atual.aprovado ||
+    atual.rascunho ||
+    atual.integracao !== 'MERGEABLE' ||
+    atual.ci !== 'SUCCESS'
+  )
+    return false
+  // 202 diz que o GitHub recebeu o pedido. Só o estado canônico MERGEADO conclui a etapa,
+  // inclusive quando o worker reinicia antes de receber a resposta.
+  await fonte.solicitarMergeDaFila(ref, numero, pr.head)
+  return false
 }
 
 /** O comentário com as observações de uma revisão que aprovou (a partir da terceira rodada, melhoria não reprova). */
@@ -681,8 +871,12 @@ const PARADA_COM_PR = {
   prUrl: { not: null },
   // no teto de falhas técnicas a etapa nunca volta: nem lê o PR no GitHub
   falhasTecnicas: { lt: LIMITES_PADRAO.maxFalhasTecnicas - 1 },
-  revisao: { estado: 'aprovada', plano: { demanda: { encerrada: null } } },
-} as const
+  revisao: {
+    estado: 'aprovada',
+    OR: [{ politica: null }, { politica: { not: POLITICA_DA_FILA_MECANICA } }],
+    plano: { demanda: { encerrada: null } },
+  },
+} satisfies Prisma.EtapaOperacionalWhereInput
 
 /** A etapa mudou entre a leitura e a escrita: desfaz o evento e deixa para o próximo ciclo. */
 class SemMudanca extends Error {}

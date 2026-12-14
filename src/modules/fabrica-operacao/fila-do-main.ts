@@ -57,6 +57,32 @@ export function decidirNaVez(e: EntradaNaVez): DecisaoNaVez {
   return 'mergear'
 }
 
+/** Identifica no plano a autoridade de merge escolhida no momento da admissão. */
+export const POLITICA_DA_FILA_MECANICA = 'fila_mecanica'
+
+export function filaMecanicaHabilitada(repo: string): boolean {
+  return (process.env.FABRICA_FILA_MECANICA_REPOSITORIOS ?? '')
+    .split(',')
+    .some((item) => item.trim().toLowerCase() === repo.toLowerCase())
+}
+
+export function decidirIntegracaoMecanica(e: {
+  aprovado: boolean
+  rascunho: boolean
+  protegido: boolean
+  integracao: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
+  contemBase: boolean
+  ci: 'SUCCESS' | 'PENDING' | 'EXPECTED' | 'FAILURE' | 'ERROR' | null
+}): 'aguardar' | 'mergear' | 'atualizar' | 'conflito' | 'protegido' | 'ci_falhou' {
+  if (e.rascunho || !e.aprovado) return 'aguardar'
+  if (e.protegido) return 'protegido'
+  if (e.integracao === 'UNKNOWN') return 'aguardar'
+  if (e.integracao === 'CONFLICTING') return 'conflito'
+  if (!e.contemBase) return 'atualizar'
+  if (e.ci === 'FAILURE' || e.ci === 'ERROR') return 'ci_falhou'
+  return e.ci === 'SUCCESS' ? 'mergear' : 'aguardar'
+}
+
 /**
  * F2b: o status que a App grava no head logo antes de todo merge seu (pela fila ou pelo dono no Decidir); o ruleset
  * do main exige esse status.
