@@ -313,16 +313,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     return aplicar(l.id, pr.head, 'mergeado', confirmarMerge, agora, auditoria)
   }
   if (merge.motivo === 'nao_mergeavel') {
-    // 405/422 também indica regras e checks do GitHub. Só um conflito confirmado retorna ao legado.
-    const relido = await fonte.lerPullRequestParaMerge(ref, numero)
-    if (relido?.estado === 'ABERTO' && relido.head === pr.head && relido.emConflito === true) {
-      await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
-      await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
-    } else if (relido?.estado === 'ABERTO' && relido.head === pr.head) {
-      // recusa sem conflito (regras, checks ou proteção do GitHub): o PR sai da vez com o motivo no item
-      // e a etapa continua aguardando; o repositório não fica preso nem o executor gasta correção
-      await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
-    }
+    // 405/422: o branch está atrás do main ou em conflito. O item sai da vez e o agente atualiza o branch.
+    await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
+    await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
 }
@@ -392,9 +385,14 @@ async function avaliarFilaMecanica(
   agora: Date,
 ): Promise<boolean> {
   const ref = l.repositorio
-  if (!filaMecanicaHabilitada(ref.nomeCompleto)) {
-    await sairDaFilaDaEtapa(l.id, 'admissão mecânica pausada')
+  const parar = async (codigo: string, motivo: string) => {
+    if (await aplicar(l.id, pr.head, codigo, bloquear(motivo), agora)) {
+      await sairDaFilaDaEtapa(l.id, motivo)
+    }
     return false
+  }
+  if (!filaMecanicaHabilitada(ref.nomeCompleto)) {
+    return parar('fila_pausada', 'A admissão mecânica foi desativada para este repositório.')
   }
   if (
     !fonte.lerEstadoDoPrNaFila ||
@@ -405,15 +403,11 @@ async function avaliarFilaMecanica(
     return false
   const estado = await fonte.lerEstadoDoPrNaFila(ref, numero)
   if (!estado || estado.head !== pr.head) return false
-  const parar = async (codigo: string, motivo: string) => {
-    if (await aplicar(l.id, pr.head, codigo, bloquear(motivo), agora)) {
-      await sairDaFilaDaEtapa(l.id, motivo)
-    }
-    return false
-  }
   if (!estado.naFila || !estado.aprovado || estado.rascunho) {
-    await sairDaFilaDaEtapa(l.id, 'PR sem admissão ou aprovação vigente')
-    return false
+    return parar(
+      'fila_sem_admissao',
+      'O PR perdeu o rótulo fila-direta, a aprovação vigente ou voltou a rascunho.',
+    )
   }
   const main = await fonte.lerCabecaDoBranchPadrao(ref)
   if (estado.base !== main.branch || pr.base !== main.branch)

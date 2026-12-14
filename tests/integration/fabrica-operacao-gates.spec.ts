@@ -787,12 +787,13 @@ describe('fila do main (F2a)', () => {
     expect(f.merges).toEqual([{ numero: 7, head: SHA }])
   })
 
-  test('recusa por regra ou checks aguarda sem enviar correção ao executor', async () => {
+  test('recusa sem conflito confirmado devolve a etapa ao agente para atualizar o branch', async () => {
     const f = fonte()
     f.merge = { resultado: 'recusado', motivo: 'nao_mergeavel' }
     await verificacao(etapaId, SHA, MAIN)
     await avaliarEtapasEmGates(como(f), AGORA)
-    expect(await etapa()).toMatchObject({ estado: 'aguardando_gates', pedidoDeCorrecao: null })
+    expect((await itens()).map((i) => i.estado)).toEqual(['devolvido'])
+    expect((await etapa()).estado).toBe('pendente')
   })
 
   test('nao_mergeavel na hora do merge devolve o item e a etapa volta para resolver o conflito', async () => {

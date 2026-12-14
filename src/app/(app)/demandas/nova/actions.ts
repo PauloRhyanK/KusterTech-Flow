@@ -27,6 +27,7 @@ const DADOS_INVALIDOS = 'Dados inválidos.'
 const MAXIMO_DE_ANEXOS = 3
 
 const schema = z.object({
+  paperclip: z.literal('sim').nullable(),
   projetoId: z.uuid({ error: 'Escolha o projeto.' }),
   repositorioId: z.uuid({ error: 'Repositório inválido.' }).nullable(),
   titulo: z
@@ -62,6 +63,7 @@ export async function criarDemandaAction(
 
   const repositorio = form.get('repositorioId')
   const parse = schema.safeParse({
+    paperclip: form.get('paperclip'),
     projetoId: form.get('projetoId'),
     repositorioId: typeof repositorio === 'string' && repositorio !== '' ? repositorio : null,
     titulo: form.get('titulo'),
@@ -83,6 +85,7 @@ export async function criarDemandaAction(
   // "Planejar comigo" com o Estúdio ligado: a conversa acontece lá e a demanda nasce ao consolidar.
   // As entradas automáticas (tickets, relatos, API do kit) continuam na tela antiga.
   if (
+    parse.data.paperclip === null &&
     parse.data.nivel === 'planejar_comigo' &&
     parse.data.resolver === null &&
     moduloAtivo('estudio')
@@ -113,6 +116,7 @@ export async function criarDemandaAction(
   let id: string
   try {
     ;({ id } = await criarDemanda(sessao.sujeito, {
+      ...(parse.data.paperclip ? { paperclip: true } : {}),
       projetoId: parse.data.projetoId,
       repositorioId: parse.data.repositorioId,
       titulo: parse.data.titulo,

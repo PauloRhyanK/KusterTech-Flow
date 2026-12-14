@@ -57,6 +57,22 @@ describe('conferirReutilizacao', () => {
 })
 
 describe('itemParaImportarSchema', () => {
+  test('cataloga capacidade proposta usando o mesmo contrato de importação', () => {
+    const entrada = {
+      chave: 'sdk-exemplo',
+      camada: 'biblioteca',
+      titulo: 'SDK',
+      resumo: 'Biblioteca de ensaio.',
+      tipo: 'capacidade',
+      versao: 'v1',
+      situacao: 'proposta',
+      origemUrl: 'https://example.org/guia',
+    }
+    expect(itemParaImportarSchema.parse(entrada)).toMatchObject({
+      tipo: 'capacidade',
+      situacao: 'proposta',
+    })
+  })
   test('aceita o item mínimo e recusa camada inventada', () => {
     const r = itemParaImportarSchema.parse({
       chave: 'decisoes-do-flow',

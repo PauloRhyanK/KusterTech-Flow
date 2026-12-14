@@ -1,0 +1,14 @@
+# Opcional: liga a web do Flow ao Paperclip na oficina (fila de entregas, desativada por padrão).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.oficina.yml -f docker-compose.paperclip.yml up -d
+#
+# A rede kustertech-paperclip_default vem do projeto `paperclip`: instale-o antes ou o `up` falha.
+# Só a web chama http://paperclip:3100; o worker não chama o Paperclip e fica fora da rede.
+services:
+  web:
+    networks: [default, paperclip]
+
+networks:
+  paperclip:
+    external: true
+    name: kustertech-paperclip_default

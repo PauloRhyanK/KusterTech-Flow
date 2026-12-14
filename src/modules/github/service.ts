@@ -2,6 +2,7 @@ import { ErroDeAutorizacao, exigirPermissao, type Sujeito } from '@/lib/auth/aut
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { podeVerVisaoGlobal } from '@/modules/clientes/model'
+import { fichaTecnicaSchema, PAPEIS_TECNICOS, type PapelTecnico } from './ficha-tecnica'
 import {
   type EstadoIntegracao,
   estadoDoProjeto,
@@ -18,6 +19,8 @@ export interface RepositorioVinculado {
   estado: EstadoIntegracao
   sincronizadoEm: Date | null
   ultimaFalhaMotivo: string | null
+  papelTecnico?: PapelTecnico | null
+  refReferencia?: string | null
 }
 
 export interface SituacaoDaIntegracao {
@@ -52,6 +55,11 @@ export async function lerSituacao(projetoId: string, agora: Date) {
     id: r.id,
     nomeCompleto: r.nomeCompleto,
     urlHtml: r.urlHtml,
+    papelTecnico:
+      r.papelTecnico && Object.hasOwn(PAPEIS_TECNICOS, r.papelTecnico)
+        ? (r.papelTecnico as PapelTecnico)
+        : null,
+    refReferencia: r.refReferencia,
     estado: estadoDoRepositorio(r, agora, intervalo),
     sincronizadoEm: r.sincronizadoEm,
     ultimaFalhaMotivo: r.removidoDaInstalacaoEm
@@ -188,11 +196,33 @@ export async function desvincularRepositorio(
 
   const { count } = await db.repositorioGitHub.updateMany({
     where: { id: repositorioId, projetoId },
-    data: { projetoId: null, vinculadoEm: null },
+    data: { projetoId: null, vinculadoEm: null, papelTecnico: null, refReferencia: null },
   })
   if (count === 0) {
     throw new ErroDeDominio('Este repositório não está vinculado a este projeto.')
   }
+}
+
+export async function salvarFichaDoRepositorio(
+  sujeito: Sujeito,
+  projetoId: string,
+  repositorioId: string,
+  ficha: unknown,
+): Promise<void> {
+  exigirPermissao(sujeito, 'projetos.gerenciar')
+  const lido = fichaTecnicaSchema.safeParse(ficha)
+  if (!lido.success) throw new ErroDeDominio(lido.error.issues[0]?.message ?? 'Ficha inválida.')
+  const { count } = await db.repositorioGitHub.updateMany({
+    where: {
+      id: repositorioId,
+      projetoId,
+      removidoDaInstalacaoEm: null,
+      projeto: { arquivadoEm: null },
+    },
+    data: { papelTecnico: lido.data.papel, refReferencia: lido.data.ref },
+  })
+  if (!count)
+    throw new ErroDeDominio('O repositório perdeu o vínculo ou não está disponível neste projeto.')
 }
 
 export async function solicitarSincronizacao(sujeito: Sujeito, projetoId: string): Promise<void> {

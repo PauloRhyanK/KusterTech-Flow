@@ -47,6 +47,12 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       # Módulos desligados por padrão que esta instalação liga (ex.: fabrica-operacao); ver src/lib/modulos.ts.
       FLOW_MODULOS_EXTRAS: ${FLOW_MODULOS_EXTRAS:-}
+      PAPERCLIP_URL: ${PAPERCLIP_URL:-}
+      PAPERCLIP_EMPRESA: ${PAPERCLIP_EMPRESA:-}
+      PAPERCLIP_CANAL: ${PAPERCLIP_CANAL:-}
+      PAPERCLIP_TOKEN: ${PAPERCLIP_TOKEN:-}
+      PAPERCLIP_PACOTE_CHAVE: ${PAPERCLIP_PACOTE_CHAVE:-}
+      PAPERCLIP_REPOSITORIOS: ${PAPERCLIP_REPOSITORIOS:-}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       # O Decidir lê o PR do fim de fase, responde as decisões da Fábrica e mergeia a partir da
       # web (Server Actions), então a web também conhece a GitHub App (docs/github-app.md).
