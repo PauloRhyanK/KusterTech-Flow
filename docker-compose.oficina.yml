@@ -54,7 +54,8 @@ services:
       FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
-    # paperclip: só para chamar http://paperclip:3100 (fila de entregas, sem sair da máquina).
+    # paperclip: só a web chama http://paperclip:3100 (fila de entregas, sem sair da máquina). A rede
+    # kustertech-paperclip_default vem do projeto `paperclip`: instale-o antes ou o `up` falha (como no Doop).
     networks: [default, paperclip]
 
   worker:
@@ -70,7 +71,7 @@ services:
       FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
       FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
     # default: Postgres e saída para a internet; doop: só para chamar http://doop:4400 (D85).
-    networks: [default, doop, paperclip]
+    networks: [default, doop]
 
 networks:
   doop:

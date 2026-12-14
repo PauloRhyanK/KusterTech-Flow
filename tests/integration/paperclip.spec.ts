@@ -125,6 +125,10 @@ it('mantém a autoridade após falha no envio e nunca materializa plano antigo p
     motor: 'paperclip',
     paperclipTarefaId: null,
   })
+  // tarefa ainda não vinculada à demanda: o executor recebe 409
+  await expect(
+    conferirVinculoDoExecutor(id, tarefa, 'Bearer ' + assinar(`vinculo:${id}:${tarefa}`)),
+  ).resolves.toBe(409)
   await Promise.all([encaminharAoPaperclip(admin, id), encaminharAoPaperclip(admin, id)])
   const envios = buscar.mock.calls.filter(([, init]) => init?.method === 'POST')
   const liberacoes = buscar.mock.calls.filter(([, init]) => init?.method === 'PATCH')
@@ -143,6 +147,16 @@ it('mantém a autoridade após falha no envio e nunca materializa plano antigo p
   await expect(
     conferirVinculoDoExecutor(id, copia, 'Bearer ' + assinar(`vinculo:${id}:${copia}`)),
   ).resolves.toBe(404)
+  // 401: sem cabeçalho, assinatura de outra tarefa, formato inválido e sem configuração do Paperclip
+  await expect(conferirVinculoDoExecutor(id, tarefa, null)).resolves.toBe(401)
+  await expect(
+    conferirVinculoDoExecutor(id, tarefa, 'Bearer ' + assinar(`vinculo:${id}:${copia}`)),
+  ).resolves.toBe(401)
+  await expect(conferirVinculoDoExecutor(id, tarefa, 'Bearer curto')).resolves.toBe(401)
+  vi.stubEnv('PAPERCLIP_URL', '')
+  await expect(
+    conferirVinculoDoExecutor(id, tarefa, 'Bearer ' + assinar(`vinculo:${id}:${tarefa}`)),
+  ).resolves.toBe(401)
 })
 
 const BRIDGE = `
