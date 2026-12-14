@@ -478,3 +478,7 @@ Limitações:
   Banco e outros serviços de que a verificação precisa entram em `servicos`, acessíveis pelo `nome`.
 
 - **Contrato do comando de verificação:** o contêiner recebe um export novo do commit, **sem `node_modules`** nem nada fora do Git, roda com um usuário não root (o uid do despachante), com `HOME=/tmp/home`, e com a rede da config (`internet` ou `isolada`). O comando pode ser só o teste (ex.: `pnpm test`) apenas quando o `preparo` instala as dependências **e** põe o `pnpm` no PATH (`--install-directory` + `export PATH`). Em qualquer outro caso (sem `preparo` ou com um `preparo` parcial, como só `corepack pnpm install`), o comando chama o pnpm via `corepack` e instala o que o `preparo` não instalou (ex.: `corepack pnpm install --frozen-lockfile && corepack pnpm test`). Sem `--install-directory`, `corepack enable` falha: o usuário não root não escreve em `/usr/local/bin`. Quando o `preparo` não pôs o `pnpm` no PATH, um `pnpm test` puro sai com 127 (comando não encontrado) e vira uma decisão da raia. As skills `fabrica-*` geram o comando curto só no caso do `preparo` completo. Nos outros casos, geram o comando longo.
+
+## Skill `flow-integracao`
+
+A skill universal para pedir demandas, publicar e consultar capacidades no Flow vive em [`skills/flow-integracao/SKILL.md`](../skills/flow-integracao/SKILL.md). Os projetos e IDEs a instalam por link simbólico para essa pasta, sem cópia; o comando está na seção "Origem e instalação" da skill. Ainda não há decisão aprovada que a numere (ver a pendência registrada lá).

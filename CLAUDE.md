@@ -23,6 +23,7 @@ Em caso de conflito entre documentos, pare e registre o ponto; não escolha sile
 - Componentes não acessam o banco. Nenhum segredo entra no repositório (ele é público).
 - Nunca `git add -A`; adicione caminho por caminho. Abra o PR, ponha o rótulo `fila` e não mergeie: a fila da Fábrica verifica, revisa e mergeia.
 - Seeds executadas por um executor Gemini (Antigravity CLI) sob orquestração do Claude seguem [`.agents/README.md`](.agents/README.md): worktree por seed, política de permissões com auditoria, revisão independente antes do PR.
+- A skill universal de integração com o Flow está em [`skills/flow-integracao/`](skills/flow-integracao/SKILL.md); projetos e IDEs a instalam por link simbólico (instruções na própria skill).
 - Projetos de clientes com a Fábrica de agentes (Warren, equipes por papel, despachante) seguem [`fabrica/README.md`](fabrica/README.md); `.agents/` é só para seeds do próprio Flow.
 
 ## Comandos
