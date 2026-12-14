@@ -319,12 +319,9 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
       await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
       await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
     } else if (relido?.estado === 'ABERTO' && relido.head === pr.head) {
-      // recusa sem conflito (regras, checks ou proteção do GitHub): sai da vez e fica visível no Flow,
-      // em vez de repetir o merge a cada ciclo e travar a fila do repositório
-      const motivo =
-        'O GitHub recusou o merge sem indicar conflito (regras ou checks do destino). Revisão necessária.'
+      // recusa sem conflito (regras, checks ou proteção do GitHub): o PR sai da vez com o motivo no item
+      // e a etapa continua aguardando; o repositório não fica preso nem o executor gasta correção
       await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
-      await aplicar(l.id, pr.head, 'merge_recusado', bloquear(motivo), agora)
     }
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo

@@ -196,8 +196,10 @@ async function receberUm(
     mecanica = anterior.revisao.politica === POLITICA_DA_FILA_MECANICA
     if (mecanica && (!habilitada || !direto || !(await prontoParaAFila()))) return false
   } else {
-    // PR novo: só o fila-direta com aprovação vigente entra na fila mecânica; o resto segue no motor legado
-    mecanica = habilitada && direto && (await prontoParaAFila())
+    // PR novo: o fila-direta aprovado entra na fila mecânica; o fila-direta ainda sem aprovação espera por ela
+    // (não cai no motor legado, que dispensaria a aprovação); só o rótulo fila segue no motor legado
+    mecanica = habilitada && direto
+    if (mecanica && !(await prontoParaAFila())) return false
   }
 
   const lida = mecanica

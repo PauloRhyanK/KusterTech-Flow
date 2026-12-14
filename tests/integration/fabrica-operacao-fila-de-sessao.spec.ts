@@ -1145,6 +1145,15 @@ describe('D17 na fila existente, sem executor de IA', () => {
     expect(await db.execucaoOperacional.count({ where: { etapaId: etapa.id } })).toBe(0)
   })
 
+  test('no repositório piloto, o PR só com o rótulo fila continua no motor legado, com revisão', async () => {
+    const f = filaMecanica()
+    f.direto = false
+    expect(await receberPrsDeSessao(como(f), AGORA)).toEqual({ entraram: 1 })
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    expect(await pegarTarefa(workerId, AGORA)).toMatchObject({ finalidade: 'revisar' })
+  })
+
   test('isola conflito real sem devolver ao executor legado', async () => {
     const f = filaMecanica()
     f.estadoMecanico = { integracao: 'CONFLICTING' }
