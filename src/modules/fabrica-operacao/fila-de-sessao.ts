@@ -185,12 +185,19 @@ async function receberUm(
   })
   if (seguraOPr(anterior, pr.head)) return false
   // Conservar a autoridade já atribuída. O piloto admite PRs novos apenas com fila-direta.
-  const mecanica = anterior ? anterior.revisao.politica === POLITICA_DA_FILA_MECANICA : habilitada
-  if (mecanica) {
-    if (!habilitada || !direto) return false
+  const prontoParaAFila = async () => {
     const estado = await fonte.lerEstadoDoPrNaFila?.(repo, pr.numero)
-    if (!estado || !estado.naFila || !estado.aprovado || estado.rascunho || estado.head !== pr.head)
-      return false
+    return (
+      !!estado && estado.naFila && estado.aprovado && !estado.rascunho && estado.head === pr.head
+    )
+  }
+  let mecanica: boolean
+  if (anterior) {
+    mecanica = anterior.revisao.politica === POLITICA_DA_FILA_MECANICA
+    if (mecanica && (!habilitada || !direto || !(await prontoParaAFila()))) return false
+  } else {
+    // PR novo: só o fila-direta com aprovação vigente entra na fila mecânica; o resto segue no motor legado
+    mecanica = habilitada && direto && (await prontoParaAFila())
   }
 
   const lida = mecanica

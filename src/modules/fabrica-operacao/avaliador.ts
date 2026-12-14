@@ -318,6 +318,13 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     if (relido?.estado === 'ABERTO' && relido.head === pr.head && relido.emConflito === true) {
       await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
       await aplicar(l.id, pr.head, 'nao_mergeavel', (e) => aplicarConflitoComABase(e), agora)
+    } else if (relido?.estado === 'ABERTO' && relido.head === pr.head) {
+      // recusa sem conflito (regras, checks ou proteção do GitHub): sai da vez e fica visível no Flow,
+      // em vez de repetir o merge a cada ciclo e travar a fila do repositório
+      const motivo =
+        'O GitHub recusou o merge sem indicar conflito (regras ou checks do destino). Revisão necessária.'
+      await sairDaFila(item.id, 'devolvido', 'nao_mergeavel')
+      await aplicar(l.id, pr.head, 'merge_recusado', bloquear(motivo), agora)
     }
   }
   return false // head_mudou: o próximo ciclo avalia o SHA novo
@@ -414,7 +421,7 @@ async function avaliarFilaMecanica(
   const main = await fonte.lerCabecaDoBranchPadrao(ref)
   if (estado.base !== main.branch || pr.base !== main.branch)
     return parar('fila_base_invalida', 'O PR deve apontar para a branch padrão.')
-  if (estado.shaBase !== main.sha) return false
+  // shaBase divergente do main não retorna: a comparação com o main abaixo decide `atualizar`
   const protegido = tocaProtegidos(pr.arquivos, [...PROTEGIDOS_NO_MERGE]).length > 0
   const mudanca = await seguradaPelaMudanca(l.revisaoId, l.chave)
   if (mudanca === 'segurada') {
