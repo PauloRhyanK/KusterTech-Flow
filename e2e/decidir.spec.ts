@@ -120,7 +120,7 @@ async function semRolagemHorizontal(page: Page): Promise<void> {
 // Projeto Alfa com o portal e uma fonte da Fábrica nova (as anteriores revogadas).
 async function prepararCenario(): Promise<Cenario> {
   await revogarFontesDaFabricaNoBanco()
-  const alfa = await criarProjetoNoBanco(nomeDeTeste('Projeto Alfa'))
+  const alfa = await criarProjetoNoBanco(nomeDeTeste('Projeto Alfa'), undefined, 'legado')
   await vincularNoBanco(alfa.id, REPO)
   await exibirProjetoComoNoBanco(alfa.id, 'Projeto Alfa')
   return { alfaId: alfa.id, token: await criarFonteDaFabricaNoBanco(nomeDeTeste('Atendente')) }
@@ -481,7 +481,7 @@ test.describe('Decidir', () => {
     await conferirItemDoPlanejamento(page, id)
   })
 
-  test('Início mostra "N itens esperam sua resposta" com link para Decidir e o menu mostra o contador; ↓ troca de item no desktop', async ({
+  test('Início mostra os itens da pilha e o menu mostra o contador; ↓ troca de item no desktop', async ({
     page,
     request,
   }, testInfo) => {
@@ -490,11 +490,10 @@ test.describe('Decidir', () => {
     await retratoComFimDeFase(request, c)
     await entrar(page)
 
-    await expect(page.getByText('3 itens esperam sua resposta')).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Abrir Decidir' })).toHaveAttribute(
-      'href',
-      '/decidir',
-    )
+    const pilhaNoInicio = page.getByRole('region', { name: /^Espera você/ })
+    await expect(pilhaNoInicio.getByRole('listitem')).toHaveCount(3)
+    await expect(pilhaNoInicio.getByText(LEMBRETE.titulo)).toBeVisible()
+    await expect(pilhaNoInicio.getByText(PDF.titulo)).toBeVisible()
     if (testInfo.project.name === 'mobile') {
       await page.getByRole('button', { name: 'Abrir navegação' }).click()
     }
