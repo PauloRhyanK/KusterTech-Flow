@@ -3,10 +3,13 @@ import json
 import signal
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
+import executor
 from executor import executar_reserva, pacote_da_tarefa
 
 
@@ -78,6 +81,71 @@ class ExecutorPaperclipTest(unittest.TestCase):
         rota, dados = api.call_args.args
         self.assertEqual(rota, f"/issues/{TAREFA}/claim/complete")
         self.assertEqual(dados["claimEpoch"], 3)
+
+    def _rodar(self, alterados=(), commit=b"base", vinculos=(200,), renovar=None):
+        """Roda `rodar_tarefa` com git, Codex e Flow simulados; devolve (resultado, conferir)."""
+        def git(pasta, *args):
+            if args[:2] == ("rev-parse", "--verify"):
+                return b"base\n"
+            if args[:2] == ("rev-parse", "HEAD"):
+                return commit + b"\n"
+            if args[:2] == ("diff", "--name-only"):
+                return b"".join(a.encode() + b"\0" for a in alterados)
+            return b""
+
+        conferir = Mock(side_effect=[(status, None) for status in vinculos])
+        issue = {"id": TAREFA, "createdAt": "2026-12-13T10:00:00+00:00"}
+        pacote = {"demanda": DEMANDA, "repositorio": "time/produto", "escopo": "x"}
+        with tempfile.TemporaryDirectory() as estado:
+            args = SimpleNamespace(empresa=EMPRESA, canal="flow", chave_pacote=CHAVE,
+                                   flow_url="http://flow.local", estado=Path(estado), ecc_tdd=None)
+            with patch.object(executor, "pacote_da_tarefa", return_value=pacote), \
+                    patch.object(executor, "cliente", return_value=conferir), \
+                    patch.object(executor, "git", side_effect=git), \
+                    patch.object(executor, "codex",
+                                 return_value=({"resumo": "ok", "evidencias": []}, {"segundos": 1})), \
+                    patch.object(executor.time, "sleep"):
+                resultado = executor.rodar_tarefa(
+                    issue, 1, renovar or (lambda: True), args, {"time/produto": Path(".")})
+        return resultado, conferir
+
+    def test_aceita_diff_pequeno_e_devolve_evidencias(self):
+        resultado, _ = self._rodar(alterados=["src/a.ts"])
+        self.assertEqual(resultado["resumo"], "ok")
+        self.assertIn("git diff --check HEAD passou", resultado["evidencias"])
+
+    def test_recusa_arquivos_protegidos(self):
+        for caminho in (".env", ".env.local", "pasta/.git/config", ".fabrica/x", ".claude/x",
+                        ".warren/x", ".agents/x", "chaves/id.pem", "a/b.key", "c.p12"):
+            with self.subTest(caminho=caminho), self.assertRaisesRegex(ValueError, "protegido"):
+                self._rodar(alterados=[caminho])
+
+    def test_recusa_diff_com_mais_de_80_arquivos(self):
+        self._rodar(alterados=[f"src/{i}.ts" for i in range(80)])
+        with self.assertRaisesRegex(ValueError, "escopo"):
+            self._rodar(alterados=[f"src/{i}.ts" for i in range(81)])
+
+    def test_recusa_commit_alterado_pela_execucao(self):
+        with self.assertRaisesRegex(ValueError, "commit"):
+            self._rodar(alterados=["src/a.ts"], commit=b"outro")
+
+    def test_espera_o_vinculo_com_409_e_segue_quando_confirmado(self):
+        resultado, conferir = self._rodar(vinculos=(409, 409, 200))
+        self.assertEqual(conferir.call_count, 3)
+        self.assertIsNotNone(resultado)
+
+    def test_vinculo_que_segue_em_409_recusa_a_tarefa(self):
+        with self.assertRaisesRegex(ValueError, "vincula"):
+            self._rodar(vinculos=(409, 409, 409))
+
+    def test_vinculo_nao_confirmado_recusa_a_tarefa(self):
+        with self.assertRaisesRegex(ValueError, "vincula"):
+            self._rodar(vinculos=(404,))
+
+    def test_perda_da_reserva_durante_a_espera_do_vinculo_abandona_sem_resultado(self):
+        resultado, conferir = self._rodar(vinculos=(409, 409), renovar=lambda: False)
+        self.assertIsNone(resultado)
+        self.assertEqual(conferir.call_count, 1)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
-import { criarDemanda } from '@/modules/demandas/service'
+import { criarDemanda, registrarEvento } from '@/modules/demandas/service'
 import {
   conferirVinculoDoExecutor,
   encaminharAoPaperclip,
@@ -12,12 +12,14 @@ import {
 import { registrarPlanoAprovado } from '@/modules/fabrica-operacao/service'
 import { criarUsuario } from '@/modules/usuarios/service'
 
+let fabricaLigada = true
+
 vi.mock('@/lib/modulos', async (importarOriginal) => {
   const original = await importarOriginal<typeof import('@/lib/modulos')>()
   return {
     ...original,
     moduloAtivo: (id: Parameters<typeof original.moduloAtivo>[0]) =>
-      id === 'fabrica-operacao' || original.moduloAtivo(id),
+      (id === 'fabrica-operacao' && fabricaLigada) || original.moduloAtivo(id),
   }
 })
 
@@ -28,6 +30,7 @@ const chave = Buffer.alloc(32, 1)
 const assinar = (mensagem: string) => createHmac('sha256', chave).update(mensagem).digest('hex')
 
 afterEach(() => {
+  fabricaLigada = true
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
@@ -157,6 +160,72 @@ it('mantém a autoridade após falha no envio e nunca materializa plano antigo p
   await expect(
     conferirVinculoDoExecutor(id, tarefa, 'Bearer ' + assinar(`vinculo:${id}:${tarefa}`)),
   ).resolves.toBe(401)
+})
+
+it('recusa eventos da Fábrica e o encerramento do Paulo em demanda do Paperclip', async () => {
+  const { abrir } = await dadosDoTeste(randomUUID(), 'flow')
+  const { id } = await abrir(true)
+  const outra = await abrir(false)
+  const em = new Date()
+  const encerrar = (demandaId: string, origem: 'paulo' | 'fabrica') =>
+    registrarEvento({
+      demandaId,
+      idExterno: randomUUID(),
+      evento: {
+        tipo: 'encerrada_pelo_paulo',
+        dados: {},
+        ator: origem === 'paulo' ? 'paulo' : 'fabrica',
+      },
+      origem,
+      em,
+    })
+  const motivo = 'Reconcilie a execução no Paperclip antes de encerrar a demanda.'
+  await expect(encerrar(id, 'paulo')).resolves.toEqual({ resultado: 'recusado', motivo })
+  await expect(encerrar(id, 'fabrica')).resolves.toEqual({ resultado: 'recusado', motivo })
+  expect(await db.eventoDaDemanda.count({ where: { demandaId: id } })).toBe(1) // só `criada`
+  // a mesma recusa não vale para demanda de outro motor
+  expect((await encerrar(outra.id, 'paulo')).resultado).not.toBe('recusado')
+})
+
+it('recusa a admissão no Paperclip fora das condições de uma demanda simples', async () => {
+  const { admin, abrir } = await dadosDoTeste(randomUUID(), 'flow')
+  const base = async (projetoId: string, repositorioId: string) => ({
+    projetoId,
+    repositorioId,
+    titulo: 'Demanda fictícia',
+    descricao: null,
+    nivel: 'vai_sozinho' as const,
+    temTela: false,
+    anexos: [] as File[],
+    paperclip: true,
+  })
+  const { id } = await abrir(true)
+  const demanda = await db.demanda.findUniqueOrThrow({ where: { id } })
+  const dados = await base(demanda.projetoId, demanda.repositorioId)
+  const simples = 'Paperclip recebe demandas simples'
+  await expect(criarDemanda(admin, { ...dados, nivel: 'planejar_comigo' })).rejects.toThrow(simples)
+  await expect(criarDemanda(admin, { ...dados, nivel: null })).rejects.toThrow(simples)
+  await expect(criarDemanda(admin, { ...dados, temTela: true })).rejects.toThrow(simples)
+  await expect(
+    criarDemanda(admin, {
+      ...dados,
+      anexos: [new File(['x'], 'a.png', { type: 'image/png' })],
+    }),
+  ).rejects.toThrow(simples)
+  await expect(
+    criarDemanda(admin, { ...dados, modeloEscolhido: 'codex:gpt-5.6-luna' }),
+  ).rejects.toThrow(simples)
+  await expect(criarDemanda(admin, { ...dados, filaDeContas: ['conta'] })).rejects.toThrow(simples)
+  await expect(criarDemanda(admin, { ...dados, planejamentoPesado: true })).rejects.toThrow(simples)
+  // sem permissão: quem não é administrador nem chega à admissão
+  const leitor: Sujeito = {
+    usuarioId: admin.usuarioId,
+    papeis: [{ papel: 'LEITOR', clienteId: null }],
+  }
+  await expect(criarDemanda(leitor, dados)).rejects.toThrow()
+  // módulo da Fábrica desligado
+  fabricaLigada = false
+  await expect(criarDemanda(admin, dados)).rejects.toThrow(simples)
 })
 
 const BRIDGE = `
