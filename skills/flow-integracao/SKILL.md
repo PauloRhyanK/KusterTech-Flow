@@ -34,7 +34,7 @@ curl -fsS -X POST "$FLOW_URL/api/publicacoes" -H "authorization: Bearer $FLOW_PU
   -H 'content-type: application/json' -d "{\"repositorio\":\"$REPO\",\"descricao\":\"<resumo ≤200>\"}"
 ```
 
-`201` = na fila (não é publicado). Acompanhe `GET /api/publicacoes/<id>` até `publicado`, `dispensado`, `recusado` ou `falhou`. Não peça publicação de demanda que a Fábrica já entregou: ela pede sozinha.
+`201` = na fila (não é publicado). Acompanhe `GET /api/publicacoes/<id>` até `publicado`, `dispensado`, `recusado`, `falhou` ou `cancelado`. Não peça publicação de demanda que a Fábrica já entregou: ela pede sozinha.
 
 ## Entrega e merge
 

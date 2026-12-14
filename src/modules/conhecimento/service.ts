@@ -260,40 +260,45 @@ export async function importarConhecimento(
       situacao: it.situacao,
       validoAte: it.validoAte ? new Date(it.validoAte) : null,
       responsavelId: sujeito.usuarioId,
+      ...(it.tipo ? { tipo: it.tipo } : {}),
     }
-    const existente = await db.itemDeConhecimento.findFirst({
-      where: { chave: it.chave, ...escopo },
-      select: {
-        id: true,
-        camada: true,
-        titulo: true,
-        resumo: true,
-        origemUrl: true,
-        versao: true,
-        situacao: true,
-        validoAte: true,
-      },
-    })
-    if (existente) {
-      const mudou =
-        existente.camada !== dados.camada ||
-        existente.titulo !== dados.titulo ||
-        existente.resumo !== dados.resumo ||
-        existente.origemUrl !== (dados.origemUrl ?? null) ||
-        existente.versao !== dados.versao ||
-        existente.situacao !== dados.situacao ||
-        (existente.validoAte?.getTime() ?? null) !== (dados.validoAte?.getTime() ?? null)
-      if (!mudou) continue
-      // reimportar não apaga o histórico: a versão anterior fica guardada (K1)
-      await db.$transaction(async (tx) => {
+    const resultado = await db.$transaction(async (tx) => {
+      const chave = JSON.stringify(['conhecimento', it.chave, escopo.clienteId, escopo.projetoId])
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${chave}))`
+      const existente = await tx.itemDeConhecimento.findFirst({
+        where: { chave: it.chave, ...escopo },
+        select: {
+          id: true,
+          camada: true,
+          titulo: true,
+          resumo: true,
+          origemUrl: true,
+          versao: true,
+          situacao: true,
+          validoAte: true,
+          tipo: true,
+        },
+      })
+      if (existente) {
+        const mudou =
+          existente.camada !== dados.camada ||
+          existente.titulo !== dados.titulo ||
+          existente.resumo !== dados.resumo ||
+          existente.origemUrl !== dados.origemUrl ||
+          existente.versao !== dados.versao ||
+          existente.situacao !== dados.situacao ||
+          (dados.tipo !== undefined && existente.tipo !== dados.tipo) ||
+          (existente.validoAte?.getTime() ?? null) !== (dados.validoAte?.getTime() ?? null)
+        if (!mudou) return null
         await guardarVersao(tx, existente.id, { autorId: sujeito.usuarioId, motivo: 'importação' })
         await tx.itemDeConhecimento.update({ where: { id: existente.id }, data: dados })
-      })
-      atualizados++
-    } else {
-      await db.itemDeConhecimento.create({ data: { chave: it.chave, ...escopo, ...dados } })
-      criados++
-    }
+        return 'atualizado'
+      }
+      await tx.itemDeConhecimento.create({ data: { chave: it.chave, ...escopo, ...dados } })
+      return 'criado'
+    })
+    if (resultado === 'criado') criados++
+    if (resultado === 'atualizado') atualizados++
   }
   return { criados, atualizados }
 }

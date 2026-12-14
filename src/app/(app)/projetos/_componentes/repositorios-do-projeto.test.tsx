@@ -13,6 +13,7 @@ vi.mock('../actions', () => ({
   vincularRepositorioAction: vincularActionMock,
   desvincularRepositorioAction: desvincularActionMock,
   solicitarSincronizacaoAction: sincronizarActionMock,
+  salvarFichaDoRepositorioAction: vi.fn(),
 }))
 
 const situacaoBase: SituacaoDaIntegracao = {
@@ -40,6 +41,21 @@ describe('RepositoriosDoProjeto', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  test('mostra papel e ref no vínculo existente', () => {
+    render(
+      <RepositoriosDoProjeto
+        projetoId="p-1"
+        situacao={situacaoBase}
+        vinculados={[{ ...vinculado, papelTecnico: 'backend', refReferencia: 'release/v2' }]}
+        disponiveis={[]}
+      />,
+    )
+    expect(screen.getByText('Backend · release/v2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Editar ficha' }))
+    expect(screen.getByRole('combobox', { name: 'Papel técnico' })).toHaveValue('backend')
+    expect(screen.getByRole('textbox', { name: 'Ref de referência' })).toHaveValue('release/v2')
   })
 
   test('não configurada mostra a orientação e nenhum select', () => {

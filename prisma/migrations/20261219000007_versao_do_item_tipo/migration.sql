@@ -1,0 +1,1 @@
+ALTER TABLE "VersaoDoItem" ADD COLUMN "tipo" TEXT;

@@ -10,7 +10,7 @@ export async function guardarVersao(
 ): Promise<void> {
   const item = await tx.itemDeConhecimento.findUniqueOrThrow({
     where: { id: itemId },
-    select: { titulo: true, resumo: true, situacao: true, versao: true },
+    select: { titulo: true, resumo: true, situacao: true, versao: true, tipo: true },
   })
   const ultima = await tx.versaoDoItem.findFirst({
     where: { itemId },

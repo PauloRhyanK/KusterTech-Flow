@@ -29,6 +29,7 @@ export interface ResultadoItem {
   versao: string
   projetoId: string | null
   trecho: string
+  origemUrl?: string
 }
 
 export interface ResultadoTrecho {
@@ -53,17 +54,29 @@ function ondeEscopo(e: EscopoDoLeitor, alias: string): Prisma.Sql {
 export async function buscarConhecimento(
   s: Sujeito,
   consulta: string,
-  f: { projetoId?: string; incluirPropostas?: boolean },
+  f: { projetoId?: string; incluirPropostas?: boolean; somenteCapacidades?: boolean },
   agora: Date = new Date(),
 ): Promise<{ itens: ResultadoItem[]; trechos: ResultadoTrecho[] }> {
   exigirPermissao(s, 'conhecimento.ler')
   const q = consulta.trim().slice(0, 300)
   if (q === '') return { itens: [], trechos: [] }
   const escopo = await escopoDoLeitor(s)
+  if (f.projetoId && !escopo.global && !escopo.projetos.includes(f.projetoId)) {
+    return { itens: [], trechos: [] }
+  }
   const situacoes = f.incluirPropostas
     ? [...VISIVEIS_POR_PADRAO, ...PROPOSTAS]
     : VISIVEIS_POR_PADRAO
-  const porProjeto = f.projetoId ? Prisma.sql`AND i."projetoId" = ${f.projetoId}` : Prisma.empty
+  const porProjeto = f.projetoId
+    ? f.somenteCapacidades
+      ? Prisma.sql`AND (i."projetoId" = ${f.projetoId} OR i."projetoId" IS NULL)
+        AND (i."clienteId" IS NULL OR EXISTS (
+          SELECT 1 FROM "ProjetoCliente" pc
+          WHERE pc."projetoId" = ${f.projetoId} AND pc."clienteId" = i."clienteId"
+        ))`
+      : Prisma.sql`AND i."projetoId" = ${f.projetoId}`
+    : Prisma.empty
+  const soCapacidades = f.somenteCapacidades ? Prisma.sql`AND i.tipo = 'capacidade'` : Prisma.empty
   const porProjetoFonte = f.projetoId
     ? Prisma.sql`AND fo."projetoId" = ${f.projetoId}`
     : Prisma.empty
@@ -71,21 +84,26 @@ export async function buscarConhecimento(
   const destaqueSql = Prisma.sql`(websearch_to_tsquery('portuguese', ${q}) || ${consultaSql})`
 
   const itens = await db.$queryRaw<
-    (Omit<ResultadoItem, 'vigente'> & { clienteId: string | null })[]
+    (Omit<ResultadoItem, 'vigente' | 'origemUrl'> & {
+      clienteId: string | null
+      origemUrl: string | null
+    })[]
   >`
-    SELECT i.id, i.titulo, i.tipo, i.situacao, i.versao, i."projetoId", i."clienteId",
+    SELECT i.id, i.titulo, i.tipo, i.situacao, i.versao, i."projetoId", i."clienteId", i."origemUrl",
       ts_headline('portuguese', i.resumo, ${destaqueSql}, ${DESTAQUE}) AS trecho
     FROM "ItemDeConhecimento" i
     WHERE i.busca @@ ${consultaSql}
       AND i.situacao IN (${Prisma.join(situacoes)})
       AND (i."validoAte" IS NULL OR i."validoAte" > ${agora})
-      AND ${ondeEscopo(escopo, 'i')} ${porProjeto}
+      AND ${ondeEscopo(escopo, 'i')} ${porProjeto} ${soCapacidades}
     ORDER BY (i.situacao = 'confirmado') DESC, ts_rank(i.busca, ${consultaSql}) DESC, i."atualizadoEm" DESC
     LIMIT ${LIMITE}`
 
-  const trechos = await db.$queryRaw<
-    (ResultadoTrecho & { clienteId: string | null; projetoId: string | null })[]
-  >`
+  const trechos = f.somenteCapacidades
+    ? []
+    : await db.$queryRaw<
+        (ResultadoTrecho & { clienteId: string | null; projetoId: string | null })[]
+      >`
     SELECT fo.id AS "fonteId", fo.titulo AS "fonteTitulo", r.numero AS revisao, fr.pagina, fr."inicioSeg",
       fo."clienteId", fo."projetoId",
       ts_headline('portuguese', fr.texto, ${destaqueSql}, ${DESTAQUE}) AS trecho
@@ -121,6 +139,9 @@ export async function buscarConhecimento(
       versao: i.versao,
       projetoId: i.projetoId,
       trecho: i.trecho,
+      ...(i.tipo === 'capacidade' && i.origemUrl && /^https?:\/\//i.test(i.origemUrl)
+        ? { origemUrl: i.origemUrl }
+        : {}),
     })),
     trechos: trechosOk.map((t) => ({
       fonteId: t.fonteId,

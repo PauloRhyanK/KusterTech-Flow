@@ -104,6 +104,7 @@ export const itemParaImportarSchema = z
     camada: z.enum(CAMADAS),
     titulo: texto(200),
     resumo: texto(2000),
+    tipo: z.literal('capacidade').optional(),
     origemUrl: z.string().url().max(500).nullable().default(null),
     versao: texto(100),
     situacao: z.enum(SITUACOES).default('confirmado'),
