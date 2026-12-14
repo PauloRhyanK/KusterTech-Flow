@@ -48,6 +48,16 @@ describe('admissão Paperclip', () => {
     ).toBeNull()
   })
 
+  it('aceita HTTP só no nome interno do serviço na rede do Docker', () => {
+    expect(configurarPaperclip({ ...env, PAPERCLIP_URL: 'http://paperclip:3100' })?.url).toBe(
+      'http://paperclip:3100',
+    )
+    expect(
+      configurarPaperclip({ ...env, PAPERCLIP_URL: 'http://paperclip.example:3100' }),
+    ).toBeNull()
+    expect(configurarPaperclip({ ...env, PAPERCLIP_URL: 'http://outro:3100' })).toBeNull()
+  })
+
   it('repete a submissão com a mesma chave e o mesmo conteúdo após perder a resposta', async () => {
     const buscar = vi
       .fn<typeof fetch>()

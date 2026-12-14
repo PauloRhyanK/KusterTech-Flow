@@ -5,6 +5,8 @@ import { ErroDeDominio } from '@/lib/erros'
 const repositorioGitHub = /^[\w.-]+\/[\w.-]+$/
 const canalPaperclip = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*$/
 const LIMITE_ESCOPO = 4000
+/** HTTP simples só no loopback ou no nome do serviço na rede interna do Docker (nunca atravessa a rede da máquina). */
+const HOSTS_HTTP_INTERNOS = new Set(['127.0.0.1', 'paperclip'])
 
 export function configurarPaperclip(env: NodeJS.ProcessEnv = process.env) {
   const url = URL.parse(env.PAPERCLIP_URL ?? '')
@@ -19,7 +21,10 @@ export function configurarPaperclip(env: NodeJS.ProcessEnv = process.env) {
     url.search ||
     url.hash ||
     url.pathname !== '/' ||
-    !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
+    !(
+      url.protocol === 'https:' ||
+      (url.protocol === 'http:' && HOSTS_HTTP_INTERNOS.has(url.hostname))
+    ) ||
     !empresa.success ||
     !canal ||
     !canalPaperclip.test(canal) ||
