@@ -286,26 +286,18 @@ async function avaliarUma(fonte: FonteGitHub, l: Linha, agora: Date): Promise<bo
     )
     return false
   }
-  // F2a: o PR aprovado entra na fila do main; só o da vez de cada repositório mergeia, e só sobre o main
-  // que a verificação usou (o main andou: a verificação velha sai e o PR é verificado de novo)
+  // O PR legado aprovado entra na mesma fila. A D87 preserva a evidência do head
+  // quando a base muda. O GitHub continua responsável pelas regras de merge.
   const item = await entrarNaFila(l.id, l.repositorioId, numero, l.prUrl!, pr.head, l.externa)
   if (item.estado !== 'na_vez') return false
-  const main = await fonte.lerCabecaDoBranchPadrao(ref)
   const naVez = decidirNaVez({
     headDoPr: pr.head,
     headDoItem: item.headSha,
     estadoDoPr: pr.estado,
-    mainAtual: main.sha,
     verificacao: verificacaoDoGate(
       doHead('verificacao') as { codigo: number; shaBase?: string } | null,
     ),
   })
-  if (naVez === 'reverificar') {
-    await db.evidenciaDaEtapa.deleteMany({
-      where: { etapaId: l.id, tipo: 'verificacao', sha: pr.head },
-    })
-    return false
-  }
   if (naVez !== 'mergear') {
     if (naVez !== 'aguardar')
       await sairDaFila(item.id, naVez === 'devolver' ? 'devolvido' : 'cancelado', naVez)
@@ -745,7 +737,12 @@ export async function avaliarEtapasEmGates(
       prUrl: { not: null },
       revisao: { plano: { demanda: { encerrada: null } } },
     },
-    orderBy: { atualizadaEm: 'asc' },
+    // A tarefa anterior marca os repositórios dos webhooks. O ciclo também verifica os
+    // demais, para reconciliar atualizações sem webhook ou após reinício.
+    orderBy: [
+      { repositorio: { sincronizacaoSolicitadaEm: { sort: 'desc', nulls: 'last' } } },
+      { atualizadaEm: 'asc' },
+    ],
     include: {
       repositorio: { select: { githubId: true, instalacaoId: true, nomeCompleto: true } },
       evidencias: { select: { tipo: true, sha: true, dados: true } },

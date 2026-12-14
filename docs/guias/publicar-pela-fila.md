@@ -174,7 +174,7 @@ Quando o trabalho vem de uma **demanda** do Flow, a publicação já faz parte d
 
 ## D17 do plano mestre da Fábrica
 
-A opção inicial usa a mesma fila do main e o mesmo worker de publicação. A GitHub App integra o PR à base e solicita o merge nativo com a opção de bypass desativada. O Flow espera a confirmação do GitHub para marcar a etapa como mergeada. O workflow do projeto continua responsável pelo deploy autorizado, pelo agrupamento compatível e pela evidência da versão.
+A opção inicial usa a mesma fila do main e o mesmo worker de publicação. A GitHub App integra o PR à base e solicita o merge nativo com a opção de bypass desativada. O Flow espera a confirmação do GitHub para marcar a etapa como mergeada. A fila de publicação agrupa pedidos compatíveis e confirma a versão. O workflow de cada projeto realiza o deploy autorizado.
 
 - O piloto admite PR novo, de branch do próprio repositório, fora de rascunho, com `fila-direta` e aprovação vigente no GitHub. `FABRICA_FILA_MECANICA_REPOSITORIOS` deve conter apenas o repositório autorizado. Uma etapa já admitida mantém a política registrada. Sem a opção de ambiente, etapas mecânicas em andamento ficam pausadas.
 - Antes de habilitar, confira as regras nativas do destino. A branch padrão deve exigir aprovação vigente para alterações enviadas e checks de qualidade de fonte independente do selo `fabrica/fila`, com a base atualizada. No repositório piloto, restrinja a operação a um destino de merge. A API de PR recebe o SHA esperado do head, sem condição atômica para a branch-alvo. Valide essa restrição no repositório descartável antes da ativação.

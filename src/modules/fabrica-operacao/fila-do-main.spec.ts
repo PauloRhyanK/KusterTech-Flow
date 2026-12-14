@@ -40,7 +40,6 @@ describe('decidirNaVez', () => {
     headDoPr: HEAD,
     headDoItem: HEAD,
     estadoDoPr: 'ABERTO' as const,
-    mainAtual: MAIN,
     verificacao: { codigo: 0, shaBase: MAIN } as { codigo: number; shaBase?: string } | null,
   }
 

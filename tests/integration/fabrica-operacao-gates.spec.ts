@@ -48,7 +48,9 @@ class FonteFalsa {
   /** package.json por sha (E14b): base = branch padrão. */
   pacotes: Record<string, string | null> = {}
   main = 'b'.repeat(40)
+  leiturasDaBase = 0
   async lerCabecaDoBranchPadrao() {
+    this.leiturasDaBase++
     return { branch: 'main', sha: this.main }
   }
   async lerArquivoBinario(_ref: unknown, _caminho: string, sha: string) {
@@ -781,6 +783,7 @@ describe('fila do main (F2a)', () => {
     f.main = OUTRO_MAIN
     await verificacao(etapaId, SHA)
     await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.leiturasDaBase).toBe(0)
     expect(f.merges).toEqual([{ numero: 7, head: SHA }])
   })
 

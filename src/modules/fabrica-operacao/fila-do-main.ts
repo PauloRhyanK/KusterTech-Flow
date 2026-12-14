@@ -31,15 +31,13 @@ export function promover(itens: readonly ItemParaPromover[]): string[] {
   return [...primeiro.values()].map((i) => i.id)
 }
 
-export type DecisaoNaVez =
-  'mergear' | 'reverificar' | 'aguardar' | 'devolver' | 'cancelar' | 'ja_mergeado'
+export type DecisaoNaVez = 'mergear' | 'aguardar' | 'devolver' | 'cancelar' | 'ja_mergeado'
 
 export type EntradaNaVez = {
   /** Head atual do PR no GitHub; null quando o PR sumiu. */
   headDoPr: string | null
   headDoItem: string
   estadoDoPr: 'ABERTO' | 'FECHADO' | 'MERGEADO'
-  mainAtual: string
   /** Evidência de verificação do `headDoItem`; sem `shaBase` = worker antigo. */
   verificacao: { codigo: number; shaBase?: string } | null
 }
