@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test'
 
 const GRUPOS = [
-  { rotulo: 'Trabalho', itens: ['Início', 'Decidir', 'Demandas', 'Publicação', 'Fábrica'] },
+  {
+    rotulo: 'Trabalho',
+    itens: ['Início', 'Decidir', 'Demandas', 'Tickets', 'Publicação', 'Fábrica'],
+  },
   { rotulo: 'Cadastro', itens: ['Clientes', 'Projetos', 'Máquinas'] },
 ]
 const ITENS = GRUPOS.flatMap((g) => g.itens)
@@ -9,6 +12,7 @@ const ROTAS: Record<string, string> = {
   Início: '/',
   Decidir: '/decidir',
   Demandas: '/demandas',
+  Tickets: '/tickets',
   Publicação: '/publicacao',
   Fábrica: '/fabrica',
   Clientes: '/clientes',
@@ -34,7 +38,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page).toHaveURL(/\/$/)
 })
 
-test('menu lateral mostra os grupos Trabalho e Cadastro, os oito itens e Configurações no rodapé', async ({
+test('menu lateral mostra os grupos Trabalho e Cadastro, os itens e Configurações no rodapé', async ({
   page,
   isMobile,
 }) => {

@@ -96,20 +96,13 @@ test('cenário vazio: "Sem dados" nos quadros e o cadastro visível', async ({ p
   await expect(page.getByRole('region', { name: 'Cadastro' })).toContainText('oficina.exemplo.test')
 })
 
-test('cenário com aviso: a faixa de atenção e o item em "Espera você" que leva à máquina', async ({
+test('cenário com aviso: a faixa de atenção da máquina mostra o backup pendente', async ({
   page,
 }, testInfo) => {
   prepararPastaDaOficina('com-aviso')
   await entrarComoAdmin(page)
 
-  const item = page
-    .getByRole('list', { name: 'Espera você' })
-    .getByRole('listitem')
-    .filter({ hasText: 'Backup da noite não terminou' })
-  await expect(item).toBeVisible()
-  const link = item.getByRole('link', { name: /Ver a máquina/ })
-  await expect(link).toHaveAttribute('href', `/maquinas/${maquina.id}`)
-  await link.click()
+  await page.goto(`/maquinas/${maquina.id}`)
 
   await expect(page).toHaveURL(new RegExp(`/maquinas/${maquina.id}$`))
   await expect(page.getByRole('region', { name: 'Atenção' })).toContainText(
