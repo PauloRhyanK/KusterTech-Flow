@@ -69,6 +69,7 @@ test('projeto sem atividade mostra o estado vazio no Desenvolvimento', async ({
   await page.goto(`/projetos/${projeto.id}/desenvolvimento`)
   const secao = page.getByRole('region', { name: 'Atividade do projeto' })
   await expect(secao).toBeVisible()
+  await expect(secao.getByText('Nenhum PR mergeado neste projeto.')).toBeVisible()
   await expect(secao.getByRole('list', { name: 'Últimos merges' })).toHaveCount(0)
   if (testInfo.project.name === 'mobile') expect(await semRolagemHorizontal(page)).toBe(true)
 })
