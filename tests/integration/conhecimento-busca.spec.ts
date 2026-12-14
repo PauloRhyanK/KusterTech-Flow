@@ -212,8 +212,13 @@ describe('busca do conhecimento (K1)', () => {
       situacao: 'confirmado',
       versao: '1',
     }
-    await importarConhecimento(admin, [{ ...base, tipo: 'decisao' }])
     await importarConhecimento(admin, [{ ...base, tipo: 'capacidade' }])
+    // o importador só aceita capacidade; o tipo anterior vem de um item que já existia como decisão
+    await db.itemDeConhecimento.updateMany({
+      where: { chave: 'regra-x' },
+      data: { tipo: 'decisao' },
+    })
+    await importarConhecimento(admin, [{ ...base, tipo: 'capacidade', titulo: 'Regra X v2' }])
     const item = await db.itemDeConhecimento.findFirstOrThrow({ where: { chave: 'regra-x' } })
     expect(item.tipo).toBe('capacidade')
     const versoes = await db.versaoDoItem.findMany({ where: { itemId: item.id } })
