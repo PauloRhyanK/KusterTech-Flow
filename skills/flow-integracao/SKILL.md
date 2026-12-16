@@ -42,7 +42,7 @@ O `jq --arg` escapa aspas e barras do resumo, então ele não injeta campos. Sem
 
 ## Entrega e merge
 
-PR normal, de branch isolada, com a evidência da verificação no corpo. Nunca `git push` em `main` nem merge que ignore checks ou regras do repositório. Se o repositório adota a fila da Fábrica, abra o PR com o rótulo `fila` e deixe a fila verificar e mergear.
+PR normal, de branch isolada, com a evidência da verificação no corpo. Nunca `git push` em `main` nem merge que ignore checks ou regras do repositório. Se o repositório adota a fila da Fábrica, revise o próprio diff e abra o PR com o rótulo `fila-direta`: a fila mergeia sem revisor de IA. Use `fila` (a Fábrica revisa) só quando o dono pedir, ou em mudança de dinheiro, permissões ou login, migration de banco ou exclusão de dados.
 
 ## Capacidades reutilizáveis
 
