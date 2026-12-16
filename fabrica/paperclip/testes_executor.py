@@ -67,6 +67,38 @@ class ExecutorPaperclipTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pacote_da_tarefa(issue, EMPRESA, "flow", repos, bytes(32))
 
+    def _renovacoes(self, respostas, relogio):
+        """Roda uma reserva em que `rodar` renova uma vez; devolve o que a renovação respondeu."""
+        visto = []
+        api = Mock(side_effect=respostas)
+        claim = {"issue": {"id": TAREFA}, "claimEpoch": 3, "claimToken": "teste"}
+        with patch.object(executor.time, "monotonic", side_effect=relogio):
+            executar_reserva(api, claim, lambda renovar: visto.append(renovar()), CHAVE)
+        return visto
+
+    def test_uma_renovacao_lenta_nao_perde_a_reserva_que_ainda_vale(self):
+        for status in (0, 503):
+            with self.subTest(status=status):
+                respostas = [(200, None), (status, None), (200, None), (200, None)]
+                self.assertEqual(self._renovacoes(respostas, iter([0, 1, 5, 9, 10, 11, 12])), [True])
+
+    def test_falha_de_rede_alem_da_validade_perde_a_reserva(self):
+        respostas = [(200, None), (0, None)]
+        self.assertEqual(self._renovacoes(respostas, iter([0, 0, 25, 26, 27])), [False])
+
+    def test_falhas_seguidas_nao_estendem_a_validade(self):
+        visto = []
+        api = Mock(side_effect=[(200, None), (503, None), (503, None)])
+        claim = {"issue": {"id": TAREFA}, "claimEpoch": 3, "claimToken": "teste"}
+        with patch.object(executor.time, "monotonic", side_effect=iter([0, 1, 5, 6, 24, 25])):
+            executar_reserva(api, claim, lambda renovar: visto.extend([renovar(), renovar()]), CHAVE)
+        self.assertEqual(visto, [True, False])
+
+    def test_conexao_derrubada_conta_como_falha_de_rede(self):
+        with patch.object(executor, "build_opener") as abridor:
+            abridor.return_value.open.side_effect = ConnectionResetError()
+            self.assertEqual(executor.cliente("https://paperclip.local", "x")("/a", {}), (0, None))
+
     def test_perda_da_reserva_na_ultima_renovacao_impede_resultado(self):
         api = Mock(side_effect=[(200, None), (409, None)])
         rodar = Mock(return_value={"resumo": "ok"})
