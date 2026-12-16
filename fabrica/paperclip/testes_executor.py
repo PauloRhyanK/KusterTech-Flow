@@ -82,6 +82,34 @@ class ExecutorPaperclipTest(unittest.TestCase):
         self.assertEqual(rota, f"/issues/{TAREFA}/claim/complete")
         self.assertEqual(dados["claimEpoch"], 3)
 
+    def test_perfil_le_o_codex_do_projeto_sem_permitir_escrita(self):
+        # ".codex" é pasta protegida pelo Codex: negar quebra o sandbox (bwrap) antes da sessão abrir.
+        perfil = " ".join(executor.perfil_de_permissoes("/repo/.git"))
+        self.assertIn('".codex"="read"', perfil)
+        self.assertNotIn('".codex"="deny"', perfil)
+        self.assertIn('"~/.codex"="deny"', perfil)
+
+    def test_copia_as_dependencias_do_checkout_de_referencia(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            origem, destino = Path(raiz, "origem"), Path(raiz, "destino")
+            for pasta in ("node_modules/a", "front/node_modules/b", "solta/node_modules/c"):
+                (origem / pasta).mkdir(parents=True)
+            (origem / "front/node_modules/b/x.js").write_text("x")
+            (destino / "front").mkdir(parents=True)
+            self.assertTrue(executor.copiar_dependencias(origem, destino, lambda: True))
+            self.assertEqual((destino / "front/node_modules/b/x.js").read_text(), "x")
+            self.assertTrue((destino / "node_modules/a").is_dir())
+            self.assertFalse((destino / "solta").exists())
+
+    def test_copia_interrompida_pela_perda_da_reserva(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            origem, destino = Path(raiz, "origem"), Path(raiz, "destino")
+            (origem / "node_modules").mkdir(parents=True)
+            destino.mkdir()
+            with patch.object(executor.subprocess.Popen, "wait",
+                              side_effect=[executor.subprocess.TimeoutExpired("cp", 4), 0]):
+                self.assertFalse(executor.copiar_dependencias(origem, destino, lambda: False))
+
     def _rodar(self, alterados=(), commit=b"base", vinculos=(200,), renovar=None):
         """Roda `rodar_tarefa` com git, Codex e Flow simulados; devolve (resultado, conferir)."""
         def git(pasta, *args):

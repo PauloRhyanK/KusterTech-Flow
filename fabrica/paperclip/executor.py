@@ -21,7 +21,7 @@ from uuid import UUID
 PROTOCOLO = "flow.paperclip.v1"
 MODELO = "gpt-5.6-luna"
 RESERVA_SEGUNDOS = 30
-TETO_SEGUNDOS = 90
+TETO_SEGUNDOS = 600
 ESQUEMA_RESULTADO = {
     "type": "object",
     "additionalProperties": False,
@@ -166,13 +166,33 @@ def perfil_de_permissoes(git_comum, ecc_tdd=None):
         "-c", 'default_permissions="fabrica-paperclip"',
         "-c", (
             'permissions.fabrica-paperclip.filesystem={":minimal"="read",":tmpdir"="write",'
-            '":workspace_roots"={"."="write",".git"="read",".agents"="read",".codex"="deny",'
+            '":workspace_roots"={"."="write",".git"="read",".agents"="read",".codex"="read",'
             '".env"="deny",".env.local"="deny"},'
             f'{caminhos},"/proc"="deny","~/.codex"="deny","~/.ssh"="deny"'
             '}'
         ),
         "-c", "permissions.fabrica-paperclip.network.enabled=false",
     ]
+
+
+def copiar_dependencias(origem, destino, renovar):
+    """Copia os node_modules do checkout de referência: a execução não tem rede para instalar."""
+    for fonte in [origem / "node_modules", *origem.glob("*/node_modules")]:
+        alvo = destino / fonte.relative_to(origem)
+        if not fonte.is_dir() or not alvo.parent.is_dir() or alvo.exists():
+            continue
+        with subprocess.Popen(["cp", "-a", str(fonte), str(alvo)]) as copia:
+            while True:
+                try:
+                    codigo = copia.wait(timeout=4)
+                    break
+                except subprocess.TimeoutExpired:
+                    if not renovar():
+                        copia.kill()
+                        return False
+        if codigo:
+            raise ValueError("Não foi possível copiar as dependências para a worktree.")
+    return True
 
 
 def codex(pasta, escopo, renovar, ecc_tdd):
@@ -217,7 +237,7 @@ def codex(pasta, escopo, renovar, ecc_tdd):
                 processo.wait(timeout=4)
             except subprocess.TimeoutExpired:
                 if time.monotonic() - inicio >= TETO_SEGUNDOS:
-                    raise ValueError("O executor atingiu o teto de 90 segundos.")
+                    raise ValueError("O executor atingiu o teto de 10 minutos.")
                 if not renovar():
                     return None, {}
     finally:
@@ -276,7 +296,7 @@ def rodar_tarefa(issue, epoch, renovar, args, repositorios):
     worktree = pai / "checkout"
     base = git(origem, "rev-parse", "--verify", "origin/HEAD").strip()
     git(origem, "worktree", "add", "--detach", str(worktree), base.decode())
-    if not renovar():
+    if not copiar_dependencias(Path(origem), worktree, renovar) or not renovar():
         return None
     resposta, metricas = codex(worktree, pacote["escopo"], renovar, args.ecc_tdd)
     if resposta is None or not renovar():
@@ -284,7 +304,7 @@ def rodar_tarefa(issue, epoch, renovar, args, repositorios):
     if git(worktree, "rev-parse", "HEAD").strip() != base:
         raise ValueError("A execução mudou o commit da worktree.")
     arquivos = (git(worktree, "diff", "--name-only", "-z", "HEAD")
-                + git(worktree, "ls-files", "-z", "-o", "--exclude-standard")).split(b"\0")
+                + git(worktree, "ls-files", "-z", "-o", "--exclude-standard", "--exclude=node_modules")).split(b"\0")
     alterados = [os.fsdecode(a) for a in arquivos if a]
     if len(alterados) > 80:
         raise ValueError("O diff excedeu o escopo de uma correção pequena.")
