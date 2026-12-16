@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -62,7 +63,7 @@ def cliente(url, token):
                 return resposta.status, json.load(resposta) if resposta.status != 204 else None
         except HTTPError as erro:
             return erro.code, None
-        except (URLError, TimeoutError, ValueError):
+        except (URLError, OSError, HTTPException, ValueError):
             return 0, None
 
     return chamar
