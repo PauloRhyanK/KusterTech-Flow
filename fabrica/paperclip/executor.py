@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -175,12 +176,15 @@ def perfil_de_permissoes(git_comum, ecc_tdd=None):
     ]
 
 
-def copiar_dependencias(origem, destino, renovar):
+def copiar_dependencias(origem, destino, renovar, copiadas):
     """Copia os node_modules do checkout de referência: a execução não tem rede para instalar."""
     for fonte in [origem / "node_modules", *origem.glob("*/node_modules")]:
         alvo = destino / fonte.relative_to(origem)
         if not fonte.is_dir() or not alvo.parent.is_dir() or alvo.exists():
             continue
+        if not renovar():
+            return False
+        copiadas.append(alvo)
         with subprocess.Popen(["cp", "-a", str(fonte), str(alvo)]) as copia:
             while True:
                 try:
@@ -296,8 +300,18 @@ def rodar_tarefa(issue, epoch, renovar, args, repositorios):
     worktree = pai / "checkout"
     base = git(origem, "rev-parse", "--verify", "origin/HEAD").strip()
     git(origem, "worktree", "add", "--detach", str(worktree), base.decode())
-    if not copiar_dependencias(Path(origem), worktree, renovar) or not renovar():
-        return None
+    copiadas = []
+    try:
+        if not copiar_dependencias(Path(origem), worktree, renovar, copiadas) or not renovar():
+            return None
+        return executar_na_worktree(issue, epoch, renovar, args, pacote, pai, worktree, base)
+    finally:
+        # Só o diff é a entrega; guardar as cópias encheria o disco.
+        for alvo in copiadas:
+            shutil.rmtree(alvo, ignore_errors=True)
+
+
+def executar_na_worktree(issue, epoch, renovar, args, pacote, pai, worktree, base):
     resposta, metricas = codex(worktree, pacote["escopo"], renovar, args.ecc_tdd)
     if resposta is None or not renovar():
         return None
