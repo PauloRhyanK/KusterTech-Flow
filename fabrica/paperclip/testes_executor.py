@@ -90,7 +90,7 @@ class ExecutorPaperclipTest(unittest.TestCase):
         visto = []
         api = Mock(side_effect=[(200, None), (503, None), (503, None)])
         claim = {"issue": {"id": TAREFA}, "claimEpoch": 3, "claimToken": "teste"}
-        with patch.object(executor.time, "monotonic", side_effect=iter([0, 1, 5, 24, 25])):
+        with patch.object(executor.time, "monotonic", side_effect=iter([0, 1, 5, 6, 24, 25])):
             executar_reserva(api, claim, lambda renovar: visto.extend([renovar(), renovar()]), CHAVE)
         self.assertEqual(visto, [True, False])
 
