@@ -22,6 +22,7 @@ from uuid import UUID
 PROTOCOLO = "flow.paperclip.v1"
 MODELO = "gpt-5.6-luna"
 RESERVA_SEGUNDOS = 30
+FOLGA_DA_RESERVA = 10
 TETO_SEGUNDOS = 600
 ESQUEMA_RESULTADO = {
     "type": "object",
@@ -97,13 +98,21 @@ def executar_reserva(api, claim, rodar, chave):
     rota = f"/issues/{UUID(claim['issue']['id'])}/claim/"
     titular = {"claimToken": claim["claimToken"], "claimEpoch": claim["claimEpoch"]}
     vigente = True
+    confirmada = time.monotonic()
 
     def renovar():
-        nonlocal vigente
+        nonlocal vigente, confirmada
         if not vigente:
             return False
+        pedida = time.monotonic()
         status, _ = api(rota + "renew", {**titular, "leaseSec": RESERVA_SEGUNDOS})
-        vigente = status == 200
+        if status == 200:
+            confirmada = pedida
+        elif status == 0 or status >= 500:
+            # Resposta lenta ou instável não é recusa: a reserva confirmada ainda vale.
+            vigente = time.monotonic() - confirmada < RESERVA_SEGUNDOS - FOLGA_DA_RESERVA
+        else:
+            vigente = False
         return vigente
 
     if not renovar():
