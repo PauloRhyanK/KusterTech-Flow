@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # PR roda só o rápido (formatação, lint, tipos e unitários); integração, build e E2E rodam no push em main.
   qualidade:
     name: Qualidade
     runs-on: ubuntu-latest
@@ -68,21 +69,25 @@ jobs:
         run: pnpm test
 
       - name: Testes de integração
+        if: github.event_name == 'push'
         run: pnpm test:integration
 
       - name: Build de produção
+        if: github.event_name == 'push'
         run: pnpm build
 
       - name: Instalar navegador do Playwright
+        if: github.event_name == 'push'
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Testes E2E
+        if: github.event_name == 'push'
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kustertech_flow_test
         run: pnpm e2e
 
       - name: Publicar capturas E2E
-        if: always()
+        if: always() && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: capturas-e2e
@@ -91,7 +96,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publicar relatório do Playwright
-        if: always()
+        if: always() && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
