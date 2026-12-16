@@ -82,6 +82,51 @@ class ExecutorPaperclipTest(unittest.TestCase):
         self.assertEqual(rota, f"/issues/{TAREFA}/claim/complete")
         self.assertEqual(dados["claimEpoch"], 3)
 
+    def test_perfil_le_o_codex_do_projeto_sem_permitir_escrita(self):
+        # ".codex" é pasta protegida pelo Codex: negar quebra o sandbox (bwrap) antes da sessão abrir.
+        perfil = " ".join(executor.perfil_de_permissoes("/repo/.git"))
+        self.assertIn('".codex"="read"', perfil)
+        self.assertNotIn('".codex"="deny"', perfil)
+        self.assertIn('"~/.codex"="deny"', perfil)
+
+    def test_copia_as_dependencias_do_checkout_de_referencia(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            origem, destino = Path(raiz, "origem"), Path(raiz, "destino")
+            for pasta in ("node_modules/a", "front/node_modules/b", "solta/node_modules/c"):
+                (origem / pasta).mkdir(parents=True)
+            (origem / "front/node_modules/b/x.js").write_text("x")
+            (destino / "front").mkdir(parents=True)
+            renovar = Mock(return_value=True)
+            copiadas = []
+            self.assertTrue(executor.copiar_dependencias(origem, destino, renovar, copiadas))
+            self.assertEqual(renovar.call_count, len(copiadas))
+            self.assertEqual(sorted(copiadas), [destino / "front/node_modules", destino / "node_modules"])
+            self.assertEqual((destino / "front/node_modules/b/x.js").read_text(), "x")
+            self.assertTrue((destino / "node_modules/a").is_dir())
+            self.assertFalse((destino / "solta").exists())
+
+    def test_copia_interrompida_pela_perda_da_reserva(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            origem, destino = Path(raiz, "origem"), Path(raiz, "destino")
+            (origem / "node_modules").mkdir(parents=True)
+            destino.mkdir()
+            copiadas = []
+            self.assertFalse(executor.copiar_dependencias(origem, destino, lambda: False, copiadas))
+            self.assertFalse((destino / "node_modules").exists())
+
+    def test_apaga_as_dependencias_copiadas_mesmo_quando_a_execucao_falha(self):
+        def copiar(origem, destino, renovar, copiadas):
+            alvo = destino / "node_modules"
+            alvo.mkdir(parents=True)
+            copiadas.append(alvo)
+            return True
+
+        with patch.object(executor, "copiar_dependencias", side_effect=copiar), \
+                patch.object(executor.shutil, "rmtree") as apagar:
+            with self.assertRaisesRegex(ValueError, "commit"):
+                self._rodar(alterados=["src/a.ts"], commit=b"outro")
+        self.assertIn("node_modules", [Path(c.args[0]).name for c in apagar.call_args_list])
+
     def _rodar(self, alterados=(), commit=b"base", vinculos=(200,), renovar=None):
         """Roda `rodar_tarefa` com git, Codex e Flow simulados; devolve (resultado, conferir)."""
         def git(pasta, *args):
