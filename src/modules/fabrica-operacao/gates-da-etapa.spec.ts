@@ -46,6 +46,23 @@ describe('decidirGates', () => {
     arquivos: ['src/a.ts'],
   }
 
+  test('com o CI só informando (fila-direta), vermelho ou pendente não seguram o merge', () => {
+    for (const ci of ['vermelho', 'pendente'] as const) {
+      expect(decidirGates({ ...base, ci, ciSoInforma: true }).decisao, ci).toBe('mergear')
+      expect(decidirGates({ ...base, ci }).decisao, ci).not.toBe('mergear')
+    }
+  })
+
+  test('com o CI só informando, arquivo protegido continua pedindo o dono', () => {
+    const r = decidirGates({
+      ...base,
+      ci: 'vermelho',
+      ciSoInforma: true,
+      arquivos: ['.github/workflows/ci.yml'],
+    })
+    expect(r.decisao).toBe('humano')
+  })
+
   test('verificação e revisão verdes sem CI mergeiam (CI opcional)', () => {
     expect(decidirGates(base).decisao).toBe('mergear')
   })
