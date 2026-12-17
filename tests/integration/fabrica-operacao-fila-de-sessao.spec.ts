@@ -1090,6 +1090,36 @@ describe('rótulo fila-direta: a sessão já revisou (D89)', () => {
     expect(f.rotulosRemovidos).toEqual([])
   })
 
+  test('o que já esperava correção só por CI vermelho volta aos gates e mergeia', async () => {
+    const f = new FonteFalsa()
+    f.direto = true
+    f.ci = 'failure'
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await db.etapaOperacional.update({
+      where: { id: e!.id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'CI vermelho' },
+    })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect(await ler(e!.id)).toMatchObject({ estado: 'aguardando_gates', motivo: null })
+    await evidencia(e!.id, 'verificacao', { codigo: 0, shaBase: MAIN })
+    await avaliarEtapasEmGates(como(f), AGORA)
+    expect(f.merges).toEqual([{ numero: 12, head: SHA }])
+  })
+
+  test('correção pedida por outro motivo não volta aos gates sozinha', async () => {
+    const f = new FonteFalsa()
+    f.direto = true
+    await receberPrsDeSessao(como(f), AGORA)
+    const [e] = await db.etapaOperacional.findMany({ where: { externa: true } })
+    await db.etapaOperacional.update({
+      where: { id: e!.id },
+      data: { estado: 'pendente', correcoes: 1, motivo: 'conflito com o main' },
+    })
+    await receberPrsDeSessao(como(f), AGORA)
+    expect((await ler(e!.id)).estado).toBe('pendente')
+  })
+
   test('no rótulo fila o CI vermelho continua barrando o merge', async () => {
     const f = new FonteFalsa()
     f.ci = 'failure'

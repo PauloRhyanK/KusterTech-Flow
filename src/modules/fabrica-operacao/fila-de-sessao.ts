@@ -121,7 +121,10 @@ export async function receberPrsDeSessao(
         const direto = numerosDiretos.has(pr.numero)
         try {
           if (await receberUm(fonte, repo, repo.projetoId!, pr, agora, direto, mecanica)) entraram++
-          if (direto) await aprovarPelaSessao(pr)
+          if (direto) {
+            await retomarAParadaSoPorCi(pr)
+            await aprovarPelaSessao(pr)
+          }
         } catch (erro) {
           log.warn(
             { pr: pr.urlHtml, erro: resumirErroParaLog(erro) },
@@ -137,6 +140,27 @@ export async function receberPrsDeSessao(
     }
   }
   return { entraram }
+}
+
+/** D100: o PR direto que esperava correção só por CI vermelho volta aos gates, onde o CI já não segura. */
+async function retomarAParadaSoPorCi(pr: PrComRotulo): Promise<void> {
+  await db.etapaOperacional.updateMany({
+    where: {
+      externa: true,
+      prUrl: pr.urlHtml,
+      estado: 'pendente',
+      motivo: 'CI vermelho',
+      revisao: { OR: [{ politica: null }, { politica: { not: POLITICA_DA_FILA_MECANICA } }] },
+    },
+    data: {
+      estado: 'aguardando_gates',
+      headSha: pr.head,
+      branch: pr.branch,
+      motivo: null,
+      pedidoDeCorrecao: null,
+      proximaTentativaEm: null,
+    },
+  })
 }
 
 /**
