@@ -23,12 +23,15 @@ export const ROTULO_DA_FILA = 'fila'
  * uns trem rápido que a sessão já revisou e tem que ficar demorando"). O rótulo `fila-direta` grava a revisão
  * como aprovada pela sessão no head do PR; o resto da fila continua valendo (conflito com o main, arquivo
  * protegido que só o dono libera, merge pela App).
+ *
+ * D100 (dono, 16/12/2026: "não quero que a fila teste tudo, só que organize a ordem das coisas e deixa subir
+ * sozinho"): no `fila-direta` o CI não segura nem reprova. O rótulo `fila` continua esperando o CI verde.
  */
 export const ROTULO_DIRETO = 'fila-direta'
 /** A evidência de revisão que o rótulo direto grava (o gate lê `resultado`; `origem` fica para a auditoria). */
 export const REVISAO_DA_SESSAO = { resultado: 'aprovado', achados: [], origem: 'sessao' } as const
 export const COMENTARIO_DE_ENTRADA_DIRETA =
-  'Entrou na fila da Fábrica pelo rótulo `fila-direta`: a sessão já revisou, então vai direto ao merge.'
+  'Entrou na fila da Fábrica pelo rótulo `fila-direta`: a sessão já revisou, então vai direto ao merge, sem esperar o CI.'
 export const CHAVE_DA_ETAPA_DA_SESSAO = 'pr-da-sessao'
 export const COMENTARIO_DE_ENTRADA =
   'Entrou na fila da Fábrica: verificação, revisão e merge pela fila.'

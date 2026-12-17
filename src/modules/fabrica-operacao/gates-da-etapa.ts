@@ -34,6 +34,8 @@ export const PROTEGIDOS_NO_MERGE: readonly string[] = [
 export interface EntradaDosGates {
   head: string
   ci: EstadoDoCi | null
+  /** D100: PR que a sessão revisou (`fila-direta`): o CI roda no GitHub, mas não segura nem reprova o merge. */
+  ciSoInforma?: boolean
   /** `saida`: o fim do que o comando escreveu, quando falhou (o worker já cortou e limpou). */
   verificacao: { codigo: number; saida?: unknown } | null
   revisao: { resultado: string; achados?: unknown; criterios?: unknown } | null
@@ -90,7 +92,7 @@ function decidirGatesSemAuditoria(e: EntradaDosGates): ResultadoDoGate {
   }
   return avaliarMerge({
     headSha: e.head,
-    ci: e.ci,
+    ci: e.ciSoInforma ? 'verde' : e.ci,
     verificacao: e.verificacao && { sha: e.head, codigo: e.verificacao.codigo },
     veredito: e.revisao && { ...e.revisao, sha: e.head },
     arquivos: e.arquivos,
