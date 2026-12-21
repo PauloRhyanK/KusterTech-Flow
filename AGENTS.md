@@ -1,5 +1,7 @@
 # KusterTech Flow — instruções para agentes executores
 
+> **Flow desligado por enquanto (21/12/2026).** Os serviços da oficina estão parados (banco e volumes preservados) e os repositórios não dependem mais dele. Para religar: na oficina, `sudo systemctl enable --now oficina-flow-atualizar.timer` e `docker compose -p kustertech-flow -f docker-compose.yml -f docker-compose.oficina.yml -f docker-compose.paperclip.yml start` em `~/flow`; depois reative a regra "Fila da Fábrica" da `main` de cada repositório.
+
 Este repositório é a **Central de Operações** da KusterTech (painel administrativo self-hosted). O contrato principal de engenharia está em [`CLAUDE.md`](CLAUDE.md): leia-o por inteiro antes de qualquer tarefa e siga a ordem de leitura das fontes de verdade que ele define (`docs/decisoes-aprovadas.md` → `docs/blueprint-ux-ui.md` → `docs/identidade-visual.md` → spec técnica em `docs/superpowers/specs/` → plano do incremento em `docs/superpowers/plans/` → seed). Este arquivo não replica esses documentos; ele só aponta para eles.
 
 ## Escopo
