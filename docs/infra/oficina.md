@@ -329,6 +329,27 @@ Os arquivos ficam em `~devops/flow`: `docker-compose.yml`, `docker-compose.ofici
 
 **Verificado ao vivo em 19/11/2026:** uma imagem quebrada publicada num registro local de teste foi recusada, a stack voltou para a imagem anterior, `/api/saude` seguiu respondendo e o aviso "Atualização do Flow falhou e foi revertida" apareceu no Início. O teste foi desfeito em seguida.
 
+### Religar em modo restrito
+
+O Flow volta só para receber relatos e triar tickets (D101). Sem as duas variáveis abaixo, ele se comporta como antes.
+
+- `FLOW_MODO_CONSULTA=1` (web e worker): só gravam a sessão, os sistemas conectados e a triagem. Toda outra ação da tela e rota por token responde "O Flow está em modo consulta".
+- `FLOW_WORKER_TAREFAS` (worker): a lista das tarefas que rodam, separadas por vírgula. Um nome que não existe, ou de módulo desligado, impede o worker de subir. Com o modo consulta ligado, a lista é obrigatória: vazia, o worker para na subida com uma mensagem que diz o que falta.
+
+No `.env`, deixe vazias `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, as `GLITCHTIP_*` e as `FLOW_TELEGRAM_*`: a importação de relatos não usa nenhuma. Não use o `docker-compose.paperclip.yml`.
+
+A lista do worker fica assim: `buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,limpar-arquivos-de-demandas`. A última não usa credencial: só apaga as mídias de demandas que já passaram dos 90 dias de guarda e as cópias interrompidas com mais de um dia.
+
+**Voltar a uma imagem de antes do modo restrito:** ela não conhece essas duas variáveis, então o worker rodaria tudo, inclusive publicações. Nesse caso, não suba o worker, e lembre que a `web` também volta a aceitar todas as escritas.
+
+Suba por partes, com `up`: primeiro `postgres`, depois a cópia de segurança do banco, `web` e, por último, `worker`.
+
+```bash
+docker compose -p kustertech-flow -f docker-compose.yml -f docker-compose.oficina.yml up -d postgres
+```
+
+O log do worker mostra "worker restrito a estas tarefas" com a lista. O atualizador automático fica desligado, e a regra "Fila da Fábrica" dos repositórios não é reativada.
+
 ### Comandos na imagem
 
 Os scripts rodam dentro da imagem, em `~devops/flow`, com o banco já migrado (`--no-deps` não sobe o `migrate` de novo):

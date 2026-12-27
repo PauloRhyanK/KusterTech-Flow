@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import { lerTextoComLimite } from '@/modules/demandas/recepcao-fabrica'
 import {
@@ -12,6 +13,8 @@ export const dynamic = 'force-dynamic'
 
 /** O worker manda o resultado da rodada da noite (a suíte inteira sobre o main de um repositório). */
 export async function POST(request: Request): Promise<NextResponse> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('fabrica-operacao')) return respostaDeApiNaoEncontrada()
   const { status, corpo } = await receberRodadaDaNoite(
     {
@@ -27,6 +30,8 @@ export async function POST(request: Request): Promise<NextResponse> {
 
 /** As rodadas que ficaram vermelhas: o worker roda de novo as que já receberam commit novo. */
 export async function GET(request: Request): Promise<NextResponse> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('fabrica-operacao')) return respostaDeApiNaoEncontrada()
   const { status, corpo } = await rodadasVermelhas(request.headers.get('authorization'))
   return NextResponse.json(corpo, { status })

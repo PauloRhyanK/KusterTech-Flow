@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { levarDemandaAoEstudio } from '@/modules/estudio/service'
 import {
@@ -87,6 +88,8 @@ async function decidir<T extends z.ZodRawShape>(
 }
 
 export async function encaminharAoPaperclipAction(_estado: EstadoDaDecisao, form: FormData) {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return decidir(
     form,
     { demandaId },
@@ -100,6 +103,8 @@ export async function aprovarDesenhoAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return decidir(form, { demandaId, versao }, 'aprovar o desenho', 'Desenho aprovado.', (s, d) =>
     aprovarDesenho(s, d.demandaId, d.versao),
   )
@@ -109,6 +114,8 @@ export async function pedirAjusteAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const texto = z
     .string({ error: 'Escreva o ajuste.' })
     .trim()
@@ -123,6 +130,8 @@ export async function decidirDestinoAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const destino = z.enum(['urgente', 'lote_da_noite', 'fila_de_agentes', 'orientada'], {
     error: 'Destino inválido.',
   })
@@ -135,6 +144,8 @@ export async function retomarDemandaAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const resposta = z
     .string({ error: 'Resposta inválida.' })
     .trim()
@@ -153,6 +164,8 @@ export async function concluirEtapaAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const chave = z.string().min(1, 'Etapa inválida.').max(60, 'Etapa inválida.')
   return decidir(form, { demandaId, chave }, 'concluir a etapa', 'Etapa concluída.', (s, d) =>
     concluirEtapaPeloPaulo(s, d.demandaId, d.chave),
@@ -163,6 +176,8 @@ export async function conferirTelasAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return decidir(form, { demandaId }, 'liberar a entrega', 'Telas conferidas.', (s, d) =>
     conferirTelasPeloPaulo(s, d.demandaId),
   )
@@ -172,6 +187,8 @@ export async function encerrarDemandaAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return decidir(form, { demandaId }, 'encerrar a demanda', 'Demanda encerrada.', (s, d) =>
     encerrarDemanda(s, d.demandaId),
   )
@@ -182,6 +199,8 @@ export async function levarAoEstudioAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('estudio')
   const sessao = await exigirSessao()
   const parse = z.object({ demandaId }).safeParse({ demandaId: form.get('demandaId') })
@@ -203,6 +222,8 @@ export async function conferirNoArAction(
   demandaIdBruto: string,
   chaveBruta: string,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = z.object({ demandaId, chave: chaveDaParte }).safeParse({
     demandaId: demandaIdBruto,
@@ -220,6 +241,8 @@ export async function conferirNoArAction(
 
 /** "Conferi, funciona": tira a ressalva da demanda publicada com aviso da Fábrica. */
 export async function conferirRessalvaAction(demandaIdBruto: string): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = demandaId.safeParse(demandaIdBruto)
   if (!parse.success) return { erro: 'Demanda inválida.' }
@@ -237,6 +260,8 @@ export async function desfazerConferenciaAction(
   demandaIdBruto: string,
   chaveBruta: string | null,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = z
     .object({ demandaId, chave: chaveDaParte.nullable() })
@@ -258,6 +283,8 @@ export async function alterarFilaDaDemandaAction(
   _estado: EstadoDaDecisao,
   form: FormData,
 ): Promise<EstadoDaDecisao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = z
     .object({

@@ -2,6 +2,7 @@ import { cancelarEtapasDeDemandasEncerradas } from '@/modules/fabrica-operacao/s
 import { aplicarOrcamentos } from '@/modules/fabrica-operacao/orcamento-service'
 import { voltarTravasDeAmbiente } from '@/modules/fabrica-operacao/ambiente-service'
 import { log } from '@/lib/log'
+import { modoConsulta } from '@/lib/modo-consulta'
 import { modulosAtivos, type ModuloId } from '@/lib/modulos'
 import { sincronizarExecucoesWarren } from '@/modules/desenvolvimento/sincronizacao'
 import { sincronizarDeployments } from '@/modules/ambientes/deployments'
@@ -48,11 +49,48 @@ export interface TarefaDoWorker {
   executar(agora: Date): Promise<void>
 }
 
+export class ErroDeConfiguracaoDoWorker extends Error {}
+
+/**
+ * FLOW_WORKER_TAREFAS (D101): nomes separados por vírgula; só eles rodam, na ordem do ciclo. Sem a variável, todas.
+ * Nome que não existe, ou de módulo desligado, impede o worker de subir: uma lista errada nunca vira "todas". Pelo
+ * mesmo motivo, o modo consulta exige a lista: esquecê-la religaria a publicação e a Fábrica.
+ */
+function somentePermitidas(
+  tarefas: readonly TarefaDoWorker[],
+  env: NodeJS.ProcessEnv,
+): readonly TarefaDoWorker[] {
+  const lista = env.FLOW_WORKER_TAREFAS
+  if (!lista?.trim()) {
+    if (!modoConsulta(env)) return tarefas
+    throw new ErroDeConfiguracaoDoWorker(
+      'FLOW_MODO_CONSULTA está ligado e FLOW_WORKER_TAREFAS está vazia: diga quais tarefas o worker pode rodar',
+    )
+  }
+  const permitidas = new Set(
+    lista
+      .split(',')
+      .map((nome) => nome.trim())
+      .filter((nome) => nome !== ''),
+  )
+  if (permitidas.size === 0) {
+    throw new ErroDeConfiguracaoDoWorker('FLOW_WORKER_TAREFAS não traz nenhum nome de tarefa')
+  }
+  const existentes = new Set(tarefas.map((t) => t.nome))
+  const desconhecidas = [...permitidas].filter((nome) => !existentes.has(nome))
+  if (desconhecidas.length > 0) {
+    throw new ErroDeConfiguracaoDoWorker(
+      `Tarefa desconhecida ou de módulo desligado em FLOW_WORKER_TAREFAS: ${desconhecidas.join(', ')}`,
+    )
+  }
+  return tarefas.filter((t) => permitidas.has(t.nome))
+}
+
 export function criarTarefasDoCiclo(d: {
   obterFonte: () => FonteGitHub | null
   intervaloMs: number
   ativos?: ReadonlySet<ModuloId>
-  /** Ambiente do worker; o Canvas só sincroniza com DOOP_URL_INTERNA e DOOP_CHAVE (D85). */
+  /** Ambiente do worker: FLOW_WORKER_TAREFAS (D101) e, para o Canvas, DOOP_URL_INTERNA e DOOP_CHAVE (D85). */
   env?: NodeJS.ProcessEnv
 }): readonly TarefaDoWorker[] {
   const ativos = d.ativos ?? modulosAtivos()
@@ -431,7 +469,10 @@ export function criarTarefasDoCiclo(d: {
         ]
       : []),
   ]
-  return tarefas.filter((t) => ativos.has(t.modulo))
+  return somentePermitidas(
+    tarefas.filter((t) => ativos.has(t.modulo)),
+    env,
+  )
 }
 
 export const TAREFAS_DO_CICLO: readonly TarefaDoWorker[] = criarTarefasDoCiclo({

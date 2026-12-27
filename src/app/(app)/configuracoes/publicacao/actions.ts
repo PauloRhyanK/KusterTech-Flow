@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import {
   criarFonteDePublicacao,
   revogarFonteDePublicacao,
@@ -44,6 +45,8 @@ export async function criarFonteDePublicacaoAction(
   _estado: EstadoPublicacaoConfig,
   form: FormData,
 ): Promise<EstadoPublicacaoConfig> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -67,6 +70,8 @@ export async function revogarFonteDePublicacaoAction(
   _estado: EstadoPublicacaoConfig,
   form: FormData,
 ): Promise<EstadoPublicacaoConfig> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import {
   exigirPermissao,
+  exigirPermissaoParaVer,
   type Papel,
   type PapelAtribuido,
   type Sujeito,
@@ -198,7 +199,7 @@ export interface DadosNovoUsuario {
 }
 
 export async function listarUsuarios(sujeito: Sujeito): Promise<UsuarioResumo[]> {
-  exigirPermissao(sujeito, 'usuarios.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'usuarios.gerenciar')
 
   const usuarios = await db.usuario.findMany({
     orderBy: { nome: 'asc' },

@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { moduloAtivo } from '@/lib/modulos'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { ArmazenamentoNaoConfigurado } from '@/modules/demandas/arquivos'
@@ -57,6 +58,8 @@ export async function criarDemandaAction(
   _estado: EstadoDaNovaDemanda,
   form: FormData,
 ): Promise<EstadoDaNovaDemanda> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('demandas')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')

@@ -1,6 +1,6 @@
 # KusterTech Flow — Central de Operações
 
-> **Flow desligado por enquanto (21/12/2026).** Os serviços da oficina estão parados (banco e volumes preservados) e os repositórios não dependem mais dele. Para religar: na oficina, `sudo systemctl enable --now oficina-flow-atualizar.timer` e `docker compose -p kustertech-flow -f docker-compose.yml -f docker-compose.oficina.yml -f docker-compose.paperclip.yml start` em `~/flow`; depois reative a regra "Fila da Fábrica" da `main` de cada repositório.
+> **Flow desligado por enquanto (21/12/2026).** Os serviços da oficina estão parados (banco e volumes preservados) e os repositórios não dependem mais dele. Quando voltar, volta restrito (D101): em modo consulta, com a lista de tarefas do worker e sem as credenciais do GitHub. Religar exige `docker compose ... up` (o `start` não serve: os contêineres não existem mais) e segue [`docs/infra/oficina.md`](docs/infra/oficina.md), seção "Religar em modo restrito". O atualizador automático continua desligado, e a regra "Fila da Fábrica" da `main` dos repositórios **não** volta. Só com o ok do Paulo.
 
 Painel administrativo self-hosted para clientes, projetos, entregas, homologação, infraestrutura e desenvolvimento com agentes. Este arquivo é uma ponte: leia as fontes abaixo na ordem indicada antes de qualquer tarefa.
 

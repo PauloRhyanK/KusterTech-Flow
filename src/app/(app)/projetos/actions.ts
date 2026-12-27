@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import {
   desvincularRepositorio,
   salvarFichaDoRepositorio,
@@ -86,6 +87,8 @@ export async function criarProjetoAction(
   _estado: EstadoProjeto,
   form: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -129,6 +132,8 @@ export async function editarProjetoAction(
   _estado: EstadoProjeto,
   form: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -167,6 +172,8 @@ export async function associarClienteAction(
   _estado: EstadoProjeto,
   form: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -201,6 +208,8 @@ export async function desassociarClienteAction(
   estadoOuForm: EstadoProjeto | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -242,6 +251,8 @@ export async function alternarArquivamentoDoProjetoAction(
   estadoOuForm: EstadoProjeto | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -305,6 +316,8 @@ export async function vincularRepositorioAction(
   _estado: EstadoProjeto,
   form: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -331,6 +344,8 @@ export async function desvincularRepositorioAction(
   estadoOuForm: EstadoProjeto | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -364,6 +379,8 @@ export async function solicitarSincronizacaoAction(
   _estado: EstadoProjeto,
   form: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -387,6 +404,8 @@ export async function salvarFichaDoRepositorioAction(
   _estado: EstadoProjeto,
   form: FormData,
 ): Promise<EstadoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
   const ids = vinculoSchema.safeParse({

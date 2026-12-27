@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { resumirErroParaLog } from '@/modules/github/model'
 import {
@@ -41,6 +42,8 @@ export async function autorizarPublicacaoAction(
   _anterior: EstadoDaAutorizacao,
   formData: FormData,
 ): Promise<EstadoDaAutorizacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('publicacao')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -108,6 +111,8 @@ export async function reconhecerDivergenciaAction(
   _anterior: EstadoDaAutorizacao,
   formData: FormData,
 ): Promise<EstadoDaAutorizacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('publicacao')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -135,6 +140,8 @@ export async function registrarVerificacaoAction(
   _anterior: EstadoDaAutorizacao,
   formData: FormData,
 ): Promise<EstadoDaAutorizacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('publicacao')
   const sessao = await obterSessao()
   if (!sessao) {

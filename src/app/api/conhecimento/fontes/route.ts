@@ -5,6 +5,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { mesmaOrigem } from '@/lib/mesma-origem'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import { adicionarFonte, MIMES_DA_FONTE } from '@/modules/conhecimento/fontes'
 
@@ -31,6 +32,8 @@ const metaSchema = z.object({
  * `x-fonte`. Mesma origem obrigatória (a sessão é por cookie).
  */
 export async function POST(request: Request): Promise<Response> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('conhecimento')) return respostaDeApiNaoEncontrada()
   const sessao = await obterSessao()
   if (!sessao) return resposta(401, { erro: 'Sessão necessária.' })

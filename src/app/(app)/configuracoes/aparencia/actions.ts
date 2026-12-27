@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { obterSessao } from '@/lib/auth/sessao'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { ehTema, type Tema } from '@/lib/tema/tema'
 import { definirTema } from '@/modules/usuarios/service'
 
@@ -17,6 +18,8 @@ export async function alterarTema(
   _estado: EstadoAparencia,
   form: FormData,
 ): Promise<EstadoAparencia> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')

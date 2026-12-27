@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { lerPrazo } from '@/modules/entregas/model'
 import {
@@ -124,6 +125,8 @@ export async function criarMilestoneAction(
   _estado: EstadoEntregas,
   form: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -160,6 +163,8 @@ export async function editarMilestoneAction(
   _estado: EstadoEntregas,
   form: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -190,6 +195,8 @@ export async function alternarArquivamentoDaMilestoneAction(
   estadoOuForm: EstadoEntregas | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -225,6 +232,8 @@ export async function associarClienteAMilestoneAction(
   _estado: EstadoEntregas,
   form: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -253,6 +262,8 @@ export async function removerClienteDaMilestoneAction(
   estadoOuForm: EstadoEntregas | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -282,6 +293,8 @@ export async function adicionarIssuesAMilestoneAction(
   _estado: EstadoEntregas,
   form: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -319,6 +332,8 @@ export async function removerIssueDaMilestoneAction(
   estadoOuForm: EstadoEntregas | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -348,6 +363,8 @@ export async function registrarCorrecaoAction(
   _estado: EstadoEntregas,
   form: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -387,6 +404,8 @@ export async function marcarForaDoEscopoAction(
   _estado: EstadoEntregas,
   form: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -420,6 +439,8 @@ export async function voltarAoEscopoAction(
   estadoOuForm: EstadoEntregas | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoEntregas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('entregas')
   const sessao = await obterSessao()
   if (!sessao) {

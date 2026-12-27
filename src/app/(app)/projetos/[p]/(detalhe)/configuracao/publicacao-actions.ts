@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import {
   definirUrlDaVersao,
@@ -70,6 +71,8 @@ export async function salvarConfiguracaoDePublicacaoAction(
   _estado: EstadoDaPublicacaoNoProjeto,
   form: FormData,
 ): Promise<EstadoDaPublicacaoNoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = salvarSchema.safeParse({
     projetoId: form.get('projetoId'),
@@ -98,6 +101,8 @@ export async function publicarAgoraAction(
   _estado: EstadoDaPublicacaoNoProjeto,
   form: FormData,
 ): Promise<EstadoDaPublicacaoNoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = publicarSchema.safeParse({
     projetoId: form.get('projetoId'),
@@ -119,6 +124,8 @@ export async function salvarUrlDaVersaoAction(
   _estado: EstadoDaPublicacaoNoProjeto,
   form: FormData,
 ): Promise<EstadoDaPublicacaoNoProjeto> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = versaoSchema.safeParse({
     projetoId: form.get('projetoId'),

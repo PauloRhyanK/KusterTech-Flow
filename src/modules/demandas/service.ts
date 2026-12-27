@@ -18,7 +18,7 @@ import {
   type TipoDeArquivoDaDemanda,
   type TipoDeDemanda as TipoDeDemandaNoBanco,
 } from '@prisma/client'
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { exigirPermissao, exigirPermissaoParaVer, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import {
@@ -1313,7 +1313,7 @@ export async function revogarFonteDeDemandas(sujeito: Sujeito, fonteId: string):
 }
 
 export async function listarFontesDeDemandas(sujeito: Sujeito) {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'configuracoes.gerenciar')
 
   return db.fonteDeDemandas.findMany({
     orderBy: { criadoEm: 'desc' },

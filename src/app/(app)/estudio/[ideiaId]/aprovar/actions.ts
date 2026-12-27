@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { aprovarPlanoMestre } from '@/modules/estudio/plano-mestre-service'
 import { aprovarRoteiro } from '@/modules/estudio/roteiro-service'
@@ -44,6 +45,8 @@ export async function aprovarPlanoMestreAction(
   _e: EstadoDaAprovacao,
   form: FormData,
 ): Promise<EstadoDaAprovacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = aprovarSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -79,6 +82,8 @@ export async function aprovarRoteiroAction(
   _e: EstadoDaAprovacao,
   form: FormData,
 ): Promise<EstadoDaAprovacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = aprovarRoteiroSchema.safeParse({
     ideiaId: form.get('ideiaId'),

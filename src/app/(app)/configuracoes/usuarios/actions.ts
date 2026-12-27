@@ -7,6 +7,7 @@ import { ErroDeAutorizacao, PERMISSOES, type Papel } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { alterarAtivo, criarUsuarioComoAdmin, emailValido } from '@/modules/usuarios/service'
 
 export interface EstadoUsuario {
@@ -48,6 +49,8 @@ export async function criarUsuarioAction(
   _estado: EstadoUsuario,
   form: FormData,
 ): Promise<EstadoUsuario> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -85,6 +88,8 @@ export async function alterarAtivoAction(
   _estado: EstadoUsuario,
   form: FormData,
 ): Promise<EstadoUsuario> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')

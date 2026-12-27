@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { adicionarFonte, removerFonte } from '@/modules/conhecimento/fontes'
 import { mudarSituacao } from '@/modules/conhecimento/itens'
@@ -49,6 +50,8 @@ export async function adicionarTextoAction(
   _e: EstadoDoConhecimento,
   form: FormData,
 ): Promise<EstadoDoConhecimento> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const s = await sessao()
   const lido = textoSchema.safeParse(Object.fromEntries(form))
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -80,6 +83,8 @@ export async function removerFonteAction(
   _e: EstadoDoConhecimento,
   form: FormData,
 ): Promise<EstadoDoConhecimento> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const s = await sessao()
   const lido = removerSchema.safeParse(Object.fromEntries(form))
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -106,6 +111,8 @@ export async function decidirItemAction(
   _e: EstadoDoConhecimento,
   form: FormData,
 ): Promise<EstadoDoConhecimento> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const s = await sessao()
   const lido = situacaoSchema.safeParse(Object.fromEntries(form))
   if (!lido.success) return { erro: 'Dados inválidos.' }
@@ -128,6 +135,8 @@ export async function confirmarFatosAction(
   fonteId: string,
   itemIds: string[],
 ): Promise<EstadoDoConhecimento> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const s = await sessao()
   const lido = loteSchema.safeParse({ fonteId, itemIds })
   if (!lido.success) return { erro: 'Dados inválidos.' }
@@ -153,6 +162,8 @@ export async function decidirFatoAction(
   itemId: string,
   acao: string,
 ): Promise<EstadoDoConhecimento> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const s = await sessao()
   const lido = fatoSchema.safeParse({ itemId, acao })
   if (!lido.success) return { erro: 'Dados inválidos.' }

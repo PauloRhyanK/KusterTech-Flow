@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { FERRAMENTAS_DO_PARCEIRO, MODOS_DA_FERRAMENTA } from '@/modules/estudio/ferramentas'
 import { APROVACOES_VISUAIS, AUTONOMIAS, NIVEIS_DE_EXECUCAO } from '@/modules/estudio/model'
@@ -40,6 +41,8 @@ export async function configurarIdeiaAction(
   _e: EstadoDaConfiguracao,
   form: FormData,
 ): Promise<EstadoDaConfiguracao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('estudio')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')

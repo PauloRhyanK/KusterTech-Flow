@@ -5,6 +5,7 @@
 import { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
+import { modoConsulta } from '@/lib/modo-consulta'
 import { podeLer, type EscopoDoLeitor } from './escopo'
 import { escopoDoLeitor } from './leitor'
 
@@ -120,15 +121,18 @@ export async function buscarConhecimento(
   // segunda conferência, item a item, com a mesma regra pura
   const itensOk = itens.filter((i) => podeLer(i, escopo))
   const trechosOk = trechos.filter((t) => podeLer(t, escopo))
-  await db.consultaDeConhecimento.create({
-    data: {
-      usuarioId: s.usuarioId,
-      finalidade: 'busca',
-      termos: q.split(/\s+/).length,
-      resultados: [...itensOk.map((i) => i.id), ...trechosOk.map((t) => t.fonteId)],
-      criadaEm: agora,
-    },
-  })
+  // o registro da busca é a única escrita daqui: no modo consulta (D101) ele não acontece
+  if (!modoConsulta()) {
+    await db.consultaDeConhecimento.create({
+      data: {
+        usuarioId: s.usuarioId,
+        finalidade: 'busca',
+        termos: q.split(/\s+/).length,
+        resultados: [...itensOk.map((i) => i.id), ...trechosOk.map((t) => t.fonteId)],
+        criadaEm: agora,
+      },
+    })
+  }
   return {
     itens: itensOk.map((i) => ({
       id: i.id,

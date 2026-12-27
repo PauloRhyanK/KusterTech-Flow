@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import {
   aprovarTodas,
@@ -50,6 +51,8 @@ export async function aprovarVersaoAction(
   _e: EstadoDaComparacao,
   form: FormData,
 ): Promise<EstadoDaComparacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = versaoSchema.safeParse(Object.fromEntries(form))
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Pedido inválido.' }
@@ -67,6 +70,8 @@ export async function manterVersaoAction(
   _e: EstadoDaComparacao,
   form: FormData,
 ): Promise<EstadoDaComparacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = versaoSchema.safeParse(Object.fromEntries(form))
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Pedido inválido.' }
@@ -89,6 +94,8 @@ export async function aprovarTodasAction(
   _e: EstadoDaComparacao,
   form: FormData,
 ): Promise<EstadoDaComparacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = canvasSchema.safeParse(Object.fromEntries(form))
   if (!lido.success) return { erro: lido.error.issues[0]?.message ?? 'Pedido inválido.' }

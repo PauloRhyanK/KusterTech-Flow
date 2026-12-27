@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import {
   arquivarCliente,
   criarCliente,
@@ -55,6 +56,8 @@ export async function criarClienteAction(
   _estado: EstadoCliente,
   form: FormData,
 ): Promise<EstadoCliente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -94,6 +97,8 @@ export async function editarClienteAction(
   _estado: EstadoCliente,
   form: FormData,
 ): Promise<EstadoCliente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -133,6 +138,8 @@ export async function alternarArquivamentoAction(
   estadoOuForm: EstadoCliente | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoCliente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')

@@ -43,6 +43,8 @@ services:
     memswap_limit: 1g
     environment:
       NODE_OPTIONS: --max-old-space-size=512
+      # Modo consulta (D101): só a sessão, os sistemas conectados e a triagem gravam. Vazio = desligado.
+      FLOW_MODO_CONSULTA: ${FLOW_MODO_CONSULTA:-}
       FLOW_MAQUINA_LOCAL: ${FLOW_MAQUINA_LOCAL:-}
       OFICINA_DIR: /oficina
       # Métricas do Beszel (D82): o hub roda na própria oficina; usuário só de leitura no .env.
@@ -65,6 +67,10 @@ services:
     memswap_limit: 512m
     environment:
       NODE_OPTIONS: --max-old-space-size=256
+      # Modo consulta (D101): só a sessão, os sistemas conectados e a triagem gravam. Vazio = desligado.
+      FLOW_MODO_CONSULTA: ${FLOW_MODO_CONSULTA:-}
+      # Tarefas que o worker pode rodar (D101), separadas por vírgula. Vazio = todas.
+      FLOW_WORKER_TAREFAS: ${FLOW_WORKER_TAREFAS:-}
       # Aviso do plantão (D84): mesmo bot dos alertas; token e chat só no .env.
       FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
       FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}

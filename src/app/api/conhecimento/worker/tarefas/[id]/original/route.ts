@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { NextResponse } from 'next/server'
 import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import { entregarOriginalAoWorker } from '@/modules/conhecimento/recepcao-do-worker'
 
@@ -12,6 +13,8 @@ export async function GET(
   request: Request,
   contexto: { params: Promise<{ id: string }> },
 ): Promise<Response> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('conhecimento')) return respostaDeApiNaoEncontrada()
   const { id } = await contexto.params
   const r = await entregarOriginalAoWorker(request.headers.get('authorization'), id)

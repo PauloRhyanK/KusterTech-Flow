@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { exigirPermissao, exigirPermissaoParaVer, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { hashDoTokenDaFabrica, validarNomeDaFonteDaFabrica } from '@/modules/fabrica/model'
@@ -54,7 +54,7 @@ export async function revogarFonteDePublicacao(sujeito: Sujeito, fonteId: string
 }
 
 export async function listarFontesDePublicacao(sujeito: Sujeito) {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'configuracoes.gerenciar')
 
   return db.fonteDePublicacao.findMany({
     orderBy: { criadoEm: 'desc' },

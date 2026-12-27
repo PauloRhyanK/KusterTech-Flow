@@ -1,5 +1,10 @@
 import type { ResumoDeChecks } from '@prisma/client'
-import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import {
+  autorizar,
+  exigirPermissao,
+  exigirPermissaoParaVer,
+  type Sujeito,
+} from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import type { AvisoDaPublicacaoNaPilha } from '@/modules/decidir/model'
@@ -404,7 +409,7 @@ export async function obterPublicacaoDoProjeto(
   sujeito: Sujeito,
   projetoId: string,
 ): Promise<PublicacaoDoProjeto> {
-  exigirPermissao(sujeito, 'projetos.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'projetos.gerenciar')
 
   const projeto = await db.projeto.findUnique({ where: { id: projetoId }, select: { id: true } })
   if (!projeto) throw new ErroDeDominio('Projeto não encontrado.')

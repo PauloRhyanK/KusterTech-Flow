@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { ORIGENS } from '@/modules/estudio/model'
 import { criarIdeia, MAX_TEXTO_DA_MENSAGEM } from '@/modules/estudio/service'
@@ -33,6 +34,8 @@ export async function criarIdeiaAction(
   _e: EstadoDaCentral,
   form: FormData,
 ): Promise<EstadoDaCentral> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('estudio')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')

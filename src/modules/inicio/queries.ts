@@ -1,4 +1,9 @@
-import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import {
+  autorizar,
+  exigirPermissao,
+  exigirPermissaoParaVer,
+  type Sujeito,
+} from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { moduloAtivo } from '@/lib/modulos'
@@ -142,7 +147,7 @@ async function homologacoesPendentes(sujeito: Sujeito): Promise<ItemDeEspera[]> 
 }
 
 async function autorizacoesDeProdPendentes(sujeito: Sujeito): Promise<ItemDeEspera[]> {
-  exigirPermissao(sujeito, 'publicacao.autorizar')
+  exigirPermissaoParaVer(sujeito, 'publicacao.autorizar')
 
   // A mais recente de cada repositório; o resto é filtrado em memória.
   const composicoes = await db.composicaoDePublicacao.findMany({
@@ -185,7 +190,7 @@ async function autorizacoesDeProdPendentes(sujeito: Sujeito): Promise<ItemDeEspe
 }
 
 async function divergenciasPendentes(sujeito: Sujeito): Promise<ItemDeEspera[]> {
-  exigirPermissao(sujeito, 'publicacao.autorizar')
+  exigirPermissaoParaVer(sujeito, 'publicacao.autorizar')
 
   const divergencias = await db.divergenciaDeDeploy.findMany({
     where: { reconhecidaEm: null, versao: { projeto: { arquivadoEm: null } } },
@@ -215,7 +220,7 @@ async function divergenciasPendentes(sujeito: Sujeito): Promise<ItemDeEspera[]> 
 }
 
 async function integracoesPendentes(sujeito: Sujeito, agora: Date): Promise<ItemDeEspera[]> {
-  exigirPermissao(sujeito, 'projetos.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'projetos.gerenciar')
 
   const [integracao, repositorios] = await Promise.all([
     db.integracaoGitHub.findUnique({ where: { id: ID_INTEGRACAO } }),

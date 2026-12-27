@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { criarFonteDeDemandas, revogarFonteDeDemandas } from '@/modules/demandas/service'
 import { resumirErroParaLog } from '@/modules/github/model'
 
@@ -41,6 +42,8 @@ export async function criarFonteDeDemandasAction(
   _estado: EstadoDemandasConfig,
   form: FormData,
 ): Promise<EstadoDemandasConfig> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -64,6 +67,8 @@ export async function revogarFonteDeDemandasAction(
   _estado: EstadoDemandasConfig,
   form: FormData,
 ): Promise<EstadoDemandasConfig> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')

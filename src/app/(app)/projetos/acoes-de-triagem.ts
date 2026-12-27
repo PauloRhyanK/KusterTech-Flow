@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { resumirErroParaLog } from '@/modules/github/model'
 import {
@@ -96,6 +97,8 @@ export async function triarSolicitacaoAction(
   _anterior: EstadoDaTriagem,
   formData: FormData,
 ): Promise<EstadoDaTriagem> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('homologacao')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -166,6 +169,8 @@ export async function reclassificarSolicitacaoAction(
   _anterior: EstadoDaTriagem,
   formData: FormData,
 ): Promise<EstadoDaTriagem> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('homologacao')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -210,6 +215,8 @@ export async function confirmarRetesteAction(
   _anterior: EstadoDaTriagem,
   formData: FormData,
 ): Promise<EstadoDaTriagem> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('homologacao')
   const sessao = await obterSessao()
   if (!sessao) {

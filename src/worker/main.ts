@@ -33,6 +33,9 @@ function iniciarWorker(): void {
   let cicloAtual: Promise<void> | null = null
 
   log.info('worker iniciado')
+  if (process.env.FLOW_WORKER_TAREFAS?.trim()) {
+    log.info({ tarefas: TAREFAS_DO_CICLO.map((t) => t.nome) }, 'worker restrito a estas tarefas')
+  }
   if (permitirLocal()) {
     log.warn(
       'FLOW_SISTEMAS_PERMITIR_LOCAL=1: sistemas conectados aceitam http e endereço local (só testes)',

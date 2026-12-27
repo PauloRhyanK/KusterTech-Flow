@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { alternarUrgencia } from '@/modules/demandas/service'
 import { resumirErroParaLog } from '@/modules/github/model'
@@ -44,6 +45,8 @@ export async function alternarUrgenciaAction(
   _estado: EstadoDaFila,
   form: FormData,
 ): Promise<EstadoDaFila> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = urgenciaSchema.safeParse({
     demandaId: form.get('demandaId'),
