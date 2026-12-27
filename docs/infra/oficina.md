@@ -338,6 +338,10 @@ O Flow volta só para receber relatos e triar tickets (D101). Sem as duas variá
 
 No `.env`, deixe vazias `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, as `GLITCHTIP_*` e as `FLOW_TELEGRAM_*`: a importação de relatos não usa nenhuma. Não use o `docker-compose.paperclip.yml`.
 
+A lista do worker fica assim: `buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,limpar-arquivos-de-demandas`. A última não usa credencial: só apaga as mídias de demandas que já passaram dos 90 dias de guarda e as cópias interrompidas com mais de um dia.
+
+**Voltar a uma imagem de antes do modo restrito:** ela não conhece essas duas variáveis, então o worker rodaria tudo, inclusive publicações. Nesse caso, não suba o worker, e lembre que a `web` também volta a aceitar todas as escritas.
+
 Suba por partes, com `up`: primeiro `postgres`, depois a cópia de segurança do banco, `web` e, por último, `worker`.
 
 ```bash

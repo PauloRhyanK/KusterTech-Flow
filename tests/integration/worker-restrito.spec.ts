@@ -1,8 +1,11 @@
 // O Flow restrito (D101), de ponta a ponta no worker: com a lista do piloto e sem nenhuma credencial do GitHub, os
 // relatos entram por HTTP e nada de publicação, Fábrica ou GlitchTip acontece.
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Sujeito } from '@/lib/auth/autorizar'
 import { ErroDeModoConsulta } from '@/lib/modo-consulta'
@@ -18,16 +21,19 @@ import { criarUsuario } from '@/modules/usuarios/service'
 import { criarTarefasDoCiclo, executarTarefas } from '@/worker/tarefas'
 import { limparBanco } from './banco-de-teste'
 
-const LISTA = 'buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento'
+const LISTA =
+  'buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,limpar-arquivos-de-demandas'
 const agora = new Date('2026-12-27T15:00:00.000Z')
 
 let app: Server
+let dir: string
 let pedidos: string[]
 let admin: Sujeito
 let projetoId: string
 let repositorioId: string
 
 beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'flow-restrito-'))
   app = createServer((req, res) => {
     pedidos.push(`${req.method} ${req.url?.split('?')[0]}`)
     req.resume()
@@ -41,6 +47,7 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs()
   await new Promise((ok) => app.close(ok))
+  await rm(dir, { recursive: true, force: true })
 })
 
 beforeEach(async () => {
@@ -48,6 +55,7 @@ beforeEach(async () => {
   vi.unstubAllEnvs()
   vi.stubEnv('FLOW_CHAVE_DOS_SEGREDOS', randomBytes(32).toString('base64'))
   vi.stubEnv('FLOW_SISTEMAS_PERMITIR_LOCAL', '1')
+  vi.stubEnv('FLOW_ARQUIVOS_DIR', dir)
   for (const v of ['GITHUB_FONTE', 'GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY']) vi.stubEnv(v, '')
   // configurado de propósito: a tarefa do GlitchTip não pode rodar nem com ele ligado
   vi.stubEnv('GLITCHTIP_URL', 'https://erros.exemplo.test')
@@ -89,6 +97,15 @@ describe('worker restrito', () => {
     vi.stubEnv('FLOW_WORKER_TAREFAS', LISTA)
     const fetchDeFora = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('rede proibida'))
     await conectar()
+    // a limpeza de arquivos continua: a cópia velha sai, a recente fica
+    const pasta = join(dir, 'demandas', randomUUID())
+    await mkdir(pasta, { recursive: true })
+    const [velho, novo] = [`${randomUUID()}.parcial`, `${randomUUID()}.parcial`]
+    await writeFile(join(pasta, velho), 'x')
+    await writeFile(join(pasta, novo), 'x')
+    const anteontem = new Date(agora.getTime() - 2 * 24 * 60 * 60_000)
+    await utimes(join(pasta, velho), anteontem, anteontem)
+    await utimes(join(pasta, novo), agora, agora)
     const pedido = await db.pedidoDePublicacao.create({
       data: { repositorioId, commit: 'a'.repeat(40), modo: 'IMEDIATO' },
     })
@@ -106,6 +123,7 @@ describe('worker restrito', () => {
 
     expect(r.every((t) => t.resultado === 'ok')).toBe(true)
     expect(await db.relato.count()).toBe(1)
+    expect(await readdir(pasta)).toEqual([novo])
     expect(pedidos).toContain('GET /v1/relatos')
     expect(await db.pedidoDePublicacao.findUniqueOrThrow({ where: { id: pedido.id } })).toEqual(
       pedido,
