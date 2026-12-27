@@ -1006,7 +1006,11 @@ describe('API de tickets (C2)', () => {
       })
     const avisado = await avisar()
     expect(avisado.status).toBe(200)
-    expect(respostaDeTicketSchema.parse(await avisado.json()).ticket.avisadoEm).not.toBeNull()
+    const { ticket: noFio } = respostaDeTicketSchema.parse(await avisado.json())
+    expect(noFio.avisadoEm).not.toBeNull()
+    expect(noFio.historico.find((h) => h.acao === 'aviso')?.detalhe).toBe(
+      'Aviso de que está no ar: na fila de envio. Mensagem: Já corrigimos, pode testar.',
+    )
     expect(await db.envioDeAndamento.findMany()).toMatchObject([
       { estado: 'entregue', mensagem: 'Já corrigimos, pode testar.', situacao: 'PENDENTE' },
     ])

@@ -11,6 +11,7 @@ import {
   proximoEnvio,
   type RelatoParaTarefa,
   textoDaTarefa,
+  textoDoAviso,
 } from './model'
 
 const ID = '019a0000-0000-4000-8000-00000000000a'
@@ -174,6 +175,22 @@ test('as ações que cabem em cada estado, como o painel espera', () => {
   expect(acoes('vinculado', { tarefa, avisadoEm: '2026-12-27T00:00:00Z' })).toEqual(['desfazer'])
   expect(acoes('sem_tarefa')).toEqual(['desfazer'])
   expect(acoes(null)).toEqual([])
+})
+
+describe('textoDoAviso', () => {
+  test.each([
+    ['entregue', 'PENDENTE', 'Aviso de que está no ar: na fila de envio. Mensagem: Oi'],
+    ['entregue', 'ENVIADO', 'Aviso de que está no ar: enviado. Mensagem: Oi'],
+    ['entregue', 'DESCARTADO', 'Aviso de que está no ar: não foi enviado. Mensagem: Oi'],
+    ['recebido', 'PENDENTE', 'Aviso de que o relato chegou: na fila de envio. Mensagem: Oi'],
+    ['na-fila', 'ENVIADO', 'Aviso de que entrou na fila de trabalho: enviado. Mensagem: Oi'],
+    ['em-andamento', 'ENVIADO', 'Aviso de que o trabalho começou: enviado. Mensagem: Oi'],
+    ['recusado', 'ENVIADO', 'Aviso de que não será feito: enviado. Mensagem: Oi'],
+    ['guardado', 'ENVIADO', 'Aviso de que ficou guardado: enviado. Mensagem: Oi'],
+    ['outro', 'PENDENTE', 'Aviso ao usuário: na fila de envio. Mensagem: Oi'],
+  ] as const)('%s %s', (estado, situacao, texto) => {
+    expect(textoDoAviso({ estado, situacao, mensagem: 'Oi' })).toBe(texto)
+  })
 })
 
 describe('destinoDaSugestao', () => {

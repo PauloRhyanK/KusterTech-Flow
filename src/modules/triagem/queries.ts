@@ -13,7 +13,7 @@ import type {
   TicketResumido,
   Veredito,
 } from './contrato'
-import { avisadoEm, doEstadoDoFio, escreverCursor, paraOEstadoDoFio } from './model'
+import { avisadoEm, doEstadoDoFio, escreverCursor, paraOEstadoDoFio, textoDoAviso } from './model'
 
 export const TICKETS_POR_PAGINA = 50
 const LIMITE_DO_RESUMO = 280
@@ -103,8 +103,6 @@ export async function ticketsDaTarefa(tarefaId: string): Promise<TicketResumido[
   return linhas.map(resumir)
 }
 
-const SITUACAO_DO_ENVIO = { PENDENTE: 'a enviar', ENVIADO: 'enviado', DESCARTADO: 'não enviado' }
-
 export async function obterTicketNoFio(
   id: string,
   o: { base: string; segredo: string; agora: Date },
@@ -144,7 +142,7 @@ export async function obterTicketNoFio(
       em: e.enviadoEm ?? e.criadoEm,
       autor: null,
       acao: 'aviso',
-      detalhe: `${e.estado} (${SITUACAO_DO_ENVIO[e.situacao]}): ${e.mensagem}`,
+      detalhe: textoDoAviso(e),
     })),
     ...(faltam > 0
       ? [

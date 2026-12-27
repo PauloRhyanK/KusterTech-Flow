@@ -188,6 +188,30 @@ export function andamentoDaTriagem(t: {
   return ANDAMENTO_POR_STATUS[t.tarefaStatus] ?? null
 }
 
+const ASSUNTO_DO_AVISO: Readonly<Record<string, string>> = {
+  recebido: 'Aviso de que o relato chegou',
+  'na-fila': 'Aviso de que entrou na fila de trabalho',
+  'em-andamento': 'Aviso de que o trabalho começou',
+  entregue: 'Aviso de que está no ar',
+  recusado: 'Aviso de que não será feito',
+  guardado: 'Aviso de que ficou guardado',
+}
+const SITUACAO_DO_AVISO = {
+  PENDENTE: 'na fila de envio',
+  ENVIADO: 'enviado',
+  DESCARTADO: 'não foi enviado',
+}
+
+/** A linha do histórico separa o assunto do aviso da situação do envio: "entregue" é o estado do relato, não do aviso. */
+export function textoDoAviso(e: {
+  estado: string
+  situacao: keyof typeof SITUACAO_DO_AVISO
+  mensagem: string
+}): string {
+  const assunto = ASSUNTO_DO_AVISO[e.estado] ?? 'Aviso ao usuário'
+  return `${assunto}: ${SITUACAO_DO_AVISO[e.situacao]}. Mensagem: ${e.mensagem}`
+}
+
 /** Quando "está no ar" foi mandado. O aviso descartado não chegou a ninguém e não conta. */
 export function avisadoEm(
   envios: readonly { estado: string; situacao: string; criadoEm: Date; enviadoEm: Date | null }[],
