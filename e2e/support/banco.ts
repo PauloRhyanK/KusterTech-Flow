@@ -1521,8 +1521,8 @@ export async function criarSistemaConectadoNoBanco(e: {
   })
 }
 
-// Relato como a busca grava; com `imagem`, o anexo 0 vira o arquivo da demanda (id derivado, D83)
-// gravado na pasta dos arquivos do E2E, como o download faria.
+// Relato como a busca grava, com a triagem que todo `SEGUE` tem (D102). Com `imagem`, o anexo 0 (id derivado, D83) vai
+// para a pasta dos arquivos do E2E, como o download faria: do próprio relato ou, no relato antigo, da demanda dele.
 export async function criarRelatoNoBanco(e: {
   sistemaId: string
   idExterno: string
@@ -1537,9 +1537,20 @@ export async function criarRelatoNoBanco(e: {
   demandaId?: string | null
   imagem?: Buffer
   envios?: readonly { estado: string; mensagem: string; enviadoEm: Date }[]
+  triagem?: {
+    estado: 'REVISAO' | 'A_CRIAR' | 'VINCULADO' | 'SEM_TAREFA'
+    motivo?: string
+    tarefaId?: string
+    tarefaStatus?: string
+    statusLidoEm?: Date
+  }
 }): Promise<{ id: string }> {
+  if ((e.resultado === 'SEGUE') !== !!e.triagem) {
+    throw new Error('Todo relato que segue tem triagem, e o orientado não tem.')
+  }
   const r = await db.relato.create({
     data: {
+      ...(e.triagem ? { triagem: { create: e.triagem } } : {}),
       sistemaId: e.sistemaId,
       idExterno: e.idExterno,
       ticket: e.ticket ?? null,
@@ -1572,20 +1583,23 @@ export async function criarRelatoNoBanco(e: {
     })
   }
   if (e.imagem) {
-    if (!e.demandaId) throw new Error('A imagem do relato só existe numa demanda.')
     const arquivoId = idDoAnexo(`${e.sistemaId}:${e.idExterno}`, 0)
-    await db.arquivoDaDemanda.create({
-      data: {
-        id: arquivoId,
-        demandaId: e.demandaId,
-        tipo: 'ANEXO',
-        nome: 'imagem-1-do-relato',
-        conteudo: 'image/png',
-        tamanho: e.imagem.length,
-        enviadoPor: 'sistema',
-      },
-    })
-    const pasta = join(PASTA_DOS_ARQUIVOS_E2E, 'demandas', e.demandaId)
+    const arquivo = {
+      id: arquivoId,
+      nome: 'imagem-1-do-relato',
+      conteudo: 'image/png',
+      tamanho: e.imagem.length,
+    }
+    if (e.demandaId) {
+      await db.arquivoDaDemanda.create({
+        data: { ...arquivo, demandaId: e.demandaId, tipo: 'ANEXO', enviadoPor: 'sistema' },
+      })
+    } else {
+      await db.anexoDoRelato.create({ data: { ...arquivo, relatoId: r.id, posicao: 0 } })
+    }
+    const pasta = e.demandaId
+      ? join(PASTA_DOS_ARQUIVOS_E2E, 'demandas', e.demandaId)
+      : join(PASTA_DOS_ARQUIVOS_E2E, 'relatos', r.id)
     mkdirSync(pasta, { recursive: true })
     writeFileSync(join(pasta, arquivoId), e.imagem)
   }
