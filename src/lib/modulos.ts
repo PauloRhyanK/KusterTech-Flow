@@ -16,6 +16,7 @@ export type ModuloId =
   | 'erros'
   | 'relatos'
   | 'tickets'
+  | 'triagem'
   | 'fabrica-operacao'
   | 'conhecimento'
   | 'estudio'
@@ -41,6 +42,7 @@ export const CATALOGO_DE_MODULOS: Record<
   erros: { ativo: true, dependeDe: ['demandas'] },
   relatos: { ativo: true, dependeDe: ['demandas', 'decidir'] },
   tickets: { ativo: true, dependeDe: ['relatos'] },
+  triagem: { ativo: true, dependeDe: ['relatos'] },
   'fabrica-operacao': { ativo: false, dependeDe: ['fabrica', 'demandas'] },
   conhecimento: { ativo: false, dependeDe: ['projetos'] },
   estudio: { ativo: false, dependeDe: ['demandas', 'fabrica-operacao', 'conhecimento'] },

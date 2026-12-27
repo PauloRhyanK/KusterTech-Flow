@@ -12,12 +12,12 @@ export interface SistemaNaLista {
   projeto: string
   host: string
   relatosHoje: number
-  demandasHoje: number
+  triagemHoje: number
   situacao: { texto: string; tom: 'neutro' | 'erro' }
 }
 
 export interface TelaDeSistemas {
-  quadros: { relatosHoje: number; viraramDemanda: number; orientadosNaHora: number }
+  quadros: { relatosHoje: number; paraTriagem: number; orientadosNaHora: number }
   sistemas: SistemaNaLista[]
 }
 
@@ -47,16 +47,16 @@ export async function obterSistemasConectados(
       relatos: {
         // Folga de um dia: o "hoje" é pelo calendário de São Paulo, conferido abaixo.
         where: { em: { gte: new Date(agora.getTime() - DIA_MS) } },
-        select: { em: true, resultado: true, demandaId: true },
+        select: { em: true, resultado: true },
       },
     },
   })
-  const quadros = { relatosHoje: 0, viraramDemanda: 0, orientadosNaHora: 0 }
+  const quadros = { relatosHoje: 0, paraTriagem: 0, orientadosNaHora: 0 }
   const linhas = sistemas.map((s) => {
     const deHoje = s.relatos.filter((r) => ehDeHoje(r.em, agora))
-    const demandas = deHoje.filter((r) => r.resultado === 'SEGUE' && r.demandaId).length
+    const paraTriagem = deHoje.filter((r) => r.resultado === 'SEGUE').length
     quadros.relatosHoje += deHoje.length
-    quadros.viraramDemanda += demandas
+    quadros.paraTriagem += paraTriagem
     quadros.orientadosNaHora += deHoje.filter((r) => r.resultado === 'ORIENTADO').length
     const situacao = situacaoDoSistema(s, agora)
     return {
@@ -67,7 +67,7 @@ export async function obterSistemasConectados(
         projeto: s.projeto.nome,
         host: hostDe(s.url),
         relatosHoje: deHoje.length,
-        demandasHoje: demandas,
+        triagemHoje: paraTriagem,
         situacao: { texto: situacao.texto, tom: situacao.tom },
       },
     }
@@ -85,6 +85,7 @@ export interface SistemaParaEditar {
   url: string
   projetoId: string
   repositorioId: string
+  projetoPaperclipId: string | null
   estado: 'ATIVO' | 'DESCONECTADO' | 'REVOGADO'
   ultimoErro: string | null
 }
@@ -102,6 +103,7 @@ export async function obterSistemaParaEditar(
       url: true,
       projetoId: true,
       repositorioId: true,
+      projetoPaperclipId: true,
       estado: true,
       ultimoErro: true,
     },

@@ -1,14 +1,11 @@
 // Regras puras dos relatos de usuários (spec 2026-11-19-relatos-de-usuarios-design, D83).
 import { createHash } from 'node:crypto'
-import type { Destino, Encerramento, EtapaDefinida } from '@/modules/demandas/model'
 import { formatarIdade } from '@/modules/inicio/model'
-import type { EstadoDoAndamento, RelatoDoFio, SinalDoFio } from './contrato'
+import type { EstadoDoAndamento, SinalDoFio } from './contrato'
 
 const MIN = 60_000
 export const INTERVALO_DA_BUSCA_MS = 60_000
 export const ALERTA_SEM_BUSCA_MS = 30 * MIN
-const LIMITE_DO_TITULO = 120
-const LIMITE_DA_DESCRICAO = 4000
 
 const LIGACOES = new Set(['de', 'da', 'do', 'das', 'dos', 'e'])
 
@@ -59,79 +56,16 @@ export function textoSemNomes(texto: string, nomes: readonly string[]): string {
   return saida + letras.slice(i).join('')
 }
 
-const cortar = (t: string, max: number) => (t.length <= max ? t : `${t.slice(0, max - 1)}…`)
-
 // Saudação e frase de abertura não dizem o que foi pedido: o título pula essas linhas.
 const ABERTURA =
   /^(oi+|ol[aá]|opa|e a[ií]|bom dia|boa tarde|boa noite|tudo bem|(quero|queria|vou|gostaria de) (acrescentar|sugerir|dar|deixar|mandar|fazer) (uma|um) (ideia|sugest[aã]o|pedido|relato)|tenho (uma|um) (ideia|sugest[aã]o|pedido))([\s,!.?:;]+(tudo bem|pessoal|gente|equipe))?[\s,!.?:;]*$/i
 
-function primeiraLinhaUtil(base: string): string {
+export function primeiraLinhaUtil(base: string): string {
   const linhas = base
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l !== '')
   return linhas.find((l) => !ABERTURA.test(l)) ?? linhas[0] ?? ''
-}
-
-export const ROTULO_DO_CANAL: Record<RelatoDoFio['canal'], string> = {
-  sistema: 'sistema',
-  whatsapp: 'WhatsApp',
-}
-
-export interface DemandaDoRelato {
-  titulo: string
-  descricao: string | null
-}
-
-/** Os nomes que não podem ir à demanda: o autor e quem deu sinal. */
-export function nomesDoRelato(r: RelatoDoFio): string[] {
-  return [r.autor.nome, ...r.sinais.map((s) => s.autor.nome)]
-}
-
-/**
- * Relato `segue` → título e descrição da demanda. A descrição vai à Fábrica e, por ela, a issues e
- * PRs: nunca leva nome, papel nem id do autor (D83, spec §7).
- */
-export function demandaDoRelato(r: RelatoDoFio, nomeDoSistema: string): DemandaDoRelato {
-  const nomes = nomesDoRelato(r)
-  const limpo = (t: string) => textoSemNomes(t, nomes)
-  const texto = r.texto.trim()
-  const transcricao = r.transcricao?.trim() ?? ''
-  const base = texto || transcricao
-  const primeira = r.titulo?.trim() || primeiraLinhaUtil(base)
-  const titulo = primeira
-    ? cortar(limpo(primeira), LIMITE_DO_TITULO)
-    : r.anexos.some((a) => a.tipo === 'audio')
-      ? `Relato por áudio (${r.canal === 'whatsapp' ? 'WhatsApp' : nomeDoSistema})`
-      : `Relato sem texto (${r.canal === 'whatsapp' ? 'WhatsApp' : nomeDoSistema})`
-
-  const partes: string[] = []
-  if (r.resumo?.trim()) partes.push(`Resumo: ${limpo(r.resumo.trim())}`)
-  if (texto)
-    partes.push(r.resumo?.trim() ? `Nas palavras de quem pediu:\n${limpo(texto)}` : limpo(texto))
-  if (transcricao && texto) partes.push(`Transcrição do áudio:\n${limpo(transcricao)}`)
-  else if (transcricao) partes.push(limpo(transcricao))
-  const origem = [`Pelo ${ROTULO_DO_CANAL[r.canal]} de ${nomeDoSistema}`]
-  if (r.ticket) origem.push(`ticket ${r.ticket}`)
-  if (r.contexto.tela) origem.push(`tela ${r.contexto.tela}`)
-  if (r.contexto.versao) origem.push(`versão ${r.contexto.versao}`)
-  const rodape = [
-    origem.join(' · '),
-    `Relatado em ${quandoEmBrasilia(r.em)} (horário de Brasília).`,
-  ]
-  if (r.tipo) rodape.push(`Tipo sugerido pelo sistema: ${r.tipo}.`)
-  if (r.anexos.length > 0) {
-    rodape.push(
-      r.anexos.length === 1
-        ? '1 anexo no sistema de origem.'
-        : `${r.anexos.length} anexos no sistema de origem.`,
-    )
-  }
-  const rodapeTexto = rodape.join('\n')
-  const corpo = partes.join('\n\n')
-  const espaco = LIMITE_DA_DESCRICAO - rodapeTexto.length - 2
-  const descricao = corpo ? `${cortar(corpo, espaco)}\n\n${rodapeTexto}` : rodapeTexto
-  return { titulo, descricao }
 }
 
 const DATA_DE_BRASILIA = new Intl.DateTimeFormat('pt-BR', {
@@ -145,10 +79,8 @@ const DATA_DE_BRASILIA = new Intl.DateTimeFormat('pt-BR', {
 })
 
 /** `26/11/2026 às 16:38`: a hora do relato, para a triagem achar o caso nos dados do sistema. */
-function quandoEmBrasilia(em: string): string {
-  const p = Object.fromEntries(
-    DATA_DE_BRASILIA.formatToParts(new Date(em)).map((x) => [x.type, x.value]),
-  )
+export function quandoEmBrasilia(em: Date): string {
+  const p = Object.fromEntries(DATA_DE_BRASILIA.formatToParts(em).map((x) => [x.type, x.value]))
   return `${p.day}/${p.month}/${p.year} às ${p.hour}:${p.minute}`
 }
 
@@ -167,11 +99,12 @@ export interface AnexoGravado {
 
 export interface AnexoParaCopiar {
   arquivoId: string
+  posicao: number
   url: string
   nome: string
 }
 
-/** UUID v5 (sha1) de `relato:posição`: baixar de novo o mesmo anexo cai no mesmo arquivo da demanda. */
+/** UUID v5 (sha1) de `relato:posição`: baixar de novo o mesmo anexo cai no mesmo arquivo. */
 export function idDoAnexo(relatoId: string, posicao: number): string {
   const h = createHash('sha1').update(`relato-anexo:${relatoId}:${posicao}`).digest()
   h[6] = (h[6]! & 0x0f) | 0x50
@@ -181,8 +114,8 @@ export function idDoAnexo(relatoId: string, posicao: number): string {
 }
 
 /**
- * Os anexos do relato que o Flow copia para a demanda (spec dos relatos §4: "com o relato original
- * anexado"). Só os que têm caminho conferido; o nome diz o tipo e a posição, nunca quem enviou.
+ * Os anexos do relato que o Flow copia (spec dos relatos §4: "com o relato original anexado"). Só os
+ * que têm caminho conferido; o nome diz o tipo e a posição, nunca quem enviou.
  */
 export function anexosParaCopiar(
   relatoId: string,
@@ -193,6 +126,7 @@ export function anexosParaCopiar(
       ? [
           {
             arquivoId: idDoAnexo(relatoId, i),
+            posicao: i,
             url: a.caminho,
             nome: `${NOME_DO_ANEXO[a.tipo]}-${i + 1}-do-relato`,
           },
@@ -233,29 +167,6 @@ export function caminhoDoAnexo(base: string, url: string): string | null {
   }
   if (u.hostname !== b.hostname || u.username || u.password) return null
   return `${b.origin}${u.pathname}`
-}
-
-const DESTINOS_DA_FABRICA: ReadonlySet<Destino> = new Set([
-  'urgente',
-  'lote_da_noite',
-  'fila_de_agentes',
-])
-
-export function andamentoDaDemanda(d: {
-  encerrada: Encerramento | null
-  destino: Destino | null
-  concluidas: readonly string[]
-  etapas: readonly EtapaDefinida[]
-}): EstadoDoAndamento | null {
-  if (d.encerrada === 'entregue' || d.encerrada === 'no_ar') return 'entregue'
-  if (d.encerrada) return null
-  if (d.destino && DESTINOS_DA_FABRICA.has(d.destino)) {
-    const comecou = d.etapas.some(
-      (e) => e.marco !== null && e.marco !== 'recebida' && d.concluidas.includes(e.chave),
-    )
-    return comecou ? 'em-andamento' : 'na-fila'
-  }
-  return 'recebido'
 }
 
 export const ESTADOS_AUTOMATICOS = ['recebido', 'na-fila', 'em-andamento', 'entregue'] as const

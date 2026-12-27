@@ -1,4 +1,4 @@
-// Leituras da tela Tickets: só lê `Relato`, `EnvioDeAndamento` e a demanda ligada.
+// Leituras da tela Tickets: só lê o relato, a triagem, os avisos e a demanda antiga ligada.
 import type { Prisma } from '@prisma/client'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
@@ -6,7 +6,8 @@ import { fraseDaDemanda, type PontoAteOAr } from '@/modules/demandas/partes'
 import { trilhoDaDemanda } from '@/modules/demandas/apresentacao'
 import { paraDemandaNaLista, SELECAO_DA_DEMANDA_NA_LISTA } from '@/modules/demandas/queries'
 import type { SinalDoFio } from '@/modules/relatos/contrato'
-import { idDoAnexo, type AnexoGravado } from '@/modules/relatos/model'
+import { arquivosDoRelato } from '@/modules/relatos/anexos'
+import type { AnexoGravado } from '@/modules/relatos/model'
 import {
   agruparTickets,
   chaveDoAutor,
@@ -24,6 +25,8 @@ import {
   type GrupoDeTickets,
   type ItemDoHistorico,
   type MidiaDoTicket,
+  type ResultadoNaTela,
+  type EstadoNaTela,
   type TicketNaLista,
 } from './model'
 
@@ -43,6 +46,12 @@ export interface TicketDetalhado extends Omit<TicketNaLista, 'midias'> {
   buscadoEm: Date
   projeto: { nome: string; clientes: string[] }
   midias: MidiaDoTicket[]
+  triagem: {
+    estado: EstadoNaTela
+    /** Por que espera, ou por que a tarefa ainda não foi criada. */
+    motivo: string | null
+    tarefa: { id: string; status: string | null; statusLidoEm: Date | null } | null
+  } | null
   demanda:
     | (NonNullable<TicketNaLista['demanda']> & {
         repositorio: string
@@ -81,6 +90,7 @@ const NA_LISTA = {
   autorPapel: true,
   sistema: { select: { id: true, nome: true } },
   demanda: { select: { id: true, titulo: true } },
+  triagem: { select: { estado: true } },
 } as const
 
 type LinhaDaLista = Prisma.RelatoGetPayload<{ select: typeof NA_LISTA }>
@@ -111,6 +121,23 @@ function ondeDoPeriodo(f: FiltrosDosTickets, agora: Date): Prisma.RelatoWhereInp
   return inicio ? { em: { gte: inicio } } : {}
 }
 
+/** O mesmo corte de `resultadoNaTela`, no banco. */
+const ONDE_DO_RESULTADO: Record<ResultadoNaTela, Prisma.RelatoWhereInput> = {
+  esperando: {
+    resultado: 'SEGUE',
+    OR: [{ triagem: null }, { triagem: { estado: { in: ['PENDENTE', 'REVISAO'] } } }],
+  },
+  a_criar: { resultado: 'SEGUE', triagem: { estado: 'A_CRIAR' } },
+  com_tarefa: { resultado: 'SEGUE', triagem: { estado: 'VINCULADO' } },
+  sem_tarefa: { resultado: 'SEGUE', triagem: { estado: 'SEM_TAREFA' }, demandaId: null },
+  virou_demanda: {
+    resultado: 'SEGUE',
+    triagem: { estado: 'SEM_TAREFA' },
+    demandaId: { not: null },
+  },
+  orientado: { resultado: 'ORIENTADO' },
+}
+
 function ondeDaLista(f: FiltrosDosTickets, agora: Date): Prisma.RelatoWhereInput {
   const e: Prisma.RelatoWhereInput[] = [ondeDoPeriodo(f, agora)]
   if (f.app) e.push({ sistemaId: f.app })
@@ -118,9 +145,7 @@ function ondeDaLista(f: FiltrosDosTickets, agora: Date): Prisma.RelatoWhereInput
   const autor = lerChaveDoAutor(f.autor)
   if (autor) e.push({ sistemaId: autor.sistemaId, autorIdExterno: autor.autorIdExterno })
   if (f.demanda) e.push({ demandaId: f.demanda })
-  if (f.resultado === 'virou_demanda') e.push({ resultado: 'SEGUE', demandaId: { not: null } })
-  if (f.resultado === 'orientado') e.push({ resultado: 'ORIENTADO' })
-  if (f.resultado === 'sem_demanda') e.push({ resultado: 'SEGUE', demandaId: null })
+  if (f.resultado) e.push(ONDE_DO_RESULTADO[f.resultado])
   if (f.q) {
     const c = { contains: f.q, mode: 'insensitive' as const }
     e.push({ OR: [{ texto: c }, { transcricao: c }, { assunto: c }] })
@@ -130,17 +155,16 @@ function ondeDaLista(f: FiltrosDosTickets, agora: Date): Prisma.RelatoWhereInput
 
 async function quadrosDoPeriodo(f: FiltrosDosTickets, agora: Date) {
   const base = ondeDoPeriodo(f, agora)
-  const [virou, orientados, sem] = await Promise.all([
-    db.relato.count({ where: { ...base, resultado: 'SEGUE', demandaId: { not: null } } }),
-    db.relato.count({ where: { ...base, resultado: 'ORIENTADO' } }),
-    db.relato.count({ where: { ...base, resultado: 'SEGUE', demandaId: null } }),
+  const contar = (r: ResultadoNaTela) =>
+    db.relato.count({ where: { AND: [base, ONDE_DO_RESULTADO[r]] } })
+  const [chegaram, vinculados, aCriar, orientados, esperando] = await Promise.all([
+    db.relato.count({ where: base }),
+    contar('com_tarefa'),
+    contar('a_criar'),
+    contar('orientado'),
+    contar('esperando'),
   ])
-  return {
-    chegaram: virou + orientados + sem,
-    viraramDemanda: virou,
-    orientados,
-    semDemanda: sem,
-  }
+  return { chegaram, comTarefa: vinculados + aCriar, orientados, esperando }
 }
 
 export async function obterTelaDeTickets(
@@ -221,6 +245,17 @@ export async function obterTicket(
       idExterno: true,
       sistemaId: true,
       criadoEm: true,
+      triagem: {
+        select: {
+          estado: true,
+          motivo: true,
+          ultimoErro: true,
+          tarefaId: true,
+          tarefaStatus: true,
+          statusLidoEm: true,
+          eventos: { orderBy: { em: 'asc' } },
+        },
+      },
       sinais: true,
       envios: { orderBy: { criadoEm: 'asc' } },
       sistema: {
@@ -246,14 +281,8 @@ export async function obterTicket(
 
   const anexos = r.anexos as unknown as AnexoGravado[]
   const d = r.demanda
-  const ids = d ? anexos.map((_, i) => idDoAnexo(`${r.sistemaId}:${r.idExterno}`, i)) : []
   const [arquivos, irmaos] = await Promise.all([
-    d && ids.length > 0
-      ? db.arquivoDaDemanda.findMany({
-          where: { demandaId: d.id, tipo: 'ANEXO', id: { in: ids } },
-          select: { id: true, apagadoEm: true },
-        })
-      : [],
+    arquivosDoRelato(r),
     d ? db.relato.count({ where: { demandaId: d.id, id: { not: r.id } } }) : 0,
   ])
 
@@ -280,10 +309,18 @@ export async function obterTicket(
         .map((c) => c.cliente.nome)
         .sort((a, b) => a.localeCompare(b, 'pt-BR')),
     },
-    midias: midiasDoTicket(
-      { sistemaId: r.sistemaId, idExterno: r.idExterno, demandaId: r.demandaId, anexos },
-      arquivos,
-    ),
+    midias: midiasDoTicket(r.id, anexos, arquivos),
+    triagem: r.triagem && {
+      estado: r.triagem.estado,
+      motivo: r.triagem.estado === 'A_CRIAR' ? r.triagem.ultimoErro : r.triagem.motivo,
+      tarefa: r.triagem.tarefaId
+        ? {
+            id: r.triagem.tarefaId,
+            status: r.triagem.tarefaStatus,
+            statusLidoEm: r.triagem.statusLidoEm,
+          }
+        : null,
+    },
     demanda:
       d && naListaDaDemanda
         ? {
@@ -301,6 +338,7 @@ export async function obterTicket(
     historico: montarHistorico({
       relato: { em: r.em, criadoEm: r.criadoEm, sinais: r.sinais as unknown as SinalDoFio[] },
       envios: r.envios,
+      triagem: r.triagem?.eventos ?? [],
       demanda: d
         ? {
             criadaEm: d.criadaEm,

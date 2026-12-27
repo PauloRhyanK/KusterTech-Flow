@@ -83,6 +83,8 @@ services:
       FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
       FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
       FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
+      # API de tickets para o painel (D102): token de pelo menos 32 caracteres; vazio = API fechada.
+      FLOW_TOKEN_DOS_TICKETS: ${FLOW_TOKEN_DOS_TICKETS:-}
     volumes:
       - flow_arquivos:/var/lib/flow/arquivos
     depends_on:
@@ -130,6 +132,12 @@ services:
       FLOW_TELEGRAM_TOKEN: ${FLOW_TELEGRAM_TOKEN:-}
       FLOW_TELEGRAM_CHAT: ${FLOW_TELEGRAM_CHAT:-}
       FLOW_URL_PUBLICA: ${FLOW_URL_PUBLICA:-}
+      # Tarefas dos tickets no painel (D102): só o worker recebe a chave, que cria tarefa e lê. Sem elas, os
+      # tickets esperam.
+      FLOW_PAINEL_URL: ${FLOW_PAINEL_URL:-}
+      FLOW_PAINEL_EMPRESA: ${FLOW_PAINEL_EMPRESA:-}
+      FLOW_PAINEL_CHAVE: ${FLOW_PAINEL_CHAVE:-}
+      FLOW_TRIAGEM_BUG_CLARO: ${FLOW_TRIAGEM_BUG_CLARO:-}
       # Canvas (D85): só o worker fala com o Doop; a chave nunca vai para a web.
       DOOP_URL_INTERNA: ${DOOP_URL_INTERNA:-}
       DOOP_CHAVE: ${DOOP_CHAVE:-}

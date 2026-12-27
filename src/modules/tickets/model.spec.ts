@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest'
-import { idDoAnexo } from '@/modules/relatos/model'
 import {
   agruparTickets,
   contarMidias,
@@ -11,6 +10,7 @@ import {
   resultadoNaTela,
   resumoDoTicket,
   urlDosTickets,
+  type EstadoNaTela,
   type TicketNaLista,
 } from './model'
 
@@ -74,9 +74,19 @@ describe('filtros', () => {
 
 describe('resultado e resumo', () => {
   test('resultadoNaTela', () => {
-    expect(resultadoNaTela({ resultado: 'SEGUE', demandaId: 'd' })).toBe('virou_demanda')
-    expect(resultadoNaTela({ resultado: 'SEGUE', demandaId: null })).toBe('sem_demanda')
-    expect(resultadoNaTela({ resultado: 'ORIENTADO', demandaId: null })).toBe('orientado')
+    const segue = (estado: EstadoNaTela | null, demandaId: string | null = null) =>
+      resultadoNaTela({ resultado: 'SEGUE', demandaId, triagem: estado && { estado } })
+    expect(segue(null)).toBe('esperando')
+    expect(segue('PENDENTE')).toBe('esperando')
+    expect(segue('REVISAO')).toBe('esperando')
+    expect(segue('REVISAO', 'd')).toBe('esperando')
+    expect(segue('A_CRIAR')).toBe('a_criar')
+    expect(segue('VINCULADO', 'd')).toBe('com_tarefa')
+    expect(segue('SEM_TAREFA')).toBe('sem_tarefa')
+    expect(segue('SEM_TAREFA', 'd')).toBe('virou_demanda')
+    expect(resultadoNaTela({ resultado: 'ORIENTADO', demandaId: null, triagem: null })).toBe(
+      'orientado',
+    )
   })
   test('resumoDoTicket', () => {
     expect(
@@ -118,7 +128,7 @@ function ticket(over: Partial<TicketNaLista> & { id: string; em: Date }): Ticket
     autor: { id: 'u1', nome: 'Ana', papel: 'cliente' },
     resumo: 'x',
     midias: { imagem: 0, audio: 0, video: 0, arquivo: 0 },
-    resultado: 'sem_demanda',
+    resultado: 'esperando',
     demanda: null,
     ...over,
   }
@@ -205,49 +215,35 @@ describe('agrupamento e quadros', () => {
     expect(g).toHaveLength(2)
     expect(g.map((x) => x.rotulo)).toEqual(['Ana · App A', 'Ana · Zeta'])
   })
-  test('quadrosDosTickets conta os três resultados', () => {
+  test('quadrosDosTickets junta o que tem tarefa com o que está para ter', () => {
     expect(
       quadrosDosTickets([
         { resultado: 'virou_demanda' },
         { resultado: 'orientado' },
-        { resultado: 'sem_demanda' },
-        { resultado: 'virou_demanda' },
+        { resultado: 'esperando' },
+        { resultado: 'com_tarefa' },
+        { resultado: 'a_criar' },
+        { resultado: 'sem_tarefa' },
       ]),
-    ).toEqual({ chegaram: 4, viraramDemanda: 2, orientados: 1, semDemanda: 1 })
+    ).toEqual({ chegaram: 6, comTarefa: 2, orientados: 1, esperando: 1 })
   })
 })
 
 describe('midiasDoTicket', () => {
-  test('caminho nulo no meio não desloca as posições', () => {
+  test('cada anexo acha o seu arquivo pela posição; sem arquivo é indisponível', () => {
     const anexos = [
       { tipo: 'imagem', bytes: 1, caminho: '/a' },
       { tipo: 'audio', bytes: 2, caminho: null },
       { tipo: 'imagem', bytes: 3, caminho: '/c' },
     ] as const
-    const id0 = idDoAnexo('s1:r1', 0)
-    const id2 = idDoAnexo('s1:r1', 2)
-    const m = midiasDoTicket({ sistemaId: 's1', idExterno: 'r1', demandaId: 'd1', anexos }, [
-      { id: id0, apagadoEm: null },
-      { id: id2, apagadoEm: new Date('2026-11-01') },
+    const m = midiasDoTicket('r1', anexos, [
+      { id: 'a0', posicao: 0, apagadoEm: null },
+      { id: 'a2', posicao: 2, apagadoEm: new Date('2026-11-01') },
     ])
     expect(m.map((x) => x.situacao)).toEqual(['disponivel', 'indisponivel', 'apagada'])
     expect(m.map((x) => x.posicao)).toEqual([0, 1, 2])
-    expect(m[0]!.url).toBe(`/demandas/d1/arquivos/${id0}`)
-    expect(m[1]!.url).toBeNull()
+    expect(m.map((x) => x.url)).toEqual(['/tickets/r1/anexos/a0', null, null])
     expect(m[2]!.apagadaEm).toEqual(new Date('2026-11-01'))
-  })
-  test('sem demanda, tudo indisponível', () => {
-    const anexos = [{ tipo: 'video', bytes: 5, caminho: '/v' }] as const
-    const m = midiasDoTicket({ sistemaId: 's1', idExterno: 'r1', demandaId: null, anexos }, [
-      { id: idDoAnexo('s1:r1', 0), apagadoEm: null },
-    ])
-    expect(m).toHaveLength(1)
-    expect(m[0]).toMatchObject({ situacao: 'indisponivel', url: null, tipo: 'video', bytes: 5 })
-  })
-  test('arquivo ausente da demanda é indisponível', () => {
-    const anexos = [{ tipo: 'imagem', bytes: 1, caminho: '/a' }] as const
-    const m = midiasDoTicket({ sistemaId: 's1', idExterno: 'r1', demandaId: 'd1', anexos }, [])
-    expect(m[0]!.situacao).toBe('indisponivel')
   })
 })
 
@@ -269,6 +265,14 @@ describe('montarHistorico', () => {
           enviadoEm: new Date('2026-11-25T10:02:00Z'),
         },
       ],
+      triagem: [
+        {
+          em: new Date('2026-11-25T10:30:00Z'),
+          autorNome: 'Paula',
+          acao: 'criar-tarefa',
+          detalhe: '',
+        },
+      ],
       demanda: {
         criadaEm: new Date('2026-11-25T10:01:00Z'),
         entregueEm: null,
@@ -282,6 +286,7 @@ describe('montarHistorico', () => {
       'buscado',
       'virou_demanda',
       'aviso',
+      'triagem',
       'sinal',
       'marco',
     ])
@@ -290,12 +295,13 @@ describe('montarHistorico', () => {
       'Buscado pelo Flow',
       'Virou demanda',
       'Aviso ao usuário: na-fila',
+      'Mandou criar a tarefa · Paula',
       'Reforço de Ana',
       'No ar',
     ])
     expect(h[3]!.detalhe).toBe('Recebemos · enviado')
-    expect(h[4]!.detalhe).toBe('comigo também')
-    expect(h[4]!.em).toEqual(new Date('2026-11-25T11:00:00Z'))
+    expect(h[5]!.detalhe).toBe('comigo também')
+    expect(h[5]!.em).toEqual(new Date('2026-11-25T11:00:00Z'))
   })
   test('encerrada sem no ar vira marco "Encerrada (descartada)" na encerradaEm', () => {
     const encerradaEm = new Date('2026-11-26T09:00:00Z')
@@ -314,6 +320,7 @@ describe('montarHistorico', () => {
           enviadoEm: null,
         },
       ],
+      triagem: [],
       demanda: {
         criadaEm: new Date('2026-11-25T10:01:00Z'),
         entregueEm: new Date('2026-11-25T15:00:00Z'),

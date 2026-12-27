@@ -23,7 +23,7 @@ export async function limparArquivosDeDemandas(
 ): Promise<{ capturas: number; parciais: number; anexosDeRelatos: number }> {
   return {
     capturas: await limparCapturas(agora),
-    parciais: await limparParciais(agora),
+    parciais: (await limparParciais(agora)) + (await limparParciais(agora, 'relatos')),
     anexosDeRelatos: await limparAnexosDeRelatos(agora),
   }
 }

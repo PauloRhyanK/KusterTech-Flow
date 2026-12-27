@@ -338,6 +338,17 @@ O Flow volta só para receber relatos e triar tickets (D101). Sem as duas variá
 
 No `.env`, deixe vazias `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, as `GLITCHTIP_*` e as `FLOW_TELEGRAM_*`: a importação de relatos não usa nenhuma. Não use o `docker-compose.paperclip.yml`.
 
+Para a triagem dos tickets (D102), preencha também:
+
+- `FLOW_TOKEN_DOS_TICKETS` (web): token da API `/api/tickets`, com 32 caracteres ou mais. Sem ele, a API responde 401 a tudo. Trocar o token também invalida os endereços de anexo já entregues.
+- `FLOW_PAINEL_URL`, `FLOW_PAINEL_EMPRESA` e `FLOW_PAINEL_CHAVE` (worker): endereço HTTPS, empresa e chave do painel. A chave só precisa criar tarefa e ler; não reaproveite outra.
+- `FLOW_URL_PUBLICA` (web e worker): vai no link do ticket e no endereço dos anexos.
+- `FLOW_TRIAGEM_BUG_CLARO` (worker): vazia, uma pessoa confirma cada bug.
+
+A lista do worker fica assim: `buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,criar-tarefas-de-bug,ler-status-das-tarefas`. Depois de subir, ligue cada sistema ao projeto do painel em Configurações → Sistemas conectados. Para parar só a criação de tarefas, tire `criar-tarefas-de-bug` da lista e suba o worker de novo: os tickets esperam sem se perder.
+
+A migration desta versão só acrescenta tabelas e colunas, então a imagem anterior roda sobre o banco novo. Ela voltaria a abrir demanda para cada relato: para voltar atrás, tire antes `buscar-relatos` da lista.
+
 Suba por partes, com `up`: primeiro `postgres`, depois a cópia de segurança do banco, `web` e, por último, `worker`.
 
 ```bash

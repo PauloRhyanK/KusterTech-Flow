@@ -1,6 +1,7 @@
 // Service dos sistemas conectados (D83): criar, editar, revogar e testar. O token entra cifrado e
 // nunca volta (tela, log, erro, `ultimoErro`).
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
@@ -19,6 +20,8 @@ export interface DadosDoSistema {
   url: string
   projetoId: string
   repositorioId: string | null
+  /** Id do projeto no painel (C1). Vazio = ainda não ligado: os tickets esperam e nenhuma tarefa é criada. */
+  projetoPaperclipId?: string | null
   /** Vazio na edição = manter o atual. */
   token: string
 }
@@ -51,6 +54,7 @@ async function validarBasico(d: DadosDoSistema): Promise<{
   url: string
   projetoId: string
   repositorioId: string
+  projetoPaperclipId: string | null
 }> {
   const nome = d.nome.trim()
   if (nome.length < 1 || nome.length > 60) {
@@ -58,6 +62,10 @@ async function validarBasico(d: DadosDoSistema): Promise<{
   }
   const endereco = validarEnderecoDoSistema(d.url, { permitirLocal: permitirLocal() })
   if (!endereco.ok) throw new ErroDeDominio(endereco.motivo)
+  const noPainel = d.projetoPaperclipId?.trim() || null
+  if (noPainel && !z.uuid().safeParse(noPainel).success) {
+    throw new ErroDeDominio('O id do projeto no painel não é válido. Copie o id inteiro.')
+  }
   const projeto = await db.projeto.findUnique({
     where: { id: d.projetoId },
     select: { arquivadoEm: true, repositorios: { select: { id: true } } },
@@ -74,7 +82,13 @@ async function validarBasico(d: DadosDoSistema): Promise<{
   } else {
     throw new ErroDeDominio('Escolha o repositório das demandas.')
   }
-  return { nome, url: endereco.url, projetoId: d.projetoId, repositorioId }
+  return {
+    nome,
+    url: endereco.url,
+    projetoId: d.projetoId,
+    repositorioId,
+    projetoPaperclipId: noPainel,
+  }
 }
 
 export async function criarSistema(sujeito: Sujeito, d: DadosDoSistema): Promise<{ id: string }> {

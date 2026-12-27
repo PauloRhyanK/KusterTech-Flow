@@ -1,23 +1,17 @@
 import { describe, expect, test } from 'vitest'
-import type { EtapaDefinida } from '@/modules/demandas/model'
-import { relatoDoFioSchema, type RelatoDoFio } from './contrato'
-import { relatoDeExemplo } from './exemplos'
 import {
   anexosParaCopiar,
-  andamentoDaDemanda,
   caminhoDoAnexo,
-  demandaDoRelato,
   MENSAGEM_AUTOMATICA,
+  primeiraLinhaUtil,
   proximaTentativa,
   proximoAndamento,
+  quandoEmBrasilia,
   relatosNovos,
   sinaisNovos,
   situacaoDoSistema,
   textoSemNomes,
 } from './model'
-
-const relato = (p: Record<string, unknown> = {}): RelatoDoFio =>
-  relatoDoFioSchema.parse(relatoDeExemplo(p))
 
 const MIN = 60_000
 const agora = new Date('2026-11-26T15:00:00.000Z')
@@ -35,97 +29,11 @@ describe('textoSemNomes', () => {
   })
 })
 
-describe('demandaDoRelato', () => {
-  test('título da primeira linha; descrição com origem, ticket, tela, versão e tipo sugerido; sem o nome nem o papel do autor', () => {
-    const d = demandaDoRelato(
-      relato({
-        texto: 'Ana Lima: a tela de pedidos não abre\nAparece erro.',
-        contexto: { tela: 'Pedidos', versao: '2.3' },
-        canal: 'sistema',
-      }),
-      'Sistema Alfa',
-    )
-    expect(d.titulo).toBe('[pessoa]: a tela de pedidos não abre')
-    expect(d.descricao).toContain('Aparece erro.')
-    expect(d.descricao).toContain(
-      'Pelo sistema de Sistema Alfa · ticket R-0001 · tela Pedidos · versão 2.3',
-    )
-    expect(d.descricao).toContain('Tipo sugerido pelo sistema: defeito.')
-    expect(`${d.titulo}${d.descricao}`).not.toMatch(/Ana|Lima|Assessora|u-1/)
-  })
-
-  test('texto e transcrição → "Transcrição do áudio:"; só transcrição vira o título', () => {
+describe('primeiraLinhaUtil', () => {
+  test('pula saudação e frase de abertura', () => {
     expect(
-      demandaDoRelato(
-        relato({ texto: 'Olha o áudio', transcricao: 'O botão some' }),
-        'Sistema Alfa',
-      ).descricao,
-    ).toContain('Transcrição do áudio:\nO botão some')
-    expect(
-      demandaDoRelato(relato({ texto: '', transcricao: 'O botão some' }), 'Sistema Alfa').titulo,
-    ).toBe('O botão some')
-  })
-
-  test('sem texto nem transcrição pelo WhatsApp → "Relato por áudio (WhatsApp)"; anexos contados', () => {
-    const d = demandaDoRelato(
-      relato({
-        texto: '',
-        anexos: [{ tipo: 'audio', url: 'https://alfa.exemplo.com/v1/relatos/anexos/a', bytes: 10 }],
-      }),
-      'Sistema Alfa',
-    )
-    expect(d.titulo).toBe('Relato por áudio (WhatsApp)')
-    expect(d.descricao).toContain('1 anexo no sistema de origem.')
-  })
-
-  test('nomes de quem deu sinal também saem; título corta em 120 e descrição em 4000', () => {
-    const d = demandaDoRelato(
-      relato({
-        texto: `Bruno pediu ${'x'.repeat(200)}\n${'y'.repeat(5000)}`,
-        sinais: [
-          {
-            tipo: 'reforco',
-            autor: { id: 'u-2', nome: 'Bruno Reis', papel: 'Gestor' },
-            texto: '',
-            em: '2026-11-26T14:00:00.000Z',
-          },
-        ],
-      }),
-      'Sistema Alfa',
-    )
-    expect(d.titulo).toHaveLength(120)
-    expect(d.titulo.endsWith('…')).toBe(true)
-    expect(d.titulo).not.toContain('Bruno')
-    expect(d.descricao!.length).toBeLessThanOrEqual(4000)
-  })
-})
-
-describe('título e resumo do relato', () => {
-  test('sem título no fio, pula saudação e frase de abertura', () => {
-    const d = demandaDoRelato(
-      relato({
-        texto:
-          'Oi\n\nQuero acrescentar uma ideia\n\nVi que quando eu abro essa aba, ele me dá sugestões',
-      }),
-      'Sistema Alfa',
-    )
-    expect(d.titulo).toBe('Vi que quando eu abro essa aba, ele me dá sugestões')
-  })
-
-  test('com título e resumo no fio: título do relato; descrição começa pelo resumo e traz as palavras de quem pediu', () => {
-    const d = demandaDoRelato(
-      relato({
-        titulo: 'Sugestão de texto para conversa com o lead',
-        resumo: 'Ana Lima sugere que a aba ensine o que escrever ao lead.',
-        texto: 'Oi\n\nVi que a aba sugere ações.',
-      }),
-      'Sistema Alfa',
-    )
-    expect(d.titulo).toBe('Sugestão de texto para conversa com o lead')
-    expect(
-      d.descricao!.startsWith('Resumo: [pessoa] sugere que a aba ensine o que escrever ao lead.'),
-    ).toBe(true)
-    expect(d.descricao).toContain('Nas palavras de quem pediu:\nOi\n\nVi que a aba sugere ações.')
+      primeiraLinhaUtil('Oi\n\nQuero acrescentar uma ideia\n\nVi que essa aba dá sugestões'),
+    ).toBe('Vi que essa aba dá sugestões')
   })
 })
 
@@ -163,57 +71,6 @@ describe('caminhoDoAnexo', () => {
     )
     expect(caminhoDoAnexo(base, 'https://outro.exemplo.com/v1/relatos/anexos/abc')).toBeNull()
     expect(caminhoDoAnexo(base, 'nada')).toBeNull()
-  })
-})
-
-const ETAPAS: EtapaDefinida[] = [
-  {
-    chave: 'recebida',
-    nome: 'recebida',
-    rotulo: 'Recebida',
-    marco: 'recebida',
-    quemConclui: 'fabrica',
-    puladaSemTela: false,
-    esperaEm: [],
-  },
-  {
-    chave: 'planejada',
-    nome: 'planejada',
-    rotulo: 'Planejada',
-    marco: 'planejada',
-    quemConclui: 'fabrica',
-    puladaSemTela: false,
-    esperaEm: [],
-  },
-  {
-    chave: 'aprovar',
-    nome: 'aprovar',
-    rotulo: 'Aprovar',
-    marco: null,
-    quemConclui: 'paulo',
-    puladaSemTela: false,
-    esperaEm: [],
-  },
-]
-
-describe('andamentoDaDemanda', () => {
-  const d = (p: Partial<Parameters<typeof andamentoDaDemanda>[0]>) =>
-    andamentoDaDemanda({ encerrada: null, destino: null, concluidas: [], etapas: ETAPAS, ...p })
-  test('criada → recebido; decisão do Paulo → recebido', () => {
-    expect(d({})).toBe('recebido')
-    expect(d({ destino: 'decisao_do_paulo' })).toBe('recebido')
-  })
-  test('fila sem etapa de marco concluída → na-fila; com planejada → em-andamento; etapa do Paulo não conta', () => {
-    expect(d({ destino: 'fila_de_agentes', concluidas: ['recebida', 'aprovar'] })).toBe('na-fila')
-    expect(d({ destino: 'lote_da_noite', concluidas: ['recebida', 'planejada'] })).toBe(
-      'em-andamento',
-    )
-  })
-  test('entregue ou no ar → entregue; descartada e orientada → null (texto é do Paulo)', () => {
-    expect(d({ encerrada: 'entregue' })).toBe('entregue')
-    expect(d({ encerrada: 'no_ar' })).toBe('entregue')
-    expect(d({ encerrada: 'descartada' })).toBeNull()
-    expect(d({ encerrada: 'orientada' })).toBeNull()
   })
 })
 
@@ -276,9 +133,8 @@ describe('proximaTentativa', () => {
 })
 
 describe('quando o relato aconteceu e os anexos que vêm junto', () => {
-  test('a descrição diz o dia e a hora do relato no horário de Brasília', () => {
-    const d = demandaDoRelato(relato({ em: '2026-11-26T19:38:34.504Z' }), 'Sistema Alfa')
-    expect(d.descricao).toContain('Relatado em 26/11/2026 às 16:38 (horário de Brasília).')
+  test('o dia e a hora saem no horário de Brasília', () => {
+    expect(quandoEmBrasilia(new Date('2026-11-26T19:38:34.504Z'))).toBe('26/11/2026 às 16:38')
   })
 
   test('anexosParaCopiar: um por anexo com caminho, id estável por relato e posição, nome pelo tipo', () => {

@@ -58,7 +58,7 @@ export function ListaDeSistemas({ tela }: ListaDeSistemasProps) {
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <Quadro rotulo="Relatos hoje" valor={tela.quadros.relatosHoje} />
-        <Quadro rotulo="Viraram demanda" valor={tela.quadros.viraramDemanda} />
+        <Quadro rotulo="Foram para a triagem" valor={tela.quadros.paraTriagem} />
         <Quadro rotulo="Orientados na hora" valor={tela.quadros.orientadosNaHora} />
       </div>
       <ul
@@ -77,7 +77,7 @@ export function ListaDeSistemas({ tela }: ListaDeSistemasProps) {
               </p>
             </div>
             <Contagem n={s.relatosHoje} rotulo="relatos hoje" />
-            <Contagem n={s.demandasHoje} rotulo="demandas" />
+            <Contagem n={s.triagemHoje} rotulo="para a triagem" />
             <p
               className={cn(
                 'flex items-center gap-2 text-[13px]',

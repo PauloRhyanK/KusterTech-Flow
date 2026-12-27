@@ -3,57 +3,43 @@
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { chaveDosSegredos } from '@/lib/segredos'
-import type { Destino, Encerramento, EtapaDefinida } from '@/modules/demandas/model'
-import { paraOFio } from '@/modules/demandas/service'
+import { andamentoDaTriagem, STATUS_ENCERRADOS } from '@/modules/triagem/model'
 import { type AlvoDoSistema, enviarAndamento } from './cliente'
 import type { EstadoDoAndamento } from './contrato'
-import {
-  andamentoDaDemanda,
-  MENSAGEM_AUTOMATICA,
-  proximaTentativa,
-  proximoAndamento,
-} from './model'
+import { MENSAGEM_AUTOMATICA, proximaTentativa, proximoAndamento } from './model'
 import { alvoDoSistema } from './sistemas'
 
-const DIA_MS = 24 * 60 * 60_000
 // O sistema limita 120 pedidos por minuto por token; com o tique de 30 s, 40 envios + as buscas cabem.
 const ENVIOS_POR_CICLO = 40
 
-/** Varre os relatos `segue` com demanda e enfileira o próximo aviso automático de cada um. */
+/**
+ * Enfileira o próximo aviso automático de cada ticket, pelo status da tarefa ligada (D102). Demanda antiga não avisa
+ * mais nada, e "já está no ar" nunca sai daqui: só pela ação `avisar`, de uma pessoa.
+ */
 export async function enfileirarAutomaticos(agora: Date): Promise<number> {
-  const relatos = await db.relato.findMany({
+  const triagens = await db.triagemDoRelato.findMany({
     where: {
-      resultado: 'SEGUE',
-      sistema: { estado: { not: 'REVOGADO' } },
-      demanda: {
-        OR: [
-          { encerrada: null },
-          { atualizadaEm: { gte: new Date(agora.getTime() - 7 * DIA_MS) } },
-        ],
-      },
+      estado: { not: 'SEM_TAREFA' },
+      OR: [{ tarefaStatus: null }, { tarefaStatus: { notIn: [...STATUS_ENCERRADOS] } }],
+      relato: { resultado: 'SEGUE', sistema: { estado: { not: 'REVOGADO' } } },
     },
     select: {
-      id: true,
-      envios: { select: { estado: true } },
-      demanda: { select: { encerrada: true, destino: true, concluidas: true, etapas: true } },
+      relatoId: true,
+      estado: true,
+      tarefaStatus: true,
+      relato: { select: { envios: { select: { estado: true } } } },
     },
   })
   const novos: { relatoId: string; estado: string; mensagem: string; origem: string }[] = []
-  for (const r of relatos) {
-    if (!r.demanda) continue
-    const atual = andamentoDaDemanda({
-      encerrada: r.demanda.encerrada as Encerramento | null,
-      destino: r.demanda.destino ? (paraOFio.destino(r.demanda.destino) as Destino) : null,
-      concluidas: r.demanda.concluidas,
-      etapas: r.demanda.etapas as unknown as EtapaDefinida[],
-    })
+  for (const t of triagens) {
+    const atual = andamentoDaTriagem(t)
     const proximo = proximoAndamento(
       atual,
-      r.envios.map((e) => e.estado as EstadoDoAndamento),
+      t.relato.envios.map((e) => e.estado as EstadoDoAndamento),
     )
     if (proximo) {
       novos.push({
-        relatoId: r.id,
+        relatoId: t.relatoId,
         estado: proximo,
         mensagem: MENSAGEM_AUTOMATICA[proximo],
         origem: 'automatico',

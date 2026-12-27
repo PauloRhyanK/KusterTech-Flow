@@ -1,10 +1,12 @@
 import type { SinalDoFio } from '@/modules/relatos/contrato'
-import { idDoAnexo, type AnexoGravado } from '@/modules/relatos/model'
+import type { AnexoGravado } from '@/modules/relatos/model'
 import { ehDeHoje } from '@/modules/demandas/apresentacao'
 
 export type Periodo = '7' | '30' | '90' | 'tudo'
 export type Agrupamento = 'dia' | 'app' | 'autor' | 'demanda'
-export type ResultadoNaTela = 'virou_demanda' | 'orientado' | 'sem_demanda'
+export type ResultadoNaTela =
+  'esperando' | 'a_criar' | 'com_tarefa' | 'sem_tarefa' | 'virou_demanda' | 'orientado'
+export type EstadoNaTela = 'PENDENTE' | 'REVISAO' | 'A_CRIAR' | 'VINCULADO' | 'SEM_TAREFA'
 export type Canal = 'SISTEMA' | 'WHATSAPP'
 export type TipoDeMidia = 'imagem' | 'audio' | 'video' | 'arquivo'
 
@@ -13,7 +15,14 @@ export const LIMITE_DA_LISTA = 300
 const DIA_MS = 86_400_000
 const PERIODOS: readonly Periodo[] = ['7', '30', '90', 'tudo']
 const AGRUPAMENTOS: readonly Agrupamento[] = ['dia', 'app', 'autor', 'demanda']
-const RESULTADOS: readonly ResultadoNaTela[] = ['virou_demanda', 'orientado', 'sem_demanda']
+const RESULTADOS: readonly ResultadoNaTela[] = [
+  'esperando',
+  'a_criar',
+  'com_tarefa',
+  'sem_tarefa',
+  'virou_demanda',
+  'orientado',
+]
 const TIPOS: readonly TipoDeMidia[] = ['imagem', 'audio', 'video', 'arquivo']
 
 export interface FiltrosDosTickets {
@@ -95,9 +104,20 @@ export function inicioDoPeriodo(p: Periodo, agora: Date): Date | null {
 export function resultadoNaTela(r: {
   resultado: 'SEGUE' | 'ORIENTADO'
   demandaId: string | null
+  triagem: { estado: EstadoNaTela } | null
 }): ResultadoNaTela {
   if (r.resultado === 'ORIENTADO') return 'orientado'
-  return r.demandaId ? 'virou_demanda' : 'sem_demanda'
+  switch (r.triagem?.estado) {
+    case 'A_CRIAR':
+      return 'a_criar'
+    case 'VINCULADO':
+      return 'com_tarefa'
+    case 'SEM_TAREFA':
+      // Relato de antes da triagem, resolvido pela demanda dele.
+      return r.demandaId ? 'virou_demanda' : 'sem_tarefa'
+    default:
+      return 'esperando'
+  }
 }
 
 export function resumoDoTicket(r: {
@@ -190,16 +210,16 @@ export function agruparTickets(
 
 export function quadrosDosTickets(lista: readonly { resultado: ResultadoNaTela }[]): {
   chegaram: number
-  viraramDemanda: number
+  comTarefa: number
   orientados: number
-  semDemanda: number
+  esperando: number
 } {
   const conta = (r: ResultadoNaTela) => lista.filter((t) => t.resultado === r).length
   return {
     chegaram: lista.length,
-    viraramDemanda: conta('virou_demanda'),
+    comTarefa: conta('com_tarefa') + conta('a_criar'),
     orientados: conta('orientado'),
-    semDemanda: conta('sem_demanda'),
+    esperando: conta('esperando'),
   }
 }
 
@@ -213,21 +233,13 @@ export interface MidiaDoTicket {
 }
 
 export function midiasDoTicket(
-  r: {
-    sistemaId: string
-    idExterno: string
-    demandaId: string | null
-    anexos: readonly AnexoGravado[]
-  },
-  arquivos: readonly { id: string; apagadoEm: Date | null }[],
+  ticketId: string,
+  anexos: readonly AnexoGravado[],
+  arquivos: readonly { id: string; posicao: number; apagadoEm: Date | null }[],
 ): MidiaDoTicket[] {
-  return r.anexos.map((a, posicao) => {
+  return anexos.map((a, posicao) => {
     const base = { posicao, tipo: a.tipo, bytes: a.bytes, url: null, apagadaEm: null }
-    if (a.caminho === null || r.demandaId === null) {
-      return { ...base, situacao: 'indisponivel' as const }
-    }
-    const id = idDoAnexo(`${r.sistemaId}:${r.idExterno}`, posicao)
-    const arquivo = arquivos.find((x) => x.id === id)
+    const arquivo = arquivos.find((x) => x.posicao === posicao)
     if (!arquivo) return { ...base, situacao: 'indisponivel' as const }
     if (arquivo.apagadoEm) {
       return { ...base, situacao: 'apagada' as const, apagadaEm: arquivo.apagadoEm }
@@ -235,20 +247,32 @@ export function midiasDoTicket(
     return {
       ...base,
       situacao: 'disponivel' as const,
-      url: `/demandas/${r.demandaId}/arquivos/${id}`,
+      url: `/tickets/${ticketId}/anexos/${arquivo.id}`,
     }
   })
 }
 
 export interface ItemDoHistorico {
   em: Date
-  tipo: 'relatado' | 'buscado' | 'sinal' | 'virou_demanda' | 'aviso' | 'marco'
+  tipo: 'relatado' | 'buscado' | 'sinal' | 'virou_demanda' | 'triagem' | 'aviso' | 'marco'
   texto: string
   detalhe: string | null
 }
 
 const ROTULO_DO_SINAL = { comentario: 'Comentário', reforco: 'Reforço', urgencia: 'Urgência' }
 const SITUACAO_DO_ENVIO = { PENDENTE: 'pendente', ENVIADO: 'enviado', DESCARTADO: 'descartado' }
+
+const ACAO_DA_TRIAGEM: Readonly<Record<string, string>> = {
+  revisao: 'Espera uma decisão',
+  sugestao: 'Sugestão da triagem',
+  'criar-tarefa': 'Mandou criar a tarefa',
+  vincular: 'Ligado a uma tarefa',
+  'sem-tarefa': 'Fica sem tarefa',
+  desfazer: 'Decisão desfeita',
+  avisar: 'Avisou que está no ar',
+  'tarefa-criada': 'Tarefa criada no painel',
+  'tarefa-removida': 'A tarefa saiu do painel',
+}
 
 export function montarHistorico(e: {
   relato: { em: Date; criadoEm: Date; sinais: readonly SinalDoFio[] }
@@ -259,6 +283,7 @@ export function montarHistorico(e: {
     criadoEm: Date
     enviadoEm: Date | null
   }[]
+  triagem: readonly { em: Date; autorNome: string | null; acao: string; detalhe: string }[]
   demanda: {
     criadaEm: Date
     entregueEm: Date | null
@@ -277,6 +302,15 @@ export function montarHistorico(e: {
       tipo: 'virou_demanda',
       texto: 'Virou demanda',
       detalhe: null,
+    })
+  }
+  for (const t of e.triagem) {
+    const acao = ACAO_DA_TRIAGEM[t.acao] ?? t.acao
+    itens.push({
+      em: t.em,
+      tipo: 'triagem',
+      texto: t.autorNome ? `${acao} · ${t.autorNome}` : acao,
+      detalhe: t.detalhe || null,
     })
   }
   for (const v of e.envios) {

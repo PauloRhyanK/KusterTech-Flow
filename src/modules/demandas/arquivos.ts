@@ -69,11 +69,11 @@ export async function exigirArmazenamento(): Promise<string> {
 }
 
 /**
- * Subpasta do volume: as demandas, as conversas do Decidir e as fontes do conhecimento
+ * Subpasta do volume: as demandas, as conversas do Decidir, as fontes do conhecimento e os relatos
  * (`<dir>/<pasta>/<dono>/<arquivo>`).
  */
-export type Pasta = 'demandas' | 'conversas' | 'conhecimento'
-const PASTAS: readonly Pasta[] = ['demandas', 'conversas', 'conhecimento']
+export type Pasta = 'demandas' | 'conversas' | 'conhecimento' | 'relatos'
+const PASTAS: readonly Pasta[] = ['demandas', 'conversas', 'conhecimento', 'relatos']
 
 /** `<dir>/<pasta>/<demandaId>/<arquivoId>`; só ids uuid entram no caminho (nunca o nome enviado). */
 export function caminhoDoArquivo(

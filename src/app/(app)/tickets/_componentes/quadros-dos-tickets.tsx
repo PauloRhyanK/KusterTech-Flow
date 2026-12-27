@@ -4,9 +4,9 @@ import { CLASSE_DO_CARTAO } from '@/lib/ui/titulo-de-secao'
 
 export interface QuadrosDoPeriodo {
   chegaram: number
-  viraramDemanda: number
+  comTarefa: number
   orientados: number
-  semDemanda: number
+  esperando: number
 }
 
 const NO_PERIODO: Record<Periodo, string> = {
@@ -26,9 +26,9 @@ export function QuadrosDosTickets({
 }) {
   const itens = [
     { rotulo: `chegaram ${NO_PERIODO[periodo]}`, valor: quadros.chegaram, atencao: false },
-    { rotulo: 'viraram demanda', valor: quadros.viraramDemanda, atencao: false },
+    { rotulo: 'esperando decisão', valor: quadros.esperando, atencao: quadros.esperando > 0 },
+    { rotulo: 'com tarefa', valor: quadros.comTarefa, atencao: false },
     { rotulo: 'orientados na hora', valor: quadros.orientados, atencao: false },
-    { rotulo: 'sem demanda', valor: quadros.semDemanda, atencao: quadros.semDemanda > 0 },
   ]
   // Como no esboço: o número em destaque em cima, o rótulo pequeno embaixo.
   return (

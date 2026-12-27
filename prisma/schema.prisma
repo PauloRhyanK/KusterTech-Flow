@@ -1495,26 +1495,28 @@ enum SituacaoDoEnvio {
 }
 
 model SistemaConectado {
-  id                String            @id @default(uuid())
-  nome              String
+  id                 String            @id @default(uuid())
+  nome               String
   /// Base com o prefixo da API (ex.: https://sistema.exemplo.com/v1), sem barra no fim.
-  url               String
-  projetoId         String
-  repositorioId     String
+  url                String
+  projetoId          String
+  repositorioId      String
+  /// Id do projeto no painel (contrato C1): para onde vão as tarefas dos tickets deste sistema. null = ainda não ligado.
+  projetoPaperclipId String?           @db.Uuid
   /// v1.<iv>.<tag>.<cifrado>, AAD `sistema:<id>`; null depois de revogar. Nunca volta à tela.
-  tokenCifrado      String?
-  cursor            String?
-  estado            EstadoDoSistema   @default(ATIVO)
+  tokenCifrado       String?
+  cursor             String?
+  estado             EstadoDoSistema   @default(ATIVO)
   /// Também é a trava da busca: só uma busca por sistema a cada intervalo.
-  ultimaTentativaEm DateTime?
-  ultimaBuscaOkEm   DateTime?
-  ultimoErro        String?
-  criadoEm          DateTime          @default(now())
-  atualizadoEm      DateTime          @updatedAt
-  revogadoEm        DateTime?
-  projeto           Projeto           @relation(fields: [projetoId], references: [id], onDelete: Restrict)
-  repositorio       RepositorioGitHub @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
-  relatos           Relato[]
+  ultimaTentativaEm  DateTime?
+  ultimaBuscaOkEm    DateTime?
+  ultimoErro         String?
+  criadoEm           DateTime          @default(now())
+  atualizadoEm       DateTime          @updatedAt
+  revogadoEm         DateTime?
+  projeto            Projeto           @relation(fields: [projetoId], references: [id], onDelete: Restrict)
+  repositorio        RepositorioGitHub @relation(fields: [repositorioId], references: [id], onDelete: Restrict)
+  relatos            Relato[]
 
   @@index([estado, ultimaTentativaEm])
 }
@@ -1530,6 +1532,9 @@ model Relato {
   autorIdExterno String
   autorNome      String
   autorPapel     String
+  /// Título e resumo escritos pelo próprio sistema, quando ele manda.
+  titulo         String?
+  resumo         String?
   /// null nos orientados (só o assunto fica).
   texto          String?
   transcricao    String?
@@ -1547,6 +1552,8 @@ model Relato {
   sistema        SistemaConectado   @relation(fields: [sistemaId], references: [id], onDelete: Restrict)
   demanda        Demanda?           @relation(fields: [demandaId], references: [id], onDelete: SetNull)
   envios         EnvioDeAndamento[]
+  triagem        TriagemDoRelato?
+  arquivos       AnexoDoRelato[]
 
   @@unique([sistemaId, idExterno])
   @@index([demandaId])
@@ -1570,6 +1577,79 @@ model EnvioDeAndamento {
 
   @@unique([relatoId, estado])
   @@index([situacao, proximaTentativaEm])
+}
+
+/// Arquivo copiado do sistema de origem. Pertence ao relato, no volume em `relatos/<relatoId>/<id>`.
+model AnexoDoRelato {
+  /// UUID v5 do relato e da posição (`idDoAnexo`): baixar de novo cai no mesmo arquivo.
+  id       String   @id
+  relatoId String
+  posicao  Int
+  nome     String
+  conteudo String
+  tamanho  Int
+  criadoEm DateTime @default(now())
+  relato   Relato   @relation(fields: [relatoId], references: [id], onDelete: Cascade)
+
+  @@index([relatoId, posicao])
+}
+
+// Triagem dos tickets (D102): o que se decidiu sobre cada relato `segue` e a tarefa do painel ligada a ele.
+enum EstadoDaTriagem {
+  PENDENTE
+  REVISAO
+  A_CRIAR
+  VINCULADO
+  SEM_TAREFA
+}
+
+model TriagemDoRelato {
+  relatoId             String            @id
+  estado               EstadoDaTriagem   @default(PENDENTE)
+  /// bug | duplicado | melhoria | duvida | incerto
+  veredito             String?
+  /// {veredito, motivo, tarefaId}: a sugestão de quem classificou; nunca decide sozinha fora do modo automático.
+  sugestao             Json?
+  /// Por que o ticket espera uma pessoa.
+  motivo               String?
+  /// Tarefa do painel ligada agora e o último status lido.
+  tarefaId             String?           @db.Uuid
+  tarefaStatus         String?
+  statusLidoEm         DateTime?
+  /// Última tentativa de ler o status, com ou sem resposta: dá a vez às outras tarefas.
+  leituraTentadaEm     DateTime?
+  /// O corpo do pedido, congelado antes do primeiro envio: repetir manda exatamente o mesmo texto e a mesma chave.
+  pedido               String?
+  /// Houve envio sem resposta: a tarefa pode existir, então o corpo congelado não muda mais.
+  pedidoIncerto        Boolean           @default(false)
+  /// A tarefa que nasceu deste relato (no máximo uma), mesmo depois de desfazer o vínculo.
+  tarefaCriadaId       String?           @db.Uuid
+  tarefaCriadaRemovida Boolean           @default(false)
+  tentativas           Int               @default(0)
+  proximaTentativaEm   DateTime?
+  ultimoErro           String?
+  versao               Int               @default(0)
+  criadaEm             DateTime          @default(now())
+  atualizadaEm         DateTime          @updatedAt
+  relato               Relato            @relation(fields: [relatoId], references: [id], onDelete: Cascade)
+  eventos              EventoDaTriagem[]
+
+  @@index([estado, proximaTentativaEm])
+  @@index([tarefaId])
+}
+
+/// Histórico da triagem; autor nulo = feito pelo sistema.
+model EventoDaTriagem {
+  id        String          @id @default(uuid())
+  relatoId  String
+  em        DateTime        @default(now())
+  autorId   String?
+  autorNome String?
+  acao      String
+  detalhe   String          @default("")
+  triagem   TriagemDoRelato @relation(fields: [relatoId], references: [relatoId], onDelete: Cascade)
+
+  @@index([relatoId, em])
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2414,38 +2494,38 @@ model PedidoNaTela {
 }
 
 model MensagemDaIdeia {
-  seq                BigInt               @id @default(autoincrement())
-  id                 String               @unique @default(uuid())
-  ideiaId            String
+  seq                   BigInt               @id @default(autoincrement())
+  id                    String               @unique @default(uuid())
+  ideiaId               String
   /// dono, parceiro, sistema.
-  autor              String
+  autor                 String
   /// Vazio enquanto o áudio não foi transcrito.
-  texto              String
+  texto                 String
   /// FerramentaNaMensagem[].
-  ferramentas        Json?
+  ferramentas           Json?
   /// { texto, opcoes: string[], bloqueia: boolean }.
-  pergunta           Json?
-  opcao              String?
+  pergunta              Json?
+  opcao                 String?
   /// Ferramentas que o dono pediu por chip (modo manual).
-  ferramentasPedidas String[]             @default([])
+  ferramentasPedidas    String[]             @default([])
   /// Áudio do dono (FonteDeConhecimento).
-  fonteId            String?
-  turnoId            String?              @unique
-  usuarioId          String?
+  fonteId               String?
+  turnoId               String?              @unique
+  usuarioId             String?
   /// Especialista e crítico (autor 'especialista' | 'critico', E12): seguranca, dados, interface, ...
-  papel              String?
+  papel                 String?
   /// Reunião K2 do projeto anexada pelo dono (E16); a fonte apagada de vez solta a mensagem.
-  reuniaoId          String?
+  reuniaoId             String?
   /// Pacote de especificação anexado pelo dono ("Anexei o pacote ...").
-  pacoteId           String?
+  pacoteId              String?
   /// Passos da resposta ao vivo: { rotulo: string; estado: 'feito' | 'erro' }[].
-  passos             Json?
+  passos                Json?
   /// Quando o atendente da sessão ao vivo recebeu esta mensagem do dono.
   entregueAoAtendenteEm DateTime?
-  criadaEm           DateTime             @default(now())
-  ideia              Ideia                @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
-  pacote             PacoteDaIdeia?       @relation(fields: [pacoteId], references: [id], onDelete: SetNull)
-  reuniao            FonteDeConhecimento? @relation(fields: [reuniaoId], references: [id], onDelete: SetNull)
+  criadaEm              DateTime             @default(now())
+  ideia                 Ideia                @relation(fields: [ideiaId], references: [id], onDelete: Cascade)
+  pacote                PacoteDaIdeia?       @relation(fields: [pacoteId], references: [id], onDelete: SetNull)
+  reuniao               FonteDeConhecimento? @relation(fields: [reuniaoId], references: [id], onDelete: SetNull)
 
   @@index([ideiaId, seq])
   @@index([reuniaoId])

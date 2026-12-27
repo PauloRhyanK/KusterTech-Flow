@@ -4,7 +4,7 @@ import type { TelaDeSistemas } from '@/modules/relatos/queries'
 import { ListaDeSistemas } from './lista-de-sistemas'
 
 const tela: TelaDeSistemas = {
-  quadros: { relatosHoje: 23, viraramDemanda: 9, orientadosNaHora: 14 },
+  quadros: { relatosHoje: 23, paraTriagem: 9, orientadosNaHora: 14 },
   sistemas: [
     {
       id: 'b',
@@ -12,7 +12,7 @@ const tela: TelaDeSistemas = {
       projeto: 'Projeto Beta',
       host: 'beta.exemplo.com',
       relatosHoje: 0,
-      demandasHoje: 0,
+      triagemHoje: 0,
       situacao: { texto: 'sem buscar há 42 min', tom: 'erro' },
     },
     {
@@ -21,7 +21,7 @@ const tela: TelaDeSistemas = {
       projeto: 'Projeto Alfa',
       host: 'alfa.exemplo.com',
       relatosHoje: 12,
-      demandasHoje: 5,
+      triagemHoje: 5,
       situacao: { texto: 'buscou há 1 min', tom: 'neutro' },
     },
   ],
@@ -31,7 +31,7 @@ describe('ListaDeSistemas', () => {
   it('mostra os três quadros, as linhas com contagens e a situação no tom', () => {
     render(<ListaDeSistemas tela={tela} />)
     expect(screen.getByText('Relatos hoje').nextSibling).toHaveTextContent('23')
-    expect(screen.getByText('Viraram demanda').nextSibling).toHaveTextContent('9')
+    expect(screen.getByText('Foram para a triagem').nextSibling).toHaveTextContent('9')
     expect(screen.getByText('Orientados na hora').nextSibling).toHaveTextContent('14')
     const linhas = within(screen.getByRole('list', { name: 'Sistemas conectados' })).getAllByRole(
       'listitem',

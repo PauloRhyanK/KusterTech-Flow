@@ -78,6 +78,39 @@ function tituloDoTicket(t: TicketDetalhado): string {
   return cortado ? `${t.resumo.trimEnd()}…` : t.resumo
 }
 
+const STATUS_DA_TAREFA: Readonly<Record<string, string>> = {
+  backlog: 'na fila',
+  todo: 'na fila',
+  in_progress: 'em andamento',
+  in_review: 'em revisão',
+  blocked: 'travada',
+  done: 'concluída',
+  cancelled: 'cancelada',
+}
+
+/** O que a triagem decidiu (D102): só leitura; quem decide usa o painel. */
+function Triagem({ triagem }: { triagem: NonNullable<TicketDetalhado['triagem']> }) {
+  const t = triagem.tarefa
+  return (
+    <div className="space-y-1 text-sm text-text-primary">
+      {t && (
+        <p className="rounded-compacto border border-border bg-surface-subtle px-2.5 py-2">
+          <span className="font-medium">
+            {t.status ? `Tarefa ${STATUS_DA_TAREFA[t.status] ?? t.status}` : 'Tarefa ligada'}
+          </span>
+          <span className="block break-words text-xs text-text-secondary">
+            {t.statusLidoEm
+              ? `${t.id} · lido ${formatarDataHora(t.statusLidoEm)}`
+              : `${t.id} · status ainda não lido`}
+          </span>
+        </p>
+      )}
+      {triagem.estado === 'A_CRIAR' && <p>A tarefa será criada no painel.</p>}
+      {triagem.motivo && <p className="text-xs text-text-secondary">{triagem.motivo}</p>}
+    </div>
+  )
+}
+
 function Dado({ rotulo, valor }: { rotulo: string; valor: string }) {
   return (
     <>
@@ -190,15 +223,22 @@ export function DetalheDoTicket({
         </dl>
       </Secao>
 
-      <Secao id="t-virou" titulo="Virou">
+      <Secao id="t-virou" titulo="Triagem">
         {orientado && (
           <p className="text-sm text-text-primary">
             {ticket.tela ? `Orientado na hora na tela ${ticket.tela}` : 'Orientado na hora'}
           </p>
         )}
-        {!orientado && !d && <p className="text-sm text-text-secondary">Sem demanda</p>}
+        {!orientado && (
+          <div className="space-y-2">
+            <p>
+              <ChipDoResultado resultado={ticket.resultado} />
+            </p>
+            {ticket.triagem && <Triagem triagem={ticket.triagem} />}
+          </div>
+        )}
         {d && (
-          <div className="space-y-1.5">
+          <div className="mt-2 space-y-1.5">
             <div className="flex items-center justify-between gap-3 rounded-compacto border border-border bg-surface-subtle px-2.5 py-2">
               <div className="min-w-0">
                 <Link

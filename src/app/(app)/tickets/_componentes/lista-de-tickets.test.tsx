@@ -46,7 +46,7 @@ const grupos: GrupoDeTickets[] = [
         midias: { imagem: 0, audio: 0, video: 0, arquivo: 0 },
         resumo: '(só áudio)',
         autor: { id: 'u2', nome: 'Carlos', papel: 'p' },
-        resultado: 'sem_demanda',
+        resultado: 'esperando',
         demanda: null,
       },
     ],
@@ -61,9 +61,9 @@ describe('ListaDeTickets', () => {
     expect(screen.getByText('Isabeli · CAIS v2 · app')).toBeInTheDocument()
     expect(screen.getByText('Isabeli · CAIS v2 · WhatsApp')).toBeInTheDocument()
     expect(screen.getByText('2 imagens · 1 áudio')).toBeInTheDocument()
-    expect(screen.getByText('demanda')).toBeInTheDocument()
+    expect(screen.getByText('demanda antiga')).toBeInTheDocument()
     expect(screen.getByText('orientado')).toBeInTheDocument()
-    expect(screen.getByText('sem demanda')).toBeInTheDocument()
+    expect(screen.getByText('esperando decisão')).toBeInTheDocument()
   })
 
   test('a linha escolhida marca aria-current e o link leva o ticket', () => {
