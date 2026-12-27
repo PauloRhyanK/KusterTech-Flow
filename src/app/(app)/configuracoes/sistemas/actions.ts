@@ -36,6 +36,7 @@ function dadosDoForm(form: FormData): DadosDoSistema {
     url: texto(form, 'url'),
     projetoId: texto(form, 'projetoId'),
     repositorioId: texto(form, 'repositorioId') || null,
+    projetoPaperclipId: texto(form, 'projetoPaperclipId') || null,
     // Nunca logado nem devolvido.
     token: texto(form, 'token'),
   }

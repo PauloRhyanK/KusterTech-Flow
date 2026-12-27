@@ -40,12 +40,17 @@ describe('FormularioDoSistema', () => {
           url: 'https://alfa.exemplo.com/v1',
           projetoId: 'p1',
           repositorioId: 'r1',
+          projetoPaperclipId: '5b0f1f7e-0000-4000-8000-000000000001',
         }}
       />,
     )
     expect(screen.getByText('Deixe em branco para manter o token atual.')).toBeInTheDocument()
     expect(screen.getByLabelText('Token')).not.toBeRequired()
     expect(screen.getByLabelText('Token')).toHaveValue('')
+    expect(screen.getByLabelText('Id do projeto no painel')).toHaveValue(
+      '5b0f1f7e-0000-4000-8000-000000000001',
+    )
+    expect(screen.getByLabelText('Id do projeto no painel')).not.toBeRequired()
   })
 })
 

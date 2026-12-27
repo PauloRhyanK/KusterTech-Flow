@@ -31,6 +31,7 @@ import {
   buscarRelatosDosSistemas,
   recuperarAnexosDosRelatos,
 } from '@/modules/relatos/worker'
+import { criarTarefasDeBug, lerStatusDasTarefas } from '@/modules/triagem/worker'
 import { tarefaAtualizarFila } from '@/modules/homologacao/fila'
 import { detectarRetestes } from '@/modules/homologacao/retestes'
 import { executarTarefasGitHub } from '@/modules/homologacao/tarefas-github'
@@ -387,6 +388,22 @@ export function criarTarefasDoCiclo(d: {
       modulo: 'relatos',
       // A cada tique; a trava de 60 s por sistema é do banco.
       executar: buscarRelatosDosSistemas,
+    },
+    {
+      nome: 'criar-tarefas-de-bug',
+      modulo: 'triagem',
+      async executar(agora) {
+        // D102: cria no painel a tarefa de cada ticket decidido; o log sai da própria tarefa.
+        await criarTarefasDeBug(agora)
+      },
+    },
+    {
+      nome: 'ler-status-das-tarefas',
+      modulo: 'triagem',
+      // Antes do andamento: o aviso deste ciclo já sai com o status lido agora.
+      async executar(agora) {
+        await lerStatusDasTarefas(agora)
+      },
     },
     {
       nome: 'enviar-andamento',

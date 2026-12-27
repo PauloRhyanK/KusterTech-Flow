@@ -43,6 +43,8 @@ const ACOES_LIBERADAS: Record<string, readonly string[]> = {
 /** Rotas que gravam e continuam liberadas. */
 const ROTAS_QUE_GRAVAM: Record<string, readonly string[]> = {
   'src/app/sair/route.ts': ['POST'],
+  // a triagem dos tickets, decidida no painel (D102)
+  'src/app/api/tickets/[id]/decisao/route.ts': ['POST'],
 }
 
 /** Rotas que só leem (conferidas à mão: nenhuma escreve no banco nem chama outro serviço). */
@@ -53,6 +55,11 @@ const ROTAS_DE_LEITURA: Record<string, readonly string[]> = {
   'src/app/(app)/demandas/[id]/telas/[versaoId]/route.ts': ['GET'],
   'src/app/(app)/estudio/[ideiaId]/canvas/versoes/[versaoId]/html/route.ts': ['GET'],
   'src/app/(app)/estudio/[ideiaId]/materiais/[materialId]/html/route.ts': ['GET'],
+  'src/app/(app)/tickets/[id]/anexos/[anexoId]/route.ts': ['GET'],
+  'src/app/api/tickets/route.ts': ['GET'],
+  'src/app/api/tickets/[id]/route.ts': ['GET'],
+  'src/app/api/tickets/por-tarefa/[tarefaId]/route.ts': ['GET'],
+  'src/app/api/tickets/anexos/[anexoId]/route.ts': ['GET'],
   'src/app/api/conhecimento/revisoes/[id]/audio/route.ts': ['GET'],
   'src/app/api/estudio/ideias/[id]/ao-vivo/route.ts': ['GET'],
   'src/app/api/publicacoes/[id]/route.ts': ['GET'],

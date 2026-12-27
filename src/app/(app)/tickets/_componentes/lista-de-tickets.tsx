@@ -14,9 +14,12 @@ import {
 export const ROTULO_DO_CANAL = { SISTEMA: 'app', WHATSAPP: 'WhatsApp' } as const
 
 const CHIP: Record<ResultadoNaTela, { texto: string; classe: string }> = {
-  virou_demanda: { texto: 'demanda', classe: 'border-execucao text-execucao' },
+  esperando: { texto: 'esperando decisão', classe: 'border-atencao text-atencao' },
+  a_criar: { texto: 'criando tarefa', classe: 'border-execucao text-execucao' },
+  com_tarefa: { texto: 'com tarefa', classe: 'border-execucao text-execucao' },
+  sem_tarefa: { texto: 'sem tarefa', classe: 'border-border text-text-secondary' },
+  virou_demanda: { texto: 'demanda antiga', classe: 'border-border text-text-secondary' },
   orientado: { texto: 'orientado', classe: 'border-informacao text-informacao' },
-  sem_demanda: { texto: 'sem demanda', classe: 'border-atencao text-atencao' },
 }
 
 export function ChipDoResultado({ resultado }: { resultado: ResultadoNaTela }) {

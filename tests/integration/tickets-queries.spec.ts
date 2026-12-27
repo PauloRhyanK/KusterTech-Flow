@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import type { Prisma } from '@prisma/client'
 import { afterAll, beforeEach, expect, test } from 'vitest'
 import { ErroDeAutorizacao, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { obterPaginaDaDemanda } from '@/modules/demandas/queries'
 import { idDoAnexo } from '@/modules/relatos/model'
+import type { ResultadoNaTela } from '@/modules/tickets/model'
 import { obterTelaDeTickets, obterTicket } from '@/modules/tickets/queries'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
@@ -44,7 +46,14 @@ async function criarDemanda(titulo: string) {
 }
 
 type Extra = Partial<Parameters<typeof db.relato.create>[0]['data']>
-async function relato(idExterno: string, sistemaId: string, extra: Extra = {}) {
+type Triagem = Omit<Prisma.TriagemDoRelatoUncheckedCreateInput, 'relatoId'>
+/** Com triagem, como a busca grava: relato de demanda antiga já nasce resolvido por ela. */
+async function relato(
+  idExterno: string,
+  sistemaId: string,
+  extra: Extra = {},
+  triagem: Triagem = { estado: extra.demandaId ? 'SEM_TAREFA' : 'REVISAO' },
+) {
   return db.relato.create({
     data: {
       sistemaId,
@@ -56,6 +65,7 @@ async function relato(idExterno: string, sistemaId: string, extra: Extra = {}) {
       autorNome: 'Ana',
       autorPapel: 'cliente',
       texto: 'O botão não funciona',
+      ...(extra.resultado === 'ORIENTADO' ? {} : { triagem: { create: triagem } }),
       ...extra,
     } as never,
   })
@@ -139,7 +149,7 @@ test('padrão: 7 dias, agrupado por dia, o de 40 dias fica fora, quadros correto
   expect(ids(t).sort()).toEqual([s.a.id, s.b.id, s.c.id, s.w.id].sort())
   expect(ids(t)[0]).toBe(s.a.id)
   expect(t.grupos.length).toBeGreaterThan(1)
-  expect(t.quadros).toEqual({ chegaram: 4, viraramDemanda: 1, orientados: 1, semDemanda: 2 })
+  expect(t.quadros).toEqual({ chegaram: 4, comTarefa: 0, orientados: 1, esperando: 2 })
   expect(t.total).toBe(4)
   expect(t.truncado).toBe(false)
   expect(t.semSistemas).toBe(false)
@@ -168,8 +178,8 @@ test('periodo=tudo traz o de 40 dias; app, canal, autor, resultado e demanda fil
   expect(ids(porCanal)).toEqual([s.w.id])
   const porAutor = await obterTelaDeTickets(admin, { autor: `${sistemaA}:u2` }, AGORA)
   expect(ids(porAutor)).toEqual([s.b.id])
-  const semDemanda = await obterTelaDeTickets(admin, { resultado: 'sem_demanda' }, AGORA)
-  expect(ids(semDemanda).sort()).toEqual([s.b.id, s.w.id].sort())
+  const esperando = await obterTelaDeTickets(admin, { resultado: 'esperando' }, AGORA)
+  expect(ids(esperando).sort()).toEqual([s.b.id, s.w.id].sort())
   const orientado = await obterTelaDeTickets(admin, { resultado: 'orientado' }, AGORA)
   expect(ids(orientado)).toEqual([s.c.id])
   const virou = await obterTelaDeTickets(admin, { resultado: 'virou_demanda' }, AGORA)
@@ -191,7 +201,7 @@ test('quadros contam só o período e ignoram os outros filtros', async () => {
   await semear()
   const t = await obterTelaDeTickets(admin, { canal: 'whatsapp', q: 'voz' }, AGORA)
   expect(t.total).toBe(1)
-  expect(t.quadros).toEqual({ chegaram: 4, viraramDemanda: 1, orientados: 1, semDemanda: 2 })
+  expect(t.quadros).toEqual({ chegaram: 4, comTarefa: 0, orientados: 1, esperando: 2 })
 })
 
 test('t válido preenche escolhido com mídias, demanda e histórico; inválido ou inexistente → null', async () => {
@@ -264,7 +274,7 @@ test('t válido preenche escolhido com mídias, demanda e histórico; inválido 
     projeto: { nome: 'Projeto Alfa', clientes: [] },
   })
   expect(e?.midias.map((m) => m.situacao)).toEqual(['disponivel', 'indisponivel'])
-  expect(e?.midias[0]?.url).toBe(`/demandas/${d.id}/arquivos/${arquivoId}`)
+  expect(e?.midias[0]?.url).toBe(`/tickets/${r.id}/anexos/${arquivoId}`)
   expect(e?.demanda).toMatchObject({
     id: d.id,
     repositorio: 'kustertech-exemplo/alfa',
@@ -285,7 +295,73 @@ test('t válido preenche escolhido com mídias, demanda e histórico; inválido 
   expect(await obterTicket(admin, 'nao-uuid', AGORA)).toBeNull()
 })
 
-test('relato cuja demanda foi apagada vira sem_demanda e as mídias ficam indisponíveis', async () => {
+test('o filtro do banco e o rótulo da tela dizem a mesma coisa em cada estado da triagem', async () => {
+  const d = await criarDemanda('Antiga')
+  const casos: [ResultadoNaTela, { id: string }][] = [
+    ['esperando', await relato('f1', sistemaA, {}, { estado: 'PENDENTE' })],
+    ['a_criar', await relato('f2', sistemaA, {}, { estado: 'A_CRIAR' })],
+    [
+      'com_tarefa',
+      await relato('f3', sistemaA, {}, { estado: 'VINCULADO', tarefaId: randomUUID() }),
+    ],
+    ['sem_tarefa', await relato('f4', sistemaA, {}, { estado: 'SEM_TAREFA' })],
+    ['virou_demanda', await relato('f5', sistemaA, { demandaId: d.id })],
+    ['orientado', await relato('f6', sistemaA, { resultado: 'ORIENTADO' })],
+  ]
+  for (const [resultado, r] of casos) {
+    const t = await obterTelaDeTickets(admin, { resultado }, AGORA)
+    expect(ids(t)).toEqual([r.id])
+    expect(t.grupos[0]!.tickets[0]!.resultado).toBe(resultado)
+    expect(t.quadros).toEqual({ chegaram: 6, comTarefa: 2, orientados: 1, esperando: 1 })
+  }
+})
+
+test('o detalhe traz a tarefa, a leitura do status e o que a triagem registrou', async () => {
+  const tarefaId = randomUUID()
+  const r = await relato(
+    'r-tri',
+    sistemaA,
+    { anexos: [{ tipo: 'imagem', bytes: 3, caminho: '/x.png' }] } as Extra,
+    {
+      estado: 'VINCULADO',
+      tarefaId,
+      tarefaStatus: 'in_progress',
+      statusLidoEm: antes(0, 1),
+      eventos: {
+        create: {
+          em: antes(0, 2),
+          autorId: 'p1',
+          autorNome: 'Paula',
+          acao: 'criar-tarefa',
+          detalhe: '',
+        },
+      },
+    },
+  )
+  const anexoId = idDoAnexo(`${sistemaA}:r-tri`, 0)
+  await db.anexoDoRelato.create({
+    data: {
+      id: anexoId,
+      relatoId: r.id,
+      posicao: 0,
+      nome: 'print',
+      conteudo: 'image/png',
+      tamanho: 3,
+    },
+  })
+  const e = await obterTicket(admin, r.id, AGORA)
+  expect(e?.triagem).toEqual({
+    estado: 'VINCULADO',
+    motivo: null,
+    tarefa: { id: tarefaId, status: 'in_progress', statusLidoEm: antes(0, 1) },
+  })
+  expect(e?.historico.map((h) => h.texto)).toContain('Mandou criar a tarefa · Paula')
+  expect(e?.midias).toMatchObject([
+    { situacao: 'disponivel', url: `/tickets/${r.id}/anexos/${anexoId}` },
+  ])
+})
+
+test('relato cuja demanda foi apagada vira sem_tarefa e as mídias ficam indisponíveis', async () => {
   const d = await criarDemanda('Será apagada')
   const r = await relato('r-orfao', sistemaA, {
     demandaId: d.id,
@@ -293,7 +369,7 @@ test('relato cuja demanda foi apagada vira sem_demanda e as mídias ficam indisp
   } as Extra)
   await db.demanda.delete({ where: { id: d.id } })
   const e = await obterTicket(admin, r.id, AGORA)
-  expect(e?.resultado).toBe('sem_demanda')
+  expect(e?.resultado).toBe('sem_tarefa')
   expect(e?.demanda).toBeNull()
   expect(e?.midias.map((m) => m.situacao)).toEqual(['indisponivel'])
 })

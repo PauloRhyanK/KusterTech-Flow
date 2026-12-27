@@ -35,6 +35,7 @@ const base: TicketDetalhado = {
   projeto: { nome: 'CAIS', clientes: ['CAIS'] },
   midias: [],
   resultado: 'virou_demanda',
+  triagem: null,
   demanda: {
     id: 'd1',
     titulo: 'Notificação sobre o botão',
@@ -57,7 +58,7 @@ describe('DetalheDoTicket', () => {
   test('cabeçalho e as cinco seções', () => {
     render(<DetalheDoTicket ticket={base} filtros={filtros} emPagina={false} />)
     expect(screen.getByText(/Ticket #1842/)).toBeInTheDocument()
-    for (const s of ['O que foi enviado', 'Mídias', 'De onde veio', 'Virou', 'Histórico']) {
+    for (const s of ['O que foi enviado', 'Mídias', 'De onde veio', 'Triagem', 'Histórico']) {
       expect(screen.getByRole('heading', { name: new RegExp(s) })).toBeInTheDocument()
     }
     expect(screen.getByText('A notificação fica em cima do botão')).toBeInTheDocument()
@@ -150,15 +151,38 @@ describe('DetalheDoTicket', () => {
     expect(screen.queryByText('Planejando')).toBeNull()
   })
 
-  test('sem demanda', () => {
+  const daTriagem = (
+    resultado: TicketDetalhado['resultado'],
+    triagem: NonNullable<TicketDetalhado['triagem']>,
+  ) =>
     render(
       <DetalheDoTicket
-        ticket={{ ...base, demanda: null, resultado: 'sem_demanda' }}
+        ticket={{ ...base, demanda: null, resultado, triagem }}
         filtros={filtros}
         emPagina={false}
       />,
     )
-    expect(screen.getByText('Sem demanda')).toBeInTheDocument()
+
+  test('esperando: diz o motivo e não oferece botão de decidir', () => {
+    daTriagem('esperando', { estado: 'REVISAO', motivo: 'Uma pessoa decide.', tarefa: null })
+    expect(screen.getAllByText('esperando decisão').length).toBeGreaterThan(0)
+    expect(screen.getByText('Uma pessoa decide.')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  test('com tarefa: status em português e a hora da leitura; status novo aparece como veio', () => {
+    const tarefa = { id: 't-1', status: 'in_progress', statusLidoEm: base.em }
+    const { unmount } = daTriagem('com_tarefa', { estado: 'VINCULADO', motivo: null, tarefa })
+    expect(screen.getByText('Tarefa em andamento')).toBeInTheDocument()
+    expect(screen.getByText(/t-1 · lido /)).toBeInTheDocument()
+    unmount()
+    daTriagem('com_tarefa', {
+      estado: 'VINCULADO',
+      motivo: null,
+      tarefa: { ...tarefa, status: 'novo_status', statusLidoEm: null },
+    })
+    expect(screen.getByText('Tarefa novo_status')).toBeInTheDocument()
+    expect(screen.getByText(/status ainda não lido/)).toBeInTheDocument()
   })
 
   test('orientado mostra a tela', () => {
@@ -303,7 +327,7 @@ describe('DetalheDoTicket', () => {
     render(<DetalheDoTicket ticket={base} filtros={filtros} emPagina={false} />)
     const etiquetas = screen.getByRole('list', { name: 'Resumo do ticket' })
     expect(etiquetas.querySelectorAll('li')).toHaveLength(4)
-    expect(etiquetas).toHaveTextContent('CAIS v2appIsabeli · corretorademanda')
+    expect(etiquetas).toHaveTextContent('CAIS v2appIsabeli · corretorademanda antiga')
   })
 
   test('o título da demanda quebra linha (não passa por cima do trilho no celular)', () => {

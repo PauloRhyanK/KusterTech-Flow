@@ -9,6 +9,7 @@ import { db } from '@/lib/db'
 import { decifrarSegredo, MENSAGEM_SEM_CHAVE } from '@/lib/segredos'
 import { criarFonteFixtures } from '@/modules/github/fonte-fixtures'
 import { sincronizarCatalogo } from '@/modules/github/reconciliacao'
+import { abrirAnexoDoRelato } from '@/modules/relatos/anexos'
 import { enfileirarAutomaticos, enviarPendentes } from '@/modules/relatos/andamento'
 import { buscarSistema, buscarTodos, recuperarAnexosFaltantes } from '@/modules/relatos/busca'
 import type {
@@ -27,6 +28,7 @@ import {
   testarConexao,
 } from '@/modules/relatos/sistemas'
 import { obterSistemasConectados } from '@/modules/relatos/queries'
+import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { criarUsuario } from '@/modules/usuarios/service'
 import { limparBanco } from './banco-de-teste'
 
@@ -85,6 +87,29 @@ const dados = (p: Partial<Parameters<typeof criarSistema>[1]> = {}) => ({
   token: TOKEN,
   ...p,
 })
+
+/** Demanda de antes da triagem (D102), ligada ao relato mais antigo. */
+async function demandaAntiga() {
+  const d = await db.demanda.create({
+    data: {
+      projetoId,
+      repositorioId,
+      titulo: 'Demanda antiga',
+      nivel: 'APROVAR_DESENHO',
+      temTela: false,
+      origem: 'USUARIO',
+      etapas: MODELO_PADRAO as never,
+      etapaAtual: 'recebida',
+      concluidas: ['recebida'],
+      tipo: 'DEFEITO',
+      destino: 'FILA_DE_AGENTES',
+      criadaEm: agora,
+    } as never,
+  })
+  const r = await db.relato.findFirstOrThrow({ orderBy: { criadoEm: 'asc' } })
+  await db.relato.update({ where: { id: r.id }, data: { demandaId: d.id } })
+  return d
+}
 
 /** Um sistema que responde páginas prontas, uma por chamada, guardando os `desde` pedidos. */
 function sistemaFalso(paginas: (PaginaBuscada | Record<string, unknown>)[]) {
@@ -163,6 +188,20 @@ describe('sistemas conectados', () => {
     await expect(editarSistema(admin, id, dados())).rejects.toThrow('Este sistema foi revogado.')
   })
 
+  test('projeto do painel: aceita um UUID, guarda e limpa; recusa qualquer outra coisa', async () => {
+    const noPainel = '5b0f1f7e-0000-4000-8000-000000000001'
+    const { id } = await criarSistema(admin, dados({ projetoPaperclipId: ` ${noPainel} ` }))
+    const ler = async () =>
+      (await db.sistemaConectado.findUniqueOrThrow({ where: { id } })).projetoPaperclipId
+    expect(await ler()).toBe(noPainel)
+    await expect(
+      editarSistema(admin, id, dados({ projetoPaperclipId: 'projeto-1' })),
+    ).rejects.toThrow('O id do projeto no painel não é válido.')
+    expect(await ler()).toBe(noPainel)
+    await editarSistema(admin, id, dados({ projetoPaperclipId: '' }))
+    expect(await ler()).toBeNull()
+  })
+
   test('testarConexao não grava relato nem anda o cursor', async () => {
     const { id } = await criarSistema(admin, dados())
     const { buscar } = sistemaFalso([
@@ -183,7 +222,7 @@ describe('sistemas conectados', () => {
 })
 
 describe('buscar-relatos', () => {
-  test('primeira busca sem desde: segue vira demanda de usuário sem o nome do autor; orientado só é gravado', async () => {
+  test('primeira busca sem desde: segue abre a triagem e nenhuma demanda; orientado só é gravado', async () => {
     const { id } = await criarSistema(admin, dados())
     const { buscar, pedidos } = sistemaFalso([
       {
@@ -204,12 +243,19 @@ describe('buscar-relatos', () => {
     const r = await buscarSistema(id, agora, { buscar, chave })
     expect(r).toMatchObject({ buscou: true, novos: 1, orientados: 1, falha: null })
     expect(pedidos).toEqual([null])
-    const demanda = await db.demanda.findFirstOrThrow()
-    expect(demanda).toMatchObject({ origem: 'USUARIO', titulo: 'A tela de pedidos não abre' })
-    expect(`${demanda.titulo}${demanda.descricao}`).not.toMatch(/Ana|Lima|Assessora/)
-    expect(demanda.descricao).toContain('ticket R-0001')
-    const orientado = await db.relato.findFirstOrThrow({ where: { idExterno: ID_B } })
+    expect(await db.demanda.count()).toBe(0)
+    const segue = await db.relato.findFirstOrThrow({
+      where: { idExterno: ID_A },
+      include: { triagem: true },
+    })
+    expect(segue.demandaId).toBeNull()
+    expect(segue.triagem).toMatchObject({ estado: 'PENDENTE', tarefaId: null, versao: 0 })
+    const orientado = await db.relato.findFirstOrThrow({
+      where: { idExterno: ID_B },
+      include: { triagem: true },
+    })
     expect(orientado).toMatchObject({
+      triagem: null,
       resultado: 'ORIENTADO',
       demandaId: null,
       texto: null,
@@ -219,7 +265,7 @@ describe('buscar-relatos', () => {
     expect(s).toMatchObject({ cursor: '2', ultimaBuscaOkEm: agora, ultimoErro: null })
   })
 
-  test('sinal novo faz o relato voltar: sinais atualizados, nenhuma demanda nova, desde = cursor anterior', async () => {
+  test('sinal novo faz o relato voltar: sinais atualizados, um ticket e nenhuma demanda, desde = cursor anterior', async () => {
     const { id } = await criarSistema(admin, dados())
     const sinal = {
       tipo: 'urgencia',
@@ -235,47 +281,24 @@ describe('buscar-relatos', () => {
     const r = await buscarSistema(id, new Date(agora.getTime() + MIN), { buscar, chave })
     expect(r).toMatchObject({ novos: 0, repetidos: 1, sinaisNovos: 1 })
     expect(pedidos).toEqual([null, '2'])
-    expect(await db.demanda.count()).toBe(1)
+    expect(await db.demanda.count()).toBe(0)
+    expect(await db.relato.count()).toBe(1)
+    expect(await db.triagemDoRelato.count()).toBe(1)
     expect((await db.relato.findFirstOrThrow()).sinais).toEqual([sinal])
   })
 
-  test('F4: no motor v2 o relato abre a demanda em triagem; o relato repetido não abre outra triagem', async () => {
-    await db.projeto.update({ where: { id: projetoId }, data: { motorPadrao: 'v2' } })
-    const { id } = await criarSistema(admin, dados())
-    const sinal = {
-      tipo: 'urgencia',
-      autor: { id: 'u-2', nome: 'Bruno Reis', papel: 'Gestor' },
-      texto: 'Cliente esperando',
-      em: '2026-11-26T15:30:00.000Z',
-    }
-    const { buscar } = sistemaFalso([
-      { relatos: [relatoDeExemplo({ cursor: '2' })], cursor: '2' },
-      { relatos: [relatoDeExemplo({ cursor: '5', sinais: [sinal] })], cursor: '5' },
-    ])
-    await buscarSistema(id, agora, { buscar, chave })
-    const primeira = await db.demanda.findFirstOrThrow()
-    expect(primeira).toMatchObject({ motor: 'v2', espera: 'triagem', esperaDesde: agora })
-    await buscarSistema(id, new Date(agora.getTime() + MIN), { buscar, chave })
-    expect(await db.demanda.count()).toBe(1)
-    expect(await db.demanda.findFirstOrThrow()).toMatchObject({
-      id: primeira.id,
-      espera: 'triagem',
-      esperaDesde: agora,
-    })
-  })
-
-  test('orientado que volta como segue abre a demanda nessa hora', async () => {
+  test('orientado que volta como segue entra na triagem nessa hora', async () => {
     const { id } = await criarSistema(admin, dados())
     const { buscar } = sistemaFalso([
       { relatos: [relatoDeExemplo({ resultado: 'orientado', tipo: null })], cursor: '1' },
       { relatos: [relatoDeExemplo({ cursor: '3' })], cursor: '3' },
     ])
     await buscarSistema(id, agora, { buscar, chave })
-    expect(await db.demanda.count()).toBe(0)
+    expect(await db.triagemDoRelato.count()).toBe(0)
     await buscarSistema(id, new Date(agora.getTime() + MIN), { buscar, chave })
-    const relato = await db.relato.findFirstOrThrow()
-    expect(relato.resultado).toBe('SEGUE')
-    expect(relato.demandaId).not.toBeNull()
+    const relato = await db.relato.findFirstOrThrow({ include: { triagem: true } })
+    expect(relato).toMatchObject({ resultado: 'SEGUE', triagem: { estado: 'PENDENTE' } })
+    expect(await db.demanda.count()).toBe(0)
   })
 
   test('relato torto recusa a página: nada gravado, cursor parado, ultimoErro com o motivo', async () => {
@@ -344,7 +367,7 @@ describe('enviar-andamento', () => {
     return id
   }
 
-  test('demanda criada → um "recebido"; a segunda varredura não duplica', async () => {
+  test('ticket na triagem → um "recebido"; a segunda varredura não duplica', async () => {
     await comUmRelato()
     expect(await enfileirarAutomaticos(agora)).toBe(1)
     expect(await enfileirarAutomaticos(agora)).toBe(0)
@@ -408,22 +431,28 @@ describe('enviar-andamento', () => {
     })
   })
 
-  test('demanda na fila de agentes com etapa planejada concluída → em-andamento (pula na-fila)', async () => {
+  test('o aviso segue o status da tarefa e nunca diz sozinho que está no ar', async () => {
     await comUmRelato()
-    await enfileirarAutomaticos(agora)
-    const d = await db.demanda.findFirstOrThrow()
-    const planejada = (d.etapas as { chave: string; marco: string | null }[]).find(
-      (e) => e.marco === 'planejada',
-    )
-    await db.demanda.update({
-      where: { id: d.id },
-      data: { destino: 'FILA_DE_AGENTES', concluidas: [...d.concluidas, planejada!.chave] },
-    })
-    expect(await enfileirarAutomaticos(agora)).toBe(1)
-    const estados = (await db.envioDeAndamento.findMany({ orderBy: { estado: 'asc' } })).map(
-      (e) => e.estado,
-    )
-    expect(estados).toEqual(['em-andamento', 'recebido'])
+    const { id: relatoId } = await db.relato.findFirstOrThrow()
+    const com = async (tarefaStatus: string | null, estado = 'VINCULADO') => {
+      await db.triagemDoRelato.update({
+        where: { relatoId },
+        data: { estado: estado as never, tarefaStatus },
+      })
+      await enfileirarAutomaticos(agora)
+      return (await db.envioDeAndamento.findMany({ select: { estado: true } }))
+        .map((e) => e.estado)
+        .sort()
+    }
+    expect(await com('todo')).toEqual(['na-fila'])
+    expect(await com('in_progress')).toEqual(['em-andamento', 'na-fila'])
+    // anda só para a frente; concluída e cancelada não avisam nada
+    expect(await com('todo')).toEqual(['em-andamento', 'na-fila'])
+    expect(await com('done')).toEqual(['em-andamento', 'na-fila'])
+    expect(await com('cancelled')).toEqual(['em-andamento', 'na-fila'])
+    await db.envioDeAndamento.deleteMany()
+    expect(await com('done')).toEqual([])
+    expect(await com(null, 'SEM_TAREFA')).toEqual([])
   })
 
   test('envio de mais de 7 dias que falha → DESCARTADO "Não entregue em 7 dias."', async () => {
@@ -459,14 +488,14 @@ describe('tela', () => {
     ])
     await buscarSistema(id, agora, { buscar, chave })
     const t = await obterSistemasConectados(admin, new Date(agora.getTime() + MIN))
-    expect(t.quadros).toEqual({ relatosHoje: 2, viraramDemanda: 1, orientadosNaHora: 1 })
+    expect(t.quadros).toEqual({ relatosHoje: 2, paraTriagem: 1, orientadosNaHora: 1 })
     expect(t.sistemas).toHaveLength(1)
     expect(t.sistemas[0]).toMatchObject({
       nome: 'Sistema Alfa',
       projeto: 'Projeto Alfa',
       host: 'alfa.exemplo.com',
       relatosHoje: 2,
-      demandasHoje: 1,
+      triagemHoje: 1,
       situacao: { texto: 'buscou há 1 min', tom: 'neutro' },
     })
     expect(JSON.stringify(t)).not.toContain('tokenCifrado')
@@ -518,7 +547,7 @@ describe('anexos do relato', () => {
       ],
     })
 
-  test('o print do relato é copiado para a demanda; o que não baixa fica de fora sem travar a busca', async () => {
+  test('o print fica guardado no relato; o que não baixa fica de fora sem travar a busca', async () => {
     const { id } = await criarSistema(admin, dados())
     const { buscar } = sistemaFalso([{ relatos: [comAnexos()], cursor: '1' }])
     const pedidos: string[] = []
@@ -535,15 +564,19 @@ describe('anexos do relato', () => {
       'https://alfa.exemplo.com/v1/relatos/anexos/p1',
       'https://alfa.exemplo.com/v1/relatos/anexos/p2',
     ])
-    const demanda = await db.demanda.findFirstOrThrow({ include: { arquivos: true } })
-    expect(demanda.arquivos).toHaveLength(1)
-    expect(demanda.arquivos[0]).toMatchObject({
-      tipo: 'ANEXO',
+    const relato = await db.relato.findFirstOrThrow({ include: { arquivos: true } })
+    expect(relato.arquivos).toHaveLength(1)
+    expect(relato.arquivos[0]).toMatchObject({
+      posicao: 0,
       nome: 'print-1-do-relato',
       conteudo: 'image/png',
       tamanho: 3,
-      enviadoPor: 'flow',
     })
+    expect(await db.arquivoDaDemanda.count()).toBe(0)
+    const aberto = await abrirAnexoDoRelato(relato.arquivos[0]!.id)
+    expect(Buffer.from(await new Response(aberto!.corpo).arrayBuffer())).toEqual(
+      Buffer.from([137, 80, 78]),
+    )
   })
 
   test('relato repetido não baixa de novo', async () => {
@@ -560,7 +593,7 @@ describe('anexos do relato', () => {
     await buscarSistema(id, agora, { buscar, chave, baixar })
     await buscarSistema(id, new Date(agora.getTime() + MIN), { buscar, chave, baixar })
     expect(chamadas).toBe(2)
-    expect(await db.arquivoDaDemanda.count()).toBe(2)
+    expect(await db.anexoDoRelato.count()).toBe(2)
   })
 })
 
@@ -593,7 +626,7 @@ describe('recuperar anexos faltantes', () => {
     motivo: 'O sistema respondeu 500.',
   })
 
-  /** Relato que chegou antes da cópia existir: demanda aberta, nenhuma linha de arquivo. */
+  /** Relato cuja cópia não aconteceu: nenhuma linha de arquivo. */
   async function relatoSemCopia(n = 2, extra: Record<string, unknown> = {}) {
     const { id } = await criarSistema(admin, dados())
     const { buscar } = sistemaFalso([
@@ -605,12 +638,13 @@ describe('recuperar anexos faltantes', () => {
       },
     ])
     await buscarSistema(id, agora, { buscar, chave, baixar: naoBaixa })
-    expect(await db.arquivoDaDemanda.count()).toBe(0)
-    return { sistemaId: id, demanda: await db.demanda.findFirstOrThrow() }
+    expect(await db.anexoDoRelato.count()).toBe(0)
+    return { sistemaId: id }
   }
 
-  test('copia o que falta, também para demanda já no ar, sem alterar a demanda', async () => {
-    const { demanda } = await relatoSemCopia()
+  test('copia o que falta, também com demanda antiga já no ar, sem alterar a demanda', async () => {
+    await relatoSemCopia()
+    const demanda = await demandaAntiga()
     await db.demanda.update({ where: { id: demanda.id }, data: { noArEm: agora } })
     const antes = await db.demanda.findUniqueOrThrow({ where: { id: demanda.id } })
     const r = await recuperarAnexosFaltantes(new Date(agora.getTime() + MIN), {
@@ -618,7 +652,7 @@ describe('recuperar anexos faltantes', () => {
       chave,
     })
     expect(r).toEqual({ copiados: 2, falhas: 0 })
-    const arquivos = await db.arquivoDaDemanda.findMany({ orderBy: { nome: 'asc' } })
+    const arquivos = await db.anexoDoRelato.findMany({ orderBy: { nome: 'asc' } })
     expect(arquivos.map((a) => a.nome)).toEqual(['print-1-do-relato', 'print-2-do-relato'])
     expect(await db.demanda.findUniqueOrThrow({ where: { id: demanda.id } })).toEqual(antes)
   })
@@ -636,21 +670,33 @@ describe('recuperar anexos faltantes', () => {
   })
 
   test('não recopia o apagado pela retenção', async () => {
-    await relatoSemCopia()
-    await recuperarAnexosFaltantes(agora, { baixar: baixaTudo, chave })
-    await db.arquivoDaDemanda.updateMany({ data: { apagadoEm: agora } })
+    const { sistemaId } = await relatoSemCopia()
+    const demanda = await demandaAntiga()
+    await db.arquivoDaDemanda.createMany({
+      data: [0, 1].map((i) => ({
+        id: idDoAnexo(`${sistemaId}:${ID_A}`, i),
+        demandaId: demanda.id,
+        tipo: 'ANEXO' as const,
+        nome: `print-${i + 1}-do-relato`,
+        conteudo: 'image/png',
+        tamanho: 3,
+        enviadoPor: 'flow',
+        apagadoEm: agora,
+      })),
+    })
     const r = await recuperarAnexosFaltantes(agora, { baixar: baixaTudo, chave })
     expect(r).toEqual({ copiados: 0, falhas: 0 })
-    expect(await db.arquivoDaDemanda.count({ where: { apagadoEm: null } })).toBe(0)
+    expect(await db.anexoDoRelato.count()).toBe(0)
   })
 
   test('pula a demanda com a retenção vencida', async () => {
-    const { demanda } = await relatoSemCopia()
+    await relatoSemCopia()
+    const demanda = await demandaAntiga()
     await db.demanda.update({ where: { id: demanda.id }, data: { noArEm: agora } })
     const depois = new Date(agora.getTime() + 91 * 24 * 60 * 60_000)
     const r = await recuperarAnexosFaltantes(depois, { baixar: baixaTudo, chave })
     expect(r).toEqual({ copiados: 0, falhas: 0 })
-    expect(await db.arquivoDaDemanda.count()).toBe(0)
+    expect(await db.anexoDoRelato.count()).toBe(0)
   })
 
   test('falha de download conta e não quebra; a próxima rodada tenta de novo', async () => {
@@ -683,7 +729,6 @@ describe('recuperar anexos faltantes', () => {
         autorNome: 'Bia',
         autorPapel: 'Assessora',
         resultado: 'SEGUE',
-        demandaId: (await db.demanda.findFirstOrThrow()).id,
         anexos: Array.from({ length: 16 }, (_, i) => ({
           tipo: 'imagem',
           bytes: 3,
@@ -696,7 +741,7 @@ describe('recuperar anexos faltantes', () => {
     expect(r1).toEqual({ copiados: 20, falhas: 0 })
     const r2 = await recuperarAnexosFaltantes(agora, { baixar: baixaTudo, chave })
     expect(r2).toEqual({ copiados: 4, falhas: 0 })
-    expect(await db.arquivoDaDemanda.count()).toBe(24)
+    expect(await db.anexoDoRelato.count()).toBe(24)
   })
 
   test('ignora sistema que não está ativo e relato orientado', async () => {
@@ -713,7 +758,7 @@ describe('recuperar anexos faltantes', () => {
   })
 
   test('arquivo e acima de 10 MB nunca são baixados, nem gastam o teto nem contam como falha', async () => {
-    const { sistemaId, demanda } = await relatoSemCopia(0)
+    const { sistemaId } = await relatoSemCopia(0)
     const base = {
       sistemaId,
       ticket: 'R-9',
@@ -723,7 +768,6 @@ describe('recuperar anexos faltantes', () => {
       autorNome: 'Bia',
       autorPapel: 'Assessora',
       resultado: 'SEGUE' as const,
-      demandaId: demanda.id,
       sinais: [],
     }
     const url = (n: string) => `https://alfa.exemplo.com/v1/relatos/anexos/${n}`
@@ -759,8 +803,8 @@ describe('recuperar anexos faltantes', () => {
     expect(r).toEqual({ copiados: 1, falhas: 0 })
   })
 
-  test('recupera vídeo do relato como anexo da demanda', async () => {
-    const { sistemaId, demanda } = await relatoSemCopia(0)
+  test('recupera vídeo do relato', async () => {
+    const { sistemaId } = await relatoSemCopia(0)
     const url = `https://alfa.exemplo.com/v1/relatos/anexos/video-1`
     await db.relato.create({
       data: {
@@ -773,7 +817,6 @@ describe('recuperar anexos faltantes', () => {
         autorNome: 'Bia',
         autorPapel: 'Assessora',
         resultado: 'SEGUE',
-        demandaId: demanda.id,
         sinais: [],
         anexos: [{ tipo: 'video', bytes: 3, caminho: url }],
       },
@@ -783,7 +826,7 @@ describe('recuperar anexos faltantes', () => {
       chave,
     })
     expect(r).toEqual({ copiados: 1, falhas: 0 })
-    const arquivo = await db.arquivoDaDemanda.findFirstOrThrow({ where: { demandaId: demanda.id } })
+    const arquivo = await db.anexoDoRelato.findFirstOrThrow()
     expect(arquivo.conteudo).toBe('video/mp4')
     expect(arquivo.id).toBe(idDoAnexo(`${sistemaId}:${ID_B}`, 0))
   })

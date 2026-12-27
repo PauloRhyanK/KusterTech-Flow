@@ -1,11 +1,10 @@
-// Busca dos relatos de cada sistema conectado (D83): cursor do sistema, relato `segue` vira demanda
-// de origem "usuário", `orientado` só é contado. Um sinal novo faz o relato voltar no cursor; o Flow
-// o reconhece pelo id e atualiza os sinais.
+// Busca dos relatos de cada sistema conectado (D83): cursor do sistema, relato `segue` abre a triagem na mesma
+// transação (D102) e não abre demanda; `orientado` só é contado. Um sinal novo faz o relato voltar no cursor; o
+// Flow o reconhece pelo id e atualiza os sinais.
 import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db'
 import { log } from '@/lib/log'
 import { chaveDosSegredos, ErroDeSegredo } from '@/lib/segredos'
-import { abrirDemanda, guardarArquivo } from '@/modules/demandas/service'
 import {
   anexoDeRelatoVencido,
   CONTEUDOS_ACEITOS,
@@ -13,6 +12,8 @@ import {
   LIMITE_POR_ARQUIVO,
 } from '@/modules/demandas/transicoes'
 import { resumirErroParaLog } from '@/modules/github/model'
+import { abrirTriagem } from '@/modules/triagem/service'
+import { guardarAnexoDoRelato } from './anexos'
 import { type AlvoDoSistema, baixarAnexo, buscarPagina } from './cliente'
 import { PAGINAS_POR_BUSCA, type RelatoDoFio, type SinalDoFio } from './contrato'
 import {
@@ -20,7 +21,6 @@ import {
   type AnexoParaCopiar,
   anexosParaCopiar,
   caminhoDoAnexo,
-  demandaDoRelato,
   INTERVALO_DA_BUSCA_MS,
   relatosNovos,
   sinaisNovos,
@@ -38,7 +38,7 @@ const PREFIXO_DO_CONTEUDO = {
   arquivo: 'application/',
 } as const
 
-/** Só vale baixar o que a demanda pode aceitar: tipo de conteúdo aceito e até o limite por arquivo. */
+/** Só vale baixar o que o Flow pode guardar: tipo de conteúdo aceito e até o limite por arquivo. */
 function anexoRecuperavel(a: AnexoGravado): boolean {
   const prefixo = PREFIXO_DO_CONTEUDO[a.tipo]
   return a.bytes <= LIMITE_POR_ARQUIVO && CONTEUDOS_ACEITOS.anexo.some((c) => c.startsWith(prefixo))
@@ -59,16 +59,10 @@ export interface ResumoDoSistema {
   falha: string | null
 }
 
-type SistemaParaBuscar = {
-  id: string
-  nome: string
-  url: string
-  projetoId: string
-  repositorioId: string
-}
+type SistemaParaBuscar = { id: string; url: string }
 
 type Gravado = 'novo' | 'orientado' | 'repetido'
-type Copia = { demandaId: string; anexos: AnexoParaCopiar[] } | null
+type Copia = { relatoId: string; anexos: AnexoParaCopiar[] } | null
 
 async function gravarRelato(
   s: SistemaParaBuscar,
@@ -79,24 +73,20 @@ async function gravarRelato(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`relato:${s.id}:${r.id}`}))`
     const existente = await tx.relato.findUnique({
       where: { sistemaId_idExterno: { sistemaId: s.id, idExterno: r.id } },
-      select: { id: true, resultado: true, demandaId: true, sinais: true },
+      select: { id: true, resultado: true, sinais: true },
     })
     const sinais = r.sinais as unknown as Prisma.InputJsonValue
     if (existente) {
       const novos = sinaisNovos((existente.sinais ?? []) as SinalDoFio[], r.sinais)
-      // Um orientado que voltou como `segue` vira demanda agora.
-      const virouDemanda = existente.resultado === 'ORIENTADO' && r.resultado === 'segue'
-      const demandaId =
-        virouDemanda && !existente.demandaId ? await abrir(tx, s, r, agora) : existente.demandaId
-      const segue = virouDemanda ? camposDoSegue(s, r) : null
+      // Um orientado que voltou como `segue` entra na triagem agora.
+      const segue =
+        existente.resultado === 'ORIENTADO' && r.resultado === 'segue' ? camposDoSegue(s, r) : null
       await tx.relato.update({
         where: { id: existente.id },
-        data: {
-          sinais,
-          ...(segue ? { ...segue, resultado: 'SEGUE' as const, demandaId } : {}),
-        },
+        data: { sinais, ...(segue ? { ...segue, resultado: 'SEGUE' as const } : {}) },
       })
-      const copiar = segue && demandaId && !existente.demandaId ? copiaDe(s, r, demandaId) : null
+      if (segue) await abrirTriagem(tx, existente.id, agora)
+      const copiar = segue ? copiaDe(s, r, existente.id) : null
       return { como: 'repetido', sinaisNovos: novos.length, copiar }
     }
     const base = {
@@ -118,11 +108,12 @@ async function gravarRelato(
       await tx.relato.create({ data: { ...base, resultado: 'ORIENTADO' } })
       return { como: 'orientado', sinaisNovos: 0, copiar: null }
     }
-    const demandaId = await abrir(tx, s, r, agora)
-    await tx.relato.create({
-      data: { ...base, ...camposDoSegue(s, r), resultado: 'SEGUE', demandaId },
+    const { id } = await tx.relato.create({
+      data: { ...base, ...camposDoSegue(s, r), resultado: 'SEGUE' },
+      select: { id: true },
     })
-    return { como: 'novo', sinaisNovos: 0, copiar: copiaDe(s, r, demandaId) }
+    await abrirTriagem(tx, id, agora)
+    return { como: 'novo', sinaisNovos: 0, copiar: copiaDe(s, r, id) }
   }, TRANSACAO)
 }
 
@@ -134,13 +125,13 @@ function anexosGravados(s: SistemaParaBuscar, r: RelatoDoFio): AnexoGravado[] {
   }))
 }
 
-function copiaDe(s: SistemaParaBuscar, r: RelatoDoFio, demandaId: string): Copia {
+function copiaDe(s: SistemaParaBuscar, r: RelatoDoFio, relatoId: string): Copia {
   const anexos = anexosParaCopiar(`${s.id}:${r.id}`, anexosGravados(s, r))
-  return anexos.length > 0 ? { demandaId, anexos } : null
+  return anexos.length > 0 ? { relatoId, anexos } : null
 }
 
 /**
- * Copia os anexos do relato para a demanda (spec dos relatos §4), fora da transação: o que não
+ * Copia os anexos do relato para o Flow (spec dos relatos §4), fora da transação: o que não
  * baixa ou não é aceito fica só no sistema de origem, com aviso no log, sem travar a busca.
  */
 async function copiarAnexos(
@@ -153,31 +144,18 @@ async function copiarAnexos(
     try {
       const b = await baixar(alvo, a.url, LIMITE_POR_ARQUIVO)
       if (!b.ok) {
-        log.warn({ demandaId: copia.demandaId, motivo: b.motivo }, 'Anexo do relato não baixou.')
+        log.warn({ relatoId: copia.relatoId, motivo: b.motivo }, 'Anexo do relato não baixou.')
         resumo.falhas++
         continue
       }
-      const g = await guardarArquivo({
-        demandaId: copia.demandaId,
-        arquivoId: a.arquivoId,
-        tipo: 'anexo',
-        nome: a.nome,
-        conteudo: b.conteudo,
-        tamanhoDeclarado: b.bytes.byteLength,
-        corpo: new Response(new Uint8Array(b.bytes)).body!,
-        tela: null,
-        enviadoPor: 'flow',
-      })
-      if (g.status !== 201 && g.status !== 200) {
-        log.warn(
-          { demandaId: copia.demandaId, status: g.status },
-          'Anexo do relato não foi aceito na demanda.',
-        )
+      const g = await guardarAnexoDoRelato(copia.relatoId, a, b.conteudo, new Uint8Array(b.bytes))
+      if (!g.ok) {
+        log.warn({ relatoId: copia.relatoId, motivo: g.motivo }, 'Anexo do relato não foi aceito.')
         resumo.falhas++
       } else resumo.copiados++
     } catch (erro) {
       log.warn(
-        { demandaId: copia.demandaId, erro: resumirErroParaLog(erro) },
+        { relatoId: copia.relatoId, erro: resumirErroParaLog(erro) },
         'Falha ao copiar anexo do relato.',
       )
       resumo.falhas++
@@ -188,35 +166,13 @@ async function copiarAnexos(
 
 function camposDoSegue(s: SistemaParaBuscar, r: RelatoDoFio) {
   return {
+    titulo: r.titulo || null,
+    resumo: r.resumo || null,
     texto: r.texto || null,
     transcricao: r.transcricao,
     tipoSugerido: r.tipo,
     anexos: anexosGravados(s, r) as unknown as Prisma.InputJsonValue,
   }
-}
-
-async function abrir(
-  tx: Prisma.TransactionClient,
-  s: SistemaParaBuscar,
-  r: RelatoDoFio,
-  agora: Date,
-): Promise<string> {
-  const { titulo, descricao } = demandaDoRelato(r, s.nome)
-  const { id } = await abrirDemanda(
-    tx,
-    {
-      projetoId: s.projetoId,
-      repositorioId: s.repositorioId,
-      titulo,
-      descricao,
-      tipo: null,
-      nivel: null,
-      temTela: false,
-      origem: 'usuario',
-    },
-    agora,
-  )
-  return id
 }
 
 const resumoVazio = (): ResumoDoSistema => ({
@@ -356,10 +312,9 @@ export async function buscarTodos(
 }
 
 /**
- * Copia os anexos de relatos que chegaram antes da cópia existir (ou cuja cópia nunca rodou):
- * relato `segue` com demanda, sistema ativo e nenhuma linha de arquivo para o id derivado. Linha
- * apagada pela retenção também conta como existente. Nunca altera a demanda; `guardarArquivo`
- * aceita demanda no ar ou encerrada. Teto de 20 arquivos por rodada; falha tenta de novo na próxima.
+ * Copia os anexos que ainda faltam (a cópia nunca rodou ou falhou): relato `segue`, sistema ativo e nenhum arquivo
+ * para o id derivado. O que a retenção da demanda antiga já apagou, ou já venceu, não volta. Teto de 20 arquivos
+ * por rodada; falha tenta de novo na próxima.
  */
 export async function recuperarAnexosFaltantes(
   agora: Date,
@@ -372,16 +327,16 @@ export async function recuperarAnexosFaltantes(
   const relatos = await db.relato.findMany({
     where: {
       resultado: 'SEGUE',
-      demandaId: { not: null },
+      anexos: { not: [] },
       sistema: { estado: 'ATIVO', tokenCifrado: { not: null } },
     },
     orderBy: { em: 'asc' },
     select: {
+      id: true,
       sistemaId: true,
       idExterno: true,
-      demandaId: true,
       anexos: true,
-      sistema: { select: { id: true, nome: true, url: true, tokenCifrado: true } },
+      sistema: { select: { id: true, url: true, tokenCifrado: true } },
       demanda: {
         select: {
           noArEm: true,
@@ -392,13 +347,20 @@ export async function recuperarAnexosFaltantes(
     },
   })
   const candidatos = relatos.flatMap((r) => {
-    if (!r.demandaId || !r.demanda || !Array.isArray(r.anexos)) return []
-    const inicio = inicioDaRetencaoDoRelato({
-      noArEm: r.demanda.noArEm,
-      encerrada: r.demanda.encerrada,
-      encerradaEm: r.demanda.eventos[0]?.em ?? null,
-    })
-    if (anexoDeRelatoVencido(inicio, agora)) return []
+    if (!Array.isArray(r.anexos)) return []
+    if (
+      r.demanda &&
+      anexoDeRelatoVencido(
+        inicioDaRetencaoDoRelato({
+          noArEm: r.demanda.noArEm,
+          encerrada: r.demanda.encerrada,
+          encerradaEm: r.demanda.eventos[0]?.em ?? null,
+        }),
+        agora,
+      )
+    ) {
+      return []
+    }
     // O que nunca seria aceito sai antes (caminho nulo mantém as posições dos ids derivados),
     // para não ser baixado de hora em hora nem gastar o teto.
     const anexos = anexosParaCopiar(
@@ -407,19 +369,19 @@ export async function recuperarAnexosFaltantes(
         anexoRecuperavel(a) ? a : { ...a, caminho: null },
       ),
     )
-    return anexos.length > 0 ? [{ r, demandaId: r.demandaId, anexos }] : []
+    return anexos.length > 0 ? [{ r, anexos }] : []
   })
   if (candidatos.length === 0) return total
-  const existentes = new Set(
-    (
-      await db.arquivoDaDemanda.findMany({
-        where: { id: { in: candidatos.flatMap((c) => c.anexos.map((a) => a.arquivoId)) } },
-        select: { id: true },
-      })
-    ).map((a) => a.id),
-  )
+  const ids = { in: candidatos.flatMap((c) => c.anexos.map((a) => a.arquivoId)) }
+  const [novos, antigos] = await Promise.all([
+    db.anexoDoRelato.findMany({ where: { id: ids }, select: { id: true } }),
+    db.arquivoDaDemanda.findMany({ where: { id: ids }, select: { id: true } }),
+  ])
+  const existentes = new Set([...novos, ...antigos].map((a) => a.id))
   let restante = TETO_DA_RECUPERACAO
-  for (const c of candidatos) {
+  // Cada hora começa num relato diferente: anexos que o sistema já não tem não tomam a vez dos outros para sempre.
+  const inicio = Math.floor(agora.getTime() / 3_600_000) % candidatos.length
+  for (const c of [...candidatos.slice(inicio), ...candidatos.slice(0, inicio)]) {
     if (restante <= 0) break
     const faltam = c.anexos.filter((a) => !existentes.has(a.arquivoId)).slice(0, restante)
     if (faltam.length === 0) continue
@@ -434,7 +396,7 @@ export async function recuperarAnexosFaltantes(
       continue
     }
     restante -= faltam.length
-    const r = await copiarAnexos(alvo, { demandaId: c.demandaId, anexos: faltam }, baixar)
+    const r = await copiarAnexos(alvo, { relatoId: c.r.id, anexos: faltam }, baixar)
     total.copiados += r.copiados
     total.falhas += r.falhas
   }

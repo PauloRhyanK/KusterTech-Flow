@@ -16,6 +16,7 @@ export interface ValoresDoSistema {
   url: string
   projetoId: string
   repositorioId: string
+  projetoPaperclipId: string | null
 }
 
 export interface FormularioDoSistemaProps {
@@ -128,6 +129,24 @@ export function FormularioDoSistema({ action, projetos, sistema }: FormularioDoS
           </select>
         </Campo>
       )}
+
+      <Campo
+        id="projetoPaperclipId"
+        rotulo="Id do projeto no painel"
+        ajuda="Onde nascem as tarefas dos tickets. Em branco, os tickets só esperam."
+      >
+        <input
+          id="projetoPaperclipId"
+          name="projetoPaperclipId"
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="00000000-0000-0000-0000-000000000000"
+          aria-describedby="ajuda-projetoPaperclipId"
+          defaultValue={sistema?.projetoPaperclipId ?? ''}
+          className={CLASSE_CAMPO}
+        />
+      </Campo>
 
       <Campo
         id="token"

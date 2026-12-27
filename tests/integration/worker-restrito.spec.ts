@@ -22,7 +22,7 @@ import { criarTarefasDoCiclo, executarTarefas } from '@/worker/tarefas'
 import { limparBanco } from './banco-de-teste'
 
 const LISTA =
-  'buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,limpar-arquivos-de-demandas'
+  'buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,criar-tarefas-de-bug,ler-status-das-tarefas,limpar-arquivos-de-demandas'
 const agora = new Date('2026-12-27T15:00:00.000Z')
 
 let app: Server
@@ -123,6 +123,8 @@ describe('worker restrito', () => {
 
     expect(r.every((t) => t.resultado === 'ok')).toBe(true)
     expect(await db.relato.count()).toBe(1)
+    expect(await db.triagemDoRelato.findFirstOrThrow()).toMatchObject({ estado: 'REVISAO' })
+    expect(await db.demanda.count()).toBe(0)
     expect(await readdir(pasta)).toEqual([novo])
     expect(pedidos).toContain('GET /v1/relatos')
     expect(await db.pedidoDePublicacao.findUniqueOrThrow({ where: { id: pedido.id } })).toEqual(

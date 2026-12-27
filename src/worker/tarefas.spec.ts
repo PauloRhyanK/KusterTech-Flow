@@ -152,6 +152,8 @@ describe('tarefas do worker', () => {
       'avisar-do-plantao',
       'buscar-erros-do-glitchtip',
       'buscar-relatos',
+      'criar-tarefas-de-bug',
+      'ler-status-das-tarefas',
       'enviar-andamento',
       'recuperar-anexos-de-relatos',
     ])
@@ -316,6 +318,8 @@ describe('tarefas do worker', () => {
       'avisar-do-plantao',
       'buscar-erros-do-glitchtip',
       'buscar-relatos',
+      'criar-tarefas-de-bug',
+      'ler-status-das-tarefas',
       'enviar-andamento',
       'recuperar-anexos-de-relatos',
     ])
@@ -396,7 +400,7 @@ describe('FLOW_WORKER_TAREFAS (D101)', () => {
     }).map((t) => t.nome)
 
   test('sem a variável, ou vazia, rodam todas as de sempre', () => {
-    expect(nomes(undefined)).toHaveLength(12)
+    expect(nomes(undefined)).toHaveLength(14)
     expect(nomes('')).toEqual(nomes(undefined))
     expect(nomes('  ')).toEqual(nomes(undefined))
   })
@@ -406,7 +410,7 @@ describe('FLOW_WORKER_TAREFAS (D101)', () => {
       expect(() => nomes(lista, undefined, '1')).toThrow(ErroDeConfiguracaoDoWorker)
       expect(() => nomes(lista, undefined, '1')).toThrow(/FLOW_WORKER_TAREFAS/)
       for (const desligado of [undefined, '', '0']) {
-        expect(nomes(lista, undefined, desligado)).toHaveLength(12)
+        expect(nomes(lista, undefined, desligado)).toHaveLength(14)
       }
     }
     expect(nomes('buscar-relatos', undefined, '1')).toEqual(['buscar-relatos'])
@@ -415,10 +419,16 @@ describe('FLOW_WORKER_TAREFAS (D101)', () => {
   test('com a lista, só elas, na ordem do ciclo: nada de publicação, Fábrica nem GlitchTip', () => {
     expect(
       nomes(
-        ' recuperar-anexos-de-relatos, buscar-relatos,enviar-andamento,buscar-relatos,',
+        ' recuperar-anexos-de-relatos, buscar-relatos,enviar-andamento,criar-tarefas-de-bug,ler-status-das-tarefas,buscar-relatos,',
         'fabrica-operacao',
       ),
-    ).toEqual(['buscar-relatos', 'enviar-andamento', 'recuperar-anexos-de-relatos'])
+    ).toEqual([
+      'buscar-relatos',
+      'criar-tarefas-de-bug',
+      'ler-status-das-tarefas',
+      'enviar-andamento',
+      'recuperar-anexos-de-relatos',
+    ])
   })
 
   test('nome desconhecido, de módulo desligado ou lista sem nome impede a subida', () => {

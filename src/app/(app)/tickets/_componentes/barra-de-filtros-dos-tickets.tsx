@@ -12,9 +12,12 @@ const CANAIS: Opcao[] = [
   { valor: 'whatsapp', rotulo: 'WhatsApp' },
 ]
 const RESULTADOS: Opcao[] = [
-  { valor: 'virou_demanda', rotulo: 'Virou demanda' },
+  { valor: 'esperando', rotulo: 'Esperando decisão' },
+  { valor: 'a_criar', rotulo: 'Criando tarefa' },
+  { valor: 'com_tarefa', rotulo: 'Com tarefa' },
+  { valor: 'sem_tarefa', rotulo: 'Sem tarefa' },
   { valor: 'orientado', rotulo: 'Orientado na hora' },
-  { valor: 'sem_demanda', rotulo: 'Sem demanda' },
+  { valor: 'virou_demanda', rotulo: 'Demanda antiga' },
 ]
 const PERIODOS: Opcao[] = [
   { valor: '7', rotulo: '7 dias' },
