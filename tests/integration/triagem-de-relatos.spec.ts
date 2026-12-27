@@ -319,7 +319,7 @@ describe('criar a tarefa', () => {
 
   test('409: vai para revisão, sem insistir', async () => {
     const id = await ticket()
-    painel.lotes.set(`kustertech:ticket:${id}`, { resumo: 'outro', tarefaId: randomUUID() })
+    painel.lotes.set(`kustertech:ticket:${id}`, { resumo: 'outro', resposta: '{}' })
     await agir(id, 'criar-tarefa')
     expect(await criarTarefasDeBug(agora)).toMatchObject({ criadas: 0, revisao: 1 })
     expect(await ler(id)).toMatchObject({ estado: 'REVISAO', tarefaId: null })
