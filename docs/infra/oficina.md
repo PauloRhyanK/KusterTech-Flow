@@ -334,7 +334,7 @@ Os arquivos ficam em `~devops/flow`: `docker-compose.yml`, `docker-compose.ofici
 O Flow volta só para receber relatos e triar tickets (D101). Sem as duas variáveis abaixo, ele se comporta como antes.
 
 - `FLOW_MODO_CONSULTA=1` (web e worker): só gravam a sessão, os sistemas conectados e a triagem. Toda outra ação da tela e rota por token responde "O Flow está em modo consulta".
-- `FLOW_WORKER_TAREFAS` (worker): a lista das tarefas que rodam, separadas por vírgula. Um nome que não existe, ou de módulo desligado, impede o worker de subir. Vazia, todas rodam: não suba o worker sem ela.
+- `FLOW_WORKER_TAREFAS` (worker): a lista das tarefas que rodam, separadas por vírgula. Um nome que não existe, ou de módulo desligado, impede o worker de subir. Com o modo consulta ligado, a lista é obrigatória: vazia, o worker para na subida com uma mensagem que diz o que falta.
 
 No `.env`, deixe vazias `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, as `GLITCHTIP_*` e as `FLOW_TELEGRAM_*`: a importação de relatos não usa nenhuma. Não use o `docker-compose.paperclip.yml`.
 
