@@ -38,6 +38,7 @@ CREATE TABLE "TriagemDoRelato" (
     "tarefaCriadaId" UUID,
     "tarefaCriadaRemovida" BOOLEAN NOT NULL DEFAULT false,
     "tentativas" INTEGER NOT NULL DEFAULT 0,
+    "recusas" INTEGER NOT NULL DEFAULT 0,
     "proximaTentativaEm" TIMESTAMP(3),
     "ultimoErro" TEXT,
     "versao" INTEGER NOT NULL DEFAULT 0,

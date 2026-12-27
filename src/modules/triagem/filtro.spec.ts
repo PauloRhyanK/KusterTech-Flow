@@ -64,6 +64,47 @@ describe('filtrarDadosPessoais', () => {
     expect(f(texto)).not.toContain(some)
   })
 
+  test.each([
+    ['minha senha do sistema é abacaxi', 'abacaxi'],
+    ['a senha dela é abacaxi', 'abacaxi'],
+    ['a senha dela eh abacaxi', 'abacaxi'],
+    ['senha provisoria: abacaxi', 'abacaxi'],
+    ['senha provisória do portal novo = abacaxi', 'abacaxi'],
+    ['telefone 3456 7890', '7890'],
+    ['o telefone dela é 3456 7890.', '7890'],
+    ['Celular: 34567890', '7890'],
+    ['abra https://app.exemplo.com/reset/Abacaxi', 'Abacaxi'],
+    ['abra https://app.exemplo.com/redefinir-senha/abacaxi/ok', 'abacaxi'],
+    ['entre em https://app.exemplo.com/convite/abacaxi', 'abacaxi'],
+    ['entre em app.exemplo.com/invite/abacaxi', 'abacaxi'],
+    ['use https://app.exemplo.com/v1/token/abacaxi?x=1', 'abacaxi'],
+    ['use https://app.exemplo.com/token-ab12', 'ab12'],
+    ['use http://localhost:3000/reset-password/abacaxi', 'abacaxi'],
+  ])('segredo dito em frase ou em link: %s', (texto, some) => {
+    expect(f(texto)).not.toContain(some)
+    expect(f(texto)).toMatch(/\[(segredo|telefone)\]/)
+  })
+
+  test('nenhuma regra fica lenta com texto repetido de propósito', () => {
+    for (const pedaco of [
+      'senha ',
+      'senha a ',
+      'senha a b c d e f g ',
+      'senha' + ' '.repeat(50),
+      'telefone a ',
+      'telefone ' + '1 '.repeat(20),
+      'https://',
+      'a.bc/reset',
+      'a.bc/',
+      '/',
+      'reset',
+    ]) {
+      const inicio = performance.now()
+      f(pedaco.repeat(Math.ceil(10_000 / pedaco.length)))
+      expect(performance.now() - inicio, pedaco).toBeLessThan(500)
+    }
+  })
+
   test('texto enorme não prende o worker nem deixa um segredo cortado no fim', () => {
     const inicio = performance.now()
     expect(f('a'.repeat(500_000))).toBe('')
@@ -78,6 +119,9 @@ describe('filtrarDadosPessoais', () => {
     'O pedido 12345 de R$ 1.234.567,89 sumiu na versão 2.13.4.',
     'Erro 500 em https://app.exemplo.com/pedidos/42',
     'O relatorio-financeiro-2026 abriu vazio.',
+    'Esqueci a senha. O link é outro.',
+    'O telefone não aparece na lista de 2026.',
+    'Abri https://app.exemplo.com/configuracoes/tokens e deu erro.',
     'Quero exportar 1500 linhas para Excel.',
   ])('texto comum passa igual: %s', (texto) => {
     expect(f(texto)).toBe(texto)

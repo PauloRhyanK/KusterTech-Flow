@@ -271,6 +271,7 @@ const ACAO_DA_TRIAGEM: Readonly<Record<string, string>> = {
   desfazer: 'Decisão desfeita',
   avisar: 'Avisou que está no ar',
   'tarefa-criada': 'Tarefa criada no painel',
+  'sem-resposta': 'O painel ainda não confirmou a tarefa',
   'tarefa-removida': 'A tarefa saiu do painel',
 }
 

@@ -59,7 +59,7 @@ interface Lote {
 const painel = {
   servidor: null as Server | null,
   tarefas: new Map<string, Tarefa>(),
-  lotes: new Map<string, { resumo: string; tarefaId: string }>(),
+  lotes: new Map<string, { resumo: string; resposta: string }>(),
   pedidos: [] as string[],
   corpos: [] as string[],
   falha: null as null | 'antes' | 'durante' | number,
@@ -72,7 +72,8 @@ function responderComoPainel(corpo: Lote, bruto: string): { status: number; corp
     if (anterior.resumo !== resumo) return { status: 409, corpo: { error: 'idempotency_conflict' } }
     return {
       status: 200,
-      corpo: { tasks: [{ issue: painel.tarefas.get(anterior.tarefaId) }], idempotentReplay: true },
+      // Como o painel de verdade: a resposta guardada na criação, com o status daquele momento.
+      corpo: { ...(JSON.parse(anterior.resposta) as object), idempotentReplay: true },
     }
   }
   const t = corpo.tasks[0]!
@@ -80,14 +81,15 @@ function responderComoPainel(corpo: Lote, bruto: string): { status: number; corp
     id: randomUUID(),
     companyId: EMPRESA,
     projectId: corpo.projectId,
-    status: 'backlog',
+    status: 'todo',
     title: t.title,
     description: t.description,
     kvLabels: t.labels,
   }
   painel.tarefas.set(issue.id, issue)
-  painel.lotes.set(corpo.idempotencyKey, { resumo, tarefaId: issue.id })
-  return { status: 201, corpo: { tasks: [{ issue }], idempotentReplay: false } }
+  const resposta = { tasks: [{ issue }], idempotentReplay: false }
+  painel.lotes.set(corpo.idempotencyKey, { resumo, resposta: JSON.stringify(resposta) })
+  return { status: 201, corpo: resposta }
 }
 
 let dir: string
@@ -243,7 +245,10 @@ describe('criar a tarefa', () => {
       estado: 'VINCULADO',
       tarefaId: tarefa!.id,
       tarefaCriadaId: tarefa!.id,
-      tarefaStatus: 'backlog',
+      // o status só entra pela leitura: a resposta da criação pode ser velha
+      tarefaStatus: null,
+      statusLidoEm: null,
+      leituraTentadaEm: null,
       versao: 2,
     })
     expect(await db.demanda.count()).toBe(0)
@@ -427,6 +432,111 @@ describe('criar a tarefa', () => {
     expect((await ler(id)).estado).toBe('VINCULADO')
   })
 
+  test('repetição traz a resposta guardada: o status velho não é gravado nem avisado', async () => {
+    const id = await ticket()
+    await agir(id, 'criar-tarefa')
+    painel.falha = 'durante'
+    await criarTarefasDeBug(agora)
+    painel.falha = null
+    const [tarefa] = [...painel.tarefas.values()]
+    tarefa!.status = 'cancelled'
+    await criarTarefasDeBug(depois(5))
+    expect(await ler(id)).toMatchObject({
+      estado: 'VINCULADO',
+      tarefaId: tarefa!.id,
+      tarefaStatus: null,
+    })
+    // mesmo que a leitura demore, o aviso não sai do status da criação
+    await enfileirarAutomaticos(depois(5))
+    await lerStatusDasTarefas(depois(5))
+    await enfileirarAutomaticos(depois(5))
+    expect(await ler(id)).toMatchObject({ tarefaStatus: 'cancelled', statusLidoEm: depois(5) })
+    expect((await db.envioDeAndamento.findMany()).map((e) => e.estado)).toEqual(['recebido'])
+  })
+
+  test('desfazer e recriar com a tarefa já concluída: vale o status lido, não o da criação', async () => {
+    const { id, tarefaId } = await comTarefa()
+    painel.tarefas.get(tarefaId)!.status = 'done'
+    await lerStatusDasTarefas(depois(2))
+    await agir(id, 'desfazer')
+    await agir(id, 'criar-tarefa')
+    await criarTarefasDeBug(depois(3))
+    expect(await ler(id)).toMatchObject({ tarefaId, tarefaStatus: null })
+    await lerStatusDasTarefas(depois(3))
+    await enfileirarAutomaticos(depois(3))
+    expect(await ler(id)).toMatchObject({ tarefaId, tarefaStatus: 'done' })
+    expect(await db.envioDeAndamento.count()).toBe(0)
+  })
+
+  test.each([401, 403])(
+    'acesso recusado (%i) várias vezes: volta para a revisão com o motivo e aceita nova decisão',
+    async (status) => {
+      const id = await ticket()
+      await agir(id, 'criar-tarefa')
+      painel.falha = status
+      for (let i = 0; i < 4; i++) await criarTarefasDeBug(depois(i * 70))
+      expect(await ler(id)).toMatchObject({ estado: 'A_CRIAR', recusas: 4, pedidoIncerto: false })
+      for (let i = 4; i < 8; i++) await criarTarefasDeBug(depois(i * 70))
+      const parado = await ler(id)
+      expect(parado).toMatchObject({ estado: 'REVISAO', tarefaId: null, recusas: 5 })
+      expect(parado.motivo).toContain(`HTTP ${status}`)
+      const eventos = await db.eventoDaTriagem.findMany({
+        where: { relatoId: id, acao: 'revisao' },
+      })
+      expect(eventos.map((e) => e.detalhe)).toEqual([parado.motivo])
+
+      painel.falha = null
+      expect(await agir(id, 'criar-tarefa')).toEqual({ ok: true })
+      expect(await ler(id)).toMatchObject({ recusas: 0, tentativas: 0 })
+      await criarTarefasDeBug(depois(700))
+      expect((await ler(id)).estado).toBe('VINCULADO')
+      expect(painel.tarefas.size).toBe(1)
+    },
+  )
+
+  test('resposta perdida e depois acesso recusado: a revisão avisa, e recriar devolve a mesma tarefa', async () => {
+    const id = await ticket()
+    await agir(id, 'criar-tarefa')
+    painel.falha = 'durante'
+    await criarTarefasDeBug(agora)
+    painel.falha = 403
+    for (let i = 1; i < 8; i++) await criarTarefasDeBug(depois(i * 70))
+    const parado = await ler(id)
+    expect(parado).toMatchObject({ estado: 'REVISAO', pedidoIncerto: true })
+    expect(parado.motivo).toContain('confira no painel se sobrou uma tarefa')
+    // o texto muda, mas o pedido que pode ter chegado repete igual
+    await db.relato.update({ where: { id }, data: { texto: 'Outro texto' } })
+    painel.falha = null
+    await agir(id, 'criar-tarefa')
+    await criarTarefasDeBug(depois(700))
+    expect(await ler(id)).toMatchObject({
+      estado: 'VINCULADO',
+      tarefaId: [...painel.tarefas.keys()][0],
+    })
+    expect(painel.tarefas.size).toBe(1)
+    expect(new Set(painel.corpos).size).toBe(1)
+  })
+
+  test.each(['antes', 'durante', 503] as const)(
+    'falha incerta (%s): continua tentando com o mesmo corpo e registra um evento só',
+    async (falha) => {
+      const id = await ticket()
+      await agir(id, 'criar-tarefa')
+      painel.falha = falha
+      for (let i = 0; i < 9; i++) await criarTarefasDeBug(depois(i * 70))
+      expect(await ler(id)).toMatchObject({ estado: 'A_CRIAR', tentativas: 9, versao: 1 })
+      const semResposta = () =>
+        db.eventoDaTriagem.findMany({ where: { relatoId: id, acao: 'sem-resposta' } })
+      expect(await semResposta()).toMatchObject([{ em: agora, autorId: null }])
+      painel.falha = null
+      await criarTarefasDeBug(depois(700))
+      expect((await ler(id)).estado).toBe('VINCULADO')
+      expect(painel.tarefas.size).toBe(1)
+      expect(new Set(painel.corpos).size).toBe(1)
+      expect(await semResposta()).toHaveLength(1)
+    },
+  )
+
   test('dois títulos iguais em projetos diferentes: duas tarefas, cada uma no seu projeto', async () => {
     const a = await comTarefa()
     const b = await comTarefa({ sistemaId: beta })
@@ -547,11 +657,12 @@ describe('ler o status', () => {
 
   test('painel fora do ar: fica o último status, sem aviso novo', async () => {
     const { id } = await comTarefa()
+    await lerStatusDasTarefas(agora)
     painel.falha = 503
     expect(await lerStatusDasTarefas(depois(2))).toMatchObject({ lidas: 0, falhas: 1 })
     expect(await ler(id)).toMatchObject({
       estado: 'VINCULADO',
-      tarefaStatus: 'backlog',
+      tarefaStatus: 'todo',
       statusLidoEm: agora,
     })
   })

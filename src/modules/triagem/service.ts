@@ -61,7 +61,7 @@ export async function mudarTriagem(
   })
 }
 
-const TALVEZ_EXISTA =
+export const TALVEZ_EXISTA =
   'Um pedido já tinha saído sem resposta: confira no painel se sobrou uma tarefa deste ticket.'
 
 export type ResultadoDaDecisao =
@@ -140,7 +140,7 @@ export async function decidirTriagem(
           : { tarefaStatus: null, statusLidoEm: null, leituraTentadaEm: null }),
         motivo: talvezExista ? TALVEZ_EXISTA : null,
         ...(novo.estado === 'A_CRIAR'
-          ? { tentativas: 0, proximaTentativaEm: null, ultimoErro: null }
+          ? { tentativas: 0, recusas: 0, proximaTentativaEm: null, ultimoErro: null }
           : {}),
       },
       {

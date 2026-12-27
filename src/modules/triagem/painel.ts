@@ -44,13 +44,15 @@ export function lerConfiguracaoDoPainel(
 }
 
 export type ResultadoDaCriacao =
-  | { tipo: 'criada'; tarefaId: string; status: string }
+  | { tipo: 'criada'; tarefaId: string }
   /** 409: a chave já foi usada com outro texto. Só uma pessoa resolve. */
   | { tipo: 'conflito' }
   /** O painel recusou o pedido em si: nada foi criado e repetir não adianta. */
   | { tipo: 'recusada'; motivo: string }
   /** `incerto`: sem resposta clara, a tarefa pode ter sido criada. */
   | { tipo: 'tentar'; incerto: boolean; motivo: string }
+  /** O painel recusou o acesso (401/403): este envio não criou nada, mas pode ser passageiro. */
+  | { tipo: 'sem-acesso'; motivo: string }
 
 export type ResultadoDaLeitura =
   | { tipo: 'status'; status: string }
@@ -99,15 +101,25 @@ export function clienteDoPainel(c: ConfiguracaoDoPainel, buscar: typeof fetch = 
         const lida = respostaDoLote.safeParse(r.corpo)
         const t = lida.success ? lida.data.tasks[0]!.issue : null
         return t && t.companyId === c.empresa && t.kvLabels['flow.ticket'] === relatoId
-          ? { tipo: 'criada', tarefaId: t.id, status: t.status }
+          ? // O status daqui não serve: numa repetição, o painel devolve a resposta guardada na criação.
+            { tipo: 'criada', tarefaId: t.id }
           : { tipo: 'tentar', incerto: true, motivo: 'O painel respondeu fora do contrato.' }
       }
       if (r.status === 409) return { tipo: 'conflito' }
       if ([400, 404, 413, 422].includes(r.status) && respostaDeErro.safeParse(r.corpo).success) {
         return { tipo: 'recusada', motivo: `O painel recusou o pedido (HTTP ${r.status}).` }
       }
-      const semCriar = [401, 403, 429].includes(r.status)
-      return { tipo: 'tentar', incerto: !semCriar, motivo: `O painel respondeu HTTP ${r.status}.` }
+      if (r.status === 401 || r.status === 403) {
+        return {
+          tipo: 'sem-acesso',
+          motivo: `O painel recusou o acesso do Flow (HTTP ${r.status}).`,
+        }
+      }
+      return {
+        tipo: 'tentar',
+        incerto: r.status !== 429,
+        motivo: `O painel respondeu HTTP ${r.status}.`,
+      }
     },
 
     async lerStatus(tarefaId: string): Promise<ResultadoDaLeitura> {

@@ -28,6 +28,11 @@ export function RevogarSistema({ sistemaId, action }: { sistemaId: string; actio
       <p className="text-[13px] text-text-secondary">
         Revogar este sistema? A busca para e os avisos pendentes não serão enviados.
       </p>
+      <p className="max-w-prose rounded-compacto border border-atencao/30 bg-tonal-atencao p-3 text-sm text-atencao">
+        Revogar não tem volta. Se o mesmo sistema for conectado de novo, os relatos entram outra vez
+        e os tickets e as tarefas ficam duplicados. Para trocar o token, salve o novo no formulário
+        acima.
+      </p>
       <BotaoDeConfirmacao
         rotulo="Revogar"
         rotuloDeConfirmacao="Confirmar revogação"

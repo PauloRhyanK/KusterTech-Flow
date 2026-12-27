@@ -1626,6 +1626,8 @@ model TriagemDoRelato {
   tarefaCriadaId       String?           @db.Uuid
   tarefaCriadaRemovida Boolean           @default(false)
   tentativas           Int               @default(0)
+  /// Vezes que o painel recusou o acesso do Flow neste pedido (401/403); no limite, volta para a revisão.
+  recusas              Int               @default(0)
   proximaTentativaEm   DateTime?
   ultimoErro           String?
   versao               Int               @default(0)

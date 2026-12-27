@@ -13,11 +13,13 @@ import {
   lerConfiguracaoDoPainel,
   type ResultadoDaCriacao,
 } from './painel'
-import { comATriagem, encaminharPendentes, mudarTriagem } from './service'
+import { comATriagem, encaminharPendentes, mudarTriagem, TALVEZ_EXISTA } from './service'
 
 const ENVIOS_POR_CICLO = 20
 const LEITURAS_POR_CICLO = 40
 const MIN = 60_000
+/** Com as esperas de 1, 2, 4 e 8 min, dá uns 15 min para uma recusa passageira se resolver sozinha. */
+const RECUSAS_ATE_A_REVISAO = 5
 const RELER_ABERTA_MS = MIN
 const RELER_ENCERRADA_MS = 15 * MIN
 
@@ -87,6 +89,36 @@ async function preparar(
 const REMOVIDA =
   'A tarefa deste ticket foi removida no painel. Crie outra lá, se for o caso, e ligue o ticket a ela.'
 
+/**
+ * O ticket segue tentando sozinho, então o histórico ganha um evento só por pedido: o primeiro sem resposta. Não soma
+ * versão, porque nada mudou para quem decide.
+ */
+async function registrarSemResposta(
+  tx: Prisma.TransactionClient,
+  relatoId: string,
+  motivo: string,
+  agora: Date,
+): Promise<void> {
+  const acao = 'sem-resposta'
+  const inicio = await tx.eventoDaTriagem.findFirst({
+    where: { relatoId, acao: { not: acao } },
+    orderBy: { em: 'desc' },
+    select: { em: true },
+  })
+  const jaTem = await tx.eventoDaTriagem.count({
+    where: { relatoId, acao, ...(inicio ? { em: { gte: inicio.em } } : {}) },
+  })
+  if (jaTem > 0) return
+  await tx.eventoDaTriagem.create({
+    data: {
+      relatoId,
+      em: agora,
+      acao,
+      detalhe: `${motivo} O Flow continua tentando, sempre com o mesmo pedido.`,
+    },
+  })
+}
+
 async function gravarResultado(
   relatoId: string,
   p: Preparado,
@@ -116,9 +148,10 @@ async function gravarResultado(
           tarefaCriadaRemovida: false,
           estado: 'VINCULADO',
           tarefaId: r.tarefaId,
-          tarefaStatus: r.status,
-          statusLidoEm: agora,
-          leituraTentadaEm: agora,
+          // Só a leitura do ciclo diz o status: até lá, ninguém é avisado de nada.
+          tarefaStatus: null,
+          statusLidoEm: null,
+          leituraTentadaEm: null,
           motivo: null,
         },
         { acao: 'tarefa-criada', detalhe: r.tarefaId, autor: null },
@@ -126,7 +159,8 @@ async function gravarResultado(
       )
       return
     }
-    const definitivo = r.tipo === 'recusada' || (r.tipo === 'tentar' && !r.incerto)
+    const definitivo =
+      r.tipo === 'recusada' || r.tipo === 'sem-acesso' || (r.tipo === 'tentar' && !r.incerto)
     // Recusado, repetir o mesmo corpo não adianta: ele é refeito. Se um envio anterior tiver criado a tarefa, a chave
     // é a mesma e o painel responde com ela ou com conflito, nunca com uma segunda.
     const incerteza = {
@@ -137,10 +171,28 @@ async function gravarResultado(
       return revisar('O painel já tem um pedido diferente para este ticket. Confira lá antes.')
     }
     if (r.tipo === 'recusada') return revisar(r.motivo, incerteza)
+    const recusas = t.recusas + (r.tipo === 'sem-acesso' ? 1 : 0)
+    if (r.tipo === 'sem-acesso' && recusas >= RECUSAS_ATE_A_REVISAO) {
+      // O pedido que pode ter chegado lá continua congelado: mandar criar de novo repete o mesmo corpo e a mesma chave.
+      const detalhe = [
+        r.motivo,
+        'Confira a chave do painel e mande criar de novo.',
+        p.eraIncerto && !t.tarefaCriadaId && TALVEZ_EXISTA,
+      ]
+      return revisar(detalhe.filter(Boolean).join(' '), {
+        ...incerteza,
+        recusas,
+        ultimoErro: r.motivo,
+      })
+    }
+    if (r.tipo === 'tentar' && r.incerto) {
+      await registrarSemResposta(tx, relatoId, r.motivo, agora)
+    }
     await tx.triagemDoRelato.update({
       where: { relatoId },
       data: {
         ...incerteza,
+        recusas,
         tentativas: { increment: 1 },
         proximaTentativaEm: proximoEnvio(t.tentativas, agora),
         ultimoErro: r.motivo,
@@ -175,7 +227,7 @@ export async function criarTarefasDeBug(
         const r = await painel.cliente.criarTarefa(relatoId, p.pedido)
         await gravarResultado(relatoId, p, r, agora)
         if (r.tipo === 'criada') resumo.criadas++
-        else if (r.tipo === 'tentar') resumo.adiadas++
+        else if (r.tipo === 'tentar' || r.tipo === 'sem-acesso') resumo.adiadas++
         else resumo.revisao++
         // Painel sem resposta: as outras esperam o próximo ciclo em vez de gastar o tempo todo em prazos vencidos.
         if (r.tipo === 'tentar' && r.incerto) break
@@ -186,13 +238,18 @@ export async function criarTarefasDeBug(
           { tarefa: 'criar-tarefas-de-bug', relatoId, erro: resumirErroParaLog(erro) },
           'falha ao criar a tarefa do ticket',
         )
-        await db.triagemDoRelato.updateMany({
-          where: { relatoId, estado: 'A_CRIAR' },
-          data: {
-            tentativas: { increment: 1 },
-            proximaTentativaEm: new Date(agora.getTime() + 5 * MIN),
-            ultimoErro: 'Erro inesperado ao criar a tarefa.',
-          },
+        await comATriagem(relatoId, async (tx, t) => {
+          if (t.estado !== 'A_CRIAR') return
+          const motivo = 'Erro inesperado ao criar a tarefa.'
+          await registrarSemResposta(tx, relatoId, motivo, agora)
+          await tx.triagemDoRelato.update({
+            where: { relatoId },
+            data: {
+              tentativas: { increment: 1 },
+              proximaTentativaEm: new Date(agora.getTime() + 5 * MIN),
+              ultimoErro: motivo,
+            },
+          })
         })
       }
     }
