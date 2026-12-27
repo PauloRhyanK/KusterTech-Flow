@@ -345,9 +345,18 @@ Para a triagem dos tickets (D102), preencha também:
 - `FLOW_URL_PUBLICA` (web e worker): vai no link do ticket e no endereço dos anexos.
 - `FLOW_TRIAGEM_BUG_CLARO` (worker): vazia, uma pessoa confirma cada bug.
 
-A lista do worker fica assim: `buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,criar-tarefas-de-bug,ler-status-das-tarefas`. Depois de subir, ligue cada sistema ao projeto do painel em Configurações → Sistemas conectados. Para parar só a criação de tarefas, tire `criar-tarefas-de-bug` da lista e suba o worker de novo: os tickets esperam sem se perder.
+A lista do worker fica assim: `buscar-relatos,recuperar-anexos-de-relatos,enviar-andamento,criar-tarefas-de-bug,ler-status-das-tarefas,limpar-arquivos-de-demandas`. A última não usa credencial: só apaga as mídias de demandas que já passaram dos 90 dias de guarda e as cópias interrompidas com mais de um dia; os anexos dos tickets ficam. Depois de subir, ligue cada sistema ao projeto do painel em Configurações → Sistemas conectados. Para parar só a criação de tarefas, tire `criar-tarefas-de-bug` da lista e suba o worker de novo: os tickets esperam sem se perder.
 
-A migration desta versão só acrescenta tabelas e colunas, então a imagem anterior roda sobre o banco novo. Ela voltaria a abrir demanda para cada relato: para voltar atrás, tire antes `buscar-relatos` da lista.
+Para trocar o token de um sistema, edite-o e salve o novo. **Não revogue para isso:** revogar não tem volta, e conectar o mesmo sistema de novo traz os relatos outra vez e duplica os tickets e as tarefas.
+
+#### Voltar atrás
+
+A migration desta versão só acrescenta tabelas e colunas, então a imagem anterior roda sobre o banco novo. O cuidado é com a lista do worker:
+
+- **Imagem do modo restrito, sem a triagem (só D101):** tire da lista `buscar-relatos`, `criar-tarefas-de-bug` e `ler-status-das-tarefas` antes de subir. A primeira voltaria a abrir uma demanda para cada relato; as outras duas não existem nela, e um nome desconhecido impede o worker de subir.
+- **Imagem de antes do modo restrito:** não suba o worker. Ela não conhece as duas variáveis e rodaria tudo, inclusive publicações. A `web` também volta a aceitar todas as escritas.
+
+#### Subir
 
 Suba por partes, com `up`: primeiro `postgres`, depois a cópia de segurança do banco, `web` e, por último, `worker`.
 
