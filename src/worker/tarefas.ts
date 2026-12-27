@@ -48,11 +48,41 @@ export interface TarefaDoWorker {
   executar(agora: Date): Promise<void>
 }
 
+export class ErroDeConfiguracaoDoWorker extends Error {}
+
+/**
+ * FLOW_WORKER_TAREFAS (D101): nomes separados por vírgula; só eles rodam, na ordem do ciclo. Sem a variável, todas.
+ * Nome que não existe, ou de módulo desligado, impede o worker de subir: uma lista errada nunca vira "todas".
+ */
+function somentePermitidas(
+  tarefas: readonly TarefaDoWorker[],
+  lista: string | undefined,
+): readonly TarefaDoWorker[] {
+  if (!lista?.trim()) return tarefas
+  const permitidas = new Set(
+    lista
+      .split(',')
+      .map((nome) => nome.trim())
+      .filter((nome) => nome !== ''),
+  )
+  if (permitidas.size === 0) {
+    throw new ErroDeConfiguracaoDoWorker('FLOW_WORKER_TAREFAS não traz nenhum nome de tarefa')
+  }
+  const existentes = new Set(tarefas.map((t) => t.nome))
+  const desconhecidas = [...permitidas].filter((nome) => !existentes.has(nome))
+  if (desconhecidas.length > 0) {
+    throw new ErroDeConfiguracaoDoWorker(
+      `Tarefa desconhecida ou de módulo desligado em FLOW_WORKER_TAREFAS: ${desconhecidas.join(', ')}`,
+    )
+  }
+  return tarefas.filter((t) => permitidas.has(t.nome))
+}
+
 export function criarTarefasDoCiclo(d: {
   obterFonte: () => FonteGitHub | null
   intervaloMs: number
   ativos?: ReadonlySet<ModuloId>
-  /** Ambiente do worker; o Canvas só sincroniza com DOOP_URL_INTERNA e DOOP_CHAVE (D85). */
+  /** Ambiente do worker: FLOW_WORKER_TAREFAS (D101) e, para o Canvas, DOOP_URL_INTERNA e DOOP_CHAVE (D85). */
   env?: NodeJS.ProcessEnv
 }): readonly TarefaDoWorker[] {
   const ativos = d.ativos ?? modulosAtivos()
@@ -431,7 +461,10 @@ export function criarTarefasDoCiclo(d: {
         ]
       : []),
   ]
-  return tarefas.filter((t) => ativos.has(t.modulo))
+  return somentePermitidas(
+    tarefas.filter((t) => ativos.has(t.modulo)),
+    env.FLOW_WORKER_TAREFAS,
+  )
 }
 
 export const TAREFAS_DO_CICLO: readonly TarefaDoWorker[] = criarTarefasDoCiclo({

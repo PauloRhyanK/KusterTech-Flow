@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { pedirConsolidacao } from '@/modules/estudio/plano-mestre-service'
 import { MAX_TITULO } from '@/modules/estudio/service'
@@ -49,6 +50,8 @@ export async function consolidarDeNovoAction(
   _e: EstadoDoPlano,
   form: FormData,
 ): Promise<EstadoDoPlano> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = consolidarDeNovoSchema.safeParse({
     ideiaId: form.get('ideiaId'),

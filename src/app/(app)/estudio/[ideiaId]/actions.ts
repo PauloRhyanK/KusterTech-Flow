@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { MAX_TEXTO_DA_MENSAGEM, MAX_TITULO } from '@/modules/estudio/service'
 import {
@@ -73,6 +74,8 @@ export async function responderAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const opcao = form.get('opcao')
   const lido = respostaSchema.safeParse({
@@ -103,6 +106,8 @@ export async function decidirAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = registroSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -124,6 +129,8 @@ export async function resolverAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = registroSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -149,6 +156,8 @@ export async function anexarReuniaoAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = reuniaoSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -178,6 +187,8 @@ export async function pedirEspecialistaAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = especialistaSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -206,6 +217,8 @@ export async function cancelarEspecialistaAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = cancelarSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -229,6 +242,8 @@ export async function pedirCriticaAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa & { destino?: 'critica' | 'conversa' }> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = id.safeParse(form.get('ideiaId'))
   if (!lido.success) return { erro: 'Ideia inválida.' }
@@ -248,6 +263,8 @@ export async function liberarWebAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = id.safeParse(form.get('ideiaId'))
   if (!lido.success) return { erro: 'Ideia inválida.' }
@@ -267,6 +284,8 @@ export async function sessaoAoVivoAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = sessaoAoVivoSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -287,6 +306,8 @@ export async function retomarAoVivoAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = id.safeParse(form.get('ideiaId'))
   if (!lido.success) return { erro: 'Ideia inválida.' }
@@ -329,6 +350,8 @@ export async function consolidarAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const daDemanda = await ideiaDeDemanda(form.get('ideiaId'))
   if (daDemanda) {
@@ -372,6 +395,8 @@ export async function retomarEtapaAction(
   _e: EstadoDaConversa,
   form: FormData,
 ): Promise<EstadoDaConversa> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = retomarSchema.safeParse({
     ideiaId: form.get('ideiaId'),

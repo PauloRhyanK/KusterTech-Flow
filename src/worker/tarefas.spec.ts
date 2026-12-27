@@ -56,7 +56,7 @@ import { reterOriginais } from '@/modules/conhecimento/worker'
 import { limparArquivosDeDemandas } from '@/modules/demandas/worker'
 import { recuperarAnexosDosRelatos } from '@/modules/relatos/worker'
 import { buscarErrosDoGlitchTip } from '@/modules/erros/service'
-import { criarTarefasDoCiclo, executarTarefas } from './tarefas'
+import { criarTarefasDoCiclo, ErroDeConfiguracaoDoWorker, executarTarefas } from './tarefas'
 
 const fonte = { obterFonte: () => null, intervaloMs: 1 }
 
@@ -381,5 +381,36 @@ describe('tarefas do worker', () => {
     expect(limparParciaisDeConversas).toHaveBeenCalledTimes(1)
     await tarefa.executar(em(61))
     expect(limparParciaisDeConversas).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('FLOW_WORKER_TAREFAS (D101)', () => {
+  const nomes = (lista?: string, extras?: string) =>
+    criarTarefasDoCiclo({
+      ...fonte,
+      ativos: resolverModulosAtivos(extras),
+      env: { FLOW_WORKER_TAREFAS: lista } as unknown as NodeJS.ProcessEnv,
+    }).map((t) => t.nome)
+
+  test('sem a variável, ou vazia, rodam todas as de sempre', () => {
+    expect(nomes(undefined)).toHaveLength(12)
+    expect(nomes('')).toEqual(nomes(undefined))
+    expect(nomes('  ')).toEqual(nomes(undefined))
+  })
+
+  test('com a lista, só elas, na ordem do ciclo: nada de publicação, Fábrica nem GlitchTip', () => {
+    expect(
+      nomes(
+        ' recuperar-anexos-de-relatos, buscar-relatos,enviar-andamento,buscar-relatos,',
+        'fabrica-operacao',
+      ),
+    ).toEqual(['buscar-relatos', 'enviar-andamento', 'recuperar-anexos-de-relatos'])
+  })
+
+  test('nome desconhecido, de módulo desligado ou lista sem nome impede a subida', () => {
+    expect(() => nomes('buscar-relatos,buscar-relato')).toThrow(ErroDeConfiguracaoDoWorker)
+    expect(() => nomes('buscar-relatos,buscar-relato')).toThrow(/: buscar-relato$/)
+    expect(() => nomes('avaliar-gates-da-fabrica')).toThrow(/módulo desligado/)
+    expect(() => nomes(' , ')).toThrow(/nenhum nome/)
   })
 })

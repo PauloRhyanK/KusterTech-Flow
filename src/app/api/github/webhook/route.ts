@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { log } from '@/lib/log'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import {
   avaliarEntregaDoWebhook,
   LIMITE_DO_CORPO_DO_WEBHOOK,
@@ -15,6 +16,8 @@ function responder(status: number, resultado: string): NextResponse {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   const segredo = obterSegredoDoWebhook(process.env)
   if (segredo === null) {
     return new Response(null, { status: 404 })

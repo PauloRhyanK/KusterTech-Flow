@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
 import { log } from '@/lib/log'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import { autenticarTokenDeEvidencia } from '@/modules/ambientes/service'
 import { resumirErroParaLog } from '@/modules/github/model'
@@ -32,6 +33,8 @@ function extrairToken(autorizacao: string | null): string | null {
 // Verificação em produção por evidência (decisão 10): o token é o do ambiente PROD. As respostas
 // trazem só mensagens fixas; nada do corpo ou do token vai para o log.
 export async function POST(request: Request): Promise<NextResponse> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('publicacao')) return respostaDeApiNaoEncontrada()
   try {
     const token = extrairToken(request.headers.get('authorization'))

@@ -78,7 +78,7 @@ async function validarBasico(d: DadosDoSistema): Promise<{
 }
 
 export async function criarSistema(sujeito: Sujeito, d: DadosDoSistema): Promise<{ id: string }> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissao(sujeito, 'sistemas.gerenciar')
   const chave = exigirChave()
   const token = validarToken(d.token)
   const dados = await validarBasico(d)
@@ -101,7 +101,7 @@ export async function editarSistema(
   id: string,
   d: DadosDoSistema,
 ): Promise<void> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissao(sujeito, 'sistemas.gerenciar')
   const atual = await sistemaAtivo(id)
   const dados = await validarBasico(d)
   const novoToken = d.token.trim() ? validarToken(d.token) : null
@@ -128,7 +128,7 @@ export async function revogarSistema(
   id: string,
   agora = new Date(),
 ): Promise<void> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissao(sujeito, 'sistemas.gerenciar')
   await sistemaAtivo(id)
   await db.$transaction([
     db.sistemaConectado.update({
@@ -161,7 +161,7 @@ export async function testarConexao(
   id: string,
   deps: { buscar?: typeof buscarPagina } = {},
 ): Promise<{ ok: boolean; mensagem: string }> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissao(sujeito, 'sistemas.gerenciar')
   const s = await sistemaAtivo(id)
   const chave = exigirChave()
   let alvo: AlvoDoSistema

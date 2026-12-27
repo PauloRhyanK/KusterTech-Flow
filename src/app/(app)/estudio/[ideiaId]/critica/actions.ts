@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { ACOES_NO_ACHADO } from '@/modules/estudio/plano-mestre'
 import { decidirAchado, pedirCorrecao } from '@/modules/estudio/plano-mestre-service'
@@ -47,6 +48,8 @@ export async function decidirAchadoAction(
   _e: EstadoDaCritica,
   form: FormData,
 ): Promise<EstadoDaCritica> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = decisaoSchema.safeParse({
     ideiaId: form.get('ideiaId'),
@@ -85,6 +88,8 @@ export async function pedirCorrecaoAction(
   _e: EstadoDaCritica,
   form: FormData,
 ): Promise<EstadoDaCritica> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const lido = correcaoSchema.safeParse({
     ideiaId: form.get('ideiaId'),

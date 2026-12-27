@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
+import { modoConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { SemPermissao } from '@/lib/ui/sem-permissao'
 import { obterQuadroDeErros } from '@/modules/erros/queries'
@@ -20,7 +21,7 @@ export default async function PaginaDeErrosDaFabrica() {
   }
   const agora = new Date()
   const quadro = await obterQuadroDeErros(sessao.sujeito, agora)
-  const podeVirar = autorizar(sessao.sujeito, 'projetos.gerenciar')
+  const podeVirar = !modoConsulta() && autorizar(sessao.sujeito, 'projetos.gerenciar')
   return (
     <ErrosNoAr
       quadro={quadro}

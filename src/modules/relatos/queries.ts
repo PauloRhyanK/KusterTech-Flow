@@ -1,5 +1,5 @@
 // Leituras da tela Configurações › Sistemas conectados. Nunca devolve o token, nem cifrado.
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { exigirPermissaoParaVer, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ehDeHoje } from '@/modules/demandas/apresentacao'
 import { situacaoDoSistema } from './model'
@@ -33,7 +33,7 @@ export async function obterSistemasConectados(
   sujeito: Sujeito,
   agora: Date,
 ): Promise<TelaDeSistemas> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'sistemas.gerenciar')
   const sistemas = await db.sistemaConectado.findMany({
     where: { estado: { not: 'REVOGADO' } },
     select: {
@@ -93,7 +93,7 @@ export async function obterSistemaParaEditar(
   sujeito: Sujeito,
   id: string,
 ): Promise<SistemaParaEditar | null> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'sistemas.gerenciar')
   return db.sistemaConectado.findUnique({
     where: { id },
     select: {
@@ -116,7 +116,7 @@ export interface ProjetoParaSistema {
 
 /** Projetos ativos com repositório ligado: só eles podem receber as demandas de um sistema. */
 export async function obterProjetosParaSistemas(sujeito: Sujeito): Promise<ProjetoParaSistema[]> {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'sistemas.gerenciar')
   const projetos = await db.projeto.findMany({
     where: { arquivadoEm: null, repositorios: { some: {} } },
     orderBy: { nome: 'asc' },

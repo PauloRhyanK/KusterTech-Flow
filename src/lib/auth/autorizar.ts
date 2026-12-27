@@ -1,8 +1,11 @@
+import { ErroDeModoConsulta, modoConsulta } from '@/lib/modo-consulta'
+
 export type Papel = 'ADMIN' | 'APROVADOR' | 'TESTADOR' | 'LEITOR'
 
 export type Acao =
   | 'usuarios.gerenciar'
   | 'configuracoes.gerenciar'
+  | 'sistemas.gerenciar'
   | 'clientes.ler'
   | 'clientes.gerenciar'
   | 'projetos.ler'
@@ -37,6 +40,7 @@ export interface Escopo {
 export const TODAS_AS_ACOES: readonly Acao[] = [
   'usuarios.gerenciar',
   'configuracoes.gerenciar',
+  'sistemas.gerenciar',
   'clientes.ler',
   'clientes.gerenciar',
   'projetos.ler',
@@ -124,7 +128,19 @@ export class ErroDeAutorizacao extends Error {
   }
 }
 
+/** O que ainda pode gravar no modo consulta (D101); as ações `.ler` nunca gravam. */
+const ESCRITAS_EM_CONSULTA: ReadonlySet<Acao> = new Set(['sistemas.gerenciar'])
+
+/** Permissão para gravar (ou para uma ação `.ler`): no modo consulta, recusa o que não está liberado. */
 export function exigirPermissao(sujeito: Sujeito, acao: Acao, escopo?: Escopo): void {
+  exigirPermissaoParaVer(sujeito, acao, escopo)
+  if (!acao.endsWith('.ler') && !ESCRITAS_EM_CONSULTA.has(acao) && modoConsulta()) {
+    throw new ErroDeModoConsulta()
+  }
+}
+
+/** Para leituras que só quem gerencia pode ver: confere o papel e continua valendo no modo consulta. */
+export function exigirPermissaoParaVer(sujeito: Sujeito, acao: Acao, escopo?: Escopo): void {
   if (!autorizar(sujeito, acao, escopo)) {
     throw new ErroDeAutorizacao(acao, escopo)
   }

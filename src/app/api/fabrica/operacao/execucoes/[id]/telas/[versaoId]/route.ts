@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import { telaDaExecucao } from '@/modules/fabrica-operacao/recepcao'
 
@@ -13,6 +14,8 @@ export async function GET(
   request: Request,
   contexto: { params: Promise<{ id: string; versaoId: string }> },
 ): Promise<Response> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('fabrica-operacao')) return respostaDeApiNaoEncontrada()
   const { id, versaoId } = await contexto.params
   const r = await telaDaExecucao(request.headers.get('authorization'), id, versaoId, new Date())

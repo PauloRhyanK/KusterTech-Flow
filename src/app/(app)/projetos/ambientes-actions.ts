@@ -8,6 +8,7 @@ import { obterSessao } from '@/lib/auth/sessao'
 import { lerDataHoraDeSaoPaulo } from '@/lib/data'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { TIPOS_DE_AMBIENTE } from '@/modules/ambientes/model'
 import {
@@ -76,6 +77,8 @@ export async function salvarAmbienteAction(
   estadoOuForm: EstadoAmbiente | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoAmbiente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('ambientes')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -107,6 +110,8 @@ export async function gerarTokenDeEvidenciaAction(
   estadoOuForm: EstadoAmbiente | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoAmbiente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('ambientes')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -132,6 +137,8 @@ export async function revogarTokenDeEvidenciaAction(
   estadoOuForm: EstadoAmbiente | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoAmbiente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('ambientes')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -157,6 +164,8 @@ export async function registrarDeployManualAction(
   estadoOuForm: EstadoAmbiente | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoAmbiente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('ambientes')
   const sessao = await obterSessao()
   if (!sessao) {
@@ -200,6 +209,8 @@ export async function confirmarPresencaManualAction(
   estadoOuForm: EstadoAmbiente | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoAmbiente> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('ambientes')
   const sessao = await obterSessao()
   if (!sessao) {

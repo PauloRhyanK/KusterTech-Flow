@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { autorizar } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import { buscarConhecimento } from '@/modules/conhecimento/busca'
 
@@ -11,6 +12,8 @@ const filtros = z.object({
 })
 
 export async function GET(request: Request): Promise<Response> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('conhecimento')) return new Response(null, { status: 404 })
   const sessao = await obterSessao()
   const headers = { 'Cache-Control': 'no-store' }

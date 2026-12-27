@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { elementoSchema } from '@/modules/estudio/canvas'
 import { abrirCanvas, pedirMudancaNaTela } from '@/modules/estudio/canvas-service'
@@ -21,6 +22,8 @@ export async function abrirCanvasAction(
   _e: EstadoDoCanvas,
   form: FormData,
 ): Promise<EstadoDoCanvas> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('estudio')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -58,6 +61,8 @@ export async function pedirMudancaAction(
   _e: EstadoDoInspetor,
   form: FormData,
 ): Promise<EstadoDoInspetor> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('estudio')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')

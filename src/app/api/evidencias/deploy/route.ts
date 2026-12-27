@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { respostaDeApiNaoEncontrada } from '@/lib/api-nao-encontrada'
 import { log } from '@/lib/log'
+import { recusaDeRotaEmConsulta } from '@/lib/modo-consulta-rota'
 import { moduloAtivo } from '@/lib/modulos'
 import {
   LIMITE_DO_CORPO_DO_ENDPOINT,
@@ -36,6 +37,8 @@ async function lerCorpoLimitado(request: Request): Promise<string | null> {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const recusa = recusaDeRotaEmConsulta()
+  if (recusa) return recusa
   if (!moduloAtivo('ambientes')) return respostaDeApiNaoEncontrada()
   const declarado = Number(request.headers.get('content-length') ?? 0)
   if (declarado > LIMITE_DO_CORPO_DO_ENDPOINT) {

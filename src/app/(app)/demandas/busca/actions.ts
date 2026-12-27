@@ -5,6 +5,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { pedirBusca } from '@/modules/demandas/busca/service'
 import { lerFiltrosDaTabela } from '@/modules/demandas/model'
@@ -23,6 +24,8 @@ export async function pedirBuscaAction(
   _estado: EstadoDoPedido,
   form: FormData,
 ): Promise<EstadoDoPedido> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('demandas')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')

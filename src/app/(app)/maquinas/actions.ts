@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { resumirErroParaLog } from '@/modules/github/model'
 import {
   alternarArquivamentoDeRecurso,
@@ -103,6 +104,8 @@ export async function cadastrarRecursoAction(
   _estado: EstadoInfra,
   form: FormData,
 ): Promise<EstadoInfra> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -129,6 +132,8 @@ export async function editarRecursoAction(
   _estado: EstadoInfra,
   form: FormData,
 ): Promise<EstadoInfra> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -154,6 +159,8 @@ export async function alternarArquivamentoDeRecursoAction(
   estadoOuForm: EstadoInfra | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoInfra> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -187,6 +194,8 @@ export async function associarProjetoAoRecursoAction(
   _estado: EstadoInfra,
   form: FormData,
 ): Promise<EstadoInfra> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')
@@ -213,6 +222,8 @@ export async function desassociarProjetoDoRecursoAction(
   estadoOuForm: EstadoInfra | FormData,
   talvezForm?: FormData,
 ): Promise<EstadoInfra> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await obterSessao()
   if (!sessao) {
     redirect('/entrar')

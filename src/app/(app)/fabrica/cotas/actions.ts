@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import {
   adicionarChaveDaApi,
@@ -36,6 +37,8 @@ export async function alternarContaAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -77,6 +80,8 @@ export async function salvarChaveAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -98,6 +103,8 @@ export async function apagarChaveAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -124,6 +131,8 @@ export async function editarContaAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -149,6 +158,8 @@ export async function moverContaAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -182,6 +193,8 @@ export async function adicionarChaveAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')
@@ -207,6 +220,8 @@ export async function removerContaAction(
   _estado: EstadoDaConta,
   form: FormData,
 ): Promise<EstadoDaConta> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('fabrica-operacao')
   const sessao = await obterSessao()
   if (!sessao) redirect('/entrar')

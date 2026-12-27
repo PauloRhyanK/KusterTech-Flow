@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { ErroDeModoConsulta } from '@/lib/modo-consulta'
 import {
   ACOES_COM_CLIENTE_OBRIGATORIO,
   autorizar,
   ErroDeAutorizacao,
   exigirPermissao,
+  exigirPermissaoParaVer,
   PERMISSOES,
   TODAS_AS_ACOES,
   type Acao,
@@ -198,5 +200,41 @@ describe('autorizar', () => {
     expect(autorizar(aprovadorAcme, 'conhecimento.curar', { clienteId: 'acme' })).toBe(false)
     expect(autorizar(testadorGlobal, 'conhecimento.ler')).toBe(true)
     expect(autorizar(testadorGlobal, 'conhecimento.importar')).toBe(false)
+  })
+})
+
+describe('modo consulta (D101)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  const passa = (acao: Acao) => {
+    try {
+      exigirPermissao(admin, acao)
+      return true
+    } catch (erro) {
+      expect(erro).toBeInstanceOf(ErroDeModoConsulta)
+      return false
+    }
+  }
+
+  test('ligado, só passam as leituras e os sistemas conectados', () => {
+    vi.stubEnv('FLOW_MODO_CONSULTA', '1')
+    expect(TODAS_AS_ACOES.filter(passa)).toEqual([
+      'sistemas.gerenciar',
+      ...TODAS_AS_ACOES.filter((a) => a.endsWith('.ler')),
+    ])
+  })
+
+  test('desligado, tudo passa como antes', () => {
+    vi.stubEnv('FLOW_MODO_CONSULTA', '')
+    expect(TODAS_AS_ACOES.every(passa)).toBe(true)
+  })
+
+  test('ligado, quem gerencia ainda vê, e quem não pode continua sem poder', () => {
+    vi.stubEnv('FLOW_MODO_CONSULTA', '1')
+    expect(() => exigirPermissaoParaVer(admin, 'usuarios.gerenciar')).not.toThrow()
+    expect(() => exigirPermissaoParaVer(testadorGlobal, 'usuarios.gerenciar')).toThrow(
+      ErroDeAutorizacao,
+    )
+    expect(() => exigirPermissao(testadorGlobal, 'usuarios.gerenciar')).toThrow(ErroDeAutorizacao)
   })
 })

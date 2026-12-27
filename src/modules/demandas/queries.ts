@@ -7,7 +7,12 @@ import {
   projetoDoAviso,
 } from './ressalva'
 import { estadoNoFio } from '@/modules/fila-de-publicacao/contrato'
-import { autorizar, exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import {
+  autorizar,
+  exigirPermissao,
+  exigirPermissaoParaVer,
+  type Sujeito,
+} from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { ErroDeDominio } from '@/lib/erros'
 import { moduloAtivo } from '@/lib/modulos'
@@ -770,7 +775,7 @@ export async function obterResolucao(
   sujeito: Sujeito,
   demandaId: string,
 ): Promise<{ titulo: string; descricao: string; projetoId: string; demandaId: string } | null> {
-  exigirPermissao(sujeito, 'projetos.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'projetos.gerenciar')
   if (!UUID.test(demandaId)) return null
   const d = await db.demanda.findUnique({
     where: { id: demandaId },
@@ -801,7 +806,7 @@ export async function obterResolucao(
 
 /** O que o formulário "Nova demanda" oferece: projetos ativos com repositório, e o nível padrão de cada um. */
 export async function obterFormularioDeDemanda(sujeito: Sujeito): Promise<FormularioDeDemanda> {
-  exigirPermissao(sujeito, 'projetos.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'projetos.gerenciar')
   const projetos = await db.projeto.findMany({
     where: { arquivadoEm: null, repositorios: { some: { removidoDaInstalacaoEm: null } } },
     orderBy: { nome: 'asc' },
@@ -837,7 +842,7 @@ export async function obterDemandasDoProjeto(
   sujeito: Sujeito,
   projetoId: string,
 ): Promise<DemandasDoProjeto> {
-  exigirPermissao(sujeito, 'projetos.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'projetos.gerenciar')
   const projeto = await db.projeto.findUnique({
     where: { id: projetoId },
     select: { modeloDeEtapasId: true, nivelPadraoDeDemanda: true },

@@ -1,4 +1,4 @@
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { exigirPermissao, exigirPermissaoParaVer, type Sujeito } from '@/lib/auth/autorizar'
 import { db } from '@/lib/db'
 import { normalizarRetrato, type RetratoV2, retratoSchema } from './contrato'
 
@@ -36,7 +36,7 @@ export async function lerRetratoMaisRecente(): Promise<RetratoRecebido | null> {
 }
 
 export async function listarFontesDaFabrica(sujeito: Sujeito) {
-  exigirPermissao(sujeito, 'configuracoes.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'configuracoes.gerenciar')
 
   return db.fonteDaFabrica.findMany({
     orderBy: { criadoEm: 'desc' },

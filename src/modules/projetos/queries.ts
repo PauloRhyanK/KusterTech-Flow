@@ -1,5 +1,5 @@
 import { cache } from 'react'
-import { exigirPermissao, type Sujeito } from '@/lib/auth/autorizar'
+import { exigirPermissaoParaVer, type Sujeito } from '@/lib/auth/autorizar'
 import { modulosAtivos } from '@/lib/modulos'
 import { contarAmbientesPorProjeto } from '@/modules/ambientes/queries'
 import {
@@ -79,7 +79,7 @@ export async function obterProjetoParaConfiguracao(
   sujeito: Sujeito,
   projetoId: string,
 ): Promise<ProjetoResumo & { clientesDisponiveis: { id: string; nome: string }[] }> {
-  exigirPermissao(sujeito, 'projetos.gerenciar')
+  exigirPermissaoParaVer(sujeito, 'projetos.gerenciar')
 
   const projeto = await obterProjeto(sujeito, projetoId, { tipo: 'global' })
   const clientes = await listarClientesParaSelecao(sujeito)

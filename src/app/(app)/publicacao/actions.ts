@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import {
   cancelarPedido,
@@ -54,6 +55,8 @@ export async function definirPausaGeralAction(
   _estado: EstadoDaPublicacao,
   form: FormData,
 ): Promise<EstadoDaPublicacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = pausaSchema.safeParse({ pausar: form.get('pausar') })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -70,6 +73,8 @@ export async function retomarFilaAction(
   _estado: EstadoDaPublicacao,
   form: FormData,
 ): Promise<EstadoDaPublicacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = repositorioSchema.safeParse({ repositorioId: form.get('repositorioId') })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -86,6 +91,8 @@ export async function redefinirNoArAction(
   _estado: EstadoDaPublicacao,
   form: FormData,
 ): Promise<EstadoDaPublicacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = repositorioSchema.safeParse({ repositorioId: form.get('repositorioId') })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -113,6 +120,8 @@ export async function mudarModoDoPedidoAction(
   _estado: EstadoDaPublicacao,
   form: FormData,
 ): Promise<EstadoDaPublicacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = modoSchema.safeParse({ pedidoId: form.get('pedidoId'), modo: form.get('modo') })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -129,6 +138,8 @@ export async function cancelarPedidoAction(
   _estado: EstadoDaPublicacao,
   form: FormData,
 ): Promise<EstadoDaPublicacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = pedidoSchema.safeParse({ pedidoId: form.get('pedidoId') })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }
@@ -145,6 +156,8 @@ export async function publicarAgoraAction(
   _estado: EstadoDaPublicacao,
   form: FormData,
 ): Promise<EstadoDaPublicacao> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const sessao = await exigirSessao()
   const parse = repositorioSchema.safeParse({ repositorioId: form.get('repositorioId') })
   if (!parse.success) return { erro: parse.error.issues[0]?.message ?? 'Dados inválidos.' }

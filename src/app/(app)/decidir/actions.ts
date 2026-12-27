@@ -7,6 +7,7 @@ import { ErroDeAutorizacao } from '@/lib/auth/autorizar'
 import { obterSessao } from '@/lib/auth/sessao'
 import { ErroDeDominio } from '@/lib/erros'
 import { log } from '@/lib/log'
+import { recusaEmConsulta } from '@/lib/modo-consulta'
 import { exigirModulo } from '@/lib/modulos-rota'
 import { decidirProposta, resolverConflito } from '@/modules/conhecimento/reunioes'
 import { confirmarCartao } from '@/modules/decidir/confirmacao'
@@ -75,6 +76,8 @@ async function executar<T extends object>(
 }
 
 export async function abrirItemAcao(c: string): Promise<EstadoDoDecidir & { conversaId?: string }> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return executar(
     'abrir o item',
     () => chave.safeParse(c).success,
@@ -83,6 +86,8 @@ export async function abrirItemAcao(c: string): Promise<EstadoDoDecidir & { conv
 }
 
 export async function enviarMensagemAcao(form: FormData): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   const conversaId = form.get('conversaId')
   const mensagemId = form.get('id')
   const texto = form.get('texto') ?? ''
@@ -116,6 +121,8 @@ export async function responderRapidoAcao(
   mensagemId: string,
   respostaRapida: string,
 ): Promise<EstadoDoDecidir & { faltam?: string[]; cartaoId?: string }> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return executar(
     'responder',
     () =>
@@ -130,6 +137,8 @@ export async function ajustarCartaoAcao(
   conversaId: string,
   campos: unknown,
 ): Promise<EstadoDoDecidir & { cartaoId?: string }> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return executar(
     'ajustar o cartão',
     () => id.safeParse(conversaId).success,
@@ -141,6 +150,8 @@ export async function ajustarCartaoAcao(
 export async function confirmarCartaoAcao(
   cartaoId: string,
 ): Promise<EstadoDoDecidir & { proximaChave?: string | null }> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return executar(
     'confirmar o cartão',
     () => id.safeParse(cartaoId).success,
@@ -165,18 +176,26 @@ function marca(contexto: string, fazer: typeof pularItem) {
 }
 
 export async function pularAcao(c: string): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return marca('pular o item', pularItem)(c)
 }
 
 export async function amanhaAcao(c: string): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return marca('deixar para amanhã', deixarParaAmanha)(c)
 }
 
 export async function guardarAcao(c: string): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return marca('guardar o item', guardarItem)(c)
 }
 
 export async function trazerDeVoltaAcao(c: string): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   return marca('trazer de volta', (s, k) => trazerDeVolta(s, k))(c)
 }
 
@@ -190,6 +209,8 @@ export async function decidirPropostaAcao(
   acao: string,
   motivo: string = '',
 ): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('conhecimento')
   return executar(
     'decidir a proposta da reunião',
@@ -211,6 +232,8 @@ export async function resolverConflitoAcao(
   escolha: string,
   texto: string = '',
 ): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('conhecimento')
   return executar(
     'resolver o conflito entre reuniões',
@@ -228,6 +251,8 @@ export async function resolverConflitoAcao(
 
 /** A etapa parada do roteiro do Estúdio volta a andar (spec 3.5); o cartão sai da pilha com ela. */
 export async function retomarEtapaAcao(etapaId: string): Promise<EstadoDoDecidir> {
+  const recusa = recusaEmConsulta()
+  if (recusa) return recusa
   exigirModulo('estudio')
   return executar(
     'retomar a etapa',
