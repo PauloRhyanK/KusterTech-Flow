@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  cortado,
   LIMITE_DO_HTML_COMPARADO,
   MAX_TELAS_COMPARADAS,
   aprovadasParaOTeste,
@@ -407,5 +408,17 @@ describe('semLinks (E20)', () => {
   test('tag emendada depois de tirar uma também sai; <linkx> e texto ficam', () => {
     expect(semLinks('<li<link rel=x>nk rel=preconnect href=//z.invalid>')).toBe('')
     expect(semLinks('<linkx>link</linkx>')).toBe('<linkx>link</linkx>')
+  })
+})
+
+describe('cortado', () => {
+  test('não parte um caractere de dois códigos (emoji) ao meio', () => {
+    const v = cortado(120).parse('a'.repeat(118) + '😀' + 'b'.repeat(10))
+    expect(v.isWellFormed()).toBe(true)
+    expect(v).toBe('a'.repeat(118) + '…')
+  })
+  test('preserva o começo e marca o corte', () => {
+    const v = cortado(10).parse('começo do texto longo')
+    expect(v).toBe('começo do…')
   })
 })

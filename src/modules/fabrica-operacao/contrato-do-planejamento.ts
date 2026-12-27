@@ -23,7 +23,12 @@ export const cortado = (max: number) =>
     .trim()
     .min(1)
     .refine((v) => !CONTROLE.test(v), 'caractere de controle')
-    .transform((v) => (v.length > max ? `${v.slice(0, max - 1)}…` : v))
+    .transform((v) => {
+      if (v.length <= max) return v
+      // sem deixar meio emoji no fim: o jsonb do Postgres recusa caractere partido
+      const corte = v.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')
+      return `${corte}…`
+    })
 
 export const opcaoSchema = z.object({
   rotulo: texto(1, 120),
