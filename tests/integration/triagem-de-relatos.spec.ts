@@ -15,6 +15,7 @@ import { GET as obter } from '@/app/api/tickets/[id]/route'
 import { GET as porTarefa } from '@/app/api/tickets/por-tarefa/[tarefaId]/route'
 import { GET as listar } from '@/app/api/tickets/route'
 import { db } from '@/lib/db'
+import { log } from '@/lib/log'
 import { MODELO_PADRAO } from '@/modules/demandas/model'
 import { enfileirarAutomaticos } from '@/modules/relatos/andamento'
 import { guardarAnexoDoRelato } from '@/modules/relatos/anexos'
@@ -111,7 +112,12 @@ beforeAll(async () => {
         if (painel.falha === 'durante') return req.socket.destroy()
         return enviar(r.status, r.corpo)
       }
-      const t = painel.tarefas.get(req.url?.replace('/api/issues/', '') ?? '')
+      const leitura = new URL(req.url ?? '/', 'http://painel.test')
+      // Sem `view=thread`, o painel toma o fetch do Node por navegador e recusa a chave restrita.
+      if (leitura.pathname.startsWith('/api/issues/')) {
+        if (leitura.searchParams.get('view') !== 'thread') return enviar(403, { error: 'não' })
+      }
+      const t = painel.tarefas.get(leitura.pathname.replace('/api/issues/', ''))
       if (req.method === 'GET' && t) return enviar(200, { kind: 'thread', issue: t, comments: [] })
       return enviar(404, { error: 'Issue not found' })
     })
@@ -295,8 +301,13 @@ describe('criar a tarefa', () => {
     const { id, tarefaId } = await comTarefa()
     await agir(id, 'desfazer')
     expect(await ler(id)).toMatchObject({ estado: 'REVISAO', tarefaId: null })
+    expect(painel.tarefas.has(tarefaId)).toBe(true)
+    // o relato mudou no meio: ainda assim vai o texto congelado
+    await db.relato.update({ where: { id }, data: { texto: 'Outro texto' } })
     await agir(id, 'criar-tarefa')
     await criarTarefasDeBug(agora)
+    expect(painel.corpos).toHaveLength(2)
+    expect(painel.corpos[1]).toBe(painel.corpos[0])
     expect(painel.tarefas.size).toBe(1)
     expect((await ler(id)).tarefaId).toBe(tarefaId)
   })
@@ -518,7 +529,7 @@ describe('ler o status', () => {
     painel.pedidos = []
     const versao = (await ler(id)).versao
     expect(await lerStatusDasTarefas(depois(2))).toMatchObject({ lidas: 1, mudaram: 1 })
-    expect(painel.pedidos).toEqual([`GET /api/issues/${tarefaId}`])
+    expect(painel.pedidos).toEqual([`GET /api/issues/${tarefaId}?view=thread`])
     for (const r of [id, outro]) {
       expect(await ler(r)).toMatchObject({ tarefaStatus: 'in_progress', statusLidoEm: depois(2) })
     }
@@ -543,6 +554,59 @@ describe('ler o status', () => {
       tarefaStatus: 'backlog',
       statusLidoEm: agora,
     })
+  })
+
+  test('a leitura pede view=thread; um 403 guarda o último status e não muda nem avisa nada', async () => {
+    const { id, tarefaId } = await comTarefa()
+    expect(await lerStatusDasTarefas(depois(2))).toMatchObject({ lidas: 1, falhas: 0 })
+    expect(painel.pedidos.at(-1)).toBe(`GET /api/issues/${tarefaId}?view=thread`)
+
+    // o aviso do status que já se conhece sai antes; o 403 não pode somar outro
+    await enfileirarAutomaticos(depois(2))
+    painel.tarefas.get(tarefaId)!.status = 'in_progress'
+    const antes = await ler(id)
+    const eventos = await db.eventoDaTriagem.count()
+    const avisos = await db.envioDeAndamento.count()
+    const aviso = vi.spyOn(log, 'warn')
+    try {
+      painel.falha = 403
+      expect(await lerStatusDasTarefas(depois(10))).toMatchObject({ lidas: 0, falhas: 1 })
+      expect(aviso).toHaveBeenCalledWith(
+        expect.objectContaining({ motivo: 'O painel respondeu HTTP 403.' }),
+        'status não lido',
+      )
+    } finally {
+      aviso.mockRestore()
+    }
+    await enfileirarAutomaticos(depois(10))
+    expect(await ler(id)).toEqual({
+      ...antes,
+      leituraTentadaEm: depois(10),
+      atualizadaEm: expect.any(Date),
+    })
+    expect(await db.eventoDaTriagem.count()).toBe(eventos)
+    expect(await db.envioDeAndamento.count()).toBe(avisos)
+  })
+
+  test('nota interna nunca vai para quem relatou: fica no histórico', async () => {
+    const nota = 'nota só da equipe'
+    const id = await ticket()
+    for (const [acao, extra] of [
+      ['sem-tarefa', {}],
+      ['desfazer', {}],
+      ['vincular', { tarefaId: randomUUID() }],
+      ['desfazer', {}],
+      ['criar-tarefa', {}],
+    ] as const) {
+      expect(await agir(id, acao, { ...extra, mensagem: nota })).toEqual({ ok: true })
+    }
+    await criarTarefasDeBug(agora)
+    await enfileirarAutomaticos(agora)
+    const envios = await db.envioDeAndamento.findMany()
+    expect(envios.length).toBeGreaterThan(0)
+    expect(JSON.stringify(envios)).not.toContain(nota)
+    expect(painel.corpos.join()).not.toContain(nota)
+    expect(await db.eventoDaTriagem.count({ where: { relatoId: id, detalhe: nota } })).toBe(5)
   })
 
   test('tarefa que não dá para ler não toma a vez das outras', async () => {

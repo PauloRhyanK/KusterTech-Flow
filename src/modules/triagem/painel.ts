@@ -113,7 +113,8 @@ export function clienteDoPainel(c: ConfiguracaoDoPainel, buscar: typeof fetch = 
     async lerStatus(tarefaId: string): Promise<ResultadoDaLeitura> {
       let r
       try {
-        r = await chamar(`/issues/${tarefaId}`)
+        // Sem `view=thread` o painel toma o fetch do Node por navegador e recusa a chave restrita com 403.
+        r = await chamar(`/issues/${tarefaId}?view=thread`)
       } catch {
         return { tipo: 'falhou', geral: true, motivo: 'O painel não respondeu.' }
       }
