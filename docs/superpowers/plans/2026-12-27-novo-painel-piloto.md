@@ -24,7 +24,7 @@ O que o levantamento mudou:
 | P4 | Painel ler código no GitHub | **App nova só de leitura**, com acesso ao conteúdo do CAISv2: mostra "este commit já está contido no deploy" · sem conteúdo: só reconhece commit idêntico | Leitura, só no repositório piloto | B2 |
 | P5 | Acesso do dev | **Papel `operator`**: trabalha normalmente, mas também pode convidar pessoas e criar agentes, porque o Paperclip não tem papel só de tarefas · `viewer`: só lê | `operator` | I3 |
 | P6 | Aviso "está no ar" a quem relatou | **Por botão**: tarefa concluída não quer dizer publicada · automático: pode prometer o que ainda não saiu | Botão | T2 |
-| P7 | Esboço das telas | Aprovar ou pedir mudanças em [`esboço das telas`](2026-12-27-novo-painel-esboco-telas.html) | Aprovar antes de começar as telas | A1, B1, B2, B3 |
+| P7 | Esboço das telas | **Aprovado pelo Paulo em 27/12/2026** | Seguir o esboço como está | A1, B1, B2, B3 |
 
 ### Premissas que assumi (reversíveis)
 - **Piloto no CAISv2:** é o único que já tem relatos, deploy manual e versão pública.
