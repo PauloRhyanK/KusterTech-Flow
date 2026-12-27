@@ -104,7 +104,7 @@ services:
       FLOW_MODULOS_EXTRAS: ${FLOW_MODULOS_EXTRAS:-}
       # Modo consulta (D101): só a sessão, os sistemas conectados e a triagem gravam. Vazio = desligado.
       FLOW_MODO_CONSULTA: ${FLOW_MODO_CONSULTA:-}
-      # Tarefas que o worker pode rodar (D101), separadas por vírgula. Vazio = todas.
+      # Tarefas que o worker pode rodar (D101), separadas por vírgula. Vazio = todas; no modo consulta, a lista é obrigatória.
       FLOW_WORKER_TAREFAS: ${FLOW_WORKER_TAREFAS:-}
       GITHUB_FONTE: ${GITHUB_FONTE:-}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}

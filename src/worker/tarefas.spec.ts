@@ -385,17 +385,31 @@ describe('tarefas do worker', () => {
 })
 
 describe('FLOW_WORKER_TAREFAS (D101)', () => {
-  const nomes = (lista?: string, extras?: string) =>
+  const nomes = (lista?: string, extras?: string, consulta?: string) =>
     criarTarefasDoCiclo({
       ...fonte,
       ativos: resolverModulosAtivos(extras),
-      env: { FLOW_WORKER_TAREFAS: lista } as unknown as NodeJS.ProcessEnv,
+      env: {
+        FLOW_WORKER_TAREFAS: lista,
+        FLOW_MODO_CONSULTA: consulta,
+      } as unknown as NodeJS.ProcessEnv,
     }).map((t) => t.nome)
 
   test('sem a variável, ou vazia, rodam todas as de sempre', () => {
     expect(nomes(undefined)).toHaveLength(12)
     expect(nomes('')).toEqual(nomes(undefined))
     expect(nomes('  ')).toEqual(nomes(undefined))
+  })
+
+  test('modo consulta sem a lista impede a subida; desligado, rodam todas', () => {
+    for (const lista of [undefined, '', '  ']) {
+      expect(() => nomes(lista, undefined, '1')).toThrow(ErroDeConfiguracaoDoWorker)
+      expect(() => nomes(lista, undefined, '1')).toThrow(/FLOW_WORKER_TAREFAS/)
+      for (const desligado of [undefined, '', '0']) {
+        expect(nomes(lista, undefined, desligado)).toHaveLength(12)
+      }
+    }
+    expect(nomes('buscar-relatos', undefined, '1')).toEqual(['buscar-relatos'])
   })
 
   test('com a lista, só elas, na ordem do ciclo: nada de publicação, Fábrica nem GlitchTip', () => {
